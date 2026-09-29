@@ -24,9 +24,11 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, T
 use driftwm::canvas::rel_i32;
 
 use super::background::shader_camera;
+use super::bridge::GlesBridge;
 use super::elements::{
     OutputRenderElements, PixelSnapRescaleElement, TileShaderElement, chunk_zoom_offsets,
 };
+use super::renderer::DriftRenderer;
 use super::tile_chunks::{ChunkMeta, evict_lru_to_budget, exact_chunk_span, pick_lod};
 
 /// LOD-0 chunk span in canvas units (= LOD-0 image pixels). Matches the TIFF
@@ -325,12 +327,12 @@ impl ShaderChunkCache {
 
     /// The shader drawn live over `viewport`, as the uncached background draws
     /// it.
-    fn live_element(
+    fn live_element<R: DriftRenderer>(
         &mut self,
         viewport: Rectangle<f64, Logical>,
         camera: Point<f64, Logical>,
         zoom: f64,
-    ) -> OutputRenderElements {
+    ) -> OutputRenderElements<R> {
         let area =
             Rectangle::from_size(Size::from((viewport.size.w as i32, viewport.size.h as i32)));
         let u_camera = shader_camera(camera, self.period);
@@ -361,11 +363,11 @@ impl ShaderChunkCache {
             elem.update_uniforms(uniforms());
             *pushed = u_camera;
         }
-        OutputRenderElements::Background(RescaleRenderElement::from_element(
+        OutputRenderElements::Background(GlesBridge(RescaleRenderElement::from_element(
             elem.clone(),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
-        ))
+        )))
     }
 
     /// Per-frame entry point. Bakes the resident coarsest-LOD cover (baked once,
@@ -377,14 +379,14 @@ impl ShaderChunkCache {
     ///
     /// Where a chunk index or origin over `viewport` would not be exact, the
     /// shader draws live instead.
-    pub fn render_elements(
+    pub fn render_elements<R: DriftRenderer>(
         &mut self,
         viewport: Rectangle<f64, Logical>,
         renderer: &mut GlesRenderer,
         camera: Point<f64, Logical>,
         zoom: f64,
         scale: Scale<f64>,
-    ) -> Vec<OutputRenderElements> {
+    ) -> Vec<OutputRenderElements<R>> {
         #[cfg(feature = "profile-with-tracy")]
         let _span = tracy_client::span!("ShaderChunkCache::render_elements");
 

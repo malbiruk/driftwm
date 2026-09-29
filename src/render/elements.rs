@@ -2,9 +2,8 @@ use smithay::{
     backend::renderer::{
         Texture,
         element::{
-            Element, Id, Kind, RenderElement, UnderlyingStorage,
+            Element, Id, Kind, RenderElement, UnderlyingStorage, Wrap,
             memory::MemoryRenderBufferRenderElement,
-            render_elements,
             solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
             texture::TextureRenderElement,
@@ -18,6 +17,14 @@ use smithay::{
     },
     utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
+
+use smithay::backend::drm::DrmDeviceFd;
+use smithay::backend::renderer::Frame;
+use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
+
+use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer, MultiGpuRendererError};
+use crate::render::bridge::GlesBridge;
+use crate::render::renderer::{AsGlesFrame, DriftRenderer};
 
 /// Render element that tiles a texture across an area using a custom GLSL shader.
 /// Behaves like `PixelShaderElement` for element tracking (stable ID, area-based
@@ -185,6 +192,43 @@ impl RenderElement<GlesRenderer> for TileShaderElement {
 
     #[inline]
     fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        None
+    }
+}
+
+// Gles-only effect: rendered on the primary GPU, then PRIME-copied to scanout by
+// the MultiRenderer. Bridges to the underlying GlesFrame.
+impl<'render> RenderElement<MultiGpuRenderer<'render>> for TileShaderElement {
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        _user_data: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        crate::render::bridge::record_bridged_damage(frame, dst, damage)?;
+        let frame = frame.as_gles_frame();
+        frame.render_texture_from_to(
+            &self.texture,
+            src,
+            dst,
+            damage,
+            opaque_regions,
+            Transform::Normal,
+            self.alpha,
+            Some(&self.shader),
+            &self.additional_uniforms,
+        )?;
+        Ok(())
+    }
+
+    #[inline]
+    fn underlying_storage(
+        &self,
+        _renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
         None
     }
 }
@@ -595,6 +639,78 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for TrimmedElem
     }
 }
 
+impl<'render, E> RenderElement<MultiGpuRenderer<'render>> for PixelSnapRescaleElement<E>
+where
+    E: RenderElement<MultiGpuRenderer<'render>>,
+{
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    #[inline]
+    fn underlying_storage(
+        &self,
+        renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
+        self.element.underlying_storage(renderer)
+    }
+
+    fn capture_framebuffer(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        cache: &smithay::utils::user_data::UserDataMap,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element.capture_framebuffer(frame, src, dst, cache)
+    }
+}
+
+impl<'render, E> RenderElement<MultiGpuRenderer<'render>> for TrimmedElement<E>
+where
+    E: RenderElement<MultiGpuRenderer<'render>>,
+{
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    #[inline]
+    fn underlying_storage(
+        &self,
+        renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
+        self.element.underlying_storage(renderer)
+    }
+
+    fn capture_framebuffer(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        cache: &smithay::utils::user_data::UserDataMap,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element.capture_framebuffer(frame, src, dst, cache)
+    }
+}
+
 /// Moves an element by whole device px and passes everything else through,
 /// for the elements of a placement that are not pixel-snapped (the border and
 /// the shadow). Damage and opaque regions are element-local, so they follow
@@ -692,6 +808,42 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Nudged<E> {
         dst: Rectangle<i32, Physical>,
         cache: &smithay::utils::user_data::UserDataMap,
     ) -> Result<(), GlesError> {
+        self.element.capture_framebuffer(frame, src, dst, cache)
+    }
+}
+
+impl<'render, E> RenderElement<MultiGpuRenderer<'render>> for Nudged<E>
+where
+    E: RenderElement<MultiGpuRenderer<'render>>,
+{
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    #[inline]
+    fn underlying_storage(
+        &self,
+        renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
+        self.element.underlying_storage(renderer)
+    }
+
+    fn capture_framebuffer(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        cache: &smithay::utils::user_data::UserDataMap,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
         self.element.capture_framebuffer(frame, src, dst, cache)
     }
 }
@@ -807,41 +959,67 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for WindowTrans
     }
 }
 
-render_elements! {
-    pub OutputRenderElements<=GlesRenderer>;
-    Background=RescaleRenderElement<PixelShaderElement>,
-    TileBg=RescaleRenderElement<TileShaderElement>,
-    // PixelSnap (not Rescale): chunks need a shared rounding anchor to meet
-    // at pixel-consistent edges at fractional zoom.
-    TileBgChunk=PixelSnapRescaleElement<TileShaderElement>,
-    WallpaperBg=TileShaderElement,
-    Decoration=PixelSnapRescaleElement<MemoryRenderBufferRenderElement<GlesRenderer>>,
-    // Chrome bordering window content (title bar, stand-in body) is trimmed to
-    // the painted rect; the error bar and viewport outlines border nothing and
-    // stay untrimmed.
-    TrimmedDecoration=PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
-    TrimmedFill=PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>,
-    Window=PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>,
-    CsdWindow=PixelSnapRescaleElement<RoundedCornerElement>,
-    AnimatedDecoration=WindowTransformElement<PixelSnapRescaleElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
-    AnimatedTrimmedDecoration=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>>,
-    AnimatedTrimmedFill=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>>,
-    AnimatedWindow=WindowTransformElement<PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
-    AnimatedCsdWindow=WindowTransformElement<PixelSnapRescaleElement<RoundedCornerElement>>,
-    // Border and shadow.
-    Chrome=Nudged<RescaleRenderElement<PixelShaderElement>>,
-    AnimatedChrome=WindowTransformElement<Nudged<RescaleRenderElement<PixelShaderElement>>>,
-    ClosingWindow=WindowTransformElement<TextureRenderElement<GlesTexture>>,
-    ClosingSnapshot=WindowTransformElement<TrimmedElement<TextureRenderElement<GlesTexture>>>,
-    Layer=WaylandSurfaceRenderElement<GlesRenderer>,
-    Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
-    CursorSurface=smithay::backend::renderer::element::Wrap<WaylandSurfaceRenderElement<GlesRenderer>>,
-    Blur=TextureRenderElement<GlesTexture>,
-    // The canvas line and the void beyond it.
-    Solid=SolidColorRenderElement,
+impl<'render, E> RenderElement<MultiGpuRenderer<'render>> for WindowTransformElement<E>
+where
+    E: RenderElement<MultiGpuRenderer<'render>>,
+{
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        self.element
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    fn underlying_storage(
+        &self,
+        renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
+        self.element.underlying_storage(renderer)
+    }
 }
 
-impl OutputRenderElements {
+drift_render_elements! {
+    OutputRenderElements<R> => {
+        Background = GlesBridge<RescaleRenderElement<PixelShaderElement>>,
+        TileBg = RescaleRenderElement<TileShaderElement>,
+        // PixelSnap (not Rescale): chunks need a shared rounding anchor to meet
+        // at pixel-consistent edges at fractional zoom.
+        TileBgChunk = PixelSnapRescaleElement<TileShaderElement>,
+        WallpaperBg = TileShaderElement,
+        Decoration = PixelSnapRescaleElement<MemoryRenderBufferRenderElement<R>>,
+        // Chrome bordering window content (title bar, stand-in body) is trimmed to
+        // the painted rect; the error bar and viewport outlines border nothing and
+        // stay untrimmed.
+        TrimmedDecoration = PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<R>>>,
+        TrimmedFill = PixelSnapRescaleElement<TrimmedElement<GlesBridge<PixelShaderElement>>>,
+        Window = PixelSnapRescaleElement<WaylandSurfaceRenderElement<R>>,
+        CsdWindow = PixelSnapRescaleElement<RoundedCornerElement<R>>,
+        AnimatedDecoration = WindowTransformElement<PixelSnapRescaleElement<MemoryRenderBufferRenderElement<R>>>,
+        AnimatedTrimmedDecoration = WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<R>>>>,
+        AnimatedTrimmedFill = WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<GlesBridge<PixelShaderElement>>>>,
+        AnimatedWindow = WindowTransformElement<PixelSnapRescaleElement<WaylandSurfaceRenderElement<R>>>,
+        AnimatedCsdWindow = WindowTransformElement<PixelSnapRescaleElement<RoundedCornerElement<R>>>,
+        // Border and shadow.
+        Chrome = Nudged<GlesBridge<RescaleRenderElement<PixelShaderElement>>>,
+        AnimatedChrome = WindowTransformElement<Nudged<GlesBridge<RescaleRenderElement<PixelShaderElement>>>>,
+        ClosingWindow = WindowTransformElement<GlesBridge<TextureRenderElement<GlesTexture>>>,
+        ClosingSnapshot = WindowTransformElement<TrimmedElement<GlesBridge<TextureRenderElement<GlesTexture>>>>,
+        Layer = WaylandSurfaceRenderElement<R>,
+        Cursor = MemoryRenderBufferRenderElement<R>,
+        CursorSurface = Wrap<WaylandSurfaceRenderElement<R>>,
+        Blur = GlesBridge<TextureRenderElement<GlesTexture>>,
+        // The canvas line and the void beyond it.
+        Solid = SolidColorRenderElement,
+    }
+}
+
+impl<R: DriftRenderer> OutputRenderElements<R> {
     /// Moves one element of a placement's run by `by` whole device px after
     /// the zoom, so every part of the placement keeps its relation to the
     /// others. An animated element moves under its transform, whose origin is
@@ -872,7 +1050,6 @@ impl OutputRenderElements {
             | Self::CursorSurface(_)
             | Self::Blur(_)
             | Self::Solid(_) => {}
-            Self::_GenericCatcher(never) => match *never {},
         }
     }
 }
@@ -1034,8 +1211,8 @@ pub(super) fn clip_uniforms(
 ///   what the clip boundary follows (see `clip_uniforms`), and with
 ///   `output_scale` gives the shader's `aa_scale`, keeping the AA band ~1
 ///   output pixel wide at any canvas zoom.
-pub struct RoundedCornerElement {
-    inner: WaylandSurfaceRenderElement<GlesRenderer>,
+pub struct RoundedCornerElement<R: DriftRenderer> {
+    inner: WaylandSurfaceRenderElement<R>,
     shader: GlesTexProgram,
     geometry: Rectangle<f64, Logical>,
     corner_radius: [f32; 4],
@@ -1043,9 +1220,9 @@ pub struct RoundedCornerElement {
     zoom: f64,
 }
 
-impl RoundedCornerElement {
+impl<R: DriftRenderer> RoundedCornerElement<R> {
     pub fn new(
-        inner: WaylandSurfaceRenderElement<GlesRenderer>,
+        inner: WaylandSurfaceRenderElement<R>,
         shader: GlesTexProgram,
         geometry: Rectangle<f64, Logical>,
         corner_radius: [f32; 4],
@@ -1092,15 +1269,17 @@ impl RoundedCornerElement {
         ]
     }
 
-    fn compute_uniforms(&self) -> Vec<Uniform<'static>> {
+    /// `y_inverted` is the drawn texture's, which only the frame's own
+    /// renderer can read.
+    fn compute_uniforms(&self, y_inverted: bool) -> Vec<Uniform<'static>> {
         // geo_size/corner_radius uniforms must be in logical pixels to pair
         // with `aa_scale = output_scale * zoom`, so the shader's AA band lands
         // at one output pixel.
         let scale = Scale::from(self.output_scale);
         let aa_scale = (self.output_scale * self.zoom) as f32;
-        let (texels, y_inverted) = match self.inner.texture() {
-            WaylandSurfaceTexture::Texture(texture) => (texture.size(), texture.is_y_inverted()),
-            WaylandSurfaceTexture::SolidColor(_) => (Size::from((1, 1)), false),
+        let texels = match self.inner.texture() {
+            WaylandSurfaceTexture::Texture(texture) => texture.size(),
+            WaylandSurfaceTexture::SolidColor(_) => Size::from((1, 1)),
         };
         let src = self.inner.src();
         // A client cropping its buffer drew it to no scale of the surface.
@@ -1150,7 +1329,7 @@ impl RoundedCornerElement {
     }
 }
 
-impl Element for RoundedCornerElement {
+impl<R: DriftRenderer> Element for RoundedCornerElement<R> {
     fn id(&self) -> &Id {
         self.inner.id()
     }
@@ -1240,7 +1419,7 @@ impl Element for RoundedCornerElement {
     }
 }
 
-impl RenderElement<GlesRenderer> for RoundedCornerElement {
+impl RenderElement<GlesRenderer> for RoundedCornerElement<GlesRenderer> {
     fn draw(
         &self,
         frame: &mut GlesFrame<'_, '_>,
@@ -1261,7 +1440,11 @@ impl RenderElement<GlesRenderer> for RoundedCornerElement {
                 .inner
                 .draw(frame, src, dst, damage, opaque_regions, user_data);
         }
-        frame.override_default_tex_program(self.shader.clone(), self.compute_uniforms());
+        let y_inverted = matches!(
+            self.inner.texture(),
+            WaylandSurfaceTexture::Texture(texture) if texture.is_y_inverted()
+        );
+        frame.override_default_tex_program(self.shader.clone(), self.compute_uniforms(y_inverted));
         let result = self
             .inner
             .draw(frame, src, dst, damage, opaque_regions, user_data);
@@ -1270,6 +1453,55 @@ impl RenderElement<GlesRenderer> for RoundedCornerElement {
     }
 
     fn underlying_storage(&self, renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        self.inner.underlying_storage(renderer)
+    }
+}
+
+// Multi-GPU path: the corner-clip shader override lives on the underlying
+// GlesFrame; the surface itself draws through the MultiFrame (which renders on
+// the primary GPU and PRIME-copies to scanout). Set the override on the bridged
+// GlesFrame, then draw the inner element on the MultiFrame so the override
+// applies, and clear it afterwards.
+impl<'render> RenderElement<MultiGpuRenderer<'render>>
+    for RoundedCornerElement<MultiGpuRenderer<'render>>
+{
+    fn draw(
+        &self,
+        frame: &mut MultiGpuFrame<'render, '_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        user_data: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), MultiGpuRendererError<'render>> {
+        if self.inner.transform() != Transform::Normal {
+            return self
+                .inner
+                .draw(frame, src, dst, damage, opaque_regions, user_data);
+        }
+        // The render GPU's texture of the buffer, the one this frame samples.
+        let y_inverted = match self.inner.texture() {
+            WaylandSurfaceTexture::Texture(texture) => texture
+                .get::<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>(
+                    &frame.as_gles_frame().context_id(),
+                )
+                .is_some_and(|texture| texture.is_y_inverted()),
+            WaylandSurfaceTexture::SolidColor(_) => false,
+        };
+        frame
+            .as_gles_frame()
+            .override_default_tex_program(self.shader.clone(), self.compute_uniforms(y_inverted));
+        let result = self
+            .inner
+            .draw(frame, src, dst, damage, opaque_regions, user_data);
+        frame.as_gles_frame().clear_tex_program_override();
+        result
+    }
+
+    fn underlying_storage(
+        &self,
+        renderer: &mut MultiGpuRenderer<'render>,
+    ) -> Option<UnderlyingStorage<'_>> {
         self.inner.underlying_storage(renderer)
     }
 }

@@ -197,10 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The nested backend reads the host's display from the process environment,
     // which stays as the host left it.
     match backend_name.as_str() {
-        "udev" => {
-            let dev = backend::udev::init_udev(&mut event_loop, &mut data)?;
-            data.udev_device = Some(dev);
-        }
+        "udev" => backend::udev::init_udev(&mut event_loop, &mut data)?,
         _ => backend::winit::init_winit(&mut event_loop, &mut data)?,
     }
 

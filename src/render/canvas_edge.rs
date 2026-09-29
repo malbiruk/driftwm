@@ -12,6 +12,7 @@ use driftwm::canvas::CanvasBounds;
 use driftwm::config::OutputOutlineSettings;
 
 use super::OutputRenderElements;
+use super::renderer::DriftRenderer;
 
 /// The line's strips, then the void's rects, each as top, bottom, left, right:
 /// the order of [`edge_rects`] and of the ids.
@@ -19,12 +20,12 @@ const PIECES: usize = 8;
 
 /// The line elements and the void elements for `output`, drawn from the frame's
 /// `camera` and `zoom`. Both empty while the canvas has no rect.
-pub(super) fn build_canvas_edge_elements(
+pub(super) fn build_canvas_edge_elements<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     output: &Output,
     camera: Point<f64, Logical>,
     zoom: f64,
-) -> (Vec<OutputRenderElements>, Vec<OutputRenderElements>) {
+) -> (Vec<OutputRenderElements<R>>, Vec<OutputRenderElements<R>>) {
     let Some(rect) = state.canvas_bounds() else {
         return (Vec::new(), Vec::new());
     };
