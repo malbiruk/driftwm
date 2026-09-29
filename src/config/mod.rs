@@ -1015,7 +1015,7 @@ impl Config {
         };
 
         let effects = parse_effects_config(raw.effects, &mut errors);
-        let backend = parse_backend_config(raw.backend);
+        let backend = parse_backend_config(raw.backend, &mut errors);
 
         let trackpad_speed = finite_non_negative(
             raw.navigation.trackpad_speed,

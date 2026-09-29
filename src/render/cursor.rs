@@ -1,8 +1,5 @@
-use smithay::backend::renderer::{
-    element::{
-        Kind, memory::MemoryRenderBufferRenderElement, surface::WaylandSurfaceRenderElement,
-    },
-    gles::GlesRenderer,
+use smithay::backend::renderer::element::{
+    Kind, memory::MemoryRenderBufferRenderElement, surface::WaylandSurfaceRenderElement,
 };
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
@@ -14,20 +11,21 @@ use smithay::wayland::compositor::with_states;
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
 
 use super::elements::OutputRenderElements;
+use super::renderer::DriftRenderer;
 
 /// Build the cursor render element(s) for the current frame on `output`.
 /// `camera` and `zoom` are from that output; both go unused while the session
 /// is locked. `alpha` dims the pointer cursor only, not a touch drag's icon.
 /// Returns `OutputRenderElements` — either xcursor memory buffers or client surface elements.
-pub fn build_cursor_elements(
+pub fn build_cursor_elements<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     output: &Output,
     camera: Point<f64, smithay::utils::Logical>,
     zoom: f64,
     scale: f64,
     alpha: f32,
-) -> Vec<OutputRenderElements> {
+) -> Vec<OutputRenderElements<R>> {
     let mut elements = build_pointer_elements(state, renderer, camera, zoom, scale, alpha);
     if let Some(pos) = state.touch_drag_icon_at(output, scale)
         && let Some(icon) = &state.dnd_icon
@@ -69,14 +67,14 @@ impl crate::state::DriftWm {
 }
 
 /// The pointer cursor, and a pointer drag's icon at it.
-fn build_pointer_elements(
+fn build_pointer_elements<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     camera: Point<f64, smithay::utils::Logical>,
     zoom: f64,
     scale: f64,
     alpha: f32,
-) -> Vec<OutputRenderElements> {
+) -> Vec<OutputRenderElements<R>> {
     if alpha <= 0.0 {
         return vec![];
     }
@@ -126,7 +124,7 @@ fn build_pointer_elements(
                 (physical_pos.y - hotspot.y as f64 * scale) as i32,
             )
                 .into();
-            let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            let elems: Vec<WaylandSurfaceRenderElement<R>> =
                 smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
                     renderer,
                     surface,
@@ -159,13 +157,13 @@ fn build_pointer_elements(
     result
 }
 
-fn dnd_icon_elements(
-    renderer: &mut GlesRenderer,
+fn dnd_icon_elements<R: DriftRenderer>(
+    renderer: &mut R,
     surface: &WlSurface,
     pos: Point<i32, Physical>,
     alpha: f32,
-) -> Vec<OutputRenderElements> {
-    let surface_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+) -> Vec<OutputRenderElements<R>> {
+    let surface_elems: Vec<WaylandSurfaceRenderElement<R>> =
         smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
             renderer,
             surface,
@@ -181,14 +179,14 @@ fn dnd_icon_elements(
 }
 
 /// Build xcursor memory buffer elements for a named cursor icon.
-fn build_xcursor_elements(
+fn build_xcursor_elements<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     physical_pos: Point<f64, Physical>,
     name: &'static str,
     scale: f64,
     alpha: f32,
-) -> Vec<OutputRenderElements> {
+) -> Vec<OutputRenderElements<R>> {
     let loaded = state.load_xcursor(name).is_some();
     if !loaded && state.load_xcursor("default").is_none() {
         return vec![];

@@ -13,7 +13,6 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use driftwm::config::DecorationConfig;
@@ -25,6 +24,7 @@ use crate::render::chrome::{
     push_title_bar,
 };
 use crate::render::elements::OutputRenderElements;
+use crate::render::renderer::DriftRenderer;
 use crate::state::{RenderCache, SuspendedWindow};
 
 /// Points → logical pixels (96 dpi), matching the title bar's font sizing.
@@ -201,8 +201,8 @@ pub(super) fn cull_rect(
 /// borrows disjoint from the stage, so the caller can keep its stage iterator
 /// alive.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_suspended_element(
-    renderer: &mut GlesRenderer,
+pub(super) fn push_suspended_element<R: DriftRenderer>(
+    renderer: &mut R,
     s: &Rc<SuspendedWindow>,
     loc: Point<i32, Logical>,
     focused: bool,
@@ -216,7 +216,7 @@ pub(super) fn push_suspended_element(
     camera: Point<f64, Logical>,
     zoom: f64,
     scale: Scale<f64>,
-    target: &mut Vec<OutputRenderElements>,
+    target: &mut Vec<OutputRenderElements<R>>,
 ) {
     let size = s.size.get();
     // Every stand-in draws the same bar; a CSD-origin one already shrank its

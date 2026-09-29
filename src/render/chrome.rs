@@ -13,11 +13,13 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
-use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer};
+use smithay::backend::renderer::gles::GlesPixelProgram;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
+use super::bridge::GlesBridge;
+use super::renderer::DriftRenderer;
 use super::shaders::{
     FillCacheEntry, fill_element, outer_corner_radius, push_border_element, push_shadow_element,
 };
@@ -174,8 +176,8 @@ pub(super) fn barred_inner(
 /// square shadow. Returns how many shadow elements it pushed, 0 or 1: they come
 /// last, and a window's blur counts them as trailing chrome.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_border_and_shadow(
-    target: &mut Vec<OutputRenderElements>,
+pub(super) fn push_border_and_shadow<R: DriftRenderer>(
+    target: &mut Vec<OutputRenderElements<R>>,
     render: &mut RenderCache,
     key: DecorationKey,
     inner: Rectangle<f64, Logical>,
@@ -234,9 +236,9 @@ pub(super) fn push_border_and_shadow(
 /// origin `loc_phys` and trimmed to `width` — the border's inner width, so it
 /// stops where the content does instead of covering the ring's inner stroke.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_title_bar(
-    target: &mut Vec<OutputRenderElements>,
-    renderer: &mut GlesRenderer,
+pub(super) fn push_title_bar<R: DriftRenderer>(
+    target: &mut Vec<OutputRenderElements<R>>,
+    renderer: &mut R,
     buffer: &MemoryRenderBuffer,
     loc_phys: Point<i32, Physical>,
     width: i32,
@@ -283,8 +285,8 @@ pub(super) fn push_title_bar(
 /// land on exactly the pixels such a buffer's would — flush with the bar above
 /// and the ring around.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_fill(
-    target: &mut Vec<OutputRenderElements>,
+pub(super) fn push_fill<R: DriftRenderer>(
+    target: &mut Vec<OutputRenderElements<R>>,
     slot: &mut Option<FillCacheEntry>,
     shader: &GlesPixelProgram,
     render_loc: Point<f64, Logical>,
@@ -312,7 +314,7 @@ pub(super) fn push_fill(
     push_chrome(
         target,
         PixelSnapRescaleElement::from_element(
-            TrimmedElement::from_element(elem, dst),
+            TrimmedElement::from_element(GlesBridge(elem), dst),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
         ),
@@ -323,12 +325,12 @@ pub(super) fn push_fill(
 /// Push one chrome element, wrapped in the window's animation transform when
 /// it has one (an untransformed element keeps its own variant and opaque
 /// regions).
-pub(super) fn push_chrome<E>(
-    target: &mut Vec<OutputRenderElements>,
+pub(super) fn push_chrome<R: DriftRenderer, E>(
+    target: &mut Vec<OutputRenderElements<R>>,
     elem: PixelSnapRescaleElement<E>,
     animation: Option<WindowRenderAnimation>,
 ) where
-    OutputRenderElements:
+    OutputRenderElements<R>:
         From<PixelSnapRescaleElement<E>> + From<WindowTransformElement<PixelSnapRescaleElement<E>>>,
 {
     match animation {

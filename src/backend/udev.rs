@@ -1,7 +1,7 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Once;
 use std::time::Duration;
@@ -11,25 +11,31 @@ use smithay::{
     backend::{
         allocator::{
             Format, Fourcc, Modifier,
+            format::FormatSet,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmNode, NodeType,
+            DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmError, DrmEvent, DrmNode, NodeType,
             compositor::{DrmCompositor, FrameError, FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
         },
         egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority, fence::EGLFence},
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{ImportDma, sync::SyncPoint},
+        renderer::{
+            ImportDma, RendererSuper,
+            gles::GlesRenderer,
+            multigpu::{GpuManager, MultiFrame, MultiRenderer, gbm::GbmGlesBackend},
+            sync::SyncPoint,
+        },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{self, UdevBackend, UdevEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::{
-            self, Dispatcher, EventLoop, EventSource, Poll, PostAction, Readiness, Token,
-            TokenFactory,
+            self, Dispatcher, EventLoop, EventSource, Poll, PostAction, Readiness,
+            RegistrationToken, Token, TokenFactory,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
@@ -40,8 +46,9 @@ use smithay::{
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
-    wayland::dmabuf::DmabufFeedbackBuilder,
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
 };
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
@@ -49,9 +56,8 @@ use crate::backend::Backend;
 use crate::backend::cvt;
 use crate::backend::gamma::{GammaProps, set_gamma_for_crtc_legacy};
 use crate::input::{PointerDevices, PointerMotionKind, pointer_motion_kind};
-use crate::render::OutputRenderElements;
-use crate::state::DriftWm;
-use driftwm::config::OutputMode as ConfigOutputMode;
+use crate::state::{CrtcKey, DriftWm};
+use driftwm::config::{GpuScope, OutputMode as ConfigOutputMode};
 
 const SUPPORTED_COLOR_FORMATS: &[Fourcc] = &[
     Fourcc::Xrgb8888,
@@ -67,19 +73,74 @@ type GbmDrmCompositor = DrmCompositor<
     DrmDeviceFd,
 >;
 
+// Multi-GPU rendering: render on the primary GPU, scan out (with an implicit
+// PRIME copy) on outputs that live on other GPUs. Both type params are the same
+// GBM-GLES backend; the render and target nodes differ at call time.
+pub type MultiGpuRenderer<'render> = MultiRenderer<
+    'render,
+    'render,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+>;
+
+pub type MultiGpuFrame<'render, 'frame, 'buffer> = MultiFrame<
+    'render,
+    'render,
+    'frame,
+    'buffer,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+>;
+
+pub type MultiGpuRendererError<'render> = <MultiGpuRenderer<'render> as RendererSuper>::Error;
+
+/// The udev backend's renderer state stored on `Backend::Udev`. Holds the
+/// multi-GPU manager (one GLES renderer per DRM render node) and the primary
+/// render node. `gpu_manager.single_renderer(&primary_render_node)` yields a
+/// `MultiGpuRenderer` for same-GPU work; for an output on another GPU,
+/// `gpu_manager.renderer(primary, target, fmt)` adds the implicit PRIME copy.
+pub struct UdevRenderer {
+    pub gpu_manager: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
+    pub primary_render_node: DrmNode,
+    /// Render nodes of secondary GPUs currently registered on the manager
+    /// (i.e. with an output attached). Empty in the common single-GPU and idle
+    /// dGPU cases.
+    pub secondary_render_nodes: HashSet<DrmNode>,
+}
+
 struct DeviceData {
+    /// This device's KMS (primary) node — the key in `DriftWm::udev_devices`,
+    /// and the allocation target advertised in scanout dmabuf-feedback tranches.
+    kms_node: DrmNode,
     drm: DrmDevice,
-    gbm: GbmDevice<DrmDeviceFd>,
+    drm_fd: DrmDeviceFd,
+    /// GBM/EGL/GLES state. Always present on the primary GPU; on secondary
+    /// GPUs it exists only while an output is attached, so an idle dGPU can
+    /// runtime-suspend (a live EGL context pins it awake).
+    gfx: Option<DeviceGfx>,
     drm_scanner: DrmScanner,
+    /// Failed bring-ups of a connector since the last success; bounds the
+    /// delayed rescans that retry it (see `scan_device_connectors`).
+    scan_retries: u8,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
-    render_formats: Vec<Format>,
-    libinput: Libinput,
-    /// A change event from any DRM card, not only this one, arrived while the
-    /// session was paused, or the resume found a surface's connector gone.
-    /// logind re-triggers a change event at every session switch, and the one
-    /// for the switch back lands just before activation, so an ordinary return
-    /// sets this too, not only a hotplug.
+    /// Calloop token for this device's DRM (VBlank) event source; removed
+    /// when the GPU is unplugged.
+    drm_token: Option<RegistrationToken>,
+    /// A connector scan of this device came while the session was paused, or
+    /// the resume found a surface's connector gone. logind re-triggers a change
+    /// event at every session switch, and the one for the switch back lands
+    /// just before activation, so an ordinary return sets this too, not only a
+    /// hotplug.
     rescan_on_resume: bool,
+}
+
+struct DeviceGfx {
+    gbm: GbmDevice<DrmDeviceFd>,
+    /// This device's DRM render node (resolved via EGL; the KMS node itself on
+    /// split-DRM systems without one). Outputs here scan out buffers rendered
+    /// on the primary GPU — when the nodes differ, via an implicit PRIME copy.
+    render_node: DrmNode,
+    render_formats: Vec<Format>,
 }
 
 struct SurfaceData {
@@ -97,12 +158,103 @@ struct SurfaceData {
     /// Re-applied on session resume. `Some(Some(ramp))` = set to ramp,
     /// `Some(None)` = reset to identity, `None` = nothing pending.
     pending_gamma_change: Option<Option<Vec<u16>>>,
+    /// Per-surface dmabuf feedback sent to clients shown on this output.
+    /// `None` if building it failed — clients fall back to the default global.
+    dmabuf_feedback: Option<SurfaceDmabufFeedback>,
 }
 
-/// Opaque handle to udev backend device data. Returned by init_udev,
-/// stored on `DriftWm::udev_device` (single owner). Rc-cloneable so the
-/// render loop and gamma-control handler can each grab an independent
-/// `RefCell` borrow without re-routing through DriftWm.
+/// Per-surface dmabuf feedback. `render` steers clients toward the primary
+/// render node; `scanout` adds scanout-flagged tranches targeting this
+/// output's KMS device so a fullscreen client allocates buffers its
+/// DrmCompositor can promote to a plane. Which one a surface receives is
+/// decided per frame from its render-element state (see
+/// `render::send_dmabuf_feedbacks`).
+pub struct SurfaceDmabufFeedback {
+    pub render: DmabufFeedback,
+    pub scanout: DmabufFeedback,
+}
+
+fn surface_dmabuf_feedback(
+    compositor: &GbmDrmCompositor,
+    primary_formats: FormatSet,
+    primary_render_node: DrmNode,
+    surface_render_node: DrmNode,
+    surface_kms_node: DrmNode,
+) -> Result<SurfaceDmabufFeedback, std::io::Error> {
+    let surface = compositor.surface();
+    let planes = surface.planes();
+
+    let primary_plane_formats = surface.plane_info().formats.clone();
+    let primary_or_overlay_plane_formats = primary_plane_formats
+        .iter()
+        .chain(planes.overlay.iter().flat_map(|p| p.formats.iter()))
+        .copied()
+        .collect::<FormatSet>();
+
+    // Limit scanout tranches to formats we can also render from, so a buffer
+    // that fails the scanout test still has a composite fallback path.
+    let mut primary_scanout_formats = primary_plane_formats
+        .intersection(&primary_formats)
+        .copied()
+        .collect::<Vec<_>>();
+    let mut primary_or_overlay_scanout_formats = primary_or_overlay_plane_formats
+        .intersection(&primary_formats)
+        .copied()
+        .collect::<Vec<_>>();
+
+    // Cross-GPU scanout is only reliable with Linear buffers: iGPU+dGPU pairs
+    // can share non-Linear modifiers on paper yet scan out glitched frames
+    // (same workaround as another smithay-based compositor).
+    if surface_render_node != primary_render_node {
+        primary_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
+        primary_or_overlay_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
+    }
+
+    tracing::info!(
+        "dmabuf feedback for {surface_kms_node}: {} plane formats, {} render-node formats, \
+         scanout tranches {} + {}",
+        primary_plane_formats.iter().count(),
+        primary_formats.iter().count(),
+        primary_scanout_formats.len(),
+        primary_or_overlay_scanout_formats.len(),
+    );
+
+    let builder = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), primary_formats);
+
+    // Prefer primary-plane-only formats over primary-or-overlay: overlay
+    // planes are disabled in render_frame, so this raises the chance a
+    // client's buffer lands in the tranche that can actually scan out.
+    let scanout = builder
+        .clone()
+        .add_preference_tranche(
+            surface_kms_node.dev_id(),
+            TrancheFlags::Scanout,
+            primary_scanout_formats,
+            4u32..=6,
+        )
+        .add_preference_tranche(
+            surface_kms_node.dev_id(),
+            TrancheFlags::Scanout,
+            primary_or_overlay_scanout_formats,
+            4u32..=6,
+        )
+        .build()?;
+
+    // On the primary node the render path can scan out too — reuse the
+    // scanout feedback to avoid advertising duplicate tranches.
+    let render = if surface_render_node == primary_render_node {
+        scanout.clone()
+    } else {
+        builder.build()?
+    };
+
+    Ok(SurfaceDmabufFeedback { render, scanout })
+}
+
+/// Opaque handle to udev backend device data, stored in
+/// `DriftWm::udev_devices` keyed by KMS node. Rc-cloneable so the render loop
+/// and gamma-control handler can each grab an independent `RefCell` borrow
+/// without re-routing through DriftWm.
 #[derive(Clone)]
 pub(crate) struct UdevDevice(Rc<RefCell<DeviceData>>);
 
@@ -124,12 +276,12 @@ fn apply_gamma(
 impl UdevDevice {
     /// The CRTC driving `output`, for callers that hold output-keyed state and
     /// need to consult the CRTC-keyed frame bookkeeping.
-    pub(crate) fn crtc_for_output(&self, output: &Output) -> Option<crtc::Handle> {
+    pub(crate) fn crtc_for_output(&self, output: &Output) -> Option<CrtcKey> {
         let dev = self.0.borrow();
         dev.surfaces
             .iter()
             .find(|(_, s)| s.output == *output)
-            .map(|(crtc, _)| *crtc)
+            .map(|(crtc, _)| (dev.kms_node, *crtc))
     }
 
     /// Look up the per-output gamma LUT size. Prefers atomic GAMMA_LUT_SIZE;
@@ -169,9 +321,11 @@ impl UdevDevice {
 
 /// Tick animations once for all outputs, mark dirty CRTCs, then render.
 ///
-/// Reads the `UdevDevice` from `data.udev_device` (single owner). Cheap
-/// `Rc` clone so we hold an independent `RefCell` borrow without conflicting
-/// with mutations on `data`.
+/// Clones each device's `Rc` handle out of `data.udev_devices` first so a
+/// borrow stays independent of mutations on `data`. Global per-frame work
+/// (DPMS drain, mode changes, foreign-toplevel + output-management refresh)
+/// runs once and is routed to the owning device; dirty-marking and rendering
+/// iterate every device.
 pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // Fast path: nothing needs attention — skip all work when idle
     // A lock frame composes no background, so its chunks never resolve under it.
@@ -241,33 +395,91 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     data.render
         .evict_idle_capture_state(crate::state::monotonic_now());
 
-    let Some(device) = data.udev_device.clone() else {
+    // Clone the device handles out so each borrow is independent of `data`.
+    let devices: Vec<UdevDevice> = data.udev_devices.values().cloned().collect();
+    if devices.is_empty() {
         return;
-    };
+    }
 
-    // 1. Tick animations once for all outputs (before device borrow)
+    // 1. Tick animations once for all outputs (before device borrows)
     data.tick_all_animations();
 
     // After the tick, so a camera warp's motion and any cursor change it
     // implies go into this frame.
     data.refresh_pointer_focus();
 
-    let mut dev = device.0.borrow_mut();
-
-    // Skip all rendering when DRM is paused (VT switch away). Without this the
-    // event loop wakes constantly on client commits and spam-retries render,
-    // pegging a CPU and starving the rest of the system.
-    if !dev.drm.is_active() {
-        return;
-    }
-
     // 2. Drain pending DPMS transitions before animation marking so DPMS-off
-    //    outputs don't get re-dirtied below.
+    //    outputs don't get re-dirtied below. Each output lives on exactly one
+    //    device, so find the surface across all devices.
     if !data.pending_dpms.is_empty() {
         let pending: Vec<(Output, bool)> = data.pending_dpms.drain().collect();
         for (output, on) in &pending {
-            let Some((&crtc, surface)) = dev.surfaces.iter_mut().find(|(_, s)| s.output == *output)
-            else {
+            let mut handled = false;
+            for device in &devices {
+                let mut dev = device.0.borrow_mut();
+                let kms_node = dev.kms_node;
+                let Some((&crtc, surface)) =
+                    dev.surfaces.iter_mut().find(|(_, s)| s.output == *output)
+                else {
+                    continue;
+                };
+                let key: CrtcKey = (kms_node, crtc);
+                handled = true;
+                if *on {
+                    data.redraws_needed.insert(output.clone());
+                } else {
+                    let cleared = surface.compositor.clear();
+                    match cleared {
+                        Ok(()) => {
+                            // Only now is the panel dark and idle: smithay drops its
+                            // `pending_frame` inside a successful `clear`, so it holds
+                            // no flip in flight. The kernel can still deliver the
+                            // completion of one it forgot; the VBlank handler's DPMS
+                            // gate keeps that from rendering. Forgetting a flight that
+                            // is still in the air would let the render gate re-enter
+                            // `render_frame` inside the in-flight window and credit
+                            // the next VBlank to the wrong frame.
+                            data.redraws_needed.remove(output);
+                            data.frames_pending.remove(&key);
+                            data.rejected_flip_retried.remove(&key);
+                            if let Some(token) = data.estimated_vblank_timers.remove(&key) {
+                                data.loop_handle.remove(token);
+                            }
+                            // A dark panel satisfies the lock as well as a lock frame
+                            // does, and this output will never render again while it
+                            // is off — so an awaited one has to report in here or the
+                            // confirmation waits out the whole timeout for a frame
+                            // that cannot come.
+                            data.forget_lock_frame(key);
+                            data.stop_awaiting_lock_frame(output);
+                        }
+                        // The panel may still be lit on whatever it last scanned
+                        // out, which on the backstop path is precisely the frame
+                        // that was never a lock frame — confirming here would put
+                        // the desktop behind a `locked` event.
+                        Err(e) => {
+                            tracing::error!(
+                                "DPMS off: compositor.clear failed for '{}': {e:?} — leaving it \
+                                 lit and awaiting a lock frame",
+                                output.name()
+                            );
+                            // Recording an output as off when its panel is still lit
+                            // would freeze it out of the render gate forever. Put the
+                            // bookkeeping back on reality so the output keeps
+                            // rendering; the `refresh` below then tells the client
+                            // the output is still on. Only a lock retries from here —
+                            // its backstop asks again next pass (and skips outputs
+                            // already marked off, which is the other reason to undo
+                            // the mark). An ordinary `wlopm --off` gets this error
+                            // and nothing more.
+                            data.dpms_off_outputs.remove(output);
+                            data.redraws_needed.insert(output.clone());
+                        }
+                    }
+                }
+                break;
+            }
+            if !handled {
                 // No surface left to apply the transition to, and no later pass
                 // will find one — the request is simply lost. A lock is
                 // unaffected: an output goes surface-less by being removed, and
@@ -277,59 +489,6 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                     if *on { "on" } else { "off" },
                     output.name()
                 );
-                continue;
-            };
-            if *on {
-                data.redraws_needed.insert(output.clone());
-            } else {
-                let cleared = surface.compositor.clear();
-                match cleared {
-                    Ok(()) => {
-                        // Only now is the panel dark and idle: smithay drops its
-                        // `pending_frame` inside a successful `clear`, so it holds
-                        // no flip in flight. The kernel can still deliver the
-                        // completion of one it forgot; the VBlank handler's DPMS
-                        // gate keeps that from rendering. Forgetting a flight that
-                        // is still in the air would let the render gate re-enter
-                        // `render_frame` inside the in-flight window and credit
-                        // the next VBlank to the wrong frame.
-                        data.redraws_needed.remove(output);
-                        data.frames_pending.remove(&crtc);
-                        data.rejected_flip_retried.remove(&crtc);
-                        if let Some(token) = data.estimated_vblank_timers.remove(&crtc) {
-                            data.loop_handle.remove(token);
-                        }
-                        // A dark panel satisfies the lock as well as a lock frame
-                        // does, and this output will never render again while it
-                        // is off — so an awaited one has to report in here or the
-                        // confirmation waits out the whole timeout for a frame
-                        // that cannot come.
-                        data.forget_lock_frame(crtc);
-                        data.stop_awaiting_lock_frame(output);
-                    }
-                    // The panel may still be lit on whatever it last scanned
-                    // out, which on the backstop path is precisely the frame
-                    // that was never a lock frame — confirming here would put
-                    // the desktop behind a `locked` event.
-                    Err(e) => {
-                        tracing::error!(
-                            "DPMS off: compositor.clear failed for '{}': {e:?} — leaving it lit \
-                             and awaiting a lock frame",
-                            output.name()
-                        );
-                        // Recording an output as off when its panel is still lit
-                        // would freeze it out of the render gate forever. Put the
-                        // bookkeeping back on reality so the output keeps
-                        // rendering; the `refresh` below then tells the client
-                        // the output is still on. Only a lock retries from here —
-                        // its backstop asks again next pass (and skips outputs
-                        // already marked off, which is the other reason to undo
-                        // the mark). An ordinary `wlopm --off` gets this error
-                        // and nothing more.
-                        data.dpms_off_outputs.remove(output);
-                        data.redraws_needed.insert(output.clone());
-                    }
-                }
             }
         }
         // Broadcast mode events for client-initiated changes (already sent
@@ -337,31 +496,38 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         driftwm::protocols::output_power::OutputPowerState::refresh(data);
     }
 
-    // Mark outputs dirty for per-output animations.
+    // 3. Mark outputs dirty for per-output animations / pending chunk uploads,
+    //    across every active device.
     let renders_lock_frame = data.session_lock.renders_lock_frame();
-    for surface in dev.surfaces.values() {
-        if data.dpms_off_outputs.contains(&surface.output) {
+    for device in &devices {
+        let dev = device.0.borrow();
+        if !dev.drm.is_active() {
             continue;
         }
-        if data.output_has_active_animations(&surface.output) {
-            data.redraws_needed.insert(surface.output.clone());
-        }
-        // Chunked-bg with tiles still to upload: keep firing frames until the
-        // visible set fully resolves. Otherwise the loop idles after pan
-        // stops and blurry chunks stay covered by the fallback plane until
-        // unrelated damage (cursor, animation, client commit) wakes us.
-        if !renders_lock_frame
-            && let Some(cache) = data.render.cached_tile_chunks.get(&surface.output.name())
-            && cache.has_pending_loads()
-        {
-            data.redraws_needed.insert(surface.output.clone());
-        }
-        // Same for chunked shader-bake: refine sharp chunks after pan stops.
-        if !renders_lock_frame
-            && let Some(cache) = data.render.cached_shader_chunks.get(&surface.output.name())
-            && cache.has_pending_bakes()
-        {
-            data.redraws_needed.insert(surface.output.clone());
+        for surface in dev.surfaces.values() {
+            if data.dpms_off_outputs.contains(&surface.output) {
+                continue;
+            }
+            if data.output_has_active_animations(&surface.output) {
+                data.redraws_needed.insert(surface.output.clone());
+            }
+            // Chunked-bg with tiles still to upload: keep firing frames until the
+            // visible set fully resolves. Otherwise the loop idles after pan
+            // stops and blurry chunks stay covered by the fallback plane until
+            // unrelated damage (cursor, animation, client commit) wakes us.
+            if !renders_lock_frame
+                && let Some(cache) = data.render.cached_tile_chunks.get(&surface.output.name())
+                && cache.has_pending_loads()
+            {
+                data.redraws_needed.insert(surface.output.clone());
+            }
+            // Same for chunked shader-bake: refine sharp chunks after pan stops.
+            if !renders_lock_frame
+                && let Some(cache) = data.render.cached_shader_chunks.get(&surface.output.name())
+                && cache.has_pending_bakes()
+            {
+                data.redraws_needed.insert(surface.output.clone());
+            }
         }
     }
 
@@ -390,38 +556,60 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     crate::render::refresh_ext_workspaces(data);
 
     // 4a. Drain queued mode changes before re-notifying clients so the
-    // re-broadcast reflects the new mode state. Mode changes either come from
-    // wlr-output-management Apply or from config reload.
+    // re-broadcast reflects the new mode state. Mode changes come from
+    // wlr-output-management Apply or config reload. Each device claims the
+    // entries for outputs it owns and hands the rest back; anything left
+    // after every device had a look targets a gone output.
     if !data.pending_mode_changes.is_empty() {
-        // Borrow-split: iter_mut on `surfaces` reborrows the whole RefMut.
-        // Same pattern as the hotplug callback at line ~527.
-        let DeviceData { drm, surfaces, .. } = &mut *dev;
-        apply_pending_mode_changes(drm, surfaces, data);
+        let mut pending = std::mem::take(&mut data.pending_mode_changes);
+        for device in &devices {
+            if pending.is_empty() {
+                break;
+            }
+            let mut dev = device.0.borrow_mut();
+            let DeviceData { drm, surfaces, .. } = &mut *dev;
+            pending = apply_pending_mode_changes(drm, surfaces, data, pending);
+        }
+        for (name, _) in pending {
+            tracing::warn!("Mode change for '{name}' dropped: output no longer present");
+        }
     }
 
-    // 4b. Re-notify output management clients after apply_output_config
+    // 4b. Re-notify output management clients after apply_output_config,
+    //     aggregating heads across every device.
     if data.output_config_dirty {
         data.output_config_dirty = false;
-        let head_state = collect_output_state_from_surfaces(&dev.surfaces, &dev.drm);
+        let head_state = collect_all_head_states(data);
         driftwm::protocols::output_management::notify_changes::<DriftWm>(
             &mut data.output_management_state,
             head_state,
         );
     }
 
-    // Render outputs that need it.
-    for (&crtc, surface) in dev.surfaces.iter_mut() {
-        if data.dpms_off_outputs.contains(&surface.output) {
-            data.redraws_needed.remove(&surface.output);
+    // 5. Render outputs that need it, per device.
+    for device in &devices {
+        let mut dev = device.0.borrow_mut();
+        if !dev.drm.is_active() {
             continue;
         }
-        // An armed estimated-VBlank timer counts as waiting, like frames_pending:
-        // re-rendering before either resolves spins render_frame past refresh rate.
-        if data.redraws_needed.contains(&surface.output)
-            && !data.frames_pending.contains(&crtc)
-            && !data.estimated_vblank_timers.contains_key(&crtc)
-        {
-            render_frame(data, &mut surface.compositor, &surface.output, crtc);
+        let kms_node = dev.kms_node;
+        let Some(render_node) = dev.gfx.as_ref().map(|g| g.render_node) else {
+            continue;
+        };
+        for (&crtc, surface) in dev.surfaces.iter_mut() {
+            let key: CrtcKey = (kms_node, crtc);
+            if data.dpms_off_outputs.contains(&surface.output) {
+                data.redraws_needed.remove(&surface.output);
+                continue;
+            }
+            // An armed estimated-VBlank timer counts as waiting, like frames_pending:
+            // re-rendering before either resolves spins render_frame past refresh rate.
+            if data.redraws_needed.contains(&surface.output)
+                && !data.frames_pending.contains(&key)
+                && !data.estimated_vblank_timers.contains_key(&key)
+            {
+                render_frame(data, surface, key, render_node);
+            }
         }
     }
 }
@@ -588,7 +776,7 @@ fn take_startup_devices(libinput: &mut Libinput) -> Vec<InputEvent<LibinputInput
 pub fn init_udev(
     event_loop: &mut EventLoop<'static, DriftWm>,
     data: &mut DriftWm,
-) -> Result<UdevDevice, Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     // 1. Create libseat session
     let (mut session, session_notifier) = LibSeatSession::new()
         .map_err(|e| format!("Failed to create session (are you running from a TTY?): {e}"))?;
@@ -630,158 +818,103 @@ pub fn init_udev(
         return Err("No GPUs found".into());
     }
 
-    // 3. Try each GPU until one has connected displays
-    let open_flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
+    // 3. Open every usable GPU. The first that opens becomes the primary
+    // render GPU (candidate order puts the system primary first); the others'
+    // outputs scan out primary-rendered buffers via an implicit PRIME copy.
 
-    let (mut drm, drm_notifier, gbm, renderer, render_formats, render_node) = 'found: {
-        for path in &gpu_paths {
-            let node = match DrmNode::from_path(path) {
-                Ok(n) => n,
-                Err(e) => {
-                    tracing::debug!("{}: not a DRM node ({e}), skipping", path.display());
-                    continue;
-                }
-            };
-            if node.ty() != NodeType::Primary {
-                tracing::debug!("{}: not a primary node, skipping", path.display());
-                continue;
-            }
+    // Multi-GPU manager: one GLES renderer per render node, created lazily as
+    // nodes are added. The primary node's renderer is used for same-GPU work;
+    // outputs on other GPUs go through a cross-GPU MultiRenderer (PRIME copy).
+    let mut gpu_manager: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>> =
+        GpuManager::new(GbmGlesBackend::with_context_priority(ContextPriority::High))
+            .map_err(|e| format!("Failed to create GPU manager: {e}"))?;
 
-            let fd = match session.open(path, open_flags) {
-                Ok(fd) => fd,
-                Err(e) => {
-                    tracing::warn!("{}: failed to open ({e})", path.display());
-                    continue;
-                }
-            };
-            let device_fd = DrmDeviceFd::new(DeviceFd::from(fd));
-
-            // true = release existing CRTCs for a clean modeset (avoids conflicts
-            // with previous session's DRM state)
-            let (drm, drm_notifier) = match DrmDevice::new(device_fd.clone(), true) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    tracing::warn!("{}: failed to create DRM device ({e})", path.display());
-                    continue;
-                }
-            };
-
-            if !gpu_has_connected_displays(&drm) {
-                tracing::info!("{}: no connected displays, trying next GPU", path.display());
-                continue;
-            }
-
-            let gbm = match GbmDevice::new(device_fd.clone()) {
-                Ok(g) => g,
-                Err(e) => {
-                    tracing::warn!("{}: failed to create GBM device ({e})", path.display());
-                    continue;
-                }
-            };
-
-            let egl_display = match unsafe { EGLDisplay::new(gbm.clone()) } {
-                Ok(d) => d,
-                Err(e) => {
-                    tracing::warn!("{}: failed to create EGL display ({e})", path.display());
-                    continue;
-                }
-            };
-            // High priority lets the compositor's composite preempt a
-            // GPU-saturating client (shader compile, screen-share encode) instead
-            // of queuing behind it. EGL_IMG_context_priority is best-effort:
-            // smithay falls back to default priority if the extension is absent, and
-            // some drivers (notably NVIDIA) may only partially honor it.
-            let egl_context =
-                match EGLContext::new_with_priority(&egl_display, ContextPriority::High) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        tracing::warn!("{}: failed to create EGL context ({e})", path.display());
-                        continue;
-                    }
-                };
-            let render_formats: Vec<Format> = egl_context
-                .dmabuf_render_formats()
-                .iter()
-                .copied()
-                .filter(|f| {
-                    // Intel CCS modifiers increase display link bandwidth, which can
-                    // prevent high-res/high-refresh modes from working (e.g. ultrawides
-                    // that need DSC). Filter them out — the GPU falls back to
-                    // uncompressed framebuffers with no visual difference.
-                    let is_ccs = matches!(
-                        f.modifier,
-                        Modifier::I915_y_tiled_ccs
-                            | Modifier::I915_y_tiled_gen12_rc_ccs
-                            | Modifier::I915_y_tiled_gen12_mc_ccs
-                            // Yf_TILED_CCS
-                            | Modifier::Unrecognized(0x100000000000005)
-                            // Y_TILED_GEN12_RC_CCS_CC
-                            | Modifier::Unrecognized(0x100000000000008)
-                            // 4_TILED_DG2_RC_CCS
-                            | Modifier::Unrecognized(0x10000000000000a)
-                            // 4_TILED_DG2_MC_CCS
-                            | Modifier::Unrecognized(0x10000000000000b)
-                            // 4_TILED_DG2_RC_CCS_CC
-                            | Modifier::Unrecognized(0x10000000000000c)
-                    );
-                    !is_ccs
-                })
-                .collect();
-            let renderer =
-                match unsafe { smithay::backend::renderer::gles::GlesRenderer::new(egl_context) } {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::warn!("{}: failed to create GLES renderer ({e})", path.display());
-                        continue;
-                    }
-                };
-
-            // Ask EGL/Mesa for the actual rendering device — on split-DRM
-            // systems the KMS node we opened has no render node, but Mesa
-            // routes rendering through the right GPU under the hood. We need
-            // to advertise that GPU's render node to clients (`zwp_linux_dmabuf_v1`
-            // feedback, xdph-wlr) so they don't crash trying to use the
-            // display-only node.
-            let render_node = EGLDevice::device_for_display(&egl_display)
-                .ok()
-                .and_then(|d| d.try_get_render_node().ok().flatten())
-                .or_else(|| node.node_with_type(NodeType::Render).and_then(|n| n.ok()))
-                .unwrap_or_else(|| {
-                    tracing::warn!(
-                        "could not resolve a DRM render node; falling back to KMS node {node:?} \
-                         — capture clients may misbehave"
-                    );
-                    node
-                });
-
-            tracing::info!("Using GPU: {}", path.display());
-            break 'found (
-                drm,
-                drm_notifier,
-                gbm,
-                renderer,
-                render_formats,
-                render_node,
-            );
+    // The configured render GPU is tried first; the first GPU whose graphics
+    // stack initialises becomes the primary. With `gpus = "render"` nothing
+    // else is opened, so other GPUs are never woken. Otherwise the remaining
+    // GPUs keep only their DRM fd open until an output needs them: an EGL
+    // context on an NVIDIA dGPU keeps it out of runtime suspend.
+    let render_only = data.config.backend.gpus == GpuScope::RenderOnly;
+    let (gpu_paths, unmatched) = super::gpu_select::order_candidates(
+        gpu_paths,
+        &data.config.backend.render_gpu,
+        super::gpu_select::classify,
+    );
+    if let Some(msg) = unmatched {
+        tracing::warn!("{msg}");
+    }
+    let mut primary: Option<OpenedGpu> = None;
+    let mut secondary: Vec<OpenedGpu> = Vec::new();
+    for path in &gpu_paths {
+        if primary.is_some() && render_only {
+            break;
         }
-        return Err("No GPU with connected displays found (are you running from a TTY?)".into());
+        let Some(mut gpu) = open_drm(&mut session, path) else {
+            continue;
+        };
+        if primary.is_none() {
+            match init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd) {
+                Some(gfx) => {
+                    tracing::info!(
+                        "Primary render GPU: {} (render node {})",
+                        gpu.node,
+                        gfx.render_node
+                    );
+                    gpu.gfx = Some(gfx);
+                    primary = Some(gpu);
+                    continue;
+                }
+                None if render_only => continue,
+                None => {}
+            }
+        }
+        tracing::info!("Secondary GPU: {}", path.display());
+        secondary.push(gpu);
+    }
+    let Some(primary) = primary else {
+        return Err("No usable GPU found (are you running from a TTY?)".into());
     };
+    let mut opened = vec![primary];
+    opened.extend(secondary);
+    let primary_gfx = opened[0].gfx.as_ref().unwrap();
+    let primary_render_node = primary_gfx.render_node;
+    let primary_render_formats = primary_gfx.render_formats.clone();
 
     // 4. Store renderer on state + create DMA-BUF global
-    data.backend = Some(Backend::Udev(Box::new(renderer)));
-    let formats = data.backend.as_mut().unwrap().renderer().dmabuf_formats();
-    data.render_device = Some(render_node.dev_id());
+    data.backend = Some(Backend::Udev(Box::new(UdevRenderer {
+        gpu_manager,
+        primary_render_node,
+        secondary_render_nodes: HashSet::new(),
+    })));
+    let formats = data
+        .backend
+        .as_mut()
+        .unwrap()
+        .with_renderer(|r| r.dmabuf_formats())
+        .expect("primary renderer available at init");
+    data.render_device = Some(primary_render_node.dev_id());
     // Capture clients allocate buffers we render INTO, so advertise the
     // render-target set (already CCS-filtered above) — not the wider
     // import set, which can include formats we can't bind as a target.
-    data.render_dmabuf_formats = Some(render_formats.iter().copied().collect());
-    let default_feedback = DmabufFeedbackBuilder::new(render_node.dev_id(), formats)
+    data.render_dmabuf_formats = Some(primary_render_formats.iter().copied().collect());
+    let default_feedback = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), formats)
         .build()
         .expect("failed to build dmabuf feedback");
     let dmabuf_global = data
         .dmabuf_state
         .create_global_with_default_feedback::<DriftWm>(&data.display_handle, &default_feedback);
     data.dmabuf_global = Some(dmabuf_global);
+
+    // Compile the chrome and blur shaders on the primary renderer before any
+    // frame renders (attach_gpu below queues the first frames); the background
+    // builds lazily per output on its first frame.
+    {
+        let mut backend = data.backend.take().unwrap();
+        backend
+            .with_renderer(|r| data.render.compile_shaders(r))
+            .expect("primary renderer available at init");
+        data.backend = Some(backend);
+    }
 
     // 5. Set up libinput
     let libinput_session = LibinputSessionInterface::from(session.clone());
@@ -805,133 +938,18 @@ pub fn init_udev(
     // Store session on state so keyboard handler can call change_vt()
     data.session = Some(session);
 
-    // 6. Scan connectors and set up outputs
-    log_drm_connectors(&drm);
-
-    let mut drm_scanner = DrmScanner::new();
-    let scan_result = drm_scanner.scan_connectors(&drm)?;
-    let mut device_surfaces: HashMap<crtc::Handle, SurfaceData> = HashMap::new();
-    let saved_output_state = data.saved_camera_state();
-
-    for event in scan_result {
-        match event {
-            DrmScanEvent::Connected {
-                connector,
-                crtc: Some(crtc),
-            } => {
-                tracing::info!(
-                    "Connector connected: {}-{} (CRTC {:?})",
-                    connector.interface().as_str(),
-                    connector.interface_id(),
-                    crtc,
-                );
-                let dh = data.display_handle.clone();
-                if let Some(surface_data) =
-                    create_surface(&mut drm, &gbm, &render_formats, &connector, crtc, &dh, data)
-                {
-                    data.output_connected(&surface_data.output, &saved_output_state);
-                    device_surfaces.insert(crtc, surface_data);
-                }
-            }
-            DrmScanEvent::Connected {
-                connector,
-                crtc: None,
-            } => {
-                tracing::warn!(
-                    "Connector {}-{} has no available CRTC",
-                    connector.interface().as_str(),
-                    connector.interface_id()
-                );
-            }
-            DrmScanEvent::Disconnected { connector, crtc } => {
-                tracing::debug!(
-                    "Connector {}-{} disconnected (CRTC {:?})",
-                    connector.interface().as_str(),
-                    connector.interface_id(),
-                    crtc,
-                );
-            }
-            _ => {}
-        }
-    }
-
-    if device_surfaces.is_empty() {
-        return Err("Display connected but failed to create DRM surfaces".into());
-    }
-
-    // 7. Compile the chrome and blur shaders (the background builds lazily per
-    // output on its first frame)
-    data.render
-        .compile_shaders(data.backend.as_mut().unwrap().renderer());
-
-    // 8. Build shared device state (Rc<RefCell<>> for safe sharing across calloop closures)
-    let device = Rc::new(RefCell::new(DeviceData {
-        drm,
-        gbm,
-        drm_scanner,
-        surfaces: device_surfaces,
-        render_formats,
-        libinput,
-        rescan_on_resume: false,
-    }));
-
-    // 9. Register DRM event source (VBlank handler)
-    let device_for_drm = Rc::clone(&device);
-    event_loop
-        .handle()
-        .insert_source(drm_notifier, move |event, meta, data: &mut DriftWm| {
-            let mut dev = device_for_drm.borrow_mut();
-            match event {
-                DrmEvent::VBlank(crtc) => {
-                    let Some(surface) = dev.surfaces.get_mut(&crtc) else {
-                        return;
-                    };
-                    match surface.compositor.frame_submitted() {
-                        Ok(Some(mut feedback)) => {
-                            deliver_presentation(&mut feedback, &surface.output, meta.as_ref());
-                        }
-                        Ok(None) => {}
-                        Err(e) => tracing::warn!("frame_submitted error: {e:?}"),
-                    }
-                    data.frames_pending.remove(&crtc);
-                    // The VBlank event itself is the proof the frame flipped —
-                    // `frame_submitted` returning `Ok(None)` is a real flip that
-                    // simply carries no feedback.
-                    if data.lock_frame_queued.remove(&crtc) {
-                        data.lock_frame_on_screen.insert(crtc);
-                        data.stop_awaiting_lock_frame(&surface.output);
-                    } else {
-                        data.lock_frame_on_screen.remove(&crtc);
-                    }
-                    // Real VBlank beat any estimated-VBlank timer we might have armed.
-                    if let Some(token) = data.estimated_vblank_timers.remove(&crtc) {
-                        data.loop_handle.remove(token);
-                    }
-                    // A flip `clear` forgot still completes here, and so does an
-                    // ordinary one landing between a DPMS-off request and its drain.
-                    if data.dpms_off_outputs.contains(&surface.output) {
-                        data.redraws_needed.remove(&surface.output);
-                    } else if data.redraws_needed.contains(&surface.output) {
-                        render_frame(data, &mut surface.compositor, &surface.output, crtc);
-                    }
-                }
-                DrmEvent::Error(err) => {
-                    tracing::error!("DRM error: {err}");
-                }
-            }
-        })?;
-
-    // 10. Register session notifier (VT switching)
-    let device_for_session = Rc::clone(&device);
+    // 6. Register session notifier (VT switching). Pauses/resumes every DRM
+    // device; libinput is seat-wide, so the one handle moves into the closure.
     event_loop
         .handle()
         .insert_source(session_notifier, move |event, _, data: &mut DriftWm| {
-            let mut dev = device_for_session.borrow_mut();
             match event {
                 SessionEvent::PauseSession => {
                     tracing::info!("Session paused (VT switch away)");
-                    dev.libinput.suspend();
-                    dev.drm.pause();
+                    libinput.suspend();
+                    for device in data.udev_devices.values() {
+                        device.0.borrow_mut().drm.pause();
+                    }
                     for (_, token) in data.estimated_vblank_timers.drain() {
                         data.loop_handle.remove(token);
                     }
@@ -944,12 +962,8 @@ pub fn init_udev(
                 }
                 SessionEvent::ActivateSession => {
                     tracing::info!("Session resumed (VT switch back)");
-                    if dev.libinput.resume().is_err() {
+                    if libinput.resume().is_err() {
                         tracing::warn!("Failed to resume libinput");
-                    }
-                    if let Err(e) = dev.drm.activate(false) {
-                        tracing::error!("Failed to activate DRM: {e}");
-                        return;
                     }
                     // VBlanks for pre-switch frames never arrive, so nothing
                     // would ever retire their provenance either.
@@ -970,154 +984,436 @@ pub fn init_udev(
                     data.dpms_off_outputs.clear();
                     data.pending_dpms.clear();
                     driftwm::protocols::output_power::OutputPowerState::refresh(data);
-                    let DeviceData {
-                        drm,
-                        surfaces,
-                        rescan_on_resume,
-                        ..
-                    } = &mut *dev;
-                    // The kernel refuses a per-surface commit while the other VT still routes
-                    // its connector or CRTC elsewhere; only a device-wide reset clears that. A
-                    // legacy modeset moves the connector by itself.
-                    if drm.is_atomic() {
-                        let ours: Vec<_> = surfaces
-                            .iter()
-                            .map(|(&crtc, s)| (s.connector, crtc))
-                            .collect();
-                        let changes = match kernel_routes(drm) {
-                            Ok(routes) => {
-                                routing_changes(&ours, &routes, |c| connector_name(drm, c))
-                            }
-                            Err(e) => vec![format!("connectors unreadable ({e})")],
-                        };
-                        if !changes.is_empty() {
-                            tracing::info!(
-                                "Display routing changed while away: {}; resetting all outputs",
-                                changes.join(", ")
-                            );
-                            if let Err(e) = drm.reset_state() {
-                                tracing::warn!("Failed to reset DRM device state: {e}");
-                            }
+                    let devices: Vec<UdevDevice> = data.udev_devices.values().cloned().collect();
+                    for device in &devices {
+                        let mut dev = device.0.borrow_mut();
+                        if let Err(e) = dev.drm.activate(false) {
+                            tracing::error!("Failed to activate DRM: {e}");
+                            continue;
                         }
-                    }
-                    use smithay::reexports::drm::control::Device as _;
-                    for (&crtc, surface) in surfaces.iter_mut() {
-                        if let Err(e) = surface.compositor.reset_state() {
-                            tracing::warn!("Failed to reset DRM surface state: {e}");
-                        }
-                        let _ = surface.compositor.frame_submitted();
-                        if let Some(ramp) = surface.pending_gamma_change.take() {
-                            if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
-                                tracing::warn!(
-                                    "failed to re-apply gamma on session resume for crtc {crtc:?}"
+                        let kms_node = dev.kms_node;
+                        let render_node = dev.gfx.as_ref().map(|g| g.render_node);
+                        let DeviceData {
+                            drm,
+                            surfaces,
+                            rescan_on_resume,
+                            ..
+                        } = &mut *dev;
+                        // The kernel refuses a per-surface commit while the other VT still routes
+                        // its connector or CRTC elsewhere; only a device-wide reset clears that. A
+                        // legacy modeset moves the connector by itself.
+                        if drm.is_atomic() {
+                            let ours: Vec<_> = surfaces
+                                .iter()
+                                .map(|(&crtc, s)| (s.connector, crtc))
+                                .collect();
+                            let changes = match kernel_routes(drm) {
+                                Ok(routes) => {
+                                    routing_changes(&ours, &routes, |c| connector_name(drm, c))
+                                }
+                                Err(e) => vec![format!("connectors unreadable ({e})")],
+                            };
+                            if !changes.is_empty() {
+                                tracing::info!(
+                                    "Display routing changed while away: {}; resetting all outputs",
+                                    changes.join(", ")
                                 );
-                            }
-                        } else if let Some(gp) = &mut surface.gamma_props
-                            && gp.has_previous_blob()
-                        {
-                            // VT switch clears CRTC gamma to default. Re-apply
-                            // the last-set blob so a tint set before the switch
-                            // doesn't silently vanish until the client re-polls.
-                            // Legacy path has no equivalent — kernel doesn't
-                            // retain the ramp and we don't shadow it.
-                            if gp.restore_gamma(drm).is_none() {
-                                tracing::warn!(
-                                    "failed to restore gamma on session resume for crtc {crtc:?}"
-                                );
+                                if let Err(e) = drm.reset_state() {
+                                    tracing::warn!("Failed to reset DRM device state: {e}");
+                                }
                             }
                         }
-                        // A monitor unplugged while away gets no frame: its flip event could
-                        // reach a new surface the scan below puts on the same CRTC. The status
-                        // is the kernel's last known one, read without probing. A stale
-                        // "connected" takes the ordinary path; a stale "disconnected" is
-                        // corrected by the scan below and the redraw mark.
-                        if drm
-                            .get_connector(surface.connector, false)
-                            .map_or(true, |info| info.state() == connector::State::Disconnected)
-                        {
-                            *rescan_on_resume = true;
-                            data.redraws_needed.insert(surface.output.clone());
-                        } else {
-                            render_frame(data, &mut surface.compositor, &surface.output, crtc);
+                        use smithay::reexports::drm::control::Device as _;
+                        for (&crtc, surface) in surfaces.iter_mut() {
+                            if let Err(e) = surface.compositor.reset_state() {
+                                tracing::warn!("Failed to reset DRM surface state: {e}");
+                            }
+                            let _ = surface.compositor.frame_submitted();
+                            if let Some(ramp) = surface.pending_gamma_change.take() {
+                                if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
+                                    tracing::warn!(
+                                        "failed to re-apply gamma on session resume for crtc {crtc:?}"
+                                    );
+                                }
+                            } else if let Some(gp) = &mut surface.gamma_props
+                                && gp.has_previous_blob()
+                            {
+                                // VT switch clears CRTC gamma to default. Re-apply
+                                // the last-set blob so a tint set before the switch
+                                // doesn't silently vanish until the client re-polls.
+                                // Legacy path has no equivalent — kernel doesn't
+                                // retain the ramp and we don't shadow it.
+                                if gp.restore_gamma(drm).is_none() {
+                                    tracing::warn!(
+                                        "failed to restore gamma on session resume for crtc {crtc:?}"
+                                    );
+                                }
+                            }
+                            // A monitor unplugged while away gets no frame: its flip event could
+                            // reach a new surface the scan below puts on the same CRTC. The status
+                            // is the kernel's last known one, read without probing. A stale
+                            // "connected" takes the ordinary path; a stale "disconnected" is
+                            // corrected by the scan below and the redraw mark.
+                            if drm
+                                .get_connector(surface.connector, false)
+                                .map_or(true, |info| info.state() == connector::State::Disconnected)
+                            {
+                                *rescan_on_resume = true;
+                                data.redraws_needed.insert(surface.output.clone());
+                            } else if let Some(render_node) = render_node {
+                                render_frame(data, surface, (kms_node, crtc), render_node);
+                            }
                         }
-                    }
-                    // After the loop: a new surface's first commit has to follow the
-                    // routing reset, and the loop's `frame_submitted` would retire the
-                    // frame it has just queued.
-                    if std::mem::take(&mut dev.rescan_on_resume) {
-                        rescan_connectors(&mut dev, data);
+                        // After the loop: a new surface's first commit has to follow the
+                        // routing reset, and the loop's `frame_submitted` would retire the
+                        // frame it has just queued.
+                        let rescan = std::mem::take(&mut dev.rescan_on_resume);
+                        drop(dev);
+                        if rescan {
+                            scan_device_connectors(data, device);
+                        }
                     }
                 }
             }
         })?;
 
-    // 11. Register udev backend for hotplug
-    let device_for_hotplug = Rc::clone(&device);
+    // 7. Register udev backend for hotplug (connectors AND whole GPUs)
     let udev_dispatcher = Dispatcher::new(
         udev_backend,
-        move |event: UdevEvent, _, data: &mut DriftWm| {
-            let mut dev = device_for_hotplug.borrow_mut();
-            match event {
-                UdevEvent::Changed { device_id } => {
-                    tracing::debug!("Udev device changed: {device_id:?}");
-                    if dev.drm.is_active() {
-                        rescan_connectors(&mut dev, data);
-                    } else {
-                        // A scan now would record a new connector but create no
-                        // surface for it, and the scanner reports a connector
-                        // only when its state changes: it would stay dark until
-                        // replugged.
-                        tracing::debug!(
-                            "Display change while the session is paused; scanning connectors \
-                             when it resumes"
-                        );
-                        dev.rescan_on_resume = true;
-                    }
+        move |event: UdevEvent, _, data: &mut DriftWm| match event {
+            UdevEvent::Changed { device_id } => {
+                let Ok(node) = DrmNode::from_dev_id(device_id) else {
+                    return;
+                };
+                let Some(device) = data.udev_devices.get(&node).cloned() else {
+                    tracing::debug!("udev change for unknown device {device_id:?}");
+                    return;
+                };
+                tracing::debug!("Udev device changed: {device_id:?}");
+                scan_device_connectors(data, &device);
+            }
+            UdevEvent::Added { device_id, path } => {
+                let Ok(node) = DrmNode::from_dev_id(device_id) else {
+                    return;
+                };
+                if data.udev_devices.contains_key(&node) {
+                    return;
                 }
-                UdevEvent::Added { device_id: _, path } => {
-                    tracing::info!("Udev device added: {path:?} (ignoring — single GPU)");
-                }
-                UdevEvent::Removed { device_id } => {
-                    tracing::info!("Udev device removed: {device_id:?}");
-                }
+                tracing::info!("Udev device added: {}", path.display());
+                gpu_added(data, &path);
+            }
+            UdevEvent::Removed { device_id } => {
+                let Ok(node) = DrmNode::from_dev_id(device_id) else {
+                    return;
+                };
+                gpu_removed(data, node);
             }
         },
     );
     event_loop.handle().register_dispatcher(udev_dispatcher)?;
 
-    // 12. Seed active_outputs and queue initial render
-    {
-        let mut dev = device.borrow_mut();
-        for (&crtc, surface) in dev.surfaces.iter_mut() {
-            data.active_outputs.insert(surface.output.clone());
-            render_frame(data, &mut surface.compositor, &surface.output, crtc);
-        }
-        // 13. Notify output management clients of initial state
-        let head_state = collect_output_state_from_surfaces(&dev.surfaces, &dev.drm);
-        driftwm::protocols::output_management::notify_changes::<DriftWm>(
-            &mut data.output_management_state,
-            head_state,
-        );
+    // 8. Attach every opened GPU: registers its VBlank source, scans its
+    // connectors, creates outputs and queues their first frames.
+    for gpu in opened {
+        attach_gpu(data, gpu);
     }
 
-    Ok(UdevDevice(device))
+    let total_surfaces: usize = data
+        .udev_devices
+        .values()
+        .map(|d| d.0.borrow().surfaces.len())
+        .sum();
+    if total_surfaces == 0 {
+        return Err("No GPU with connected displays found (are you running from a TTY?)".into());
+    }
+
+    Ok(())
 }
 
-/// Lights the connectors that appeared since the last scan, and an unlit one
-/// whose mode list changed (a lit one keeps its mode, with a warning if the new
-/// list lacks it), tears down the ones that left, then tells output-management
-/// clients. Takes the device, not its `RefCell`: both callers already hold the
-/// borrow, and a second would panic.
-fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
-    let DeviceData {
-        ref mut drm_scanner,
-        ref mut drm,
-        ref gbm,
-        ref render_formats,
-        ref mut surfaces,
-        ..
-    } = *dev;
-    if let Ok(scan_result) = drm_scanner.scan_connectors(&*drm) {
+/// A DRM device opened but not yet attached to the event loop or scanned for
+/// outputs. `gfx` is `None` for GPUs that initialise lazily.
+struct OpenedGpu {
+    node: DrmNode,
+    drm: DrmDevice,
+    drm_notifier: DrmDeviceNotifier,
+    drm_fd: DrmDeviceFd,
+    gfx: Option<DeviceGfx>,
+}
+
+/// Open one DRM device (no EGL/GBM yet). Returns `None` (with a log line) on
+/// any failure so callers can skip to the next candidate.
+fn open_drm(session: &mut LibSeatSession, path: &Path) -> Option<OpenedGpu> {
+    let open_flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
+
+    let node = match DrmNode::from_path(path) {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::debug!("{}: not a DRM node ({e}), skipping", path.display());
+            return None;
+        }
+    };
+    if node.ty() != NodeType::Primary {
+        tracing::debug!("{}: not a primary node, skipping", path.display());
+        return None;
+    }
+
+    let fd = match session.open(path, open_flags) {
+        Ok(fd) => fd,
+        Err(e) => {
+            tracing::warn!("{}: failed to open ({e})", path.display());
+            return None;
+        }
+    };
+    let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+
+    // true = release existing CRTCs for a clean modeset (avoids conflicts
+    // with previous session's DRM state)
+    let (drm, drm_notifier) = match DrmDevice::new(drm_fd.clone(), true) {
+        Ok(pair) => pair,
+        Err(e) => {
+            tracing::warn!("{}: failed to create DRM device ({e})", path.display());
+            return None;
+        }
+    };
+
+    Some(OpenedGpu {
+        node,
+        drm,
+        drm_notifier,
+        drm_fd,
+        gfx: None,
+    })
+}
+
+/// Create the GBM device, probe EGL and register the render node with the GPU
+/// manager. Returns `None` (with a log line) on failure.
+fn init_gfx(
+    gpu_manager: &mut GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
+    node: DrmNode,
+    drm_fd: &DrmDeviceFd,
+) -> Option<DeviceGfx> {
+    let gbm = match GbmDevice::new(drm_fd.clone()) {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::warn!("{node}: failed to create GBM device ({e})");
+            return None;
+        }
+    };
+
+    let egl_display = match unsafe { EGLDisplay::new(gbm.clone()) } {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!("{node}: failed to create EGL display ({e})");
+            return None;
+        }
+    };
+    if EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software()) {
+        tracing::warn!("{node}: software EGL device, skipping");
+        return None;
+    }
+    // High priority lets the compositor's composite preempt a
+    // GPU-saturating client (shader compile, screen-share encode) instead
+    // of queuing behind it. EGL_IMG_context_priority is best-effort:
+    // smithay falls back to default priority if the extension is absent, and
+    // some drivers (notably NVIDIA) may only partially honor it.
+    let egl_context = match EGLContext::new_with_priority(&egl_display, ContextPriority::High) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("{}: failed to create EGL context ({e})", node);
+            return None;
+        }
+    };
+    let render_formats: Vec<Format> = egl_context
+        .dmabuf_render_formats()
+        .iter()
+        .copied()
+        .filter(|f| {
+            // Intel CCS modifiers increase display link bandwidth, which can
+            // prevent high-res/high-refresh modes from working (e.g. ultrawides
+            // that need DSC). Filter them out — the GPU falls back to
+            // uncompressed framebuffers with no visual difference.
+            let is_ccs = matches!(
+                f.modifier,
+                Modifier::I915_y_tiled_ccs
+                    | Modifier::I915_y_tiled_gen12_rc_ccs
+                    | Modifier::I915_y_tiled_gen12_mc_ccs
+                    // Yf_TILED_CCS
+                    | Modifier::Unrecognized(0x100000000000005)
+                    // Y_TILED_GEN12_RC_CCS_CC
+                    | Modifier::Unrecognized(0x100000000000008)
+                    // 4_TILED_DG2_RC_CCS
+                    | Modifier::Unrecognized(0x10000000000000a)
+                    // 4_TILED_DG2_MC_CCS
+                    | Modifier::Unrecognized(0x10000000000000b)
+                    // 4_TILED_DG2_RC_CCS_CC
+                    | Modifier::Unrecognized(0x10000000000000c)
+            );
+            !is_ccs
+        })
+        .collect();
+    // Ask EGL/Mesa for the actual rendering device — on split-DRM
+    // systems the KMS node we opened has no render node, but Mesa
+    // routes rendering through the right GPU under the hood. We need
+    // to advertise that GPU's render node to clients (`zwp_linux_dmabuf_v1`
+    // feedback, xdph-wlr) so they don't crash trying to use the
+    // display-only node.
+    let render_node = EGLDevice::device_for_display(&egl_display)
+        .ok()
+        .and_then(|d| d.try_get_render_node().ok().flatten())
+        .or_else(|| node.node_with_type(NodeType::Render).and_then(|n| n.ok()))
+        .unwrap_or_else(|| {
+            tracing::warn!(
+                "could not resolve a DRM render node; falling back to KMS node {node:?} \
+                 — capture clients may misbehave"
+            );
+            node
+        });
+
+    // Drop the probe context before handing the GBM device to the GPU
+    // manager, which creates its own EGL display + GLES renderer for the
+    // render node (avoids two high-priority contexts on the same device).
+    // add_node is a no-op if another KMS device already registered this
+    // render node (split-DRM boards routing through one render GPU).
+    drop(egl_context);
+    if let Err(e) = gpu_manager.as_mut().add_node(render_node, gbm.clone()) {
+        tracing::warn!("{node}: failed to add render node to GPU manager ({e})");
+        return None;
+    }
+    // add_node only records the node; the GLES renderer is built on first use
+    // and a failure there is otherwise silent. Build it now so a broken
+    // secondary GPU is rejected here instead of retried on every frame.
+    if let Err(e) = gpu_manager.single_renderer(&render_node) {
+        tracing::warn!("{node}: GLES renderer unavailable on {render_node} ({e:?})");
+        gpu_manager.as_mut().remove_node(&render_node);
+        let _ = gpu_manager.devices();
+        return None;
+    }
+
+    Some(DeviceGfx {
+        gbm,
+        render_node,
+        render_formats,
+    })
+}
+
+/// Wire an opened GPU into the compositor: register its VBlank event source,
+/// store it in `udev_devices`, and scan its connectors (creating outputs and
+/// queuing their first frames).
+fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
+    let OpenedGpu {
+        node,
+        drm,
+        drm_notifier,
+        drm_fd,
+        gfx,
+    } = gpu;
+
+    log_drm_connectors(&drm);
+
+    let device = UdevDevice(Rc::new(RefCell::new(DeviceData {
+        kms_node: node,
+        drm,
+        drm_fd,
+        gfx,
+        drm_scanner: DrmScanner::new(),
+        scan_retries: 0,
+        surfaces: HashMap::new(),
+        drm_token: None,
+        rescan_on_resume: false,
+    })));
+
+    let device_for_drm = device.clone();
+    let token =
+        data.loop_handle
+            .insert_source(drm_notifier, move |event, meta, data: &mut DriftWm| {
+                let mut dev = device_for_drm.0.borrow_mut();
+                let kms_node = dev.kms_node;
+                let Some(render_node) = dev.gfx.as_ref().map(|g| g.render_node) else {
+                    return;
+                };
+                match event {
+                    DrmEvent::VBlank(crtc) => {
+                        let key: CrtcKey = (kms_node, crtc);
+                        let Some(surface) = dev.surfaces.get_mut(&crtc) else {
+                            return;
+                        };
+                        match surface.compositor.frame_submitted() {
+                            Ok(Some(mut feedback)) => {
+                                deliver_presentation(&mut feedback, &surface.output, meta.as_ref());
+                            }
+                            Ok(None) => {}
+                            Err(e) => tracing::warn!("frame_submitted error: {e:?}"),
+                        }
+                        data.frames_pending.remove(&key);
+                        // The VBlank event itself is the proof the frame flipped —
+                        // `frame_submitted` returning `Ok(None)` is a real flip that
+                        // simply carries no feedback.
+                        if data.lock_frame_queued.remove(&key) {
+                            data.lock_frame_on_screen.insert(key);
+                            data.stop_awaiting_lock_frame(&surface.output);
+                        } else {
+                            data.lock_frame_on_screen.remove(&key);
+                        }
+                        // Real VBlank beat any estimated-VBlank timer we might have armed.
+                        if let Some(token) = data.estimated_vblank_timers.remove(&key) {
+                            data.loop_handle.remove(token);
+                        }
+                        // A flip `clear` forgot still completes here, and so does an
+                        // ordinary one landing between a DPMS-off request and its drain.
+                        if data.dpms_off_outputs.contains(&surface.output) {
+                            data.redraws_needed.remove(&surface.output);
+                        } else if data.redraws_needed.contains(&surface.output) {
+                            render_frame(data, surface, (kms_node, crtc), render_node);
+                        }
+                    }
+                    DrmEvent::Error(err) => {
+                        tracing::error!("DRM error: {err}");
+                    }
+                }
+            });
+    match token {
+        Ok(token) => device.0.borrow_mut().drm_token = Some(token),
+        Err(e) => tracing::error!("Failed to register DRM event source for {node}: {e}"),
+    }
+
+    data.udev_devices.insert(node, device.clone());
+    scan_device_connectors(data, &device);
+}
+
+/// Rescan a device's connectors, creating surfaces for newly connected ones
+/// and tearing down disconnected ones. Shared between initial attach and
+/// udev change events.
+fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) {
+    {
+        let mut dev = device.0.borrow_mut();
+        if !dev.drm.is_active() {
+            // A scan now would record a new connector but create no surface for
+            // it, and the scanner reports a connector only when its state
+            // changes: it would stay dark until replugged.
+            tracing::debug!(
+                "Display change while the session is paused; scanning connectors when it resumes"
+            );
+            dev.rescan_on_resume = true;
+            return;
+        }
+        let DeviceData {
+            kms_node,
+            ref mut drm_scanner,
+            ref mut scan_retries,
+            ref mut drm,
+            ref drm_fd,
+            ref mut gfx,
+            ref mut surfaces,
+            ..
+        } = *dev;
+        let scan_result = match drm_scanner.scan_connectors(&*drm) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("Failed to scan connectors: {e}");
+                return;
+            }
+        };
+        let mut retry = false;
         for scan_event in scan_result {
             let modes_changed = matches!(scan_event, DrmScanEvent::Changed { .. });
             match scan_event {
@@ -1158,70 +1454,265 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
                         continue;
                     }
                     tracing::info!(
-                        "Hotplug: {}-{} {}",
-                        connector.interface().as_str(),
-                        connector.interface_id(),
+                        "Connector {}: {}-{} (CRTC {:?})",
                         if modes_changed {
                             "modes changed"
                         } else {
                             "connected"
-                        }
+                        },
+                        connector.interface().as_str(),
+                        connector.interface_id(),
+                        crtc,
                     );
-                    // Placeholders are retired inside output_connected,
-                    // after create_surface — the sequence is synchronous
-                    // within this handler, so active_output() never
-                    // observes a gap.
+                    if gfx.is_none() {
+                        let Some(Backend::Udev(udev)) = data.backend.as_mut() else {
+                            continue;
+                        };
+                        *gfx = init_gfx(&mut udev.gpu_manager, kms_node, drm_fd);
+                        if let Some(g) = gfx.as_ref()
+                            && g.render_node != udev.primary_render_node
+                        {
+                            udev.secondary_render_nodes.insert(g.render_node);
+                        }
+                    }
+                    let Some(DeviceGfx {
+                        gbm,
+                        render_node,
+                        render_formats,
+                    }) = gfx.as_ref()
+                    else {
+                        tracing::warn!("{kms_node}: graphics init failed for this connector");
+                        retry = true;
+                        continue;
+                    };
+                    let render_node = *render_node;
+                    // Placeholders are retired inside output_connected, after
+                    // create_surface — the sequence is synchronous within this
+                    // handler, so active_output() never observes a gap.
                     let saved = data.saved_camera_state();
                     let dh = data.display_handle.clone();
-                    if let Some(sd) =
-                        create_surface(drm, gbm, render_formats, &connector, crtc, &dh, data)
-                    {
+                    if let Some(sd) = create_surface(
+                        drm,
+                        gbm,
+                        render_formats,
+                        render_node,
+                        kms_node,
+                        &connector,
+                        crtc,
+                        &dh,
+                        data,
+                    ) {
                         surfaces.insert(crtc, sd);
                         let new_output = surfaces[&crtc].output.clone();
                         data.output_connected(&new_output, &saved);
                         data.active_outputs.insert(new_output);
                         let surface = surfaces.get_mut(&crtc).unwrap();
-                        render_frame(data, &mut surface.compositor, &surface.output, crtc);
+                        render_frame(data, surface, (kms_node, crtc), render_node);
+                        *scan_retries = 0;
+                    } else {
+                        retry = true;
                     }
+                }
+                DrmScanEvent::Connected {
+                    connector,
+                    crtc: None,
+                } => {
+                    tracing::warn!(
+                        "Connector {}-{} has no available CRTC",
+                        connector.interface().as_str(),
+                        connector.interface_id()
+                    );
                 }
                 DrmScanEvent::Disconnected {
                     crtc: Some(crtc), ..
                 } => {
                     tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
                     if let Some(surface) = surfaces.remove(&crtc) {
-                        let is_last = surfaces.is_empty();
+                        // "Last output" spans all devices: another GPU's
+                        // monitor keeps the canvas alive.
+                        let is_last = surfaces.is_empty()
+                            && data
+                                .udev_devices
+                                .values()
+                                .filter(|d| !Rc::ptr_eq(&d.0, &device.0))
+                                .all(|d| d.0.borrow().surfaces.is_empty());
                         teardown_output(data, surface, is_last);
                     }
-                    data.frames_pending.remove(&crtc);
-                    data.rejected_flip_retried.remove(&crtc);
-                    data.fence_failures.remove(&crtc);
-                    data.forget_lock_frame(crtc);
-                    if let Some(token) = data.estimated_vblank_timers.remove(&crtc) {
+                    let key: CrtcKey = (kms_node, crtc);
+                    data.frames_pending.remove(&key);
+                    data.rejected_flip_retried.remove(&key);
+                    data.fence_failures.remove(&key);
+                    data.forget_lock_frame(key);
+                    if let Some(token) = data.estimated_vblank_timers.remove(&key) {
                         data.loop_handle.remove(token);
                     }
                 }
                 _ => {}
             }
         }
+        if surfaces.is_empty()
+            && let Some(released) = gfx.as_ref().map(|g| g.render_node)
+            && let Some(Backend::Udev(udev)) = data.backend.as_mut()
+            && released != udev.primary_render_node
+        {
+            let shared = data
+                .udev_devices
+                .values()
+                .filter(|d| !Rc::ptr_eq(&d.0, &device.0))
+                .any(|d| {
+                    d.0.borrow()
+                        .gfx
+                        .as_ref()
+                        .is_some_and(|g| g.render_node == released)
+                });
+            if !shared {
+                // Last output gone: drop the renderer so the dGPU can idle.
+                tracing::info!("{kms_node}: no outputs left, releasing render node {released}");
+                udev.gpu_manager.as_mut().remove_node(&released);
+                let _ = udev.gpu_manager.devices();
+                udev.secondary_render_nodes.remove(&released);
+            }
+            *gfx = None;
+        }
+        // The scanner already recorded a failed connector as connected and
+        // would never report it again (e.g. a dGPU still waking from runtime
+        // suspend): forget its state and rescan shortly, a few times.
+        if retry && *scan_retries < 5 {
+            *scan_retries += 1;
+            *drm_scanner = DrmScanner::new();
+            let device = device.clone();
+            let timer = Timer::from_duration(Duration::from_secs(3));
+            let _ = data
+                .loop_handle
+                .insert_source(timer, move |_, _, data: &mut DriftWm| {
+                    let alive = data
+                        .udev_devices
+                        .values()
+                        .any(|d| Rc::ptr_eq(&d.0, &device.0));
+                    if alive {
+                        scan_device_connectors(data, &device);
+                    }
+                    TimeoutAction::Drop
+                });
+        }
     }
-    // Notify output management clients after hotplug changes
-    let head_state = collect_output_state_from_surfaces(surfaces, drm);
+    // Notify output management clients after connector changes; heads span
+    // every device, so aggregate across all of them.
+    let head_state = collect_all_head_states(data);
     driftwm::protocols::output_management::notify_changes::<DriftWm>(
         &mut data.output_management_state,
         head_state,
     );
 }
 
-/// Quick check: does this DRM device have any connector in Connected state?
-fn gpu_has_connected_displays(drm: &DrmDevice) -> bool {
-    use smithay::reexports::drm::control::Device as ControlDevice;
-    let Ok(res) = ControlDevice::resource_handles(drm) else {
-        return false;
+/// A whole GPU appeared at runtime (eGPU dock, driver rebind): open it and
+/// light up its outputs (graphics init happens on the first connected output).
+fn gpu_added(data: &mut DriftWm, path: &Path) {
+    if !matches!(data.backend, Some(Backend::Udev(_)))
+        || data.config.backend.gpus == GpuScope::RenderOnly
+    {
+        return;
+    }
+    let Some(session) = data.session.as_mut() else {
+        return;
     };
-    res.connectors().iter().any(|&handle| {
-        ControlDevice::get_connector(drm, handle, true)
-            .is_ok_and(|c| c.state() == connector::State::Connected)
-    })
+    let Some(gpu) = open_drm(session, path) else {
+        return;
+    };
+    attach_gpu(data, gpu);
+}
+
+/// A whole GPU disappeared: tear down its outputs, drop its event source and
+/// (unless shared or primary) its renderer.
+fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
+    let Some(device) = data.udev_devices.remove(&node) else {
+        tracing::debug!("udev removal for unknown device {node}");
+        return;
+    };
+    tracing::info!("GPU removed: {node}");
+
+    let (surfaces, token, render_node) = {
+        let mut dev = device.0.borrow_mut();
+        let surfaces: Vec<(crtc::Handle, SurfaceData)> = dev.surfaces.drain().collect();
+        let render_node = dev.gfx.as_ref().map(|g| g.render_node);
+        (surfaces, dev.drm_token.take(), render_node)
+    };
+    if let Some(token) = token {
+        data.loop_handle.remove(token);
+    }
+
+    let surviving: usize = data
+        .udev_devices
+        .values()
+        .map(|d| d.0.borrow().surfaces.len())
+        .sum();
+    let count = surfaces.len();
+    for (i, (crtc, surface)) in surfaces.into_iter().enumerate() {
+        let key: CrtcKey = (node, crtc);
+        data.frames_pending.remove(&key);
+        data.fence_failures.remove(&key);
+        data.forget_lock_frame(key);
+        if let Some(t) = data.estimated_vblank_timers.remove(&key) {
+            data.loop_handle.remove(t);
+        }
+        teardown_output(data, surface, surviving == 0 && i + 1 == count);
+    }
+
+    // On split-DRM boards several KMS devices can route to one render node;
+    // only release the render node with its last KMS device.
+    let render_node_still_used = render_node.is_none_or(|rn| {
+        data.udev_devices.values().any(|d| {
+            d.0.borrow()
+                .gfx
+                .as_ref()
+                .is_some_and(|g| g.render_node == rn)
+        })
+    });
+    if let Some(Backend::Udev(udev)) = data.backend.as_mut()
+        && let Some(render_node) = render_node
+        && !render_node_still_used
+    {
+        if render_node == udev.primary_render_node {
+            // We can't render without the primary GPU (no promotion of a new
+            // primary — surviving outputs go dark until it returns or restart).
+            // Withdraw what advertised the dead node so new clients don't
+            // allocate on it: the dmabuf global (delayed destroy, like output
+            // globals) and every surviving surface's dmabuf feedback.
+            tracing::error!(
+                "Primary render GPU {render_node} removed — rendering is unavailable \
+                 until restart"
+            );
+            if let Some(global) = data.dmabuf_global.take() {
+                data.dmabuf_state
+                    .disable_global::<DriftWm>(&data.display_handle, &global);
+                let timer = Timer::from_duration(Duration::from_secs(10));
+                let _ = data
+                    .loop_handle
+                    .insert_source(timer, move |_, _, data: &mut DriftWm| {
+                        let dh = data.display_handle.clone();
+                        data.dmabuf_state.destroy_global::<DriftWm>(&dh, global);
+                        TimeoutAction::Drop
+                    });
+            }
+            data.render_device = None;
+            data.render_dmabuf_formats = None;
+            for device in data.udev_devices.values() {
+                for surface in device.0.borrow_mut().surfaces.values_mut() {
+                    surface.dmabuf_feedback = None;
+                }
+            }
+        }
+        udev.gpu_manager.as_mut().remove_node(&render_node);
+        udev.secondary_render_nodes.remove(&render_node);
+        // Trigger re-enumeration so the manager actually drops the device.
+        let _ = udev.gpu_manager.devices();
+    }
+
+    let head_state = collect_all_head_states(data);
+    driftwm::protocols::output_management::notify_changes::<DriftWm>(
+        &mut data.output_management_state,
+        head_state,
+    );
 }
 
 /// A connector's kernel routing: `Ok(None)` when unrouted, `Err` when unreadable.
@@ -1435,6 +1926,8 @@ fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
+    render_node: DrmNode,
+    kms_node: DrmNode,
     connector: &connector::Info,
     crtc: crtc::Handle,
     dh: &smithay::reexports::wayland_server::DisplayHandle,
@@ -1537,12 +2030,15 @@ fn create_surface(
         gbm.clone(),
         GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
     );
+    // The exporter's import filter must name this device's render node:
+    // client buffers allocated there can go to a KMS plane directly
+    // (`NodeFilter::None` would veto direct scanout entirely).
     let compositor = match DrmCompositor::new(
         &output,
         drm_surface,
         None,
         allocator.clone(),
-        GbmFramebufferExporter::new(gbm.clone(), None.into()),
+        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
         SUPPORTED_COLOR_FORMATS.iter().copied(),
         render_formats.iter().copied(),
         drm.cursor_size(),
@@ -1573,7 +2069,7 @@ fn create_surface(
                 fallback_surface,
                 None,
                 allocator,
-                GbmFramebufferExporter::new(gbm.clone(), None.into()),
+                GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
                 SUPPORTED_COLOR_FORMATS.iter().copied(),
                 fallback_formats,
                 drm.cursor_size(),
@@ -1596,6 +2092,27 @@ fn create_surface(
         );
     }
 
+    let mut dmabuf_feedback = None;
+    if let Some(crate::backend::Backend::Udev(udev)) = state.backend.as_mut() {
+        let primary_render_node = udev.primary_render_node;
+        if let Ok(renderer) = udev.gpu_manager.single_renderer(&primary_render_node) {
+            let primary_formats = renderer.dmabuf_formats();
+            drop(renderer);
+            match surface_dmabuf_feedback(
+                &compositor,
+                primary_formats,
+                primary_render_node,
+                render_node,
+                kms_node,
+            ) {
+                Ok(f) => dmabuf_feedback = Some(f),
+                Err(e) => {
+                    tracing::warn!("Failed to build dmabuf feedback for {connector_name}: {e}");
+                }
+            }
+        }
+    }
+
     // Created only after every fallible step: a late failure returns no
     // `SurfaceData`, so no teardown would ever disable the global, and clients
     // would see a phantom monitor until restart, one more per retry scan.
@@ -1610,6 +2127,7 @@ fn create_surface(
         global,
         gamma_props,
         pending_gamma_change: None,
+        dmabuf_feedback,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
     // this one until a gamma client sets its own. A CRTC with no LUT has nothing
@@ -1709,7 +2227,7 @@ static UNKNOWN_FENCE_SEEN: Once = Once::new();
 /// Only bounds the wait it can see: when the renderer can't export a fence at
 /// all, smithay falls back to `glFinish` inside `render_frame`, which has
 /// already returned by the time this runs.
-fn wait_for_fence(data: &mut DriftWm, crtc: crtc::Handle, sync: &SyncPoint, output: &Output) {
+fn wait_for_fence(data: &mut DriftWm, key: CrtcKey, sync: &SyncPoint, output: &Output) {
     let Some(fence) = sync.get::<EGLFence>() else {
         // A sync point with no fence waits on nothing, but one holding a kind we
         // can't downcast to still has to be awaited: skipping it would tear with
@@ -1728,7 +2246,7 @@ fn wait_for_fence(data: &mut DriftWm, crtc: crtc::Handle, sync: &SyncPoint, outp
         }
         return;
     };
-    let failures = data.fence_failures.get(&crtc).copied().unwrap_or(0);
+    let failures = data.fence_failures.get(&key).copied().unwrap_or(0);
     let budget = match failures {
         0 => FENCE_WAIT_BUDGET,
         n if n == 1 || n % FENCE_REPROBE_INTERVAL == 0 => FENCE_WAIT_SUSPECT,
@@ -1753,9 +2271,9 @@ fn wait_for_fence(data: &mut DriftWm, crtc: crtc::Handle, sync: &SyncPoint, outp
         }
     };
     if failed {
-        data.fence_failures.insert(crtc, failures + 1);
+        data.fence_failures.insert(key, failures + 1);
     } else {
-        data.fence_failures.remove(&crtc);
+        data.fence_failures.remove(&key);
     }
 }
 
@@ -1774,15 +2292,31 @@ fn report_fence_failure(output: &Output, what: &str, first: bool) {
     );
 }
 
-/// Render a single frame and queue it to the DRM compositor.
-fn render_frame(
+/// Render a single frame and queue it to the DRM compositor. `render_node` is
+/// the owning device's render node, deciding same-GPU vs cross-GPU rendering.
+fn render_frame(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey, render_node: DrmNode) {
+    render_frame_inner(data, surface, key, render_node);
+    // Read by the compositing code to skip blur; must not leak into
+    // primary-GPU-only renders (IPC screenshots) that run between frames.
+    data.render.frame_is_cross_gpu = false;
+}
+
+fn render_frame_inner(
     data: &mut DriftWm,
-    compositor: &mut GbmDrmCompositor,
-    output: &Output,
-    crtc: crtc::Handle,
+    surface: &mut SurfaceData,
+    key: CrtcKey,
+    render_node: DrmNode,
 ) {
     #[cfg(feature = "profile-with-tracy")]
     let _span = tracy_client::span!("udev::render_frame");
+
+    let SurfaceData {
+        compositor,
+        output,
+        dmabuf_feedback,
+        ..
+    } = surface;
+    let output = &*output;
 
     #[cfg(feature = "profile-with-tracy")]
     {
@@ -1830,9 +2364,31 @@ fn render_frame(
         }
     }
 
-    // Take renderer out to split borrow from state
+    // Take the backend out to split the borrow from state, then grab a
+    // MultiRenderer for the whole frame. Same GPU: plain single_renderer.
+    // Output on another GPU: render on the primary, copy to the scanout GPU
+    // in the compositor's framebuffer format (implicit PRIME).
     let mut backend = data.backend.take().unwrap();
-    let renderer = backend.renderer();
+    let Backend::Udev(udev) = &mut backend else {
+        data.backend = Some(backend);
+        return;
+    };
+    data.render.frame_is_cross_gpu = render_node != udev.primary_render_node;
+    let renderer = if render_node == udev.primary_render_node {
+        udev.gpu_manager.single_renderer(&udev.primary_render_node)
+    } else {
+        udev.gpu_manager
+            .renderer(&udev.primary_render_node, &render_node, compositor.format())
+    };
+    let mut renderer = match renderer {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("Failed to acquire renderer for {render_node}: {e:?}");
+            data.backend = Some(backend);
+            queue_estimated_vblank_timer(data, output, key);
+            return;
+        }
+    };
 
     // Build cursor + compose frame
     let cursor_alpha = if data.active_output().as_ref() == Some(output) {
@@ -1861,7 +2417,7 @@ fn render_frame(
     };
     let cursor_elements = crate::render::build_cursor_elements(
         data,
-        renderer,
+        &mut renderer,
         output,
         cursor_camera,
         cursor_zoom,
@@ -1873,8 +2429,7 @@ fn render_frame(
     // Read the same predicate `compose_frame` is about to branch on, so the
     // bookkeeping below can never disagree with what was actually painted.
     let lock_frame = data.session_lock.renders_lock_frame();
-    let renderer = backend.renderer();
-    let elements = crate::render::compose_frame(data, renderer, output, cursor_elements);
+    let elements = crate::render::compose_frame(data, &mut renderer, output, cursor_elements);
 
     // Overlay planes are left off — they cause hard-to-diagnose flicker on some
     // hardware. disable_hardware_cursor composites the cursor into the frame instead
@@ -1894,11 +2449,10 @@ fn render_frame(
     }
 
     // Render via DRM compositor (latency-sensitive — do first)
-    let renderer = backend.renderer();
     #[cfg(feature = "profile-with-tracy")]
     let _composite_span = tracy_client::span!("udev::compositor_render_frame");
-    let render_result = compositor.render_frame::<_, OutputRenderElements>(
-        renderer,
+    let render_result = compositor.render_frame(
+        &mut renderer,
         &elements,
         [0.0f32, 0.0, 0.0, 1.0],
         frame_flags,
@@ -1922,12 +2476,20 @@ fn render_frame(
             data.config.backend.wait_for_frame_completion,
             element.sync.contains_fence(),
         );
-        wait_for_fence(data, crtc, &element.sync, output);
+        wait_for_fence(data, key, &element.sync, output);
     }
 
     match render_result {
         Ok(render_result) => {
             crate::render::update_primary_scanout_output(data, output, &render_result.states);
+            if let Some(surface_feedback) = dmabuf_feedback.as_ref() {
+                crate::render::send_dmabuf_feedbacks(
+                    data,
+                    output,
+                    surface_feedback,
+                    &render_result.states,
+                );
+            }
             let feedback =
                 crate::render::take_presentation_feedback(data, output, &render_result.states);
             let queue_result = {
@@ -1937,12 +2499,12 @@ fn render_frame(
             };
             match queue_result {
                 Ok(()) => {
-                    data.frames_pending.insert(crtc);
-                    data.rejected_flip_retried.remove(&crtc);
+                    data.frames_pending.insert(key);
+                    data.rejected_flip_retried.remove(&key);
                     if lock_frame {
-                        data.lock_frame_queued.insert(crtc);
+                        data.lock_frame_queued.insert(key);
                     } else {
-                        data.lock_frame_queued.remove(&crtc);
+                        data.lock_frame_queued.remove(&key);
                     }
                 }
                 Err(FrameError::EmptyFrame) => {
@@ -1962,10 +2524,10 @@ fn render_frame(
                     // `EmptyFrame` — an invariant of the gate, not of
                     // `EmptyFrame`, and it stops holding if triple-buffering
                     // relaxes the gate.
-                    if lock_frame && data.lock_frame_on_screen.contains(&crtc) {
+                    if lock_frame && data.lock_frame_on_screen.contains(&key) {
                         data.stop_awaiting_lock_frame(output);
                     }
-                    queue_estimated_vblank_timer(data, output, crtc);
+                    queue_estimated_vblank_timer(data, output, key);
                 }
                 Err(e) => {
                     tracing::warn!("Failed to queue frame: {e:?}");
@@ -1979,39 +2541,91 @@ fn render_frame(
                         // would allocate a new buffer on every failure.
                         drop(render_result);
                         compositor.reset_buffer_ages();
-                        if data.rejected_flip_retried.insert(crtc) {
+                        if data.rejected_flip_retried.insert(key) {
                             data.redraws_needed.insert(output.clone());
                         }
                     }
                     retry_dropped_lock_frame(data, output);
-                    queue_estimated_vblank_timer(data, output, crtc);
+                    queue_estimated_vblank_timer(data, output, key);
                 }
             }
         }
         Err(e) => {
             tracing::warn!("Render frame error: {e:?}");
             retry_dropped_lock_frame(data, output);
-            queue_estimated_vblank_timer(data, output, crtc);
+            queue_estimated_vblank_timer(data, output, key);
         }
     }
 
     // Fulfill capture requests after main render
     #[cfg(feature = "profile-with-tracy")]
     let _captures_span = tracy_client::span!("udev::captures");
-    let renderer = backend.renderer();
-    crate::render::render_screencopy(data, renderer, output, &elements);
-
-    let renderer = backend.renderer();
-    crate::render::render_capture_frames(data, renderer, output, &elements);
-
-    let renderer = backend.renderer();
-    crate::render::render_toplevel_captures(data, renderer);
+    // Captures always run on the primary GPU: on a cross-GPU MultiRenderer,
+    // bind/create_buffer target the scanout GPU, which can't bind client
+    // buffers allocated on the render GPU, and cached capture textures would
+    // hop between GL contexts.
+    if data.render.frame_is_cross_gpu {
+        // The elements above are typed to the cross-GPU renderer, whose
+        // bind/create_buffer target the scanout GPU — which can't bind client
+        // buffers allocated on the render GPU. Recompose on a primary-only
+        // renderer, and only when someone is actually capturing.
+        drop(elements);
+        drop(renderer);
+        if crate::render::capture_work_pending(data, output) {
+            data.render.frame_is_cross_gpu = false;
+            match udev.gpu_manager.single_renderer(&udev.primary_render_node) {
+                Ok(mut primary) => {
+                    let cursor = crate::render::build_cursor_elements(
+                        data,
+                        &mut primary,
+                        output,
+                        cursor_camera,
+                        cursor_zoom,
+                        output.current_scale().fractional_scale(),
+                        cursor_alpha,
+                    );
+                    let elements = crate::render::compose_frame(data, &mut primary, output, cursor);
+                    run_captures(data, &mut primary, output, &elements);
+                }
+                Err(e) => tracing::warn!("Capture skipped, primary renderer unavailable: {e:?}"),
+            }
+        }
+    } else {
+        run_captures(data, &mut renderer, output, &elements);
+        drop(elements);
+        drop(renderer);
+    }
     #[cfg(feature = "profile-with-tracy")]
     drop(_captures_span);
 
-    // Put backend back
+    // The renderer (borrowing the backend's GPU manager) is gone by now; put
+    // the backend back on state.
     data.backend = Some(backend);
+    finish_frame(data, output);
 
+    #[cfg(feature = "profile-with-tracy")]
+    {
+        drop(_span);
+        tracy_client::Client::running().map(|c| c.frame_mark());
+    }
+}
+
+fn run_captures<R: crate::render::DriftRenderer>(
+    data: &mut DriftWm,
+    renderer: &mut R,
+    output: &Output,
+    elements: &[crate::render::OutputRenderElements<R>],
+) where
+    crate::render::OutputRenderElements<R>: smithay::backend::renderer::element::RenderElement<R>,
+{
+    crate::render::render_screencopy(data, renderer, output, elements);
+    crate::render::render_capture_frames(data, renderer, output, elements);
+    crate::render::render_toplevel_captures(data, renderer);
+}
+
+/// Bookkeeping after a frame's GPU work is done and the backend is back on
+/// state.
+fn finish_frame(data: &mut DriftWm, output: &Output) {
     // Record camera+zoom for next-frame change detection
     {
         let (camera, zoom) = data.world_view(output);
@@ -2028,12 +2642,6 @@ fn render_frame(
     data.display_handle.flush_clients().ok();
     #[cfg(feature = "profile-with-tracy")]
     drop(_post_span);
-
-    #[cfg(feature = "profile-with-tracy")]
-    {
-        drop(_span);
-        tracy_client::Client::running().map(|c| c.frame_mark());
-    }
 }
 
 /// Forward a page-flip's timing to all clients waiting on `wp_presentation`.
@@ -2115,19 +2723,19 @@ where
 
 /// Wake the VBlank-driven loop at ~one refresh period when queue_frame returned
 /// EmptyFrame, so ongoing animations keep ticking. Idempotent per CRTC.
-fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, crtc: crtc::Handle) {
-    if data.estimated_vblank_timers.contains_key(&crtc) {
+fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, key: CrtcKey) {
+    if data.estimated_vblank_timers.contains_key(&key) {
         return;
     }
     let timer = Timer::from_duration(crate::state::output_refresh_interval(output));
     match data
         .loop_handle
         .insert_source(timer, move |_, _, data: &mut DriftWm| {
-            data.estimated_vblank_timers.remove(&crtc);
+            data.estimated_vblank_timers.remove(&key);
             TimeoutAction::Drop
         }) {
         Ok(tok) => {
-            data.estimated_vblank_timers.insert(crtc, tok);
+            data.estimated_vblank_timers.insert(key, tok);
         }
         Err(e) => tracing::warn!("Failed to insert estimated VBlank timer: {e:?}"),
     }
@@ -2135,20 +2743,23 @@ fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, crtc: crtc:
 
 use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 
-/// Drain `data.pending_mode_changes`, applying each via `DrmCompositor::use_mode`.
-/// Safe with a page flip in flight: `use_mode` only validates (TEST_ONLY commit)
-/// and stages the mode; the real modeset lands with the next frame commit.
+/// Apply queued mode changes for outputs on this device via
+/// `DrmCompositor::use_mode`; entries for other devices' outputs are returned
+/// unclaimed. Safe with a page flip in flight: `use_mode` only validates
+/// (TEST_ONLY commit) and stages the mode; the real modeset lands with the next
+/// frame commit.
 fn apply_pending_mode_changes(
     drm: &DrmDevice,
     surfaces: &mut HashMap<crtc::Handle, SurfaceData>,
     data: &mut DriftWm,
-) {
+    pending: HashMap<String, crate::state::ModeIntent>,
+) -> HashMap<String, crate::state::ModeIntent> {
     use smithay::reexports::drm::control::Device as ControlDevice;
 
-    let pending = std::mem::take(&mut data.pending_mode_changes);
+    let mut unclaimed = HashMap::new();
     for (name, intent) in pending {
         let Some((_, surface)) = surfaces.iter_mut().find(|(_, s)| s.output.name() == name) else {
-            tracing::warn!("Mode change for '{name}' dropped: output no longer present");
+            unclaimed.insert(name, intent);
             continue;
         };
 
@@ -2217,6 +2828,17 @@ fn apply_pending_mode_changes(
             }
         }
     }
+    unclaimed
+}
+
+/// Aggregate wlr-output-management head state across every DRM device.
+fn collect_all_head_states(data: &DriftWm) -> HashMap<String, OutputHeadState> {
+    let mut head_state = HashMap::new();
+    for device in data.udev_devices.values() {
+        let dev = device.0.borrow();
+        head_state.extend(collect_output_state_from_surfaces(&dev.surfaces, &dev.drm));
+    }
+    head_state
 }
 
 fn collect_output_state_from_surfaces(

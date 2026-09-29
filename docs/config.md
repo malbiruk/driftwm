@@ -1209,9 +1209,9 @@ path to xwayland-satellite binary ($PATH lookup works)
 
 ## `[backend]`
 
-### `wait_for_frame_completion`
+### `render_gpu`
 
-Default: `false`
+Default: `"auto"`
 
 Hardware workarounds, all off by default. Try them on flicker, crashes or rendering glitches, especially with NVIDIA's driver. NVIDIA users can also export these before starting driftwm:
 
@@ -1222,6 +1222,20 @@ export __GL_VRR_ALLOWED=0
 export __GL_MaxFramesAllowed=1
 export NVD_BACKEND=direct
 ```
+
+Multi-GPU (hybrid laptops: integrated + discrete). Restart required. Frames are always composited on ONE GPU (render_gpu); monitors wired to any other GPU show a copy of that frame. The discrete GPU is only woken while one of its monitors is plugged in, so an unused NVIDIA/AMD card can power down.
+
+Which GPU composites: "auto" (boot GPU, normally the integrated one), "integrated", "discrete", or an absolute node path like "/dev/dri/card1". An unavailable choice falls back to auto with a log line.
+
+### `gpus`
+
+Default: `"all"`
+
+"all": drive monitors on every GPU (external monitor on the discrete GPU's HDMI works). "render": drive only the render GPU's monitors and never open the others — use for integrated-only or discrete-only.
+
+### `wait_for_frame_completion`
+
+Default: `false`
 
 GPU fence wait before every page flip (already automatic where the driver needs it)
 

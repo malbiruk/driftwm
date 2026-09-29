@@ -48,7 +48,12 @@ pub fn init_winit(
     output.create_global::<crate::state::DriftWm>(&data.display_handle);
 
     // Create DMA-BUF global — advertise GPU buffer formats to clients
-    let formats = data.backend.as_mut().unwrap().renderer().dmabuf_formats();
+    let formats = data
+        .backend
+        .as_mut()
+        .unwrap()
+        .with_renderer(|r| r.dmabuf_formats())
+        .expect("winit renderer is always available");
     let dmabuf_global = data
         .dmabuf_state
         .create_global::<crate::state::DriftWm>(&data.display_handle, formats);
@@ -56,8 +61,12 @@ pub fn init_winit(
 
     {
         let mut backend = data.backend.take().unwrap();
-        crate::render::init_background(data, backend.renderer(), size.to_logical(1), "winit");
-        data.render.compile_shaders(backend.renderer());
+        backend
+            .with_renderer(|r| {
+                crate::render::init_background(data, r, size.to_logical(1), "winit");
+                data.render.compile_shaders(r);
+            })
+            .expect("winit renderer is always available");
         data.backend = Some(backend);
     }
 

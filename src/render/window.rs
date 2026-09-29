@@ -8,11 +8,11 @@ use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::{AsRenderElements, Kind};
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::{PopupManager, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 
 use super::chrome::{WindowChrome, barred_inner, push_border_and_shadow, push_title_bar};
+use super::renderer::DriftRenderer;
 use super::{
     OutputRenderElements, WindowRenderAnimation, push_corner_clipped_elements, push_plain_elements,
 };
@@ -46,15 +46,15 @@ pub(super) struct WindowRun {
 /// crossfade's old picture, which goes above the live content and below the
 /// bar and popups.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_window(
-    target: &mut Vec<OutputRenderElements>,
-    renderer: &mut GlesRenderer,
+pub(super) fn push_window<R: DriftRenderer>(
+    target: &mut Vec<OutputRenderElements<R>>,
+    renderer: &mut R,
     render: &mut RenderCache,
     title_bar: Option<&MemoryRenderBuffer>,
     window: &Window,
     chrome: &WindowChrome,
     place: &WindowPlacement,
-    overlay: Option<OutputRenderElements>,
+    overlay: Option<OutputRenderElements<R>>,
 ) -> WindowRun {
     let start = target.len();
     let loc_phys: Point<i32, Physical> = place.render_loc.to_physical_precise_round(place.scale);
@@ -156,24 +156,23 @@ pub(super) fn push_window(
 /// extend outside the parent's geometry (GTK menus, tooltips, autocomplete).
 /// smithay's `Window::render_elements` bundles the popups in, which is why it
 /// only serves a window with no toplevel.
-fn surface_elements(
-    renderer: &mut GlesRenderer,
+fn surface_elements<R: DriftRenderer>(
+    renderer: &mut R,
     window: &Window,
     loc_phys: Point<i32, Physical>,
     scale: Scale<f64>,
     alpha: f32,
 ) -> (
-    Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
-    Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Vec<WaylandSurfaceRenderElement<R>>,
+    Vec<WaylandSurfaceRenderElement<R>>,
 ) {
     let Some(toplevel) = window.toplevel() else {
-        let elems = window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-            renderer, loc_phys, scale, alpha,
-        );
+        let elems = window
+            .render_elements::<WaylandSurfaceRenderElement<R>>(renderer, loc_phys, scale, alpha);
         return (elems, Vec::new());
     };
     let root = toplevel.wl_surface();
-    let top = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+    let top = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
         renderer,
         root,
         loc_phys,
@@ -181,14 +180,14 @@ fn surface_elements(
         alpha,
         Kind::Unspecified,
     );
-    let mut popups: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
+    let mut popups: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
     for (popup, popup_offset) in PopupManager::popups_for_surface(root) {
         let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
             - popup.geometry().loc)
             .to_physical_precise_round(scale);
         popups.extend(render_elements_from_surface_tree::<
             _,
-            WaylandSurfaceRenderElement<GlesRenderer>,
+            WaylandSurfaceRenderElement<R>,
         >(
             renderer,
             popup.wl_surface(),
