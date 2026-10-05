@@ -316,6 +316,33 @@ impl DriftWm {
             let keyboard = self.seat.get_keyboard().unwrap();
             let mods = keyboard.modifier_state();
 
+            // Linux mice normally report Back as BTN_SIDE (275); some use BTN_BACK (278).
+            if self.config.back_button_pan
+                && matches!(button, 275 | 278)
+                && !mods.ctrl
+                && !mods.alt
+                && !mods.shift
+                && !mods.logo
+                && !mods.iso_level5_shift
+                && !pointer.is_grabbed()
+                && !self.is_fullscreen()
+            {
+                let screen = canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0;
+                let focus = self.pointer_focus_under(screen, pos);
+                if let Some(pan) = self.make_pan_grab(pos, button, false) {
+                    let mut start_data = pan.start_data.clone();
+                    start_data.focus = focus;
+                    let grab = crate::grabs::BackPanGrab {
+                        start_data,
+                        pan,
+                        dragging: false,
+                        forwarded: false,
+                    };
+                    pointer.set_grab(self, grab, serial, Focus::Keep);
+                    return;
+                }
+            }
+
             // During fullscreen the window fills the screen, so bindings resolve
             // in the OnWindow context. Grab bindings exit fullscreen up front and
             // dispatch on the restored canvas; discrete actions dispatch like
@@ -1978,11 +2005,24 @@ impl DriftWm {
         from_empty_canvas: bool,
     ) {
         self.set_panning(true);
-        let Some(output) = self.active_output() else {
+        let Some(grab) = self.make_pan_grab(canvas_pos, button, from_empty_canvas) else {
             return;
         };
+        // The grab ignores the warps a flight sends it, so a
+        // flight left running would fly on under the hand.
+        self.cancel_animations_on(&grab.output);
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    fn make_pan_grab(
+        &self,
+        canvas_pos: Point<f64, smithay::utils::Logical>,
+        button: u32,
+        from_empty_canvas: bool,
+    ) -> Option<PanGrab> {
+        let output = self.active_output()?;
         let screen_pos = canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
-        let grab = PanGrab {
+        Some(PanGrab {
             start_data: GrabStartData {
                 focus: None,
                 button,
@@ -1994,11 +2034,7 @@ impl DriftWm {
             dragged: false,
             output,
             last_clamped_location: canvas_pos,
-        };
-        // The grab ignores the warps a flight sends it, so a
-        // flight left running would fly on under the hand.
-        self.cancel_animations_on(&grab.output);
-        pointer.set_grab(self, grab, serial, Focus::Clear);
+        })
     }
 
     fn start_navigate_grab(

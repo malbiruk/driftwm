@@ -23,6 +23,12 @@ Default: `false`
 
 Keyboard focus follows the pointer onto windows, also when a pan or zoom slides a window under a resting cursor; navigation actions keep the focus they set. Empty canvas keeps focus; click it to unfocus.
 
+### `back_button_pan`
+
+Default: `false`
+
+Hold Back and drag at least 6 screen pixels to pan; release without dragging sends Back. Fullscreen, modified clicks and existing grabs retain normal mouse behaviour.
+
 ### `focus_placement`
 
 Default: `"center"`
