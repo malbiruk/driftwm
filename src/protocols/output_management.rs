@@ -28,6 +28,7 @@ pub struct OutputHeadState {
     pub serial_number: String,
     pub physical_size: (i32, i32),
     pub modes: Vec<ModeInfo>,
+    pub enabled: bool,
     pub current_mode_index: Option<usize>,
     pub position: (i32, i32),
     pub transform: Transform,
@@ -221,15 +222,19 @@ fn send_new_head<D>(
         wl_modes.push(wl_mode);
     }
 
-    head.enabled(1);
-    if let Some(idx) = state.current_mode_index
-        && let Some(wl_mode) = wl_modes.get(idx)
-    {
-        head.current_mode(wl_mode);
+    if state.enabled {
+        head.enabled(1);
+        if let Some(idx) = state.current_mode_index
+            && let Some(wl_mode) = wl_modes.get(idx)
+        {
+            head.current_mode(wl_mode);
+        }
+        head.position(state.position.0, state.position.1);
+        head.transform(transform_to_wl(state.transform));
+        head.scale(state.scale);
+    } else {
+        head.enabled(0);
     }
-    head.position(state.position.0, state.position.1);
-    head.transform(transform_to_wl(state.transform));
-    head.scale(state.scale);
 
     client_data
         .heads
@@ -487,12 +492,6 @@ where
                     return;
                 };
 
-                // Output disable is still out of scope; mode changes go through.
-                if heads.values().any(|cfg| !cfg.enabled) {
-                    conf.failed();
-                    return;
-                }
-
                 let configs: Vec<RequestedHeadConfig> = heads.into_values().collect();
                 if state.apply_output_config(configs) {
                     conf.succeeded();
@@ -509,7 +508,7 @@ where
                     conf.failed();
                     return;
                 };
-                let ConfigState::Ongoing(heads) = mem::replace(new_config, ConfigState::Finished)
+                let ConfigState::Ongoing(_) = mem::replace(new_config, ConfigState::Finished)
                 else {
                     conf.post_error(
                         zwlr_output_configuration_v1::Error::AlreadyUsed,
@@ -518,14 +517,10 @@ where
                     return;
                 };
 
-                // Test reply for mode changes is optimistic — the actual
-                // atomic-test commit happens in the backend, not here. Clients
-                // that need ground truth must observe state changes after Apply.
-                if heads.values().any(|cfg| !cfg.enabled) {
-                    conf.failed();
-                } else {
-                    conf.succeeded();
-                }
+                // Test reply is optimistic — the actual atomic-test commit happens
+                // in the backend, not here. Clients that need ground truth must
+                // observe state changes after Apply.
+                conf.succeeded();
             }
             zwlr_output_configuration_v1::Request::Destroy => {
                 g_state

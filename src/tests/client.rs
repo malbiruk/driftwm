@@ -113,6 +113,17 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{self, 
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, ZwlrLayerSurfaceV1,
 };
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1;
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_configuration_v1::{
+    self, ZwlrOutputConfigurationV1,
+};
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_head_v1::{
+    self, ZwlrOutputHeadV1,
+};
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_manager_v1::{
+    self, ZwlrOutputManagerV1,
+};
+use wayland_protocols_wlr::output_management::v1::client::zwlr_output_mode_v1::ZwlrOutputModeV1;
 
 pub struct Client {
     pub id: ClientId,
@@ -163,6 +174,9 @@ pub struct State {
     /// Kept alive for as long as the client: destroying one unsets its blur
     /// region.
     pub background_effects: Vec<ExtBackgroundEffectSurfaceV1>,
+    /// wlr-output-management-v1: the heads, configuration serial and outcomes
+    /// a real client sees over the protocol.
+    pub output_management: OutputManagement,
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
@@ -318,6 +332,51 @@ impl ExtWorkspace {
         self.workspaces
             .iter()
             .any(|w| w.name.as_deref() == Some(name) && self.workspace_enters.contains(&w.handle))
+    }
+}
+
+/// Client-side wlr-output-management-v1 state. The compositor creates the head
+/// and mode proxies, so the recorder owns them like `ExtWorkspace` does.
+#[derive(Default)]
+pub struct OutputManagement {
+    pub manager: Option<ZwlrOutputManagerV1>,
+    pub serial: Option<u32>,
+    pub heads: HashMap<ZwlrOutputHeadV1, HeadRecord>,
+    pub outcomes: Vec<ConfOutcome>,
+    pub finished: bool,
+}
+
+#[derive(Default)]
+pub struct HeadRecord {
+    pub name: String,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfOutcome {
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl OutputManagement {
+    /// The live head proxy the compositor advertised for `name`.
+    pub fn head(&self, name: &str) -> Option<ZwlrOutputHeadV1> {
+        self.heads
+            .iter()
+            .find(|(_, record)| record.name == name)
+            .map(|(head, _)| head.clone())
+    }
+
+    pub fn enabled(&self, name: &str) -> Option<bool> {
+        self.heads
+            .values()
+            .find(|record| record.name == name)
+            .and_then(|record| record.enabled)
+    }
+
+    pub fn last_outcome(&self) -> Option<ConfOutcome> {
+        self.outcomes.last().copied()
     }
 }
 
@@ -662,6 +721,7 @@ impl Client {
             kde_decoration_manager: None,
             background_effect_manager: None,
             background_effects: Vec::new(),
+            output_management: OutputManagement::default(),
             windows: Vec::new(),
             layers: Vec::new(),
             popups: Vec::new(),
@@ -2267,6 +2327,9 @@ impl Dispatch<WlRegistry, ()> for State {
                     let version = min(version, WlOutput::interface().version);
                     let output = registry.bind(name, version, qh, ());
                     state.outputs.insert(output, String::new());
+                } else if interface == ZwlrOutputManagerV1::interface().name {
+                    let version = min(version, ZwlrOutputManagerV1::interface().version);
+                    state.output_management.manager = Some(registry.bind(name, version, qh, ()));
                 } else if interface == ExtWorkspaceManagerV1::interface().name {
                     let version = min(version, ExtWorkspaceManagerV1::interface().version);
                     state.ext_workspace.manager = Some(registry.bind(name, version, qh, ()));
@@ -2332,6 +2395,110 @@ impl Dispatch<WlOutput, ()> for State {
             wl_output::Event::Description { .. } => (),
             _ => unreachable!(),
         }
+    }
+}
+
+impl Dispatch<ZwlrOutputManagerV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _manager: &ZwlrOutputManagerV1,
+        event: <ZwlrOutputManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_output_manager_v1::Event::Head { head } => {
+                state
+                    .output_management
+                    .heads
+                    .insert(head, HeadRecord::default());
+            }
+            zwlr_output_manager_v1::Event::Done { serial } => {
+                state.output_management.serial = Some(serial);
+            }
+            zwlr_output_manager_v1::Event::Finished => state.output_management.finished = true,
+            _ => unreachable!(),
+        }
+    }
+
+    wayland_client::event_created_child!(State, ZwlrOutputManagerV1, [
+        zwlr_output_manager_v1::EVT_HEAD_OPCODE => (ZwlrOutputHeadV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrOutputHeadV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        head: &ZwlrOutputHeadV1,
+        event: <ZwlrOutputHeadV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_output_head_v1::Event::Name { name } => {
+                if let Some(record) = state.output_management.heads.get_mut(head) {
+                    record.name = name;
+                }
+            }
+            zwlr_output_head_v1::Event::Enabled { enabled } => {
+                if let Some(record) = state.output_management.heads.get_mut(head) {
+                    record.enabled = Some(enabled != 0);
+                }
+            }
+            zwlr_output_head_v1::Event::Finished => {
+                state.output_management.heads.remove(head);
+            }
+            _ => (),
+        }
+    }
+
+    wayland_client::event_created_child!(State, ZwlrOutputHeadV1, [
+        zwlr_output_head_v1::EVT_MODE_OPCODE => (ZwlrOutputModeV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrOutputModeV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _mode: &ZwlrOutputModeV1,
+        _event: <ZwlrOutputModeV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrOutputConfigurationV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _conf: &ZwlrOutputConfigurationV1,
+        event: <ZwlrOutputConfigurationV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let outcome = match event {
+            zwlr_output_configuration_v1::Event::Succeeded => ConfOutcome::Succeeded,
+            zwlr_output_configuration_v1::Event::Failed => ConfOutcome::Failed,
+            zwlr_output_configuration_v1::Event::Cancelled => ConfOutcome::Cancelled,
+            _ => unreachable!(),
+        };
+        state.output_management.outcomes.push(outcome);
+    }
+}
+
+impl Dispatch<ZwlrOutputConfigurationHeadV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _conf_head: &ZwlrOutputConfigurationHeadV1,
+        _event: <ZwlrOutputConfigurationHeadV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
     }
 }
 

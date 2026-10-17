@@ -355,6 +355,34 @@ impl UdevDevice {
             .map(|(crtc, _)| (dev.kms_node, *crtc))
     }
 
+    /// Clear the compositor surface for `output` (stops CRTC scanout), returning
+    /// its CRTC handle. A failed clear leaves a flip in flight, so the caller
+    /// must not tear down the CRTC's frame bookkeeping on `Err`.
+    pub(crate) fn clear_surface_for_output(
+        &self,
+        output: &Output,
+    ) -> Result<Option<CrtcKey>, DrmError> {
+        let mut dev = self.0.borrow_mut();
+        let DeviceData {
+            kms_node, surfaces, ..
+        } = &mut *dev;
+        let Some((&crtc, surface)) = surfaces.iter_mut().find(|(_, s)| s.output == *output) else {
+            return Ok(None);
+        };
+        surface.compositor.clear()?;
+        Ok(Some((*kms_node, crtc)))
+    }
+
+    /// Force a full repaint when a disabled head comes back: `clear()` blanked
+    /// the framebuffer and left the damage tracker's age history stale, so the
+    /// first frame after re-enable must not be an `EmptyFrame`.
+    pub(crate) fn reset_surface_after_enable(&self, output: &Output) {
+        let mut dev = self.0.borrow_mut();
+        if let Some((_, surface)) = dev.surfaces.iter_mut().find(|(_, s)| s.output == *output) {
+            surface.compositor.reset_buffer_ages();
+        }
+    }
+
     /// Look up the per-output gamma LUT size. Prefers atomic GAMMA_LUT_SIZE;
     /// falls back to the CRTC's legacy `gamma_length`. Returns `None` if the
     /// CRTC reports size 0 (e.g. Apple DCP on Asahi, virtual outputs without
@@ -598,7 +626,9 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
             continue;
         }
         for surface in dev.surfaces.values() {
-            if data.dpms_off_outputs.contains(&surface.output) {
+            if data.dpms_off_outputs.contains(&surface.output)
+                || data.disabled_outputs.contains_key(&surface.output.name())
+            {
                 continue;
             }
             if data.output_has_active_animations(&surface.output) {
@@ -653,8 +683,21 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // wlr-output-management Apply or config reload. Each device claims the
     // entries for outputs it owns and hands the rest back; anything left
     // after every device had a look targets a gone output.
-    if !data.pending_mode_changes.is_empty() {
-        let mut pending = std::mem::take(&mut data.pending_mode_changes);
+    // Intents for disabled heads wait in the map. Only drain when one targets
+    // an enabled head, so a waiting intent doesn't spin this loop every frame.
+    if data
+        .pending_mode_changes
+        .keys()
+        .any(|name| !data.disabled_outputs.contains_key(name))
+    {
+        // A disabled head stays in `surfaces` but has no scanout, so its intent
+        // waits: config reload queues intents by name without knowing which heads
+        // are off. Re-enable forces a frame, and the next drain applies it.
+        let (waiting, mut pending): (HashMap<_, _>, HashMap<_, _>) =
+            std::mem::take(&mut data.pending_mode_changes)
+                .into_iter()
+                .partition(|(name, _)| data.disabled_outputs.contains_key(name));
+        data.pending_mode_changes = waiting;
         for device in &devices {
             if pending.is_empty() {
                 break;
@@ -705,7 +748,9 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         let own_outputs = surfaces.len();
         for (&crtc, surface) in surfaces.iter_mut() {
             let key: CrtcKey = (kms_node, crtc);
-            if data.dpms_off_outputs.contains(&surface.output) {
+            if data.dpms_off_outputs.contains(&surface.output)
+                || data.disabled_outputs.contains_key(&surface.output.name())
+            {
                 data.redraws_needed.remove(&surface.output);
                 continue;
             }
@@ -1262,7 +1307,12 @@ pub fn init_udev(
                             // is the kernel's last known one, read without probing. A stale
                             // "connected" takes the ordinary path; a stale "disconnected" is
                             // corrected by the scan below and the redraw mark.
-                            if drm
+                            if data.disabled_outputs.contains_key(&surface.output.name()) {
+                                // A disabled head has no scanout. Queueing a frame
+                                // here is smithay's DPMS re-enable, and a redraw
+                                // mark would keep it in the render gate.
+                                data.redraws_needed.remove(&surface.output);
+                            } else if drm
                                 .get_connector(surface.connector, false)
                                 .map_or(true, |info| info.state() == connector::State::Disconnected)
                             {
@@ -1674,7 +1724,9 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
                         }
                         // A flip `clear` forgot still completes here, and so does an
                         // ordinary one landing between a DPMS-off request and its drain.
-                        if data.dpms_off_outputs.contains(&surface.output) {
+                        if data.dpms_off_outputs.contains(&surface.output)
+                            || data.disabled_outputs.contains_key(&surface.output.name())
+                        {
                             data.redraws_needed.remove(&surface.output);
                         } else if data.redraws_needed.contains(&surface.output) {
                             let shared_staging =
@@ -1761,12 +1813,18 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     connector,
                     crtc: Some(crtc),
                 } => {
+                    // A disabled head keeps its SurfaceData under this CRTC.
+                    // SimpleCrtcMapper reserves the CRTC for the still-connected
+                    // connector, so a resident surface — enabled or not — needs
+                    // no new surface here, but a disabled one has no mode in use.
                     if let Some(surface) = surfaces.get(&crtc) {
                         let mode = surface.compositor.pending_mode();
                         // An empty list has nothing to compare against. A mode marked
                         // user-defined may be one this compositor made, never in the
-                        // list, so its absence there says nothing.
-                        if modes_changed
+                        // list, so its absence there says nothing. A disabled
+                        // surface is no usable surface for this comparison.
+                        if !data.disabled_outputs.contains_key(&surface.output.name())
+                            && modes_changed
                             && !mode.mode_type().contains(control::ModeTypeFlags::USERDEF)
                             && !connector.modes().is_empty()
                             && !connector
@@ -1884,15 +1942,25 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
                     *software_only = false;
                     if let Some(surface) = surfaces.remove(&crtc) {
-                        // "Last output" spans all devices: another GPU's
-                        // monitor keeps the canvas alive.
-                        let is_last = surfaces.is_empty()
-                            && data
-                                .udev_devices
-                                .values()
-                                .filter(|d| !Rc::ptr_eq(&d.0, &device.0))
-                                .all(|d| d.0.borrow().surfaces.is_empty());
-                        teardown_output(data, surface, is_last);
+                        // A head disabled via wlr-output-management already ran
+                        // the disconnect policy and retired its wl_output global.
+                        // Tearing it down again would repeat the client leaves and
+                        // schedule a second removal timer for a retired global.
+                        let was_disabled = data
+                            .disabled_outputs
+                            .remove(&surface.output.name())
+                            .is_some();
+                        if !was_disabled {
+                            // Disabled heads keep their SurfaceData, so the
+                            // surface count says nothing about how many live
+                            // outputs remain. Use the same derivation as
+                            // disable_output: a virtual placeholder is a
+                            // mapped output, and only when this unplug leaves
+                            // no other mapped output do we keep one.
+                            // Every GPU's outputs are in the one space: the count spans devices.
+                            let is_last = data.space.outputs().count() <= 1;
+                            teardown_output(data, surface, is_last);
+                        }
                     }
                     let key: CrtcKey = (kms_node, crtc);
                     data.frames_pending.remove(&key);
@@ -2557,6 +2625,7 @@ fn create_surface(
     // `SurfaceData`, so no teardown would ever disable the global, and clients
     // would see a phantom monitor until restart, one more per retry scan.
     let global = output.create_global::<DriftWm>(dh);
+    state.output_globals.insert(output.name(), global.clone());
     let mut surface = SurfaceData {
         compositor,
         output,
@@ -2586,29 +2655,6 @@ fn create_surface(
     Some(surface)
 }
 
-/// Tear down a `wl_output` global. Disables it now so clients see the
-/// removal event, then queues a delayed `remove_global` so any in-flight
-/// bind requests don't hit a freed global and get protocol-killed.
-///
-/// Callers must send every event referencing this output (`wl_surface.leave`,
-/// foreign-toplevel `output_leave`, …) before calling this — see the ordering
-/// note in `teardown_output`.
-fn remove_output_global(data: &mut DriftWm, global: GlobalId) {
-    data.display_handle
-        .disable_global::<DriftWm>(global.clone());
-    let dh = data.display_handle.clone();
-    let timer = Timer::from_duration(Duration::from_secs(10));
-    if let Err(e) = data
-        .loop_handle
-        .insert_source(timer, move |_, _, _: &mut DriftWm| {
-            dh.remove_global::<DriftWm>(global.clone());
-            TimeoutAction::Drop
-        })
-    {
-        tracing::warn!("Failed to schedule wl_output global removal: {e:?}");
-    }
-}
-
 /// Drop everything bound to a disconnected output.
 ///
 /// The backend-independent policy (client leaves, capture/grab/fullscreen
@@ -2620,7 +2666,11 @@ fn teardown_output(data: &mut DriftWm, surface: SurfaceData, is_last: bool) {
     let SurfaceData { output, global, .. } = surface;
 
     data.output_disconnected(&output, is_last);
-    remove_output_global(data, global);
+    if let Some(g) = data.output_globals.remove(&output.name()) {
+        data.remove_output_global(g);
+    } else {
+        data.remove_output_global(global);
+    }
     data.active_outputs.remove(&output);
 }
 
@@ -2976,6 +3026,13 @@ fn render_frame_inner(
     }
     data.commits_since_render = 0;
 
+    // Single chokepoint for queue_frame: smithay treats a queue after clear()
+    // as a DPMS re-enable, so a disabled head must never reach it even if a
+    // VBlank or a resume path calls this out of order.
+    if data.disabled_outputs.contains_key(&output.name()) {
+        data.redraws_needed.remove(output);
+        return;
+    }
     data.redraws_needed.remove(output);
 
     // Flush Wayland clients
@@ -3490,9 +3547,10 @@ use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 
 /// Apply queued mode changes for outputs on this device via
 /// `DrmCompositor::use_mode`; entries for other devices' outputs are returned
-/// unclaimed. Safe with a page flip in flight: `use_mode` only validates
-/// (TEST_ONLY commit) and stages the mode; the real modeset lands with the next
-/// frame commit.
+/// unclaimed. Intents for disabled heads are not passed in: they stay queued
+/// for the drain after re-enable. Safe with a page flip in flight: `use_mode`
+/// only validates (TEST_ONLY commit) and stages the mode; the real modeset
+/// lands with the next frame commit.
 fn apply_pending_mode_changes(
     drm: &DrmDevice,
     surfaces: &mut HashMap<crtc::Handle, SurfaceData>,
@@ -3569,7 +3627,11 @@ fn collect_all_head_states(data: &DriftWm) -> HashMap<String, OutputHeadState> {
     let mut head_state = HashMap::new();
     for device in data.udev_devices.values() {
         let dev = device.0.borrow();
-        head_state.extend(collect_output_state_from_surfaces(&dev.surfaces, &dev.drm));
+        head_state.extend(collect_output_state_from_surfaces(
+            &dev.surfaces,
+            &dev.drm,
+            &data.disabled_outputs,
+        ));
     }
     head_state
 }
@@ -3577,12 +3639,14 @@ fn collect_all_head_states(data: &DriftWm) -> HashMap<String, OutputHeadState> {
 fn collect_output_state_from_surfaces(
     surfaces: &HashMap<crtc::Handle, SurfaceData>,
     drm: &DrmDevice,
+    disabled: &HashMap<String, Output>,
 ) -> HashMap<String, OutputHeadState> {
     use smithay::reexports::drm::control::Device as ControlDevice;
     let mut result = HashMap::new();
     for surface in surfaces.values() {
         let output = &surface.output;
         let name = output.name();
+        let is_enabled = !disabled.contains_key(&name);
         let mode = output.current_mode().unwrap();
         let transform = output.current_transform();
         let scale = output.current_scale().fractional_scale();
@@ -3608,18 +3672,23 @@ fn collect_output_state_from_surfaces(
         // user runs `wlr-randr --custom-mode ...`, sees the display change,
         // and then sees the old mode list with nothing marked current — looks
         // broken.
-        let mut current_mode_index = modes.iter().position(|m| {
-            m.width == mode.size.w && m.height == mode.size.h && m.refresh == mode.refresh
-        });
-        if current_mode_index.is_none() {
-            modes.push(ModeInfo {
-                width: mode.size.w,
-                height: mode.size.h,
-                refresh: mode.refresh,
-                preferred: false,
+        let current_mode_index = if is_enabled {
+            let mut idx = modes.iter().position(|m| {
+                m.width == mode.size.w && m.height == mode.size.h && m.refresh == mode.refresh
             });
-            current_mode_index = Some(modes.len() - 1);
-        }
+            if idx.is_none() {
+                modes.push(ModeInfo {
+                    width: mode.size.w,
+                    height: mode.size.h,
+                    refresh: mode.refresh,
+                    preferred: false,
+                });
+                idx = Some(modes.len() - 1);
+            }
+            idx
+        } else {
+            None
+        };
 
         let phys = output.physical_properties().size;
         result.insert(
@@ -3632,6 +3701,7 @@ fn collect_output_state_from_surfaces(
                 serial_number: surface.serial_number.clone(),
                 physical_size: (phys.w, phys.h),
                 modes,
+                enabled: is_enabled,
                 current_mode_index,
                 position: (layout_pos.x, layout_pos.y),
                 transform,

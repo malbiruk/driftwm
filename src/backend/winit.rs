@@ -49,7 +49,8 @@ pub fn init_winit(
     output.set_preferred(mode);
 
     // Advertise the output as a wl_output global so clients can see it
-    output.create_global::<crate::state::DriftWm>(&data.display_handle);
+    let global = output.create_global::<crate::state::DriftWm>(&data.display_handle);
+    data.output_globals.insert(output.name(), global);
 
     // Create DMA-BUF global — advertise GPU buffer formats to clients
     // Clients' EGL finds the GPU through the feedback's main device; a plain
@@ -120,6 +121,7 @@ pub fn init_winit(
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
     // Render loop: fires immediately, then re-arms at ~60fps
+    let mut head_was_disabled = false;
     let timer = Timer::immediate();
     event_loop
         .handle()
@@ -156,113 +158,127 @@ pub fn init_winit(
             data.tick_all_animations();
             data.refresh_pointer_focus();
 
-            // --- Update cached background element ---
-            let (camera_moved, zoom_changed, bg_animated) =
-                crate::render::prepare_background_frame(data, &output, std::time::Instant::now());
+            // A head disabled via wlr-output-management advertised enabled(0):
+            // composing it would keep painting behind the protocol's back.
+            let head_disabled = data.disabled_outputs.contains_key("winit");
+            if !head_disabled {
+                // --- Update cached background element ---
+                let (camera_moved, zoom_changed, bg_animated) =
+                    crate::render::prepare_background_frame(
+                        data,
+                        &output,
+                        std::time::Instant::now(),
+                    );
 
-            // --- Take backend to split borrow from state ---
-            let Backend::Winit(mut backend) = data.backend.take().unwrap() else {
-                unreachable!("winit timer with non-winit backend");
-            };
+                // --- Take backend to split borrow from state ---
+                let Backend::Winit(mut backend) = data.backend.take().unwrap() else {
+                    unreachable!("winit timer with non-winit backend");
+                };
 
-            // --- Build cursor + compose frame ---
-            // The cursor tracks the live camera, not `world_view` — see its doc
-            // for why the two can differ during a fullscreen entry.
-            let (cursor_camera, cursor_zoom) = {
-                let os = crate::state::output_state(&output);
-                (os.camera, os.zoom)
-            };
-            let cursor_elements = build_cursor_elements(
-                data,
-                backend.renderer(),
-                &output,
-                cursor_camera,
-                cursor_zoom,
-                output.current_scale().fractional_scale(),
-                1.0,
-            );
-            let mut age = backend.buffer_age().unwrap_or(0);
-            if data.render.cached_bg.values().any(|b| b.is_tile()) && (camera_moved || zoom_changed)
-            {
-                age = 0;
-            }
-            // Force full redraw when animated background is visible through transparent windows.
-            // Without this, buffer-age optimisation reuses the stale composited result for
-            // transparent windows — the background appears frozen inside them.
-            if age > 0 && bg_animated {
-                let focused = data.focus_root_window();
-                let has_transparent = data
-                    .stage
-                    .windows()
-                    .filter_map(|w| w.client())
-                    .any(|w| data.effective_opacity_of(w, focused.as_ref()) < 1.0);
-                if has_transparent {
+                // --- Build cursor + compose frame ---
+                // The cursor tracks the live camera, not `world_view` — see its doc
+                // for why the two can differ during a fullscreen entry.
+                let (cursor_camera, cursor_zoom) = {
+                    let os = crate::state::output_state(&output);
+                    (os.camera, os.zoom)
+                };
+                let cursor_elements = build_cursor_elements(
+                    data,
+                    backend.renderer(),
+                    &output,
+                    cursor_camera,
+                    cursor_zoom,
+                    output.current_scale().fractional_scale(),
+                    1.0,
+                );
+                let mut age = if head_was_disabled {
+                    0
+                } else {
+                    backend.buffer_age().unwrap_or(0)
+                };
+                if data.render.cached_bg.values().any(|b| b.is_tile())
+                    && (camera_moved || zoom_changed)
+                {
                     age = 0;
                 }
-            }
-            let frame = match backend.bind() {
-                Ok((renderer, mut framebuffer)) => {
-                    let all_elements =
-                        crate::render::compose_frame(data, renderer, &output, cursor_elements);
-                    let damage = match damage_tracker.render_output(
-                        renderer,
-                        &mut framebuffer,
-                        age,
-                        &all_elements,
-                        [0.0f32, 0.0, 0.0, 1.0],
-                    ) {
-                        Ok(res) => res.damage.cloned(),
-                        Err(err) => {
-                            tracing::warn!("Render error: {err:?}");
-                            None
-                        }
-                    };
-                    Some((all_elements, damage))
-                }
-                Err(err) => {
-                    tracing::warn!("Backend bind error: {err:?}");
-                    None
-                }
-            };
-            if let Some((all_elements, damage)) = frame {
-                // `None` skips the buffer swap so the host compositor isn't forced
-                // to recomposite at 60fps while nothing on screen moves.
-                if let Some(damage) = damage {
-                    // EGL's default interval, 1, makes the swap wait until the host has
-                    // shown the previous frame. The host puts that off while the window
-                    // is out of sight, and the whole compositor would stall. Applies to
-                    // the surface that is current: the window's, once it was rendered to.
-                    let display = backend
-                        .renderer()
-                        .egl_context()
-                        .display()
-                        .get_display_handle();
-                    // SAFETY: the display handle is valid while the renderer lives.
-                    unsafe { ffi::egl::SwapInterval(display.handle, 0) };
-                    if let Err(err) = backend.submit(Some(&damage)) {
-                        tracing::warn!("Submit error: {err:?}");
+                // Force full redraw when animated background is visible through transparent windows.
+                // Without this, buffer-age optimisation reuses the stale composited result for
+                // transparent windows — the background appears frozen inside them.
+                if age > 0 && bg_animated {
+                    let focused = data.focus_root_window();
+                    let has_transparent = data
+                        .stage
+                        .windows()
+                        .filter_map(|w| w.client())
+                        .any(|w| data.effective_opacity_of(w, focused.as_ref()) < 1.0);
+                    if has_transparent {
+                        age = 0;
                     }
                 }
-                // After the swap, which needs the window's surface current: a capture
-                // leaves its own target current instead.
-                let renderer = backend.renderer();
-                crate::render::render_screencopy(data, renderer, &output, &all_elements);
-                crate::render::promote_output_captures(data, &output, &all_elements);
-                crate::render::render_capture_frames(data, renderer, &output, &all_elements);
-                crate::render::render_toplevel_captures(data, renderer, &output);
-            }
+                let frame = match backend.bind() {
+                    Ok((renderer, mut framebuffer)) => {
+                        let all_elements =
+                            crate::render::compose_frame(data, renderer, &output, cursor_elements);
+                        let damage = match damage_tracker.render_output(
+                            renderer,
+                            &mut framebuffer,
+                            age,
+                            &all_elements,
+                            [0.0f32, 0.0, 0.0, 1.0],
+                        ) {
+                            Ok(res) => res.damage.cloned(),
+                            Err(err) => {
+                                tracing::warn!("Render error: {err:?}");
+                                None
+                            }
+                        };
+                        Some((all_elements, damage))
+                    }
+                    Err(err) => {
+                        tracing::warn!("Backend bind error: {err:?}");
+                        None
+                    }
+                };
+                if let Some((all_elements, damage)) = frame {
+                    // `None` skips the buffer swap so the host compositor isn't forced
+                    // to recomposite at 60fps while nothing on screen moves.
+                    if let Some(damage) = damage {
+                        // EGL's default interval, 1, makes the swap wait until the host has
+                        // shown the previous frame. The host puts that off while the window
+                        // is out of sight, and the whole compositor would stall. Applies to
+                        // the surface that is current: the window's, once it was rendered to.
+                        let display = backend
+                            .renderer()
+                            .egl_context()
+                            .display()
+                            .get_display_handle();
+                        // SAFETY: the display handle is valid while the renderer lives.
+                        unsafe { ffi::egl::SwapInterval(display.handle, 0) };
+                        if let Err(err) = backend.submit(Some(&damage)) {
+                            tracing::warn!("Submit error: {err:?}");
+                        }
+                    }
+                    // After the swap, which needs the window's surface current: a capture
+                    // leaves its own target current instead.
+                    let renderer = backend.renderer();
+                    crate::render::render_screencopy(data, renderer, &output, &all_elements);
+                    crate::render::promote_output_captures(data, &output, &all_elements);
+                    crate::render::render_capture_frames(data, renderer, &output, &all_elements);
+                    crate::render::render_toplevel_captures(data, renderer, &output);
+                }
 
-            // --- Record camera+zoom for next-frame change detection ---
-            {
-                let (camera, zoom) = data.world_view(&output);
-                let mut os = crate::state::output_state(&output);
-                os.last_rendered_camera = camera;
-                os.last_rendered_zoom = zoom;
-            }
-            data.write_state_file_if_dirty();
+                // --- Record camera+zoom for next-frame change detection ---
+                {
+                    let (camera, zoom) = data.world_view(&output);
+                    let mut os = crate::state::output_state(&output);
+                    os.last_rendered_camera = camera;
+                    os.last_rendered_zoom = zoom;
+                }
+                data.write_state_file_if_dirty();
 
-            // --- Put backend back ---
-            data.backend = Some(Backend::Winit(backend));
+                // --- Put backend back ---
+                data.backend = Some(Backend::Winit(backend));
+            }
 
             // --- Post-render ---
             crate::render::refresh_foreign_toplevels(data);
@@ -278,6 +294,7 @@ pub fn init_winit(
                 tracy_client::Client::running().map(|c| c.frame_mark());
             }
 
+            head_was_disabled = head_disabled;
             TimeoutAction::ToDuration(Duration::from_millis(16))
         })?;
 
@@ -322,6 +339,7 @@ pub(crate) fn notify_output_head(data: &mut DriftWm, output: &Output) {
     let mode = output.current_mode().unwrap();
     let position = crate::state::output_state(output).layout_position;
     let mut heads = std::collections::HashMap::new();
+    let is_winit_enabled = !data.disabled_outputs.contains_key("winit");
     heads.insert(
         "winit".to_string(),
         OutputHeadState {
@@ -337,7 +355,8 @@ pub(crate) fn notify_output_head(data: &mut DriftWm, output: &Output) {
                 refresh: mode.refresh,
                 preferred: true,
             }],
-            current_mode_index: Some(0),
+            enabled: is_winit_enabled,
+            current_mode_index: if is_winit_enabled { Some(0) } else { None },
             position: (position.x, position.y),
             transform: output.current_transform(),
             scale: output.current_scale().fractional_scale(),

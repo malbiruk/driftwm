@@ -782,7 +782,7 @@ pub fn init_output_state(
     layout_position: Point<i32, Logical>,
 ) {
     if output.user_data().get::<Mutex<OutputState>>().is_some() {
-        tracing::warn!("OutputState already initialized for output, skipping");
+        tracing::debug!("OutputState already initialized for output, skipping");
         return;
     }
     output.user_data().insert_if_missing_threadsafe(|| {
@@ -1461,6 +1461,10 @@ pub struct DriftWm {
     /// Drained by the udev render loop, which resolves each intent to a
     /// concrete `control::Mode`. Keyed by output name; backend resolves CRTCs.
     pub pending_mode_changes: HashMap<String, ModeIntent>,
+    /// wl_output globals for each output by name.
+    pub output_globals: HashMap<String, smithay::reexports::wayland_server::backend::GlobalId>,
+    /// Outputs currently disabled via wlr-output-management.
+    pub disabled_outputs: HashMap<String, Output>,
 
     pub satellite: Option<crate::xwayland::Satellite>,
 
@@ -1622,6 +1626,8 @@ impl DriftWm {
             ),
             ("state_file_cameras", self.state_file.cameras.len()),
             ("disconnected_outputs", self.disconnected_outputs.len()),
+            ("disabled_outputs", self.disabled_outputs.len()),
+            ("output_globals", self.output_globals.len()),
             ("pending_mode_changes", self.pending_mode_changes.len()),
             ("blur_cache", self.render.blur_cache.len()),
             ("shared_blur", self.render.shared_blur.len()),

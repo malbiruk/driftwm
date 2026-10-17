@@ -181,6 +181,7 @@ impl Fixture {
         let is_last = self.state().space.outputs().count() == 1;
         let dh = self.state().display_handle.clone();
         self.state().output_disconnected(output, is_last);
+        self.state().output_globals.remove(&output.name());
         let global = self.output_globals.remove(&output.name()).unwrap();
         dh.disable_global::<DriftWm>(global.clone());
         self.pump(3);
@@ -291,6 +292,35 @@ impl Drop for Fixture {
         self.touch_all_windows();
         for id in self.client_tokens.keys().copied().collect::<Vec<_>>() {
             self.kill_client(id);
+        }
+
+        // output_globals is a debug counter: a scenario may leave its outputs
+        // connected at teardown, so retire the globals whose outputs are still
+        // mapped. An entry for an output that is no longer mapped (a disabled
+        // head whose global was never retired) is a leak — leave it in place so
+        // the comparison below catches it. Some scenarios add outputs through
+        // headless::add_output directly, so go by the state's map, not by the
+        // globals this fixture tracked.
+        let active = self
+            .state()
+            .space
+            .outputs()
+            .map(|o| o.name())
+            .collect::<std::collections::HashSet<_>>();
+        let names = self
+            .state()
+            .output_globals
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let dh = self.state().display_handle.clone();
+        for name in names {
+            if active.contains(&name)
+                && let Some(global) = self.state().output_globals.remove(&name)
+            {
+                dh.disable_global::<DriftWm>(global.clone());
+                dh.remove_global::<DriftWm>(global);
+            }
         }
 
         let baseline = std::mem::take(&mut self.baseline);
