@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
+use calloop::timer::{TimeoutAction, Timer};
+use smithay::backend::drm::DrmError;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
@@ -333,8 +336,9 @@ impl DriftWm {
 
         if is_last {
             // Keep the Output mapped as a virtual placeholder so active_output()
-            // and other queries stay Some while no monitor is attached. The DRM
-            // surface and wl_output global are already gone, so it's purely an
+            // and other queries stay Some while no monitor is attached. Its DRM
+            // surface is being torn down and the caller retires the wl_output
+            // global after the client-facing leaves above, so it's purely an
             // input-routing/coordinate-system anchor.
             tracing::warn!(
                 "Last output disconnected — keeping virtual output '{}'",
@@ -401,6 +405,112 @@ impl DriftWm {
                 }
             }
         }
+    }
+
+    /// Disable and schedule removal of a `wl_output` global.
+    pub fn remove_output_global(
+        &mut self,
+        global: smithay::reexports::wayland_server::backend::GlobalId,
+    ) {
+        self.display_handle
+            .disable_global::<DriftWm>(global.clone());
+        let dh = self.display_handle.clone();
+        let timer = Timer::from_duration(Duration::from_secs(10));
+        if let Err(e) = self
+            .loop_handle
+            .insert_source(timer, move |_, _, _: &mut DriftWm| {
+                dh.remove_global::<DriftWm>(global.clone());
+                TimeoutAction::Drop
+            })
+        {
+            tracing::warn!("Failed to schedule wl_output global removal: {e:?}");
+        }
+    }
+
+    /// Disables an output at runtime (e.g. via `wlr-randr --output <NAME> --off`).
+    /// Reuses the disconnect machinery to unmap from space, exit fullscreen,
+    /// reassign pinned windows, close layer surfaces, and notify clients.
+    /// Returns `Err` if the DRM surface could not be cleared, leaving the head
+    /// enabled so Apply can report the failure and name the error.
+    pub fn disable_output(&mut self, output: &Output) -> Result<(), DrmError> {
+        let name = output.name();
+        // A virtual placeholder is a mapped output too: only when this is the
+        // sole one left does the disconnect policy keep it mapped in its place.
+        let is_last = self.space.outputs().count() <= 1;
+
+        // Stop scanout before the policy can keep this output as a placeholder:
+        // a placeholder has no DRM surface. Client-facing leaves still have to
+        // be sent while the wl_output global is valid, so its teardown stays
+        // after output_disconnected.
+        if let Some(device) = self.udev_device.clone() {
+            match device.clear_surface_for_output(output) {
+                // Only a successful clear drops smithay's pending_frame. On a
+                // failed one a flip is still in the air, so forgetting the
+                // CRTC's frame state would miscount the next VBlank — the same
+                // invariant the DPMS-off path keeps.
+                Ok(Some(crtc)) => {
+                    self.frames_pending.remove(&crtc);
+                    self.rejected_flip_retried.remove(&crtc);
+                    self.fence_failures.remove(&crtc);
+                    self.forget_lock_frame(crtc);
+                    if let Some(token) = self.estimated_vblank_timers.remove(&crtc) {
+                        self.loop_handle.remove(token);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    // The DPMS-off path undoes its off mark on a failed clear.
+                    // Nothing has been unmapped or marked off yet here, so put
+                    // the bookkeeping back on reality (keep rendering) and hand
+                    // the error to Apply, which logs it and reports failure.
+                    self.redraws_needed.insert(output.clone());
+                    return Err(e);
+                }
+            }
+        }
+
+        self.output_disconnected(output, is_last);
+        self.active_outputs.remove(output);
+        self.disabled_outputs.insert(name.clone(), output.clone());
+        self.redraws_needed.remove(output);
+        self.pending_mode_changes.remove(&name);
+        if let Some(global) = self.output_globals.remove(&name) {
+            self.remove_output_global(global);
+        }
+        Ok(())
+    }
+
+    /// Re-enables a previously disabled output at runtime (e.g. via `wlr-randr --output <NAME> --on`).
+    /// Reuses the connect machinery to initialize output state, restore camera, map to space,
+    /// re-anchor pinned windows, and create a wl_output global.
+    pub fn enable_output(&mut self, output: &Output) {
+        let name = output.name();
+        self.disabled_outputs.remove(&name);
+
+        let saved = self.saved_camera_state();
+        self.output_connected(output, &saved);
+        // A re-enabled output still carries its OutputState, so
+        // init_output_state bailed and left the config-derived fields as they
+        // were at the last connect. output_connected has just resolved the
+        // position from config (or auto-placement) and applied it to the
+        // Output; mirror those fields back so a position changed while the
+        // output was disabled takes effect. The view itself stays as it was.
+        {
+            let mut os = output_state(output);
+            os.layout_position = output.current_location();
+            os.momentum.drift = self.config.drift;
+        }
+        self.active_outputs.insert(output.clone());
+
+        let global = output.create_global::<DriftWm>(&self.display_handle);
+        self.output_globals.insert(name, global);
+
+        // clear() blanked the udev framebuffer; force a full frame so the
+        // re-enabled head repaints instead of waiting for damage it never got.
+        if let Some(device) = self.udev_device.clone() {
+            device.reset_surface_after_enable(output);
+        }
+        self.redraws_needed.insert(output.clone());
     }
 
     /// Effective render transform for `window` in one pass: the pre-zoom,

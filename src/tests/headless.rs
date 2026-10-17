@@ -67,6 +67,7 @@ fn add_output_full(
     output.change_current_state(Some(mode), Some(Transform::Normal), scale, None);
     output.set_preferred(mode);
     let global = output.create_global::<DriftWm>(&state.display_handle);
+    state.output_globals.insert(output.name(), global.clone());
 
     state.output_connected(&output, saved);
 

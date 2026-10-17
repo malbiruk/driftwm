@@ -1101,6 +1101,7 @@ impl OutputManagementHandler for DriftWm {
         struct Staged {
             output: smithay::output::Output,
             output_name: String,
+            enabled: bool,
             mode_intent: Option<crate::state::ModeIntent>,
             new_transform: Option<smithay::utils::Transform>,
             new_scale: Option<smithay::output::Scale>,
@@ -1109,16 +1110,19 @@ impl OutputManagementHandler for DriftWm {
         let mut staged: Vec<Staged> = Vec::with_capacity(configs.len());
 
         for cfg in &configs {
-            let Some(output) = self
+            let output = self
                 .space
                 .outputs()
                 .find(|o| o.name() == cfg.output_name)
                 .cloned()
-            else {
+                .or_else(|| self.disabled_outputs.get(&cfg.output_name).cloned());
+
+            let Some(output) = output else {
+                tracing::warn!("apply_output_config: unknown output '{}'", cfg.output_name);
                 return false;
             };
 
-            if !is_udev && (cfg.mode_index.is_some() || cfg.custom_mode.is_some()) {
+            if cfg.enabled && !is_udev && (cfg.mode_index.is_some() || cfg.custom_mode.is_some()) {
                 tracing::warn!(
                     "Mode change for '{}' ignored: not supported on winit backend",
                     cfg.output_name
@@ -1127,33 +1131,35 @@ impl OutputManagementHandler for DriftWm {
             }
 
             let mut mode_intent: Option<crate::state::ModeIntent> = None;
-            if let Some(idx) = cfg.mode_index {
-                let modes_len = self
-                    .output_management_state
-                    .current_state_for(&cfg.output_name)
-                    .map(|s| s.modes.len())
-                    .unwrap_or(0);
-                if idx >= modes_len {
-                    tracing::warn!(
-                        "Mode index {idx} out of range for '{}' ({modes_len} modes known)",
-                        cfg.output_name
-                    );
-                    return false;
+            if cfg.enabled {
+                if let Some(idx) = cfg.mode_index {
+                    let modes_len = self
+                        .output_management_state
+                        .current_state_for(&cfg.output_name)
+                        .map(|s| s.modes.len())
+                        .unwrap_or(0);
+                    if idx >= modes_len {
+                        tracing::warn!(
+                            "Mode index {idx} out of range for '{}' ({modes_len} modes known)",
+                            cfg.output_name
+                        );
+                        return false;
+                    }
+                    mode_intent = Some(crate::state::ModeIntent::EdidIndex(idx));
                 }
-                mode_intent = Some(crate::state::ModeIntent::EdidIndex(idx));
-            }
-            if let Some((w, h, refresh_mhz)) = cfg.custom_mode {
-                let ok = (320..=16384).contains(&w)
-                    && (200..=16384).contains(&h)
-                    && (1000..=500_000).contains(&refresh_mhz);
-                if !ok {
-                    tracing::warn!(
-                        "Custom mode {w}x{h}@{refresh_mhz}mHz for '{}' out of bounds",
-                        cfg.output_name
-                    );
-                    return false;
+                if let Some((w, h, refresh_mhz)) = cfg.custom_mode {
+                    let ok = (320..=16384).contains(&w)
+                        && (200..=16384).contains(&h)
+                        && (1000..=500_000).contains(&refresh_mhz);
+                    if !ok {
+                        tracing::warn!(
+                            "Custom mode {w}x{h}@{refresh_mhz}mHz for '{}' out of bounds",
+                            cfg.output_name
+                        );
+                        return false;
+                    }
+                    mode_intent = Some(crate::state::ModeIntent::Custom { w, h, refresh_mhz });
                 }
-                mode_intent = Some(crate::state::ModeIntent::Custom { w, h, refresh_mhz });
             }
 
             let new_transform = cfg.transform;
@@ -1163,6 +1169,7 @@ impl OutputManagementHandler for DriftWm {
             staged.push(Staged {
                 output,
                 output_name: cfg.output_name.clone(),
+                enabled: cfg.enabled,
                 mode_intent,
                 new_transform,
                 new_scale,
@@ -1171,7 +1178,34 @@ impl OutputManagementHandler for DriftWm {
         }
 
         // Phase 2: commit. Validation already succeeded for every head.
+        let mut failed = false;
         for s in staged {
+            let was_disabled = self.disabled_outputs.contains_key(&s.output_name);
+            let was_enabled = self.space.outputs().any(|o| o.name() == s.output_name);
+
+            if !s.enabled {
+                // The last output's virtual placeholder stays mapped in space,
+                // so `was_enabled` alone would disable an already-disabled head
+                // a second time.
+                if was_enabled
+                    && !was_disabled
+                    && let Err(e) = self.disable_output(&s.output)
+                {
+                    tracing::error!(
+                        "apply_output_config: disabling output '{}' failed: {e:?}; earlier heads \
+                         in this config were applied and output-management clients are being \
+                         re-notified with the actual state (the Apply reply is failed())",
+                        s.output_name
+                    );
+                    failed = true;
+                    break;
+                }
+                continue;
+            }
+
+            if was_disabled {
+                self.enable_output(&s.output);
+            }
             if let Some(intent) = s.mode_intent {
                 self.pending_mode_changes
                     .insert(s.output_name.clone(), intent);
@@ -1201,10 +1235,16 @@ impl OutputManagementHandler for DriftWm {
 
             self.render.remove_output(&s.output_name);
         }
+        // Phase 3: notify. Runs once on both success and a partial commit: a
+        // phase 2 failure can leave earlier heads applied, so bound clients get
+        // the state as it actually is rather than the stale heads until an
+        // unrelated hotplug. Phase 1's early returns commit nothing and need no
+        // re-notify. The backend render loop drains output_config_dirty through
+        // notify_changes, then repaints and flushes clients.
         self.recompute_decoration_scale();
         self.mark_all_dirty();
         self.output_config_dirty = true;
-        true
+        !failed
     }
 }
 

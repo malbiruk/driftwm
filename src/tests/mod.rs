@@ -74,6 +74,7 @@ mod lock_modifiers;
 mod nested_state_file;
 mod opacity;
 mod outer_gap;
+mod output_management;
 mod pass_mouse;
 mod pin_ipc;
 mod pinned_phantom;

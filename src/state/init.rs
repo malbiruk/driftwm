@@ -431,6 +431,8 @@ impl DriftWm {
             unplugged_cameras: HashMap::new(),
             output_config_dirty: false,
             pending_mode_changes: HashMap::new(),
+            output_globals: HashMap::new(),
+            disabled_outputs: HashMap::new(),
             satellite: None,
             udev_device: None,
             last_titlebar_click: None,
