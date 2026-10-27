@@ -1210,44 +1210,6 @@ pub(crate) fn client_is_unrestricted(client: &smithay::reexports::wayland_server
 }
 
 impl DriftWm {
-    pub fn flush_middle_click(&mut self, press_time: u32, release_time: Option<u32>) {
-        let pointer = self.seat.get_pointer().unwrap();
-        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-        pointer.button(
-            self,
-            &smithay::input::pointer::ButtonEvent {
-                button: driftwm::config::BTN_MIDDLE,
-                state: smithay::backend::input::ButtonState::Pressed,
-                serial,
-                time: press_time,
-            },
-        );
-        pointer.frame(self);
-        if let Some(rt) = release_time {
-            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            pointer.button(
-                self,
-                &smithay::input::pointer::ButtonEvent {
-                    button: driftwm::config::BTN_MIDDLE,
-                    state: smithay::backend::input::ButtonState::Released,
-                    serial,
-                    time: rt,
-                },
-            );
-            pointer.frame(self);
-        }
-    }
-
-    /// Called by the calloop timer when no swipe followed the 3-finger tap.
-    pub fn flush_pending_middle_click(&mut self) {
-        let Some(pending) = self.pending_middle_click.take() else {
-            return;
-        };
-        self.flush_middle_click(pending.press_time, pending.release_time);
-    }
-}
-
-impl DriftWm {
     /// The per-iteration duties shared by the main loop and the test server
     /// pump, so the two can't drift apart; runs even on idle (no-render) turns.
     /// The adoption sweep sits behind `retain_alive` on purpose — it adopts by
