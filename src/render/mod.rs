@@ -270,10 +270,10 @@ fn push_plain_elements(
 /// stitch with no overlap margin. Layer surfaces, cursor, output outlines, and
 /// the error bar are excluded.
 ///
-/// Border/shadow elements share the live `border_cache`/`shadow_cache`; a
-/// capture's keys (scale=dpi, zoom=1.0) differ from the live frame's, so the
-/// next live frame rebuilds those entries once — preferred over a second cache
-/// since captures are rare.
+/// Border/shadow elements share the live `border_cache`/`shadow_cache`, and a
+/// stand-in's body its one cached fill; a capture's keys (scale=dpi, zoom=1.0)
+/// differ from the live frame's, so the next live frame rebuilds those entries
+/// once — preferred over a second cache since captures are rare.
 ///
 /// When `isolate` is `Some(element)`, only that element (a client window plus
 /// its popups + chrome, or a suspended stand-in's chrome) is composed, so

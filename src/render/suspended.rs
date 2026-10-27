@@ -1,7 +1,8 @@
 //! Rendering for suspended windows: a shader-drawn body in the SSD title-bar
 //! background color, the app name centered in it, and the reused SSD title bar,
 //! border, and shadow. Chrome caches (title bar, border, shadow) key on the
-//! suspended id; the body element and label buffer live on the element.
+//! suspended id; the body element and label buffer live in the stand-in's
+//! `chrome` cell.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,12 +18,12 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform
 use driftwm::config::DecorationConfig;
 
 use crate::decorations::{DecorationKey, WindowDecoration};
+use crate::render::PixelSnapRescaleElement;
 use crate::render::chrome::{
-    DrawnChrome, WindowChrome, barred_inner, push_border_and_shadow, push_chrome, push_title_bar,
+    DrawnChrome, WindowChrome, barred_inner, push_border_and_shadow, push_chrome, push_fill,
+    push_title_bar,
 };
 use crate::render::elements::OutputRenderElements;
-use crate::render::shaders::push_fill_element;
-use crate::render::{PixelSnapRescaleElement, painted_size};
 use crate::state::{RenderCache, SuspendedWindow};
 
 /// Points → logical pixels (96 dpi), matching the title bar's font sizing.
@@ -199,15 +200,15 @@ pub(super) fn push_suspended_element(
     // always covers the top corners, so only the bottom pair rounds.
     if let Some(shader) = render.fill_shader.as_ref() {
         let r = config.corner_radius as f32;
-        push_fill_element(
+        push_fill(
             target,
             &mut s.chrome.borrow_mut().body,
             shader,
-            Rectangle::new(render_loc.to_i32_round(), size),
-            Rectangle::new(loc_phys, painted_size(size.to_f64(), scale)),
+            render_loc,
+            size,
             [0.0, 0.0, r, r],
             config.bg_color,
-            alpha,
+            alpha as f64,
             scale,
             zoom,
             animation,

@@ -832,8 +832,8 @@ fn a_stand_in_read_reports_its_own_size() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A stand-in's body is rasterized at its size, so its size is capped where
-/// the chrome buffers are: the visible frame stops at that cap.
+/// A stand-in's size is capped where the chrome buffers are: the visible frame
+/// stops at that cap.
 #[test]
 fn a_stand_in_resize_is_capped() {
     let mut f = Fixture::new();

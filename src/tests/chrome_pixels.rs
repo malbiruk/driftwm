@@ -1,12 +1,18 @@
-//! Pixel-level parity between the live frame and the screenshot capture.
+//! Pixel-level tests of window chrome: SSD title bar, border ring, drop shadow,
+//! corner clip, opacity and stand-in bodies.
 //!
-//! `compose_frame` and `capture_region_to_png` each build window chrome — SSD
-//! title bar, border ring, drop shadow, corner clip, opacity, stand-in bodies —
-//! through their own compose pass. For a scene on the canvas, a frame at zoom 1
-//! and a capture of the same viewport rectangle at the same scale must come out
-//! byte-identical, so every scenario here renders both and compares RGBA. Each
-//! also checks the frame actually shows the chrome it is about, so a scene that
+//! Parity: `compose_frame` and `capture_region_to_png` each build chrome through
+//! their own compose pass. For a scene on the canvas, a frame at zoom 1 and a
+//! capture of the same viewport rectangle at the same scale must come out
+//! byte-identical, so those scenarios render both and compare RGBA. Each also
+//! checks the frame actually shows the chrome it is about, so a scene that
 //! silently draws nothing cannot pass by both paths agreeing on emptiness.
+//!
+//! Stand-in body: the fill shader draws it, so the remaining scenarios render
+//! only a live frame and probe fixed pixels for its colour, cut corners and
+//! blending, its seams against the ring and bar across scales, zooms and
+//! fractional origins, config reloads, a cache built at one zoom matching a
+//! fresh one at the next, and fading out with its stand-in.
 //!
 //! `#[ignore]`d out of the default lane (needs Mesa's surfaceless EGL,
 //! self-skipping when that is missing); each scenario takes [`gl::lock`] first.
@@ -172,6 +178,108 @@ fn assert_same_pixels(frame: &RgbaImage, capture: &RgbaImage) {
     );
 }
 
+/// A fixture with a renderer installed, torn down on drop so a failed
+/// assertion cannot trip the fixture's leak check on the way out.
+struct Scene {
+    f: Fixture,
+    output: Output,
+    physical: (i32, i32),
+    scale: f64,
+}
+
+impl Scene {
+    /// Sets up an output of `logical` size at `scale`, runs `setup` to add
+    /// windows, and settles. `None` when this machine has no EGL.
+    fn new(
+        toml: &str,
+        logical: (u16, u16),
+        scale: f64,
+        setup: impl FnOnce(&mut Fixture),
+    ) -> Option<Self> {
+        let renderer = gl::surfaceless_renderer("chrome_pixels")?;
+        let mut f = Fixture::with_config(config(toml));
+        let physical = (
+            (f64::from(logical.0) * scale).round() as i32,
+            (f64::from(logical.1) * scale).round() as i32,
+        );
+        let output = f.add_output_scaled(1, (physical.0 as u16, physical.1 as u16), scale);
+        gl::install(&mut f, renderer);
+
+        setup(&mut f);
+        tick_until_settled(&mut f);
+        // Text rasterizes empty until the background font scan lands, which could
+        // otherwise happen between two renders.
+        let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+        driftwm::text::warm_fonts(move || {
+            let _ = fonts_loaded.send(());
+        });
+        loaded
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the font scan finishes");
+        Some(Self {
+            f,
+            output,
+            physical,
+            scale,
+        })
+    }
+
+    fn view(&mut self, camera: (f64, f64), zoom: f64) {
+        let mut os = crate::state::output_state(&self.output);
+        os.camera = Point::from(camera);
+        os.zoom = zoom;
+    }
+
+    fn frame(&mut self) -> RgbaImage {
+        render_frame(&mut self.f, &self.output, self.physical, self.scale)
+    }
+
+    fn capture(&mut self, dir: &std::path::Path) -> RgbaImage {
+        render_capture(&mut self.f, viewport_region(&self.output), self.scale, dir)
+    }
+
+    fn reload(&mut self, toml: &str) {
+        self.f.state().reload_config_from_contents(toml);
+        // The headless fixture has no backend to drain a queued mode intent.
+        self.f.state().pending_mode_changes.clear();
+    }
+
+    fn drop_cached_bodies(&mut self) {
+        for element in self.f.state().stage.windows() {
+            if let Some(s) = element.suspended() {
+                s.chrome.borrow_mut().body = None;
+            }
+        }
+    }
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        self.f.state().render.remove_output(&self.output.name());
+        gl::uninstall(&mut self.f);
+        // With the renderer gone no fade is armed, so dismissal drops the stage,
+        // decoration, border and shadow-cache entries outright.
+        let ids: Vec<_> = self
+            .f
+            .state()
+            .stage
+            .windows()
+            .filter_map(|w| w.suspended().map(|s| s.id))
+            .collect();
+        for id in ids {
+            self.f.state().dismiss_suspended(id);
+        }
+        // A fade armed while the renderer was installed holds its stand-in's
+        // caches until it runs out.
+        for _ in 0..super::MAX_TICKS {
+            if self.f.state().standin_fades.is_empty() {
+                break;
+            }
+            self.f.state().tick_window_animations(super::TICK);
+        }
+    }
+}
+
 /// Map a scene at `scale`, render the live frame and a capture of the viewport,
 /// assert they match, and hand the frame back for the scene's own checks.
 /// `None` when this machine has no EGL.
@@ -180,55 +288,18 @@ fn frame_and_capture_agree(
     toml: &str,
     setup: impl FnOnce(&mut Fixture, f64),
 ) -> Option<RgbaImage> {
-    let renderer = gl::surfaceless_renderer("chrome_pixels")?;
-    let mut f = Fixture::with_config(config(toml));
-    let physical = (
-        (f64::from(OUTPUT_LOGICAL.0) * scale).round() as i32,
-        (f64::from(OUTPUT_LOGICAL.1) * scale).round() as i32,
-    );
-    let output = f.add_output_scaled(1, (physical.0 as u16, physical.1 as u16), scale);
-    gl::install(&mut f, renderer);
-
-    setup(&mut f, scale);
-    tick_until_settled(&mut f);
-    // Text rasterizes empty until the background font scan lands, which could
-    // otherwise happen between the two renders.
-    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
-    driftwm::text::warm_fonts(move || {
-        let _ = fonts_loaded.send(());
-    });
-    loaded
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the font scan finishes");
-
-    let frame = render_frame(&mut f, &output, physical, scale);
-    // The two passes share the border and shadow caches, which key on geometry
-    // and focus but not colour, and each stand-in's cached body: emptied, the
-    // capture builds its own elements instead of drawing the frame's.
-    f.state().render.border_cache.clear();
-    f.state().render.shadow_cache.clear();
-    for element in f.state().stage.windows() {
-        if let Some(s) = element.suspended() {
-            s.chrome.borrow_mut().body = None;
-        }
-    }
+    let mut scene = Scene::new(toml, OUTPUT_LOGICAL, scale, |f| setup(f, scale))?;
+    let frame = scene.frame();
+    // Both passes would otherwise draw from the border and shadow caches, which
+    // key on geometry and focus but not colour, and from each stand-in's cached
+    // body. Emptying them makes the capture build its own chrome rather than
+    // reuse the frame's.
+    scene.f.state().render.border_cache.clear();
+    scene.f.state().render.shadow_cache.clear();
+    scene.drop_cached_bodies();
     let dir = super::real::TempDir::new();
-    let capture = render_capture(&mut f, viewport_region(&output), scale, dir.path());
+    let capture = scene.capture(dir.path());
     assert_same_pixels(&frame, &capture);
-
-    f.state().render.remove_output(&output.name());
-    gl::uninstall(&mut f);
-    // With the renderer gone no fade is armed, so dismissal drops the stage,
-    // decoration, border and shadow-cache entries outright.
-    let stand_ins: Vec<_> = f
-        .state()
-        .stage
-        .windows()
-        .filter_map(|w| w.suspended().map(|s| s.id))
-        .collect();
-    for id in stand_ins {
-        f.state().dismiss_suspended(id);
-    }
     Some(frame)
 }
 
@@ -393,18 +464,7 @@ fn decoration_modes_are_drawn_alike_in_frame_and_capture() {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn stand_ins_are_drawn_alike_in_frame_and_capture() {
     let _gl = gl::lock();
-    let toml = "[background]\n\
-        type = \"none\"\n\
-        \n\
-        [decorations]\n\
-        default_mode = \"client\"\n\
-        bg_color = \"#2a3f5f\"\n\
-        fg_color = \"#f0e0d0\"\n\
-        border_width = 3\n\
-        border_color = \"#557799\"\n\
-        border_color_focused = \"#ee8833\"\n\
-        corner_radius = 14\n\
-        shadow = true\n";
+    let toml = styled_toml();
     for scale in SCALES {
         // No client window: every ring in the frame is a stand-in's, so both
         // colours showing means one stand-in is drawn focused and one not.
@@ -429,7 +489,7 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
             );
             f.state().focus_and_raise_suspended(focused);
         };
-        let Some(frame) = frame_and_capture_agree(scale, toml, setup) else {
+        let Some(frame) = frame_and_capture_agree(scale, &toml, setup) else {
             return;
         };
         assert!(count(&frame, is_shadow) > 0, "shadow at {scale}x");
@@ -474,110 +534,29 @@ fn stand_in_toml(background: &str, bg_color: &str, corner_radius: i32, ring: boo
 
 const NO_BACKGROUND: &str = "type = \"none\"";
 
-type StandInRect = (Point<i32, Logical>, Size<i32, Logical>);
-
-/// A fixture with stand-ins and a renderer, torn down on drop so a failed
-/// assertion cannot trip the fixture's leak check on the way out.
-struct StandInScene {
-    f: Fixture,
-    output: Output,
-    physical: (i32, i32),
-    scale: f64,
-}
-
-impl StandInScene {
-    /// `None` when this machine has no EGL.
-    fn new(toml: &str, output: (u16, u16), scale: f64, stand_ins: &[StandInRect]) -> Option<Self> {
-        let renderer = gl::surfaceless_renderer("fill_pixels")?;
-        let mut f = Fixture::with_config(config(toml));
-        let physical = (
-            (f64::from(output.0) * scale).round() as i32,
-            (f64::from(output.1) * scale).round() as i32,
-        );
-        let output = f.add_output_scaled(1, (physical.0 as u16, physical.1 as u16), scale);
-        gl::install(&mut f, renderer);
-        for (i, (loc, size)) in stand_ins.iter().enumerate() {
-            f.state()
-                .insert_suspended_for_test(i as u64 + 1, *loc, *size, "fill", "Fill");
-        }
-        tick_until_settled(&mut f);
-        // Text rasterizes empty until the background font scan lands, which
-        // would otherwise happen between two renders.
-        let (fonts_loaded, loaded) = std::sync::mpsc::channel();
-        driftwm::text::warm_fonts(move || {
-            let _ = fonts_loaded.send(());
-        });
-        loaded
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("the font scan finishes");
-        Some(Self {
-            f,
-            output,
-            physical,
-            scale,
-        })
-    }
-
-    fn view(&mut self, camera: (f64, f64), zoom: f64) {
-        let mut os = crate::state::output_state(&self.output);
-        os.camera = Point::from(camera);
-        os.zoom = zoom;
-    }
-
-    fn frame(&mut self) -> RgbaImage {
-        render_frame(&mut self.f, &self.output, self.physical, self.scale)
-    }
-
-    fn reload(&mut self, toml: &str) {
-        self.f.state().reload_config_from_contents(toml);
-        // The headless fixture has no backend to drain a queued mode intent.
-        self.f.state().pending_mode_changes.clear();
-    }
-
-    fn drop_cached_bodies(&mut self) {
-        for element in self.f.state().stage.windows() {
-            if let Some(s) = element.suspended() {
-                s.chrome.borrow_mut().body = None;
-            }
-        }
-    }
-}
-
-impl Drop for StandInScene {
-    fn drop(&mut self) {
-        self.f.state().render.remove_output(&self.output.name());
-        gl::uninstall(&mut self.f);
-        let ids: Vec<_> = self
-            .f
-            .state()
-            .stage
-            .windows()
-            .filter_map(|w| w.suspended().map(|s| s.id))
-            .collect();
-        for id in ids {
-            self.f.state().dismiss_suspended(id);
-        }
-        // A fade armed while the renderer was installed holds its stand-in's
-        // caches until it runs out.
-        for _ in 0..super::MAX_TICKS {
-            if self.f.state().standin_fades.is_empty() {
-                break;
-            }
-            self.f.state().tick_window_animations(super::TICK);
-        }
+/// Adds one stand-in for [`Scene::new`].
+fn stand_in_at(loc: (i32, i32), size: (i32, i32)) -> impl FnOnce(&mut Fixture) {
+    move |f| {
+        f.state()
+            .insert_suspended_for_test(1, Point::from(loc), Size::from(size), "fill", "Fill");
     }
 }
 
 /// A styled stand-in at [`BODY_LOC`], camera at the origin, zoom 1.
-fn look_scene(toml: &str) -> Option<StandInScene> {
-    let mut scene = StandInScene::new(
-        toml,
-        OUTPUT_LOGICAL,
-        1.0,
-        &[(Point::from(BODY_LOC), Size::from(BODY_SIZE))],
-    )?;
+fn look_scene(toml: &str) -> Option<Scene> {
+    let mut scene = Scene::new(toml, OUTPUT_LOGICAL, 1.0, stand_in_at(BODY_LOC, BODY_SIZE))?;
     scene.view((0.0, 0.0), 1.0);
     Some(scene)
+}
+
+/// The body's pixels `(x0, y0, x1, y1)`, inclusive, in a [`look_scene`] frame.
+fn body_bounds() -> (u32, u32, u32, u32) {
+    (
+        BODY_LOC.0 as u32,
+        BODY_LOC.1 as u32,
+        (BODY_LOC.0 + BODY_SIZE.0 - 1) as u32,
+        (BODY_LOC.1 + BODY_SIZE.1 - 1) as u32,
+    )
 }
 
 fn styled_toml() -> String {
@@ -594,11 +573,12 @@ fn opaque(rgb: [u8; 3]) -> [u8; 4] {
 
 /// Bounding box `(x0, y0, x1, y1)`, inclusive, of the pixels of exactly `rgb`.
 fn solid_bounds(img: &RgbaImage, rgb: [u8; 3]) -> (u32, u32, u32, u32) {
-    let hits = img
+    let mut hits = img
         .enumerate_pixels()
         .filter(|(_, _, p)| is_solid(p, rgb))
         .map(|(x, y, _)| (x, y));
-    hits.fold((u32::MAX, u32::MAX, 0, 0), |(x0, y0, x1, y1), (x, y)| {
+    let (x, y) = hits.next().expect("the frame has pixels of the colour");
+    hits.fold((x, y, x, y), |(x0, y0, x1, y1), (x, y)| {
         (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
     })
 }
@@ -611,7 +591,8 @@ fn a_stand_in_body_is_filled_with_the_configured_colour() {
         return;
     };
     let frame = scene.frame();
-    let (x0, _, _, y1) = solid_bounds(&frame, BAR_RGB);
+    let (x0, _, _, y1) = body_bounds();
+    // Well below the bar, which is the same colour.
     let interior = px(&frame, x0 + 20, y1 - 20);
     assert_eq!(interior, opaque(BAR_RGB));
 }
@@ -624,9 +605,20 @@ fn a_stand_in_bodys_bottom_corners_are_cut() {
         return;
     };
     let frame = scene.frame();
-    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    let (x0, _, x1, y1) = body_bounds();
     assert_ne!(px(&frame, x0, y1), opaque(BAR_RGB), "bottom-left");
     assert_ne!(px(&frame, x1, y1), opaque(BAR_RGB), "bottom-right");
+    // The arcs' centres, a radius in from each corner, are body.
+    assert_eq!(
+        px(&frame, x0 + 14, y1 - 14),
+        opaque(BAR_RGB),
+        "bottom-left arc"
+    );
+    assert_eq!(
+        px(&frame, x1 - 14, y1 - 14),
+        opaque(BAR_RGB),
+        "bottom-right arc"
+    );
 }
 
 #[test]
@@ -637,7 +629,7 @@ fn a_stand_in_bodys_bottom_edge_is_filled_between_its_corners() {
         return;
     };
     let frame = scene.frame();
-    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    let (x0, _, x1, y1) = body_bounds();
     assert_eq!(px(&frame, (x0 + x1) / 2, y1), opaque(BAR_RGB));
 }
 
@@ -649,8 +641,7 @@ fn a_stand_in_bodys_top_corners_are_square_under_the_bar() {
         return;
     };
     let frame = scene.frame();
-    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
-    let top_row = y1 + 1 - BODY_SIZE.1 as u32;
+    let (x0, top_row, x1, _) = body_bounds();
     let gaps = (x0..=x1)
         .filter(|&x| px(&frame, x, top_row) != opaque(BAR_RGB))
         .count();
@@ -674,17 +665,13 @@ fn assert_seamless(line: &[[u8; 4]], what: &str) {
 fn assert_no_seams_at(
     scale: f64,
     zoom: f64,
-    loc: (i32, i32),
     camera: (f64, f64),
+    loc: (i32, i32),
     size: (i32, i32),
 ) {
     let _gl = gl::lock();
-    let Some(mut scene) = StandInScene::new(
-        &styled_toml(),
-        SEAM_OUTPUT,
-        scale,
-        &[(Point::from(loc), Size::from(size))],
-    ) else {
+    let Some(mut scene) = Scene::new(&styled_toml(), SEAM_OUTPUT, scale, stand_in_at(loc, size))
+    else {
         return;
     };
     scene.view(camera, zoom);
@@ -702,26 +689,27 @@ fn assert_no_seams_at(
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_1_5() {
-    assert_no_seams_at(1.5, 1.0, BODY_LOC, (0.0, 0.0), BODY_SIZE);
+    assert_no_seams_at(1.5, 1.0, (0.0, 0.0), BODY_LOC, BODY_SIZE);
 }
 
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_0_61() {
-    assert_no_seams_at(1.0, 0.61, BODY_LOC, (0.0, 0.0), BODY_SIZE);
+    assert_no_seams_at(1.0, 0.61, (0.0, 0.0), BODY_LOC, BODY_SIZE);
 }
 
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_a_fractional_origin() {
     // Its pre-zoom output-relative origin is (1200.5878816949112,
-    // -25.51331795275462), which once left a pixel gap at this scale and zoom.
+    // -25.51331795275462): fractional in both axes, so the body's edges fall
+    // between pixels and must still meet the ring and bar.
     let loc = (1300, 100);
     let camera = (
         f64::from(loc.0) - 1200.5878816949112,
         f64::from(loc.1) + 25.51331795275462,
     );
-    assert_no_seams_at(1.5, 0.75, loc, camera, (489, 504));
+    assert_no_seams_at(1.5, 0.75, camera, loc, (489, 504));
 }
 
 #[test]
@@ -785,11 +773,8 @@ fn reloading_only_corner_radius_recuts_the_stand_in_body_corners() {
     scene.reload(&stand_in_toml(NO_BACKGROUND, "#2a3f5f", 0, true));
     let frame = scene.frame();
 
-    let bottom_left = px(
-        &frame,
-        BODY_LOC.0 as u32,
-        (BODY_LOC.1 + BODY_SIZE.1 - 1) as u32,
-    );
+    let (x0, _, _, y1) = body_bounds();
+    let bottom_left = px(&frame, x0, y1);
     assert_eq!(bottom_left, opaque(BAR_RGB));
 }
 
@@ -816,24 +801,28 @@ fn a_stand_in_body_cached_at_one_zoom_matches_a_fresh_one_at_the_next() {
 fn a_huge_stand_in_still_cuts_its_bottom_right_corner() {
     let _gl = gl::lock();
     let toml = stand_in_toml(NO_BACKGROUND, "#2a3f5f", 14, false);
-    // Its bottom-right corner lands at logical (400, 300), the output's centre.
+    // Its bottom-right corner lands at the output's logical centre.
+    let (scale, radius) = (2.0, 14);
     let size = (30_000, 20_000);
-    let loc = (400 - size.0, 300 - size.1);
-    let Some(mut scene) = StandInScene::new(
-        &toml,
-        OUTPUT_LOGICAL,
-        2.0,
-        &[(Point::from(loc), Size::from(size))],
-    ) else {
+    let centre = (
+        i32::from(OUTPUT_LOGICAL.0) / 2,
+        i32::from(OUTPUT_LOGICAL.1) / 2,
+    );
+    let loc = (centre.0 - size.0, centre.1 - size.1);
+    let Some(mut scene) = Scene::new(&toml, OUTPUT_LOGICAL, scale, stand_in_at(loc, size)) else {
         return;
     };
     scene.view((0.0, 0.0), 1.0);
     let frame = scene.frame();
 
-    let (cx, cy) = (799, 599);
+    let (cx, cy) = (
+        (f64::from(centre.0) * scale) as u32 - 1,
+        (f64::from(centre.1) * scale) as u32 - 1,
+    );
+    let reach = (f64::from(radius) * scale) as u32;
     assert_ne!(px(&frame, cx, cy), opaque(BAR_RGB), "corner pixel");
-    let anti_aliased = (cx - 28..=cx)
-        .flat_map(|x| (cy - 28..=cy).map(move |y| (x, y)))
+    let anti_aliased = (cx - reach..=cx)
+        .flat_map(|x| (cy - reach..=cy).map(move |y| (x, y)))
         .filter(|&(x, y)| (1..255).contains(&px(&frame, x, y)[3]))
         .count();
     assert!(anti_aliased > 0, "no anti-aliased pixel at the corner");

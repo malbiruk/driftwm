@@ -377,9 +377,10 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for PixelSnapRe
 /// border uses, so a title bar or body fill ends where the content does rather
 /// than on top of the border's inner stroke.
 ///
-/// Stretches rather than crops so the buffer's own rounded corners stay
+/// Stretches rather than crops so the element's own rounded corners stay
 /// centred on the border's arc; decoration buffers are supersampled, so the
-/// resampling isn't visible.
+/// resampling isn't visible, and a shader fill draws at whatever it is
+/// stretched to.
 #[derive(Debug)]
 pub struct TrimmedElement<E> {
     element: E,

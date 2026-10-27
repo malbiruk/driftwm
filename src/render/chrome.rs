@@ -1,6 +1,6 @@
 //! Which chrome a window's picture actually wears, as opposed to the chrome its
 //! config asks for; how far it paints around the window; and the pushes for the
-//! title bar, border and shadow.
+//! title bar, border, shadow and a stand-in's body fill.
 //!
 //! The live frame, the capture and the screenshot region all resolve a window's
 //! chrome through [`WindowChrome`] and then have to gate it identically; keeping
@@ -13,12 +13,14 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer};
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
-use super::shaders::{outer_corner_radius, push_border_element, push_shadow_element};
+use super::shaders::{
+    FillCacheEntry, fill_element, outer_corner_radius, push_border_element, push_shadow_element,
+};
 use super::{
     OutputRenderElements, PixelSnapRescaleElement, TrimmedElement, WindowRenderAnimation,
     WindowTransformElement, painted_size,
@@ -269,6 +271,49 @@ pub(super) fn push_title_bar(
         target,
         PixelSnapRescaleElement::from_element(
             TrimmedElement::from_element(bar, bar_dst),
+            Point::<i32, Physical>::from((0, 0)),
+            zoom,
+        ),
+        animation,
+    );
+}
+
+/// Push a solid `color` fill over the content of `size` at `render_loc`, its
+/// corners rounded by `radii`, cached in `slot`. Trimmed to the painted rect and
+/// pixel-snapped through the zoom like a rasterized chrome buffer, so its edges
+/// land on exactly the pixels such a buffer's would — flush with the bar above
+/// and the ring around.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_fill(
+    target: &mut Vec<OutputRenderElements>,
+    slot: &mut Option<FillCacheEntry>,
+    shader: &GlesPixelProgram,
+    render_loc: Point<f64, Logical>,
+    size: Size<i32, Logical>,
+    radii: [f32; 4],
+    color: [u8; 4],
+    alpha: f64,
+    scale: Scale<f64>,
+    zoom: f64,
+    animation: Option<WindowRenderAnimation>,
+) {
+    let dst = Rectangle::new(
+        render_loc.to_physical_precise_round(scale),
+        painted_size(size.to_f64(), scale),
+    );
+    let elem = fill_element(
+        slot,
+        shader,
+        size,
+        radii,
+        color,
+        alpha as f32,
+        (scale.x * zoom) as f32,
+    );
+    push_chrome(
+        target,
+        PixelSnapRescaleElement::from_element(
+            TrimmedElement::from_element(elem, dst),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
         ),

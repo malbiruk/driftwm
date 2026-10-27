@@ -1,14 +1,14 @@
 // fill.glsl — a solid colour over the whole element, its corners rounded with
 // the same smoothstep falloff corner_clip.glsl gives a window's corners.
-// Distances are in element units (`v_coords * size`); u_aa_scale converts them
-// to output pixels, keeping the anti-aliasing band one pixel wide.
+// Distances are in shader-logical units (`v_coords * size`); u_aa_scale converts
+// them to output pixels, keeping the anti-aliasing band one pixel wide.
 precision highp float;
 varying vec2 v_coords;
 uniform float alpha;
 uniform vec2 size;
-uniform vec4 u_radius;     // (top_left, top_right, bottom_right, bottom_left)
-uniform float u_aa_scale;  // output pixels per element unit
-uniform vec4 u_color;      // premultiplied
+uniform vec4 u_corner_radius;  // (top_left, top_right, bottom_right, bottom_left)
+uniform float u_aa_scale;      // output pixels per shader-logical unit
+uniform vec4 u_color;          // premultiplied
 
 float corner_alpha(vec2 coords, vec4 r) {
     vec2 center;
@@ -34,5 +34,5 @@ float corner_alpha(vec2 coords, vec4 r) {
 }
 
 void main() {
-    gl_FragColor = u_color * corner_alpha(v_coords * size, u_radius) * alpha;
+    gl_FragColor = u_color * corner_alpha(v_coords * size, u_corner_radius) * alpha;
 }
