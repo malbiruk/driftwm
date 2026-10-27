@@ -32,6 +32,7 @@ pub(crate) use pinned::clamp_pin_frame;
 mod placement;
 mod recenter;
 mod redraw;
+mod relaunch;
 mod reload;
 mod render_cache;
 mod resize;
@@ -54,6 +55,7 @@ pub use layers::CanvasLayer;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{StateFileBaseline, read_all_per_output_state, remove_state_file};
+pub use relaunch::{PendingRelaunch, RelaunchMarker};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};
 pub(crate) use session_store::{
@@ -61,10 +63,7 @@ pub(crate) use session_store::{
 };
 pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{StageWindow, SuspendedId, SuspendedWindow};
-pub use suspended::{
-    AdoptOrigin, DeferredAdopt, PendingRelaunch, RelaunchMarker, RevealCause, SuspendMark,
-    UnmapSnapshot,
-};
+pub use suspended::{AdoptOrigin, DeferredAdopt, RevealCause, SuspendMark, UnmapSnapshot};
 pub(crate) use window_frame::{configured_window_size, frame_loc_for_center, visual_frame_center};
 
 // Kept out of the group above so fixture scenarios can name the interval a
