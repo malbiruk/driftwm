@@ -44,7 +44,7 @@ impl XdgShellHandler for DriftWm {
         let window = Window::new_wayland_window(surface);
 
         // Place at screen center (no size offset — size unknown until first commit).
-        // The `map_pending` entry will trigger proper centering once size is known.
+        // The `map_pending` entry will trigger placement once size is known.
         let pos = self
             .active_output()
             .and_then(|o| self.space.output_geometry(&o))

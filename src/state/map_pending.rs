@@ -108,22 +108,22 @@ impl DriftWm {
         } else {
             None
         };
-        // Read off the stash rather than off the adoption above: a
-        // rule that forces a size configures and runs this whole
-        // pass again on the follow-up commit, and by then the
-        // token stash is spent and the identity fallback may have
-        // lapsed. A pass that re-derived the deferral from the
-        // match would miss it and run the whole non-adopted tail:
-        // the membership arms, and `navigate_to_window`'s camera
-        // flight — the exact flight the deferral exists to avoid,
-        // warping the pointer into the grab that is still live, and
-        // the focus and activation a window nobody can see must not
-        // hold. The rest of that route runs on every pass either
-        // way, since it keys off `Placement::Adopted` alone: the snap-rect
-        // refresh at the normal placement (which finds no rect to
-        // write while the window is hidden, and which the adopt
-        // clears in any case) and a second open animation, replayed
-        // at the reveal.
+        // Read off the deferral stash (`deferred_adoptions`) rather
+        // than off the adoption above: a rule that forces a size
+        // configures and runs this whole pass again on the follow-up
+        // commit, and by then the token stash is spent and the
+        // identity fallback may have lapsed. A pass that re-derived
+        // the deferral from the match would miss it and run the whole
+        // non-adopted tail: the membership arms, and
+        // `navigate_to_window`'s camera flight — the exact flight the
+        // deferral exists to avoid, warping the pointer into the grab
+        // that is still live, and the focus and activation a window
+        // nobody can see must not hold. The rest of that route runs
+        // on every pass either way, since it keys off
+        // `Placement::Adopted` alone: the snap-rect refresh at the
+        // normal placement (which finds no rect to write while the
+        // window is hidden, and which the adopt clears in any case)
+        // and a second open animation, replayed at the reveal.
         let hidden_for_adopt = self.root_hidden_by_deferred_adopt(root);
         if hidden_for_adopt {
             // The client's own startup fullscreen/fit goes too, on
@@ -210,10 +210,7 @@ impl DriftWm {
                 .and_then(|name| self.output_by_name(name))
                 .or_else(|| self.active_output())
         {
-            // Screen-pinned: live in the chosen output's screen
-            // space, not the canvas. A rule `output` picks the
-            // display (else the active one); `position` (if any) is
-            // that output's center, Y-up (output center = origin).
+            // The rule's `output` picks the display, else the active one.
             let rule_position = applied.as_ref().and_then(|a| a.position);
             self.pin_new_window(window, &output, rule_position, geo.size, chrome, may_focus);
             Placement::Pinned
@@ -265,6 +262,9 @@ impl DriftWm {
             }
         }
 
+        // Keyed on this pass's `Placement::SizeForced`, not on
+        // `pending.size_forced`, which stays set through the follow-up pass
+        // that does finish.
         let finished = has_size && !matches!(placement, Placement::SizeForced);
         if finished {
             // Create the title bar widget BEFORE navigate_to_window
@@ -347,8 +347,6 @@ impl DriftWm {
                 self.apply_queued_geometry_request(root);
             }
         } else {
-            // Not keyed on `size_forced`, which stays set through the
-            // follow-up pass that does finish.
             self.map_pending.insert(root.clone(), pending);
         }
     }
@@ -491,8 +489,8 @@ impl DriftWm {
 
     /// Where the canvas arm spawns a window: its rule `position`, else centered
     /// on its parent, else beside a fullscreen window it would land on, else at
-    /// the cursor, auto-placed, or the center seed (per `window_placement`),
-    /// cascaded off any window already there.
+    /// the cursor, auto-placed, or the center seed (per `window_placement`) —
+    /// only these last three cascaded off any window already there.
     fn canvas_spawn(
         &self,
         window: &Window,
