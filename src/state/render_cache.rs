@@ -118,9 +118,9 @@ impl RenderCache {
         }
     }
 
-    /// Compile the chrome and blur programs for a new GL context. The
-    /// background programs aren't here: `compose_frame` builds them lazily
-    /// per output.
+    /// Compile the chrome and blur programs into a new GL context. The
+    /// background's programs aren't here: they follow the config, so
+    /// `init_background` builds them on demand and reload drops them.
     pub fn compile_shaders(&mut self, renderer: &mut GlesRenderer) {
         self.shadow_shader = crate::render::compile_shadow_shader(renderer);
         self.border_shader = crate::render::compile_border_shader(renderer);
