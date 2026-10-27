@@ -1,5 +1,5 @@
 //! Pointer-focus invariants when a layer appears or disappears under a
-//! stationary cursor: `pointer_over_layer` is kept current by the hit test, so
+//! stationary cursor: `pointer_over` is kept current by the hit test, so
 //! a layer destroyed (or revealed by a fullscreen exit) beneath a resting
 //! cursor would route the next press/scroll to the canvas instead of the layer
 //! surface under the pointer. The per-iteration pull re-picks regardless of

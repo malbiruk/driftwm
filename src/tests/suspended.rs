@@ -49,7 +49,7 @@ fn keyboard_focus_none(f: &mut Fixture) -> bool {
 }
 
 /// A click on a suspended body must not reach the window beneath: the cascade
-/// short-circuits with no surface focus and `pointer_over_layer = false`.
+/// short-circuits with no surface focus and `pointer_over` not `Layer`.
 #[test]
 fn suspended_body_does_not_leak_to_window_beneath() {
     let mut f = Fixture::with_config(config_ssd());
@@ -91,7 +91,7 @@ fn suspended_body_does_not_leak_to_window_beneath() {
         "pointer focus must not fall through to the client beneath"
     );
     assert!(
-        !f.state().pointer_over_layer,
+        !f.state().pointer_over.is_layer(),
         "a suspended body is not a layer surface"
     );
 

@@ -21,7 +21,7 @@ use super::constraint::{activate_constraint, deactivate_constraint, find_constra
 use super::hit_test::{DecoTarget, HitKind, PinnedChrome};
 use super::window_origin_for_surface;
 use crate::decorations::{DecorationHit, DecorationKey};
-use crate::state::{DriftWm, FocusTarget, StageWindow};
+use crate::state::{DriftWm, FocusTarget, PointerOver, StageWindow};
 
 /// What holds the pointer grab, as far as focus delivery is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +51,10 @@ fn pointer_drags(pointer: &PointerHandle<DriftWm>) -> bool {
 
 impl DriftWm {
     /// Hit-test the pointer against all surface layers in z-order. Sets
-    /// `self.pointer_over_layer` and `self.pointer_over_screen_space` as side
-    /// effects. The caller is responsible for issuing `pointer.motion()` /
-    /// `pointer.relative_motion()` / `pointer.frame()` and calling
-    /// `update_decoration_cursor()` so that absolute and relative motion events
-    /// agree on the same target surface.
+    /// `self.pointer_over` as a side effect. The caller is responsible for
+    /// issuing `pointer.motion()` / `pointer.relative_motion()` /
+    /// `pointer.frame()` and calling `update_decoration_cursor()` so that
+    /// absolute and relative motion events agree on the same target surface.
     pub(crate) fn pointer_focus_under(
         &mut self,
         screen_pos: Point<f64, smithay::utils::Logical>,
@@ -100,22 +99,19 @@ impl DriftWm {
             &[WlrLayer::Overlay, WlrLayer::Top]
         };
         if let Some(hit) = self.layer_surface_under(screen_pos, canvas_pos, above) {
-            self.pointer_over_layer = true;
-            self.pointer_over_screen_space = true;
+            self.pointer_over = PointerOver::Layer;
             return Some(hit);
         }
 
         // Screen-pinned windows: above normal canvas windows, below Top/Overlay.
         if let Some(hit) = self.pinned_window_under(screen_pos, canvas_pos) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = true;
+            self.pointer_over = PointerOver::Pinned;
             return Some(hit);
         }
         if !matches!(self.pinned_decoration_under(screen_pos), PinnedChrome::Miss)
             || self.pinned_resize_margin_under(screen_pos).is_some()
         {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = true;
+            self.pointer_over = PointerOver::Pinned;
             return None;
         }
 
@@ -125,20 +121,18 @@ impl DriftWm {
         // wallpaper, canvas layer, widget, or window — is reachable. Its clicks
         // are routed through the decoration channel, not surface focus.
         if self.suspended_occludes(canvas_pos) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = false;
+            self.pointer_over = PointerOver::Canvas;
             return None;
         }
 
         // Non-widget canvas windows (visually above canvas layers)
         if let Some(hit) = self.surface_under(canvas_pos, Some(false)) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = false;
+            self.pointer_over = PointerOver::Canvas;
             // Pick mode: this window receives no pointer input — clicks pick or
             // move it. Return None rather than skipping the branch so the click
             // can't fall through to the canvas layers / widgets / Bottom layers
-            // beneath, which must not receive it either. The side-effect flags
-            // are still set once, here. (Stand-ins are handled above.)
+            // beneath, which must not receive it either. `pointer_over` is
+            // still set once, here. (Stand-ins are handled above.)
             if pick_guard {
                 return None;
             }
@@ -148,22 +142,19 @@ impl DriftWm {
         // occludes lower layers (canvas layers, widgets, bottom layers) while yielding no
         // client pointer focus.
         if self.decoration_under(canvas_pos).is_some() || self.resize_margin_under(canvas_pos) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = false;
+            self.pointer_over = PointerOver::Canvas;
             return None;
         }
 
         // Canvas-positioned layer surfaces
         if let Some(hit) = self.canvas_layer_under(canvas_pos) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = false;
+            self.pointer_over = PointerOver::Canvas;
             return Some(hit);
         }
 
         // Widget canvas windows (visually below canvas layers)
         if let Some(hit) = self.surface_under(canvas_pos, Some(true)) {
-            self.pointer_over_layer = false;
-            self.pointer_over_screen_space = false;
+            self.pointer_over = PointerOver::Canvas;
             return Some(hit);
         }
 
@@ -175,13 +166,11 @@ impl DriftWm {
                 &[WlrLayer::Bottom, WlrLayer::Background],
             )
         {
-            self.pointer_over_layer = true;
-            self.pointer_over_screen_space = true;
+            self.pointer_over = PointerOver::Layer;
             return Some(hit);
         }
 
-        self.pointer_over_layer = false;
-        self.pointer_over_screen_space = false;
+        self.pointer_over = PointerOver::Canvas;
         None
     }
 
@@ -204,7 +193,7 @@ impl DriftWm {
     /// pass.
     pub(crate) fn maybe_hover_focus(&mut self, canvas_pos: Point<f64, smithay::utils::Logical>) {
         self.hover_viewport = Some((self.camera(), self.zoom()));
-        if !self.config.focus_follows_mouse || self.pointer_over_layer {
+        if !self.config.focus_follows_mouse || self.pointer_over.is_layer() {
             return;
         }
         // A pointer grab (popup menu, window move/resize) owns input. Letting
@@ -641,16 +630,16 @@ impl DriftWm {
         // frames its committed rect is the old size at the new position.
         // Delivering against that would un-seat the surface the move put under
         // the cursor — dropping a game's lock — only to re-seat it a frame
-        // later. The pick runs regardless: it writes `pointer_over_layer`,
-        // which the press and axis paths read before focus. A screen-space
-        // target over the destination rect is real and owes its enter, so it
-        // releases the hold. That flag also covers Bottom/Background layers,
+        // later. The pick runs regardless: it writes `pointer_over`, which
+        // the press and axis paths read before focus. A screen-space target
+        // over the destination rect is real and owes its enter, so it
+        // releases the hold. Screen space also covers Bottom/Background layers,
         // which sit beneath windows — safe only because the fullscreen cull
         // keeps them out of the pick on entry, and on exit the still-committed
         // fullscreen rect wins first. The constraint pass needs no fresh
         // delivery.
         let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
-        let holds = !self.pointer_over_screen_space
+        let holds = !self.pointer_over.is_screen_space()
             && old_focus
                 .as_ref()
                 .is_some_and(|focus| self.focus_holds_through_transition(focus, canvas_pos));
@@ -735,7 +724,7 @@ impl DriftWm {
         // that never moves, so nothing dispatches, yet under
         // `focus_follows_mouse` the keyboard focus owes a move to it. Gated on
         // the viewport, so only a camera that actually moved pays the walk — the
-        // pick above has already refreshed `pointer_over_layer`, which this
+        // pick above has already refreshed `pointer_over`, which this
         // reads. Reached from here rather than from the camera-move sites for
         // the reason this function exists at all: there is no chokepoint a pan
         // has to pass through.
@@ -783,7 +772,7 @@ impl DriftWm {
         // target, so advertise it with a Pointer cursor and suppress the
         // chrome hit-test below, which would otherwise show a resize/close
         // cursor over a target that only picks or moves — a visible lie. Placed
-        // before the pointer_over_layer return so the clear arm still runs over
+        // before the `pointer_over.is_layer()` return so the clear arm still runs over
         // empty canvas backed by a Background layer, killing the affordance latch
         // (the early return would skip the only code that clears it). Falls
         // through — not returns — with no pick target, so layer-surface and
@@ -802,7 +791,7 @@ impl DriftWm {
                 self.clear_all_close_hovered();
             }
         }
-        if self.pointer_over_layer {
+        if self.pointer_over.is_layer() {
             return;
         }
         // Pinned windows are screen-space; check them first (they're above

@@ -668,6 +668,32 @@ pub struct PopupGrabState {
 /// point. See [`DriftWm::last_pointer_delivery`].
 pub type PointerDelivery = (FocusTarget, Point<f64, Logical>, Point<f64, Logical>);
 
+/// What the last pointer hit test landed on, as far as routing cares. Layers
+/// and screen-pinned windows are hit in screen coordinates, and over a layer
+/// only `anywhere` bindings apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerOver {
+    /// A canvas window or its chrome, a suspended stand-in, a canvas-positioned
+    /// layer, a widget, or bare canvas.
+    Canvas,
+    /// A screen-pinned window or its chrome.
+    Pinned,
+    /// A wlr layer surface, any of the four layers.
+    Layer,
+}
+
+impl PointerOver {
+    pub fn is_layer(self) -> bool {
+        self == Self::Layer
+    }
+
+    /// A layer or a screen-pinned window: both live in screen coordinates,
+    /// unlike canvas windows.
+    pub fn is_screen_space(self) -> bool {
+        matches!(self, Self::Layer | Self::Pinned)
+    }
+}
+
 /// Central compositor state.
 pub struct DriftWm {
     pub start_time: Instant,
@@ -814,10 +840,8 @@ pub struct DriftWm {
     pub session_lock: SessionLock,
     pub lock_surfaces: HashMap<Output, LockSurface>,
 
-    pub pointer_over_layer: bool,
-    /// Last pointer hit-test landed on a screen-space target — a wlr layer or a
-    /// screen-pinned window (both live in screen coords, unlike canvas windows).
-    pub pointer_over_screen_space: bool,
+    /// See [`PointerOver`].
+    pub pointer_over: PointerOver,
     /// The pen that owns the seat pointer: the last device to move it, still
     /// in proximity. While set, a client with the tool bound is withheld from
     /// `wl_pointer` (see [`DriftWm::wl_pointer_under`]). Mouse motion clears

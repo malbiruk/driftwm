@@ -1159,7 +1159,7 @@ fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer
     );
     pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((1200.0, 1060.0)));
     assert!(
-        f.state().pointer_over_layer && f.state().pointer_over_screen_space,
+        f.state().pointer_over.is_layer() && f.state().pointer_over.is_screen_space(),
         "precondition: the mouse rests on the bar, which is a layer in screen space"
     );
 
@@ -1175,7 +1175,10 @@ fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer
 
     let state = f.state();
     assert_eq!(
-        (state.pointer_over_layer, state.pointer_over_screen_space),
+        (
+            state.pointer_over.is_layer(),
+            state.pointer_over.is_screen_space()
+        ),
         (false, false),
         "(over a layer, over screen space)"
     );

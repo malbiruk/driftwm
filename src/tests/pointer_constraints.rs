@@ -1248,7 +1248,7 @@ fn confine_game_at(f: &mut Fixture, id: ClientId, x: i32, y: i32) -> Point<f64, 
         "precondition: under the identity view the pointer rests at the window centre"
     );
     assert!(
-        !f.state().pointer_over_layer && !f.state().pointer_over_screen_space,
+        !f.state().pointer_over.is_layer() && !f.state().pointer_over.is_screen_space(),
         "precondition: a pointer on a plain canvas window reads as over neither"
     );
     center
@@ -1258,7 +1258,10 @@ const GEOMETRY_U16: (u16, u16) = (GEOMETRY.0 as u16, GEOMETRY.1 as u16);
 
 fn pointer_over_flags(f: &mut Fixture) -> (bool, bool) {
     let state = f.state();
-    (state.pointer_over_layer, state.pointer_over_screen_space)
+    (
+        state.pointer_over.is_layer(),
+        state.pointer_over.is_screen_space(),
+    )
 }
 
 /// A confined move is refused for leaving the surface, but the pick that

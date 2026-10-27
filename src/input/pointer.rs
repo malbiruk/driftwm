@@ -222,8 +222,8 @@ impl DriftWm {
             return;
         }
         // A scene change and this press can share one dispatch — a bar unmaps,
-        // the finger lands — and the routing below reads `pointer_over_layer`
-        // and focus, which are only as fresh as the last pull.
+        // the finger lands — and the routing below reads `pointer_over` and
+        // focus, which are only as fresh as the last pull.
         self.refresh_pointer_focus();
         let serial = SERIAL_COUNTER.next_serial();
         let forward_serial = forward_serial.unwrap_or(serial);
@@ -324,7 +324,7 @@ impl DriftWm {
             if self.is_fullscreen() {
                 // An Overlay layer still renders over the window, and only what
                 // the layer branch below runs applies over it.
-                let mut fs_lookup = if self.pointer_over_layer {
+                let mut fs_lookup = if self.pointer_over.is_layer() {
                     self.layer_button_binding(&pointer, &mods, button)
                 } else {
                     self.config
@@ -336,7 +336,7 @@ impl DriftWm {
                 // needs its own gate here: the `Action(_)` arm falls through
                 // without returning.
                 if fs_lookup.is_some()
-                    && !self.pointer_over_layer
+                    && !self.pointer_over.is_layer()
                     && self.fullscreen_claims(&mods, config::MouseTrigger::Button(button))
                 {
                     fs_lookup = None;
@@ -387,7 +387,7 @@ impl DriftWm {
 
             // A press grants keyboard focus to an `OnDemand` layer under the
             // pointer.
-            if self.pointer_over_layer {
+            if self.pointer_over.is_layer() {
                 if self.try_layer_button(&pointer, pos, button, serial, &mods) {
                     return;
                 }
@@ -1529,7 +1529,7 @@ impl DriftWm {
         // Over a layer surface only `anywhere` bindings apply, and what they
         // leave unbound is the layer's scroll. The canvas-space hit tests below
         // read what lies beneath the layer, so each one skips it.
-        let over_layer = self.pointer_over_layer;
+        let over_layer = self.pointer_over.is_layer();
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();

@@ -97,7 +97,7 @@ impl DriftWm {
         &self,
         canvas_pos: Point<f64, Logical>,
     ) -> Option<(FocusTarget, Point<f64, Logical>)> {
-        if self.pointer_over_layer {
+        if self.pointer_over.is_layer() {
             let screen_pos =
                 canvas::canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
             self.layer_surface_under(
