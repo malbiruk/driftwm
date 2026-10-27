@@ -2686,6 +2686,329 @@ mod tests {
         );
     }
 
+    fn mouse_key(s: &str) -> MouseBinding {
+        parse_mouse_binding(s, ModKey::Super).unwrap()
+    }
+
+    fn gesture_key(s: &str) -> GestureBinding {
+        parse_gesture_binding(s, ModKey::Super).unwrap()
+    }
+
+    #[test]
+    fn mouse_user_binding_lands_only_in_its_context() {
+        let toml_str = r#"
+            [mouse.on-window]
+            "ctrl+left" = "move-window"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        let key = mouse_key("ctrl+left");
+        assert_eq!(
+            config.mouse.on_window.get(&key),
+            Some(&MouseAction::MoveWindow)
+        );
+        assert_eq!(config.mouse.on_canvas.get(&key), None);
+        assert_eq!(config.mouse.anywhere.get(&key), None);
+    }
+
+    #[test]
+    fn mouse_none_unbinds_default_in_its_context() {
+        let toml_str = r#"
+            [mouse.on-canvas]
+            "left" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(config.mouse.on_canvas.get(&mouse_key("left")), None);
+    }
+
+    #[test]
+    fn mouse_none_leaves_the_same_key_in_other_contexts() {
+        // "mod+left" is an anywhere default; unbinding it in on-window is a no-op there.
+        let toml_str = r#"
+            [mouse.on-window]
+            "mod+left" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config.mouse.anywhere.get(&mouse_key("mod+left")),
+            Some(&MouseAction::PanViewport)
+        );
+    }
+
+    #[test]
+    fn mouse_unparsable_key_warns_with_exact_text() {
+        let toml_str = r#"
+            [mouse.on-window]
+            "bogus" = "move-window"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_mouse_binding("bogus", ModKey::Super).unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid mouse binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn mouse_unparsable_action_warns_with_exact_text() {
+        let toml_str = r#"
+            [mouse.on-window]
+            "ctrl+left" = "bogus"
+        "#;
+        let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_mouse_action("bogus").unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid mouse action 'bogus': {e}")]
+        );
+        assert_eq!(config.mouse.on_window.get(&mouse_key("ctrl+left")), None);
+    }
+
+    #[test]
+    fn mouse_none_on_unparsable_key_still_warns() {
+        let toml_str = r#"
+            [mouse.on-window]
+            "bogus" = "none"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_mouse_binding("bogus", ModKey::Super).unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid mouse binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn gesture_user_binding_lands_only_in_its_context() {
+        let toml_str = r#"
+            [gestures.on-window]
+            "mod+4-finger-hold" = "home-toggle"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        let key = gesture_key("mod+4-finger-hold");
+        let expected = Some(&GestureConfigEntry::Threshold(ThresholdAction::Fixed(
+            Action::HomeToggle,
+        )));
+        assert_eq!(config.gestures.on_window.get(&key), expected);
+        assert_eq!(config.gestures.on_canvas.get(&key), None);
+        assert_eq!(config.gestures.anywhere.get(&key), None);
+    }
+
+    #[test]
+    fn gesture_none_unbinds_default_in_its_context() {
+        let toml_str = r#"
+            [gestures.on-canvas]
+            "2-finger-pinch" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config
+                .gestures
+                .on_canvas
+                .get(&gesture_key("2-finger-pinch")),
+            None
+        );
+    }
+
+    #[test]
+    fn gesture_none_leaves_the_same_key_in_other_contexts() {
+        // "3-finger-swipe" is an anywhere default; unbinding it in on-window is a no-op there.
+        let toml_str = r#"
+            [gestures.on-window]
+            "3-finger-swipe" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config.gestures.anywhere.get(&gesture_key("3-finger-swipe")),
+            Some(&GestureConfigEntry::Continuous(
+                ContinuousAction::PanViewport
+            ))
+        );
+    }
+
+    #[test]
+    fn gesture_unparsable_key_warns_with_exact_text() {
+        let toml_str = r#"
+            [gestures.anywhere]
+            "bogus" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_gesture_binding("bogus", ModKey::Super).unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid gesture binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn gesture_unparsable_action_warns_with_exact_text() {
+        let toml_str = r#"
+            [gestures.anywhere]
+            "mod+4-finger-hold" = "bogus"
+        "#;
+        let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let key = gesture_key("mod+4-finger-hold");
+        let e = parse_gesture_config_entry(&key.trigger, "bogus").unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!(
+                "config: invalid gesture binding 'mod+4-finger-hold' = 'bogus': {e}"
+            )]
+        );
+        assert_eq!(config.gestures.anywhere.get(&key), None);
+    }
+
+    #[test]
+    fn gesture_none_on_unparsable_key_still_warns() {
+        let toml_str = r#"
+            [gestures.anywhere]
+            "bogus" = "none"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_gesture_binding("bogus", ModKey::Super).unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid gesture binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn gesture_direction_over_default_pan_warns_until_base_swipe_is_none() {
+        let shadowed = r#"
+            [gestures.anywhere]
+            "3-finger-swipe-up" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(shadowed).unwrap();
+        assert!(
+            has_shadow_warning(&warnings, "[gestures.anywhere]", "3-finger-swipe-up"),
+            "got: {warnings:?}"
+        );
+
+        let unshadowed = r#"
+            [gestures.anywhere]
+            "3-finger-swipe" = "none"
+            "3-finger-swipe-up" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(unshadowed).unwrap();
+        assert!(warnings.is_empty(), "got: {warnings:?}");
+    }
+
+    #[test]
+    fn touch_user_binding_lands_only_in_its_context() {
+        let toml_str = r#"
+            [touch.on-canvas]
+            "2-finger-tap" = "home-toggle"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        let key = GestureTrigger::Tap { fingers: 2 };
+        let expected = Some(&GestureConfigEntry::Threshold(ThresholdAction::Fixed(
+            Action::HomeToggle,
+        )));
+        assert_eq!(config.touch_gestures.on_canvas.get(&key), expected);
+        assert_eq!(config.touch_gestures.on_window.get(&key), None);
+        assert_eq!(config.touch_gestures.anywhere.get(&key), None);
+    }
+
+    #[test]
+    fn touch_none_unbinds_default_in_its_context() {
+        let toml_str = r#"
+            [touch.anywhere]
+            "3-finger-swipe" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config
+                .touch_gestures
+                .anywhere
+                .get(&GestureTrigger::Swipe { fingers: 3 }),
+            None
+        );
+    }
+
+    #[test]
+    fn touch_none_leaves_the_same_key_in_other_contexts() {
+        // "3-finger-swipe" is an anywhere default; unbinding it in on-window is a no-op there.
+        let toml_str = r#"
+            [touch.on-window]
+            "3-finger-swipe" = "none"
+        "#;
+        let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+        assert_eq!(
+            config
+                .touch_gestures
+                .anywhere
+                .get(&GestureTrigger::Swipe { fingers: 3 }),
+            Some(&GestureConfigEntry::Continuous(
+                ContinuousAction::PanViewport
+            ))
+        );
+    }
+
+    #[test]
+    fn touch_unparsable_key_warns_with_exact_text() {
+        let toml_str = r#"
+            [touch.anywhere]
+            "bogus" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_touch_trigger("bogus").unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid touch binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn touch_unparsable_action_warns_with_exact_text() {
+        let toml_str = r#"
+            [touch.anywhere]
+            "3-finger-tap" = "bogus"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let trigger = GestureTrigger::Tap { fingers: 3 };
+        let e = parse_touch_config_entry(&trigger, "bogus").unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!(
+                "config: invalid touch binding '3-finger-tap' = 'bogus': {e}"
+            )]
+        );
+    }
+
+    #[test]
+    fn touch_none_on_unparsable_key_still_warns() {
+        let toml_str = r#"
+            [touch.anywhere]
+            "bogus" = "none"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+        let e = parse_touch_trigger("bogus").unwrap_err();
+        assert_eq!(
+            warnings,
+            [format!("config: invalid touch binding 'bogus': {e}")]
+        );
+    }
+
+    #[test]
+    fn touch_direction_over_default_pan_warns_until_base_swipe_is_none() {
+        let shadowed = r#"
+            [touch.anywhere]
+            "3-finger-swipe-up" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(shadowed).unwrap();
+        assert!(
+            has_shadow_warning(&warnings, "[touch.anywhere]", "3-finger-swipe-up"),
+            "got: {warnings:?}"
+        );
+
+        let unshadowed = r#"
+            [touch.anywhere]
+            "3-finger-swipe" = "none"
+            "3-finger-swipe-up" = "home-toggle"
+        "#;
+        let (_, warnings) = Config::from_toml_collect(unshadowed).unwrap();
+        assert!(warnings.is_empty(), "got: {warnings:?}");
+    }
+
     /// Self-cleaning unique temp directory (mirrors the helpers in
     /// `desktop_entry` and `session`, which this module can't reach).
     struct TempDir {
