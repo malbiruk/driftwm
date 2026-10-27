@@ -57,6 +57,40 @@ impl DriftWm {
         Some((x.round() as i32, y.round() as i32))
     }
 
+    /// Spawn pos for `placement = "center"`, and where cursor and auto
+    /// placement fall back to: center the visual frame on the active output's
+    /// align point. Returns a content top-left.
+    pub(super) fn centre_spawn_pos(&self, size: Size<i32, Logical>, chrome: Chrome) -> (i32, i32) {
+        let output = self
+            .active_output()
+            .filter(|o| self.space.output_geometry(o).is_some());
+        if let Some(output) = output {
+            // Seed under the align point, not the usable
+            // center, so the spawn doesn't visibly slide
+            // to the edge. The align point takes the zoom
+            // the navigate lands at while the canvas
+            // conversion keeps the current one: that makes
+            // the two agree exactly when they already
+            // match (the common case, and the only one
+            // where no-pan is reachable — a zoom change
+            // animates the camera regardless), and leaves
+            // the `Center` default untouched at every zoom.
+            let target_zoom =
+                self.navigation_target_zoom(&output, self.config.zoom_reset_on_new_window);
+            let align = self.align_point_on(&output, chrome, size, target_zoom);
+            // A border is symmetric and cancels out of a
+            // center; only the bar shifts it.
+            let bar_f = chrome.bar as f64;
+            let cam = self.camera();
+            let z = self.zoom();
+            let cx = (cam.x + align.x / z).round() as i32 - size.w / 2;
+            let cy = (cam.y + bar_f / 2.0 + align.y / z).round() as i32 - size.h / 2;
+            (cx, cy)
+        } else {
+            (0, 0)
+        }
+    }
+
     /// Spawn pos for `placement = "auto"`: snap-place adjacent to a cluster
     /// already in view. Returns a content top-left — stepped in from the frame
     /// `place_auto` picks, so it is the visual frame that snaps to the neighbor.
