@@ -27,7 +27,10 @@ use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_relative_motion_at,
     pointer_to, press, release, touch_down, touch_motion, touch_up, wheel_notch_down,
 };
-use super::{Fixture, config, end_grab, map_window, motion, window_by_app_id, window_position};
+use super::{
+    Fixture, adopt_last_configure, config, end_grab, map_window, motion, tick_until_settled,
+    window_by_app_id, window_position,
+};
 
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
@@ -1631,4 +1634,51 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     assert_eq!(f.state().zoom(), 1.0);
 
     f.state().exit_fullscreen_on(&output);
+}
+
+/// A fit parks its camera move on the window's frozen geometry animation, and
+/// the window tick is what releases it. Because that tick runs before the
+/// per-output camera step, the released move is armed and takes its first
+/// step in the same frame, one frame earlier than if the order were reversed.
+#[test]
+fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    origin_view(&mut f);
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((1500, 800)),
+        false,
+    );
+    tick_until_settled(&mut f);
+    origin_view(&mut f);
+
+    f.state().fit_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    let (staged_camera, staged_zoom) = f
+        .state()
+        .with_output_state(|os| (os.camera, os.zoom))
+        .unwrap();
+    f.state().with_output_state(|os| {
+        assert!(
+            os.camera_target.is_none() && os.zoom_target.is_none(),
+            "the fit's move is still parked on the window, not armed"
+        );
+    });
+
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+
+    let (camera, zoom) = f
+        .state()
+        .with_output_state(|os| (os.camera, os.zoom))
+        .unwrap();
+    assert!(
+        camera != staged_camera || zoom != staged_zoom,
+        "the tick that released the fit's view also moved it"
+    );
 }
