@@ -668,9 +668,8 @@ pub struct PopupGrabState {
 /// point. See [`DriftWm::last_pointer_delivery`].
 pub type PointerDelivery = (FocusTarget, Point<f64, Logical>, Point<f64, Logical>);
 
-/// What the last pointer hit test landed on, as far as routing cares. Layers
-/// and screen-pinned windows are hit in screen coordinates, and over a layer
-/// only `anywhere` bindings apply.
+/// What the last pointer hit test landed on, as far as routing cares. Over a
+/// layer only `anywhere` bindings apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerOver {
     /// A canvas window or its chrome, a suspended stand-in, a canvas-positioned
@@ -678,7 +677,8 @@ pub enum PointerOver {
     Canvas,
     /// A screen-pinned window or its chrome.
     Pinned,
-    /// A wlr layer surface, any of the four layers.
+    /// A screen-anchored layer surface (one in the layer map), any of the four
+    /// layers.
     Layer,
 }
 
@@ -687,8 +687,8 @@ impl PointerOver {
         self == Self::Layer
     }
 
-    /// A layer or a screen-pinned window: both live in screen coordinates,
-    /// unlike canvas windows.
+    /// A screen-anchored layer surface or a screen-pinned window: both are hit
+    /// in screen coordinates, unlike anything on the canvas.
     pub fn is_screen_space(self) -> bool {
         matches!(self, Self::Layer | Self::Pinned)
     }
