@@ -1283,14 +1283,6 @@ impl DriftWm {
         self.flush_middle_click(pending.press_time, pending.release_time);
     }
 
-    /// True if `window` is pinned to an output's screen space.
-    pub fn is_pinned<Q>(&self, window: &Q) -> bool
-    where
-        StageWindow: PartialEq<Q>,
-    {
-        self.stage.is_pinned(window)
-    }
-
     /// True if `window` is currently fullscreen on some output.
     pub fn is_window_fullscreen<Q>(&self, window: &Q) -> bool
     where
