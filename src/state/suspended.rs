@@ -422,61 +422,6 @@ impl DriftWm {
         );
     }
 
-    /// One entry point for the close-animation capture: on buffer removal the
-    /// OLD buffer's textures are still what surface state returns, so clone them
-    /// for the eventual flatten. Renderer-gated (the flatten needs one anyway),
-    /// and invalidated on remap — the unmap hook fires on every hide, not just
-    /// closes, so a hide-to-tray app must not pin stale textures.
-    pub fn capture_close_pixels_on_unmap(&mut self, surface: &WlSurface) {
-        enum Change {
-            Unmap,
-            Remap,
-            Other,
-        }
-        let change = with_states(surface, |states| {
-            match states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .pending()
-                .buffer
-            {
-                Some(BufferAssignment::Removed) => Change::Unmap,
-                Some(BufferAssignment::NewBuffer(_)) => Change::Remap,
-                None => Change::Other,
-            }
-        });
-        let id = surface.id();
-        match change {
-            Change::Remap => {
-                self.close_pixels.remove(&id);
-                return;
-            }
-            Change::Other => return,
-            Change::Unmap => {}
-        }
-        // First capture wins for this surface.
-        if self.close_pixels.contains_key(&id) {
-            return;
-        }
-        // Record the geometry alongside the pixels: this is the last moment it is
-        // readable, since the null-buffer commit this hook precedes collapses it.
-        let Some(geometry) = self.window_for_surface(surface).map(|w| w.geometry()) else {
-            return;
-        };
-        let Some(mut backend) = self.backend.take() else {
-            return;
-        };
-        if let Some(pixels) = crate::render::capture_close_pixels(
-            backend.renderer(),
-            surface,
-            geometry,
-            Instant::now(),
-        ) {
-            self.close_pixels.insert(id, pixels);
-        }
-        self.backend = Some(backend);
-    }
-
     /// Resolve a surface `app_id` to a launchable identity, using the warmed
     /// desktop-entry cache (built synchronously on the first miss if the warm
     /// hasn't landed). Refreshes on directory-mtime change (cheap).
