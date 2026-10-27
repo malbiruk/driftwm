@@ -196,8 +196,7 @@ pub(super) fn push_suspended_element(
         }
     }
 
-    // Rounded body fill in the SSD background color, below the label. The bar
-    // always covers the top corners, so only the bottom pair rounds.
+    // The bar always covers the top corners, so only the bottom pair rounds.
     if let Some(shader) = render.fill_shader.as_ref() {
         let r = config.corner_radius as f32;
         push_fill(

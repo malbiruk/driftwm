@@ -278,8 +278,7 @@ pub(super) fn push_title_bar(
     );
 }
 
-/// Push a solid `color` fill over the content of `size` at `render_loc`, its
-/// corners rounded by `radii`, cached in `slot`. Trimmed to the painted rect and
+/// Push a rounded solid fill, cached in `slot`. Trimmed to the painted rect and
 /// pixel-snapped through the zoom like a rasterized chrome buffer, so its edges
 /// land on exactly the pixels such a buffer's would — flush with the bar above
 /// and the ring around.

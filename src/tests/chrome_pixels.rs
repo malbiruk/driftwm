@@ -8,11 +8,8 @@
 //! checks the frame actually shows the chrome it is about, so a scene that
 //! silently draws nothing cannot pass by both paths agreeing on emptiness.
 //!
-//! Stand-in body: the rest render only a live frame and check the body's look —
-//! its colour, cut corners and blending, its seams against the ring and bar
-//! across scales, zooms and fractional origins, config reloads, a cache built
-//! at one zoom matching a fresh one at the next, fading out with its stand-in,
-//! and its element staying put across outputs.
+//! The stand-in body scenarios render only a live frame and check the body
+//! itself.
 //!
 //! `#[ignore]`d out of the default lane (needs Mesa's surfaceless EGL,
 //! self-skipping when that is missing); each scenario takes [`gl::lock`] first.
@@ -180,9 +177,9 @@ fn assert_same_pixels(frame: &RgbaImage, capture: &RgbaImage) {
     );
 }
 
-/// A fixture with a renderer installed. Dropping it tears the scene down in one
-/// place — renderer out, stand-ins dismissed, fades drained — so the fixture's
-/// leak check holds.
+/// A fixture with a renderer installed. Dropping it tears the scene down —
+/// renderer out, stand-ins dismissed, fades drained — so the fixture's leak
+/// check holds.
 struct Scene {
     f: Fixture,
     output: Output,
@@ -551,7 +548,7 @@ fn stand_in_at(loc: (i32, i32), size: (i32, i32)) -> impl FnOnce(&mut Fixture) {
     }
 }
 
-/// A styled stand-in at [`BODY_LOC`], camera at the origin, zoom 1.
+/// One stand-in at [`BODY_LOC`], camera at the origin, zoom 1.
 fn look_scene(toml: &str) -> Option<Scene> {
     let mut scene = Scene::new(toml, OUTPUT_LOGICAL, 1.0, stand_in_at(BODY_LOC, BODY_SIZE))?;
     scene.view((0.0, 0.0), 1.0);
@@ -714,9 +711,8 @@ fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_0_61() {
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_a_fractional_origin() {
-    // Its pre-zoom output-relative origin is (1200.5878816949112,
-    // -25.51331795275462): fractional in both axes, so the body's edges fall
-    // between pixels and must still meet the ring and bar.
+    // A pre-zoom output-relative origin fractional in both axes, so the body's
+    // edges fall between pixels.
     let loc = (1300, 100);
     let camera = (
         f64::from(loc.0) - 1200.5878816949112,
@@ -893,7 +889,7 @@ fn a_fading_stand_ins_body_fades_with_it() {
     );
 }
 
-/// The body element and its commit, as `output`'s live frame draws it.
+/// The body element's id and commit, as `output`'s live frame draws it.
 fn body_element(scene: &mut Scene, output: &Output) -> (Id, CommitCounter) {
     let f = &mut scene.f;
     let mut backend = f.state().backend.take().expect("renderer installed");

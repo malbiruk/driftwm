@@ -32,10 +32,7 @@ pub struct SuspendedId(pub u64);
 /// borrow while the stage iterator is live.
 #[derive(Debug, Default)]
 pub struct SuspendedChrome {
-    /// Body fill in the SSD background color with rounded bottom corners (the
-    /// title bar covers the top pair), so the fill tucks inside the border arc
-    /// instead of poking past it: the shader element and the key it was built
-    /// for, reused while the key holds so its id stays stable.
+    /// Body fill in the SSD background color.
     pub body: Option<crate::render::FillCacheEntry>,
     /// Centered app-name label (transparent background, foreground text).
     pub label: Option<MemoryRenderBuffer>,

@@ -617,11 +617,10 @@ pub type FillCacheEntry = (PixelShaderElement, FillKey);
 /// The fill element cached in `slot`: a solid `color` over `size`, its corners
 /// rounded by `radii` (`(top_left, top_right, bottom_right, bottom_left)`).
 ///
-/// The element is never changed in place — no uniform update, no resize: any
-/// change to its pixels builds a fresh one, which the damage tracker damages
-/// whole, and a move is damaged through the rect it is trimmed to. Its area
-/// stays at the origin, so an in-place change would have its damage rebased
-/// by the trim onto the wrong rect entirely.
+/// Never changed in place (no uniform update, no resize): its area stays at the
+/// origin, so the trim would rebase an in-place change's damage onto the wrong
+/// rect. Any pixel change builds a fresh element, which is damaged whole; a move
+/// is damaged through the trimmed rect.
 pub(super) fn fill_element(
     slot: &mut Option<FillCacheEntry>,
     shader: &GlesPixelProgram,
