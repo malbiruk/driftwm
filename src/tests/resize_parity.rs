@@ -15,7 +15,7 @@
 //! helpers directly, and the client's own `xdg_toplevel.resize` over the wire —
 //! since what they pin down is what those paths do before any grab exists. The
 //! last two then drag through the grab the client's request installs, pinning
-//! the sizes it reaches under a panned, zoomed camera.
+//! the sizes and positions it reaches under a panned, zoomed camera.
 
 use std::cell::RefCell;
 
