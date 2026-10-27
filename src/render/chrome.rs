@@ -29,7 +29,7 @@ use crate::state::{RenderCache, SuspendedId};
 
 /// The chrome the compositor draws around one window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DrawnChrome {
+pub(super) struct DrawnChrome {
     pub ssd_bar: bool,
     pub border_width: i32,
     pub corner_radius: i32,
@@ -91,7 +91,7 @@ impl DrawnChrome {
 
     /// `rect` grown to everything this chrome paints around it: the bar,
     /// `bar_height` tall, above it, the border, and the shadow beyond that.
-    pub(crate) fn reach_around(
+    pub(super) fn reach_around(
         self,
         mut rect: Rectangle<i32, Logical>,
         bar_height: i32,
@@ -125,7 +125,7 @@ impl DrawnChrome {
         }
     }
 
-    pub(super) fn border_and_shadow(self, border_color: [u8; 4], focused: bool) -> BorderAndShadow {
+    fn border_and_shadow(self, border_color: [u8; 4], focused: bool) -> BorderAndShadow {
         BorderAndShadow {
             border_width: self.border_width,
             corner_radius: self.corner_radius,
@@ -483,6 +483,7 @@ mod tests {
             border_width: 2,
             corner_radius: 6,
             shadow: true,
+            title_bar_height: 25,
             ..DecorationConfig::default()
         }
     }
@@ -614,19 +615,19 @@ mod tests {
         assert_eq!(stand_in(&bare).bar(), 25);
     }
 
-    fn client(fullscreen: bool) -> WindowChrome {
+    fn client(ssd_bar: bool, fullscreen: bool) -> WindowChrome {
         WindowChrome::new(
             None,
             DecorationKey::Suspended(SuspendedId(1)),
             &decorations(),
-            false,
+            ssd_bar,
             fullscreen,
         )
     }
 
     #[test]
     fn coverage_trims_what_is_drawn_but_not_the_frame_the_reach_is_judged_on() {
-        let mut chrome = client(false);
+        let mut chrome = client(true, false);
         let rect = Rectangle::new((0, 0).into(), (400, 300).into());
         let reach = chrome.reach_around(rect);
 
@@ -637,17 +638,21 @@ mod tests {
         assert_eq!(chrome.frame().border_width, 2);
         assert!(chrome.frame().shadow);
         assert_eq!(chrome.reach_around(rect), reach);
+        assert_eq!(chrome.bar(), 25, "coverage never trims the bar");
     }
 
     #[test]
     fn a_fullscreen_window_wears_and_reaches_nothing_at_any_coverage() {
-        let mut chrome = client(true);
         let rect = Rectangle::new((0, 0).into(), (400, 300).into());
-        assert_eq!(chrome.frame(), DrawnChrome::NONE);
-        assert_eq!(chrome.reach_around(rect), rect);
-        chrome.cover(Coverage::None);
-        assert_eq!(chrome.drawn(), DrawnChrome::NONE);
-        assert_eq!(chrome.content_clip(), None);
+        for coverage in [Coverage::None, Coverage::Exact, Coverage::Overhang] {
+            let mut chrome = client(true, true);
+            chrome.cover(coverage);
+            assert_eq!(chrome.frame(), DrawnChrome::NONE);
+            assert_eq!(chrome.drawn(), DrawnChrome::NONE);
+            assert_eq!(chrome.bar(), 0);
+            assert_eq!(chrome.reach_around(rect), rect);
+            assert_eq!(chrome.content_clip(), None);
+        }
     }
 
     #[test]
