@@ -3,21 +3,29 @@
 //! One entry per surface, so the "not placed yet" flag and the state it guards
 //! can't drift apart.
 
+use std::sync::Mutex;
+
 use smithay::desktop::Window;
+use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Size};
+use smithay::utils::{Logical, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData};
 
 use driftwm::canvas::Chrome;
-use driftwm::config::{AppliedWindowRule, DecorationMode};
-use driftwm::window_ext::WindowExt;
+use driftwm::config::{AppliedWindowRule, DecorationMode, WindowPlacement};
+use driftwm::window_ext::{
+    WindowExt, decoration_mode_to_wire, set_tiled_states, unset_tiled_states,
+};
 
-use crate::decorations::DecorationKey;
-use crate::state::{DriftWm, FocusTarget, NavZoom, StageWindow, SuspendedId};
+use crate::decorations::{DecorationKey, WindowDecoration};
+use crate::state::{
+    AdoptOrigin, DriftWm, FocusTarget, NavZoom, StageWindow, SuspendedId, clamp_pin_frame,
+    output_logical_size, output_state,
+};
 
 /// What a toplevel gathers before its placement pass, keyed by its root surface
 /// in [`DriftWm::map_pending`]. The entry's presence is what marks the window
@@ -89,7 +97,7 @@ impl DriftWm {
         if let Some(sid) = adopted_sid
             && self.adopt_fights_a_grab(window, sid)
         {
-            self.defer_adoption(root, sid, crate::state::AdoptOrigin::FirstCommit);
+            self.defer_adoption(root, sid, AdoptOrigin::FirstCommit);
             // Asymmetric on purpose: clearing `adopted_sid` lets the
             // chain below place the window, while `hidden_for_adopt`
             // below keeps the arms that establish a *membership*
@@ -186,7 +194,7 @@ impl DriftWm {
                 // smaller than its own chrome would drop the rule.
                 let content = self
                     .mapping_chrome(root, &effective)
-                    .content_size(smithay::utils::Size::from((w, h)));
+                    .content_size(Size::from((w, h)));
                 toplevel.with_pending_state(|state| {
                     state.size = Some(content);
                 });
@@ -255,7 +263,7 @@ impl DriftWm {
                 geo.size,
             );
         }
-        if effective != driftwm::config::DecorationMode::Client {
+        if effective != DecorationMode::Client {
             self.pending_ssd.insert(root.id());
         }
 
@@ -270,7 +278,7 @@ impl DriftWm {
             if applied.widget {
                 self.stage.drop_from_focus_history(window);
                 if let Some(prev) = self.stage.focus_history().first().cloned() {
-                    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                    let serial = SERIAL_COUNTER.next_serial();
                     let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
                     self.set_window_focus(focus, serial);
                 }
@@ -283,16 +291,12 @@ impl DriftWm {
             // otherwise camera target drifts by bar/2.
             // Minimal gets shadow + corner clip in the render path;
             // None gets nothing; Client never has a widget.
-            if effective == driftwm::config::DecorationMode::Server
+            if effective == DecorationMode::Server
                 && !self
                     .decorations
                     .contains_key(&DecorationKey::Surface(root.id()))
             {
-                let deco = crate::decorations::WindowDecoration::new(
-                    geo.size.w,
-                    true,
-                    &self.config.decorations,
-                );
+                let deco = WindowDecoration::new(geo.size.w, true, &self.config.decorations);
                 self.decorations
                     .insert(DecorationKey::Surface(root.id()), deco);
             }
@@ -332,7 +336,7 @@ impl DriftWm {
                 // zoomed out and asked for reset).
                 let cursor_overview_rescue = at_cursor && reset && self.zoom() < 1.0 - 1e-9;
                 if self.stage.is_pinned(window) || at_cursor && !cursor_overview_rescue {
-                    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                    let serial = SERIAL_COUNTER.next_serial();
                     self.raise_and_focus(window, serial);
                 } else {
                     self.navigate_to_window(window, NavZoom::from_reset(reset));
@@ -342,8 +346,7 @@ impl DriftWm {
             // Clear loading cursor on new window arrival.
             if self.cursor.exec_cursor_deadline.take().is_some() {
                 self.cursor.exec_cursor_show_at = None;
-                self.cursor.cursor_status =
-                    smithay::input::pointer::CursorImageStatus::default_named();
+                self.cursor.cursor_status = CursorImageStatus::default_named();
             }
             if !matches!(placement, Placement::Adopted) {
                 // Cache the auto-placed (pre-fit/-fullscreen) rect.
@@ -397,10 +400,7 @@ impl DriftWm {
         // Rule side-effects may already have run on a previous
         // commit (first commit had zero size; retried).
         let already_applied = with_states(root, |states| {
-            states
-                .data_map
-                .get::<std::sync::Mutex<driftwm::config::AppliedWindowRule>>()
-                .is_some()
+            states.data_map.get::<Mutex<AppliedWindowRule>>().is_some()
         });
 
         if let Some(ref a) = applied {
@@ -408,10 +408,10 @@ impl DriftWm {
             with_states(root, |states| {
                 states
                     .data_map
-                    .insert_if_missing_threadsafe(|| std::sync::Mutex::new(stored.clone()));
+                    .insert_if_missing_threadsafe(|| Mutex::new(stored.clone()));
                 *states
                     .data_map
-                    .get::<std::sync::Mutex<driftwm::config::AppliedWindowRule>>()
+                    .get::<Mutex<AppliedWindowRule>>()
                     .unwrap()
                     .lock()
                     .unwrap() = stored;
@@ -435,7 +435,7 @@ impl DriftWm {
             use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
             let negotiated = toplevel.with_pending_state(|s| s.decoration_mode);
             let default = &self.config.decorations.default_mode;
-            let default_wire = crate::handlers::decoration_mode_to_wire(default);
+            let default_wire = decoration_mode_to_wire(default);
             // Client accepted what we advertised: keep full
             // DecorationMode (Minimal / None both map to
             // ServerSide on the wire and would otherwise be
@@ -443,8 +443,8 @@ impl DriftWm {
             match negotiated {
                 None => default.clone(),
                 Some(w) if w == default_wire => default.clone(),
-                Some(Mode::ServerSide) => driftwm::config::DecorationMode::Server,
-                Some(Mode::ClientSide) => driftwm::config::DecorationMode::Client,
+                Some(Mode::ServerSide) => DecorationMode::Server,
+                Some(Mode::ClientSide) => DecorationMode::Client,
                 _ => default.clone(),
             }
         } else {
@@ -465,7 +465,7 @@ impl DriftWm {
         activate: bool,
     ) {
         let (rx, ry) = rule_position.unwrap_or((0, 0));
-        let out_size = crate::state::output_logical_size(output);
+        let out_size = output_logical_size(output);
         // Clamp the top-left into the output so an off-screen rule
         // `position` (e.g. [1000, 1000] on a 1080p monitor) still
         // lands fully visible. The rule's rect is the visual
@@ -473,17 +473,13 @@ impl DriftWm {
         // content instead pushes an SSD title bar off the top.
         let frame_top_left =
             driftwm::canvas::rule_to_screen_top_left(rx, ry, chrome.frame_size(size), out_size);
-        let screen_pos = crate::state::clamp_pin_frame(
-            chrome.content_loc(frame_top_left),
-            size,
-            out_size,
-            chrome,
-        );
+        let screen_pos =
+            clamp_pin_frame(chrome.content_loc(frame_top_left), size, out_size, chrome);
         // Seed the Space loc to the canvas point this screen
         // position currently maps to; the per-frame loc-sync
         // keeps it correct as the camera moves.
         let (camera, zoom) = {
-            let os = crate::state::output_state(output);
+            let os = output_state(output);
             (os.camera, os.zoom)
         };
         let canvas = driftwm::canvas::screen_to_canvas(
@@ -544,10 +540,8 @@ impl DriftWm {
             let bg_pos = self.fullscreen_background_pos(window, anchor, size, chrome);
             behind_fullscreen = bg_pos.is_some();
             let cursor_pos = if bg_pos.is_none()
-                && matches!(
-                    self.config.window_placement,
-                    driftwm::config::WindowPlacement::Cursor
-                ) {
+                && matches!(self.config.window_placement, WindowPlacement::Cursor)
+            {
                 self.cursor_placement_pos(size, chrome)
             } else {
                 None
@@ -555,10 +549,8 @@ impl DriftWm {
             at_cursor = cursor_pos.is_some();
             let auto_pos = if bg_pos.is_none()
                 && cursor_pos.is_none()
-                && matches!(
-                    self.config.window_placement,
-                    driftwm::config::WindowPlacement::Auto
-                ) {
+                && matches!(self.config.window_placement, WindowPlacement::Auto)
+            {
                 self.auto_placement_pos(window, anchor, size, chrome)
             } else {
                 None
@@ -591,7 +583,7 @@ impl DriftWm {
         // Only overwrite wire mode when a rule forces it;
         // otherwise the client's negotiated choice stands.
         if rule_forces_mode {
-            let wire = crate::handlers::decoration_mode_to_wire(effective);
+            let wire = decoration_mode_to_wire(effective);
             toplevel.with_pending_state(|state| {
                 state.decoration_mode = Some(wire);
             });
@@ -601,11 +593,11 @@ impl DriftWm {
         // pos/size) and `None` mode (truly bare); otherwise
         // Tiled tells GTK et al. to drop their own shadow /
         // rounded corners since we draw uniform chrome.
-        let skip_tiled = is_widget || matches!(effective, driftwm::config::DecorationMode::None);
+        let skip_tiled = is_widget || matches!(effective, DecorationMode::None);
         if skip_tiled {
-            crate::handlers::unset_tiled_states(toplevel);
+            unset_tiled_states(toplevel);
         } else {
-            crate::handlers::set_tiled_states(toplevel);
+            set_tiled_states(toplevel);
             // Send size alongside Tiled. SCTK (Alacritty)
             // reads "Tiled + size=None" as "stay at current
             // tile size" rather than "pick preferred";
