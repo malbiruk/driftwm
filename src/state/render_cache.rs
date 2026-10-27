@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
-use smithay::backend::renderer::gles::{GlesPixelProgram, GlesTexProgram};
+use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer, GlesTexProgram};
 use smithay::reexports::wayland_server::backend::ObjectId;
 
 use crate::decorations::DecorationKey;
@@ -116,6 +116,22 @@ impl RenderCache {
             cached_tile_chunks: HashMap::new(),
             cached_shader_chunks: HashMap::new(),
         }
+    }
+
+    /// Compile the chrome and blur programs for a new GL context. The
+    /// background programs aren't here: `compose_frame` builds them lazily
+    /// per output.
+    pub fn compile_shaders(&mut self, renderer: &mut GlesRenderer) {
+        self.shadow_shader = crate::render::compile_shadow_shader(renderer);
+        self.border_shader = crate::render::compile_border_shader(renderer);
+        self.corner_clip_shader = crate::render::compile_corner_clip_shader(renderer);
+        let (blur_down, blur_up, blur_mask) = crate::render::compile_blur_shaders(renderer);
+        self.blur_down_shader = blur_down;
+        self.blur_up_shader = blur_up;
+        self.blur_mask_shader = blur_mask;
+        // The blur's wrap mode is a property of the GL context, and this is a
+        // new one.
+        self.blur_wrap_mode = None;
     }
 
     pub fn remove_capture_state(&mut self, output_name: &str) {
