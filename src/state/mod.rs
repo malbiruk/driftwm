@@ -10,6 +10,7 @@
 //! grew past 3,000 lines of methods that each had a better home.
 
 mod activation;
+mod adoption;
 mod cluster_snapshot;
 mod cursor;
 mod edge_pan;
@@ -46,6 +47,7 @@ pub(crate) mod window_animation;
 mod window_animation_driver;
 mod window_frame;
 mod window_lifecycle;
+pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;
@@ -63,7 +65,7 @@ pub(crate) use session_store::{
 };
 pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{StageWindow, SuspendedId, SuspendedWindow};
-pub use suspended::{AdoptOrigin, DeferredAdopt, RevealCause, SuspendMark, UnmapSnapshot};
+pub use suspended::{SuspendMark, UnmapSnapshot};
 pub(crate) use window_frame::{configured_window_size, frame_loc_for_center, visual_frame_center};
 
 // Kept out of the group above so fixture scenarios can name the interval a
