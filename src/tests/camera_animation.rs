@@ -1682,3 +1682,54 @@ fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
         "the tick that released the fit's view also moved it"
     );
 }
+
+/// The frame tick runs every output's flight, but only the output under the
+/// cursor carries the pointer along: a flight on another output moves that
+/// output's camera and leaves the pointer where it is.
+#[test]
+fn a_camera_flight_on_an_inactive_output_advances_without_moving_the_pointer() {
+    let mut f = Fixture::new();
+    let a = f.add_output(1, (1920, 1080));
+    let b = f.add_output(2, (1920, 1080));
+    f.state().focused_output = Some(a.clone());
+    assert_eq!(
+        f.state().active_output(),
+        Some(a.clone()),
+        "precondition: the flight below is on the output the pointer is not on"
+    );
+
+    for (output, camera) in [(&a, (0.0, 0.0)), (&b, (5000.0, 0.0))] {
+        let mut os = output_state(output);
+        os.camera = Point::from(camera);
+        os.zoom = 1.0;
+        os.camera_target = None;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+        os.momentum.stop();
+    }
+    let target = Point::from((9000.0, 0.0));
+    output_state(&b).camera_target = Some(target);
+
+    let camera_a = { output_state(&a).camera };
+    let camera_b = { output_state(&b).camera };
+    let pointer = f.state().seat.get_pointer().unwrap().current_location();
+
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+
+    let moved = { output_state(&b).camera }.x - camera_b.x;
+    assert!(
+        moved >= 1.0,
+        "the inactive output's camera flew toward its target, moved {moved}"
+    );
+    assert_eq!(
+        { output_state(&a).camera },
+        camera_a,
+        "the active output, which was never aimed anywhere, stayed put"
+    );
+    assert_eq!(
+        f.state().seat.get_pointer().unwrap().current_location(),
+        pointer,
+        "only the active output's steps warp the pointer"
+    );
+}
