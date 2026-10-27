@@ -1423,13 +1423,6 @@ impl DriftWm {
             ("resize_crossfades", self.resize_crossfades.len()),
             ("unmap_snapshots", self.unmap_snapshots.len()),
             ("pending_relaunches", self.pending_relaunches.len()),
-            (
-                "pending_adoptions",
-                self.map_pending
-                    .values()
-                    .filter(|p| p.adoption.is_some())
-                    .count(),
-            ),
             ("deferred_adoptions", self.deferred_adoptions.len()),
             (
                 "idle_inhibiting_surfaces",

@@ -645,7 +645,7 @@ impl XdgDialogHandler for DriftWm {
 use smithay::wayland::shell::xdg::ToplevelSurface;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 
-pub use driftwm::window_ext::{decoration_mode_to_kde, decoration_mode_to_wire};
+use driftwm::window_ext::{decoration_mode_to_kde, decoration_mode_to_wire};
 
 impl XdgDecorationHandler for DriftWm {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {

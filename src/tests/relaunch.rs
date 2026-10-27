@@ -165,7 +165,11 @@ fn token_adopt_pre_first_commit_preserves_slot_id_and_geometry() {
     present_token(&mut f, cid, &surface, token);
     // Marker honored despite zero size: the surface is stashed for adoption.
     assert_eq!(
-        f.state().debug_counters()["pending_adoptions"],
+        f.state()
+            .map_pending
+            .values()
+            .filter(|p| p.adoption.is_some())
+            .count(),
         1,
         "the zero-size early return did not eat the marker token"
     );
@@ -2250,7 +2254,11 @@ fn dismiss_in_flight_lets_late_token_map_normally() {
     let surface = begin_window(&mut f, cid, "myapp");
     present_token(&mut f, cid, &surface, token);
     assert_eq!(
-        f.state().debug_counters()["pending_adoptions"],
+        f.state()
+            .map_pending
+            .values()
+            .filter(|p| p.adoption.is_some())
+            .count(),
         0,
         "a stale token leaves no stash"
     );
