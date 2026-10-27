@@ -79,7 +79,8 @@ fn base_swipe_str(combo: &str) -> String {
 /// swipe before the one-shot direction engine runs. Returns
 /// `(context, combo, base_combo)` triples (context included so the message can
 /// scope the claim — the same combo may fire in another context). `base_key`
-/// maps a per-direction key to its base `Swipe` key.
+/// maps a per-direction key to its base `Swipe` key, or `None` to skip a
+/// candidate that isn't per-direction.
 fn shadowed_direction_bindings<K: Eq + Hash + Clone>(
     bindings: &ContextBindings<K, GestureConfigEntry>,
     candidates: &[(BindingContext, K, String)],
@@ -684,9 +685,7 @@ impl Config {
         } else {
             default_gesture_bindings(mod_key)
         };
-        // (context, per-direction binding, original combo string) recorded here and
-        // checked for base-swipe shadowing once all bindings are built.
-        let gesture_dir_candidates: Vec<_> = merge_context_bindings(
+        let gesture_inserted = merge_context_bindings(
             &mut gesture_bindings,
             [
                 (BindingContext::OnWindow, raw.gestures.on_window),
@@ -703,17 +702,14 @@ impl Config {
                 })
             },
             &mut errors,
-        )
-        .into_iter()
-        .filter(|(_, binding, _)| swipe_direction_fingers(&binding.trigger).is_some())
-        .collect();
+        );
 
         let mut touch_bindings = if disable_touch {
             ContextBindings::empty()
         } else {
             default_touch_bindings()
         };
-        let touch_dir_candidates: Vec<_> = merge_context_bindings(
+        let touch_inserted = merge_context_bindings(
             &mut touch_bindings,
             [
                 (BindingContext::OnWindow, raw.touch.on_window),
@@ -729,22 +725,18 @@ impl Config {
                     .map_err(|e| format!("config: invalid touch binding '{key}' = '{action}': {e}"))
             },
             &mut errors,
-        )
-        .into_iter()
-        .filter(|(_, trigger, _)| swipe_direction_fingers(trigger).is_some())
-        .collect();
+        );
 
         let gesture_shadows =
-            shadowed_direction_bindings(&gesture_bindings, &gesture_dir_candidates, |b| {
+            shadowed_direction_bindings(&gesture_bindings, &gesture_inserted, |b| {
                 swipe_direction_fingers(&b.trigger).map(|fingers| GestureBinding {
                     modifiers: b.modifiers.clone(),
                     trigger: GestureTrigger::Swipe { fingers },
                 })
             });
-        let touch_shadows =
-            shadowed_direction_bindings(&touch_bindings, &touch_dir_candidates, |t| {
-                swipe_direction_fingers(t).map(|fingers| GestureTrigger::Swipe { fingers })
-            });
+        let touch_shadows = shadowed_direction_bindings(&touch_bindings, &touch_inserted, |t| {
+            swipe_direction_fingers(t).map(|fingers| GestureTrigger::Swipe { fingers })
+        });
         for (section, (ctx, combo, base)) in gesture_shadows
             .into_iter()
             .map(|s| ("gestures", s))
