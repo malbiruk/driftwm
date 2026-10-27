@@ -668,8 +668,7 @@ pub struct PopupGrabState {
 /// point. See [`DriftWm::last_pointer_delivery`].
 pub type PointerDelivery = (FocusTarget, Point<f64, Logical>, Point<f64, Logical>);
 
-/// What the last pointer hit test landed on, as far as routing cares. Over a
-/// layer only `anywhere` bindings apply.
+/// What the last pointer hit test landed on, as far as routing cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerOver {
     /// A canvas window or its chrome, a suspended stand-in, a canvas-positioned
@@ -840,7 +839,6 @@ pub struct DriftWm {
     pub session_lock: SessionLock,
     pub lock_surfaces: HashMap<Output, LockSurface>,
 
-    /// See [`PointerOver`].
     pub pointer_over: PointerOver,
     /// The pen that owns the seat pointer: the last device to move it, still
     /// in proximity. While set, a client with the tool bound is withheld from

@@ -131,8 +131,8 @@ impl DriftWm {
             // Pick mode: this window receives no pointer input — clicks pick or
             // move it. Return None rather than skipping the branch so the click
             // can't fall through to the canvas layers / widgets / Bottom layers
-            // beneath, which must not receive it either. `pointer_over` is
-            // still set once, here. (Stand-ins are handled above.)
+            // beneath, which must not receive it either. (Stand-ins are handled
+            // above.)
             if pick_guard {
                 return None;
             }

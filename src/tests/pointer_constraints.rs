@@ -1257,10 +1257,10 @@ fn confine_game_at(f: &mut Fixture, id: ClientId, x: i32, y: i32) -> Point<f64, 
 }
 
 /// A confined move is refused for leaving the surface, but the pick that
-/// judged it has already written what the pointer is over. The refusal has to
-/// undo all of it: the cursor is still on the confined window, which is neither
-/// a layer nor screen space. Checked straight after the event, before any
-/// dispatch — the per-iteration pull would repair it on its own.
+/// judged it has already written `pointer_over`, and the refusal has to restore
+/// it: the cursor is still on the confined canvas window. Checked straight
+/// after the event, before any dispatch — the per-iteration pull would repair
+/// it on its own.
 #[test]
 fn a_rejected_confined_move_onto_a_pinned_window_leaves_what_the_pointer_is_over_as_it_was() {
     let mut f = Fixture::with_config(config(
