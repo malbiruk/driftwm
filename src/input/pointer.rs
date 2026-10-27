@@ -1181,26 +1181,18 @@ impl DriftWm {
         self.arm_interactive_move(&s.id);
         let suspended_constraints =
             crate::grabs::SizeConstraints::for_suspended(self.suspended_chrome());
-        let (start_screen, start_zoom) = crate::grabs::resize_screen_anchor(&output, pos);
-        let grab = ResizeGrab {
+        let grab = ResizeGrab::new(
             start_data,
-            target: ClusterMember::Suspended(s.id),
+            ClusterMember::Suspended(s.id),
             edges,
-            initial_window_location: origin,
-            initial_window_size: size,
-            last_window_size: size,
+            origin,
+            size,
             output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: pos,
-            snap: driftwm::layout::snap::SnapState::default(),
-            constraints: suspended_constraints,
+            suspended_constraints,
             cluster_resize,
-            pinned_initial_screen_pos: None,
-            touch_start: None,
-            touch_slots: 0,
-            locked_ratio: None,
-        };
+            None,
+            None,
+        );
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
@@ -1495,26 +1487,18 @@ impl DriftWm {
         };
         let constraints = crate::grabs::SizeConstraints::for_window(window);
         let locked_ratio = crate::grabs::locked_ratio_for(window, initial_window_size);
-        let (start_screen, start_zoom) = crate::grabs::resize_screen_anchor(&output, pos);
-        let grab = ResizeGrab {
+        let grab = ResizeGrab::new(
             start_data,
-            target: ClusterMember::Client(window.clone()),
+            ClusterMember::Client(window.clone()),
             edges,
             initial_window_location,
             initial_window_size,
-            last_window_size: initial_window_size,
             output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: pos,
-            snap: driftwm::layout::snap::SnapState::default(),
             constraints,
             cluster_resize,
             pinned_initial_screen_pos,
-            touch_start: None,
-            touch_slots: 0,
             locked_ratio,
-        };
+        );
         pointer.set_grab(self, grab, serial, Focus::Clear);
         true
     }

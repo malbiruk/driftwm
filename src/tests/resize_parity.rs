@@ -4,9 +4,9 @@
 //! configure/commit settle and the shared interactive-resize blur bump keep
 //! their existing behavior.
 //!
-//! Client grabs are installed directly via the public `ResizeGrab` struct
-//! literal, over the same `begin_client_resize` the real entry points run, so
-//! `handle_resize_commit` reposition/settle runs instead of early-returning.
+//! Client grabs are installed directly via `ResizeGrab::new`, over the same
+//! `begin_client_resize` the real entry points run, so `handle_resize_commit`
+//! reposition/settle runs instead of early-returning.
 //! Suspended grabs run through the real `try_suspended_button`
 //! button path so the cursor and cluster install exactly as production drives
 //! them — the single-motion precedent in `suspended.rs`.
