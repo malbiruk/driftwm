@@ -45,7 +45,7 @@ mod window_animation_driver;
 mod window_frame;
 mod window_lifecycle;
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
-pub use cursor::{CursorFrames, CursorState};
+pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
@@ -1247,10 +1247,6 @@ impl DriftWm {
             .contains(&ClusterMember::from_element(element))
     }
 
-    pub fn cursor_is_animated(&self) -> bool {
-        self.cursor.is_animated()
-    }
-
     pub fn flush_middle_click(&mut self, press_time: u32, release_time: Option<u32>) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -1347,12 +1343,6 @@ impl DriftWm {
             && !self.is_pinned(window)
             && !self.is_window_fullscreen(window)
             && !self.hidden_by_deferred_adopt(window)
-    }
-
-    pub fn load_xcursor(&mut self, name: &str) -> Option<&CursorFrames> {
-        let theme = self.config.cursor_theme.as_deref().unwrap_or("default");
-        let size = self.config.cursor_size.unwrap_or(24);
-        self.cursor.load_xcursor(name, theme, size)
     }
 }
 
