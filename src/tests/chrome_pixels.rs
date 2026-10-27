@@ -191,6 +191,15 @@ fn frame_and_capture_agree(
 
     setup(&mut f, scale);
     tick_until_settled(&mut f);
+    // Text rasterizes empty until the background font scan lands, which could
+    // otherwise happen between the two renders.
+    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+    driftwm::text::warm_fonts(move || {
+        let _ = fonts_loaded.send(());
+    });
+    loaded
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the font scan finishes");
 
     let frame = render_frame(&mut f, &output, physical, scale);
     // The two passes share the border and shadow caches, which key on geometry
@@ -340,7 +349,11 @@ fn decoration_modes_are_drawn_alike_in_frame_and_capture() {
          [[window_rules]]\n\
          app_id = \"min\"\n\
          decoration = \"minimal\"\n\
-         border_width = 3\n"
+         border_width = 3\n\
+         \n\
+         [[window_rules]]\n\
+         app_id = \"ssd\"\n\
+         decoration = \"server\"\n"
     );
     for scale in SCALES {
         let setup = |f: &mut Fixture, scale: f64| {
@@ -350,6 +363,10 @@ fn decoration_modes_are_drawn_alike_in_frame_and_capture() {
             map_with_margin(f, bare, "bare", (200, 120), scale);
             let min = f.add_client();
             map(f, min, "min", (180, 120), scale);
+            // Its bar and ring sit at the surface origin, its clip at the
+            // geometry inside the margin.
+            let ssd = f.add_client();
+            map_with_margin(f, ssd, "ssd", (200, 130), scale);
         };
         let Some(frame) = frame_and_capture_agree(scale, &toml, setup) else {
             return;
@@ -384,31 +401,32 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
         corner_radius = 14\n\
         shadow = true\n";
     for scale in SCALES {
-        let setup = |f: &mut Fixture, scale: f64| {
-            let a = f.add_client();
-            map(f, a, "a", (200, 150), scale);
-            tick_until_settled(f);
-            let window = super::window_by_app_id(f, "a").unwrap();
-            let pos = f.state().stage.position_of(&window).unwrap();
+        // No client window: every ring in the frame is a stand-in's, so both
+        // colours showing means one stand-in is drawn focused and one not.
+        let setup = |f: &mut Fixture, _scale: f64| {
+            let output = f.state().active_output().unwrap();
+            let camera = crate::state::output_state(&output)
+                .camera
+                .to_i32_round::<i32>();
             f.state().insert_suspended_for_test(
                 1,
-                Point::from((pos.x - 250, pos.y + 30)),
+                Point::from((camera.x + 80, camera.y + 120)),
                 Size::from((220, 160)),
                 "sa",
                 "Stand In A",
             );
-            f.state().insert_suspended_for_test(
+            let focused = f.state().insert_suspended_for_test(
                 2,
-                Point::from((pos.x + 230, pos.y - 40)),
-                Size::from((180, 140)),
+                Point::from((camera.x + 420, camera.y + 90)),
+                Size::from((181, 141)),
                 "sb",
                 "Stand In B",
             );
+            f.state().focus_and_raise_suspended(focused);
         };
         let Some(frame) = frame_and_capture_agree(scale, toml, setup) else {
             return;
         };
-        assert!(count(&frame, is_content) > 0, "content at {scale}x");
         assert!(count(&frame, is_shadow) > 0, "shadow at {scale}x");
         assert!(
             count(&frame, |p| is_solid(p, BAR_RGB)) > 0,
@@ -416,7 +434,11 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
         );
         assert!(
             count(&frame, |p| is_solid(p, FOCUSED_RGB)) > 0,
-            "focused border at {scale}x"
+            "focused stand-in ring at {scale}x"
+        );
+        assert!(
+            count(&frame, |p| is_solid(p, UNFOCUSED_RGB)) > 0,
+            "unfocused stand-in ring at {scale}x"
         );
     }
 }
