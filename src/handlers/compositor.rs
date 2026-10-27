@@ -385,9 +385,7 @@ impl CompositorHandler for DriftWm {
                 // one) resolves an in-flight geometry chase to the live rect.
                 self.resolve_window_animation_commit(&window);
 
-                if let Some(pending) = self.map_pending.remove(&root) {
-                    self.place_new_window(&window, &root, pending);
-                }
+                self.place_if_pending(&window, &root);
 
                 self.handle_resize_commit(&window, &root);
 

@@ -66,7 +66,7 @@ impl XdgShellHandler for DriftWm {
         let anchor = self.focused_anchor_element();
 
         // Initial configure is deferred to the first commit, whose placement
-        // pass (`place_new_window`) sends it, so rule-resolved state (size,
+        // pass (`place_if_pending`) sends it, so rule-resolved state (size,
         // decoration_mode, tiled) can be batched into a single configure.
         // Sending one here would produce a configure with unresolved state,
         // and a second on first commit — SDL2/SCTK clients have historically

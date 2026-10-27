@@ -89,7 +89,7 @@ impl DriftWm {
     /// The chrome a window is about to wear, for the commit that maps it: its
     /// decoration entry does not exist yet, so the bar is predicted from the
     /// decoration mode this same commit resolved. `effective == Server` is the
-    /// exact condition under which `place_new_window` creates the entry, so the
+    /// exact condition under which `place_if_pending` creates the entry, so the
     /// prediction and the entry agree by construction.
     ///
     /// A client that changes its decoration mode in a *later* request moves the
