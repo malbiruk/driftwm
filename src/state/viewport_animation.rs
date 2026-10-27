@@ -444,16 +444,19 @@ impl DriftWm {
         os.zoom_animation_anchor = None;
     }
 
-    /// Advance every animation by the wall-clock time since the last call.
-    /// Both render loops call it once per frame, before composing any output.
+    /// Run one frame's timed work: key repeat, the exec cursor, window
+    /// animations and every output's viewport, with `dt` the wall-clock time
+    /// since the last call (capped at 33 ms). Both render loops call it once
+    /// per frame, before composing any output.
     pub fn tick_all_animations(&mut self) {
         let now = Instant::now();
         let dt = (now - self.last_animation_tick).min(Duration::from_millis(33));
         self.last_animation_tick = now;
 
-        // Global (not per-output) ticks
         self.apply_key_repeat();
         self.check_exec_cursor_timeout();
+        // Before the viewports: a view move a window animation was holding
+        // (a fit's pan) is released here and takes its first step this frame.
         self.tick_window_animations(dt);
         // Re-arm cursor edge-pan from the current cursor position before the
         // per-output velocities are applied below (disarms outputs the cursor
@@ -463,9 +466,10 @@ impl DriftWm {
         self.tick_viewports(dt);
     }
 
-    /// Advance every output's viewport by `dt`: momentum, edge pan, the
-    /// fullscreen disarm, then the zoom and camera flights. Only the active
-    /// output carries the pointer.
+    /// Advance every output's viewport by `dt`. Only the active output carries
+    /// the pointer. The zoom step runs before the camera step: an anchored zoom
+    /// derives the camera itself and drops `camera_target`, which a camera step
+    /// run first would already have lerped, stepping the frame twice.
     pub(crate) fn tick_viewports(&mut self, dt: Duration) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let active = self.active_output();
@@ -575,8 +579,8 @@ impl DriftWm {
     /// Advance `output`'s zoom toward `zoom_target` using frame-rate independent
     /// lerp. When `zoom_animation_anchor` is set (combined zoom+camera
     /// animation), keeps its screen-space anchor stable while deriving camera,
-    /// preventing drift. Otherwise just adjusts the pointer so the cursor stays
-    /// at the same screen position.
+    /// preventing drift. Either way, on the active output, moves the pointer so
+    /// the cursor stays at the same screen position.
     fn tick_zoom_animation_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let (target, old_zoom, old_camera, anim_anchor) = {
             let os = output_state(output);

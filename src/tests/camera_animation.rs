@@ -55,6 +55,12 @@ fn point_at_screen(f: &mut Fixture, s: Point<f64, Logical>) -> Point<f64, Logica
     Point::from((camera.x + s.x / zoom, camera.y + s.y / zoom))
 }
 
+fn zoom_anchor(f: &mut Fixture) -> Option<ZoomAnimationAnchor> {
+    f.state()
+        .with_output_state(|os| os.zoom_animation_anchor)
+        .flatten()
+}
+
 fn run_camera_animation(f: &mut Fixture) {
     for _ in 0..MAX_TICKS {
         if f.state().camera_target().is_none() {
@@ -218,12 +224,7 @@ fn zoom_anchor_holds_screen_point() {
         approx(point_at_screen(&mut f, s), c, 1e-9),
         "the anchor's canvas point ends at its screen point"
     );
-    assert!(
-        f.state()
-            .with_output_state(|os| os.zoom_animation_anchor)
-            .flatten()
-            .is_none()
-    );
+    assert!(zoom_anchor(&mut f).is_none());
     assert!(
         f.state().camera_target().is_none(),
         "there is no camera-only handoff tail"
@@ -276,12 +277,7 @@ fn zoom_finish_is_coupled() {
 
     run_zoom_animation(&mut f);
 
-    assert!(
-        f.state()
-            .with_output_state(|os| os.zoom_animation_anchor)
-            .flatten()
-            .is_none()
-    );
+    assert!(zoom_anchor(&mut f).is_none());
     assert!(f.state().camera_target().is_none());
     let expected_camera = Point::from((c.x - s.x / 0.5, c.y - s.y / 0.5));
     assert!(
@@ -304,11 +300,7 @@ fn zoom_action_anchors_at_viewport_center() {
 
     f.state().execute_action(&Action::ZoomOut);
 
-    let anchor = f
-        .state()
-        .with_output_state(|os| os.zoom_animation_anchor)
-        .flatten()
-        .expect("a zoom action arms the anchor");
+    let anchor = zoom_anchor(&mut f).expect("a zoom action arms the anchor");
     assert!(
         approx(anchor.screen, center, 1e-9),
         "the anchor screen point is the viewport center"
@@ -338,13 +330,14 @@ fn origin_view(f: &mut Fixture) {
 /// Put a camera and a zoom flight in progress, aimed far enough away that a
 /// handful of ticks move the camera by hundreds of canvas pixels.
 fn arm_distant_flight(f: &mut Fixture) {
-    f.state().with_output_state(|os| {
-        os.camera_target = Some(Point::from((2000.0, 0.0)));
-        os.zoom_target = Some(2.0);
-    });
+    arm_distant_pan(f);
+    f.state().with_output_state(|os| os.zoom_target = Some(2.0));
 }
 
-/// As `arm_distant_flight`, but the camera flight alone.
+/// The camera half of `arm_distant_flight` alone. The tick runs the zoom step
+/// too, and a zoom moves the pointer's canvas position by more than the camera
+/// delta, so a test about what the pan does to a grab arms only the pan; the
+/// zoom half of that rule has its own test.
 fn arm_distant_pan(f: &mut Fixture) {
     f.state().with_output_state(|os| {
         os.camera_target = Some(Point::from((2000.0, 0.0)));
