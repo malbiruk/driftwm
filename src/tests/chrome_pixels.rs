@@ -113,19 +113,24 @@ fn map_with_margin(f: &mut Fixture, id: ClientId, app_id: &str, inner: (u16, u16
     f.double_roundtrip(id);
 }
 
-fn render_frame(f: &mut Fixture, output: &Output, size: (i32, i32), scale: f64) -> RgbaImage {
+/// `output`'s live frame, as the elements `compose_frame` builds for it.
+fn compose(f: &mut Fixture, output: &Output) -> Vec<crate::render::OutputRenderElements> {
     let mut backend = f.state().backend.take().expect("renderer installed");
-    let bytes = {
-        let renderer = backend.renderer();
-        let elements = crate::render::compose_frame(f.state(), renderer, output, Vec::new());
-        let refs: Vec<&crate::render::OutputRenderElements> = elements.iter().collect();
-        crate::render::render_elements_to_rgba(
-            renderer,
-            Size::<i32, Physical>::from(size),
-            Scale::from(scale),
-            &refs,
-        )
-    };
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    f.state().backend = Some(backend);
+    elements
+}
+
+fn render_frame(f: &mut Fixture, output: &Output, size: (i32, i32), scale: f64) -> RgbaImage {
+    let elements = compose(f, output);
+    let refs: Vec<&crate::render::OutputRenderElements> = elements.iter().collect();
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let bytes = crate::render::render_elements_to_rgba(
+        backend.renderer(),
+        Size::<i32, Physical>::from(size),
+        Scale::from(scale),
+        &refs,
+    );
     f.state().backend = Some(backend);
     RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes.unwrap()).unwrap()
 }
@@ -260,7 +265,10 @@ impl Drop for Scene {
         if std::thread::panicking() {
             return;
         }
-        self.f.state().render.remove_output(&self.output.name());
+        let outputs: Vec<_> = self.f.state().space.outputs().cloned().collect();
+        for output in outputs {
+            self.f.state().render.remove_output(&output.name());
+        }
         gl::uninstall(&mut self.f);
         // With the renderer gone no fade is armed, so dismissal drops the stage,
         // decoration, border and shadow-cache entries outright.
@@ -891,11 +899,7 @@ fn a_fading_stand_ins_body_fades_with_it() {
 
 /// The body element's id and commit, as `output`'s live frame draws it.
 fn body_element(scene: &mut Scene, output: &Output) -> (Id, CommitCounter) {
-    let f = &mut scene.f;
-    let mut backend = f.state().backend.take().expect("renderer installed");
-    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
-    f.state().backend = Some(backend);
-    elements
+    compose(&mut scene.f, output)
         .iter()
         .find_map(|e| match e {
             crate::render::OutputRenderElements::TrimmedFill(fill) => {
@@ -931,5 +935,4 @@ fn a_stand_in_body_stays_the_same_element_across_outputs() {
     let again = body_element(&mut scene, &output);
 
     assert_eq!(first, again);
-    scene.f.state().render.remove_output(&other.name());
 }
