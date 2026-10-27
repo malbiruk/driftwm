@@ -8,16 +8,18 @@
 //! checks the frame actually shows the chrome it is about, so a scene that
 //! silently draws nothing cannot pass by both paths agreeing on emptiness.
 //!
-//! Stand-in body: the fill shader draws it, so the remaining scenarios render
-//! only a live frame and probe fixed pixels for its colour, cut corners and
-//! blending, its seams against the ring and bar across scales, zooms and
-//! fractional origins, config reloads, a cache built at one zoom matching a
-//! fresh one at the next, and fading out with its stand-in.
+//! Stand-in body: the rest render only a live frame and check the body's look —
+//! its colour, cut corners and blending, its seams against the ring and bar
+//! across scales, zooms and fractional origins, config reloads, a cache built
+//! at one zoom matching a fresh one at the next, fading out with its stand-in,
+//! and its element staying put across outputs.
 //!
 //! `#[ignore]`d out of the default lane (needs Mesa's surfaceless EGL,
 //! self-skipping when that is missing); each scenario takes [`gl::lock`] first.
 
 use image::{Rgba, RgbaImage};
+use smithay::backend::renderer::element::{Element, Id};
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
@@ -178,8 +180,9 @@ fn assert_same_pixels(frame: &RgbaImage, capture: &RgbaImage) {
     );
 }
 
-/// A fixture with a renderer installed, torn down on drop so a failed
-/// assertion cannot trip the fixture's leak check on the way out.
+/// A fixture with a renderer installed. Dropping it tears the scene down in one
+/// place — renderer out, stand-ins dismissed, fades drained — so the fixture's
+/// leak check holds.
 struct Scene {
     f: Fixture,
     output: Output,
@@ -255,6 +258,11 @@ impl Scene {
 
 impl Drop for Scene {
     fn drop(&mut self) {
+        // As `Fixture`'s own drop: a failing test is already reporting, and
+        // tearing down mid-unwind could only add a double-panic abort.
+        if std::thread::panicking() {
+            return;
+        }
         self.f.state().render.remove_output(&self.output.name());
         gl::uninstall(&mut self.f);
         // With the renderer gone no fade is armed, so dismissal drops the stage,
@@ -510,6 +518,7 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
 
 const BODY_LOC: (i32, i32) = (100, 100);
 const BODY_SIZE: (i32, i32) = (220, 160);
+const STYLED_RADIUS: i32 = 14;
 const SEAM_OUTPUT: (u16, u16) = (1600, 900);
 const SHADER_BACKGROUND: [u8; 3] = [51, 102, 153];
 
@@ -560,7 +569,13 @@ fn body_bounds() -> (u32, u32, u32, u32) {
 }
 
 fn styled_toml() -> String {
-    stand_in_toml(NO_BACKGROUND, "#2a3f5f", 14, true)
+    stand_in_toml(NO_BACKGROUND, "#2a3f5f", STYLED_RADIUS, true)
+}
+
+/// A body pixel clear of the bar (the same colour), the label and the corners.
+fn body_interior() -> (u32, u32) {
+    let (x0, _, _, y1) = body_bounds();
+    (x0 + 20, y1 - 20)
 }
 
 fn px(img: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
@@ -591,10 +606,8 @@ fn a_stand_in_body_is_filled_with_the_configured_colour() {
         return;
     };
     let frame = scene.frame();
-    let (x0, _, _, y1) = body_bounds();
-    // Well below the bar, which is the same colour.
-    let interior = px(&frame, x0 + 20, y1 - 20);
-    assert_eq!(interior, opaque(BAR_RGB));
+    let (x, y) = body_interior();
+    assert_eq!(px(&frame, x, y), opaque(BAR_RGB));
 }
 
 #[test]
@@ -610,12 +623,12 @@ fn a_stand_in_bodys_bottom_corners_are_cut() {
     assert_ne!(px(&frame, x1, y1), opaque(BAR_RGB), "bottom-right");
     // The arcs' centres, a radius in from each corner, are body.
     assert_eq!(
-        px(&frame, x0 + 14, y1 - 14),
+        px(&frame, x0 + STYLED_RADIUS as u32, y1 - STYLED_RADIUS as u32),
         opaque(BAR_RGB),
         "bottom-left arc"
     );
     assert_eq!(
-        px(&frame, x1 - 14, y1 - 14),
+        px(&frame, x1 - STYLED_RADIUS as u32, y1 - STYLED_RADIUS as u32),
         opaque(BAR_RGB),
         "bottom-right arc"
     );
@@ -728,14 +741,15 @@ fn a_translucent_stand_in_body_blends_over_what_is_behind_it() {
     )
     .unwrap();
     let background = format!("type = \"shader\"\npath = \"{}\"", shader.to_str().unwrap());
-    let toml = stand_in_toml(&background, "#80808080", 14, false);
+    let toml = stand_in_toml(&background, "#80808080", STYLED_RADIUS, false);
     let Some(mut scene) = look_scene(&toml) else {
         return;
     };
     let frame = scene.frame();
 
     let a = 128.0 / 255.0;
-    let got = px(&frame, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
+    let (x, y) = body_interior();
+    let got = px(&frame, x, y);
     assert_eq!(got[3], 255, "the shader background is opaque");
     for c in 0..3 {
         let expected = 128.0 * a + f64::from(SHADER_BACKGROUND[c]) * (1.0 - a);
@@ -755,11 +769,16 @@ fn reloading_only_bg_color_repaints_the_stand_in_body() {
         return;
     };
     scene.frame();
-    scene.reload(&stand_in_toml(NO_BACKGROUND, "#a03020", 14, true));
+    scene.reload(&stand_in_toml(
+        NO_BACKGROUND,
+        "#a03020",
+        STYLED_RADIUS,
+        true,
+    ));
     let frame = scene.frame();
 
-    let interior = px(&frame, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
-    assert_eq!(interior, opaque([0xa0, 0x30, 0x20]));
+    let (x, y) = body_interior();
+    assert_eq!(px(&frame, x, y), opaque([0xa0, 0x30, 0x20]));
 }
 
 #[test]
@@ -800,9 +819,9 @@ fn a_stand_in_body_cached_at_one_zoom_matches_a_fresh_one_at_the_next() {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_huge_stand_in_still_cuts_its_bottom_right_corner() {
     let _gl = gl::lock();
-    let toml = stand_in_toml(NO_BACKGROUND, "#2a3f5f", 14, false);
+    let (scale, radius) = (2.0, STYLED_RADIUS);
+    let toml = stand_in_toml(NO_BACKGROUND, "#2a3f5f", radius, false);
     // Its bottom-right corner lands at the output's logical centre.
-    let (scale, radius) = (2.0, 14);
     let size = (30_000, 20_000);
     let centre = (
         i32::from(OUTPUT_LOGICAL.0) / 2,
@@ -864,11 +883,57 @@ fn a_fading_stand_ins_body_fades_with_it() {
     let rebuilt = scene.frame();
 
     assert_same_pixels(&cached, &rebuilt);
-    let interior = px(&cached, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
+    let (x, y) = body_interior();
+    let interior = px(&cached, x, y);
     let expected = (255.0 * fade_alpha).round();
     assert!(
         (f64::from(interior[3]) - f64::from(expected)).abs() <= 2.0,
         "interior alpha {} vs fade alpha {fade_alpha}",
         interior[3]
     );
+}
+
+/// The body element and its commit, as `output`'s live frame draws it.
+fn body_element(scene: &mut Scene, output: &Output) -> (Id, CommitCounter) {
+    let f = &mut scene.f;
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    f.state().backend = Some(backend);
+    elements
+        .iter()
+        .find_map(|e| match e {
+            crate::render::OutputRenderElements::TrimmedFill(fill) => {
+                Some((fill.id().clone(), fill.current_commit()))
+            }
+            _ => None,
+        })
+        .expect("the body is drawn")
+}
+
+/// Another output at the same scale and zoom drawing the stand-in from its own
+/// camera in between must not touch the element: a changed id or commit has
+/// both outputs repaint the whole body every frame.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_stays_the_same_element_across_outputs() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    let physical = (scene.physical.0 as u16, scene.physical.1 as u16);
+    let other = scene.f.add_output_scaled(2, physical, scene.scale);
+    {
+        let camera = crate::state::output_state(&scene.output).camera;
+        let mut os = crate::state::output_state(&other);
+        os.camera = Point::from((camera.x - 37.0, camera.y - 21.0));
+        os.zoom = 1.0;
+    }
+
+    let output = scene.output.clone();
+    let first = body_element(&mut scene, &output);
+    body_element(&mut scene, &other);
+    let again = body_element(&mut scene, &output);
+
+    assert_eq!(first, again);
+    scene.f.state().render.remove_output(&other.name());
 }

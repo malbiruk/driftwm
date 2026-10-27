@@ -381,6 +381,12 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for PixelSnapRe
 /// centred on the border's arc; decoration buffers are supersampled, so the
 /// resampling isn't visible, and a shader fill draws at whatever it is
 /// stretched to.
+///
+/// Damage and opaque regions are the wrapped element's, rebased by its own
+/// offset from `dst`: right for an element placed at `dst` (give or take its
+/// rounding), and only harmless for one placed elsewhere if it never reports
+/// partial damage or opaque regions — as the stand-in body fill, which sits at
+/// the origin and is rebuilt rather than changed.
 #[derive(Debug)]
 pub struct TrimmedElement<E> {
     element: E,
