@@ -40,6 +40,7 @@ mod resize;
 pub(crate) mod session_lock;
 mod session_store;
 mod stage_window;
+mod suspend_conversion;
 mod suspended;
 mod viewport;
 mod viewport_animation;
@@ -65,7 +66,7 @@ pub(crate) use session_store::{
 };
 pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{StageWindow, SuspendedId, SuspendedWindow};
-pub use suspended::{SuspendMark, UnmapSnapshot};
+pub use suspend_conversion::{SuspendMark, UnmapSnapshot};
 pub(crate) use window_frame::{configured_window_size, frame_loc_for_center, visual_frame_center};
 
 // Kept out of the group above so fixture scenarios can name the interval a
