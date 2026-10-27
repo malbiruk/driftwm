@@ -1271,6 +1271,8 @@ fn mouse_user_binding_lands_only_in_its_context() {
 
 #[test]
 fn mouse_none_unbinds_default_in_its_context() {
+    let defaults = Config::from_toml("").unwrap();
+    assert!(defaults.mouse.on_canvas.contains_key(&mouse_key("left")));
     let toml_str = r#"
         [mouse.on-canvas]
         "left" = "none"
@@ -1354,6 +1356,13 @@ fn gesture_user_binding_lands_only_in_its_context() {
 
 #[test]
 fn gesture_none_unbinds_default_in_its_context() {
+    let defaults = Config::from_toml("").unwrap();
+    assert!(
+        defaults
+            .gestures
+            .on_canvas
+            .contains_key(&gesture_key("2-finger-pinch"))
+    );
     let toml_str = r#"
         [gestures.on-canvas]
         "2-finger-pinch" = "none"
@@ -1449,6 +1458,42 @@ fn gesture_direction_over_default_pan_warns_until_base_swipe_is_none() {
     "#;
     let (_, warnings) = Config::from_toml_collect(unshadowed).unwrap();
     assert!(warnings.is_empty(), "got: {warnings:?}");
+}
+
+#[test]
+fn mouse_and_gesture_mod_bindings_resolve_to_the_configured_mod_key() {
+    let toml_str = r#"
+        mod_key = "alt"
+
+        [mouse.on-canvas]
+        "mod+right" = "center-nearest"
+
+        [gestures.on-canvas]
+        "mod+4-finger-hold" = "home-toggle"
+    "#;
+    let (config, _) = Config::from_toml_collect(toml_str).unwrap();
+
+    let alt_mouse = parse_mouse_binding("mod+right", ModKey::Alt).unwrap();
+    assert_eq!(
+        config.mouse.on_canvas.get(&alt_mouse),
+        Some(&MouseAction::CenterNearest)
+    );
+    assert_eq!(config.mouse.on_canvas.get(&mouse_key("mod+right")), None);
+
+    let alt_gesture = parse_gesture_binding("mod+4-finger-hold", ModKey::Alt).unwrap();
+    assert_eq!(
+        config.gestures.on_canvas.get(&alt_gesture),
+        Some(&GestureConfigEntry::Threshold(ThresholdAction::Fixed(
+            Action::HomeToggle
+        )))
+    );
+    assert_eq!(
+        config
+            .gestures
+            .on_canvas
+            .get(&gesture_key("mod+4-finger-hold")),
+        None
+    );
 }
 
 #[test]
