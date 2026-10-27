@@ -65,6 +65,16 @@ enum Placement {
     Unmoved,
 }
 
+/// Where the canvas arm spawns a window, and how it got there.
+struct CanvasSpawn {
+    /// Content top-left.
+    pos: (i32, i32),
+    /// The cursor picked the spot.
+    at_cursor: bool,
+    /// Tucked beside a fullscreen window's saved home, off its viewport.
+    behind_fullscreen: bool,
+}
+
 impl DriftWm {
     /// Place a toplevel on a commit that finds it awaiting placement: resolve
     /// its window rules, adopt a relaunched stand-in's slot or pick its spawn
@@ -82,34 +92,14 @@ impl DriftWm {
         let is_fullscreen = self.stage.is_fullscreen(window);
         let is_fit = self.stage.is_fit(window);
 
-        // A relaunched app's first sized commit adopts a pending
-        // suspended window: it takes that window's slot instead of
-        // being placed fresh. Resolved (and the token stash
-        // consumed) here so it precedes all placement below.
-        let mut adopted_sid = if has_size {
-            self.adoption_target(pending.adoption.take(), window)
+        let adopted_sid = if has_size {
+            self.first_commit_adoption(window, root, pending.adoption.take())
         } else {
             None
         };
-        // Taking a stand-in the user is dragging would destroy it
-        // under the grab driving it. Place the window normally
-        // instead — a coherent state it can sit in indefinitely —
-        // and move it into the slot once the grab lets go.
-        if let Some(sid) = adopted_sid
-            && self.adopt_fights_a_grab(window, sid)
-        {
-            self.defer_adoption(root, sid, AdoptOrigin::FirstCommit);
-            // Asymmetric on purpose: clearing `adopted_sid` lets the
-            // chain below place the window, while `hidden_for_adopt`
-            // below keeps the arms that establish a *membership*
-            // off — pinning it or sending it fullscreen for the
-            // duration is exactly what the flush's carve-outs would
-            // then dismiss the stand-in for.
-            adopted_sid = None;
-        }
-        // Read off the stash rather than off the branch above: a
+        // Read off the stash rather than off the adoption above: a
         // rule that forces a size configures and runs this whole
-        // block again on the follow-up commit, and by then the
+        // pass again on the follow-up commit, and by then the
         // token stash is spent and the identity fallback may have
         // lapsed. A pass that re-derived the deferral from the
         // match would miss it and run the whole non-adopted tail:
@@ -221,7 +211,11 @@ impl DriftWm {
             // Fullscreen / fit windows already sit at their final
             // location — skip positioning so bar-shifted
             // centering doesn't override that.
-            let (pos, at_cursor, behind_fullscreen) = self.canvas_spawn(
+            let CanvasSpawn {
+                pos,
+                at_cursor,
+                behind_fullscreen,
+            } = self.canvas_spawn(
                 window,
                 applied.as_ref(),
                 pending.anchor.as_ref(),
@@ -268,7 +262,8 @@ impl DriftWm {
             }
         }
 
-        if has_size && !matches!(placement, Placement::SizeForced) {
+        let finished = has_size && !matches!(placement, Placement::SizeForced);
+        if finished {
             // Create the title bar widget BEFORE navigate_to_window
             // so window_ssd_bar() returns the right height;
             // otherwise camera target drifts by bar/2.
@@ -351,15 +346,38 @@ impl DriftWm {
 
                 self.apply_queued_geometry_request(root);
             }
-        }
-
-        // A pass the tail above didn't finish keeps the window awaiting
-        // placement: a zero-size commit, or a `size` rule's roundtrip. Not keyed
-        // on `size_forced`, which stays set through the follow-up pass that does
-        // finish.
-        if !has_size || matches!(placement, Placement::SizeForced) {
+        } else {
+            // Not keyed on `size_forced`, which stays set through the
+            // follow-up pass that does finish.
             self.map_pending.insert(root.clone(), pending);
         }
+    }
+
+    /// The suspended window a relaunched app's first sized commit adopts,
+    /// taking its slot instead of being placed fresh. `stashed` is the token
+    /// stash, which the caller spends on that pass. Resolved before anything
+    /// else, so it precedes all placement.
+    ///
+    /// Taking a stand-in the user is dragging would destroy it under the grab
+    /// driving it, so that adopt is deferred and this returns `None`: the
+    /// window is placed normally — a coherent state it can sit in indefinitely
+    /// — and moves into the slot once the grab lets go. Asymmetric on purpose:
+    /// the `None` lets the arm chain place the window, while `hidden_for_adopt`
+    /// keeps the arms that establish a *membership* off — pinning it or sending
+    /// it fullscreen for the duration is exactly what the flush's carve-outs
+    /// would then dismiss the stand-in for.
+    fn first_commit_adoption(
+        &mut self,
+        window: &Window,
+        root: &WlSurface,
+        stashed: Option<SuspendedId>,
+    ) -> Option<SuspendedId> {
+        let sid = self.adoption_target(stashed, window)?;
+        if self.adopt_fights_a_grab(window, sid) {
+            self.defer_adoption(root, sid, AdoptOrigin::FirstCommit);
+            return None;
+        }
+        Some(sid)
     }
 
     /// Resolve `window`'s rules and store a match on its `root` surface. Also
@@ -476,12 +494,10 @@ impl DriftWm {
         );
     }
 
-    /// Where the canvas arm spawns a window, as a content top-left: its rule
-    /// `position`, else centered on its parent, else beside a fullscreen window
-    /// it would land on, else at the cursor, auto-placed, or the center seed
-    /// (per `window_placement`), cascaded off any window already there. Also
-    /// returns whether the cursor placed it and whether it went behind a
-    /// fullscreen window.
+    /// Where the canvas arm spawns a window: its rule `position`, else centered
+    /// on its parent, else beside a fullscreen window it would land on, else at
+    /// the cursor, auto-placed, or the center seed (per `window_placement`),
+    /// cascaded off any window already there.
     fn canvas_spawn(
         &self,
         window: &Window,
@@ -489,7 +505,7 @@ impl DriftWm {
         anchor: Option<&StageWindow>,
         size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> ((i32, i32), bool, bool) {
+    ) -> CanvasSpawn {
         let mut at_cursor = false;
         let mut behind_fullscreen = false;
         let pos = if let Some(rule) = rule
@@ -541,7 +557,11 @@ impl DriftWm {
                 self.cascade_position(placed, window)
             }
         };
-        (pos, at_cursor, behind_fullscreen)
+        CanvasSpawn {
+            pos,
+            at_cursor,
+            behind_fullscreen,
+        }
     }
 }
 
