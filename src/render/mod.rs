@@ -51,9 +51,8 @@ pub(crate) use capture::render_elements_to_rgba;
 pub(crate) use suspended::{ensure_body, ensure_label};
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
-use chrome::DrawnChrome;
+use chrome::{DrawnChrome, barred_inner, push_border_and_shadow, push_title_bar};
 use layers::{build_canvas_layer_elements, build_layer_elements};
-use shaders::{outer_corner_radius, push_border_element, push_shadow_element};
 
 /// The per-window affine transform for an in-flight open/close/geometry
 /// animation, threaded through the chrome push helpers so the surface, border,
@@ -318,8 +317,6 @@ pub(crate) fn compose_capture_elements(
                 };
                 let focused = state.gated_suspended_focus() == Some(s.id);
                 let launching = state.is_suspended_launching(s.id);
-                let border_shader = state.render.border_shader.clone();
-                let shadow_shader = state.render.shadow_shader.clone();
                 suspended::push_suspended_element(
                     renderer,
                     s,
@@ -334,10 +331,7 @@ pub(crate) fn compose_capture_elements(
                     &state.config.decorations,
                     state.decoration_scale,
                     &mut state.decorations,
-                    &mut state.render.border_cache,
-                    &mut state.render.shadow_cache,
-                    border_shader.as_ref(),
-                    shadow_shader.as_ref(),
+                    &mut state.render,
                     camera,
                     zoom,
                     scale,
@@ -374,10 +368,6 @@ pub(crate) fn compose_capture_elements(
         };
 
         let has_ssd = chrome.drawn.ssd_bar;
-        let effective_bw = chrome.drawn.border_width;
-        let effective_corner_radius = chrome.drawn.corner_radius;
-        let effective_shadow = chrome.drawn.shadow;
-        let border_color = chrome.border_color(is_focused);
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
@@ -449,48 +439,21 @@ pub(crate) fn compose_capture_elements(
         push_plain_elements(target, popup_elems, zoom, None);
 
         if has_ssd {
-            let bar_height = chrome.bar();
-            // Snap the title-bar band to whole physical pixels and share it across the
-            // bar, border, and shadow. Deriving each from the raw logical bar_height
-            // rounds their common top edge inconsistently at fractional scale
-            // (round(t*s) - round(h*s) != round((t-h)*s)) — a ±1px seam.
-            let bar_h_phys = (bar_height as f64 * scale.y).round();
-            let bar_h_logical = bar_h_phys / scale.y;
-
             // Reuse the buffer the live frame rasterized (no re-`update`): keeps
             // borrows simple, text is microseconds-stale at worst.
             if let Some(deco) = state.decorations.get(chrome.key()) {
-                let bar_physical: Point<f64, Physical> =
-                    Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
-                let bar_alpha = if opacity < 1.0 {
-                    Some(opacity as f32)
-                } else {
-                    None
-                };
-                let bar_dst = Rectangle::new(
-                    Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
-                    painted_size(
-                        Size::<f64, Logical>::from((geom_size.w as f64, bar_h_logical)),
-                        scale,
-                    ),
-                );
-                if let Ok(bar_elem) = MemoryRenderBufferRenderElement::from_buffer(
+                push_title_bar(
+                    target,
                     renderer,
-                    bar_physical,
                     &deco.title_bar,
-                    bar_alpha,
+                    loc_phys,
+                    geom_size.w,
+                    chrome.bar(),
+                    opacity,
+                    scale,
+                    zoom,
                     None,
-                    None,
-                    Kind::Unspecified,
-                ) {
-                    target.push(OutputRenderElements::TrimmedDecoration(
-                        PixelSnapRescaleElement::from_element(
-                            TrimmedElement::from_element(bar_elem, bar_dst),
-                            Point::<i32, Physical>::from((0, 0)),
-                            zoom,
-                        ),
-                    ));
-                }
+                );
             }
 
             // Only bottom corners round (title bar covers the top edge).
@@ -521,56 +484,19 @@ pub(crate) fn compose_capture_elements(
                 push_plain_elements(target, elems, zoom, None);
             }
 
-            if effective_bw > 0
-                && let Some(shader) = state.render.border_shader.clone()
-            {
-                let inner_logical: Rectangle<f64, Logical> = Rectangle::new(
-                    (render_loc.x, render_loc.y - bar_h_logical).into(),
-                    (geom_size.w as f64, geom_size.h as f64 + bar_h_logical).into(),
-                );
-                push_border_element(
-                    target,
-                    &mut state.render.border_cache,
-                    chrome.key().clone(),
-                    &shader,
-                    inner_logical,
-                    effective_corner_radius as f32,
-                    effective_bw,
-                    border_color,
-                    is_focused,
-                    opacity,
-                    scale,
-                    zoom,
-                    None,
-                );
-            }
-
-            if effective_shadow && let Some(shader) = state.render.shadow_shader.clone() {
-                let bw = effective_bw as f64;
-                let body_logical: Rectangle<f64, Logical> = Rectangle::new(
-                    (render_loc.x - bw, render_loc.y - bar_h_logical - bw).into(),
-                    (
-                        geom_size.w as f64 + 2.0 * bw,
-                        geom_size.h as f64 + bar_h_logical + 2.0 * bw,
-                    )
-                        .into(),
-                );
-                push_shadow_element(
-                    target,
-                    &mut state.render.shadow_cache,
-                    chrome.key().clone(),
-                    &shader,
-                    body_logical,
-                    outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
-                    opacity,
-                    scale,
-                    zoom,
-                    None,
-                );
-            }
+            push_border_and_shadow(
+                target,
+                &mut state.render,
+                chrome.key().clone(),
+                barred_inner(render_loc, geom_size, chrome.bar(), scale),
+                &chrome.border_and_shadow(is_focused),
+                opacity,
+                scale,
+                zoom,
+                None,
+            );
         } else if let Some(ref shader) = state.render.corner_clip_shader {
             let geo = window.geometry();
-            let radius = effective_corner_radius as f32;
 
             if let Some(clip) = chrome.content_clip() {
                 let geometry = Rectangle::new(
@@ -590,50 +516,17 @@ pub(crate) fn compose_capture_elements(
                     output_scale,
                     None,
                 );
-
-                if effective_bw > 0
-                    && let Some(border_shader) = state.render.border_shader.clone()
-                {
-                    push_border_element(
-                        target,
-                        &mut state.render.border_cache,
-                        chrome.key().clone(),
-                        &border_shader,
-                        geometry,
-                        radius,
-                        effective_bw,
-                        border_color,
-                        is_focused,
-                        opacity,
-                        scale,
-                        zoom,
-                        None,
-                    );
-                }
-
-                if effective_shadow && let Some(shader) = state.render.shadow_shader.clone() {
-                    let bw = effective_bw as f64;
-                    let body_logical: Rectangle<f64, Logical> = Rectangle::new(
-                        (
-                            render_loc.x + geo.loc.x as f64 - bw,
-                            render_loc.y + geo.loc.y as f64 - bw,
-                        )
-                            .into(),
-                        (geom_size.w as f64 + 2.0 * bw, geom_size.h as f64 + 2.0 * bw).into(),
-                    );
-                    push_shadow_element(
-                        target,
-                        &mut state.render.shadow_cache,
-                        chrome.key().clone(),
-                        &shader,
-                        body_logical,
-                        outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
-                        opacity,
-                        scale,
-                        zoom,
-                        None,
-                    );
-                }
+                push_border_and_shadow(
+                    target,
+                    &mut state.render,
+                    chrome.key().clone(),
+                    geometry,
+                    &chrome.border_and_shadow(is_focused),
+                    opacity,
+                    scale,
+                    zoom,
+                    None,
+                );
             } else {
                 push_plain_elements(target, elems, zoom, None);
             }
@@ -842,8 +735,6 @@ pub fn compose_frame(
                 });
                 let focused = state.gated_suspended_focus() == Some(s.id);
                 let launching = state.is_suspended_launching(s.id);
-                let border_shader = state.render.border_shader.clone();
-                let shadow_shader = state.render.shadow_shader.clone();
                 suspended::push_suspended_element(
                     renderer,
                     s,
@@ -855,10 +746,7 @@ pub fn compose_frame(
                     &state.config.decorations,
                     state.decoration_scale,
                     &mut state.decorations,
-                    &mut state.render.border_cache,
-                    &mut state.render.shadow_cache,
-                    border_shader.as_ref(),
-                    shadow_shader.as_ref(),
+                    &mut state.render,
                     camera,
                     zoom,
                     scale,
@@ -915,7 +803,6 @@ pub fn compose_frame(
         // render transform to decide coverage from.
         let has_ssd = chrome.drawn.ssd_bar;
         let effective_bw = chrome.drawn.border_width;
-        let border_color = chrome.border_color(is_focused);
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
@@ -1002,9 +889,6 @@ pub fn compose_frame(
         // border hanging past the usable area is not drawn, even though the
         // frame measured above still counts it.
         chrome.cover(coverage);
-        let effective_bw = chrome.drawn.border_width;
-        let effective_corner_radius = chrome.drawn.corner_radius;
-        let effective_shadow = chrome.drawn.shadow;
 
         // Per-window lifecycle/geometry animation. A pinned window's chase runs
         // in screen space against its pin's content-box origin (`site.screen_pos`),
@@ -1046,7 +930,7 @@ pub fn compose_frame(
         #[cfg(feature = "profile-with-tracy")]
         {
             visible_windows += 1;
-            if effective_shadow {
+            if chrome.drawn.shadow {
                 shadow_elems += 1;
             }
         }
@@ -1160,14 +1044,6 @@ pub fn compose_frame(
         let mut overlay_at = target.len();
 
         if has_ssd {
-            let bar_height = chrome.bar();
-            // Snap the title-bar band to whole physical pixels and share it across the
-            // bar, border, and shadow. Deriving each from the raw logical bar_height
-            // rounds their common top edge inconsistently at fractional scale
-            // (round(t*s) - round(h*s) != round((t-h)*s)) — a ±1px seam.
-            let bar_h_phys = (bar_height as f64 * scale.y).round();
-            let bar_h_logical = bar_h_phys / scale.y;
-
             // Title falls back to app_id, then blank.
             let deco_title = window
                 .window_title()
@@ -1180,55 +1056,24 @@ pub fn compose_frame(
                     shows_pinned,
                     state.decoration_scale,
                     &deco_title,
-                    effective_corner_radius,
+                    chrome.drawn.corner_radius,
                     &state.config.decorations,
                 );
             }
 
             if let Some(deco) = state.decorations.get(chrome.key()) {
-                let bar_physical: Point<f64, Physical> =
-                    Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
-                let bar_alpha = if chrome_opacity < 1.0 {
-                    Some(chrome_opacity as f32)
-                } else {
-                    None
-                };
-                // The bar takes the border's inner width so it stops where the
-                // content does instead of covering the ring's inner stroke.
-                let bar_dst = Rectangle::new(
-                    Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
-                    painted_size(
-                        Size::<f64, Logical>::from((geom_size.w as f64, bar_h_logical)),
-                        scale,
-                    ),
-                );
-                if let Ok(bar_elem) = MemoryRenderBufferRenderElement::from_buffer(
+                push_title_bar(
+                    target,
                     renderer,
-                    bar_physical,
                     &deco.title_bar,
-                    bar_alpha,
-                    None,
-                    None,
-                    Kind::Unspecified,
-                ) {
-                    let bar_elem = PixelSnapRescaleElement::from_element(
-                        TrimmedElement::from_element(bar_elem, bar_dst),
-                        Point::<i32, Physical>::from((0, 0)),
-                        zoom,
-                    );
-                    if let Some(animation) = window_animation {
-                        target.push(OutputRenderElements::AnimatedTrimmedDecoration(
-                            WindowTransformElement::new(
-                                bar_elem,
-                                animation.origin,
-                                animation.offset,
-                                animation.scale,
-                            ),
-                        ));
-                    } else {
-                        target.push(OutputRenderElements::TrimmedDecoration(bar_elem));
-                    }
-                }
+                    loc_phys,
+                    geom_size.w,
+                    chrome.bar(),
+                    chrome_opacity,
+                    scale,
+                    zoom,
+                    window_animation,
+                );
             }
             overlay_at = target.len();
 
@@ -1262,62 +1107,19 @@ pub fn compose_frame(
 
             // Border wraps title bar + content; drawn between window content
             // and shadow so it sits outside the rounded corner mask.
-            if effective_bw > 0
-                && let Some(shader) = state.render.border_shader.clone()
-            {
-                let inner_logical: Rectangle<f64, Logical> = Rectangle::new(
-                    (render_loc.x, render_loc.y - bar_h_logical).into(),
-                    (geom_size.w as f64, geom_size.h as f64 + bar_h_logical).into(),
-                );
-                push_border_element(
-                    target,
-                    &mut state.render.border_cache,
-                    chrome.key().clone(),
-                    &shader,
-                    inner_logical,
-                    effective_corner_radius as f32,
-                    effective_bw,
-                    border_color,
-                    is_focused,
-                    chrome_opacity,
-                    scale,
-                    zoom,
-                    window_animation,
-                );
-            }
-
-            // Shadow encloses title bar + content + border; cached per-surface
-            // so the damage tracker can skip unchanged regions. With a border,
-            // the footprint grows by border_width so the shadow grades from the
-            // border's outer perimeter; the radius follows `outer_corner_radius`,
-            // so a square window keeps a square shadow.
-            if effective_shadow && let Some(shader) = state.render.shadow_shader.clone() {
-                let bw = effective_bw as f64;
-                let body_logical: Rectangle<f64, Logical> = Rectangle::new(
-                    (render_loc.x - bw, render_loc.y - bar_h_logical - bw).into(),
-                    (
-                        geom_size.w as f64 + 2.0 * bw,
-                        geom_size.h as f64 + bar_h_logical + 2.0 * bw,
-                    )
-                        .into(),
-                );
-                push_shadow_element(
-                    target,
-                    &mut state.render.shadow_cache,
-                    chrome.key().clone(),
-                    &shader,
-                    body_logical,
-                    outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
-                    chrome_opacity,
-                    scale,
-                    zoom,
-                    window_animation,
-                );
-                shadow_count = 1;
-            }
+            shadow_count = push_border_and_shadow(
+                target,
+                &mut state.render,
+                chrome.key().clone(),
+                barred_inner(render_loc, geom_size, chrome.bar(), scale),
+                &chrome.border_and_shadow(is_focused),
+                chrome_opacity,
+                scale,
+                zoom,
+                window_animation,
+            );
         } else if let Some(ref shader) = state.render.corner_clip_shader {
             let geo = window.geometry();
-            let radius = effective_corner_radius as f32;
 
             // `decoration = "none"` passes the client surface through untouched
             // (no clip, no border, no shadow); `minimal` opts into chrome
@@ -1340,55 +1142,17 @@ pub fn compose_frame(
                     output_scale,
                     window_animation,
                 );
-
-                if effective_bw > 0
-                    && let Some(border_shader) = state.render.border_shader.clone()
-                {
-                    push_border_element(
-                        target,
-                        &mut state.render.border_cache,
-                        chrome.key().clone(),
-                        &border_shader,
-                        geometry,
-                        radius,
-                        effective_bw,
-                        border_color,
-                        is_focused,
-                        chrome_opacity,
-                        scale,
-                        zoom,
-                        window_animation,
-                    );
-                }
-
-                // The footprint grows by border_width so the shadow grades from
-                // the border's outer edge, not the content edge; the radius
-                // follows `outer_corner_radius`, so a square window keeps a
-                // square shadow.
-                if effective_shadow && let Some(shader) = state.render.shadow_shader.clone() {
-                    let bw = effective_bw as f64;
-                    let body_logical: Rectangle<f64, Logical> = Rectangle::new(
-                        (
-                            render_loc.x + geo.loc.x as f64 - bw,
-                            render_loc.y + geo.loc.y as f64 - bw,
-                        )
-                            .into(),
-                        (geom_size.w as f64 + 2.0 * bw, geom_size.h as f64 + 2.0 * bw).into(),
-                    );
-                    push_shadow_element(
-                        target,
-                        &mut state.render.shadow_cache,
-                        chrome.key().clone(),
-                        &shader,
-                        body_logical,
-                        outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
-                        chrome_opacity,
-                        scale,
-                        zoom,
-                        window_animation,
-                    );
-                    shadow_count = 1;
-                }
+                shadow_count = push_border_and_shadow(
+                    target,
+                    &mut state.render,
+                    chrome.key().clone(),
+                    geometry,
+                    &chrome.border_and_shadow(is_focused),
+                    chrome_opacity,
+                    scale,
+                    zoom,
+                    window_animation,
+                );
             } else {
                 // Bare (`decoration = "none"`) or fullscreen: pass through.
                 push_plain_elements(target, elems, zoom, window_animation);
@@ -1566,8 +1330,6 @@ pub fn compose_frame(
             })
             .collect();
         for fade in fades {
-            let border_shader = state.render.border_shader.clone();
-            let shadow_shader = state.render.shadow_shader.clone();
             suspended::push_suspended_element(
                 renderer,
                 &fade.suspended,
@@ -1579,10 +1341,7 @@ pub fn compose_frame(
                 &state.config.decorations,
                 state.decoration_scale,
                 &mut state.decorations,
-                &mut state.render.border_cache,
-                &mut state.render.shadow_cache,
-                border_shader.as_ref(),
-                shadow_shader.as_ref(),
+                &mut state.render,
                 camera,
                 zoom,
                 scale,

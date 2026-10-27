@@ -12,16 +12,16 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
-use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use driftwm::config::DecorationConfig;
 
 use crate::decorations::{DecorationKey, WindowDecoration};
+use crate::render::chrome::{DrawnChrome, barred_inner, push_border_and_shadow, push_title_bar};
 use crate::render::elements::OutputRenderElements;
-use crate::render::shaders::{outer_corner_radius, push_border_element, push_shadow_element};
 use crate::render::{PixelSnapRescaleElement, TrimmedElement, painted_size};
-use crate::state::{BorderCacheEntry, ShadowCacheEntry, SuspendedWindow};
+use crate::state::{RenderCache, SuspendedWindow};
 
 /// Points → logical pixels (96 dpi), matching the title bar's font sizing.
 const PT_TO_PX: f32 = 4.0 / 3.0;
@@ -139,8 +139,9 @@ fn push_chrome<E>(
 }
 
 /// Emit the render elements for a suspended window into `target` (the
-/// non-widget canvas bucket). Takes the chrome caches as disjoint borrows so
-/// the caller can keep the stage iterator alive.
+/// non-widget canvas bucket). Takes the decorations and render caches as
+/// borrows disjoint from the stage, so the caller can keep its stage iterator
+/// alive.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_suspended_element(
     renderer: &mut GlesRenderer,
@@ -153,10 +154,7 @@ pub(super) fn push_suspended_element(
     config: &DecorationConfig,
     decoration_scale: i32,
     decorations: &mut HashMap<DecorationKey, WindowDecoration>,
-    border_cache: &mut HashMap<DecorationKey, BorderCacheEntry>,
-    shadow_cache: &mut HashMap<DecorationKey, ShadowCacheEntry>,
-    border_shader: Option<&GlesPixelProgram>,
-    shadow_shader: Option<&GlesPixelProgram>,
+    render: &mut RenderCache,
     camera: Point<f64, Logical>,
     zoom: f64,
     scale: Scale<f64>,
@@ -166,7 +164,7 @@ pub(super) fn push_suspended_element(
     let size = s.size.get();
     // Every stand-in draws the same bar; a CSD-origin one already shrank its
     // body under it, so the outer footprint matches the window it replaced.
-    let bar_height = config.title_bar_height;
+    let chrome = DrawnChrome::for_rule(None, config, true);
 
     // Pre-zoom, output-relative logical origin (geometry loc is 0 for a
     // suspended window, and they're never pinned/fullscreen).
@@ -176,9 +174,6 @@ pub(super) fn push_suspended_element(
     // `None` keeps the opaque fast path when fully drawn; the adoption crossfade
     // passes alpha < 1 so the departing stand-in fades over the live window.
     let elem_alpha = (alpha < 1.0).then_some(alpha);
-
-    let bar_h_phys = (bar_height as f64 * scale.y).round();
-    let bar_h_logical = bar_h_phys / scale.y;
 
     // Centered app-name label. Pushed BEFORE the body fill: earlier in the
     // vec is topmost in smithay z-order, so the opaque body must sit below the
@@ -250,10 +245,6 @@ pub(super) fn push_suspended_element(
         }
     }
 
-    let mode = driftwm::config::effective_decoration_mode(None, &config.default_mode);
-    let border_width = driftwm::config::effective_border_width(None, mode, config);
-    let corner_radius = driftwm::config::effective_corner_radius(None, mode, config);
-
     // Title bar via the reused windowless rasterizer. Rendered textless (the
     // centered label already names the app); the close button and its hover
     // highlight stay. A stand-in is never subject to the screen-coverage rule,
@@ -267,37 +258,21 @@ pub(super) fn push_suspended_element(
         false,
         decoration_scale,
         "",
-        corner_radius,
+        chrome.corner_radius,
         config,
     );
-    let bar_physical: Point<f64, Physical> =
-        Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
-    let bar_dst = Rectangle::new(
-        Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
-        painted_size(
-            Size::<f64, Logical>::from((size.w as f64, bar_h_logical)),
-            scale,
-        ),
-    );
-    if let Ok(bar_elem) = MemoryRenderBufferRenderElement::from_buffer(
+    push_title_bar(
+        target,
         renderer,
-        bar_physical,
         &deco.title_bar,
-        elem_alpha,
-        None,
-        None,
-        Kind::Unspecified,
-    ) {
-        push_chrome(
-            target,
-            PixelSnapRescaleElement::from_element(
-                TrimmedElement::from_element(bar_elem, bar_dst),
-                Point::<i32, Physical>::from((0, 0)),
-                zoom,
-            ),
-            animation,
-        );
-    }
+        loc_phys,
+        size.w,
+        config.title_bar_height,
+        alpha as f64,
+        scale,
+        zoom,
+        animation,
+    );
 
     // Border + shadow around title bar + body, keyed by the suspended id.
     let border_color = if focused {
@@ -305,54 +280,15 @@ pub(super) fn push_suspended_element(
     } else {
         driftwm::config::effective_border_color(None, config)
     };
-
-    if border_width > 0
-        && let Some(shader) = border_shader
-    {
-        let inner_logical: Rectangle<f64, Logical> = Rectangle::new(
-            (render_loc.x, render_loc.y - bar_h_logical).into(),
-            (size.w as f64, size.h as f64 + bar_h_logical).into(),
-        );
-        push_border_element(
-            target,
-            border_cache,
-            key.clone(),
-            shader,
-            inner_logical,
-            corner_radius as f32,
-            border_width,
-            border_color,
-            focused,
-            alpha as f64,
-            scale,
-            zoom,
-            animation,
-        );
-    }
-
-    if driftwm::config::effective_shadow_enabled(None, mode, config)
-        && let Some(shader) = shadow_shader
-    {
-        let bw = border_width as f64;
-        let body_logical: Rectangle<f64, Logical> = Rectangle::new(
-            (render_loc.x - bw, render_loc.y - bar_h_logical - bw).into(),
-            (
-                size.w as f64 + 2.0 * bw,
-                size.h as f64 + bar_h_logical + 2.0 * bw,
-            )
-                .into(),
-        );
-        push_shadow_element(
-            target,
-            shadow_cache,
-            key,
-            shader,
-            body_logical,
-            outer_corner_radius(corner_radius as f32, border_width as f32),
-            alpha as f64,
-            scale,
-            zoom,
-            animation,
-        );
-    }
+    push_border_and_shadow(
+        target,
+        render,
+        key,
+        barred_inner(render_loc, size, config.title_bar_height, scale),
+        &chrome.border_and_shadow(border_color, focused),
+        alpha as f64,
+        scale,
+        zoom,
+        animation,
+    );
 }

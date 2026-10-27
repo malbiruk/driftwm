@@ -1,5 +1,7 @@
 //! Which chrome a window's picture actually wears, as opposed to the chrome its
-//! config asks for, and how far that chrome paints around it.
+//! config asks for, how far that chrome paints around it, and the pushes for
+//! the pieces of it the compositor draws itself: the title bar, the border and
+//! the shadow.
 //!
 //! The live frame, the capture and the screenshot region all resolve a window's
 //! chrome through [`WindowChrome`] and then have to gate it identically; keeping
@@ -8,11 +10,22 @@
 
 use driftwm::canvas::Coverage;
 use driftwm::config::{AppliedWindowRule, DecorationConfig, DecorationMode};
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
+};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Rectangle};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
+use super::shaders::{outer_corner_radius, push_border_element, push_shadow_element};
+use super::{
+    OutputRenderElements, PixelSnapRescaleElement, TrimmedElement, WindowRenderAnimation,
+    WindowTransformElement, painted_size,
+};
 use crate::decorations::DecorationKey;
+use crate::state::RenderCache;
 
 /// The chrome the compositor draws around one window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +124,163 @@ impl DrawnChrome {
             (!bare && !fullscreen).then_some([r; 4])
         }
     }
+
+    pub(super) fn border_and_shadow(self, border_color: [u8; 4], focused: bool) -> BorderAndShadow {
+        BorderAndShadow {
+            border_width: self.border_width,
+            corner_radius: self.corner_radius,
+            shadow: self.shadow,
+            border_color,
+            focused,
+        }
+    }
+}
+
+/// The border and shadow around one frame — a window's, a stand-in's or a
+/// layer surface's.
+pub(super) struct BorderAndShadow {
+    pub border_width: i32,
+    pub corner_radius: i32,
+    pub shadow: bool,
+    pub border_color: [u8; 4],
+    pub focused: bool,
+}
+
+/// The title-bar band snapped to whole physical pixels: its physical height,
+/// and the logical height that maps back onto it. Bar, border and shadow all
+/// derive from it — each rounding the raw height on its own would put their
+/// shared top edge a pixel apart at fractional scale
+/// (`round(t*s) - round(h*s) != round((t-h)*s)`).
+pub(super) fn snapped_bar(bar_height: i32, scale: Scale<f64>) -> (f64, f64) {
+    let physical = (bar_height as f64 * scale.y).round();
+    (physical, physical / scale.y)
+}
+
+/// The rect a barred frame's border wraps: content of `size` at `loc`, plus the
+/// snapped bar band above it.
+pub(super) fn barred_inner(
+    loc: Point<f64, Logical>,
+    size: Size<i32, Logical>,
+    bar_height: i32,
+    scale: Scale<f64>,
+) -> Rectangle<f64, Logical> {
+    let (_, bar) = snapped_bar(bar_height, scale);
+    Rectangle::new(
+        (loc.x, loc.y - bar).into(),
+        (size.w as f64, size.h as f64 + bar).into(),
+    )
+}
+
+/// Push the border, then the shadow, around `inner` — the content, plus the bar
+/// band when there is one. With a border the shadow grades from its outer edge,
+/// and its radius follows [`outer_corner_radius`], so a square frame keeps a
+/// square shadow. Returns how many shadow elements it pushed, 0 or 1: they come
+/// last, and a window's blur counts them as trailing chrome.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_border_and_shadow(
+    target: &mut Vec<OutputRenderElements>,
+    render: &mut RenderCache,
+    key: DecorationKey,
+    inner: Rectangle<f64, Logical>,
+    chrome: &BorderAndShadow,
+    alpha: f64,
+    scale: Scale<f64>,
+    zoom: f64,
+    animation: Option<WindowRenderAnimation>,
+) -> usize {
+    if chrome.border_width > 0
+        && let Some(shader) = render.border_shader.as_ref()
+    {
+        push_border_element(
+            target,
+            &mut render.border_cache,
+            key.clone(),
+            shader,
+            inner,
+            chrome.corner_radius as f32,
+            chrome.border_width,
+            chrome.border_color,
+            chrome.focused,
+            alpha,
+            scale,
+            zoom,
+            animation,
+        );
+    }
+    if !chrome.shadow {
+        return 0;
+    }
+    let Some(shader) = render.shadow_shader.as_ref() else {
+        return 0;
+    };
+    let bw = chrome.border_width as f64;
+    let body: Rectangle<f64, Logical> = Rectangle::new(
+        (inner.loc.x - bw, inner.loc.y - bw).into(),
+        (inner.size.w + 2.0 * bw, inner.size.h + 2.0 * bw).into(),
+    );
+    push_shadow_element(
+        target,
+        &mut render.shadow_cache,
+        key,
+        shader,
+        body,
+        outer_corner_radius(chrome.corner_radius as f32, chrome.border_width as f32),
+        alpha,
+        scale,
+        zoom,
+        animation,
+    );
+    1
+}
+
+/// Push the title bar rasterized in `buffer`, its band ending at the surface
+/// origin `loc_phys` and trimmed to `width` — the border's inner width, so it
+/// stops where the content does instead of covering the ring's inner stroke.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_title_bar(
+    target: &mut Vec<OutputRenderElements>,
+    renderer: &mut GlesRenderer,
+    buffer: &MemoryRenderBuffer,
+    loc_phys: Point<i32, Physical>,
+    width: i32,
+    bar_height: i32,
+    alpha: f64,
+    scale: Scale<f64>,
+    zoom: f64,
+    animation: Option<WindowRenderAnimation>,
+) {
+    let (bar_h_phys, bar_h_logical) = snapped_bar(bar_height, scale);
+    let bar_physical: Point<f64, Physical> =
+        Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
+    let bar_dst = Rectangle::new(
+        Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
+        painted_size(
+            Size::<f64, Logical>::from((width as f64, bar_h_logical)),
+            scale,
+        ),
+    );
+    let Ok(bar) = MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        bar_physical,
+        buffer,
+        (alpha < 1.0).then_some(alpha as f32),
+        None,
+        None,
+        Kind::Unspecified,
+    ) else {
+        return;
+    };
+    let bar = PixelSnapRescaleElement::from_element(
+        TrimmedElement::from_element(bar, bar_dst),
+        Point::<i32, Physical>::from((0, 0)),
+        zoom,
+    );
+    target.push(match animation {
+        Some(a) => OutputRenderElements::AnimatedTrimmedDecoration(WindowTransformElement::new(
+            bar, a.origin, a.offset, a.scale,
+        )),
+        None => OutputRenderElements::TrimmedDecoration(bar),
+    });
 }
 
 /// One client window's chrome for one compose pass: what its rule and
@@ -205,6 +375,13 @@ impl WindowChrome {
         } else {
             self.border_color
         }
+    }
+
+    /// What this pass draws of the border and shadow; `focused` picks the
+    /// border colour.
+    pub(super) fn border_and_shadow(&self, focused: bool) -> BorderAndShadow {
+        self.drawn
+            .border_and_shadow(self.border_color(focused), focused)
     }
 }
 
