@@ -705,9 +705,12 @@ pub fn compose_frame(
         // the pre-fit size until the client acks. Skipped outright when there is
         // nothing to suppress: the size read below takes a surface lock per
         // window per output per frame.
-        let frame = chrome.frame();
-        let coverage = if frame.corner_radius > 0 || frame.shadow || frame.border_width > 0 {
-            let bw = frame.border_width as f64;
+        let frame_chrome = chrome.frame();
+        let coverage = if frame_chrome.corner_radius > 0
+            || frame_chrome.shadow
+            || frame_chrome.border_width > 0
+        {
+            let bw = frame_chrome.border_width as f64;
             let bar = chrome.bar() as f64;
             // A fullscreen entry parks the window on the output at the action,
             // long before the chrome has finished fading out, so through the
@@ -925,7 +928,7 @@ pub fn compose_frame(
             // Convert client blur region: surface-local Logical → mask-local
             // Physical at composite_scale = zoom × output_scale.
             // wl_surface (0,0) offset within mask:
-            //   SSD: (0, TITLE_BAR_HEIGHT) — title bar shifts mask up.
+            //   SSD: (0, bar) — title bar shifts mask up.
             //   CSD: -geo.loc — screen_rect anchored at geometry, not surface.
             let region_rects = if client_blur {
                 let rects = client_blur_rects.as_ref().unwrap();
