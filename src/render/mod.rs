@@ -16,6 +16,7 @@ mod suspended;
 mod tile_chunks;
 mod tile_chunks_tiff;
 mod tile_worker;
+mod window;
 
 pub use background::{BackgroundElement, init_background, update_background_element};
 pub(crate) use blur::compile_blur_shaders;
@@ -51,8 +52,9 @@ pub(crate) use capture::render_elements_to_rgba;
 pub(crate) use suspended::{ensure_body, ensure_label};
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
-use chrome::{DrawnChrome, barred_inner, push_border_and_shadow, push_title_bar};
+use chrome::DrawnChrome;
 use layers::{build_canvas_layer_elements, build_layer_elements};
+use window::{WindowPlacement, push_window};
 
 /// The per-window affine transform for an in-flight open/close/geometry
 /// animation, threaded through the chrome push helpers so the surface, border,
@@ -122,7 +124,7 @@ use std::collections::HashMap;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::{
     element::{
-        AsRenderElements, Kind,
+        Kind,
         memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
         surface::WaylandSurfaceRenderElement,
     },
@@ -261,8 +263,9 @@ fn push_plain_elements(
 /// folded into the render scale with zoom fixed at 1.0, so elements need no
 /// rescale.
 ///
-/// Mirrors `compose_frame`'s per-window chrome but omits blur (the one
-/// framebuffer-sampling effect, which would seam across capture tiles) and the
+/// Draws each window through the same `push_window` as `compose_frame`, but
+/// omits blur (the one framebuffer-sampling effect, which would seam across
+/// capture tiles), window animations, coverage (there is no output) and the
 /// live per-output background caches (uses `capture_bg` instead). Everything
 /// emitted is a deterministic function of canvas position, so adjacent tiles
 /// stitch with no overlap margin. Layer surfaces, cursor, output outlines, and
@@ -287,8 +290,6 @@ pub(crate) fn compose_capture_elements(
     capture_bg: &capture_background::CaptureBackground,
     isolate: Option<&crate::state::StageWindow>,
 ) -> Vec<OutputRenderElements> {
-    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-
     let zoom = 1.0;
     let output_scale = dpi_scale;
     let scale = Scale::from(dpi_scale);
@@ -344,7 +345,6 @@ pub(crate) fn compose_capture_elements(
             continue;
         };
         let geom_loc = window.geometry().loc;
-        let geom_size = window.geometry().size;
         let Some(wl_surface) = window.wl_surface() else {
             continue;
         };
@@ -366,8 +366,6 @@ pub(crate) fn compose_capture_elements(
                 is_fullscreen,
             )
         };
-
-        let has_ssd = chrome.drawn.ssd_bar;
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
@@ -393,146 +391,27 @@ pub(crate) fn compose_capture_elements(
             };
             render_loc
         };
-        let loc_phys: Point<i32, Physical> = render_loc.to_physical_precise_round(scale);
-
-        let (elems, popup_elems) = if let Some(toplevel) = window.toplevel() {
-            let root = toplevel.wl_surface();
-            let top =
-                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
-                    renderer,
-                    root,
-                    loc_phys,
-                    scale,
-                    opacity as f32,
-                    Kind::Unspecified,
-                );
-            let mut popups: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-            for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(root) {
-                let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
-                    - popup.geometry().loc)
-                    .to_physical_precise_round(scale);
-                popups.extend(render_elements_from_surface_tree::<
-                    _,
-                    WaylandSurfaceRenderElement<GlesRenderer>,
-                >(
-                    renderer,
-                    popup.wl_surface(),
-                    loc_phys + offset,
-                    scale,
-                    opacity as f32,
-                    Kind::Unspecified,
-                ));
-            }
-            (top, popups)
-        } else {
-            let elems = window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                renderer,
-                loc_phys,
-                scale,
-                opacity as f32,
-            );
-            (elems, Vec::new())
-        };
-
         let target = if is_widget { &mut widgets } else { &mut normal };
-        // Popups push first so they sit above the title bar and window content.
-        push_plain_elements(target, popup_elems, zoom, None);
-
-        if has_ssd {
-            // Reuse the buffer the live frame rasterized (no re-`update`): keeps
-            // borrows simple, text is microseconds-stale at worst.
-            if let Some(deco) = state.decorations.get(chrome.key()) {
-                push_title_bar(
-                    target,
-                    renderer,
-                    &deco.title_bar,
-                    loc_phys,
-                    geom_size.w,
-                    chrome.bar(),
-                    opacity,
-                    scale,
-                    zoom,
-                    None,
-                );
-            }
-
-            // Only bottom corners round (title bar covers the top edge).
-            if let Some(ref shader) = state.render.corner_clip_shader {
-                if let Some(clip) = chrome.content_clip() {
-                    let wg = window.geometry();
-                    let geometry = Rectangle::new(
-                        Point::<f64, Logical>::from((
-                            render_loc.x + wg.loc.x as f64,
-                            render_loc.y + wg.loc.y as f64,
-                        )),
-                        Size::<f64, Logical>::from((wg.size.w as f64, wg.size.h as f64)),
-                    );
-                    push_corner_clipped_elements(
-                        target,
-                        elems,
-                        shader,
-                        geometry,
-                        clip,
-                        zoom,
-                        output_scale,
-                        None,
-                    );
-                } else {
-                    push_plain_elements(target, elems, zoom, None);
-                }
-            } else {
-                push_plain_elements(target, elems, zoom, None);
-            }
-
-            push_border_and_shadow(
-                target,
-                &mut state.render,
-                chrome.key().clone(),
-                barred_inner(render_loc, geom_size, chrome.bar(), scale),
-                &chrome.border_and_shadow(is_focused),
-                opacity,
+        // Reuse the bar the live frame rasterized (no re-`update`): keeps
+        // borrows simple, text is microseconds-stale at worst.
+        push_window(
+            target,
+            renderer,
+            &mut state.render,
+            state.decorations.get(chrome.key()).map(|d| &d.title_bar),
+            window,
+            &chrome,
+            &WindowPlacement {
+                render_loc,
                 scale,
                 zoom,
-                None,
-            );
-        } else if let Some(ref shader) = state.render.corner_clip_shader {
-            let geo = window.geometry();
-
-            if let Some(clip) = chrome.content_clip() {
-                let geometry = Rectangle::new(
-                    Point::<f64, Logical>::from((
-                        render_loc.x + geo.loc.x as f64,
-                        render_loc.y + geo.loc.y as f64,
-                    )),
-                    Size::<f64, Logical>::from((geo.size.w as f64, geo.size.h as f64)),
-                );
-                push_corner_clipped_elements(
-                    target,
-                    elems,
-                    shader,
-                    geometry,
-                    clip,
-                    zoom,
-                    output_scale,
-                    None,
-                );
-                push_border_and_shadow(
-                    target,
-                    &mut state.render,
-                    chrome.key().clone(),
-                    geometry,
-                    &chrome.border_and_shadow(is_focused),
-                    opacity,
-                    scale,
-                    zoom,
-                    None,
-                );
-            } else {
-                push_plain_elements(target, elems, zoom, None);
-            }
-        } else {
-            push_plain_elements(target, elems, zoom, None);
-        }
+                animation: None,
+                opacity,
+                chrome_opacity: opacity,
+                focused: is_focused,
+            },
+            None,
+        );
     }
 
     // Canvas-positioned layer widgets sit between normal windows and widget
@@ -981,48 +860,6 @@ pub fn compose_frame(
                 crossfade.render_element(geometry_phys, geometry_size, window_animation, opacity)
             });
 
-        // Split elements: toplevel + subsurfaces get corner-clipped, popups
-        // don't (they can legitimately extend outside the parent's geometry —
-        // GTK menus, tooltips, autocomplete, etc). smithay's
-        // `Window::render_elements` bundles popups into one vec, which is why
-        // we can't use it directly for Wayland.
-        let loc_phys: Point<i32, Physical> = render_loc.to_physical_precise_round(scale);
-        let (elems, popup_elems) = if let Some(toplevel) = window.toplevel() {
-            let root = toplevel.wl_surface();
-            let top =
-                smithay::backend::renderer::element::surface::render_elements_from_surface_tree::<
-                    _,
-                    WaylandSurfaceRenderElement<GlesRenderer>,
-                >(
-                    renderer,
-                    root,
-                    loc_phys,
-                    scale,
-                    opacity as f32,
-                    Kind::Unspecified,
-                );
-
-            let mut popups: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-            for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(root) {
-                let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
-                    - popup.geometry().loc)
-                    .to_physical_precise_round(scale);
-                popups.extend(smithay::backend::renderer::element::surface::render_elements_from_surface_tree::<
-                    _, WaylandSurfaceRenderElement<GlesRenderer>,
-                >(renderer, popup.wl_surface(), loc_phys + offset, scale, opacity as f32, Kind::Unspecified));
-            }
-            (top, popups)
-        } else {
-            // No toplevel — render the window's surface tree directly.
-            let elems = window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                renderer,
-                loc_phys,
-                scale,
-                opacity as f32,
-            );
-            (elems, Vec::new())
-        };
-
         // Test pinned BEFORE `is_widget`: a pinned *widget* must land in the
         // pinned bucket (above normal), not `zoomed_widgets` (below normal).
         let target = if bucket_pinned {
@@ -1032,16 +869,6 @@ pub fn compose_frame(
         } else {
             &mut zoomed_normal
         };
-        let elem_start = target.len();
-        let mut shadow_count = 0usize;
-
-        // Popups push first (earlier in vec = on-top in smithay z-order) so
-        // they sit above the title bar and clipped window content.
-        push_plain_elements(target, popup_elems, zoom, window_animation);
-        // Where a resize crossfade goes: above the live content, below the SSD
-        // bar and popups. Spliced in at the end so the branches below stay one
-        // content push each.
-        let mut overlay_at = target.len();
 
         if has_ssd {
             // Title falls back to app_id, then blank.
@@ -1060,115 +887,27 @@ pub fn compose_frame(
                     &state.config.decorations,
                 );
             }
-
-            if let Some(deco) = state.decorations.get(chrome.key()) {
-                push_title_bar(
-                    target,
-                    renderer,
-                    &deco.title_bar,
-                    loc_phys,
-                    geom_size.w,
-                    chrome.bar(),
-                    chrome_opacity,
-                    scale,
-                    zoom,
-                    window_animation,
-                );
-            }
-            overlay_at = target.len();
-
-            // Only bottom corners round (title bar covers the top edge).
-            if let Some(ref shader) = state.render.corner_clip_shader {
-                if let Some(clip) = chrome.content_clip() {
-                    let wg = window.geometry();
-                    let geometry = Rectangle::new(
-                        Point::<f64, Logical>::from((
-                            render_loc.x + wg.loc.x as f64,
-                            render_loc.y + wg.loc.y as f64,
-                        )),
-                        Size::<f64, Logical>::from((wg.size.w as f64, wg.size.h as f64)),
-                    );
-                    push_corner_clipped_elements(
-                        target,
-                        elems,
-                        shader,
-                        geometry,
-                        clip,
-                        zoom,
-                        output_scale,
-                        window_animation,
-                    );
-                } else {
-                    push_plain_elements(target, elems, zoom, window_animation);
-                }
-            } else {
-                push_plain_elements(target, elems, zoom, window_animation);
-            }
-
-            // Border wraps title bar + content; drawn between window content
-            // and shadow so it sits outside the rounded corner mask.
-            shadow_count = push_border_and_shadow(
-                target,
-                &mut state.render,
-                chrome.key().clone(),
-                barred_inner(render_loc, geom_size, chrome.bar(), scale),
-                &chrome.border_and_shadow(is_focused),
-                chrome_opacity,
+        }
+        let run = push_window(
+            target,
+            renderer,
+            &mut state.render,
+            state.decorations.get(chrome.key()).map(|d| &d.title_bar),
+            window,
+            &chrome,
+            &WindowPlacement {
+                render_loc,
                 scale,
                 zoom,
-                window_animation,
-            );
-        } else if let Some(ref shader) = state.render.corner_clip_shader {
-            let geo = window.geometry();
+                animation: window_animation,
+                opacity,
+                chrome_opacity,
+                focused: is_focused,
+            },
+            resize_overlay,
+        );
 
-            // `decoration = "none"` passes the client surface through untouched
-            // (no clip, no border, no shadow); `minimal` opts into chrome
-            // without a title bar.
-            if let Some(clip) = chrome.content_clip() {
-                let geometry = Rectangle::new(
-                    Point::<f64, Logical>::from((
-                        render_loc.x + geo.loc.x as f64,
-                        render_loc.y + geo.loc.y as f64,
-                    )),
-                    Size::<f64, Logical>::from((geo.size.w as f64, geo.size.h as f64)),
-                );
-                push_corner_clipped_elements(
-                    target,
-                    elems,
-                    shader,
-                    geometry,
-                    clip,
-                    zoom,
-                    output_scale,
-                    window_animation,
-                );
-                shadow_count = push_border_and_shadow(
-                    target,
-                    &mut state.render,
-                    chrome.key().clone(),
-                    geometry,
-                    &chrome.border_and_shadow(is_focused),
-                    chrome_opacity,
-                    scale,
-                    zoom,
-                    window_animation,
-                );
-            } else {
-                // Bare (`decoration = "none"`) or fullscreen: pass through.
-                push_plain_elements(target, elems, zoom, window_animation);
-            }
-        } else {
-            push_plain_elements(target, elems, zoom, window_animation);
-        }
-
-        // In-bucket, ahead of the trailing shadow, so the blur element counts
-        // below stay valid.
-        if let Some(overlay) = resize_overlay {
-            target.insert(overlay_at, overlay);
-        }
-
-        if wants_blur && (target.len() - elem_start - shadow_count) > 0 {
-            let elem_count = target.len() - elem_start - shadow_count;
+        if wants_blur && run.head > 0 {
             let screen_loc: Point<i32, Logical> =
                 Point::from(((render_loc.x * zoom) as i32, (render_loc.y * zoom) as i32));
             let screen_size: Size<i32, Logical> = if has_ssd {
@@ -1259,11 +998,11 @@ pub fn compose_frame(
                 blur_requests.push(BlurRequestData {
                     surface_id: wl_surface.id(),
                     screen_rect,
-                    elem_start,
-                    elem_count,
+                    elem_start: run.start,
+                    elem_count: run.head,
                     // Measured, not derived from the config: the shadow only
                     // pushes when its shader compiled.
-                    trailing_chrome: shadow_count,
+                    trailing_chrome: run.trailing,
                     // Must follow the bucket the elements went into, since the
                     // blur splices by that bucket's prefix offset. The tag also
                     // marks a layer as screen-fixed, so its blur recomputes on

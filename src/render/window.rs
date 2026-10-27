@@ -1,0 +1,204 @@
+//! Everything one client window draws, as one z-ordered run: popups, title bar,
+//! content, border, shadow, and a resize crossfade's old picture. The live
+//! frame and the capture both push windows through [`push_window`], so the two
+//! can't drift.
+
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::backend::renderer::element::surface::{
+    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+};
+use smithay::backend::renderer::element::{AsRenderElements, Kind};
+use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::desktop::{PopupManager, Window};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
+
+use super::chrome::{WindowChrome, barred_inner, push_border_and_shadow, push_title_bar};
+use super::{
+    OutputRenderElements, WindowRenderAnimation, push_corner_clipped_elements, push_plain_elements,
+};
+use crate::state::RenderCache;
+
+/// Where and how one window is drawn in this pass.
+pub(super) struct WindowPlacement {
+    /// Pre-zoom, output-relative logical origin of the window's surface.
+    pub render_loc: Point<f64, Logical>,
+    pub scale: Scale<f64>,
+    pub zoom: f64,
+    pub animation: Option<WindowRenderAnimation>,
+    /// Alpha of the window's surfaces.
+    pub opacity: f64,
+    /// Alpha of its bar, border and shadow.
+    pub chrome_opacity: f64,
+    /// Picks the border colour.
+    pub focused: bool,
+}
+
+/// Where a window's run landed in its bucket, for the blur splice: `head`
+/// elements from `start` (popups, bar, crossfade, content, border), then
+/// `trailing` ones (the shadow) that the frost goes above.
+pub(super) struct WindowRun {
+    pub start: usize,
+    pub head: usize,
+    pub trailing: usize,
+}
+
+/// Push `window`'s whole run into `target`. `title_bar` is the window's
+/// rasterized bar, drawn when its chrome wears one; `overlay` is a resize
+/// crossfade's old picture, which goes above the live content and below the
+/// bar and popups.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_window(
+    target: &mut Vec<OutputRenderElements>,
+    renderer: &mut GlesRenderer,
+    render: &mut RenderCache,
+    title_bar: Option<&MemoryRenderBuffer>,
+    window: &Window,
+    chrome: &WindowChrome,
+    place: &WindowPlacement,
+    overlay: Option<OutputRenderElements>,
+) -> WindowRun {
+    let start = target.len();
+    let loc_phys: Point<i32, Physical> = place.render_loc.to_physical_precise_round(place.scale);
+    let (elems, popups) = surface_elements(
+        renderer,
+        window,
+        loc_phys,
+        place.scale,
+        place.opacity as f32,
+    );
+    let geo = window.geometry();
+
+    // Popups push first (earlier in vec = on-top in smithay z-order) so they sit
+    // above the title bar and clipped window content.
+    push_plain_elements(target, popups, place.zoom, place.animation);
+    let mut overlay_at = target.len();
+    if chrome.drawn.ssd_bar {
+        if let Some(buffer) = title_bar {
+            push_title_bar(
+                target,
+                renderer,
+                buffer,
+                loc_phys,
+                geo.size.w,
+                chrome.bar(),
+                place.chrome_opacity,
+                place.scale,
+                place.zoom,
+                place.animation,
+            );
+        }
+        overlay_at = target.len();
+    }
+
+    let geometry = Rectangle::new(
+        Point::<f64, Logical>::from((
+            place.render_loc.x + geo.loc.x as f64,
+            place.render_loc.y + geo.loc.y as f64,
+        )),
+        (geo.size.w as f64, geo.size.h as f64).into(),
+    );
+    let clipped = match (chrome.content_clip(), render.corner_clip_shader.as_ref()) {
+        (Some(radii), Some(shader)) => {
+            push_corner_clipped_elements(
+                target,
+                elems,
+                shader,
+                geometry,
+                radii,
+                place.zoom,
+                place.scale.x,
+                place.animation,
+            );
+            true
+        }
+        _ => {
+            push_plain_elements(target, elems, place.zoom, place.animation);
+            false
+        }
+    };
+
+    // A client-decorated window that can't be clipped keeps its own shadow,
+    // which ours would only double up. A barred window's frame hangs off its
+    // surface origin, a client-decorated one's off its geometry.
+    let trailing = if chrome.drawn.ssd_bar || clipped {
+        let inner = if chrome.drawn.ssd_bar {
+            barred_inner(place.render_loc, geo.size, chrome.bar(), place.scale)
+        } else {
+            geometry
+        };
+        push_border_and_shadow(
+            target,
+            render,
+            chrome.key().clone(),
+            inner,
+            &chrome.border_and_shadow(place.focused),
+            place.chrome_opacity,
+            place.scale,
+            place.zoom,
+            place.animation,
+        )
+    } else {
+        0
+    };
+
+    // Inside the head, ahead of the trailing shadow, so the blur's element
+    // counts stay valid.
+    if let Some(overlay) = overlay {
+        target.insert(overlay_at, overlay);
+    }
+    WindowRun {
+        start,
+        head: target.len() - start - trailing,
+        trailing,
+    }
+}
+
+/// A window's surface tree as two runs: the toplevel and its subsurfaces, which
+/// get corner-clipped, and its popups, which don't — they can legitimately
+/// extend outside the parent's geometry (GTK menus, tooltips, autocomplete).
+/// smithay's `Window::render_elements` bundles the popups in, which is why it
+/// only serves a window with no toplevel.
+fn surface_elements(
+    renderer: &mut GlesRenderer,
+    window: &Window,
+    loc_phys: Point<i32, Physical>,
+    scale: Scale<f64>,
+    alpha: f32,
+) -> (
+    Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+) {
+    let Some(toplevel) = window.toplevel() else {
+        let elems = window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+            renderer, loc_phys, scale, alpha,
+        );
+        return (elems, Vec::new());
+    };
+    let root = toplevel.wl_surface();
+    let top = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+        renderer,
+        root,
+        loc_phys,
+        scale,
+        alpha,
+        Kind::Unspecified,
+    );
+    let mut popups: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
+    for (popup, popup_offset) in PopupManager::popups_for_surface(root) {
+        let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
+            - popup.geometry().loc)
+            .to_physical_precise_round(scale);
+        popups.extend(render_elements_from_surface_tree::<
+            _,
+            WaylandSurfaceRenderElement<GlesRenderer>,
+        >(
+            renderer,
+            popup.wl_surface(),
+            loc_phys + offset,
+            scale,
+            alpha,
+            Kind::Unspecified,
+        ));
+    }
+    (top, popups)
+}
