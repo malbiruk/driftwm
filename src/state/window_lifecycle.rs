@@ -165,8 +165,10 @@ impl DriftWm {
     }
 
     /// The window rules matching `window` right now, resolved against the live
-    /// config rather than the map-time copy `config::applied_rule` holds — the
-    /// `pass_keys` / `pass_mouse` exception, so a reload applies immediately.
+    /// config rather than read off the map-time copy `config::applied_rule`
+    /// holds. The placement pass resolves that copy through here; past it, this
+    /// serves the `pass_keys` / `pass_mouse` exception, so a reload applies
+    /// immediately.
     pub(crate) fn live_rule_for(&self, window: &Window) -> Option<AppliedWindowRule> {
         let app_id = window.app_id_or_class().unwrap_or_default();
         let title = window.window_title().unwrap_or_default();

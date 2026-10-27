@@ -13,7 +13,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
-use smithay::wayland::shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData};
+use smithay::wayland::shell::xdg::ToplevelSurface;
 
 use driftwm::canvas::Chrome;
 use driftwm::config::{AppliedWindowRule, DecorationMode, WindowPlacement};
@@ -151,7 +151,7 @@ impl DriftWm {
             self.stage.set_restore_size_if_missing(window, geo.size);
         }
 
-        let (applied, already_applied) = self.resolve_and_store_rule(root);
+        let (applied, already_applied) = self.resolve_and_store_rule(window, root);
 
         // Resolved before positioning so centering math accounts
         // for the SSD title bar (decorations map gets populated
@@ -379,23 +379,14 @@ impl DriftWm {
         }
     }
 
-    /// Resolve `root`'s window rules from its app_id and title, storing a match
-    /// on the surface. Also reports whether an earlier pass had already stored
-    /// one.
-    fn resolve_and_store_rule(&self, root: &WlSurface) -> (Option<AppliedWindowRule>, bool) {
-        let (app_id, title) = with_states(root, |states| {
-            states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .and_then(|d| d.lock().ok())
-                .map(|guard| (guard.app_id.clone(), guard.title.clone()))
-                .unwrap_or_default()
-        });
-
-        let applied = self.config.resolve_window_rules(
-            app_id.as_deref().unwrap_or(""),
-            title.as_deref().unwrap_or(""),
-        );
+    /// Resolve `window`'s rules and store a match on its `root` surface. Also
+    /// reports whether an earlier pass had already stored one.
+    fn resolve_and_store_rule(
+        &self,
+        window: &Window,
+        root: &WlSurface,
+    ) -> (Option<AppliedWindowRule>, bool) {
+        let applied = self.live_rule_for(window);
 
         // Rule side-effects may already have run on a previous
         // commit (first commit had zero size; retried).
