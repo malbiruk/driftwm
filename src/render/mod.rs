@@ -21,6 +21,7 @@ pub use background::{BackgroundElement, init_background, update_background_eleme
 pub(crate) use blur::compile_blur_shaders;
 pub use blur::{BlurCache, BlurScratchPool, SharedBlur};
 pub use capture::{render_capture_frames, render_screencopy, render_toplevel_captures};
+pub(crate) use chrome::WindowChrome;
 pub(crate) use closing::{
     BakeChrome, CloseChrome, ClosePixels, ClosingSnapshot, ResizeCaptures, ResizeCrossfade,
     StandInFade, capture_close_pixels, close_pixels_fresh, resize_crossfade, snapshot_canvas,
@@ -135,7 +136,6 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
-use crate::decorations::DecorationKey;
 use crate::state::StageWindow;
 use driftwm::canvas;
 use driftwm::window_ext::WindowExt;
@@ -257,27 +257,6 @@ fn push_plain_elements(
     }));
 }
 
-/// `bbox` grown to everything a window's chrome paints around it: the SSD bar
-/// `bar` tall above it, the border, and the shadow beyond that.
-fn chrome_cull_box(
-    mut bbox: Rectangle<i32, Logical>,
-    bar: i32,
-    border_width: i32,
-    shadow: bool,
-) -> Rectangle<i32, Logical> {
-    let shadow_pad = if shadow {
-        driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32
-    } else {
-        0
-    };
-    let pad = border_width + shadow_pad;
-    bbox.loc.x -= pad;
-    bbox.loc.y -= bar + pad;
-    bbox.size.w += 2 * pad;
-    bbox.size.h += bar + 2 * pad;
-    bbox
-}
-
 /// Compose windows + SSD chrome + background for a *virtual* viewport at
 /// top-left canvas coord `camera`, `dpi_scale` pixels per canvas unit. DPI is
 /// folded into the render scale with zoom fixed at 1.0, so elements need no
@@ -376,70 +355,33 @@ pub(crate) fn compose_capture_elements(
             continue;
         };
         let is_fullscreen = state.stage.is_fullscreen(window);
-
-        let applied = driftwm::config::applied_rule(&wl_surface);
-        let is_widget = applied.as_ref().is_some_and(|r| r.widget);
+        // No output here, so there is no usable area a window could cover.
+        let chrome = WindowChrome::resolve(state, &wl_surface, is_fullscreen);
+        let applied = chrome.applied.as_ref();
+        let is_widget = applied.is_some_and(|r| r.widget);
         let is_focused = focused_window.as_ref() == Some(window);
         // An isolated window is captured as itself, not as the unfocused window
         // it is while the command runs.
         let opacity = if isolate.is_some() {
-            applied.as_ref().and_then(|r| r.opacity).unwrap_or(1.0)
+            applied.and_then(|r| r.opacity).unwrap_or(1.0)
         } else {
             driftwm::config::effective_opacity(
-                applied.as_ref(),
+                applied,
                 &state.config.decorations,
                 is_focused,
                 is_fullscreen,
             )
         };
 
-        let effective_mode = driftwm::config::effective_decoration_mode(
-            applied.as_ref().and_then(|r| r.decoration.as_ref()),
-            &state.config.decorations.default_mode,
-        );
-        let configured = DrawnChrome {
-            ssd_bar: state
-                .decorations
-                .contains_key(&DecorationKey::Surface(wl_surface.id())),
-            border_width: driftwm::config::effective_border_width(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-            corner_radius: driftwm::config::effective_corner_radius(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-            shadow: driftwm::config::effective_shadow_enabled(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-        };
-        // No output here, so there is no usable area a window could cover.
-        let chrome = configured.drawn(is_fullscreen, canvas::Coverage::None);
-        let has_ssd = chrome.ssd_bar;
-        let effective_bw = chrome.border_width;
-        let effective_corner_radius = chrome.corner_radius;
-        let effective_shadow = chrome.shadow;
-        let border_color = if is_focused {
-            driftwm::config::effective_border_color_focused(
-                applied.as_ref(),
-                &state.config.decorations,
-            )
-        } else {
-            driftwm::config::effective_border_color(applied.as_ref(), &state.config.decorations)
-        };
+        let has_ssd = chrome.drawn.ssd_bar;
+        let effective_bw = chrome.drawn.border_width;
+        let effective_corner_radius = chrome.drawn.corner_radius;
+        let effective_shadow = chrome.drawn.shadow;
+        let border_color = chrome.border_color(is_focused);
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
-        let bar = if has_ssd {
-            state.config.decorations.title_bar_height
-        } else {
-            0
-        };
-        let bbox = chrome_cull_box(bbox, bar, effective_bw, effective_shadow);
+        let bbox = chrome.painted_around(bbox);
         if !visible_rect.overlaps(bbox) {
             continue;
         }
@@ -507,7 +449,7 @@ pub(crate) fn compose_capture_elements(
         push_plain_elements(target, popup_elems, zoom, None);
 
         if has_ssd {
-            let bar_height = state.config.decorations.title_bar_height;
+            let bar_height = chrome.bar();
             // Snap the title-bar band to whole physical pixels and share it across the
             // bar, border, and shadow. Deriving each from the raw logical bar_height
             // rounds their common top edge inconsistently at fractional scale
@@ -517,10 +459,7 @@ pub(crate) fn compose_capture_elements(
 
             // Reuse the buffer the live frame rasterized (no re-`update`): keeps
             // borrows simple, text is microseconds-stale at worst.
-            if let Some(deco) = state
-                .decorations
-                .get(&DecorationKey::Surface(wl_surface.id()))
-            {
+            if let Some(deco) = state.decorations.get(chrome.key()) {
                 let bar_physical: Point<f64, Physical> =
                     Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
                 let bar_alpha = if opacity < 1.0 {
@@ -556,8 +495,7 @@ pub(crate) fn compose_capture_elements(
 
             // Only bottom corners round (title bar covers the top edge).
             if let Some(ref shader) = state.render.corner_clip_shader {
-                let radius = effective_corner_radius as f32;
-                if effective_bw > 0 || radius > 0.0 {
+                if let Some(clip) = chrome.content_clip() {
                     let wg = window.geometry();
                     let geometry = Rectangle::new(
                         Point::<f64, Logical>::from((
@@ -571,7 +509,7 @@ pub(crate) fn compose_capture_elements(
                         elems,
                         shader,
                         geometry,
-                        [0.0, 0.0, radius, radius],
+                        clip,
                         zoom,
                         output_scale,
                         None,
@@ -593,7 +531,7 @@ pub(crate) fn compose_capture_elements(
                 push_border_element(
                     target,
                     &mut state.render.border_cache,
-                    wl_surface.id().into(),
+                    chrome.key().clone(),
                     &shader,
                     inner_logical,
                     effective_corner_radius as f32,
@@ -620,7 +558,7 @@ pub(crate) fn compose_capture_elements(
                 push_shadow_element(
                     target,
                     &mut state.render.shadow_cache,
-                    wl_surface.id().into(),
+                    chrome.key().clone(),
                     &shader,
                     body_logical,
                     outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
@@ -633,9 +571,8 @@ pub(crate) fn compose_capture_elements(
         } else if let Some(ref shader) = state.render.corner_clip_shader {
             let geo = window.geometry();
             let radius = effective_corner_radius as f32;
-            let bare = matches!(effective_mode, driftwm::config::DecorationMode::None);
 
-            if !bare && !is_fullscreen {
+            if let Some(clip) = chrome.content_clip() {
                 let geometry = Rectangle::new(
                     Point::<f64, Logical>::from((
                         render_loc.x + geo.loc.x as f64,
@@ -648,7 +585,7 @@ pub(crate) fn compose_capture_elements(
                     elems,
                     shader,
                     geometry,
-                    [radius, radius, radius, radius],
+                    clip,
                     zoom,
                     output_scale,
                     None,
@@ -660,7 +597,7 @@ pub(crate) fn compose_capture_elements(
                     push_border_element(
                         target,
                         &mut state.render.border_cache,
-                        wl_surface.id().into(),
+                        chrome.key().clone(),
                         &border_shader,
                         geometry,
                         radius,
@@ -687,7 +624,7 @@ pub(crate) fn compose_capture_elements(
                     push_shadow_element(
                         target,
                         &mut state.render.shadow_cache,
-                        wl_surface.id().into(),
+                        chrome.key().clone(),
                         &shader,
                         body_logical,
                         outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
@@ -867,13 +804,17 @@ pub fn compose_frame(
                 let Some(loc) = state.stage.position_of(element) else {
                     continue;
                 };
-                let bar = state.config.decorations.title_bar_height;
-                let bw = state.default_border_width();
-                let pad = driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32 + bw;
                 let size = s.size.get();
-                let bbox = Rectangle::new(
-                    Point::<i32, Logical>::from((loc.x - pad, loc.y - bar - pad)),
-                    Size::<i32, Logical>::from((size.w + 2 * pad, size.h + bar + 2 * pad)),
+                // The shadow's reach counts even with the shadow off: the
+                // visible rect starts at the rounded camera, so a ring sliver
+                // short of a pixel outside it still shows.
+                let reach = DrawnChrome {
+                    shadow: true,
+                    ..DrawnChrome::for_rule(None, &state.config.decorations, true)
+                };
+                let bbox = reach.painted_around(
+                    Rectangle::new(loc, size),
+                    state.config.decorations.title_bar_height,
                 );
                 let element_id = state.stage.id_of(element);
                 if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
@@ -955,8 +896,8 @@ pub fn compose_frame(
         let chrome_alpha = state.chrome_alpha_of(element_id, window);
         let is_fullscreen = chrome_alpha <= 0.0;
 
-        let applied = driftwm::config::applied_rule(&wl_surface);
-        let is_widget = applied.as_ref().is_some_and(|r| r.widget);
+        let mut chrome = WindowChrome::resolve(state, &wl_surface, is_fullscreen);
+        let is_widget = chrome.applied.as_ref().is_some_and(|r| r.widget);
         // Live pin membership — `window_render_transform` below decides the
         // canvas/screen frame from the same source, and the animation reference
         // frame has to agree with it.
@@ -968,54 +909,17 @@ pub fn compose_frame(
         let shows_pinned = state.pinned_picture_of(element_id, window);
         let bucket_pinned = state.draws_pinned_on(element_id, window, output_fullscreen);
         let is_focused = focused_window.as_ref() == Some(window);
-        let effective_mode = driftwm::config::effective_decoration_mode(
-            applied.as_ref().and_then(|r| r.decoration.as_ref()),
-            &state.config.decorations.default_mode,
-        );
-        let configured = DrawnChrome {
-            ssd_bar: state
-                .decorations
-                .contains_key(&DecorationKey::Surface(wl_surface.id())),
-            border_width: driftwm::config::effective_border_width(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-            corner_radius: driftwm::config::effective_corner_radius(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-            shadow: driftwm::config::effective_shadow_enabled(
-                applied.as_ref(),
-                effective_mode,
-                &state.config.decorations,
-            ),
-        };
         // The frame the window occupies — what the culling box below measures,
         // and what coverage is then judged on — carries bar and border whether or
         // not the border ends up drawn, so both can be read before there is a
         // render transform to decide coverage from.
-        let frame_chrome = configured.drawn(is_fullscreen, canvas::Coverage::None);
-        let has_ssd = frame_chrome.ssd_bar;
-        let effective_bw = frame_chrome.border_width;
-        let border_color = if is_focused {
-            driftwm::config::effective_border_color_focused(
-                applied.as_ref(),
-                &state.config.decorations,
-            )
-        } else {
-            driftwm::config::effective_border_color(applied.as_ref(), &state.config.decorations)
-        };
+        let has_ssd = chrome.drawn.ssd_bar;
+        let effective_bw = chrome.drawn.border_width;
+        let border_color = chrome.border_color(is_focused);
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
-        let bar = if has_ssd {
-            state.config.decorations.title_bar_height
-        } else {
-            0
-        };
-        let bbox = chrome_cull_box(bbox, bar, effective_bw, frame_chrome.shadow);
+        let bbox = chrome.painted_around(bbox);
         if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
             continue;
         }
@@ -1051,59 +955,56 @@ pub fn compose_frame(
         // the pre-fit size until the client acks. Skipped outright when there is
         // nothing to suppress: the size read below takes a surface lock per
         // window per output per frame.
-        let coverage =
-            if (configured.corner_radius > 0 || configured.shadow || configured.border_width > 0)
-                && !is_fullscreen
-            {
-                let bw = effective_bw as f64;
-                let bar = if has_ssd {
-                    state.config.decorations.title_bar_height as f64
-                } else {
-                    0.0
-                };
-                // A fullscreen entry parks the window on the output at the action,
-                // long before the chrome has finished fading out, so through the
-                // ramp coverage is judged on the rect it is growing out of — where
-                // the picture is coming from — mapped through the view the world
-                // behind it still renders through. An ordinary window fades its
-                // corners and shadow as before; a fitted one was already square and
-                // stays so.
-                let leaving = (entering_fullscreen.as_ref() == Some(window))
-                    .then(|| state.stage.fullscreen_on(&name))
-                    .flatten();
-                let (origin, content, scale) = match leaving {
-                    Some(fs) => (
-                        Point::from((
-                            fs.saved_location.x as f64 - world_camera.x,
-                            fs.saved_location.y as f64 - world_camera.y,
-                        )),
-                        fs.saved_size,
-                        world_zoom,
-                    ),
-                    None => (
-                        render_loc + geom_loc.to_f64(),
-                        crate::state::configured_window_size(window),
-                        zoom,
-                    ),
-                };
-                let frame = Rectangle::new(
-                    Point::from(((origin.x - bw) * scale, (origin.y - bar - bw) * scale)),
-                    Size::from((
-                        (content.w as f64 + 2.0 * bw) * scale,
-                        (content.h as f64 + bar + 2.0 * bw) * scale,
+        let coverage = if (chrome.configured.corner_radius > 0
+            || chrome.configured.shadow
+            || chrome.configured.border_width > 0)
+            && !is_fullscreen
+        {
+            let bw = effective_bw as f64;
+            let bar = chrome.bar() as f64;
+            // A fullscreen entry parks the window on the output at the action,
+            // long before the chrome has finished fading out, so through the
+            // ramp coverage is judged on the rect it is growing out of — where
+            // the picture is coming from — mapped through the view the world
+            // behind it still renders through. An ordinary window fades its
+            // corners and shadow as before; a fitted one was already square and
+            // stays so.
+            let leaving = (entering_fullscreen.as_ref() == Some(window))
+                .then(|| state.stage.fullscreen_on(&name))
+                .flatten();
+            let (origin, content, scale) = match leaving {
+                Some(fs) => (
+                    Point::from((
+                        fs.saved_location.x as f64 - world_camera.x,
+                        fs.saved_location.y as f64 - world_camera.y,
                     )),
-                );
-                canvas::coverage(frame, usable)
-            } else {
-                canvas::Coverage::None
+                    fs.saved_size,
+                    world_zoom,
+                ),
+                None => (
+                    render_loc + geom_loc.to_f64(),
+                    crate::state::configured_window_size(window),
+                    zoom,
+                ),
             };
+            let frame = Rectangle::new(
+                Point::from(((origin.x - bw) * scale, (origin.y - bar - bw) * scale)),
+                Size::from((
+                    (content.w as f64 + 2.0 * bw) * scale,
+                    (content.h as f64 + bar + 2.0 * bw) * scale,
+                )),
+            );
+            canvas::coverage(frame, usable)
+        } else {
+            canvas::Coverage::None
+        };
         // Every chrome consumer below reads the decision, not the config: a
         // border hanging past the usable area is not drawn, even though the
         // frame measured above still counts it.
-        let chrome = configured.drawn(is_fullscreen, coverage);
-        let effective_bw = chrome.border_width;
-        let effective_corner_radius = chrome.corner_radius;
-        let effective_shadow = chrome.shadow;
+        chrome.cover(coverage);
+        let effective_bw = chrome.drawn.border_width;
+        let effective_corner_radius = chrome.drawn.corner_radius;
+        let effective_shadow = chrome.drawn.shadow;
 
         // Per-window lifecycle/geometry animation. A pinned window's chase runs
         // in screen space against its pin's content-box origin (`site.screen_pos`),
@@ -1163,13 +1064,13 @@ pub fn compose_frame(
         // and an entry ramp is already fullscreen on the stage — neither may dim.
         let fullscreen_exempt = is_fullscreen || state.stage.is_fullscreen(window);
         let window_blur = driftwm::config::effective_blur(
-            applied.as_ref(),
+            chrome.applied.as_ref(),
             &state.config.decorations,
             fullscreen_exempt,
         );
         let wants_blur = blur_enabled && (window_blur || client_blur);
         let opacity = driftwm::config::effective_opacity(
-            applied.as_ref(),
+            chrome.applied.as_ref(),
             &state.config.decorations,
             is_focused,
             fullscreen_exempt,
@@ -1259,7 +1160,7 @@ pub fn compose_frame(
         let mut overlay_at = target.len();
 
         if has_ssd {
-            let bar_height = state.config.decorations.title_bar_height;
+            let bar_height = chrome.bar();
             // Snap the title-bar band to whole physical pixels and share it across the
             // bar, border, and shadow. Deriving each from the raw logical bar_height
             // rounds their common top edge inconsistently at fractional scale
@@ -1272,10 +1173,7 @@ pub fn compose_frame(
                 .window_title()
                 .or_else(|| window.app_id_or_class())
                 .unwrap_or_default();
-            if let Some(deco) = state
-                .decorations
-                .get_mut(&DecorationKey::Surface(wl_surface.id()))
-            {
+            if let Some(deco) = state.decorations.get_mut(chrome.key()) {
                 deco.update(
                     geom_size.w,
                     is_focused,
@@ -1287,10 +1185,7 @@ pub fn compose_frame(
                 );
             }
 
-            if let Some(deco) = state
-                .decorations
-                .get(&DecorationKey::Surface(wl_surface.id()))
-            {
+            if let Some(deco) = state.decorations.get(chrome.key()) {
                 let bar_physical: Point<f64, Physical> =
                     Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
                 let bar_alpha = if chrome_opacity < 1.0 {
@@ -1339,8 +1234,7 @@ pub fn compose_frame(
 
             // Only bottom corners round (title bar covers the top edge).
             if let Some(ref shader) = state.render.corner_clip_shader {
-                let radius = effective_corner_radius as f32;
-                if effective_bw > 0 || radius > 0.0 {
+                if let Some(clip) = chrome.content_clip() {
                     let wg = window.geometry();
                     let geometry = Rectangle::new(
                         Point::<f64, Logical>::from((
@@ -1354,7 +1248,7 @@ pub fn compose_frame(
                         elems,
                         shader,
                         geometry,
-                        [0.0, 0.0, radius, radius],
+                        clip,
                         zoom,
                         output_scale,
                         window_animation,
@@ -1378,7 +1272,7 @@ pub fn compose_frame(
                 push_border_element(
                     target,
                     &mut state.render.border_cache,
-                    wl_surface.id().into(),
+                    chrome.key().clone(),
                     &shader,
                     inner_logical,
                     effective_corner_radius as f32,
@@ -1410,7 +1304,7 @@ pub fn compose_frame(
                 push_shadow_element(
                     target,
                     &mut state.render.shadow_cache,
-                    wl_surface.id().into(),
+                    chrome.key().clone(),
                     &shader,
                     body_logical,
                     outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
@@ -1425,20 +1319,10 @@ pub fn compose_frame(
             let geo = window.geometry();
             let radius = effective_corner_radius as f32;
 
-            // `decoration = "none"` hard-vetoes compositor chrome: the client
-            // surface is passed through untouched (no clip, no border, no
-            // shadow). Use `minimal` for titlebar-less chrome opt-ins.
-            let effective = driftwm::config::effective_decoration_mode(
-                applied.as_ref().and_then(|r| r.decoration.as_ref()),
-                &state.config.decorations.default_mode,
-            );
-            let bare = matches!(effective, driftwm::config::DecorationMode::None);
-
-            if !bare && !is_fullscreen {
-                // Clip pixels outside the geometry rect even when radius=0,
-                // so a CSD client's own shadow (drawn in a subsurface beyond
-                // geometry) doesn't stack under our compositor shadow and
-                // double it up.
+            // `decoration = "none"` passes the client surface through untouched
+            // (no clip, no border, no shadow); `minimal` opts into chrome
+            // without a title bar.
+            if let Some(clip) = chrome.content_clip() {
                 let geometry = Rectangle::new(
                     Point::<f64, Logical>::from((
                         render_loc.x + geo.loc.x as f64,
@@ -1451,7 +1335,7 @@ pub fn compose_frame(
                     elems,
                     shader,
                     geometry,
-                    [radius, radius, radius, radius],
+                    clip,
                     zoom,
                     output_scale,
                     window_animation,
@@ -1463,7 +1347,7 @@ pub fn compose_frame(
                     push_border_element(
                         target,
                         &mut state.render.border_cache,
-                        wl_surface.id().into(),
+                        chrome.key().clone(),
                         &border_shader,
                         geometry,
                         radius,
@@ -1494,7 +1378,7 @@ pub fn compose_frame(
                     push_shadow_element(
                         target,
                         &mut state.render.shadow_cache,
-                        wl_surface.id().into(),
+                        chrome.key().clone(),
                         &shader,
                         body_logical,
                         outer_corner_radius(effective_corner_radius as f32, effective_bw as f32),
