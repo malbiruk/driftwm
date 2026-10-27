@@ -1,3 +1,8 @@
+//! The input entry point, [`DriftWm::process_input_event`], and the helpers
+//! shared across input files and with the rest of the crate. Each device and
+//! concern has its own module; a helper only one of them uses belongs there,
+//! not here.
+
 pub(crate) mod actions;
 pub(crate) mod constraint;
 pub(crate) mod gestures;
