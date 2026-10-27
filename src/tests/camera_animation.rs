@@ -335,9 +335,8 @@ fn arm_distant_flight(f: &mut Fixture) {
 }
 
 /// The camera half of `arm_distant_flight` alone. The tick runs the zoom step
-/// too, and a zoom moves the pointer's canvas position by more than the camera
-/// delta, so a test about what the pan does to a grab arms only the pan; the
-/// zoom half of that rule has its own test.
+/// too, and a zoom moves the pointer's canvas position off the camera delta,
+/// so a test about what the pan does to a grab arms only the pan.
 fn arm_distant_pan(f: &mut Fixture) {
     f.state().with_output_state(|os| {
         os.camera_target = Some(Point::from((2000.0, 0.0)));

@@ -112,9 +112,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
 
-/// Tick every output's viewport (momentum, edge pan, zoom and camera) at a
-/// fixed `TICK`, as both render loops do, until the active output's camera
-/// and zoom flights land.
+/// Tick every output's viewport as both render loops do (momentum, edge pan,
+/// zoom and camera), at a fixed `TICK`, until the active output's camera and
+/// zoom flights land.
 ///
 /// The fullscreen disarm is part of that tick, and settling relies on it: the
 /// zoom write refuses on a fullscreen output, so a `zoom_target` armed there

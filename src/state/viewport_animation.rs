@@ -469,7 +469,7 @@ impl DriftWm {
     /// Advance every output's viewport by `dt`. Only the active output carries
     /// the pointer. The zoom step runs before the camera step: an anchored zoom
     /// derives the camera itself and drops `camera_target`, which a camera step
-    /// run first would already have lerped, stepping the frame twice.
+    /// run first would already have lerped toward, stepping the frame twice.
     pub(crate) fn tick_viewports(&mut self, dt: Duration) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let active = self.active_output();
