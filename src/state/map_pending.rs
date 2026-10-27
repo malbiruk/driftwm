@@ -80,6 +80,7 @@ impl DriftWm {
         let geo = window.geometry();
         let has_size = geo.size.w > 0 && geo.size.h > 0;
         let is_fullscreen = self.stage.is_fullscreen(window);
+        let is_fit = self.stage.is_fit(window);
 
         // A relaunched app's first sized commit adopts a pending
         // suspended window: it takes that window's slot instead of
@@ -147,7 +148,7 @@ impl DriftWm {
         // Capture preferred size once; later updated only on
         // user resize-grab completion. Adoption sets its own
         // restore size (the body rect).
-        if has_size && !self.stage.is_fit(window) && !is_fullscreen && adopted_sid.is_none() {
+        if has_size && !is_fit && !is_fullscreen && adopted_sid.is_none() {
             self.stage.set_restore_size_if_missing(window, geo.size);
         }
 
@@ -156,11 +157,8 @@ impl DriftWm {
         // Resolved before positioning so centering math accounts
         // for the SSD title bar (decorations map gets populated
         // later in the same commit).
-        let rule_explicit = applied
-            .as_ref()
-            .and_then(|a| a.decoration.as_ref())
-            .cloned();
-        let effective = self.map_decoration_mode(window, rule_explicit.as_ref());
+        let effective = self.mapping_decoration_mode(window, applied.as_ref());
+        let chrome = self.mapping_chrome(root, &effective);
 
         let focuses = focuses_on_map(applied.as_ref());
 
@@ -192,9 +190,7 @@ impl DriftWm {
                 // inside it. The 1px floor matters: xdg-shell reads a
                 // zero dimension as "client picks its own", so a frame
                 // smaller than its own chrome would drop the rule.
-                let content = self
-                    .mapping_chrome(root, &effective)
-                    .content_size(Size::from((w, h)));
+                let content = chrome.content_size(Size::from((w, h)));
                 toplevel.with_pending_state(|state| {
                     state.size = Some(content);
                 });
@@ -219,14 +215,12 @@ impl DriftWm {
             // display (else the active one); `position` (if any) is
             // that output's center, Y-up (output center = origin).
             let rule_position = applied.as_ref().and_then(|a| a.position);
-            let chrome = self.mapping_chrome(root, &effective);
             self.pin_new_window(window, &output, rule_position, geo.size, chrome, focuses);
             Placement::Pinned
-        } else if has_size && !is_fullscreen && !self.stage.is_fit(window) {
+        } else if has_size && !is_fullscreen && !is_fit {
             // Fullscreen / fit windows already sit at their final
             // location — skip positioning so bar-shifted
             // centering doesn't override that.
-            let chrome = self.mapping_chrome(root, &effective);
             let (pos, at_cursor, behind_fullscreen) = self.canvas_spawn(
                 window,
                 applied.as_ref(),
@@ -253,15 +247,8 @@ impl DriftWm {
             Placement::Unmoved
         };
 
-        let is_widget = applied.as_ref().is_some_and(|a| a.widget);
         if let Some(toplevel) = window.toplevel() {
-            self.send_map_configure(
-                toplevel,
-                &effective,
-                rule_explicit.is_some(),
-                is_widget,
-                geo.size,
-            );
+            send_map_configure(toplevel, applied.as_ref(), &effective, geo.size);
         }
         if effective != DecorationMode::Client {
             self.pending_ssd.insert(root.id());
@@ -270,18 +257,14 @@ impl DriftWm {
         // Widget side-effects fire only on first apply.
         if let Some(ref applied) = applied
             && !already_applied
+            && applied.widget
         {
-            if applied.widget {
-                self.enforce_below_windows();
-            }
-
-            if applied.widget {
-                self.stage.drop_from_focus_history(window);
-                if let Some(prev) = self.stage.focus_history().first().cloned() {
-                    let serial = SERIAL_COUNTER.next_serial();
-                    let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
-                    self.set_window_focus(focus, serial);
-                }
+            self.enforce_below_windows();
+            self.stage.drop_from_focus_history(window);
+            if let Some(prev) = self.stage.focus_history().first().cloned() {
+                let serial = SERIAL_COUNTER.next_serial();
+                let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
+                self.set_window_focus(focus, serial);
             }
         }
 
@@ -415,12 +398,12 @@ impl DriftWm {
     ///   1. Explicit window rule wins.
     ///   2. Otherwise honor xdg-decoration negotiation.
     ///   3. If client never bound xdg-decoration, default_mode.
-    fn map_decoration_mode(
+    fn mapping_decoration_mode(
         &self,
         window: &Window,
-        rule_explicit: Option<&DecorationMode>,
+        rule: Option<&AppliedWindowRule>,
     ) -> DecorationMode {
-        if let Some(m) = rule_explicit {
+        if let Some(m) = rule.and_then(|r| r.decoration.as_ref()) {
             m.clone()
         } else if let Some(toplevel) = window.toplevel() {
             use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
@@ -560,53 +543,50 @@ impl DriftWm {
         };
         (pos, at_cursor, behind_fullscreen)
     }
+}
 
-    /// The configure a placement pass ends on, carrying everything it resolved
-    /// for the client in one batch.
-    fn send_map_configure(
-        &self,
-        toplevel: &ToplevelSurface,
-        effective: &DecorationMode,
-        rule_forces_mode: bool,
-        is_widget: bool,
-        size: Size<i32, Logical>,
-    ) {
-        // Only overwrite wire mode when a rule forces it;
-        // otherwise the client's negotiated choice stands.
-        if rule_forces_mode {
-            let wire = decoration_mode_to_wire(effective);
+/// The configure a placement pass ends on, carrying everything it resolved
+/// for the client in one batch.
+fn send_map_configure(
+    toplevel: &ToplevelSurface,
+    rule: Option<&AppliedWindowRule>,
+    effective: &DecorationMode,
+    size: Size<i32, Logical>,
+) {
+    // Only overwrite wire mode when a rule forces it;
+    // otherwise the client's negotiated choice stands.
+    if rule.and_then(|r| r.decoration.as_ref()).is_some() {
+        let wire = decoration_mode_to_wire(effective);
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(wire);
+        });
+    }
+
+    // Sync Tiled hint. Skip for widgets (explicit
+    // pos/size) and `None` mode (truly bare); otherwise
+    // Tiled tells GTK et al. to drop their own shadow /
+    // rounded corners since we draw uniform chrome.
+    let skip_tiled = rule.is_some_and(|r| r.widget) || matches!(effective, DecorationMode::None);
+    if skip_tiled {
+        unset_tiled_states(toplevel);
+    } else {
+        set_tiled_states(toplevel);
+        // Send size alongside Tiled. SCTK (Alacritty)
+        // reads "Tiled + size=None" as "stay at current
+        // tile size" rather than "pick preferred";
+        // libadwaita can desync geometry from buffer size
+        // across the flip. Skip if already sized to
+        // avoid clobbering a rule-forced size or an
+        // ack'd configure.
+        let already_sized = toplevel.with_pending_state(|s| s.size.is_some());
+        if !already_sized {
             toplevel.with_pending_state(|state| {
-                state.decoration_mode = Some(wire);
+                state.size = Some(size);
             });
         }
-
-        // Sync Tiled hint. Skip for widgets (explicit
-        // pos/size) and `None` mode (truly bare); otherwise
-        // Tiled tells GTK et al. to drop their own shadow /
-        // rounded corners since we draw uniform chrome.
-        let skip_tiled = is_widget || matches!(effective, DecorationMode::None);
-        if skip_tiled {
-            unset_tiled_states(toplevel);
-        } else {
-            set_tiled_states(toplevel);
-            // Send size alongside Tiled. SCTK (Alacritty)
-            // reads "Tiled + size=None" as "stay at current
-            // tile size" rather than "pick preferred";
-            // libadwaita can desync geometry from buffer size
-            // across the flip. Skip if already sized to
-            // avoid clobbering a rule-forced size or an
-            // ack'd configure.
-            let already_sized = toplevel.with_pending_state(|s| s.size.is_some());
-            if !already_sized {
-                let current_size = size;
-                toplevel.with_pending_state(|state| {
-                    state.size = Some(current_size);
-                });
-            }
-        }
-
-        toplevel.send_configure();
     }
+
+    toplevel.send_configure();
 }
 
 /// Whether a window's map hands it the focus: its activation, the raise or
