@@ -1607,7 +1607,6 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
         "precondition: arming a target is not itself guarded"
     );
 
-    // The disarm on its own first.
     f.state().disarm_view_flight_on_fullscreen(&output);
     assert!(
         f.state().zoom_target().is_none(),
@@ -1616,7 +1615,6 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     assert!(f.state().camera_target().is_none());
     assert_eq!(f.state().zoom(), 1.0, "zoom itself never left the park");
 
-    // Then through the frame tick that runs it.
     f.state().zoom_to_anchored(0.5);
     f.state().tick_all_animations();
     assert!(
@@ -1628,10 +1626,9 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     f.state().exit_fullscreen_on(&output);
 }
 
-/// A fit parks its camera move on the window's frozen geometry animation, and
-/// the window tick is what releases it. Because that tick runs before the
-/// per-output camera step, the released move is armed and takes its first
-/// step in the same frame, one frame earlier than if the order were reversed.
+/// A fit parks its camera move on the window's frozen geometry animation until
+/// the window tick releases it. That tick runs before the viewport step, so the
+/// released move takes its first step in the same frame.
 #[test]
 fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
     let mut f = Fixture::new();
@@ -1676,8 +1673,7 @@ fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
 }
 
 /// The frame tick runs every output's flight, but only the output under the
-/// cursor carries the pointer along: a flight on another output moves that
-/// output's camera and leaves the pointer where it is.
+/// cursor carries the pointer along.
 #[test]
 fn a_camera_flight_on_an_inactive_output_advances_without_moving_the_pointer() {
     let mut f = Fixture::new();

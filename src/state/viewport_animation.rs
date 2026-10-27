@@ -429,11 +429,9 @@ impl DriftWm {
     }
 
     /// Drop `output`'s pending camera/zoom flight while it is fullscreen.
-    /// `set_camera_on` and `set_zoom_on` already refuse every write the ticks
-    /// make there, so the view stays parked without this; but a refused write
-    /// never brings the view to its target, so the arrival check that would
-    /// clear it never fires and the lerp would run for the whole fullscreen
-    /// session.
+    /// `set_camera_on` and `set_zoom_on` keep the view parked regardless, but a
+    /// refused write never reaches the target, so the arrival check never
+    /// clears it and the lerp would run for the whole fullscreen session.
     pub(crate) fn disarm_view_flight_on_fullscreen(&mut self, output: &Output) {
         if !self.is_output_fullscreen(output) {
             return;
@@ -444,10 +442,8 @@ impl DriftWm {
         os.zoom_animation_anchor = None;
     }
 
-    /// Run one frame's timed work: key repeat, the exec cursor, window
-    /// animations and every output's viewport, with `dt` the wall-clock time
-    /// since the last call (capped at 33 ms). Both render loops call it once
-    /// per frame, before composing any output.
+    /// Run one frame's timed work, with `dt` the wall-clock time since the last
+    /// call, capped at 33 ms. Call once per frame, before composing any output.
     pub fn tick_all_animations(&mut self) {
         let now = Instant::now();
         let dt = (now - self.last_animation_tick).min(Duration::from_millis(33));

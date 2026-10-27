@@ -72,8 +72,8 @@ fn exiting_fullscreen_stops_a_coasting_camera() {
         "a live pan would make the momentum ticks below no-ops"
     );
 
-    // The whole frame tick both render loops run; it takes its dt from the
-    // wall clock rather than a caller-supplied tick.
+    // The full frame tick, which takes its dt from the wall clock rather than
+    // a caller-supplied tick.
     for _ in 0..10 {
         f.state().tick_all_animations();
     }
