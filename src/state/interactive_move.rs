@@ -1,8 +1,8 @@
-//! The elements under a live interactive move grab: armed at grab install,
-//! disarmed at unset. Arming also takes every viewport out of flight, since a
-//! camera tick under the grab would drag the window from a motionless mouse.
-//! Also answers the wider "under any live grab" question, which adds a client
-//! resize, witnessed by its surface rather than by the move list.
+//! The elements under a live compositor grab — every move grab, plus a
+//! stand-in's resize grab: armed at grab install, disarmed at unset, and both
+//! ends reach the viewport. Also answers the wider "under any live grab"
+//! question, which adds a client resize, witnessed by its surface rather than
+//! by this list.
 
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
@@ -41,7 +41,7 @@ impl DriftWm {
         self.schedule_deferred_adoptions();
     }
 
-    /// Whether `element` is the target of a live move grab. Membership only —
+    /// Whether `element` is in `interactive_move`. Membership only —
     /// [`Self::element_under_interactive_grab`] is the wider question, since a
     /// client resize is witnessed by the surface rather than by this list.
     pub(crate) fn element_under_interactive_move(&self, element: &StageWindow) -> bool {

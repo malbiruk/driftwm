@@ -18,7 +18,7 @@ When changes bundle multiple concerns, merging becomes all-or-nothing — if I l
 
 **CI must pass** — `cargo fmt --check`, `cargo clippy`, `cargo build`, and `cargo test` run automatically on PRs.
 
-**Only state belongs in `src/state/mod.rs`** — the `DriftWm` fields, the types they're made of, and the routines that must enumerate every field. A new `impl DriftWm` method goes in the sibling module for the subsystem it serves.
+**Only state belongs in `src/state/mod.rs`** — the `DriftWm` fields, the types they're made of, and the routines that must enumerate every field. A new `impl DriftWm` method goes in the module for the subsystem it serves: a sibling under `src/state/`, or the `input/` or `handlers/` file that owns that subsystem.
 
 ## Blaming through reformats
 

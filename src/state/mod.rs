@@ -967,7 +967,7 @@ pub struct DriftWm {
     pub on_demand_layer: Option<WlSurface>,
     /// The active popup keyboard/pointer grab, if any. See [`PopupGrabState`].
     pub popup_grab: Option<PopupGrabState>,
-    /// Stage elements under an active interactive `MoveGrab`, tracked so the
+    /// Stage elements under a live `MoveGrab` or stand-in `ResizeGrab`, tracked so the
     /// relaunch adopt path and the animation start path can tell whether *this*
     /// element is being dragged right now — a plain "any grab active" check
     /// would wrongly block them while something else is being moved. Stand-ins

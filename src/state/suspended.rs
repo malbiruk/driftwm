@@ -196,7 +196,7 @@ impl DriftWm {
 impl DriftWm {
     /// Materialize a suspended window at `pos` (content top-left) sized `size`,
     /// raised to the top of the z-order. Production never constructs a suspended
-    /// element this way — chunk 4 owns conversion — so this exists only to
+    /// element this way — `convert_to_suspended` owns that — so this exists only to
     /// exercise rendering, hit-testing, and focus in isolation.
     pub fn insert_suspended_for_test(
         &mut self,
