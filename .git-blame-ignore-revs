@@ -35,3 +35,9 @@ f6ceb5f6a4ca275afbb1c1a0fd29875660cc9e0a
 478027b90e8c951f42391dba157bc4c66f392b03
 # Move the window frame geometry helpers into their own file
 217fd2ecc0bb2d5300db7d89e6be207906309858
+
+# Move first-commit placement out of the commit handler into state/map_pending.rs
+# Move the first-commit placement into its own state module
+d6157b853e3fba907dc2b8c654d6b543f9d677ea
+# Move the centre spawn seed beside the other placement positions
+f876d73474dabd9cc4d3e36da91ecafa65621fef
