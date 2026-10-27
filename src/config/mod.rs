@@ -121,6 +121,46 @@ fn shadowed_direction_bindings<K: Eq + Hash + Clone>(
     out
 }
 
+/// Merge each context's user table into `bindings`, in order. A `"none"`
+/// action unbinds the key in that context. The parsers return the complete
+/// warning text on failure. Returns every inserted binding as
+/// `(context, key, key spelling)`, in insertion order.
+fn merge_context_bindings<K: Eq + Hash + Clone, V>(
+    bindings: &mut ContextBindings<K, V>,
+    tables: [(BindingContext, Option<HashMap<String, String>>); 3],
+    parse_key: impl Fn(&str) -> Result<K, String>,
+    parse_value: impl Fn(&K, &str, &str) -> Result<V, String>,
+    errors: &mut Warnings,
+) -> Vec<(BindingContext, K, String)> {
+    let mut inserted = Vec::new();
+    for (ctx, table) in tables {
+        let Some(entries) = table else {
+            continue;
+        };
+        for (key_str, action_str) in &entries {
+            let key = match parse_key(key_str) {
+                Ok(key) => key,
+                Err(msg) => {
+                    collect_warn(errors, msg);
+                    continue;
+                }
+            };
+            if action_str == "none" {
+                bindings.remove(ctx, &key);
+                continue;
+            }
+            match parse_value(&key, key_str, action_str) {
+                Ok(value) => {
+                    inserted.push((ctx, key.clone(), key_str.clone()));
+                    bindings.insert(ctx, key, value);
+                }
+                Err(msg) => collect_warn(errors, msg),
+            }
+        }
+    }
+    inserted
+}
+
 /// The `[section]` sub-table name of a binding context (`on-window`, etc.).
 fn context_table(context: BindingContext) -> &'static str {
     match context {
@@ -623,37 +663,23 @@ impl Config {
         } else {
             default_mouse_bindings(mod_key)
         };
-        for (ctx, section) in [
-            (BindingContext::OnWindow, raw.mouse.on_window),
-            (BindingContext::OnCanvas, raw.mouse.on_canvas),
-            (BindingContext::Anywhere, raw.mouse.anywhere),
-        ] {
-            if let Some(entries) = section {
-                for (key_str, action_str) in &entries {
-                    match parse_mouse_binding(key_str, mod_key) {
-                        Ok(binding) => {
-                            if action_str == "none" {
-                                mouse_bindings.remove(ctx, &binding);
-                            } else {
-                                match parse_mouse_action(action_str) {
-                                    Ok(action) => {
-                                        mouse_bindings.insert(ctx, binding, action);
-                                    }
-                                    Err(e) => {
-                                        warn_and_collect!(
-                                            "config: invalid mouse action '{action_str}': {e}"
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn_and_collect!("config: invalid mouse binding '{key_str}': {e}")
-                        }
-                    }
-                }
-            }
-        }
+        merge_context_bindings(
+            &mut mouse_bindings,
+            [
+                (BindingContext::OnWindow, raw.mouse.on_window),
+                (BindingContext::OnCanvas, raw.mouse.on_canvas),
+                (BindingContext::Anywhere, raw.mouse.anywhere),
+            ],
+            |key| {
+                parse_mouse_binding(key, mod_key)
+                    .map_err(|e| format!("config: invalid mouse binding '{key}': {e}"))
+            },
+            |_, _, action| {
+                parse_mouse_action(action)
+                    .map_err(|e| format!("config: invalid mouse action '{action}': {e}"))
+            },
+            &mut errors,
+        );
 
         let mut gesture_bindings = if disable_gestures {
             ContextBindings::empty()
@@ -662,90 +688,53 @@ impl Config {
         };
         // (context, per-direction binding, original combo string) recorded here and
         // checked for base-swipe shadowing once all bindings are built.
-        let mut gesture_dir_candidates: Vec<(BindingContext, GestureBinding, String)> = Vec::new();
-        for (ctx, section) in [
-            (BindingContext::OnWindow, raw.gestures.on_window),
-            (BindingContext::OnCanvas, raw.gestures.on_canvas),
-            (BindingContext::Anywhere, raw.gestures.anywhere),
-        ] {
-            if let Some(entries) = section {
-                for (key_str, action_str) in &entries {
-                    match parse_gesture_binding(key_str, mod_key) {
-                        Ok(binding) => {
-                            if action_str == "none" {
-                                gesture_bindings.remove(ctx, &binding);
-                            } else {
-                                match parse_gesture_config_entry(&binding.trigger, action_str) {
-                                    Ok(entry) => {
-                                        if swipe_direction_fingers(&binding.trigger).is_some() {
-                                            gesture_dir_candidates.push((
-                                                ctx,
-                                                binding.clone(),
-                                                key_str.clone(),
-                                            ));
-                                        }
-                                        gesture_bindings.insert(ctx, binding, entry);
-                                    }
-                                    Err(e) => {
-                                        warn_and_collect!(
-                                            "config: invalid gesture binding '{key_str}' = '{action_str}': {e}"
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn_and_collect!("config: invalid gesture binding '{key_str}': {e}")
-                        }
-                    }
-                }
-            }
-        }
+        let gesture_dir_candidates: Vec<_> = merge_context_bindings(
+            &mut gesture_bindings,
+            [
+                (BindingContext::OnWindow, raw.gestures.on_window),
+                (BindingContext::OnCanvas, raw.gestures.on_canvas),
+                (BindingContext::Anywhere, raw.gestures.anywhere),
+            ],
+            |key| {
+                parse_gesture_binding(key, mod_key)
+                    .map_err(|e| format!("config: invalid gesture binding '{key}': {e}"))
+            },
+            |binding, key, action| {
+                parse_gesture_config_entry(&binding.trigger, action).map_err(|e| {
+                    format!("config: invalid gesture binding '{key}' = '{action}': {e}")
+                })
+            },
+            &mut errors,
+        )
+        .into_iter()
+        .filter(|(_, binding, _)| swipe_direction_fingers(&binding.trigger).is_some())
+        .collect();
 
         let mut touch_bindings = if disable_touch {
             ContextBindings::empty()
         } else {
             default_touch_bindings()
         };
-        let mut touch_dir_candidates: Vec<(BindingContext, GestureTrigger, String)> = Vec::new();
-        for (ctx, section) in [
-            (BindingContext::OnWindow, raw.touch.on_window),
-            (BindingContext::OnCanvas, raw.touch.on_canvas),
-            (BindingContext::Anywhere, raw.touch.anywhere),
-        ] {
-            if let Some(entries) = section {
-                for (key_str, action_str) in &entries {
-                    match parse_touch_trigger(key_str) {
-                        Ok(trigger) => {
-                            if action_str == "none" {
-                                touch_bindings.remove(ctx, &trigger);
-                            } else {
-                                match parse_touch_config_entry(&trigger, action_str) {
-                                    Ok(entry) => {
-                                        if swipe_direction_fingers(&trigger).is_some() {
-                                            touch_dir_candidates.push((
-                                                ctx,
-                                                trigger.clone(),
-                                                key_str.clone(),
-                                            ));
-                                        }
-                                        touch_bindings.insert(ctx, trigger, entry);
-                                    }
-                                    Err(e) => {
-                                        warn_and_collect!(
-                                            "config: invalid touch binding '{key_str}' = '{action_str}': {e}"
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn_and_collect!("config: invalid touch binding '{key_str}': {e}")
-                        }
-                    }
-                }
-            }
-        }
+        let touch_dir_candidates: Vec<_> = merge_context_bindings(
+            &mut touch_bindings,
+            [
+                (BindingContext::OnWindow, raw.touch.on_window),
+                (BindingContext::OnCanvas, raw.touch.on_canvas),
+                (BindingContext::Anywhere, raw.touch.anywhere),
+            ],
+            |key| {
+                parse_touch_trigger(key)
+                    .map_err(|e| format!("config: invalid touch binding '{key}': {e}"))
+            },
+            |trigger, key, action| {
+                parse_touch_config_entry(trigger, action)
+                    .map_err(|e| format!("config: invalid touch binding '{key}' = '{action}': {e}"))
+            },
+            &mut errors,
+        )
+        .into_iter()
+        .filter(|(_, trigger, _)| swipe_direction_fingers(trigger).is_some())
+        .collect();
 
         let gesture_shadows =
             shadowed_direction_bindings(&gesture_bindings, &gesture_dir_candidates, |b| {
