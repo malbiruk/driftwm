@@ -20,6 +20,28 @@ impl DriftWm {
         self.stage.fullscreen_on(&output.name()).is_some()
     }
 
+    /// True if `window` is currently fullscreen on some output.
+    pub fn is_window_fullscreen<Q>(&self, window: &Q) -> bool
+    where
+        StageWindow: PartialEq<Q>,
+    {
+        self.stage.is_fullscreen(window)
+    }
+
+    /// The fullscreen window on `output`, if any.
+    pub fn fullscreen_window_on(&self, output: &Output) -> Option<Window> {
+        self.stage
+            .fullscreen_on(&output.name())
+            .and_then(|fs| fs.window.client())
+            .cloned()
+    }
+
+    /// The fullscreen window on the active output, if any.
+    pub fn active_fullscreen_window(&self) -> Option<Window> {
+        self.active_output()
+            .and_then(|o| self.fullscreen_window_on(&o))
+    }
+
     /// Resolve which output a window should fullscreen onto. An already-fullscreen
     /// window re-asserting with no requested output stays on its current output;
     /// otherwise a window-rule `output` wins, then the client-requested output,
