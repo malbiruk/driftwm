@@ -1182,8 +1182,8 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
     }
 }
 
-/// Camera panned to (300, 200) at zoom 2, window kept on screen and above the
-/// pick-mode threshold: canvas != screen on both counts.
+/// Canvas != screen in both offset and scale, with a window at (400, 300) still
+/// on screen and the zoom above the pick-mode threshold.
 fn panned_and_zoomed_view(f: &mut Fixture) {
     f.state().with_output_state(|os| {
         os.zoom = 2.0;

@@ -188,8 +188,7 @@ pub struct ResizeGrab {
     /// frozen canvas point, so a camera flight armed after the grab installed
     /// slides the canvas under a still anchor instead of reading as drag input.
     /// The move grab deliberately does the opposite — a held window rides the
-    /// viewport. [`Self::new`] seeds both through the grab's own output, which
-    /// is not always the active one.
+    /// viewport.
     start_screen: Point<f64, Logical>,
     start_zoom: f64,
     last_clamped_location: Point<f64, Logical>,
@@ -433,14 +432,12 @@ impl ResizeGrab {
         }
     }
 
-    /// Pointer resize grab. The caller supplies the grab-start snapshot; the
-    /// drag state (last size, clamped location, snap, screen anchor) is derived
-    /// here. The anchor reads `output`'s live camera and zoom, so build this
-    /// after `begin_client_resize` / `arm_interactive_move` cancels any flight.
-    /// Pass the output the grab works on — the pin's output for a screen-pinned
-    /// window; through any other output the anchor lands off. `constraints` and
-    /// `locked_ratio` come from the caller because a stand-in has no client to
-    /// read them from (see [`MIN_SUSPENDED_SIZE`]).
+    /// Pointer resize grab. The screen anchor reads `output`'s live camera and
+    /// zoom, so build this after `begin_client_resize` / `arm_interactive_move`
+    /// cancels any flight, and pass the output the grab works on (the pin's
+    /// output for a screen-pinned window, which is not always the active one).
+    /// `constraints` and `locked_ratio` come from the caller because a stand-in
+    /// has no client to read them from (see [`MIN_SUSPENDED_SIZE`]).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         start_data: GrabStartData<DriftWm>,

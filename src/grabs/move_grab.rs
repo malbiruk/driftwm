@@ -109,8 +109,8 @@ impl MoveGrab {
     /// Touch-initiated move. `slots` is the number of fingers already down at
     /// grab start. Cluster members may be supplied for a hold-extended cluster
     /// move (the touch analogue of `Shift`-drag); pass an empty
-    /// `cluster_members` for a single-window move. Reuses the same snap/map
-    /// core as the pointer move. For a pin, use [`Self::new_pinned_touch`].
+    /// `cluster_members` for a single-window move. For a pin, use
+    /// [`Self::new_pinned_touch`].
     pub fn new_touch(
         touch_start: TouchGrabStartData<DriftWm>,
         target: impl Into<ClusterMember>,

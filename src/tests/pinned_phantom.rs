@@ -989,11 +989,10 @@ fn a_touch_move_from_a_pins_border_moves_the_pin_not_the_window_behind() {
     );
 }
 
-/// The finger keeps its offset to the pin's corner in *screen* space, so the pin
-/// lands exactly the finger's screen travel from where the swipe was recognized
-/// (the grab anchors there, past the dead zone), whatever the camera and zoom:
-/// a panned, zoomed view means a canvas-space slip in the grab's offset would
-/// show as a different final site.
+/// The pin moves by the finger's exact screen travel from where the swipe was
+/// recognized (the grab anchors there, past the dead zone), whatever the camera
+/// and zoom: under a panned, zoomed view a canvas-space slip in the grab's
+/// offset would land the pin elsewhere.
 #[test]
 fn a_touch_move_of_a_pin_follows_the_finger_by_its_exact_screen_travel() {
     let mut f = Fixture::with_config(config(PIN_RULE_WITH_TOUCH_MOVE));
