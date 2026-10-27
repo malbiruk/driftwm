@@ -665,7 +665,7 @@ fn install_client_resize_grab(
     cluster: crate::state::ClusterResizeSnapshot,
 ) {
     use crate::grabs::{ResizeGrab, SizeConstraints};
-    use crate::state::{ClusterMember, StageWindow};
+    use crate::state::StageWindow;
     use smithay::input::pointer::{Focus, GrabStartData};
 
     let initial_window_location = f
@@ -685,7 +685,7 @@ fn install_client_resize_grab(
             button: driftwm::config::BTN_LEFT,
             location: start,
         },
-        ClusterMember::Client(window.clone()),
+        window.clone(),
         edges,
         initial_window_location,
         initial_window_size,

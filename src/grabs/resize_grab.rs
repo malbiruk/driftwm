@@ -210,8 +210,9 @@ pub struct ResizeGrab {
     /// window's `screen_pos` at grab start. Pinned resize is client-only.
     pinned_initial_screen_pos: Option<Point<i32, Logical>>,
     /// Touch grab start data, present only for touch-initiated resizes. Mirrors
-    /// `MoveGrab`; `apply_resize` reads `start_data.location` so the
-    /// pointer and touch paths share one resize core.
+    /// `MoveGrab`; [`Self::new_touch`] seeds `start_data` and the screen anchor
+    /// from the touch point, so the pointer and touch paths share one resize
+    /// core.
     touch_start: Option<TouchGrabStartData<DriftWm>>,
     /// Fingers down for a touch resize; the grab unsets when this reaches zero,
     /// so a stray finger doesn't leak out of grab routing.
@@ -225,9 +226,7 @@ pub struct ResizeGrab {
 
 /// Project a canvas-space grab origin onto `output`'s screen space, returning it
 /// with that output's zoom — the seed for [`ResizeGrab::start_screen`] and
-/// [`ResizeGrab::start_zoom`]. `output` must be the one the grab will carry: a
-/// grab over a screen-pinned window takes the pin's output, and the anchor read
-/// through any other one lands hundreds of pixels off.
+/// [`ResizeGrab::start_zoom`].
 fn resize_screen_anchor(
     output: &Output,
     location: Point<f64, Logical>,
@@ -438,6 +437,10 @@ impl ResizeGrab {
     /// drag state (last size, clamped location, snap, screen anchor) is derived
     /// here. The anchor reads `output`'s live camera and zoom, so build this
     /// after `begin_client_resize` / `arm_interactive_move` cancels any flight.
+    /// Pass the output the grab works on — the pin's output for a screen-pinned
+    /// window; through any other output the anchor lands off. `constraints` and
+    /// `locked_ratio` come from the caller because a stand-in has no client to
+    /// read them from (see [`MIN_SUSPENDED_SIZE`]).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         start_data: GrabStartData<DriftWm>,
@@ -473,10 +476,9 @@ impl ResizeGrab {
         }
     }
 
-    /// Touch-initiated resize. The edge is fixed at grab start (chosen by where
-    /// the fingers landed); the drag drives the size from `touch_start.location`.
-    /// `constraints` and `locked_ratio` come from the caller because a stand-in
-    /// has no client to read them from (see [`MIN_SUSPENDED_SIZE`]).
+    /// Touch-initiated resize (see [`Self::new`]): the touch point is the grab
+    /// start, and `slots` is the fingers already down. The edge is fixed at grab
+    /// start, chosen by where the fingers landed.
     #[allow(clippy::too_many_arguments)]
     pub fn new_touch(
         touch_start: TouchGrabStartData<DriftWm>,

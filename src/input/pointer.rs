@@ -21,8 +21,8 @@ use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
-    CLICK_NAVIGATE_SLOP, ClusterMember, ClusterResizeSnapshot, DriftWm, FocusTarget,
-    PendingMiddleClick, PickTarget, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
+    CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, PendingMiddleClick,
+    PickTarget, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
 use driftwm::canvas::{self, CanvasPos, canvas_to_screen};
 use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
@@ -1183,7 +1183,7 @@ impl DriftWm {
             crate::grabs::SizeConstraints::for_suspended(self.suspended_chrome());
         let grab = ResizeGrab::new(
             start_data,
-            ClusterMember::Suspended(s.id),
+            s.id,
             edges,
             origin,
             size,
@@ -1489,7 +1489,7 @@ impl DriftWm {
         let locked_ratio = crate::grabs::locked_ratio_for(window, initial_window_size);
         let grab = ResizeGrab::new(
             start_data,
-            ClusterMember::Client(window.clone()),
+            window.clone(),
             edges,
             initial_window_location,
             initial_window_size,

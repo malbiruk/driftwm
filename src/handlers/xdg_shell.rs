@@ -1,7 +1,6 @@
 use crate::grabs::{MoveGrab, ResizeGrab};
 use crate::state::{
-    ClusterMember, DriftWm, FocusTarget, NavZoom, PopupGrabState, StageWindow, output_logical_size,
-    output_state,
+    DriftWm, FocusTarget, NavZoom, PopupGrabState, StageWindow, output_logical_size, output_state,
 };
 use crate::surface_tree::focus_belongs_to_toplevel;
 use driftwm::window_ext::WindowExt;
@@ -594,7 +593,7 @@ impl XdgShellHandler for DriftWm {
         let grab_output = pinned_output.unwrap_or(output);
         let grab = ResizeGrab::new(
             start_data,
-            ClusterMember::Client(window),
+            window,
             edges,
             initial_window_location,
             initial_window_size,
