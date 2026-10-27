@@ -596,15 +596,12 @@ impl DriftWm {
         }
     }
 
-    /// Drop `output`'s pending camera/zoom flight while it is fullscreen. The
-    /// camera write is already guarded by `set_camera_on`, but a zoom target
-    /// left armed is never reached by the arrival check that would clear it,
-    /// so on winit the lerp would run for the whole fullscreen session.
-    ///
-    /// Call position is load-bearing, not stylistic: it must precede the zoom
-    /// tick. udev's `tick_zoom_animation_on` writes `os.zoom` directly rather
-    /// than through the guarded setter, so a disarm sequenced after it would let
-    /// the zoom leave the park and draw the parked window scaled.
+    /// Drop `output`'s pending camera/zoom flight while it is fullscreen.
+    /// `set_camera_on` and `set_zoom_on` already refuse every write the ticks
+    /// make there, so the view stays parked without this; but a refused write
+    /// never brings the view to its target, so the arrival check that would
+    /// clear it never fires and on winit the lerp would run for the whole
+    /// fullscreen session.
     pub(crate) fn disarm_view_flight_on_fullscreen(&mut self, output: &Output) {
         if !self.is_output_fullscreen(output) {
             return;
@@ -747,17 +744,13 @@ impl DriftWm {
 
         let dz = target - old_zoom;
         let zoom_close = dz.abs() < 0.001;
-        {
-            let mut os = output_state(output);
-            if zoom_close {
-                os.zoom = target;
-                if anim_anchor.is_none() {
-                    os.zoom_target = None;
-                }
-                drop(os);
-            } else {
-                os.zoom = old_zoom + dz * factor;
+        if zoom_close {
+            self.set_zoom_on(output, target);
+            if anim_anchor.is_none() {
+                output_state(output).zoom_target = None;
             }
+        } else {
+            self.set_zoom_on(output, old_zoom + dz * factor);
         }
 
         if let Some(anchor) = anim_anchor {
