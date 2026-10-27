@@ -637,3 +637,142 @@ fn a_subsurfaces_opaque_region_is_capped_independently() {
         None
     );
 }
+
+/// A `fullscreen = true` rule sends the window into fullscreen as it first maps.
+#[test]
+fn fullscreen_rule_fullscreens_the_window_on_its_first_map() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "fs"
+fullscreen = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    map_window(&mut f, id, "fs", (400, 300));
+
+    let window = window_by_app_id(&mut f, "fs").unwrap();
+    assert!(f.state().is_window_fullscreen(&window));
+}
+
+/// Every configure the client has seen so far, joined.
+fn all_configures(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) -> String {
+    f.client(id).window(surface).format_recent_configures()
+}
+
+/// A widget has an explicit position and size and is not tiled by the
+/// compositor, so none of its configures carries the Tiled states a plain
+/// window gets.
+#[test]
+fn widget_rule_window_is_never_told_it_is_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let surface = map_window(&mut f, id, "widget", (200, 100));
+
+    let configures = all_configures(&mut f, id, &surface);
+    assert!(
+        !configures.contains("Tiled"),
+        "a widget must not be configured tiled, got:\n{configures}"
+    );
+}
+
+/// `decoration = "none"` is a bare window: the compositor draws nothing around
+/// it, so it must not tell the client it is tiled either.
+#[test]
+fn decoration_none_window_is_never_told_it_is_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "bare"
+decoration = "none"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let surface = map_window(&mut f, id, "bare", (400, 300));
+
+    let configures = all_configures(&mut f, id, &surface);
+    assert!(
+        !configures.contains("Tiled"),
+        "an undecorated window must not be configured tiled, got:\n{configures}"
+    );
+}
+
+/// A widget whose rule only starts matching at the first sized commit (here a
+/// title the client sets after its initial commit) maps behind the windows
+/// already there, wallpaper-like, instead of landing on top of them.
+#[test]
+fn widget_rule_matched_at_the_first_sized_commit_maps_below_an_existing_window() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+title = "ready"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "normal", (400, 300));
+
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id("widget");
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_title("ready");
+    window.set_size(200, 100);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    // `windows()` runs bottom to top.
+    let z = |f: &mut Fixture, w: &smithay::desktop::Window| {
+        f.state().stage.windows().position(|e| e == w).unwrap()
+    };
+    assert!(z(&mut f, &widget) < z(&mut f, &normal));
+}
+
+/// A screen-pinned widget takes neither the keyboard nor the Activated hint
+/// when it maps: the widget gate holds inside the pinned arm too.
+#[test]
+fn pinned_widget_rule_does_not_take_focus_or_activation() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "hud"
+pinned_to_screen = true
+widget = true
+size = [320, 240]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    map_window(&mut f, id, "hud", (320, 240));
+    let hud = window_by_app_id(&mut f, "hud").unwrap();
+
+    assert!(f.state().stage.pin_of(&hud).is_some(), "precondition");
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&normal)));
+    assert!(is_activated(&normal));
+    assert!(!is_activated(&hud));
+}
