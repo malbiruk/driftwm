@@ -1,7 +1,6 @@
 //! Real pointer motion: the absolute and relative handlers with their locked
 //! session, pointer-lock and confine arms, plus hot corners and cursor
-//! edge-pan. The pick and delivery the handlers end in live in
-//! `pointer_focus.rs`.
+//! edge-pan.
 
 use smithay::backend::input::{Event, InputBackend, PointerMotionEvent};
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
