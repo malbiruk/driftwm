@@ -1136,8 +1136,8 @@ fn lock_and_unlock_convert_the_stored_pointer_location_between_screen_and_canvas
 
 /// The mouse rested on a bar before the lock, and the lock path runs no hit
 /// test, so a touch on the lock screen finds `pointer_over` still at a stale
-/// `Layer`. The touch has to overwrite it: a live gesture grab reads
-/// `is_screen_space()` to decide the new slot's screen delta.
+/// `Layer`. The touch lands on the lock surface, neither a layer nor a pin, and
+/// has to record that the way a touch hit test would.
 #[test]
 fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer_nor_screen_space()
 {
