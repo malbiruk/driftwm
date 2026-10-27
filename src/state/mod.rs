@@ -1283,19 +1283,6 @@ impl DriftWm {
         self.flush_middle_click(pending.press_time, pending.release_time);
     }
 
-    /// Bounding box of a mapped window in canvas coordinates: `window.bbox_with_popups()`
-    /// (which includes popup/subsurface overhang) placed at the stage position.
-    /// Mirrors `Space::element_bbox`.
-    pub(crate) fn window_bbox_with_popups(
-        &self,
-        window: &Window,
-    ) -> Option<smithay::utils::Rectangle<i32, Logical>> {
-        let pos = self.stage.position_of(window)?;
-        let mut bbox = window.bbox_with_popups();
-        bbox.loc += pos - window.geometry().loc;
-        Some(bbox)
-    }
-
     /// True if `window` is pinned to an output's screen space.
     pub fn is_pinned<Q>(&self, window: &Q) -> bool
     where
