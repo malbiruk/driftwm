@@ -22,6 +22,7 @@ mod init;
 mod keyboard_focus;
 mod keyboard_snap;
 mod layers;
+mod map_pending;
 mod membership;
 mod navigation;
 mod output;
