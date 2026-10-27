@@ -1,3 +1,7 @@
+//! Relaunching a stand-in's app: the spawn under a compositor-minted activation
+//! token, the pending relaunch (single owner of the token and the "launching…"
+//! label), and the match of a newly mapped window back to its stand-in.
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

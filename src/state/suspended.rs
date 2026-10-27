@@ -1,11 +1,8 @@
-//! Interaction and lifecycle for suspended windows (the compositor-drawn
-//! stand-ins left behind when a window is suspended). Rendering lives in the
-//! render module; this is focus, relaunch, and dismissal.
-//!
-//! Relaunch mints an activation token to spawn the app, then adopts the
-//! returning window into the stand-in's slot; the pending-launch state (which
-//! [`DriftWm::is_suspended_launching`] reads for the "launching…" label) is the
-//! single owner, on `DriftWm`.
+//! Lookup, focus, centring and dismissal of suspended windows (the
+//! compositor-drawn stand-ins left behind when a window is suspended).
+//! Rendering lives in the render module; turning a window into a stand-in in
+//! `suspend_conversion.rs`, relaunching its app in `relaunch.rs`, and the
+//! returning window taking its slot in `adoption.rs`.
 
 use std::rc::Rc;
 

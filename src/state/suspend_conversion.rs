@@ -1,3 +1,7 @@
+//! Turning a closing window into a suspended stand-in: the `suspend-window`
+//! action and its marks, the unmap snapshot a markless close relies on, the
+//! `suspend_on_close` decision and identity lookup, and the conversion itself.
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 

@@ -1,6 +1,8 @@
 //! The elements under a live interactive move grab: armed at grab install,
 //! disarmed at unset. Arming also takes every viewport out of flight, since a
 //! camera tick under the grab would drag the window from a motionless mouse.
+//! Also answers the wider "under any live grab" question, which adds a client
+//! resize, witnessed by its surface rather than by the move list.
 
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;

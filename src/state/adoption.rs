@@ -1,3 +1,7 @@
+//! A relaunched window taking its stand-in's slot: the adopt itself, and the
+//! stash that defers it while a live grab drives either side, keeping a
+//! first-commit window hidden until the stash lands or is reclaimed.
+
 use smithay::desktop::Window;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::Resource;
