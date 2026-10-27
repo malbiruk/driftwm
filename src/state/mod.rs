@@ -1210,23 +1210,6 @@ pub(crate) fn client_is_unrestricted(client: &smithay::reexports::wayland_server
 }
 
 impl DriftWm {
-    /// Drop dead inhibitors and tell idle-notifier whether any *visible*
-    /// inhibitor surface is scanning out. Hidden inhibitors don't count —
-    /// otherwise a backgrounded browser tab would keep the screen awake.
-    pub fn refresh_idle_inhibit(&mut self) {
-        use smithay::desktop::utils::surface_primary_scanout_output;
-        use smithay::wayland::compositor::with_states;
-
-        self.idle_inhibiting_surfaces.retain(|s| s.is_alive());
-
-        let is_inhibited = self.idle_inhibiting_surfaces.iter().any(|surface| {
-            with_states(surface, |states| {
-                surface_primary_scanout_output(surface, states).is_some()
-            })
-        });
-        self.idle_notifier_state.set_is_inhibited(is_inhibited);
-    }
-
     /// Take every output's viewport out of flight — camera target, zoom target,
     /// zoom anchor and momentum — and record `target` as under a fresh
     /// interactive move grab. Called at grab install (not first motion) so a
