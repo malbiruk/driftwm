@@ -1178,3 +1178,107 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
         release(&mut f);
     }
 }
+
+/// Camera panned to (300, 200) at zoom 2, window kept on screen and above the
+/// pick-mode threshold: canvas != screen on both counts.
+fn panned_and_zoomed_view(f: &mut Fixture) {
+    f.state().with_output_state(|os| {
+        os.zoom = 2.0;
+        os.camera = Point::from((300.0, 200.0));
+    });
+}
+
+/// The canvas point shown at output-relative screen point `s` in
+/// [`panned_and_zoomed_view`].
+fn canvas_at(s: Point<f64, Logical>) -> Point<f64, Logical> {
+    pt(300.0 + s.x / 2.0, 200.0 + s.y / 2.0)
+}
+
+/// The client's own `xdg_toplevel.resize` anchors the drag on the screen point
+/// the press landed at, and measures the drag in screen px over the grab's
+/// zoom: 60px left and 40px up on screen at zoom 2 grows a top-left drag by
+/// 30x20 canvas px, and the commit moves the window's corner by the same.
+#[test]
+fn a_client_requested_resize_measures_the_drag_through_the_camera_and_zoom() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let csurface = map_window(&mut f, id, "c", (400, 300));
+    let window = window_by_app_id(&mut f, "c").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((400, 300)),
+        true,
+    );
+    panned_and_zoomed_view(&mut f);
+
+    // The window's top-left corner is at screen (200, 200).
+    press_over(&mut f, &window, canvas_at(pt(210.0, 210.0)));
+    f.client(id).window(&csurface).resize(
+        wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft,
+        1,
+    );
+    f.double_roundtrip(id);
+    motion(&mut f, canvas_at(pt(150.0, 170.0)));
+    f.double_roundtrip(id);
+
+    let configured = f
+        .client(id)
+        .window(&csurface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .size;
+    assert_eq!(configured, (430, 320));
+
+    adopt_last_configure(&mut f, id, &csurface);
+    assert_eq!(
+        f.state()
+            .stage
+            .position_of(&StageWindow::Client(window.clone())),
+        Some(Point::from((370, 280))),
+    );
+    release(&mut f);
+}
+
+/// A pinned window resized through the client's own request is measured in raw
+/// output-relative screen px (a pin ignores the camera and zoom), and the commit
+/// moves the pin site, not a canvas location.
+#[test]
+fn a_client_requested_resize_of_a_pin_measures_the_drag_in_screen_pixels() {
+    let mut f = Fixture::with_config(config_pinned());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let csurface = map_window(&mut f, id, "pin", (400, 300));
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    let site = f.state().stage.pin_of(&window).unwrap().screen_pos;
+    panned_and_zoomed_view(&mut f);
+
+    let corner = pt(site.x as f64 + 5.0, site.y as f64 + 5.0);
+    press_over(&mut f, &window, canvas_at(corner));
+    f.client(id).window(&csurface).resize(
+        wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft,
+        1,
+    );
+    f.double_roundtrip(id);
+    motion(&mut f, canvas_at(corner - pt(30.0, 20.0)));
+    f.double_roundtrip(id);
+
+    let configured = f
+        .client(id)
+        .window(&csurface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .size;
+    assert_eq!(configured, (430, 320));
+
+    adopt_last_configure(&mut f, id, &csurface);
+    assert_eq!(
+        f.state().stage.pin_of(&window).unwrap().screen_pos,
+        site - Point::from((30, 20)),
+    );
+    release(&mut f);
+}
