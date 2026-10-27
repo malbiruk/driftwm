@@ -1,7 +1,7 @@
 use crate::grabs::{MoveGrab, ResizeGrab};
 use crate::state::{
-    ClusterMember, DriftWm, FocusTarget, NavZoom, PopupGrabState, StageWindow, output_logical_size,
-    output_state,
+    ClusterMember, DriftWm, FocusTarget, MapPending, NavZoom, PopupGrabState, StageWindow,
+    output_logical_size, output_state,
 };
 use crate::surface_tree::focus_belongs_to_toplevel;
 use driftwm::window_ext::WindowExt;
@@ -44,7 +44,7 @@ impl XdgShellHandler for DriftWm {
         let window = Window::new_wayland_window(surface);
 
         // Place at screen center (no size offset — size unknown until first commit).
-        // The pending_center set will trigger proper centering once size is known.
+        // The `map_pending` entry will trigger proper centering once size is known.
         let pos = self
             .active_output()
             .and_then(|o| self.space.output_geometry(&o))
@@ -60,12 +60,13 @@ impl XdgShellHandler for DriftWm {
 
         // Snapshot the focus anchor so `auto_placement_pos` can anchor a new
         // window beside it once mapping steals focus; see `focused_anchor_element`.
-        let prev_focus = self.focused_anchor_element();
-        self.auto_anchor_snapshot
-            .insert(wl_surface.clone(), prev_focus);
+        // Read before `map_window`: a focus intent still naming this wl_surface,
+        // left by a toplevel that died on it, would then resolve to the new
+        // window itself.
+        let anchor = self.focused_anchor_element();
 
-        // Initial configure is deferred to ensure_initial_configure in
-        // compositor.rs first-commit handler so rule-resolved state (size,
+        // Initial configure is deferred to the first commit, whose placement
+        // pass (`place_new_window`) sends it, so rule-resolved state (size,
         // decoration_mode, tiled) can be batched into a single configure.
         // Sending one here would produce a configure with unresolved state,
         // and a second on first commit — SDL2/SCTK clients have historically
@@ -83,7 +84,13 @@ impl XdgShellHandler for DriftWm {
         // Focus is delivered once mapped, on first commit; activation is
         // likewise deferred to that commit so it can ride the placement
         // configure instead of arriving as a premature standalone one.
-        self.pending_center.insert(wl_surface);
+        self.map_pending.insert(
+            wl_surface,
+            MapPending {
+                anchor,
+                ..Default::default()
+            },
+        );
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

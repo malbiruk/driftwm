@@ -68,7 +68,7 @@ fn insert_suspended(
 }
 
 /// First half of a client toplevel's map: create + set app_id + commit (no
-/// buffer). The window is in `pending_center` at zero size.
+/// buffer). The window is in `map_pending` at zero size.
 fn begin_window(f: &mut Fixture, cid: ClientId, app_id: &str) -> ClientSurface {
     let window = f.client(cid).create_window();
     let surface = window.surface.clone();
@@ -1848,7 +1848,7 @@ struct DeferredAdoptCase<'a> {
     /// is the only pass.)
     size_pass: Option<(u16, u16)>,
     /// Runs between the two placement passes, where the surface is back in
-    /// `pending_center` and a client request queues instead of applying.
+    /// `map_pending` and a client request queues instead of applying.
     before_size_pass: fn(&mut Fixture, ClientId, &ClientSurface),
     /// Set when `rules` makes the window a widget, which leaves the camera
     /// assertion below no work: the whole navigate block is skipped for a
@@ -2048,7 +2048,7 @@ fn a_client_queued_fullscreen_loses_to_a_deferred_first_commit_adopt() {
 }
 
 /// The same request landing *between* the two placement passes: the forced-size
-/// configure puts the surface back in `pending_center`, so it queues exactly as a
+/// configure puts the surface back in `map_pending`, so it queues exactly as a
 /// pre-first-buffer one does and the second pass would apply it.
 #[test]
 fn a_fullscreen_queued_between_placement_passes_loses_to_a_deferred_adopt() {
@@ -2794,15 +2794,11 @@ fn auto_placement_reserves_no_ground_for_a_hidden_adopt() {
     let hidden = mapped_client(&mut f, "myapp").unwrap();
 
     let auto_pos = |f: &mut Fixture, placing: &smithay::desktop::Window| {
-        let s = server_surface(placing);
-        f.state()
-            .auto_anchor_snapshot
-            .insert(s, Some(anchor_elem.clone()));
         let chrome = f
             .state()
             .element_chrome(&StageWindow::Client(placing.clone()));
         f.state()
-            .auto_placement_pos(placing, Size::from((300, 200)), chrome)
+            .auto_placement_pos(placing, Some(&anchor_elem), Size::from((300, 200)), chrome)
     };
 
     let slot = auto_pos(&mut f, &placing).expect("auto placement docks beside the anchor");

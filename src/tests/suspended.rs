@@ -1143,15 +1143,13 @@ fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
     let id = f.add_client();
     map_window(&mut f, id, "placing", (200, 200));
     let placing = window_by_app_id(&mut f, "placing").unwrap();
-    let surface = super::server_surface(&placing);
-    f.state().auto_anchor_snapshot.insert(surface, anchor);
 
     let chrome = f
         .state()
         .element_chrome(&StageWindow::Client(placing.clone()));
     let (x, y) = f
         .state()
-        .auto_placement_pos(&placing, Size::from((200, 200)), chrome)
+        .auto_placement_pos(&placing, anchor.as_ref(), Size::from((200, 200)), chrome)
         .expect("auto placement anchored on the stand-in");
 
     // Seat the new window and compare frames: docked gap-adjacent, not overlapping.
@@ -1201,8 +1199,6 @@ fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
     let id = f.add_client();
     map_window(&mut f, id, "placing", (200, 200));
     let placing = window_by_app_id(&mut f, "placing").unwrap();
-    let surface = super::server_surface(&placing);
-    f.state().auto_anchor_snapshot.insert(surface, anchor);
 
     // The stand-in vanishes before the new window's placement runs.
     f.state().dismiss_suspended(sid);
@@ -1212,7 +1208,7 @@ fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
         .element_chrome(&StageWindow::Client(placing.clone()));
     assert!(
         f.state()
-            .auto_placement_pos(&placing, Size::from((200, 200)), chrome)
+            .auto_placement_pos(&placing, anchor.as_ref(), Size::from((200, 200)), chrome)
             .is_none(),
         "a dismissed stand-in anchor falls back to center placement"
     );

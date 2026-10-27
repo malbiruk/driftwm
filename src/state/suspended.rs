@@ -285,17 +285,17 @@ impl DriftWm {
     }
 
     /// The suspended window a freshly-mapped relaunched `window` should adopt,
-    /// resolving both match signals. Signal A: an activation-token stash for
-    /// this exact surface (authoritative — a stale stash means normal
+    /// resolving both match signals. Signal A: `stashed`, the activation-token
+    /// stash for this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
     /// oldest pending relaunch of the same app whose 5s fallback window is still
-    /// open. Consumes the Signal-A stash.
+    /// open.
     pub(crate) fn adoption_target(
-        &mut self,
-        root: &WlSurface,
+        &self,
+        stashed: Option<SuspendedId>,
         window: &Window,
     ) -> Option<SuspendedId> {
-        if let Some(sid) = self.pending_adoptions.remove(root) {
+        if let Some(sid) = stashed {
             return (self.pending_relaunches.contains_key(&sid)
                 && self.find_suspended(sid).is_some())
             .then_some(sid);
@@ -462,7 +462,7 @@ impl DriftWm {
     ///
     /// Only the first-commit origin hides: the activation origin defers an
     /// *already placed* window (the flush's own re-check aside, the handler
-    /// stashes only when the surface has left `pending_center`), which the user
+    /// stashes only when the surface has left `map_pending`), which the user
     /// has been looking at — and possibly dragging — all along.
     ///
     /// The stash itself is the flag, so nothing can desync from the reveal.
@@ -492,7 +492,7 @@ impl DriftWm {
     /// nothing is drawn at. Both queues are applied by whoever clears the
     /// condition, the placement or the reveal.
     pub(crate) fn queues_geometry_request(&self, surface: &WlSurface) -> bool {
-        self.pending_center.contains(surface) || self.root_hidden_by_deferred_adopt(surface)
+        self.map_pending.contains_key(surface) || self.root_hidden_by_deferred_adopt(surface)
     }
 
     /// Put a window the stash was hiding back on screen at the placement it has

@@ -107,8 +107,7 @@ impl DriftWm {
         // Captured close pixels are consumed at teardown; drop any that outlive
         // their surface (never-closed hide-to-tray captures, skipped animations).
         self.close_pixels.remove(&id);
-        self.pending_center.remove(surface);
-        self.pending_size.remove(surface);
+        self.map_pending.remove(surface);
         self.pending_fit.remove(surface);
         self.pending_fullscreen.remove(surface);
         // blur_cache is keyed per output, so drop every output's entry for this surface.
@@ -127,8 +126,9 @@ impl DriftWm {
         // A relaunched surface that died before adoption — waiting for its first
         // commit, or for the grab holding the adopt back — must not leave either
         // stash behind (the pending relaunch itself is keyed by suspended id and
-        // GC'd on its own deadline).
-        self.pending_adoptions.remove(surface);
+        // GC'd on its own deadline). The first went with the `map_pending` entry
+        // above.
+        //
         // Drained through the reveal like every other exit from the stash, so no
         // path can leave a window hidden for an adopt that will never come. It
         // runs *after* the removals above and would write some of them back —
@@ -143,15 +143,17 @@ impl DriftWm {
             let entry = self.deferred_adoptions.remove(idx);
             self.reveal_deferred_adopt(&entry.root, entry.origin, RevealCause::Abandoned);
         }
-        self.auto_anchor_snapshot.remove(surface);
-        // Drop snapshots pointing at the destroyed surface as their anchor.
-        // Keep `None`-anchor entries (user had no focus) and stand-in anchors
-        // (no surface — never the destroyed one).
-        self.auto_anchor_snapshot
-            .retain(|_, anchor| match anchor.as_ref() {
-                None => true,
-                Some(w) => w.wl_surface().is_none_or(|s| &*s != surface),
-            });
+        // Forget the destroyed surface wherever it is a pending window's
+        // anchor. Stand-in anchors have no surface, so they never are.
+        for pending in self.map_pending.values_mut() {
+            if pending
+                .anchor
+                .as_ref()
+                .is_some_and(|w| w.wl_surface().is_some_and(|s| &*s == surface))
+            {
+                pending.anchor = None;
+            }
+        }
     }
 
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {

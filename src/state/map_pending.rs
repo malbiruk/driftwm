@@ -1,3 +1,8 @@
+//! A toplevel between `new_toplevel` and the commit that places it: what it
+//! gathers meanwhile ([`MapPending`]) and the placement pass that spends it.
+//! One entry per surface, so the "not placed yet" flag and the state it guards
+//! can't drift apart.
+
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -8,13 +13,39 @@ use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
-use crate::state::{DriftWm, FocusTarget, NavZoom, StageWindow};
+use crate::state::{DriftWm, FocusTarget, NavZoom, StageWindow, SuspendedId};
+
+/// What a toplevel gathers before its placement pass, keyed by its root surface
+/// in [`DriftWm::map_pending`]. The entry's presence is what marks the window
+/// as still awaiting placement.
+#[derive(Debug, Default)]
+pub struct MapPending {
+    /// The focus at `new_toplevel` time — the live window or stand-in the user
+    /// was working with — which auto placement docks beside and
+    /// behind-fullscreen placement takes its output from. `None` when nothing
+    /// was focused (e.g. empty canvas was clicked) or once the anchor's surface
+    /// has died.
+    pub anchor: Option<StageWindow>,
+    /// A `size` rule has configured its size, so the follow-up pass doesn't
+    /// force it again and the user can still resize.
+    pub size_forced: bool,
+    /// The suspended window this surface's relaunch token named, presented
+    /// before placement; consumed by the first sized pass.
+    pub adoption: Option<SuspendedId>,
+}
 
 impl DriftWm {
     /// Place a toplevel on a commit that finds it awaiting placement: resolve
     /// its window rules, adopt a relaunched stand-in's slot or pick its spawn
-    /// position, and send the configure that carries it all.
-    pub(crate) fn place_new_window(&mut self, window: Window, root: WlSurface) {
+    /// position, and send the configure that carries it all. Takes the
+    /// window's [`MapPending`] entry, and puts it back when this pass can't
+    /// finish the placement.
+    pub(crate) fn place_new_window(
+        &mut self,
+        window: Window,
+        root: WlSurface,
+        mut pending: MapPending,
+    ) {
         let geo = window.geometry();
         let has_size = geo.size.w > 0 && geo.size.h > 0;
         let is_fullscreen = self.stage.is_fullscreen(&window);
@@ -24,7 +55,7 @@ impl DriftWm {
         // being placed fresh. Resolved (and the token stash
         // consumed) here so it precedes all placement below.
         let mut adopted_sid = if has_size {
-            self.adoption_target(&root, &window)
+            self.adoption_target(pending.adoption.take(), &window)
         } else {
             None
         };
@@ -63,7 +94,7 @@ impl DriftWm {
         let hidden_for_adopt = self.root_hidden_by_deferred_adopt(&root);
         if hidden_for_adopt {
             // The client's own startup fullscreen/fit goes too, on
-            // every pass: `pending_center` is set again between
+            // every pass: `map_pending` holds it again between
             // passes, so a request arriving there queues rather than
             // applying. Unlike the immediate adopt's drop
             // (which trades the request for the slot the window does
@@ -173,7 +204,7 @@ impl DriftWm {
         // One-shot: when a rule forces a size, first commit
         // arrives at the client's preferred size; configure with
         // the rule size and defer positioning/decoration/nav to
-        // the follow-up commit. `pending_size` gate prevents
+        // the follow-up commit. `size_forced` gate prevents
         // re-forcing later, so the user can still resize.
         let mut force_pending = false;
 
@@ -192,7 +223,7 @@ impl DriftWm {
             self.pending_fit.remove(&root);
         } else if let Some(ref applied) = applied
             && let Some((w, h)) = applied.size
-            && self.pending_size.insert(root.clone())
+            && !pending.size_forced
         {
             if let Some(toplevel) = window.toplevel() {
                 // The rule names a visual frame; configure the content
@@ -206,10 +237,8 @@ impl DriftWm {
                     state.size = Some(content);
                 });
                 toplevel.send_configure();
-                self.pending_center.insert(root.clone());
+                pending.size_forced = true;
                 force_pending = true;
-            } else {
-                self.pending_size.remove(&root);
             }
         } else if !hidden_for_adopt
             && applied.as_ref().is_some_and(|a| a.pinned_to_screen)
@@ -295,7 +324,12 @@ impl DriftWm {
                 // center placement handled here: a new window must
                 // never land on top of a fullscreen window on its own
                 // output.
-                let bg_pos = self.fullscreen_background_pos(&window, geo.size, chrome);
+                let bg_pos = self.fullscreen_background_pos(
+                    &window,
+                    pending.anchor.as_ref(),
+                    geo.size,
+                    chrome,
+                );
                 place_in_background = bg_pos.is_some();
                 let cursor_pos = if bg_pos.is_none()
                     && matches!(
@@ -313,7 +347,7 @@ impl DriftWm {
                         self.config.window_placement,
                         driftwm::config::WindowPlacement::Auto
                     ) {
-                    self.auto_placement_pos(&window, geo.size, chrome)
+                    self.auto_placement_pos(&window, pending.anchor.as_ref(), geo.size, chrome)
                 } else {
                     None
                 };
@@ -495,9 +529,6 @@ impl DriftWm {
                 self.cursor.cursor_status =
                     smithay::input::pointer::CursorImageStatus::default_named();
             }
-            self.pending_size.remove(&root);
-            // Snapshot is one-shot; later commits use mapped state.
-            self.auto_anchor_snapshot.remove(&root);
             if adopted_sid.is_none() {
                 // Cache the auto-placed (pre-fit/-fullscreen) rect.
                 // `fit_window_snapped` overwrites with the post-fit
@@ -518,8 +549,14 @@ impl DriftWm {
 
                 self.apply_queued_geometry_request(&root);
             }
-        } else if !has_size {
-            self.pending_center.insert(root.clone());
+        }
+
+        // A pass the tail above didn't finish keeps the window awaiting
+        // placement: a zero-size commit, or a `size` rule's roundtrip. Not keyed
+        // on `size_forced`, which stays set through the follow-up pass that does
+        // finish.
+        if !has_size || force_pending {
+            self.map_pending.insert(root.clone(), pending);
         }
     }
 }
