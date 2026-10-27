@@ -5,7 +5,7 @@
 //! square activation zone, the per-output entry latch (including its single
 //! cross-output slot), and the fullscreen/dragging suppression rules.
 //! `advance_hot_corner_latch` itself already has direct unit tests in
-//! `src/input/mod.rs` (`hot_corner_tests`).
+//! `src/input/motion.rs` (`hot_corner_tests`).
 
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};

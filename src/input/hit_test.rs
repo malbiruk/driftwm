@@ -1,3 +1,8 @@
+//! What is under a point: the z-order walks over layer surfaces, screen-pinned
+//! windows, canvas windows with their compositor chrome, and suspended
+//! stand-ins. Read-only queries — pointer focus, bindings and touch each build
+//! their own decision on top of them.
+
 use smithay::desktop::space::SpaceElement;
 use smithay::desktop::{Window, WindowSurfaceType};
 use smithay::reexports::wayland_server::Resource;

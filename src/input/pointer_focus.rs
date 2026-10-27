@@ -1,3 +1,9 @@
+//! Who gets the pointer: the focus cascade, delivery through whatever grab is
+//! live, the pull that re-seats focus as the scene changes, and the hover side
+//! effects (sloppy focus, pointer constraints, the decoration cursor). Unlike
+//! the walks in `hit_test.rs` this writes state: what the pointer is over, and
+//! the record of what its client was last told.
+
 use smithay::desktop::{PopupPointerGrab, Window};
 use smithay::input::dnd::DnDGrab;
 use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle};
