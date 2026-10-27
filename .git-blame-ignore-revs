@@ -35,3 +35,41 @@ f6ceb5f6a4ca275afbb1c1a0fd29875660cc9e0a
 478027b90e8c951f42391dba157bc4c66f392b03
 # Move the window frame geometry helpers into their own file
 217fd2ecc0bb2d5300db7d89e6be207906309858
+
+# Split src/input/mod.rs, the config tests, the stray state/mod.rs methods and src/state/suspended.rs into per-subject modules
+# Move the pointer hit-test walks out of input/mod.rs into hit_test.rs
+03bc866f62d467ae1dbf12b3d11ad7b7c91e93f6
+# Move pointer focus delivery and hover focus into input/pointer_focus.rs
+1cbeac6514381fd5a4c86c6d9d7d9cdd2572d4ef
+# Move pointer motion handling into input/motion.rs
+3269f312a349a0df6385028724409b37434e84cd
+# Move the config tests into their own file
+1a770e046d809499f466f71eafa0e274e169ecdb
+# Move the idle-inhibit refresh beside its handler
+f9e7802d6830c2b6862c8e297f08e5ee82a3a070
+# Move the cursor wrappers into cursor.rs
+ce7617c2f478348fa9df7caf397787c92e73bf9d
+# Move window_bbox_with_popups into redraw.rs
+11d95276198760cdab012208e640ecf6f3e39b4a
+# Move is_pinned into pinned.rs
+934a604b7cbeedec5218af81290f47567bbae764
+# Move the fullscreen window queries into fullscreen.rs
+9c99093e75dcb641717b5c6be4847b0d40d2e181
+# Move is_canvas_window into navigation.rs
+f71bb9c59f011827e9355a0edb722776866b45e4
+# Move the interactive-move bookkeeping into its own file
+eac86230393b31c628a7e92f0e0ffcdb998d3799
+# Move the buffered middle-click flush into input/pointer.rs
+20022c42c4cf5527c13e6b1c0e1e42dfe6da4949
+# Move the per-iteration client sweep into window_lifecycle.rs
+5e158290e29ff96ae23391860e179cbb0108bdcf
+# Move the relaunch spawn, pending relaunch and adoption match into relaunch.rs
+4b78466157d1c0dd55782bdf35887a622981334d
+# Move relaunched-client adoption into adoption.rs
+f4a1fe71e22f08caba0032fb63aac6a9bd8e5666
+# Move element_under_interactive_grab beside the interactive-move bookkeeping
+a0309a5d12dc15e35e4e9dd5ee383e14b968a99b
+# Move the close-pixel capture into the window animation driver
+c66e725a0b1624661e9dbae0f240affb5ad37cce
+# Move suspend-on-close conversion into suspend_conversion.rs
+dc2fd5d0553783b5df83c232812f62db2e3c816b
