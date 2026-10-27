@@ -84,13 +84,7 @@ impl XdgShellHandler for DriftWm {
         // Focus is delivered once mapped, on first commit; activation is
         // likewise deferred to that commit so it can ride the placement
         // configure instead of arriving as a premature standalone one.
-        self.map_pending.insert(
-            wl_surface,
-            MapPending {
-                anchor,
-                ..Default::default()
-            },
-        );
+        self.map_pending.insert(wl_surface, MapPending::new(anchor));
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

@@ -40,10 +40,20 @@ pub struct MapPending {
     pub anchor: Option<StageWindow>,
     /// A `size` rule has configured its size, so the follow-up pass doesn't
     /// force it again and the user can still resize.
-    pub size_forced: bool,
+    size_forced: bool,
     /// The suspended window this surface's relaunch token named, presented
     /// before placement; consumed by the first sized pass.
     pub adoption: Option<SuspendedId>,
+}
+
+impl MapPending {
+    /// The entry `new_toplevel` starts a window on, with the focus it found.
+    pub fn new(anchor: Option<StageWindow>) -> Self {
+        Self {
+            anchor,
+            ..Default::default()
+        }
+    }
 }
 
 /// Which arm of a placement pass handled the window.
