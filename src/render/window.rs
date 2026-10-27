@@ -1,7 +1,7 @@
 //! Everything one client window draws, as one z-ordered run: popups, title bar,
-//! content, border, shadow, and a resize crossfade's old picture. The live
-//! frame and the capture both push windows through [`push_window`], so the two
-//! can't drift.
+//! a resize crossfade's old picture, content, border and shadow. The live frame
+//! and the capture both push windows through [`push_window`], so the two can't
+//! drift.
 
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::element::surface::{
@@ -71,24 +71,25 @@ pub(super) fn push_window(
     // Popups push first (earlier in vec = on-top in smithay z-order) so they sit
     // above the title bar and clipped window content.
     push_plain_elements(target, popups, place.zoom, place.animation);
-    let mut overlay_at = target.len();
-    if chrome.drawn.ssd_bar {
-        if let Some(buffer) = title_bar {
-            push_title_bar(
-                target,
-                renderer,
-                buffer,
-                loc_phys,
-                geo.size.w,
-                chrome.bar(),
-                place.chrome_opacity,
-                place.scale,
-                place.zoom,
-                place.animation,
-            );
-        }
-        overlay_at = target.len();
+    if chrome.drawn().ssd_bar
+        && let Some(buffer) = title_bar
+    {
+        push_title_bar(
+            target,
+            renderer,
+            buffer,
+            loc_phys,
+            geo.size.w,
+            chrome.bar(),
+            place.chrome_opacity,
+            place.scale,
+            place.zoom,
+            place.animation,
+        );
     }
+    // Where a resize crossfade's old picture goes: below the bar and popups,
+    // above the live content.
+    let overlay_at = target.len();
 
     let geometry = Rectangle::new(
         Point::<f64, Logical>::from((
@@ -120,8 +121,8 @@ pub(super) fn push_window(
     // A client-decorated window that can't be clipped keeps its own shadow,
     // which ours would only double up. A barred window's frame hangs off its
     // surface origin, a client-decorated one's off its geometry.
-    let trailing = if chrome.drawn.ssd_bar || clipped {
-        let inner = if chrome.drawn.ssd_bar {
+    let trailing = if chrome.drawn().ssd_bar || clipped {
+        let inner = if chrome.drawn().ssd_bar {
             barred_inner(place.render_loc, geo.size, chrome.bar(), place.scale)
         } else {
             geometry

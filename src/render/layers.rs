@@ -65,10 +65,6 @@ fn push_layer_chrome(
         .and_then(|r| r.border_color)
         .unwrap_or(state.config.decorations.border_color);
 
-    // Cloned so the immutable borrow on `state.render` drops before the border
-    // and shadow reborrow it mutably below.
-    let corner_clip_shader = state.render.corner_clip_shader.clone();
-
     let chrome_start = target.len();
     // Z-order: earlier-in-vec = nearer the top. Popups go first so they sit
     // above the (possibly corner-clipped) surface body and any border/shadow.
@@ -77,7 +73,7 @@ fn push_layer_chrome(
     // Clip whenever chrome is drawn, not only when the corners round: an
     // unclipped surface's rounded-up extent covers the ring's inner stroke.
     if (border_width > 0 || corner_radius > 0)
-        && let Some(ref ccs) = corner_clip_shader
+        && let Some(ccs) = state.render.corner_clip_shader.as_ref()
     {
         let r = corner_radius as f32;
         super::push_corner_clipped_elements(
@@ -132,7 +128,7 @@ fn collect_layer_popup_elements(
     let mut popups = Vec::new();
     for (popup, popup_offset) in PopupManager::popups_for_surface(parent) {
         // Same rounding idiom as the window pipeline's popup walker in
-        // mod.rs so layer-shell popups land on the same pixel as xdg popups
+        // window.rs so layer-shell popups land on the same pixel as xdg popups
         // at fractional output scales.
         let offset: Point<i32, Physical> =
             (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);

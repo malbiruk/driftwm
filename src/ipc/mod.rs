@@ -1171,7 +1171,7 @@ fn window_visual_rect(
     let wl_surface = window.wl_surface()?;
     let chrome =
         crate::render::WindowChrome::resolve(state, &wl_surface, state.stage.is_fullscreen(window));
-    Some(chrome.painted_around(Rectangle::new(loc, size)))
+    Some(chrome.reach_around(Rectangle::new(loc, size)))
 }
 
 /// A `SnapRect` (f64 canvas bounds) as an integer `Rectangle`, for framing a

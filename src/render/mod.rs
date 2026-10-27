@@ -52,7 +52,6 @@ pub(crate) use capture::render_elements_to_rgba;
 pub(crate) use suspended::{ensure_body, ensure_label};
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
-use chrome::DrawnChrome;
 use layers::{build_canvas_layer_elements, build_layer_elements};
 use window::{WindowPlacement, push_window};
 
@@ -351,7 +350,7 @@ pub(crate) fn compose_capture_elements(
         let is_fullscreen = state.stage.is_fullscreen(window);
         // No output here, so there is no usable area a window could cover.
         let chrome = WindowChrome::resolve(state, &wl_surface, is_fullscreen);
-        let applied = chrome.applied.as_ref();
+        let applied = chrome.applied();
         let is_widget = applied.is_some_and(|r| r.widget);
         let is_focused = focused_window.as_ref() == Some(window);
         // An isolated window is captured as itself, not as the unfocused window
@@ -369,7 +368,7 @@ pub(crate) fn compose_capture_elements(
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
-        let bbox = chrome.painted_around(bbox);
+        let bbox = chrome.reach_around(bbox);
         if !visible_rect.overlaps(bbox) {
             continue;
         }
@@ -577,17 +576,7 @@ pub fn compose_frame(
                     continue;
                 };
                 let size = s.size.get();
-                // The shadow's reach counts even with the shadow off: the
-                // visible rect starts at the rounded camera, so a ring sliver
-                // short of a pixel outside it still shows.
-                let reach = DrawnChrome {
-                    shadow: true,
-                    ..DrawnChrome::for_rule(None, &state.config.decorations, true)
-                };
-                let bbox = reach.painted_around(
-                    Rectangle::new(loc, size),
-                    state.config.decorations.title_bar_height,
-                );
+                let bbox = suspended::cull_rect(&state.config.decorations, s, loc);
                 let element_id = state.stage.id_of(element);
                 if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
                     continue;
@@ -664,7 +653,7 @@ pub fn compose_frame(
         let is_fullscreen = chrome_alpha <= 0.0;
 
         let mut chrome = WindowChrome::resolve(state, &wl_surface, is_fullscreen);
-        let is_widget = chrome.applied.as_ref().is_some_and(|r| r.widget);
+        let is_widget = chrome.applied().is_some_and(|r| r.widget);
         // Live pin membership — `window_render_transform` below decides the
         // canvas/screen frame from the same source, and the animation reference
         // frame has to agree with it.
@@ -676,16 +665,11 @@ pub fn compose_frame(
         let shows_pinned = state.pinned_picture_of(element_id, window);
         let bucket_pinned = state.draws_pinned_on(element_id, window, output_fullscreen);
         let is_focused = focused_window.as_ref() == Some(window);
-        // The frame the window occupies — what the culling box below measures,
-        // and what coverage is then judged on — carries bar and border whether or
-        // not the border ends up drawn, so both can be read before there is a
-        // render transform to decide coverage from.
-        let has_ssd = chrome.drawn.ssd_bar;
-        let effective_bw = chrome.drawn.border_width;
+        let has_ssd = chrome.frame().ssd_bar;
 
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
-        let bbox = chrome.painted_around(bbox);
+        let bbox = chrome.reach_around(bbox);
         if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
             continue;
         }
@@ -721,12 +705,9 @@ pub fn compose_frame(
         // the pre-fit size until the client acks. Skipped outright when there is
         // nothing to suppress: the size read below takes a surface lock per
         // window per output per frame.
-        let coverage = if (chrome.configured.corner_radius > 0
-            || chrome.configured.shadow
-            || chrome.configured.border_width > 0)
-            && !is_fullscreen
-        {
-            let bw = effective_bw as f64;
+        let frame = chrome.frame();
+        let coverage = if frame.corner_radius > 0 || frame.shadow || frame.border_width > 0 {
+            let bw = frame.border_width as f64;
             let bar = chrome.bar() as f64;
             // A fullscreen entry parks the window on the output at the action,
             // long before the chrome has finished fading out, so through the
@@ -809,7 +790,7 @@ pub fn compose_frame(
         #[cfg(feature = "profile-with-tracy")]
         {
             visible_windows += 1;
-            if chrome.drawn.shadow {
+            if chrome.drawn().shadow {
                 shadow_elems += 1;
             }
         }
@@ -827,13 +808,13 @@ pub fn compose_frame(
         // and an entry ramp is already fullscreen on the stage — neither may dim.
         let fullscreen_exempt = is_fullscreen || state.stage.is_fullscreen(window);
         let window_blur = driftwm::config::effective_blur(
-            chrome.applied.as_ref(),
+            chrome.applied(),
             &state.config.decorations,
             fullscreen_exempt,
         );
         let wants_blur = blur_enabled && (window_blur || client_blur);
         let opacity = driftwm::config::effective_opacity(
-            chrome.applied.as_ref(),
+            chrome.applied(),
             &state.config.decorations,
             is_focused,
             fullscreen_exempt,
@@ -883,7 +864,7 @@ pub fn compose_frame(
                     shows_pinned,
                     state.decoration_scale,
                     &deco_title,
-                    chrome.drawn.corner_radius,
+                    chrome.drawn().corner_radius,
                     &state.config.decorations,
                 );
             }
@@ -910,27 +891,17 @@ pub fn compose_frame(
         if wants_blur && run.head > 0 {
             let screen_loc: Point<i32, Logical> =
                 Point::from(((render_loc.x * zoom) as i32, (render_loc.y * zoom) as i32));
-            let screen_size: Size<i32, Logical> = if has_ssd {
-                let bar = state.config.decorations.title_bar_height;
-                (
-                    (geom_size.w as f64 * zoom).ceil() as i32,
-                    ((geom_size.h + bar) as f64 * zoom).ceil() as i32,
-                )
-                    .into()
-            } else {
-                (
-                    (geom_size.w as f64 * zoom).ceil() as i32,
-                    (geom_size.h as f64 * zoom).ceil() as i32,
-                )
-                    .into()
-            };
+            let screen_size: Size<i32, Logical> = (
+                (geom_size.w as f64 * zoom).ceil() as i32,
+                ((geom_size.h + chrome.bar()) as f64 * zoom).ceil() as i32,
+            )
+                .into();
             let screen_rect = painted_rect(
                 Rectangle::new(
                     if has_ssd {
                         Point::from((
                             screen_loc.x,
-                            screen_loc.y
-                                - (state.config.decorations.title_bar_height as f64 * zoom) as i32,
+                            screen_loc.y - (chrome.bar() as f64 * zoom) as i32,
                         ))
                     } else {
                         // CSD: geometry starts at render_loc + geo.loc.
@@ -960,7 +931,7 @@ pub fn compose_frame(
                 let rects = client_blur_rects.as_ref().unwrap();
                 let composite_scale = zoom * output_scale;
                 let (offset_x, offset_y): (f64, f64) = if has_ssd {
-                    (0.0, state.config.decorations.title_bar_height as f64)
+                    (0.0, chrome.bar() as f64)
                 } else {
                     let geo = window.geometry();
                     (-geo.loc.x as f64, -geo.loc.y as f64)

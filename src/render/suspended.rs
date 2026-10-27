@@ -18,7 +18,9 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform
 use driftwm::config::DecorationConfig;
 
 use crate::decorations::{DecorationKey, WindowDecoration};
-use crate::render::chrome::{DrawnChrome, barred_inner, push_border_and_shadow, push_title_bar};
+use crate::render::chrome::{
+    DrawnChrome, WindowChrome, barred_inner, push_border_and_shadow, push_chrome, push_title_bar,
+};
 use crate::render::elements::OutputRenderElements;
 use crate::render::{PixelSnapRescaleElement, TrimmedElement, painted_size};
 use crate::state::{RenderCache, SuspendedWindow};
@@ -120,22 +122,20 @@ pub(crate) fn ensure_body(
     chrome.body_key = Some(key);
 }
 
-/// Push one stand-in chrome buffer, wrapped in the fade transform when the
-/// caller supplied one (a dismiss shrinks; the adoption crossfade passes `None`
-/// so its elements stay exactly what they were).
-fn push_chrome<E>(
-    target: &mut Vec<OutputRenderElements>,
-    elem: PixelSnapRescaleElement<E>,
-    animation: Option<super::WindowRenderAnimation>,
-) where
-    OutputRenderElements: From<PixelSnapRescaleElement<E>>
-        + From<super::WindowTransformElement<PixelSnapRescaleElement<E>>>,
-{
-    match animation {
-        Some(a) => target
-            .push(super::WindowTransformElement::new(elem, a.origin, a.offset, a.scale).into()),
-        None => target.push(elem.into()),
-    }
+/// Everything stand-in `s` at `loc` can paint, for culling. Padded by the
+/// shadow's reach even with the shadow off: the visible rect starts at the
+/// rounded camera, and the slack keeps a ring sliver short of a pixel outside it
+/// from being culled.
+pub(super) fn cull_rect(
+    config: &DecorationConfig,
+    s: &SuspendedWindow,
+    loc: Point<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let reach = DrawnChrome {
+        shadow: true,
+        ..WindowChrome::stand_in(config, s.id).frame()
+    };
+    reach.reach_around(Rectangle::new(loc, s.size.get()), config.title_bar_height)
 }
 
 /// Emit the render elements for a suspended window into `target` (the
@@ -160,11 +160,10 @@ pub(super) fn push_suspended_element(
     scale: Scale<f64>,
     target: &mut Vec<OutputRenderElements>,
 ) {
-    let key = DecorationKey::Suspended(s.id);
     let size = s.size.get();
     // Every stand-in draws the same bar; a CSD-origin one already shrank its
     // body under it, so the outer footprint matches the window it replaced.
-    let chrome = DrawnChrome::for_rule(None, config, true);
+    let stand_in = WindowChrome::stand_in(config, s.id);
 
     // Pre-zoom, output-relative logical origin (geometry loc is 0 for a
     // suspended window, and they're never pinned/fullscreen).
@@ -250,7 +249,7 @@ pub(super) fn push_suspended_element(
     // highlight stay. A stand-in is never subject to the screen-coverage rule,
     // so its bar rounds to the configured radius like its border does.
     let deco = decorations
-        .entry(key.clone())
+        .entry(stand_in.key().clone())
         .or_insert_with(|| WindowDecoration::new(size.w, focused, config));
     deco.update(
         size.w,
@@ -258,7 +257,7 @@ pub(super) fn push_suspended_element(
         false,
         decoration_scale,
         "",
-        chrome.corner_radius,
+        stand_in.drawn().corner_radius,
         config,
     );
     push_title_bar(
@@ -267,25 +266,19 @@ pub(super) fn push_suspended_element(
         &deco.title_bar,
         loc_phys,
         size.w,
-        config.title_bar_height,
+        stand_in.bar(),
         alpha as f64,
         scale,
         zoom,
         animation,
     );
 
-    // Border + shadow around title bar + body, keyed by the suspended id.
-    let border_color = if focused {
-        driftwm::config::effective_border_color_focused(None, config)
-    } else {
-        driftwm::config::effective_border_color(None, config)
-    };
     push_border_and_shadow(
         target,
         render,
-        key,
-        barred_inner(render_loc, size, config.title_bar_height, scale),
-        &chrome.border_and_shadow(border_color, focused),
+        stand_in.key().clone(),
+        barred_inner(render_loc, size, stand_in.bar(), scale),
+        &stand_in.border_and_shadow(focused),
         alpha as f64,
         scale,
         zoom,

@@ -25,7 +25,7 @@ use super::{
     WindowTransformElement, painted_size,
 };
 use crate::decorations::DecorationKey;
-use crate::state::RenderCache;
+use crate::state::{RenderCache, SuspendedId};
 
 /// The chrome the compositor draws around one window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,10 +68,10 @@ impl DrawnChrome {
         }
     }
 
-    /// What a rule and `[decorations]` ask for around a window that wears an
-    /// SSD bar when `ssd_bar`. `decoration = "none"` vetoes the border, corners
-    /// and shadow but not the bar: the decoration map decides that, and a
-    /// stand-in always wears one.
+    /// The border, corners and shadow a rule and `[decorations]` ask for, with
+    /// the title bar as `ssd_bar` says. `decoration = "none"` vetoes the first
+    /// three but not the bar: the decoration map decides that, and a stand-in
+    /// always wears one.
     pub(crate) fn for_rule(
         applied: Option<&AppliedWindowRule>,
         config: &DecorationConfig,
@@ -91,7 +91,7 @@ impl DrawnChrome {
 
     /// `rect` grown to everything this chrome paints around it: the bar,
     /// `bar_height` tall, above it, the border, and the shadow beyond that.
-    pub(crate) fn painted_around(
+    pub(crate) fn reach_around(
         self,
         mut rect: Rectangle<i32, Logical>,
         bar_height: i32,
@@ -151,7 +151,7 @@ pub(super) struct BorderAndShadow {
 /// derive from it — each rounding the raw height on its own would put their
 /// shared top edge a pixel apart at fractional scale
 /// (`round(t*s) - round(h*s) != round((t-h)*s)`).
-pub(super) fn snapped_bar(bar_height: i32, scale: Scale<f64>) -> (f64, f64) {
+fn snapped_bar(bar_height: i32, scale: Scale<f64>) -> (f64, f64) {
     let physical = (bar_height as f64 * scale.y).round();
     (physical, physical / scale.y)
 }
@@ -270,28 +270,48 @@ pub(super) fn push_title_bar(
     ) else {
         return;
     };
-    let bar = PixelSnapRescaleElement::from_element(
-        TrimmedElement::from_element(bar, bar_dst),
-        Point::<i32, Physical>::from((0, 0)),
-        zoom,
+    push_chrome(
+        target,
+        PixelSnapRescaleElement::from_element(
+            TrimmedElement::from_element(bar, bar_dst),
+            Point::<i32, Physical>::from((0, 0)),
+            zoom,
+        ),
+        animation,
     );
-    target.push(match animation {
-        Some(a) => OutputRenderElements::AnimatedTrimmedDecoration(WindowTransformElement::new(
-            bar, a.origin, a.offset, a.scale,
-        )),
-        None => OutputRenderElements::TrimmedDecoration(bar),
-    });
 }
 
-/// One client window's chrome for one compose pass: what its rule and
-/// `[decorations]` ask for, and what the pass draws of it.
+/// Push one chrome element, wrapped in the window's animation transform when
+/// it has one (an untransformed element keeps its own variant and opaque
+/// regions).
+pub(super) fn push_chrome<E>(
+    target: &mut Vec<OutputRenderElements>,
+    elem: PixelSnapRescaleElement<E>,
+    animation: Option<WindowRenderAnimation>,
+) where
+    OutputRenderElements:
+        From<PixelSnapRescaleElement<E>> + From<WindowTransformElement<PixelSnapRescaleElement<E>>>,
+{
+    match animation {
+        Some(a) => {
+            target.push(WindowTransformElement::new(elem, a.origin, a.offset, a.scale).into())
+        }
+        None => target.push(elem.into()),
+    }
+}
+
+/// One window's chrome for one compose pass: what its rule and `[decorations]`
+/// ask for, and what the pass draws of it.
 pub(crate) struct WindowChrome {
-    pub applied: Option<AppliedWindowRule>,
-    pub configured: DrawnChrome,
-    /// `configured` gated by fullscreen, and by coverage once [`Self::cover`]
-    /// ran.
-    pub drawn: DrawnChrome,
+    applied: Option<AppliedWindowRule>,
     key: DecorationKey,
+    configured: DrawnChrome,
+    /// `configured` gated by fullscreen alone: the frame the window occupies,
+    /// which culling and coverage measure whether or not coverage then trims
+    /// it.
+    frame: DrawnChrome,
+    /// `frame`, trimmed by coverage once [`Self::cover`] ran.
+    drawn: DrawnChrome,
     bar_height: i32,
     /// `decoration = "none"`: the surfaces pass through without even a clip.
     bare: bool,
@@ -301,28 +321,23 @@ pub(crate) struct WindowChrome {
 }
 
 impl WindowChrome {
-    /// `fullscreen` is the pass's own reading of it: stage membership for a
-    /// capture, the chrome ramp for a live frame.
-    pub(crate) fn resolve(
-        state: &crate::state::DriftWm,
-        surface: &WlSurface,
+    fn new(
+        applied: Option<AppliedWindowRule>,
+        key: DecorationKey,
+        config: &DecorationConfig,
+        ssd_bar: bool,
         fullscreen: bool,
     ) -> Self {
-        let applied = driftwm::config::applied_rule(surface);
-        let config = &state.config.decorations;
-        let key = DecorationKey::Surface(surface.id());
         let mode = driftwm::config::effective_decoration_mode(
             applied.as_ref().and_then(|r| r.decoration.as_ref()),
             &config.default_mode,
         );
-        let configured = DrawnChrome::for_rule(
-            applied.as_ref(),
-            config,
-            state.decorations.contains_key(&key),
-        );
+        let configured = DrawnChrome::for_rule(applied.as_ref(), config, ssd_bar);
+        let frame = configured.drawn(fullscreen, Coverage::None);
         Self {
             configured,
-            drawn: configured.drawn(fullscreen, Coverage::None),
+            frame,
+            drawn: frame,
             bare: matches!(mode, DecorationMode::None),
             border_color: driftwm::config::effective_border_color(applied.as_ref(), config),
             border_color_focused: driftwm::config::effective_border_color_focused(
@@ -336,18 +351,54 @@ impl WindowChrome {
         }
     }
 
+    /// A client window's chrome. `fullscreen` is the pass's own reading of it:
+    /// stage membership for a capture, the chrome ramp for a live frame.
+    pub(crate) fn resolve(
+        state: &crate::state::DriftWm,
+        surface: &WlSurface,
+        fullscreen: bool,
+    ) -> Self {
+        let key = DecorationKey::Surface(surface.id());
+        let ssd_bar = state.decorations.contains_key(&key);
+        Self::new(
+            driftwm::config::applied_rule(surface),
+            key,
+            &state.config.decorations,
+            ssd_bar,
+            fullscreen,
+        )
+    }
+
+    /// A suspended window's stand-in: `[decorations]` defaults with no rule
+    /// ("the suspended window is not that app"), and always a bar.
+    pub(super) fn stand_in(config: &DecorationConfig, id: SuspendedId) -> Self {
+        Self::new(None, DecorationKey::Suspended(id), config, true, false)
+    }
+
+    pub(super) fn applied(&self) -> Option<&AppliedWindowRule> {
+        self.applied.as_ref()
+    }
+
+    pub(super) fn frame(&self) -> DrawnChrome {
+        self.frame
+    }
+
+    pub(super) fn drawn(&self) -> DrawnChrome {
+        self.drawn
+    }
+
     /// Re-decide what is drawn against how the window's frame covers its
     /// output's usable area.
-    pub(crate) fn cover(&mut self, coverage: Coverage) {
+    pub(super) fn cover(&mut self, coverage: Coverage) {
         self.drawn = self.configured.drawn(self.fullscreen, coverage);
     }
 
-    pub(crate) fn key(&self) -> &DecorationKey {
+    pub(super) fn key(&self) -> &DecorationKey {
         &self.key
     }
 
     /// The bar's height while it is drawn, else 0.
-    pub(crate) fn bar(&self) -> i32 {
+    pub(super) fn bar(&self) -> i32 {
         if self.drawn.ssd_bar {
             self.bar_height
         } else {
@@ -355,39 +406,34 @@ impl WindowChrome {
         }
     }
 
-    /// `rect` grown to everything the window's chrome paints around it, judged
-    /// before coverage: a window covering its output still occupies its whole
-    /// frame, so the answer doesn't depend on whether [`Self::cover`] ran.
-    pub(crate) fn painted_around(&self, rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-        self.configured
-            .drawn(self.fullscreen, Coverage::None)
-            .painted_around(rect, self.bar_height)
+    /// `rect` grown to everything the window's chrome reaches around it, judged
+    /// on the frame: a window covering its output still occupies all of it.
+    pub(crate) fn reach_around(&self, rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+        self.frame.reach_around(rect, self.bar_height)
     }
 
     /// See [`DrawnChrome::content_clip`].
-    pub(crate) fn content_clip(&self) -> Option<[f32; 4]> {
+    pub(super) fn content_clip(&self) -> Option<[f32; 4]> {
         self.drawn.content_clip(self.bare, self.fullscreen)
-    }
-
-    pub(crate) fn border_color(&self, focused: bool) -> [u8; 4] {
-        if focused {
-            self.border_color_focused
-        } else {
-            self.border_color
-        }
     }
 
     /// What this pass draws of the border and shadow; `focused` picks the
     /// border colour.
     pub(super) fn border_and_shadow(&self, focused: bool) -> BorderAndShadow {
-        self.drawn
-            .border_and_shadow(self.border_color(focused), focused)
+        let border_color = if focused {
+            self.border_color_focused
+        } else {
+            self.border_color
+        };
+        self.drawn.border_and_shadow(border_color, focused)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DrawnChrome;
+    use super::{DrawnChrome, WindowChrome};
+    use crate::decorations::DecorationKey;
+    use crate::state::SuspendedId;
     use driftwm::canvas::Coverage;
     use driftwm::config::{AppliedWindowRule, DecorationConfig, DecorationMode};
     use smithay::utils::Rectangle;
@@ -487,12 +533,12 @@ mod tests {
     }
 
     #[test]
-    fn painted_bounds_take_the_bar_above_and_border_and_shadow_all_round() {
+    fn the_reach_takes_the_bar_above_and_border_and_shadow_all_round() {
         let rect = Rectangle::new((100, 200).into(), (300, 150).into());
         let shadow = DecorationConfig::SHADOW_RADIUS.ceil() as i32;
         let pad = 5 + shadow;
         assert_eq!(
-            configured().painted_around(rect, 25),
+            configured().reach_around(rect, 25),
             Rectangle::new(
                 (100 - pad, 200 - 25 - pad).into(),
                 (300 + 2 * pad, 150 + 25 + 2 * pad).into()
@@ -504,10 +550,10 @@ mod tests {
             ..configured()
         };
         assert_eq!(
-            unbarred.painted_around(rect, 25),
+            unbarred.reach_around(rect, 25),
             Rectangle::new((95, 195).into(), (310, 160).into())
         );
-        assert_eq!(DrawnChrome::NONE.painted_around(rect, 25), rect);
+        assert_eq!(DrawnChrome::NONE.reach_around(rect, 25), rect);
     }
 
     #[test]
@@ -538,5 +584,62 @@ mod tests {
         assert_eq!(DrawnChrome::NONE.content_clip(false, false), Some([0.0; 4]));
         assert_eq!(DrawnChrome::NONE.content_clip(true, false), None);
         assert_eq!(DrawnChrome::NONE.content_clip(false, true), None);
+    }
+
+    fn stand_in(config: &DecorationConfig) -> WindowChrome {
+        WindowChrome::stand_in(config, SuspendedId(7))
+    }
+
+    #[test]
+    fn a_stand_in_wears_the_decorations_defaults_and_always_a_bar() {
+        let chrome = stand_in(&decorations());
+        assert_eq!(chrome.key(), &DecorationKey::Suspended(SuspendedId(7)));
+        assert!(chrome.applied().is_none());
+        assert_eq!(
+            chrome.drawn(),
+            DrawnChrome::for_rule(None, &decorations(), true)
+        );
+        assert_eq!(chrome.bar(), decorations().title_bar_height);
+
+        let bare = DecorationConfig {
+            default_mode: DecorationMode::None,
+            ..decorations()
+        };
+        assert_eq!(
+            stand_in(&bare).drawn(),
+            DrawnChrome {
+                ssd_bar: true,
+                ..DrawnChrome::NONE
+            }
+        );
+    }
+
+    #[test]
+    fn coverage_trims_what_is_drawn_but_not_the_frame_the_reach_is_judged_on() {
+        let mut chrome = stand_in(&decorations());
+        let rect = Rectangle::new((0, 0).into(), (400, 300).into());
+        let reach = chrome.reach_around(rect);
+
+        chrome.cover(Coverage::Overhang);
+
+        assert_eq!(chrome.drawn().border_width, 0);
+        assert!(!chrome.drawn().shadow);
+        assert_eq!(
+            chrome.frame(),
+            DrawnChrome::for_rule(None, &decorations(), true)
+        );
+        assert_eq!(chrome.reach_around(rect), reach);
+    }
+
+    #[test]
+    fn the_border_takes_the_focused_colour_only_while_focused() {
+        let config = DecorationConfig {
+            border_color: [1, 2, 3, 255],
+            border_color_focused: [4, 5, 6, 255],
+            ..decorations()
+        };
+        let chrome = stand_in(&config);
+        assert_eq!(chrome.border_and_shadow(true).border_color, [4, 5, 6, 255]);
+        assert_eq!(chrome.border_and_shadow(false).border_color, [1, 2, 3, 255]);
     }
 }
