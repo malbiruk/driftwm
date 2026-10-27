@@ -410,6 +410,7 @@ impl DriftWm {
 
         let prev_focused_output = self.focused_output.clone();
         let prev_pointer_over_layer = self.pointer_over_layer;
+        let prev_pointer_over_screen_space = self.pointer_over_screen_space;
         self.focused_output = Some(target_output.clone());
 
         let old_focus = pointer.current_focus();
@@ -450,6 +451,7 @@ impl DriftWm {
             if leaves_surface || leaves_region {
                 self.focused_output = prev_focused_output;
                 self.pointer_over_layer = prev_pointer_over_layer;
+                self.pointer_over_screen_space = prev_pointer_over_screen_space;
                 pointer.relative_motion(
                     self,
                     Some((focus.clone(), origin.unwrap_or(old_canvas))),

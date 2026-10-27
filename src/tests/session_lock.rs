@@ -23,6 +23,7 @@ use smithay::wayland::input_method::InputMethodKeyboardGrab;
 use smithay::wayland::session_lock::SessionLockHandler;
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1;
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::state::session_lock::PENDING_LOCK_DEADLINE;
 use crate::state::{SessionLock, StageWindow};
@@ -33,8 +34,8 @@ use super::input_backend::{
     touch_motion, touch_up,
 };
 use super::{
-    Fixture, give_ssd, keyboard_focus, map_window, pointer_focus, server_surface, warnings_during,
-    window_by_app_id,
+    Fixture, give_ssd, keyboard_focus, map_top_layer, map_window, pointer_focus, server_surface,
+    warnings_during, window_by_app_id,
 };
 
 fn origin_view(f: &mut Fixture) {
@@ -1130,6 +1131,53 @@ fn lock_and_unlock_convert_the_stored_pointer_location_between_screen_and_canvas
         f.state().seat.get_pointer().unwrap().current_location(),
         canvas_center,
         "unlock() must convert the stored location back to canvas space"
+    );
+}
+
+/// The mouse resting on a bar reads as over a layer, and a layer is screen
+/// space. A touch on the lock screen hits neither, so the pair has to clear
+/// together rather than leave "over a layer, but not over screen space".
+#[test]
+fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer_nor_screen_space()
+{
+    let mut f = Fixture::new();
+    // `confirm_lock` populates `lock_surfaces`, and this scenario never
+    // unlocks to drain it.
+    f.skip_baseline_check();
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_top_layer(
+        &mut f,
+        id,
+        "bar",
+        (1920, 40),
+        Some(
+            zwlr_layer_surface_v1::Anchor::Bottom
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        ),
+    );
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((1200.0, 1060.0)));
+    assert!(
+        f.state().pointer_over_layer && f.state().pointer_over_screen_space,
+        "precondition: the mouse rests on the bar, which is a layer in screen space"
+    );
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    confirm_lock(&mut f, id, &output);
+    assert!(
+        matches!(f.state().session_lock, SessionLock::Locked { .. }),
+        "precondition: the session is locked, so the touch takes the lock-screen branch"
+    );
+
+    touch_down(&mut f, Point::from((10.0, 10.0)), 0);
+
+    let state = f.state();
+    assert_eq!(
+        (state.pointer_over_layer, state.pointer_over_screen_space),
+        (false, false),
+        "(over a layer, over screen space)"
     );
 }
 

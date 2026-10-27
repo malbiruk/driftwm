@@ -527,8 +527,10 @@ impl DriftWm {
                 return;
             };
             let focus = FocusTarget(ls.wl_surface().clone());
-            // No hit-test runs on this path; clear the stale flag so a live
-            // gesture grab can't capture a bogus screen delta for this slot.
+            // No hit-test runs on this path, and the lock surface is neither a
+            // layer nor a pin: clear both flags so a live gesture grab can't
+            // capture a bogus screen delta for this slot.
+            self.pointer_over_layer = false;
             self.pointer_over_screen_space = false;
             // This `down` is what re-points the slot's stored focus at the lock
             // surface, so from here its motion/up are safe to forward.
