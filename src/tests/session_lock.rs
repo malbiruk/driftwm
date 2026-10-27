@@ -26,7 +26,7 @@ use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::state::session_lock::PENDING_LOCK_DEADLINE;
-use crate::state::{SessionLock, StageWindow};
+use crate::state::{PointerOver, SessionLock, StageWindow};
 
 use super::client::{ClientId, IdleEvent, LockEvent, TouchEvent};
 use super::input_backend::{
@@ -1134,9 +1134,10 @@ fn lock_and_unlock_convert_the_stored_pointer_location_between_screen_and_canvas
     );
 }
 
-/// The mouse resting on a bar reads as over a layer, and a layer is screen
-/// space. A touch on the lock screen hits neither, so the pair has to clear
-/// together rather than leave "over a layer, but not over screen space".
+/// The mouse rested on a bar before the lock, and the lock path runs no hit
+/// test, so a touch on the lock screen finds `pointer_over` still at a stale
+/// `Layer`. The touch has to overwrite it: a live gesture grab reads
+/// `is_screen_space()` to decide the new slot's screen delta.
 #[test]
 fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer_nor_screen_space()
 {
@@ -1158,10 +1159,6 @@ fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer
         ),
     );
     pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((1200.0, 1060.0)));
-    assert!(
-        f.state().pointer_over.is_layer() && f.state().pointer_over.is_screen_space(),
-        "precondition: the mouse rests on the bar, which is a layer in screen space"
-    );
 
     f.client(id).lock_session();
     f.roundtrip(id);
@@ -1170,17 +1167,18 @@ fn a_touch_on_the_lock_screen_leaves_the_pointer_reading_as_over_neither_a_layer
         matches!(f.state().session_lock, SessionLock::Locked { .. }),
         "precondition: the session is locked, so the touch takes the lock-screen branch"
     );
+    assert_eq!(
+        f.state().pointer_over,
+        PointerOver::Layer,
+        "precondition: the bar's `Layer` from before the lock is still there to overwrite"
+    );
 
     touch_down(&mut f, Point::from((10.0, 10.0)), 0);
 
-    let state = f.state();
     assert_eq!(
-        (
-            state.pointer_over.is_layer(),
-            state.pointer_over.is_screen_space()
-        ),
-        (false, false),
-        "(over a layer, over screen space)"
+        f.state().pointer_over,
+        PointerOver::Canvas,
+        "the lock surface is neither a layer nor a pin, so the touch must set `Canvas`"
     );
 }
 

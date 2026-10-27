@@ -26,10 +26,11 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use super::client::{ClientId, ConstraintEvent};
 use super::input_backend::{FakeDevice, pointer_relative_motion, pointer_to, trackpad_scroll};
 use super::{Fixture, config, map_top_layer, map_window, window_by_app_id};
-use crate::state::StageWindow;
+use crate::state::{PointerOver, StageWindow};
 
 const SHADOW: Point<i32, Logical> = Point::new(26, 23);
 const GEOMETRY: (i32, i32) = (800, 600);
+const GEOMETRY_U16: (u16, u16) = (GEOMETRY.0 as u16, GEOMETRY.1 as u16);
 
 /// Surface-local position of the pointer after [`point_at_window_center`]: the
 /// geometry centre, measured from the surface origin the shadow pushes out.
@@ -1247,28 +1248,19 @@ fn confine_game_at(f: &mut Fixture, id: ClientId, x: i32, y: i32) -> Point<f64, 
         Point::from((f64::from(x) + 400.0, f64::from(y) + 300.0)),
         "precondition: under the identity view the pointer rests at the window centre"
     );
-    assert!(
-        !f.state().pointer_over.is_layer() && !f.state().pointer_over.is_screen_space(),
-        "precondition: a pointer on a plain canvas window reads as over neither"
+    assert_eq!(
+        f.state().pointer_over,
+        PointerOver::Canvas,
+        "precondition: a pointer on a plain canvas window reads as over the canvas"
     );
     center
-}
-
-const GEOMETRY_U16: (u16, u16) = (GEOMETRY.0 as u16, GEOMETRY.1 as u16);
-
-fn pointer_over_flags(f: &mut Fixture) -> (bool, bool) {
-    let state = f.state();
-    (
-        state.pointer_over.is_layer(),
-        state.pointer_over.is_screen_space(),
-    )
 }
 
 /// A confined move is refused for leaving the surface, but the pick that
 /// judged it has already written what the pointer is over. The refusal has to
 /// undo all of it: the cursor is still on the confined window, which is neither
 /// a layer nor screen space. Checked straight after the event, before any
-/// dispatch — the per-iteration pull would repair the flags on its own.
+/// dispatch — the per-iteration pull would repair it on its own.
 #[test]
 fn a_rejected_confined_move_onto_a_pinned_window_leaves_what_the_pointer_is_over_as_it_was() {
     let mut f = Fixture::with_config(config(
@@ -1307,9 +1299,9 @@ size = [400, 300]
         "sanity: the move was rejected and the cursor stayed put"
     );
     assert_eq!(
-        pointer_over_flags(&mut f),
-        (false, false),
-        "(over a layer, over screen space)"
+        f.state().pointer_over,
+        PointerOver::Canvas,
+        "the cursor is still on the confined canvas window, not the pin it was refused onto"
     );
 }
 
@@ -1349,8 +1341,8 @@ fn a_rejected_confined_move_onto_a_layer_bar_leaves_what_the_pointer_is_over_as_
         "sanity: the move was rejected and the cursor stayed put"
     );
     assert_eq!(
-        pointer_over_flags(&mut f),
-        (false, false),
-        "(over a layer, over screen space)"
+        f.state().pointer_over,
+        PointerOver::Canvas,
+        "the cursor is still on the confined canvas window, not the bar it was refused onto"
     );
 }
