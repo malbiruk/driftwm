@@ -6,9 +6,7 @@
 //! [`super::window_animation`] holds the smithay-free state machine; this is
 //! everything that needs `DriftWm` (config, stage, per-output camera) to feed
 //! it. The split is a file boundary, not encapsulation: `WindowAnimations`'
-//! own methods stay `pub(crate)` for `fit.rs`, `redraw.rs`, `adoption.rs`,
-//! `suspend_conversion.rs`, `suspended.rs`, `window_lifecycle.rs`, the debug
-//! counters, and the tests.
+//! own methods stay `pub(crate)` for other `state/` modules and the tests.
 
 use std::time::{Duration, Instant};
 
