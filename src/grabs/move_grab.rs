@@ -119,23 +119,21 @@ impl MoveGrab {
         slots: usize,
         cluster_members: Vec<(StageWindow, Point<i32, Logical>)>,
     ) -> Self {
+        let start_data = GrabStartData {
+            focus: None,
+            button: 0,
+            location: touch_start.location,
+        };
         Self {
-            start_canvas: touch_start.location,
-            start_data: GrabStartData {
-                focus: None,
-                button: 0,
-                location: touch_start.location,
-            },
             touch_start: Some(touch_start),
             touch_slots: slots,
-            target: target.into(),
-            initial_window_location,
-            snap: SnapState::default(),
-            output,
-            inhibited_edge: None,
-            cluster_members: to_cluster_members(cluster_members),
-            last_mapped_loc: None,
-            pinned_grab_offset: None,
+            ..Self::new(
+                start_data,
+                target,
+                initial_window_location,
+                output,
+                cluster_members,
+            )
         }
     }
 
@@ -148,22 +146,15 @@ impl MoveGrab {
         slots: usize,
     ) -> Self {
         Self {
-            start_canvas: touch_start.location,
-            start_data: GrabStartData {
-                focus: None,
-                button: 0,
-                location: touch_start.location,
-            },
-            touch_start: Some(touch_start),
-            touch_slots: slots,
-            target: target.into(),
-            initial_window_location: Point::from((0, 0)),
-            snap: SnapState::default(),
-            output,
-            inhibited_edge: None,
-            cluster_members: Vec::new(),
-            last_mapped_loc: None,
             pinned_grab_offset: Some(grab_offset),
+            ..Self::new_touch(
+                touch_start,
+                target,
+                Point::from((0, 0)),
+                output,
+                slots,
+                Vec::new(),
+            )
         }
     }
 
@@ -176,18 +167,8 @@ impl MoveGrab {
         grab_offset: Point<f64, Logical>,
     ) -> Self {
         Self {
-            start_canvas: start_data.location,
-            start_data,
-            touch_start: None,
-            touch_slots: 0,
-            target: target.into(),
-            initial_window_location: Point::from((0, 0)),
-            snap: SnapState::default(),
-            output,
-            inhibited_edge: None,
-            cluster_members: Vec::new(),
-            last_mapped_loc: None,
             pinned_grab_offset: Some(grab_offset),
+            ..Self::new(start_data, target, Point::from((0, 0)), output, Vec::new())
         }
     }
 
