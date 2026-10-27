@@ -165,8 +165,7 @@ fn move_to_snap_nudging_out_of_view_pans_just_enough() {
 
     // A held key: each repeat lands before the previous pan has.
     act(&mut f, Action::MoveToSnap(Direction::Right));
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     act(&mut f, Action::MoveToSnap(Direction::Right));
     settle(&mut f);
     assert_eq!(f.state().camera(), Point::from((328.0, 0.0)));
@@ -287,8 +286,7 @@ fn move_to_snap_nudging_out_of_view_mid_pan_lets_the_pan_land() {
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
     act(&mut f, Action::PanViewport(Direction::Down));
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     let camera = f.state().camera();
     assert!(
         camera.y > 0.0 && camera.y < 100.0,
@@ -464,8 +462,7 @@ fn move_to_snap_nudging_out_of_view_mid_pan_down_lands_the_pan_where_it_was_head
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
     act(&mut f, Action::PanViewport(Direction::Down));
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     let camera = f.state().camera();
     assert!(
         camera.y > 0.0 && camera.y < 100.0,
@@ -493,8 +490,7 @@ fn move_to_snap_nudging_out_of_view_mid_zoom_keeps_the_zoom_on_course_down() {
     f.state().with_output_state(|os| os.zoom = 0.5);
     act(&mut f, Action::ZoomReset);
     let (landing, _) = f.state().landing_view();
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() < 1.0,
         "precondition: the zoom is under way"
@@ -507,8 +503,7 @@ fn move_to_snap_nudging_out_of_view_mid_zoom_keeps_the_zoom_on_course_down() {
         if f.state().zoom_target().is_none() {
             break;
         }
-        f.state().apply_zoom_animation(TICK);
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
         let y = f.state().viewport_center_canvas().y;
         assert!(
             (y - centre_y).abs() < 1e-9,
@@ -539,8 +534,7 @@ fn move_to_snap_nudging_mid_zoom_never_carries_a_too_big_window_past_the_line() 
         park_view(&mut f, Point::from((0.0, 0.0)));
         f.state().with_output_state(|os| os.zoom = 0.5);
         act(&mut f, Action::ZoomReset);
-        f.state().apply_zoom_animation(TICK);
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
 
         act(&mut f, Action::MoveToSnap(dir.clone()));
         // How far, in screen px, the leading edge sits inside the line as it
@@ -562,8 +556,7 @@ fn move_to_snap_nudging_mid_zoom_never_carries_a_too_big_window_past_the_line() 
             if f.state().zoom_target().is_none() {
                 break;
             }
-            f.state().apply_zoom_animation(TICK);
-            f.state().apply_camera_animation(TICK);
+            f.state().tick_viewports(TICK);
             let inside = inside(&mut f);
             assert!(inside > -1e-9, "{dir:?}: {} px past the line", -inside);
         }
@@ -799,8 +792,7 @@ fn move_to_snap_mid_pan_brings_the_camera_back_with_the_window() {
     act(&mut f, Action::MoveToSnap(Direction::Right));
     assert_eq!(window_position(&mut f, &a), Point::from((4588, 100)));
 
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().camera_target().is_none() && f.state().zoom_target().is_some(),
         "one frame in, the anchored pan has already dropped its camera target"
@@ -840,8 +832,7 @@ fn move_to_snap_during_a_zoom_out_lets_the_zoom_land() {
     act(&mut f, Action::ZoomOut);
     let heading = f.state().zoom_target().expect("zoom-out armed a zoom");
     assert_ne!(Some(heading), resting, "the zoom target moved");
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > heading,
         "precondition: the zoom is under way"
@@ -872,8 +863,7 @@ fn move_to_snap_during_a_zoom_out_leaves_a_stop_the_view_lands_on_alone() {
 
     act(&mut f, Action::ZoomOut);
     let landing = f.state().landing_view();
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
 
     act(&mut f, Action::MoveToSnap(Direction::Right));
     assert_eq!(window_position(&mut f, &a), Point::from((588, 100)));

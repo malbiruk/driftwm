@@ -806,7 +806,7 @@ fn origin_view(f: &mut Fixture) {
 }
 
 /// Pan the viewport by `delta` and carry the cursor along, exactly as
-/// `apply_scroll_momentum` and the axis/gesture pan arms do — the two halves
+/// the momentum tick and the axis/gesture pan arms do — the two halves
 /// are inseparable here, since the pull hit-tests at the cursor's canvas
 /// position and a camera move alone would leave it pointing at the old canvas.
 fn pan_viewport(f: &mut Fixture, delta: Point<f64, Logical>) {
@@ -1357,8 +1357,7 @@ fn a_fit_window_flight_keeps_the_keyboard_under_a_resting_cursor() {
         // The fit holds its pan until the client commits the fitted size;
         // the window-animation tick is what then releases it.
         f.state().tick_window_animations(TICK);
-        f.state().apply_zoom_animation(TICK);
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
         let cursor = f.state().seat.get_pointer().unwrap().current_location();
         if b_rect.contains(cursor) {
             over_b = true;

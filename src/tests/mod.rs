@@ -112,23 +112,19 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
 
-/// Run both viewport animations to completion, in the order a real frame loop
-/// ticks them (zoom first, so the camera uses the recomputed target).
+/// Run the active output's camera and zoom flights to completion through the
+/// per-output tick both render loops run, at a fixed `TICK`.
 ///
-/// The per-frame fullscreen disarm is part of that order, not an optimization:
-/// `set_zoom` refuses on a fullscreen output, so `apply_zoom_animation` can never
-/// retire a `zoom_target` armed there and a loop without the disarm would spin to
-/// the panic below instead of settling.
+/// The fullscreen disarm is part of that tick, and settling relies on it: the
+/// zoom write refuses on a fullscreen output, so a `zoom_target` armed there
+/// is never retired by arrival and only the disarm keeps this loop from
+/// spinning to the panic below.
 fn settle(f: &mut Fixture) {
     for _ in 0..MAX_TICKS {
         if f.state().camera_target().is_none() && f.state().zoom_target().is_none() {
             return;
         }
-        if let Some(output) = f.state().active_output() {
-            f.state().disarm_view_flight_on_fullscreen(&output);
-        }
-        f.state().apply_zoom_animation(TICK);
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     panic!("viewport animation did not converge within {MAX_TICKS} ticks");
 }

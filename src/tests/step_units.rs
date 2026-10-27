@@ -186,7 +186,7 @@ fn resize_to_snap_shrinks_by_step_over_zoom_with_no_stop_inside() {
 fn zoom_out_in_flight(toml: &str) -> (Fixture, ClientId, Window, ClientSurface, f64) {
     let (mut f, id, a, surface) = scene(toml, 1.0);
     act(&mut f, Action::ZoomOut);
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
     let target = f.state().zoom_target().expect("a zoom flight is armed");
     let live = f.state().zoom();
     assert!(

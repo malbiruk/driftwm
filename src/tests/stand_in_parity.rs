@@ -19,7 +19,7 @@ use crate::grabs::MoveGrab;
 use crate::state::{ClusterMember, StageWindow, output_state};
 
 use super::real::TempDir;
-use super::{Fixture, config, is_activated, map_window, window_by_app_id};
+use super::{Fixture, TICK, config, is_activated, map_window, window_by_app_id};
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
     Point::from((x, y))
@@ -215,7 +215,7 @@ fn suspended_drag_edge_pan_drives_the_camera() {
         "precondition: edge-pan armed"
     );
 
-    f.state().apply_edge_pan();
+    f.state().tick_viewports(TICK);
 
     assert!(
         f.state().camera().x < 0.0,
