@@ -386,7 +386,7 @@ impl CompositorHandler for DriftWm {
                 self.resolve_window_animation_commit(&window);
 
                 if let Some(pending) = self.map_pending.remove(&root) {
-                    self.place_new_window(window.clone(), root.clone(), pending);
+                    self.place_new_window(&window, &root, pending);
                 }
 
                 self.handle_resize_commit(&window, &root);
