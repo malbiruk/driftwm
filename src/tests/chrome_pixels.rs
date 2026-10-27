@@ -447,3 +447,439 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
         );
     }
 }
+
+const BODY_LOC: (i32, i32) = (100, 100);
+const BODY_SIZE: (i32, i32) = (220, 160);
+const SEAM_OUTPUT: (u16, u16) = (1600, 900);
+const SHADER_BACKGROUND: [u8; 3] = [51, 102, 153];
+
+/// `ring` off drops the border and shadow, leaving only the bar and body.
+fn stand_in_toml(background: &str, bg_color: &str, corner_radius: i32, ring: bool) -> String {
+    let (border_width, shadow) = if ring { (3, true) } else { (0, false) };
+    format!(
+        "[background]\n\
+         {background}\n\
+         \n\
+         [decorations]\n\
+         default_mode = \"client\"\n\
+         bg_color = \"{bg_color}\"\n\
+         fg_color = \"#f0e0d0\"\n\
+         border_width = {border_width}\n\
+         border_color = \"#557799\"\n\
+         border_color_focused = \"#ee8833\"\n\
+         corner_radius = {corner_radius}\n\
+         shadow = {shadow}\n"
+    )
+}
+
+const NO_BACKGROUND: &str = "type = \"none\"";
+
+type StandInRect = (Point<i32, Logical>, Size<i32, Logical>);
+
+/// A fixture with stand-ins and a renderer, torn down on drop so a failed
+/// assertion cannot trip the fixture's leak check on the way out.
+struct StandInScene {
+    f: Fixture,
+    output: Output,
+    physical: (i32, i32),
+    scale: f64,
+}
+
+impl StandInScene {
+    /// `None` when this machine has no EGL.
+    fn new(toml: &str, output: (u16, u16), scale: f64, stand_ins: &[StandInRect]) -> Option<Self> {
+        let renderer = gl::surfaceless_renderer("fill_pixels")?;
+        let mut f = Fixture::with_config(config(toml));
+        let physical = (
+            (f64::from(output.0) * scale).round() as i32,
+            (f64::from(output.1) * scale).round() as i32,
+        );
+        let output = f.add_output_scaled(1, (physical.0 as u16, physical.1 as u16), scale);
+        gl::install(&mut f, renderer);
+        for (i, (loc, size)) in stand_ins.iter().enumerate() {
+            f.state()
+                .insert_suspended_for_test(i as u64 + 1, *loc, *size, "fill", "Fill");
+        }
+        tick_until_settled(&mut f);
+        // Text rasterizes empty until the background font scan lands, which
+        // would otherwise happen between two renders.
+        let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+        driftwm::text::warm_fonts(move || {
+            let _ = fonts_loaded.send(());
+        });
+        loaded
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the font scan finishes");
+        Some(Self {
+            f,
+            output,
+            physical,
+            scale,
+        })
+    }
+
+    fn view(&mut self, camera: (f64, f64), zoom: f64) {
+        let mut os = crate::state::output_state(&self.output);
+        os.camera = Point::from(camera);
+        os.zoom = zoom;
+    }
+
+    fn frame(&mut self) -> RgbaImage {
+        render_frame(&mut self.f, &self.output, self.physical, self.scale)
+    }
+
+    fn reload(&mut self, toml: &str) {
+        self.f.state().reload_config_from_contents(toml);
+        // The headless fixture has no backend to drain a queued mode intent.
+        self.f.state().pending_mode_changes.clear();
+    }
+
+    fn drop_cached_bodies(&mut self) {
+        for element in self.f.state().stage.windows() {
+            if let Some(s) = element.suspended() {
+                s.chrome.borrow_mut().body = None;
+            }
+        }
+    }
+}
+
+impl Drop for StandInScene {
+    fn drop(&mut self) {
+        self.f.state().render.remove_output(&self.output.name());
+        gl::uninstall(&mut self.f);
+        let ids: Vec<_> = self
+            .f
+            .state()
+            .stage
+            .windows()
+            .filter_map(|w| w.suspended().map(|s| s.id))
+            .collect();
+        for id in ids {
+            self.f.state().dismiss_suspended(id);
+        }
+        // A fade armed while the renderer was installed holds its stand-in's
+        // caches until it runs out.
+        for _ in 0..super::MAX_TICKS {
+            if self.f.state().standin_fades.is_empty() {
+                break;
+            }
+            self.f.state().tick_window_animations(super::TICK);
+        }
+    }
+}
+
+/// A styled stand-in at [`BODY_LOC`], camera at the origin, zoom 1.
+fn look_scene(toml: &str) -> Option<StandInScene> {
+    let mut scene = StandInScene::new(
+        toml,
+        OUTPUT_LOGICAL,
+        1.0,
+        &[(Point::from(BODY_LOC), Size::from(BODY_SIZE))],
+    )?;
+    scene.view((0.0, 0.0), 1.0);
+    Some(scene)
+}
+
+fn styled_toml() -> String {
+    stand_in_toml(NO_BACKGROUND, "#2a3f5f", 14, true)
+}
+
+fn px(img: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
+    img.get_pixel(x, y).0
+}
+
+fn opaque(rgb: [u8; 3]) -> [u8; 4] {
+    [rgb[0], rgb[1], rgb[2], 255]
+}
+
+/// Bounding box `(x0, y0, x1, y1)`, inclusive, of the pixels of exactly `rgb`.
+fn solid_bounds(img: &RgbaImage, rgb: [u8; 3]) -> (u32, u32, u32, u32) {
+    let hits = img
+        .enumerate_pixels()
+        .filter(|(_, _, p)| is_solid(p, rgb))
+        .map(|(x, y, _)| (x, y));
+    hits.fold((u32::MAX, u32::MAX, 0, 0), |(x0, y0, x1, y1), (x, y)| {
+        (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+    })
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_is_filled_with_the_configured_colour() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, _, y1) = solid_bounds(&frame, BAR_RGB);
+    let interior = px(&frame, x0 + 20, y1 - 20);
+    assert_eq!(interior, opaque(BAR_RGB));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_bodys_bottom_corners_are_cut() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    assert_ne!(px(&frame, x0, y1), opaque(BAR_RGB), "bottom-left");
+    assert_ne!(px(&frame, x1, y1), opaque(BAR_RGB), "bottom-right");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_bodys_bottom_edge_is_filled_between_its_corners() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    assert_eq!(px(&frame, (x0 + x1) / 2, y1), opaque(BAR_RGB));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_bodys_top_corners_are_square_under_the_bar() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    let top_row = y1 + 1 - BODY_SIZE.1 as u32;
+    let gaps = (x0..=x1)
+        .filter(|&x| px(&frame, x, top_row) != opaque(BAR_RGB))
+        .count();
+    assert_eq!(gaps, 0, "uncovered pixels on the body's top row");
+}
+
+/// Every pixel from the first to the last of body or ring colour is one of the
+/// two: nothing of the background shows between body, bar and ring.
+fn assert_seamless(line: &[[u8; 4]], what: &str) {
+    let known = |p: &[u8; 4]| {
+        [BAR_RGB, FOCUSED_RGB, UNFOCUSED_RGB]
+            .iter()
+            .any(|rgb| *p == opaque(*rgb))
+    };
+    let first = line.iter().position(known).expect("a body or ring pixel");
+    let last = line.iter().rposition(known).unwrap();
+    let seams: Vec<_> = (first..=last).filter(|&i| !known(&line[i])).collect();
+    assert!(seams.is_empty(), "{what}: seam pixels at {seams:?}");
+}
+
+fn assert_no_seams_at(
+    scale: f64,
+    zoom: f64,
+    loc: (i32, i32),
+    camera: (f64, f64),
+    size: (i32, i32),
+) {
+    let _gl = gl::lock();
+    let Some(mut scene) = StandInScene::new(
+        &styled_toml(),
+        SEAM_OUTPUT,
+        scale,
+        &[(Point::from(loc), Size::from(size))],
+    ) else {
+        return;
+    };
+    scene.view(camera, zoom);
+    let frame = scene.frame();
+    let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    // A quarter in, clear of the centred label.
+    let row_y = y1 - (y1 - y0) / 4;
+    let col_x = x0 + (x1 - x0) / 4;
+    let row: Vec<_> = (0..frame.width()).map(|x| px(&frame, x, row_y)).collect();
+    let col: Vec<_> = (0..frame.height()).map(|y| px(&frame, col_x, y)).collect();
+    assert_seamless(&row, "row");
+    assert_seamless(&col, "column");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_1_5() {
+    assert_no_seams_at(1.5, 1.0, BODY_LOC, (0.0, 0.0), BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_0_61() {
+    assert_no_seams_at(1.0, 0.61, BODY_LOC, (0.0, 0.0), BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_a_fractional_origin() {
+    // Its pre-zoom output-relative origin is (1200.5878816949112,
+    // -25.51331795275462), which once left a pixel gap at this scale and zoom.
+    let loc = (1300, 100);
+    let camera = (
+        f64::from(loc.0) - 1200.5878816949112,
+        f64::from(loc.1) + 25.51331795275462,
+    );
+    assert_no_seams_at(1.5, 0.75, loc, camera, (489, 504));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_translucent_stand_in_body_blends_over_what_is_behind_it() {
+    let _gl = gl::lock();
+    let temp = super::real::TempDir::new();
+    let shader = temp.path().join("flat.glsl");
+    let [r, g, b] = SHADER_BACKGROUND.map(|c| f64::from(c) / 255.0);
+    std::fs::write(
+        &shader,
+        format!(
+            "precision highp float;\n\
+             void main() {{ gl_FragColor = vec4({r}, {g}, {b}, 1.0); }}\n"
+        ),
+    )
+    .unwrap();
+    let background = format!("type = \"shader\"\npath = \"{}\"", shader.to_str().unwrap());
+    let toml = stand_in_toml(&background, "#80808080", 14, false);
+    let Some(mut scene) = look_scene(&toml) else {
+        return;
+    };
+    let frame = scene.frame();
+
+    let a = 128.0 / 255.0;
+    let got = px(&frame, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
+    assert_eq!(got[3], 255, "the shader background is opaque");
+    for c in 0..3 {
+        let expected = 128.0 * a + f64::from(SHADER_BACKGROUND[c]) * (1.0 - a);
+        assert!(
+            (f64::from(got[c]) - expected).abs() <= 1.0,
+            "channel {c}: got {}, expected {expected:.1}",
+            got[c]
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn reloading_only_bg_color_repaints_the_stand_in_body() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    scene.frame();
+    scene.reload(&stand_in_toml(NO_BACKGROUND, "#a03020", 14, true));
+    let frame = scene.frame();
+
+    let interior = px(&frame, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
+    assert_eq!(interior, opaque([0xa0, 0x30, 0x20]));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn reloading_only_corner_radius_recuts_the_stand_in_body_corners() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&styled_toml()) else {
+        return;
+    };
+    scene.frame();
+    scene.reload(&stand_in_toml(NO_BACKGROUND, "#2a3f5f", 0, true));
+    let frame = scene.frame();
+
+    let bottom_left = px(
+        &frame,
+        BODY_LOC.0 as u32,
+        (BODY_LOC.1 + BODY_SIZE.1 - 1) as u32,
+    );
+    assert_eq!(bottom_left, opaque(BAR_RGB));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_cached_at_one_zoom_matches_a_fresh_one_at_the_next() {
+    let _gl = gl::lock();
+    // A wide corner, so a stale anti-aliasing band shows in many pixels.
+    let toml = stand_in_toml(NO_BACKGROUND, "#2a3f5f", 40, true);
+    let Some(mut scene) = look_scene(&toml) else {
+        return;
+    };
+    scene.frame();
+    scene.view((0.0, 0.0), 0.6);
+    let reused = scene.frame();
+    scene.drop_cached_bodies();
+    let fresh = scene.frame();
+
+    assert_same_pixels(&reused, &fresh);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_huge_stand_in_still_cuts_its_bottom_right_corner() {
+    let _gl = gl::lock();
+    let toml = stand_in_toml(NO_BACKGROUND, "#2a3f5f", 14, false);
+    // Its bottom-right corner lands at logical (400, 300), the output's centre.
+    let size = (30_000, 20_000);
+    let loc = (400 - size.0, 300 - size.1);
+    let Some(mut scene) = StandInScene::new(
+        &toml,
+        OUTPUT_LOGICAL,
+        2.0,
+        &[(Point::from(loc), Size::from(size))],
+    ) else {
+        return;
+    };
+    scene.view((0.0, 0.0), 1.0);
+    let frame = scene.frame();
+
+    let (cx, cy) = (799, 599);
+    assert_ne!(px(&frame, cx, cy), opaque(BAR_RGB), "corner pixel");
+    let anti_aliased = (cx - 28..=cx)
+        .flat_map(|x| (cy - 28..=cy).map(move |y| (x, y)))
+        .filter(|&(x, y)| (1..255).contains(&px(&frame, x, y)[3]))
+        .count();
+    assert!(anti_aliased > 0, "no anti-aliased pixel at the corner");
+    assert_eq!(px(&frame, cx - 100, cy - 100), opaque(BAR_RGB), "interior");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_fading_stand_ins_body_fades_with_it() {
+    let _gl = gl::lock();
+    // No shrink, so the body stays where the opaque frame drew it.
+    let toml = format!("{}\n[effects]\nanimation_scale = 1.0\n", styled_toml());
+    let Some(mut scene) = look_scene(&toml) else {
+        return;
+    };
+    scene.frame();
+    let id = scene
+        .f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .unwrap();
+    scene.f.state().dismiss_suspended(id);
+    for _ in 0..2 {
+        scene.f.state().tick_window_animations(super::TICK);
+    }
+    let fade_alpha = scene.f.state().standin_fades[0].alpha();
+    assert!(
+        fade_alpha > 0.05 && fade_alpha < 0.95,
+        "mid-fade alpha {fade_alpha}"
+    );
+    let cached = scene.frame();
+    scene.f.state().standin_fades[0]
+        .suspended
+        .chrome
+        .borrow_mut()
+        .body = None;
+    let rebuilt = scene.frame();
+
+    assert_same_pixels(&cached, &rebuilt);
+    let interior = px(&cached, BODY_LOC.0 as u32 + 20, BODY_LOC.1 as u32 + 20);
+    let expected = (255.0 * fade_alpha).round();
+    assert!(
+        (f64::from(interior[3]) - f64::from(expected)).abs() <= 2.0,
+        "interior alpha {} vs fade alpha {fade_alpha}",
+        interior[3]
+    );
+}
