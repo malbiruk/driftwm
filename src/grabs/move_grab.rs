@@ -38,7 +38,7 @@ enum Edge {
 }
 
 pub struct MoveGrab {
-    pub start_data: GrabStartData<DriftWm>,
+    start_data: GrabStartData<DriftWm>,
     /// Touch grab start data, present only for touch-initiated moves. The
     /// shared move logic reads `start_canvas` instead of either start_data, so
     /// pointer and touch follow the same path.
@@ -56,10 +56,10 @@ pub struct MoveGrab {
     /// / adopted by its relaunched app mid-drag) degrades the drag to a
     /// pass-through (see `motion`).
     target: ClusterMember,
-    pub initial_window_location: Point<i32, Logical>,
-    pub snap: SnapState,
+    initial_window_location: Point<i32, Logical>,
+    snap: SnapState,
     /// Output this grab is pinned to (uses its camera/zoom throughout).
-    pub output: Output,
+    output: Output,
     /// After teleport, suppress edge-pan on the entry edge until cursor moves inward.
     inhibited_edge: Option<Edge>,
     /// Other elements in the primary's cluster, with offsets from the primary
