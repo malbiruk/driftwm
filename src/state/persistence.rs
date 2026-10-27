@@ -40,16 +40,17 @@ use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state}
 
 /// Change-detection baseline for the state file, and when the throttle last
 /// let a write through.
-pub struct StateFileSnapshot {
+pub struct StateFileBaseline {
     pub cameras: HashMap<String, (Point<f64, Logical>, f64)>,
     pub last_write: Instant,
     pub layout: String,
     pub windows: Vec<WindowInfo>,
     pub layer_count: usize,
-    /// Sorted `(id, output, screen_pos, size)` of screen-pinned windows.
-    /// Excluded from the canvas window list, like fullscreen windows, so they
-    /// need their own change detection to keep the state file's per-output
-    /// sections from going stale.
+    /// Sorted `(id, output, position, size)` of screen-pinned windows, as the
+    /// state file reports them: `position` is the frame center in rule
+    /// coordinates. Excluded from the canvas window list, like fullscreen
+    /// windows, so they need their own change detection to keep the state
+    /// file's per-output sections from going stale.
     pub pinned: Vec<(u64, String, [i32; 2], [i32; 2])>,
     /// Sorted `(output, id, app_id)` of fullscreen windows, kept for the same
     /// reason as `pinned`.
@@ -58,12 +59,13 @@ pub struct StateFileSnapshot {
     /// the same staleness detection as the pinned/fullscreen signatures.
     pub canvas_layers: Vec<(String, [i32; 2], [i32; 2])>,
     /// Name of the active output at the last state-file write. The file's
-    /// top-level camera and the snapshot's `active` flags follow the active
-    /// output, so switching outputs must dirty them even when no camera moved.
+    /// top-level camera and `StateInfo`'s per-output `active` flags follow the
+    /// active output, so switching outputs must dirty them even when no camera
+    /// moved.
     pub active_output: Option<String>,
 }
 
-impl StateFileSnapshot {
+impl StateFileBaseline {
     pub fn new() -> Self {
         Self {
             cameras: HashMap::new(),
@@ -544,9 +546,9 @@ impl DriftWm {
             pinned_sig != self.state_file.pinned || fullscreen_sig != self.state_file.fullscreen;
 
         let titles_dirty = window_titles_changed(&window_fps, &self.state_file.windows);
-        // The file's top-level camera and the snapshot's `active` flags follow
-        // the active output, so switching outputs dirties them even when no
-        // camera moved.
+        // The file's top-level camera and `StateInfo`'s per-output `active`
+        // flags follow the active output, so switching outputs dirties them
+        // even when no camera moved.
         let active_name = self.active_output().map(|o| o.name());
         let active_dirty = active_name != self.state_file.active_output;
         // Broadcast-only, like a title change (see `active_bookmark_dirty`).
@@ -571,7 +573,7 @@ impl DriftWm {
         crate::ipc::broadcast_state_event(self);
 
         // The file and the caches that gate the dirty flags wait for the
-        // throttle. Sub-throttle frames where the snapshot didn't actually
+        // throttle. Sub-throttle frames where the `StateInfo` didn't actually
         // change are deduped by the event-bytes hash in the broadcast.
         if !throttle_elapsed {
             return;

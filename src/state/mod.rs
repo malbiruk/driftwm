@@ -52,7 +52,7 @@ pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
-pub use persistence::{StateFileSnapshot, read_all_per_output_state, remove_state_file};
+pub use persistence::{StateFileBaseline, read_all_per_output_state, remove_state_file};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};
 pub(crate) use session_store::{
@@ -1033,7 +1033,7 @@ pub struct DriftWm {
     /// re-enable a trackpad the user turned off.
     pub trackpad_send_events: Option<driftwm::config::SendEvents>,
 
-    pub state_file: StateFileSnapshot,
+    pub state_file: StateFileBaseline,
     /// Active XKB layout name (e.g. "English (US)"), updated on key events.
     pub active_layout: String,
     /// Set by the per-frame ext-workspace refresh when any output's active
