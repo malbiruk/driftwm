@@ -57,10 +57,14 @@ impl DriftWm {
         Some((x.round() as i32, y.round() as i32))
     }
 
-    /// Spawn pos for `placement = "center"`, and where cursor and auto
-    /// placement fall back to: center the visual frame on the active output's
-    /// align point. Returns a content top-left.
-    pub(super) fn centre_spawn_pos(&self, size: Size<i32, Logical>, chrome: Chrome) -> (i32, i32) {
+    /// Spawn pos for `placement = "center"`: center the visual frame on the
+    /// active output's align point. Also the seed cursor and auto placement fall
+    /// back to when they find no spot. Returns a content top-left.
+    pub(super) fn center_placement_pos(
+        &self,
+        size: Size<i32, Logical>,
+        chrome: Chrome,
+    ) -> (i32, i32) {
         let output = self
             .active_output()
             .filter(|o| self.space.output_geometry(o).is_some());

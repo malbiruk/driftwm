@@ -558,7 +558,7 @@ impl DriftWm {
             let placed = bg_pos
                 .or(cursor_pos)
                 .or(auto_pos)
-                .unwrap_or_else(|| self.centre_spawn_pos(size, chrome));
+                .unwrap_or_else(|| self.center_placement_pos(size, chrome));
             if behind_fullscreen {
                 // Already anchored to the fullscreen window's
                 // saved home; cascade would only fight that.
