@@ -29,7 +29,6 @@ pub(super) struct WindowPlacement {
     pub opacity: f64,
     /// Alpha of its bar, border and shadow.
     pub chrome_opacity: f64,
-    /// Picks the border colour.
     pub focused: bool,
 }
 
@@ -87,8 +86,6 @@ pub(super) fn push_window(
             place.animation,
         );
     }
-    // Where a resize crossfade's old picture goes: below the bar and popups,
-    // above the live content.
     let overlay_at = target.len();
 
     let geometry = Rectangle::new(

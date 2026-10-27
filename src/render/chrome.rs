@@ -1,7 +1,6 @@
 //! Which chrome a window's picture actually wears, as opposed to the chrome its
-//! config asks for, how far that chrome paints around it, and the pushes for
-//! the pieces of it the compositor draws itself: the title bar, the border and
-//! the shadow.
+//! config asks for; how far it paints around the window; and the pushes for the
+//! title bar, border and shadow.
 //!
 //! The live frame, the capture and the screenshot region all resolve a window's
 //! chrome through [`WindowChrome`] and then have to gate it identically; keeping
@@ -68,10 +67,9 @@ impl DrawnChrome {
         }
     }
 
-    /// The border, corners and shadow a rule and `[decorations]` ask for, with
-    /// the title bar as `ssd_bar` says. `decoration = "none"` vetoes the first
-    /// three but not the bar: the decoration map decides that, and a stand-in
-    /// always wears one.
+    /// The border, corners and shadow a rule and `[decorations]` ask for.
+    /// `decoration = "none"` vetoes those but not `ssd_bar`: the decoration map
+    /// decides that, and a stand-in always wears a bar.
     fn for_rule(
         applied: Option<&AppliedWindowRule>,
         config: &DecorationConfig,
@@ -110,12 +108,9 @@ impl DrawnChrome {
         rect
     }
 
-    /// The per-corner radii, `(top_left, top_right, bottom_right, bottom_left)`,
-    /// the content is clipped to its geometry with, or `None` to pass its
-    /// surfaces through untouched. Under a bar only the bottom corners round,
-    /// and only drawn chrome clips. Without one the clip stays on at radius 0,
-    /// so a client's own shadow outside its geometry doesn't double up under
-    /// ours — unless the window is bare or fullscreen.
+    /// The per-corner radii the content is clipped to its geometry with, or
+    /// `None` to pass it through. Without a bar the clip stays on at radius 0,
+    /// so a client's own shadow past its geometry doesn't double up under ours.
     fn content_clip(self, bare: bool, fullscreen: bool) -> Option<[f32; 4]> {
         let r = self.corner_radius as f32;
         if self.ssd_bar {
@@ -306,9 +301,8 @@ pub(crate) struct WindowChrome {
     applied: Option<AppliedWindowRule>,
     key: DecorationKey,
     configured: DrawnChrome,
-    /// `configured` gated by fullscreen alone: the frame the window occupies,
-    /// which culling and coverage measure whether or not coverage then trims
-    /// it.
+    /// `configured` gated by fullscreen alone: the frame culling and coverage
+    /// measure, even where coverage then trims what is drawn.
     frame: DrawnChrome,
     /// `frame`, trimmed by coverage once [`Self::cover`] ran.
     drawn: DrawnChrome,

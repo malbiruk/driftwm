@@ -348,7 +348,6 @@ pub(crate) fn compose_capture_elements(
             continue;
         };
         let is_fullscreen = state.stage.is_fullscreen(window);
-        // No output here, so there is no usable area a window could cover.
         let chrome = WindowChrome::resolve(state, &wl_surface, is_fullscreen);
         let applied = chrome.applied();
         let is_widget = applied.is_some_and(|r| r.widget);
