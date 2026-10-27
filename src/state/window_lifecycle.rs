@@ -6,7 +6,9 @@
 //! that goes around it.
 //!
 //! Also the per-surface teardown sweep, shared by the normal and crash
-//! shutdown paths so the two cannot drift apart and leak.
+//! shutdown paths so the two cannot drift apart and leak, and its
+//! per-iteration counterpart, `refresh_and_flush_clients`, which clears dead
+//! windows off the stage and out of animation state before flushing clients.
 
 use driftwm::config::AppliedWindowRule;
 use driftwm::window_ext::WindowExt;

@@ -1,3 +1,7 @@
+//! The elements under a live interactive move grab: armed at grab install,
+//! disarmed at unset. Arming also takes every viewport out of flight, since a
+//! camera tick under the grab would drag the window from a motionless mouse.
+
 use super::{ClusterMember, DriftWm, StageWindow};
 
 impl DriftWm {
