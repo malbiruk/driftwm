@@ -13,7 +13,9 @@
 //!
 //! The tests at the end instead drive the start paths themselves — the pointer
 //! helpers directly, and the client's own `xdg_toplevel.resize` over the wire —
-//! since what they pin down is what those paths do before any grab exists.
+//! since what they pin down is what those paths do before any grab exists. The
+//! last two then drag through the grab the client's request installs, pinning
+//! the sizes it reaches under a panned, zoomed camera.
 
 use std::cell::RefCell;
 
@@ -34,7 +36,8 @@ use crate::state::{ClusterResizeSnapshot, FocusTarget, StageWindow};
 
 use super::{
     Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized, fit_and_frame,
-    install_client_resize_grab, map_window, seed_fit_and_fill, server_surface, window_by_app_id,
+    install_client_resize_grab, map_window, seed_fit_and_fill, server_surface, to_canvas,
+    window_by_app_id,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -1188,12 +1191,6 @@ fn panned_and_zoomed_view(f: &mut Fixture) {
     });
 }
 
-/// The canvas point shown at output-relative screen point `s` in
-/// [`panned_and_zoomed_view`].
-fn canvas_at(s: Point<f64, Logical>) -> Point<f64, Logical> {
-    pt(300.0 + s.x / 2.0, 200.0 + s.y / 2.0)
-}
-
 /// The client's own `xdg_toplevel.resize` anchors the drag on the screen point
 /// the press landed at, and measures the drag in screen px over the grab's
 /// zoom: 60px left and 40px up on screen at zoom 2 grows a top-left drag by
@@ -1213,13 +1210,15 @@ fn a_client_requested_resize_measures_the_drag_through_the_camera_and_zoom() {
     panned_and_zoomed_view(&mut f);
 
     // The window's top-left corner is at screen (200, 200).
-    press_over(&mut f, &window, canvas_at(pt(210.0, 210.0)));
+    let press = to_canvas(&mut f, pt(210.0, 210.0));
+    let drag = to_canvas(&mut f, pt(150.0, 170.0));
+    press_over(&mut f, &window, press);
     f.client(id).window(&csurface).resize(
         wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft,
         1,
     );
     f.double_roundtrip(id);
-    motion(&mut f, canvas_at(pt(150.0, 170.0)));
+    motion(&mut f, drag);
     f.double_roundtrip(id);
 
     let configured = f
@@ -1256,13 +1255,15 @@ fn a_client_requested_resize_of_a_pin_measures_the_drag_in_screen_pixels() {
     panned_and_zoomed_view(&mut f);
 
     let corner = pt(site.x as f64 + 5.0, site.y as f64 + 5.0);
-    press_over(&mut f, &window, canvas_at(corner));
+    let press = to_canvas(&mut f, corner);
+    let drag = to_canvas(&mut f, corner - pt(30.0, 20.0));
+    press_over(&mut f, &window, press);
     f.client(id).window(&csurface).resize(
         wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft,
         1,
     );
     f.double_roundtrip(id);
-    motion(&mut f, canvas_at(corner - pt(30.0, 20.0)));
+    motion(&mut f, drag);
     f.double_roundtrip(id);
 
     let configured = f
