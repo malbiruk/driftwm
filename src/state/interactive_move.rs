@@ -2,6 +2,11 @@
 //! disarmed at unset. Arming also takes every viewport out of flight, since a
 //! camera tick under the grab would drag the window from a motionless mouse.
 
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::seat::WaylandFocus;
+
+use crate::grabs::ResizeState;
+
 use super::{ClusterMember, DriftWm, StageWindow};
 
 impl DriftWm {
@@ -40,5 +45,32 @@ impl DriftWm {
     pub(crate) fn element_under_interactive_move(&self, element: &StageWindow) -> bool {
         self.interactive_move
             .contains(&ClusterMember::from_element(element))
+    }
+
+    /// An element mid-interactive-move or -resize is being driven by a live
+    /// grab, so nothing may reposition it out from under that grab: adopting a
+    /// window into a stand-in slot would be fought by the next motion (which
+    /// snaps it back, with button-up reseeding the snap rect), and an animation
+    /// entry would re-seed its leg on every motion and rubber-band behind the
+    /// cursor. Unlike the durable fullscreen/pinned/widget/dialog carve-outs
+    /// this is transient, so the relaunch caller stashes the adopt for the
+    /// grab's release rather than dismissing.
+    pub(crate) fn element_under_interactive_grab(&self, element: &StageWindow) -> bool {
+        if self.element_under_interactive_move(element) {
+            return true;
+        }
+        // The resize half is a client-side protocol state, so it answers for
+        // clients only; a stand-in's resize grab is compositor-side.
+        element.wl_surface().is_some_and(|surface| {
+            with_states(&surface, |states| {
+                !matches!(
+                    *states
+                        .data_map
+                        .get_or_insert(|| std::cell::RefCell::new(ResizeState::Idle))
+                        .borrow(),
+                    ResizeState::Idle
+                )
+            })
+        })
     }
 }

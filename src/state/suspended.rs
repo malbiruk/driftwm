@@ -21,7 +21,6 @@ use driftwm::desktop_entry::{AppIdentity, DesktopEntryCache};
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
-use crate::grabs::ResizeState;
 use crate::state::{DriftWm, NavZoom, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
@@ -110,33 +109,6 @@ impl DriftWm {
         let center = self.nav_center(&element);
         let align = self.align_point_on(output, self.suspended_chrome(), s.size.get(), target_zoom);
         self.set_camera_anchor(output, center, align, target_zoom);
-    }
-
-    /// An element mid-interactive-move or -resize is being driven by a live
-    /// grab, so nothing may reposition it out from under that grab: adopting a
-    /// window into a stand-in slot would be fought by the next motion (which
-    /// snaps it back, with button-up reseeding the snap rect), and an animation
-    /// entry would re-seed its leg on every motion and rubber-band behind the
-    /// cursor. Unlike the durable fullscreen/pinned/widget/dialog carve-outs
-    /// this is transient, so the relaunch caller stashes the adopt for the
-    /// grab's release rather than dismissing.
-    pub(crate) fn element_under_interactive_grab(&self, element: &StageWindow) -> bool {
-        if self.element_under_interactive_move(element) {
-            return true;
-        }
-        // The resize half is a client-side protocol state, so it answers for
-        // clients only; a stand-in's resize grab is compositor-side.
-        element.wl_surface().is_some_and(|surface| {
-            with_states(&surface, |states| {
-                !matches!(
-                    *states
-                        .data_map
-                        .get_or_insert(|| std::cell::RefCell::new(ResizeState::Idle))
-                        .borrow(),
-                    ResizeState::Idle
-                )
-            })
-        })
     }
 
     /// Dismiss (close) a suspended window: drop it from the stage and its chrome
