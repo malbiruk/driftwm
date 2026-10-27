@@ -197,8 +197,8 @@ impl DriftWm {
     /// Materialize a suspended window at `pos` (content top-left) sized `size`,
     /// raised to the top of the z-order. Production builds stand-ins only by
     /// converting a window (`convert_to_suspended`) or restoring a session
-    /// (`materialize_entry`), so this exists only to exercise rendering,
-    /// hit-testing, and focus in isolation.
+    /// (`materialize_entry`); this seeds one directly, with no client to
+    /// destroy or session file to load.
     pub fn insert_suspended_for_test(
         &mut self,
         id: u64,

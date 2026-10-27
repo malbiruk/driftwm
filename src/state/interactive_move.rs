@@ -2,7 +2,7 @@
 //! at grab install and disarmed at unset. Arming stops every camera flight;
 //! the last disarm lands the view moves held back meanwhile. Also answers the
 //! wider "under any live grab" question, which adds a client resize, witnessed
-//! by its surface rather than by this list.
+//! by its surface.
 
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;

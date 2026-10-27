@@ -6,10 +6,10 @@
 //! that goes around it.
 //!
 //! Also the per-surface teardown sweep, shared by the normal and crash
-//! shutdown paths so the two cannot drift apart and leak, and
-//! `refresh_and_flush_clients`, the per-iteration housekeeping the main loop
-//! and the test pump share, where a window whose client died without an
-//! `unmap_window` leaves the stage.
+//! shutdown paths so the two cannot drift apart and leak. The per-iteration
+//! housekeeping the main loop and the test pump share,
+//! `refresh_and_flush_clients`, lives here too: it is where a window whose
+//! client died without an `unmap_window` leaves the stage.
 
 use driftwm::config::AppliedWindowRule;
 use driftwm::window_ext::WindowExt;
