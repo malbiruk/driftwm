@@ -52,7 +52,7 @@ pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
-pub use persistence::{read_all_per_output_state, remove_state_file};
+pub use persistence::{StateFileSnapshot, read_all_per_output_state, remove_state_file};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};
 pub(crate) use session_store::{
@@ -1033,26 +1033,9 @@ pub struct DriftWm {
     /// re-enable a trackpad the user turned off.
     pub trackpad_send_events: Option<driftwm::config::SendEvents>,
 
-    pub state_file_cameras: HashMap<String, (Point<f64, Logical>, f64)>,
-    pub state_file_last_write: Instant,
+    pub state_file: StateFileSnapshot,
     /// Active XKB layout name (e.g. "English (US)"), updated on key events.
     pub active_layout: String,
-    pub state_file_layout: String,
-    pub state_file_windows: Vec<crate::ipc::protocol::WindowInfo>,
-    pub state_file_layer_count: usize,
-    /// Sorted `(id, output, screen_pos, size)` of screen-pinned windows and
-    /// `(output, id, app_id)` of fullscreen windows. Both are excluded from the
-    /// canvas window list, so they need their own change detection to keep the
-    /// state file's per-output sections from going stale.
-    pub state_file_pinned: Vec<(u64, String, [i32; 2], [i32; 2])>,
-    pub state_file_fullscreen: Vec<(String, u64, String)>,
-    /// Sorted `(namespace, position, size)` of canvas-positioned layers, for
-    /// the same staleness detection as the pinned/fullscreen signatures.
-    pub state_file_canvas_layers: Vec<(String, [i32; 2], [i32; 2])>,
-    /// Name of the active output at the last state-file write. The file's
-    /// top-level camera and the snapshot's `active` flags follow the active
-    /// output, so switching outputs must dirty them even when no camera moved.
-    pub state_file_active_output: Option<String>,
     /// Set by the per-frame ext-workspace refresh when any output's active
     /// bookmark flipped. Broadcast-only (like a title change): forces a
     /// subscription push without marking the state file dirty, since an
@@ -1475,7 +1458,7 @@ impl DriftWm {
                 "virtual_keymaps_held",
                 self.virtual_kb_bindings.held_keymap_count(),
             ),
-            ("state_file_cameras", self.state_file_cameras.len()),
+            ("state_file_cameras", self.state_file.cameras.len()),
             ("disconnected_outputs", self.disconnected_outputs.len()),
             ("pending_mode_changes", self.pending_mode_changes.len()),
             ("blur_cache", self.render.blur_cache.len()),
