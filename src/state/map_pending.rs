@@ -154,12 +154,7 @@ impl DriftWm {
             .cloned();
         let effective = self.map_decoration_mode(window, rule_explicit.as_ref());
 
-        // `focus_on_open = false` maps the window without focus or
-        // camera movement; it still takes focus later through normal
-        // interaction (hover with focus-follows-mouse, or a click).
-        let suppress_focus_on_open = applied
-            .as_ref()
-            .is_some_and(|a| a.focus_on_open == Some(false));
+        let focuses = focuses_on_map(applied.as_ref());
 
         let placement = if let Some(sid) = adopted_sid {
             // The body-size configure rides the decoration tail's
@@ -217,8 +212,7 @@ impl DriftWm {
             // that output's center, Y-up (output center = origin).
             let rule_position = applied.as_ref().and_then(|a| a.position);
             let chrome = self.mapping_chrome(root, &effective);
-            let activate = !suppress_focus_on_open && applied.as_ref().is_none_or(|a| !a.widget);
-            self.pin_new_window(window, &output, rule_position, geo.size, chrome, activate);
+            self.pin_new_window(window, &output, rule_position, geo.size, chrome, focuses);
             Placement::Pinned
         } else if has_size && !is_fullscreen && !self.stage.is_fit(window) {
             // Fullscreen / fit windows already sit at their final
@@ -238,10 +232,7 @@ impl DriftWm {
             // A deferred adopt is not on screen yet, so it takes the
             // hint at its reveal instead — same shape as
             // `focus_on_open = false`.
-            let activate = !behind_fullscreen
-                && !suppress_focus_on_open
-                && !hidden_for_adopt
-                && applied.as_ref().is_none_or(|a| !a.widget);
+            let activate = focuses && !behind_fullscreen && !hidden_for_adopt;
             self.map_window(window.clone(), pos.into(), false);
             if activate {
                 self.activate_riding_batch(window);
@@ -329,8 +320,7 @@ impl DriftWm {
             // still waiting on a deferred adopt needs no term of its
             // own: the primitives below refuse to pan, raise or
             // focus one whatever route reaches them.
-            if !is_widget
-                && !suppress_focus_on_open
+            if focuses
                 && !is_fullscreen
                 && !behind_fullscreen
                 && !deferred_fit_or_fs
@@ -668,4 +658,14 @@ impl DriftWm {
 
         toplevel.send_configure();
     }
+}
+
+/// Whether a window's map hands it the focus: its activation, the raise or
+/// camera flight onto it, and the reveal of a deferred adopt. Never a widget's;
+/// `focus_on_open = false` maps the window without focus or camera movement,
+/// and it still takes focus later through normal interaction (hover with
+/// focus-follows-mouse, or a click). A queued fullscreen or maximize, and an
+/// adopt into a focused stand-in's slot, take the focus regardless.
+pub(super) fn focuses_on_map(rule: Option<&AppliedWindowRule>) -> bool {
+    rule.is_none_or(|r| !r.widget && r.focus_on_open != Some(false))
 }

@@ -25,6 +25,7 @@ use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
 use crate::grabs::ResizeState;
+use crate::state::map_pending::focuses_on_map;
 use crate::state::{DriftWm, NavZoom, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
@@ -533,8 +534,7 @@ impl DriftWm {
         // window is absent from the focus history entirely: Alt-Tab skips it,
         // and an adopt that follows finds no history slot to restore. Widgets
         // and `focus_on_open = false` keep their exemption.
-        let may_focus = driftwm::config::applied_rule(root)
-            .is_none_or(|r| !r.widget && r.focus_on_open != Some(false));
+        let may_focus = focuses_on_map(driftwm::config::applied_rule(root).as_ref());
         // The background arm of the placement never focuses or raises a window
         // it tucked behind a fullscreen one, and the reveal stands in for that
         // placement. Asked against the membership as it is now, since the
