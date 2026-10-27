@@ -611,10 +611,12 @@ render_elements! {
     // the painted rect; the error bar and viewport outlines border nothing and
     // stay untrimmed.
     TrimmedDecoration=PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
+    TrimmedFill=PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>,
     Window=PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     CsdWindow=PixelSnapRescaleElement<RoundedCornerElement>,
     AnimatedDecoration=WindowTransformElement<PixelSnapRescaleElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
     AnimatedTrimmedDecoration=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>>,
+    AnimatedTrimmedFill=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>>,
     AnimatedWindow=WindowTransformElement<PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     AnimatedCsdWindow=WindowTransformElement<PixelSnapRescaleElement<RoundedCornerElement>>,
     AnimatedChrome=WindowTransformElement<RescaleRenderElement<PixelShaderElement>>,

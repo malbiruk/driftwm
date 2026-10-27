@@ -41,15 +41,15 @@ pub use lifecycle::{
 pub use screenshot::capture_region_to_png;
 pub use shader_chunks::ShaderChunkCache;
 pub use shaders::{
-    BorderPhysKey, ShadowPhysKey, compile_border_shader, compile_corner_clip_shader,
-    compile_shadow_shader,
+    BorderPhysKey, FillCacheEntry, ShadowPhysKey, compile_border_shader,
+    compile_corner_clip_shader, compile_fill_shader, compile_shadow_shader,
 };
 pub use tile_chunks::BgChunkCache;
 
 #[cfg(test)]
 pub(crate) use capture::render_elements_to_rgba;
 #[cfg(test)]
-pub(crate) use suspended::{ensure_body, ensure_label};
+pub(crate) use suspended::ensure_label;
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
 use layers::{build_canvas_layer_elements, build_layer_elements};

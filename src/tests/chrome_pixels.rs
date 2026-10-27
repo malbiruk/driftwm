@@ -203,10 +203,15 @@ fn frame_and_capture_agree(
 
     let frame = render_frame(&mut f, &output, physical, scale);
     // The two passes share the border and shadow caches, which key on geometry
-    // and focus but not colour: emptied, the capture builds its own elements
-    // instead of drawing the frame's.
+    // and focus but not colour, and each stand-in's cached body: emptied, the
+    // capture builds its own elements instead of drawing the frame's.
     f.state().render.border_cache.clear();
     f.state().render.shadow_cache.clear();
+    for element in f.state().stage.windows() {
+        if let Some(s) = element.suspended() {
+            s.chrome.borrow_mut().body = None;
+        }
+    }
     let dir = super::real::TempDir::new();
     let capture = render_capture(&mut f, viewport_region(&output), scale, dir.path());
     assert_same_pixels(&frame, &capture);

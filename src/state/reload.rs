@@ -242,16 +242,13 @@ impl DriftWm {
             deco.width = -1;
         }
 
-        // A suspended stand-in's centered label and rounded body fill live on
-        // its `Rc`, outside the decoration map, and cache on size/scale — reset
-        // both keys so a font/size/weight/color edit (label) or a
-        // bg_color/corner_radius edit (body) re-rasters them like every other
-        // decoration.
+        // A suspended stand-in's centered label lives on its `Rc`, outside the
+        // decoration map, and caches on size/scale — reset its key so a
+        // font/size/weight/color edit re-rasters it like every other
+        // decoration. (Its body keys on the colour and radius it is drawn with.)
         for element in self.stage.windows() {
             if let Some(s) = element.suspended() {
-                let mut chrome = s.chrome.borrow_mut();
-                chrome.label_key = None;
-                chrome.body_key = None;
+                s.chrome.borrow_mut().label_key = None;
             }
         }
 

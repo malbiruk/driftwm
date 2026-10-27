@@ -9,7 +9,9 @@ use smithay::backend::renderer::{
 };
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
-use super::elements::{OutputRenderElements, corner_round_rect, painted_rect};
+use super::elements::{
+    OutputRenderElements, PixelSnapRescaleElement, TrimmedElement, corner_round_rect, painted_rect,
+};
 
 /// Uniform declarations for background shaders. All three are optional:
 /// shaders reference only what they need; undeclared uniforms get location -1
@@ -578,6 +580,115 @@ pub(super) fn push_border_element(
     } else {
         target.push(OutputRenderElements::Background(elem));
     }
+}
+
+const FILL_SHADER_SRC: &str = include_str!("../shaders/fill.glsl");
+
+pub(super) const FILL_UNIFORMS: &[UniformName<'static>] = &[
+    UniformName {
+        name: Cow::Borrowed("u_radius"),
+        type_: UniformType::_4f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_aa_scale"),
+        type_: UniformType::_1f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_color"),
+        type_: UniformType::_4f,
+    },
+];
+
+pub fn compile_fill_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
+    match renderer.compile_custom_pixel_shader(FILL_SHADER_SRC, FILL_UNIFORMS) {
+        Ok(shader) => Some(shader),
+        Err(e) => {
+            tracing::error!("Failed to compile fill shader: {e}");
+            None
+        }
+    }
+}
+
+/// Everything a fill element's pixels depend on besides its placement: size,
+/// per-corner radii, colour and anti-aliasing scale (as bits).
+pub type FillKey = (Size<i32, Logical>, [u32; 4], [u8; 4], u32);
+
+/// A cached fill element and the key its uniforms were built for.
+pub type FillCacheEntry = (PixelShaderElement, FillKey);
+
+/// Push a solid `color` fill over `dst` with rounded corners, cached in `slot`.
+///
+/// Wrapped like a rasterized chrome buffer — trimmed to `dst`, the painted
+/// rect, then pixel-snapped through the zoom — so its edges land on exactly
+/// the pixels such a buffer's would. `area` is the element's own logical rect,
+/// which the trim stretches onto `dst`.
+///
+/// Anything that changes the pixels rebuilds the element rather than updating
+/// its uniforms in place: the trim rebases damage by the offset between `area`
+/// and `dst`, which can be a pixel, so an in-place update would leave an edge
+/// row undamaged, while a fresh element is damaged whole. A move only resizes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_fill_element(
+    target: &mut Vec<OutputRenderElements>,
+    slot: &mut Option<FillCacheEntry>,
+    shader: &GlesPixelProgram,
+    area: Rectangle<i32, Logical>,
+    dst: Rectangle<i32, Physical>,
+    radii: [f32; 4],
+    color: [u8; 4],
+    alpha: f32,
+    scale: Scale<f64>,
+    zoom: f64,
+    animation: Option<super::WindowRenderAnimation>,
+) {
+    let max_r = (area.size.w.min(area.size.h) as f32 * 0.5).max(0.0);
+    let radii = radii.map(|r| r.clamp(0.0, max_r));
+    let aa_scale = (scale.x * zoom) as f32;
+    let key: FillKey = (
+        area.size,
+        radii.map(f32::to_bits),
+        color,
+        aa_scale.to_bits(),
+    );
+    if slot
+        .as_ref()
+        .is_none_or(|(elem, cached)| *cached != key || (elem.alpha() - alpha).abs() > f32::EPSILON)
+    {
+        let a = color[3] as f32 / 255.0;
+        let channel = |c: u8| c as f32 / 255.0 * a;
+        let uniforms = vec![
+            Uniform::new("u_radius", (radii[0], radii[1], radii[2], radii[3])),
+            Uniform::new("u_aa_scale", aa_scale),
+            Uniform::new(
+                "u_color",
+                (channel(color[0]), channel(color[1]), channel(color[2]), a),
+            ),
+        ];
+        *slot = Some((
+            PixelShaderElement::new(
+                shader.clone(),
+                area,
+                None,
+                alpha,
+                uniforms,
+                Kind::Unspecified,
+            ),
+            key,
+        ));
+    }
+    let Some((elem, _)) = slot.as_mut() else {
+        return;
+    };
+    elem.resize(area, None);
+    super::chrome::push_chrome(
+        target,
+        PixelSnapRescaleElement::from_element(
+            TrimmedElement::from_element(elem.clone(), dst),
+            Point::<i32, Physical>::from((0, 0)),
+            zoom,
+        ),
+        animation,
+    );
 }
 
 const CORNER_CLIP_SRC: &str = include_str!("../shaders/corner_clip.glsl");

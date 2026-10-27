@@ -1,8 +1,7 @@
-//! Rendering for suspended windows: a solid body in the SSD title-bar
+//! Rendering for suspended windows: a shader-drawn body in the SSD title-bar
 //! background color, the app name centered in it, and the reused SSD title bar,
 //! border, and shadow. Chrome caches (title bar, border, shadow) key on the
-//! suspended id; the body/label buffers live on the element, rebuilt only when
-//! the size, scale, or "launching…" flag change.
+//! suspended id; the body element and label buffer live on the element.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,7 +21,8 @@ use crate::render::chrome::{
     DrawnChrome, WindowChrome, barred_inner, push_border_and_shadow, push_chrome, push_title_bar,
 };
 use crate::render::elements::OutputRenderElements;
-use crate::render::{PixelSnapRescaleElement, TrimmedElement, painted_size};
+use crate::render::shaders::push_fill_element;
+use crate::render::{PixelSnapRescaleElement, painted_size};
 use crate::state::{RenderCache, SuspendedWindow};
 
 /// Points → logical pixels (96 dpi), matching the title bar's font sizing.
@@ -101,25 +101,6 @@ pub(crate) fn ensure_label(
         Size::from((lw, lh)),
     ));
     chrome.label_key = Some(key);
-}
-
-/// Rebuild the rounded body buffer for the current size / scale. The bar always
-/// covers the top corners, so only the bottom pair rounds. Writes into the
-/// element's `chrome` cell.
-pub(crate) fn ensure_body(
-    s: &SuspendedWindow,
-    body: Size<i32, Logical>,
-    scale: i32,
-    config: &DecorationConfig,
-) {
-    let key = (body.w, body.h, scale);
-    if s.chrome.borrow().body_key == Some(key) {
-        return;
-    }
-    let buf = crate::decorations::render_body_fill(body.w, body.h, scale, config);
-    let mut chrome = s.chrome.borrow_mut();
-    chrome.body = Some(buf);
-    chrome.body_key = Some(key);
 }
 
 /// Everything stand-in `s` at `loc` can paint, for culling. Padded by the
@@ -214,34 +195,23 @@ pub(super) fn push_suspended_element(
         }
     }
 
-    // Rounded body fill in the SSD background color, below the label.
-    ensure_body(s, size, decoration_scale, config);
-    {
-        let chrome = s.chrome.borrow();
-        if let Some(buf) = chrome.body.as_ref() {
-            let body_phys: Point<f64, Physical> =
-                Point::from((loc_phys.x as f64, loc_phys.y as f64));
-            let body_dst = Rectangle::new(loc_phys, painted_size(size.to_f64(), scale));
-            if let Ok(body_elem) = MemoryRenderBufferRenderElement::from_buffer(
-                renderer,
-                body_phys,
-                buf,
-                elem_alpha,
-                None,
-                None,
-                Kind::Unspecified,
-            ) {
-                push_chrome(
-                    target,
-                    PixelSnapRescaleElement::from_element(
-                        TrimmedElement::from_element(body_elem, body_dst),
-                        Point::<i32, Physical>::from((0, 0)),
-                        zoom,
-                    ),
-                    animation,
-                );
-            }
-        }
+    // Rounded body fill in the SSD background color, below the label. The bar
+    // always covers the top corners, so only the bottom pair rounds.
+    if let Some(shader) = render.fill_shader.as_ref() {
+        let r = config.corner_radius as f32;
+        push_fill_element(
+            target,
+            &mut s.chrome.borrow_mut().body,
+            shader,
+            Rectangle::new(render_loc.to_i32_round(), size),
+            Rectangle::new(loc_phys, painted_size(size.to_f64(), scale)),
+            [0.0, 0.0, r, r],
+            config.bg_color,
+            alpha,
+            scale,
+            zoom,
+            animation,
+        );
     }
 
     // Title bar via the reused windowless rasterizer. Rendered textless (the

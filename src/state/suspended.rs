@@ -1773,10 +1773,10 @@ impl DriftWm {
         TEST_SPAWNS.with(|spawns| std::mem::take(&mut *spawns.borrow_mut()))
     }
 
-    /// Build a stand-in's body + label chrome the way the render pass does, but
-    /// with an explicit `fonts_ready` (the render thread reads the global font
-    /// state). Returns the label's cache key, so a test can assert the label
-    /// re-rasters once fonts arrive. The buffers need no GL renderer.
+    /// Build a stand-in's label the way the render pass does, but with an
+    /// explicit `fonts_ready` (the render thread reads the global font state).
+    /// Returns the label's cache key, so a test can assert the label re-rasters
+    /// once fonts arrive. The buffer needs no GL renderer.
     pub fn build_suspended_chrome_for_test(
         &self,
         id: SuspendedId,
@@ -1785,7 +1785,6 @@ impl DriftWm {
     ) -> Option<(i32, i32, i32, bool, bool)> {
         let s = self.find_suspended(id)?;
         let size = s.size.get();
-        crate::render::ensure_body(&s, size, self.decoration_scale, &self.config.decorations);
         crate::render::ensure_label(
             &s,
             size,

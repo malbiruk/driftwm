@@ -16,6 +16,7 @@ pub type BorderCacheEntry = (PixelShaderElement, Option<crate::render::BorderPhy
 pub struct RenderCache {
     pub shadow_shader: Option<GlesPixelProgram>,
     pub border_shader: Option<GlesPixelProgram>,
+    pub fill_shader: Option<GlesPixelProgram>,
     pub corner_clip_shader: Option<GlesTexProgram>,
     pub background_shader: Option<GlesPixelProgram>,
     /// `u_time` is referenced — drives per-frame redraws.
@@ -88,6 +89,7 @@ impl RenderCache {
         Self {
             shadow_shader: None,
             border_shader: None,
+            fill_shader: None,
             corner_clip_shader: None,
             background_shader: None,
             background_is_animated: false,

@@ -27,18 +27,15 @@ use driftwm::window_ext::WindowExt;
 pub struct SuspendedId(pub u64);
 
 /// Compositor-drawn body + centered label, cached across frames so the damage
-/// tracker sees stable element ids. Rebuilt only when size, scale, or the
-/// "launching…" flag change. Lives on the `Rc<SuspendedWindow>` (interior
+/// tracker sees stable element ids. Lives on the `Rc<SuspendedWindow>` (interior
 /// mutability) so the render pass can refresh it without a `&mut DriftWm`
 /// borrow while the stage iterator is live.
 #[derive(Debug, Default)]
 pub struct SuspendedChrome {
     /// Body fill in the SSD background color with rounded bottom corners (the
-    /// title bar covers the top pair), rasterized like the title bar so the
-    /// fill tucks inside the border arc instead of poking past it.
-    pub body: Option<MemoryRenderBuffer>,
-    /// `(body_w, body_h, scale)` the body buffer was built for.
-    pub body_key: Option<(i32, i32, i32)>,
+    /// title bar covers the top pair), so the fill tucks inside the border arc
+    /// instead of poking past it. Drawn by a shader, so it holds no pixels.
+    pub body: Option<crate::render::FillCacheEntry>,
     /// Centered app-name label (transparent background, foreground text).
     pub label: Option<MemoryRenderBuffer>,
     /// `(body_w, body_h, scale, launching, fonts_ready)` the label buffer was
