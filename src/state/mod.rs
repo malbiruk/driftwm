@@ -967,14 +967,14 @@ pub struct DriftWm {
     pub on_demand_layer: Option<WlSurface>,
     /// The active popup keyboard/pointer grab, if any. See [`PopupGrabState`].
     pub popup_grab: Option<PopupGrabState>,
-    /// Stage elements under a live `MoveGrab` or stand-in `ResizeGrab`, tracked so the
-    /// relaunch adopt path and the animation start path can tell whether *this*
-    /// element is being dragged right now — a plain "any grab active" check
-    /// would wrongly block them while something else is being moved. Stand-ins
-    /// are drag targets too, hence [`ClusterMember`] rather than `Window`. A
-    /// multiset (not an `Option`) because a pointer move and a touch move can
-    /// run on different elements at once; grabs push on install and remove on
-    /// unset.
+    /// Stage elements under a live `MoveGrab` or a stand-in's `ResizeGrab`,
+    /// tracked so the relaunch adopt path and the animation start path can tell
+    /// whether *this* element is being dragged right now — a plain "any grab
+    /// active" check would wrongly block them while something else is being
+    /// moved. Stand-ins are drag targets too, hence [`ClusterMember`] rather
+    /// than `Window`. A multiset (not an `Option`) because a pointer move and a
+    /// touch move can run on different elements at once; grabs push on install
+    /// and remove on unset.
     pub interactive_move: Vec<ClusterMember>,
     /// View moves a live grab held back, keyed by the output each was staged
     /// for. Landing one warps the pointer into the grab, so it waits — and the
