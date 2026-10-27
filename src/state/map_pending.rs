@@ -29,7 +29,9 @@ use crate::state::{
 
 /// What a toplevel gathers before its placement pass, keyed by its root surface
 /// in [`DriftWm::map_pending`]. The entry's presence is what marks the window
-/// as still awaiting placement.
+/// as still awaiting placement. `pending_fit` / `pending_fullscreen` stay
+/// outside it: they keep queueing while a deferred adopt hides the window,
+/// after the entry is gone.
 #[derive(Debug, Default)]
 pub struct MapPending {
     /// The focus at `new_toplevel` time — the live window or stand-in the user
@@ -39,7 +41,7 @@ pub struct MapPending {
     /// has died.
     pub anchor: Option<StageWindow>,
     /// A `size` rule has configured its size, so the follow-up pass doesn't
-    /// force it again and the user can still resize.
+    /// force it again.
     size_forced: bool,
     /// The suspended window this surface's relaunch token named, presented
     /// before placement; consumed by the first sized pass.
@@ -163,8 +165,8 @@ impl DriftWm {
         let focuses = focuses_on_map(applied.as_ref());
 
         let placement = if let Some(sid) = adopted_sid {
-            // The body-size configure rides the decoration tail's
-            // `send_configure` below; placement, cursor/auto/background
+            // The body-size configure rides `send_map_configure`
+            // below; placement, cursor/auto/background
             // positioning, and the fullscreen-background check are
             // all skipped for an adopted window.
             self.adopt_relaunched(window, root, sid);
@@ -183,8 +185,7 @@ impl DriftWm {
             // One-shot: when a rule forces a size, first commit
             // arrives at the client's preferred size; configure with
             // the rule size and defer positioning/decoration/nav to
-            // the follow-up commit. `size_forced` gate prevents
-            // re-forcing later, so the user can still resize.
+            // the follow-up commit.
             if let Some(toplevel) = window.toplevel() {
                 // The rule names a visual frame; configure the content
                 // inside it. The 1px floor matters: xdg-shell reads a
@@ -344,8 +345,8 @@ impl DriftWm {
                 // the body size the client hasn't acked yet, so it
                 // establishes a stable rect on its next settle.
                 self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
-                // The resize settled: its size — and any top/left reposition above
-                // — is durable, so persist it on the session-store debounce.
+                // The window's size and position are settled and durable,
+                // so persist them on the session-store debounce.
                 self.session_store_mark_dirty();
                 // Scale+fade the window in. A window opening straight
                 // into fullscreen/fit runs both in this same commit,
@@ -619,12 +620,16 @@ fn send_map_configure(
     toplevel.send_configure();
 }
 
-/// Whether a window's map hands it the focus: its activation, the raise or
-/// camera flight onto it, and the reveal of a deferred adopt. Never a widget's;
-/// `focus_on_open = false` maps the window without focus or camera movement,
-/// and it still takes focus later through normal interaction (hover with
-/// focus-follows-mouse, or a click). A queued fullscreen or maximize, and an
-/// adopt into a focused stand-in's slot, take the focus regardless.
+/// The rules' half of whether a window's map hands it the focus (its
+/// activation, the raise or camera flight onto it, the reveal of a deferred
+/// adopt): never for a widget, nor under `focus_on_open = false`, which maps
+/// the window without focus or camera movement — it still takes focus later
+/// through normal interaction (hover with focus-follows-mouse, or a click).
+/// The pass adds its own half, withholding focus from a window placed behind
+/// a fullscreen one, hidden for a deferred adopt, already fullscreen, waiting
+/// on a deferred fit or fullscreen, or adopted. A queued fullscreen or
+/// maximize, and an adopt into a focused stand-in's slot, take the focus
+/// regardless.
 pub(super) fn focuses_on_map(rule: Option<&AppliedWindowRule>) -> bool {
     rule.is_none_or(|r| !r.widget && r.focus_on_open != Some(false))
 }

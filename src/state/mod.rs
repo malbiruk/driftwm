@@ -830,8 +830,7 @@ pub struct DriftWm {
     pub config: Config,
 
     /// Toplevels from `new_toplevel` until the commit that places them, with
-    /// what each gathers meanwhile. A placement pass takes the entry out and
-    /// puts it back only when it can't finish.
+    /// what each gathers meanwhile.
     pub map_pending: HashMap<WlSurface, MapPending>,
     /// Surfaces that requested set_maximized / set_fullscreen before their
     /// first sized commit. Deferred until after first-commit positioning so

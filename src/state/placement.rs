@@ -119,15 +119,11 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<(i32, i32)> {
-        // Anchor = keyboard focus at `new_toplevel` time, snapshotted before
-        // focus was reassigned to the new surface. It is also `None` when the
-        // anchor's surface died before placement — the same user situation as
-        // having had no focus at all, so both take the fallback below.
-        let snapshot = anchor.filter(|a| {
+        let usable = anchor.filter(|a| {
             self.is_canvas_window(*a)
                 && self.window_visible_at_least(*a, AUTO_PLACE_CLUSTER_THRESHOLD)
         });
-        if let Some(focused) = snapshot {
+        if let Some(focused) = usable {
             return self.place_adjacent_to(focused, new_window, new_size, chrome);
         }
 

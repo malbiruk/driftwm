@@ -123,18 +123,15 @@ impl DriftWm {
             .capture_state
             .remove(&format!("cap-tl:{:?}", id));
         self.image_copy_capture_state.remove_toplevel(surface);
-        // A relaunched surface that died before adoption — waiting for its first
-        // commit, or for the grab holding the adopt back — must not leave either
-        // stash behind (the pending relaunch itself is keyed by suspended id and
-        // GC'd on its own deadline). The first went with the `map_pending` entry
-        // above.
-        //
-        // Drained through the reveal like every other exit from the stash, so no
-        // path can leave a window hidden for an adopt that will never come. It
-        // runs *after* the removals above and would write some of them back —
-        // the reveal's own `alive()` guard is what stops that, not the call
-        // order: the crash route gets here with the window still on the stage,
-        // and only its dead surface turns the reveal into a plain drain.
+        // A relaunched surface that died while a grab held its adopt back must
+        // not leave that stash behind (the pending relaunch itself is keyed by
+        // suspended id and GC'd on its own deadline). Drained through the reveal
+        // like every other exit from the stash, so no path can leave a window
+        // hidden for an adopt that will never come. It runs *after* the removals
+        // above and would write some of them back — the reveal's own `alive()`
+        // guard is what stops that, not the call order: the crash route gets
+        // here with the window still on the stage, and only its dead surface
+        // turns the reveal into a plain drain.
         if let Some(idx) = self
             .deferred_adoptions
             .iter()
