@@ -9,7 +9,7 @@ use driftwm::canvas::Chrome;
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
 
 impl DriftWm {
-    /// Spawn pos for `placement = "cursor"`: center the visual frame
+    /// Spawn pos for `window_placement = "cursor"`: center the visual frame
     /// (titlebar + content + border) on the cursor, clamped to the active
     /// output's usable rect. Returns a content top-left.
     pub fn cursor_placement_pos(
@@ -57,9 +57,9 @@ impl DriftWm {
         Some((x.round() as i32, y.round() as i32))
     }
 
-    /// Spawn pos for `placement = "center"`: center the visual frame on the
-    /// active output's align point. Also the seed cursor and auto placement fall
-    /// back to when they find no spot. Returns a content top-left.
+    /// Spawn pos for `window_placement = "center"`: center the visual frame on
+    /// the active output's align point. Also the seed cursor and auto placement
+    /// fall back to when they find no spot. Returns a content top-left.
     pub(super) fn center_placement_pos(
         &self,
         size: Size<i32, Logical>,
@@ -95,9 +95,10 @@ impl DriftWm {
         }
     }
 
-    /// Spawn pos for `placement = "auto"`: snap-place adjacent to a cluster
-    /// already in view. Returns a content top-left — stepped in from the frame
-    /// `place_auto` picks, so it is the visual frame that snaps to the neighbor.
+    /// Spawn pos for `window_placement = "auto"`: snap-place adjacent to a
+    /// cluster already in view. Returns a content top-left — stepped in from the
+    /// frame `place_auto` picks, so it is the visual frame that snaps to the
+    /// neighbor.
     ///
     /// `anchor` is the focus snapshotted at `new_toplevel` time, used while it
     /// is *usable* — an eligible canvas element, visible enough that the user is

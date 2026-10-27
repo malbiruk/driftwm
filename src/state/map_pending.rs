@@ -27,11 +27,9 @@ use crate::state::{
     output_logical_size, output_state,
 };
 
-/// What a toplevel gathers before its placement pass, keyed by its root surface
-/// in [`DriftWm::map_pending`]. The entry's presence is what marks the window
-/// as still awaiting placement. `pending_fit` / `pending_fullscreen` stay
-/// outside it: they keep queueing while a deferred adopt hides the window,
-/// after the entry is gone.
+/// What a toplevel gathers before its placement pass. `pending_fit` /
+/// `pending_fullscreen` stay outside it: they keep queueing while a deferred
+/// adopt hides the window, after the entry is gone.
 #[derive(Debug, Default)]
 pub struct MapPending {
     /// The focus at `new_toplevel` time — the live window or stand-in the user
@@ -49,7 +47,6 @@ pub struct MapPending {
 }
 
 impl MapPending {
-    /// The entry `new_toplevel` starts a window on, with the focus it found.
     pub fn new(anchor: Option<StageWindow>) -> Self {
         Self {
             anchor,
@@ -60,14 +57,11 @@ impl MapPending {
 
 /// Which arm of a placement pass handled the window.
 enum Placement {
-    /// Took the slot of the relaunched stand-in it adopted.
     Adopted,
     /// A `size` rule configured its size; the rest waits for the follow-up
     /// commit.
     SizeForced,
-    /// Pinned to an output's screen space by rule.
     Pinned,
-    /// Placed on the canvas, where `canvas_spawn` put it.
     Canvas(CanvasSpawn),
     /// Left where it was: zero size, already fullscreen or fit, or no toplevel.
     Unmoved,
@@ -84,11 +78,9 @@ struct CanvasSpawn {
 }
 
 impl DriftWm {
-    /// Place a toplevel on a commit while it awaits placement: take its
-    /// [`MapPending`] entry, resolve its window rules, adopt a relaunched
-    /// stand-in's slot or pick its spawn position, and send the configure that
-    /// carries it all. The entry goes back when this pass can't finish the
-    /// placement.
+    /// Place a toplevel awaiting placement: adopt a relaunched stand-in's slot
+    /// or pick its spawn position, and send the configure carrying its resolved
+    /// rules. The [`MapPending`] entry goes back when this pass can't finish.
     pub(crate) fn place_if_pending(&mut self, window: &Window, root: &WlSurface) {
         let Some(mut pending) = self.map_pending.remove(root) else {
             return;
@@ -98,11 +90,11 @@ impl DriftWm {
         let is_fullscreen = self.stage.is_fullscreen(window);
         let is_fit = self.stage.is_fit(window);
 
-        // Resolved first, so it precedes all placement. Asymmetric on purpose:
-        // a deferred adopt's `None` lets the arm chain place the window, while
-        // `hidden_for_adopt` below keeps the arms that establish a *membership*
-        // off — pinning it or sending it fullscreen for the duration is exactly
-        // what the flush's carve-outs would then dismiss the stand-in for.
+        // Asymmetric on purpose: a deferred adopt's `None` lets the arm chain
+        // place the window, while `hidden_for_adopt` below keeps the arms that
+        // establish a *membership* off — pinning it or sending it fullscreen for
+        // the duration is exactly what the flush's carve-outs would then dismiss
+        // the stand-in for.
         let adopted_sid = if has_size {
             self.claim_adoption_target(window, root, pending.adoption.take())
         } else {
@@ -164,10 +156,7 @@ impl DriftWm {
         let may_focus = may_focus_on_map(applied.as_ref());
 
         let placement = if let Some(sid) = adopted_sid {
-            // The body-size configure rides `send_map_configure`
-            // below; placement, cursor/auto/background
-            // positioning, and the fullscreen-background check are
-            // all skipped for an adopted window.
+            // The body-size configure rides `send_map_configure` below.
             self.adopt_relaunched(window, root, sid);
             // An adopted window keeps the stand-in's canvas rect;
             // drop any fullscreen/fit intent the client queued
@@ -210,7 +199,6 @@ impl DriftWm {
                 .and_then(|name| self.output_by_name(name))
                 .or_else(|| self.active_output())
         {
-            // The rule's `output` picks the display, else the active one.
             let rule_position = applied.as_ref().and_then(|a| a.position);
             self.pin_new_window(window, &output, rule_position, geo.size, chrome, may_focus);
             Placement::Pinned
@@ -293,8 +281,7 @@ impl DriftWm {
                 _ => (false, false),
             };
             // Deferred fit/fullscreen will override camera/zoom/raise
-            // /focus — skip navigate_to_window then. Pinned windows
-            // have no canvas position to navigate the camera to.
+            // /focus — skip navigate_to_window then.
             let deferred_fit_or_fs =
                 self.pending_fit.contains(root) || self.pending_fullscreen.contains_key(root);
             // Adopted windows keep the suspended rect and z-slot —
@@ -313,6 +300,8 @@ impl DriftWm {
                 // override in the overview-rescue case (user is
                 // zoomed out and asked for reset).
                 let cursor_overview_rescue = at_cursor && reset && self.zoom() < 1.0 - 1e-9;
+                // Pinned windows have no canvas position to navigate the
+                // camera to.
                 if self.stage.is_pinned(window) || at_cursor && !cursor_overview_rescue {
                     let serial = SERIAL_COUNTER.next_serial();
                     self.raise_and_focus(window, serial);
@@ -355,10 +344,11 @@ impl DriftWm {
     /// slot instead of being placed fresh. `stashed` is the token stash, which
     /// the caller spends on that pass.
     ///
-    /// While a grab is live it queues a deferral instead and returns `None`:
-    /// taking a stand-in the user is dragging would destroy it under the grab
-    /// driving it, so the window is placed normally — a coherent state it can
-    /// sit in indefinitely — and moves into the slot once the grab lets go.
+    /// When a live grab drives the window or the stand-in, it queues a deferral
+    /// instead and returns `None`: taking a stand-in the user is dragging would
+    /// destroy it under the grab driving it, so the window is placed normally —
+    /// a coherent state it can sit in indefinitely — and moves into the slot
+    /// once the grab lets go.
     fn claim_adoption_target(
         &mut self,
         window: &Window,
@@ -374,16 +364,14 @@ impl DriftWm {
     }
 
     /// Resolve `window`'s rules and store a match on its `root` surface. Also
-    /// reports whether an earlier pass had already stored one.
+    /// reports whether the surface already carried a stored rule — from an
+    /// earlier pass, or from `msg opacity` before placement.
     fn resolve_and_store_rule(
         &self,
         window: &Window,
         root: &WlSurface,
     ) -> (Option<AppliedWindowRule>, bool) {
         let applied = self.live_rule_for(window);
-
-        // Rule side-effects may already have run on a previous
-        // commit (first commit had zero size; retried).
         let already_applied = with_states(root, |states| {
             states.data_map.get::<Mutex<AppliedWindowRule>>().is_some()
         });
@@ -603,13 +591,12 @@ fn send_map_configure(
 }
 
 /// Whether the rules let a window's map hand it the focus (its activation, the
-/// raise or camera flight onto it, the reveal of a deferred adopt): never for a
-/// widget, nor under `focus_on_open = false`, which maps the window without
-/// focus or camera movement — it still takes focus later through normal
-/// interaction (hover with focus-follows-mouse, or a click). Callers add their
-/// own vetoes; the placement pass and the reveal both do. A queued fullscreen
-/// or maximize, and an adopt into a focused stand-in's slot, take the focus
-/// regardless.
+/// raise or camera flight onto it, the reveal of a deferred adopt); callers add
+/// vetoes of their own. A `focus_on_open = false` window still takes focus
+/// later through normal interaction (hover with focus-follows-mouse, or a
+/// click). A queued
+/// fullscreen or maximize, and an adopt into a focused stand-in's slot, take
+/// the focus regardless.
 pub(super) fn may_focus_on_map(rule: Option<&AppliedWindowRule>) -> bool {
     rule.is_none_or(|r| !r.widget && r.focus_on_open != Some(false))
 }

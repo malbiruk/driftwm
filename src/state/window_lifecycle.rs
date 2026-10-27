@@ -140,8 +140,6 @@ impl DriftWm {
             let entry = self.deferred_adoptions.remove(idx);
             self.reveal_deferred_adopt(&entry.root, entry.origin, RevealCause::Abandoned);
         }
-        // Forget the destroyed surface wherever it is a pending window's
-        // anchor. Stand-in anchors have no surface, so they never are.
         for pending in self.map_pending.values_mut() {
             if pending
                 .anchor
