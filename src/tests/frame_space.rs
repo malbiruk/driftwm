@@ -213,6 +213,56 @@ decoration = "server"
     f.state().exit_fullscreen_on(&output);
 }
 
+/// A window's screenshot frames everything its chrome paints — bar above,
+/// border around, shadow beyond — and a fullscreen one, which wears none of
+/// it, is framed by its content alone.
+#[test]
+fn a_window_screenshot_frames_its_chrome_unless_it_is_fullscreen() {
+    use crate::ipc::protocol::ScreenshotTarget;
+    use smithay::utils::Rectangle;
+
+    let mut f = Fixture::with_config(config(
+        r#"
+[decorations]
+border_width = 4
+shadow = true
+title_bar_height = 25
+
+[[window_rules]]
+app_id = "term"
+decoration = "server"
+"#,
+    ));
+    // As above: the fullscreen camera snap bumps a blur generation for good.
+    f.skip_baseline_check();
+    let output = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "term", (400, 300));
+    let window = window_by_app_id(&mut f, "term").unwrap();
+    let target = ScreenshotTarget::Window { window: None };
+
+    let loc = f.state().stage.position_of(&window).unwrap();
+    let reach = 4 + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+    let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
+    assert_eq!(
+        region,
+        Rectangle::new(
+            (loc.x - reach, loc.y - 25 - reach).into(),
+            (400 + 2 * reach, 300 + 25 + 2 * reach).into()
+        )
+    );
+
+    f.state().enter_fullscreen(&window, Some(output.clone()));
+    f.double_roundtrip(id);
+    super::adopt_last_configure(&mut f, id, &surface);
+    let loc = f.state().stage.position_of(&window).unwrap();
+    let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
+    assert_eq!(region, Rectangle::new(loc, (1920, 1080).into()));
+
+    f.state().exit_fullscreen_on(&output);
+}
+
 /// A canvas layer never wears a title bar, only a per-rule opt-in border, and
 /// a border is symmetric — so its inventory position is unchanged while its
 /// size gains `2 × border_width`.

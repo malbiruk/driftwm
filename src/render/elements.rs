@@ -377,9 +377,16 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for PixelSnapRe
 /// border uses, so a title bar or body fill ends where the content does rather
 /// than on top of the border's inner stroke.
 ///
-/// Stretches rather than crops so the buffer's own rounded corners stay
+/// Stretches rather than crops so the element's own rounded corners stay
 /// centred on the border's arc; decoration buffers are supersampled, so the
-/// resampling isn't visible.
+/// resampling isn't visible, and a shader fill draws at whatever it is
+/// stretched to.
+///
+/// Damage and opaque regions are the wrapped element's, rebased by its own
+/// offset from `dst`: right for an element placed at `dst` (give or take its
+/// rounding), and only harmless for one placed elsewhere if it never reports
+/// either — as the stand-in body fill, which sits at the origin and is rebuilt
+/// rather than changed.
 #[derive(Debug)]
 pub struct TrimmedElement<E> {
     element: E,
@@ -611,10 +618,12 @@ render_elements! {
     // the painted rect; the error bar and viewport outlines border nothing and
     // stay untrimmed.
     TrimmedDecoration=PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
+    TrimmedFill=PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>,
     Window=PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     CsdWindow=PixelSnapRescaleElement<RoundedCornerElement>,
     AnimatedDecoration=WindowTransformElement<PixelSnapRescaleElement<MemoryRenderBufferRenderElement<GlesRenderer>>>,
     AnimatedTrimmedDecoration=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<MemoryRenderBufferRenderElement<GlesRenderer>>>>,
+    AnimatedTrimmedFill=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>>,
     AnimatedWindow=WindowTransformElement<PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     AnimatedCsdWindow=WindowTransformElement<PixelSnapRescaleElement<RoundedCornerElement>>,
     AnimatedChrome=WindowTransformElement<RescaleRenderElement<PixelShaderElement>>,

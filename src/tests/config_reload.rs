@@ -67,17 +67,15 @@ fn reload_invalidates_suspended_label_cache() {
         "s",
         "S",
     );
-    // Simulate a prior render having cached a label and body raster for this
-    // size/scale — both bake decorations config (colors/radius) into pixels.
+    // Simulate a prior render having cached a label raster for this
+    // size/scale, which bakes decorations config (font, colour) into pixels.
     {
         let s = f.state().find_suspended(sid).unwrap();
-        let mut chrome = s.chrome.borrow_mut();
-        chrome.label_key = Some((300, 200, 1, false, true));
-        chrome.body_key = Some((300, 200, 1));
+        s.chrome.borrow_mut().label_key = Some((300, 200, 1, false, true));
     }
 
-    // A decorations-affecting reload resets both cached keys so the centered
-    // label and the rounded body fill re-raster, like every other decoration.
+    // A decorations-affecting reload resets the cached key so the centered
+    // label re-rasters, like every other decoration.
     f.state()
         .reload_config_from_contents("[decorations]\ndefault_mode = \"server\"\nfont_size = 16\n");
     {
@@ -86,10 +84,6 @@ fn reload_invalidates_suspended_label_cache() {
         assert!(
             chrome.label_key.is_none(),
             "reload reset the suspended label cache"
-        );
-        assert!(
-            chrome.body_key.is_none(),
-            "reload reset the suspended body cache"
         );
     }
 

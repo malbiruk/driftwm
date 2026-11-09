@@ -26,6 +26,7 @@ mod bookmarks;
 mod camera_animation;
 mod camera_zoom_ipc;
 mod capture_pixels;
+mod chrome_pixels;
 mod cli_docs;
 mod client_teardown;
 mod config_reload;

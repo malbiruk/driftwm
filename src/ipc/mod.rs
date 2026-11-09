@@ -8,11 +8,9 @@ use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
-use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, NavZoom, RevealPan, StageWindow, SuspendedId};
 use driftwm::window_ext::WindowExt;
 
@@ -1158,9 +1156,9 @@ pub(crate) fn resolve_screenshot_region(
     }
 }
 
-/// A window's full visual extent on the canvas: content padded by the title bar
-/// (above), border, and shadow radius — must match what `compose_capture_elements`
-/// draws. `None` if the window has no location or zero size.
+/// A window's full visual extent on the canvas: its content plus everything its
+/// chrome paints around it, resolved the way `compose_capture_elements` draws
+/// it. `None` if the window has no location or zero size.
 fn window_visual_rect(
     state: &DriftWm,
     window: &smithay::desktop::Window,
@@ -1171,43 +1169,9 @@ fn window_visual_rect(
         return None;
     }
     let wl_surface = window.wl_surface()?;
-
-    let is_fullscreen = state.stage.is_fullscreen(window);
-    let has_ssd = !is_fullscreen
-        && state
-            .decorations
-            .contains_key(&DecorationKey::Surface(wl_surface.id()));
-    let applied = driftwm::config::applied_rule(&wl_surface);
-    let mode = driftwm::config::effective_decoration_mode(
-        applied.as_ref().and_then(|r| r.decoration.as_ref()),
-        &state.config.decorations.default_mode,
-    );
-    let bw = if is_fullscreen {
-        0
-    } else {
-        driftwm::config::effective_border_width(applied.as_ref(), mode, &state.config.decorations)
-    };
-    let shadow = !is_fullscreen
-        && driftwm::config::effective_shadow_enabled(
-            applied.as_ref(),
-            mode,
-            &state.config.decorations,
-        );
-    let bar = if has_ssd {
-        state.config.decorations.title_bar_height
-    } else {
-        0
-    };
-    let pad = if shadow {
-        driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32
-    } else {
-        0
-    };
-    let edge = bw + pad;
-    Some(Rectangle::new(
-        Point::<i32, Logical>::from((loc.x - edge, loc.y - bar - edge)),
-        Size::<i32, Logical>::from((size.w + 2 * edge, size.h + bar + 2 * edge)),
-    ))
+    let chrome =
+        crate::render::WindowChrome::resolve(state, &wl_surface, state.stage.is_fullscreen(window));
+    Some(chrome.reach_around(Rectangle::new(loc, size)))
 }
 
 /// A `SnapRect` (f64 canvas bounds) as an integer `Rectangle`, for framing a

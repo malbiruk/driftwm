@@ -620,14 +620,15 @@ fn compiling_shaders_fills_every_program_and_forgets_the_old_wrap_mode() {
     let compiled = [
         cache.shadow_shader.is_some(),
         cache.border_shader.is_some(),
+        cache.fill_shader.is_some(),
         cache.corner_clip_shader.is_some(),
         cache.blur_down_shader.is_some(),
         cache.blur_up_shader.is_some(),
         cache.blur_mask_shader.is_some(),
     ];
     assert_eq!(
-        compiled, [true; 6],
-        "shadow, border, corner-clip, blur down/up/mask"
+        compiled, [true; 7],
+        "shadow, border, fill, corner-clip, blur down/up/mask"
     );
     assert_eq!(cache.blur_wrap_mode, None);
 }

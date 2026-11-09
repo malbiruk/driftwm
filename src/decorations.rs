@@ -146,10 +146,6 @@ const CLOSE_BTN_STROKE: f64 = 0.05;
 /// window or stand-in size. A client can size its surface without limit, so
 /// past this its chrome renders clamped and stretches to fit.
 pub const MAX_BUFFER_EXTENT: i32 = 16384;
-/// Most pixels a stand-in's body fill is rasterized with (64 MiB). The fill
-/// spans both of the stand-in's sides, so a per-side cap alone would still
-/// allow a gigabyte; past this it renders at a lower resolution instead.
-const MAX_BODY_FILL_PIXELS: f64 = 4096.0 * 4096.0;
 
 fn buffer_extent(logical: i32, s: i32) -> i32 {
     logical.max(1).saturating_mul(s).min(MAX_BUFFER_EXTENT)
@@ -373,84 +369,6 @@ pub fn render_title_bar(
     )
 }
 
-/// CPU-render a suspended window's body fill: the SSD background color with
-/// rounded corners so it tucks inside the border arc instead of poking past it.
-/// Only the bottom pair rounds — the title bar always covers the top corners.
-/// `scale` supersamples like `render_title_bar`; the fill is premultiplied.
-pub fn render_body_fill(
-    width: i32,
-    height: i32,
-    scale: i32,
-    config: &DecorationConfig,
-) -> MemoryRenderBuffer {
-    let s = scale.max(1);
-    let full_w = width.max(1) as f64 * s as f64;
-    let full_h = height.max(1) as f64 * s as f64;
-    // One factor for both sides, so the corners are still round once the
-    // buffer is stretched back over the body.
-    let k = (MAX_BUFFER_EXTENT as f64 / full_w.max(full_h))
-        .min((MAX_BODY_FILL_PIXELS / (full_w * full_h)).sqrt())
-        .min(1.0);
-    let w = ((full_w * k) as i32).max(1);
-    let h = ((full_h * k) as i32).max(1);
-    let bg = config.bg_color;
-    let ba = bg[3] as f64 / 255.0;
-    let cr = (config.corner_radius as f64 * s as f64 * k)
-        .min(w as f64 / 2.0)
-        .min(h as f64 / 2.0);
-
-    let mut pixels = vec![0u8; rgba_len(w, h)];
-    for y in 0..h {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            let a = body_corner_alpha_at(x, y, w, h, cr) * ba;
-            pixels[idx] = (bg[0] as f64 * a) as u8;
-            pixels[idx + 1] = (bg[1] as f64 * a) as u8;
-            pixels[idx + 2] = (bg[2] as f64 * a) as u8;
-            pixels[idx + 3] = (255.0 * a) as u8;
-        }
-    }
-
-    MemoryRenderBuffer::from_slice(
-        &pixels,
-        Fourcc::Abgr8888,
-        (w, h),
-        s,
-        Transform::Normal,
-        None,
-    )
-}
-
-/// Anti-aliased coverage (1 inside → 0 outside) for a body pixel, rounding only
-/// the bottom corners (the title bar covers the top pair). Mirrors
-/// `corner_alpha_at`'s smoothstep falloff.
-fn body_corner_alpha_at(x: i32, y: i32, w: i32, h: i32, r: f64) -> f64 {
-    if r <= 0.0 {
-        return 1.0;
-    }
-    let px = x as f64 + 0.5;
-    let py = y as f64 + 0.5;
-
-    let cx = if px < r {
-        r
-    } else if px > w as f64 - r {
-        w as f64 - r
-    } else {
-        return 1.0;
-    };
-    let cy = if py > h as f64 - r {
-        h as f64 - r
-    } else {
-        return 1.0;
-    };
-
-    let dx = px - cx;
-    let dy = py - cy;
-    let dist = (dx * dx + dy * dy).sqrt();
-    let t = (dist - r + 0.5).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
-}
-
 /// Anti-aliased alpha for top-left and top-right corner rounding.
 fn corner_alpha_at(x: i32, y: i32, w: i32, r: f64) -> f64 {
     if r <= 0.0 {
@@ -610,28 +528,6 @@ mod tests {
         let mut bar = render_title_bar(30_000_000, true, false, s, "title", false, 8, &config);
         let h = (config.title_bar_height * s) as usize;
         assert_eq!(byte_len(&mut bar), MAX_BUFFER_EXTENT as usize * h * 4);
-    }
-
-    #[test]
-    fn body_fill_for_a_stand_in_past_the_buffer_cap_stays_within_it() {
-        let config = DecorationConfig::default();
-        let cap = MAX_BUFFER_EXTENT as usize;
-        let mut wide = render_body_fill(20_000, 100, 1, &config);
-        assert!(byte_len(&mut wide) <= cap * 100 * 4);
-        let mut tall = render_body_fill(100, 20_000, 1, &config);
-        assert!(byte_len(&mut tall) <= 100 * cap * 4);
-        // Sides that overflow i32 once scaled.
-        for (w, h) in [(i32::MAX, 10), (10, i32::MAX)] {
-            let mut fill = render_body_fill(w, h, 2, &config);
-            assert!(byte_len(&mut fill) <= cap * 20 * 4);
-        }
-    }
-
-    #[test]
-    fn body_fill_past_the_pixel_budget_is_rasterized_within_it() {
-        let config = DecorationConfig::default();
-        let mut fill = render_body_fill(4500, 4000, 1, &config);
-        assert!(byte_len(&mut fill) <= MAX_BODY_FILL_PIXELS as usize * 4);
     }
 
     #[test]

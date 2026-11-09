@@ -579,6 +579,92 @@ pub(super) fn push_border_element(
     }
 }
 
+const FILL_SHADER_SRC: &str = include_str!("../shaders/fill.glsl");
+
+pub(super) const FILL_UNIFORMS: &[UniformName<'static>] = &[
+    UniformName {
+        name: Cow::Borrowed("u_corner_radius"),
+        type_: UniformType::_4f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_aa_scale"),
+        type_: UniformType::_1f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_color"),
+        type_: UniformType::_4f,
+    },
+];
+
+pub fn compile_fill_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
+    match renderer.compile_custom_pixel_shader(FILL_SHADER_SRC, FILL_UNIFORMS) {
+        Ok(shader) => Some(shader),
+        Err(e) => {
+            tracing::error!("Failed to compile fill shader: {e}");
+            None
+        }
+    }
+}
+
+/// Everything a fill element's pixels depend on: size, per-corner radii,
+/// colour, anti-aliasing scale and alpha (floats as bits).
+pub type FillKey = (Size<i32, Logical>, [u32; 4], [u8; 4], u32, u32);
+
+/// A cached fill element and the key it was built for.
+pub type FillCacheEntry = (PixelShaderElement, FillKey);
+
+/// The fill element cached in `slot`: a solid `color` over `size`, its corners
+/// rounded by `radii` (`(top_left, top_right, bottom_right, bottom_left)`).
+///
+/// Never changed in place (no uniform update, no resize): its area stays at the
+/// origin, so the trim would rebase an in-place change's damage onto the wrong
+/// rect. Any pixel change builds a fresh element, which is damaged whole; a move
+/// is damaged through the trimmed rect.
+pub(super) fn fill_element(
+    slot: &mut Option<FillCacheEntry>,
+    shader: &GlesPixelProgram,
+    size: Size<i32, Logical>,
+    radii: [f32; 4],
+    color: [u8; 4],
+    alpha: f32,
+    aa_scale: f32,
+) -> PixelShaderElement {
+    let max_r = (size.w.min(size.h) as f32 * 0.5).max(0.0);
+    let radii = radii.map(|r| r.clamp(0.0, max_r));
+    let key: FillKey = (
+        size,
+        radii.map(f32::to_bits),
+        color,
+        aa_scale.to_bits(),
+        alpha.to_bits(),
+    );
+    if let Some((elem, cached)) = slot
+        && *cached == key
+    {
+        return elem.clone();
+    }
+    let a = color[3] as f32 / 255.0;
+    let channel = |c: u8| c as f32 / 255.0 * a;
+    let uniforms = vec![
+        Uniform::new("u_corner_radius", (radii[0], radii[1], radii[2], radii[3])),
+        Uniform::new("u_aa_scale", aa_scale),
+        Uniform::new(
+            "u_color",
+            (channel(color[0]), channel(color[1]), channel(color[2]), a),
+        ),
+    ];
+    let elem = PixelShaderElement::new(
+        shader.clone(),
+        Rectangle::from_size(size),
+        None,
+        alpha,
+        uniforms,
+        Kind::Unspecified,
+    );
+    *slot = Some((elem.clone(), key));
+    elem
+}
+
 const CORNER_CLIP_SRC: &str = include_str!("../shaders/corner_clip.glsl");
 
 pub(super) const CORNER_CLIP_UNIFORMS: &[UniformName<'static>] = &[
