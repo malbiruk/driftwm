@@ -686,24 +686,10 @@ pub fn init_udev(
         return Err("Display connected but failed to create DRM surfaces".into());
     }
 
-    // 7. Compile background shader / load tile (shared with winit)
-    // Uses first surface's mode for initial background element size (resized per-frame anyway)
-    {
-        let mut backend = data.backend.take().unwrap();
-        data.render.shadow_shader = crate::render::compile_shadow_shader(backend.renderer());
-        data.render.border_shader = crate::render::compile_border_shader(backend.renderer());
-        data.render.corner_clip_shader =
-            crate::render::compile_corner_clip_shader(backend.renderer());
-        let (blur_down, blur_up, blur_mask) =
-            crate::render::compile_blur_shaders(backend.renderer());
-        data.render.blur_down_shader = blur_down;
-        data.render.blur_up_shader = blur_up;
-        data.render.blur_mask_shader = blur_mask;
-        // The blur's wrap mode is a property of the GL context, and this is a
-        // new one.
-        data.render.blur_wrap_mode = None;
-        data.backend = Some(backend);
-    }
+    // 7. Compile the chrome and blur shaders (the background builds lazily per
+    // output on its first frame)
+    data.render
+        .compile_shaders(data.backend.as_mut().unwrap().renderer());
 
     // 8. Build shared device state (Rc<RefCell<>> for safe sharing across calloop closures)
     let device = Rc::new(RefCell::new(DeviceData {

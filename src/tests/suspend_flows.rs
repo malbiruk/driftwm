@@ -1183,8 +1183,7 @@ fn ipc_focus_on_a_clipped_stand_in_during_a_zoom_out_lets_the_zoom_land() {
     f.state().execute_action(&Action::ZoomOut);
     let heading = f.state().zoom_target().expect("zoom-out armed a zoom");
     assert_ne!(Some(heading), resting, "the zoom target moved");
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > heading,
         "precondition: the zoom is under way"

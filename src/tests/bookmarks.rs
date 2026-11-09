@@ -115,8 +115,7 @@ fn set_bookmark_one_frame_into_an_anchor_step_captures_the_anchor() {
 
     f.state()
         .execute_action(&Action::CenterNearest(Direction::Right));
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().camera_target().is_none(),
         "precondition: the anchor alone says where the camera lands"
@@ -144,8 +143,7 @@ fn go_to_bookmark_one_frame_into_an_anchor_step_lands_on_the_bookmark() {
 
     f.state()
         .execute_action(&Action::CenterNearest(Direction::Right));
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     f.state().execute_action(&Action::GoToBookmark("b".into()));
     settle(&mut f);
 
@@ -170,8 +168,7 @@ fn go_to_bookmark_during_a_zoom_animation_lets_the_zoom_land() {
         dispatch(Request::Zoom(Some(0.5)), f.state()),
         Ok(Response::Zoom(0.5))
     );
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > 0.5,
         "precondition: the zoom is under way"

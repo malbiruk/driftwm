@@ -193,8 +193,7 @@ fn mod_drag_over_a_layer_catches_a_camera_flight() {
         );
 
         for _ in 0..10 {
-            f.state().apply_zoom_animation(TICK);
-            f.state().apply_camera_animation(TICK);
+            f.state().tick_viewports(TICK);
         }
         assert!(
             f.state().camera_target().is_none(),

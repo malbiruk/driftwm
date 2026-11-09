@@ -68,12 +68,12 @@ fn exiting_fullscreen_stops_a_coasting_camera() {
     f.state().exit_fullscreen_on(&output);
     let restored = f.state().camera();
     assert!(
-        !f.state().panning(),
+        f.state().with_output_state(|os| os.panning) != Some(true),
         "a live pan would make the momentum ticks below no-ops"
     );
 
-    // The udev turn, which is the one that ships on hardware; it takes its dt
-    // from the wall clock rather than a caller-supplied tick.
+    // The full frame tick, which takes its dt from the wall clock rather than
+    // a caller-supplied tick.
     for _ in 0..10 {
         f.state().tick_all_animations();
     }

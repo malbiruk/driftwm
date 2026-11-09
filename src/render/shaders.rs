@@ -53,7 +53,6 @@ pub(super) const SHADOW_UNIFORMS: &[UniformName<'static>] = &[
     },
 ];
 
-/// Compile the shadow shader program. Called once at startup alongside the background shader.
 pub fn compile_shadow_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
     match renderer.compile_custom_pixel_shader(SHADOW_SHADER_SRC, SHADOW_UNIFORMS) {
         Ok(shader) => Some(shader),

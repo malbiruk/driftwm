@@ -521,7 +521,6 @@ pub struct OutputState {
     /// when no new pointer motion arrives.
     pub edge_pan_delay: Option<EdgePanDelay>,
     pub last_rendered_camera: Point<f64, Logical>,
-    pub last_frame_instant: Instant,
     /// Physical arrangement in layout space: (0,0) for single output,
     /// from config for multi-monitor.
     pub layout_position: Point<i32, Logical>,
@@ -568,7 +567,6 @@ pub fn init_output_state(
             edge_pan_screen_pos: None,
             edge_pan_delay: None,
             last_rendered_camera: Point::from((f64::NAN, f64::NAN)),
-            last_frame_instant: Instant::now(),
             layout_position,
             home_return: None,
             fullscreen_return: None,
@@ -1068,9 +1066,8 @@ pub struct DriftWm {
 
     pub config_file_mtime: Option<std::time::SystemTime>,
 
-    /// Global animation tick timestamp — separate from per-output
-    /// last_frame_instant to avoid double-ticking when multiple outputs
-    /// render in one iteration.
+    /// Clock for `tick_all_animations`' dt: one per frame, not per output, so
+    /// outputs rendering in one iteration don't double-tick.
     pub last_animation_tick: Instant,
     /// The last [`PointerDelivery`] actually put on the wire. `None` while the
     /// record can't be trusted — nothing under the cursor, or a grab that does

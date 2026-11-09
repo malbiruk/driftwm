@@ -329,7 +329,7 @@ impl PointerGrab<DriftWm> for MoveGrab {
         }
 
         // Clear this output's edge-pan before bailing: an armed velocity
-        // self-sustains via `apply_edge_pan`, which pans the camera and
+        // self-sustains via `tick_edge_pan_on`, which pans the camera and
         // re-drives the grab through `warp_pointer`, so a skipped clear would
         // leave the camera scrolling until release. The grab never self-unsets
         // here (unsetting from inside a grab callback is the pointer-mutex

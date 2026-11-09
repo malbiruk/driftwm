@@ -526,7 +526,6 @@ impl DriftWm {
 mod tests {
     use super::*;
     use driftwm::canvas::MomentumState;
-    use std::time::Instant;
 
     fn mock_output_state(
         camera: (f64, f64),
@@ -548,7 +547,6 @@ mod tests {
             edge_pan_screen_pos: None,
             edge_pan_delay: None,
             last_rendered_camera: Point::from(camera),
-            last_frame_instant: Instant::now(),
             layout_position: Point::from(layout_position),
             home_return: None,
             fullscreen_return: None,

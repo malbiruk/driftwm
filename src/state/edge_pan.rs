@@ -117,9 +117,8 @@ impl DriftWm {
     ///
     /// A fullscreen output has no effective velocity: its camera is locked
     /// (see `set_camera_on`), and the caller's compensating pointer warp
-    /// would otherwise walk the cursor off the parked window. Answered here
-    /// rather than at each tick so the two can't disagree. The request stays
-    /// armed and resumes once fullscreen exits.
+    /// would otherwise walk the cursor off the parked window. The request
+    /// stays armed and resumes once fullscreen exits.
     pub(super) fn effective_edge_pan_velocity(
         &self,
         output: &Output,

@@ -293,7 +293,7 @@ fn a_step_mid_pan_retargets_the_pan() {
     assert_eq!(f.state().focused_window(), Some(win_b));
     // One frame in: the zoom tick driving a navigation pan has cleared
     // `camera_target`, though the flight is still under way.
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert_eq!(f.state().camera_target(), None);
     assert!(f.state().zoom_target().is_some(), "still in flight");
     assert!(
@@ -329,8 +329,7 @@ fn a_clipped_step_during_a_zoom_out_lets_the_zoom_land() {
     f.state().execute_action(&Action::ZoomOut);
     let heading = f.state().zoom_target().expect("zoom-out armed a zoom");
     assert_ne!(Some(heading), resting, "the zoom target moved");
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > heading,
         "precondition: the zoom is under way"

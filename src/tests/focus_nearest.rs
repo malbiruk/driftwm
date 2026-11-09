@@ -694,8 +694,7 @@ fn an_anchor_step_during_a_zoom_out_lands_on_the_anchor() {
     f.state().raise_and_focus(&a, serial);
     f.state().execute_action(&Action::ZoomOut);
     let heading = f.state().zoom_target().expect("zoom-out armed a zoom");
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
 
     f.state()
         .execute_action(&Action::FocusNearest(Direction::Right));
@@ -816,7 +815,7 @@ fn a_step_mid_pan_retargets_the_pan_instead_of_focusing_in_place() {
         .expect("the pan toward b is armed");
     // One frame in: the zoom tick driving a navigation pan has cleared
     // `camera_target`, though the flight is still under way.
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert_eq!(f.state().camera_target(), None);
     assert!(f.state().zoom_target().is_some(), "still in flight");
     assert!(
@@ -951,8 +950,8 @@ fn a_step_during_a_zoom_animation_lets_the_zoom_land() {
     f.skip_baseline_check();
     let (_a, b, _c) = row_of_three(&mut f);
     f.state().zoom_to_anchored(0.5);
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > 0.5,
         "precondition: the zoom is under way"
@@ -981,8 +980,7 @@ fn a_clipped_step_during_a_zoom_out_lets_the_zoom_land() {
     f.state().execute_action(&Action::ZoomOut);
     let heading = f.state().zoom_target().expect("zoom-out armed a zoom");
     assert_ne!(Some(heading), resting, "the zoom target moved");
-    f.state().apply_zoom_animation(TICK);
-    f.state().apply_camera_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() > heading,
         "precondition: the zoom is under way"
@@ -1063,7 +1061,7 @@ fn a_quick_second_step_walks_on_from_where_the_first_pan_lands() {
 
     f.state()
         .execute_action(&Action::FocusNearest(Direction::Right));
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
     f.state()
         .execute_action(&Action::FocusNearest(Direction::Right));
 
@@ -1088,7 +1086,7 @@ fn a_step_during_a_zoom_in_pans_from_where_the_zoom_lands() {
     // Zoomed to 2 on the viewport center the view spans canvas x 480–1440:
     // b stays whole, c at 1012–1512 is cut off.
     f.state().zoom_to_anchored(2.0);
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
     assert!(
         f.state().zoom() < 2.0,
         "precondition: the zoom is under way"

@@ -601,3 +601,33 @@ fn two_bars_that_pay_for_the_shared_backdrop_slice_their_frost_out_of_it() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+/// Both backends' init compile their programs through `compile_shaders`, and
+/// init itself can't run headless, so this is the only thing that exercises it.
+/// A wrap mode cached from an earlier GL context must not carry into the new one.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn compiling_shaders_fills_every_program_and_forgets_the_old_wrap_mode() {
+    let _gl = gl::lock();
+    let Some(mut renderer) = gl::surfaceless_renderer("compile shaders") else {
+        return;
+    };
+    let mut cache = crate::state::RenderCache::new();
+    cache.blur_wrap_mode = Some(0);
+
+    cache.compile_shaders(&mut renderer);
+
+    let compiled = [
+        cache.shadow_shader.is_some(),
+        cache.border_shader.is_some(),
+        cache.corner_clip_shader.is_some(),
+        cache.blur_down_shader.is_some(),
+        cache.blur_up_shader.is_some(),
+        cache.blur_mask_shader.is_some(),
+    ];
+    assert_eq!(
+        compiled, [true; 6],
+        "shadow, border, corner-clip, blur down/up/mask"
+    );
+    assert_eq!(cache.blur_wrap_mode, None);
+}

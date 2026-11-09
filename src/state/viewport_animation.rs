@@ -242,29 +242,6 @@ impl DriftWm {
         pointer.set_location(new_pos);
     }
 
-    /// Apply scroll momentum each frame. Suppressed during active
-    /// PanGrab to avoid interfering with grab tracking.
-    pub fn apply_scroll_momentum(&mut self, dt: Duration) {
-        if self.panning() {
-            return;
-        }
-        let delta = self.with_output_state(|os| os.momentum.tick(dt)).flatten();
-        let Some(delta) = delta else {
-            return;
-        };
-
-        self.set_camera(self.camera() + delta);
-        self.update_output_from_camera();
-
-        // Warps by the requested delta, not the applied one, which is only safe
-        // because `set_camera` cannot refuse here: `enter_fullscreen` stops the
-        // momentum and clears its tracker, and `drift_pan_on` — the sole
-        // `accumulate` caller — refuses to refill it while fullscreen, so a
-        // fullscreen output can never have a coasting momentum to tick.
-        let pos = self.seat.get_pointer().unwrap().current_location();
-        self.warp_pointer(pos + delta);
-    }
-
     /// During a touch window-move that has reached a screen edge, re-drive the
     /// move grab from the finger's fixed screen position after the camera has
     /// edge-panned, so the window keeps following the finger. Returns true if a
@@ -296,33 +273,6 @@ impl DriftWm {
         );
         touch.frame(self);
         true
-    }
-
-    /// Apply edge auto-pan each frame during a window drag near viewport edges.
-    /// Synthetic pointer motion keeps cursor at the same screen position and
-    /// lets the active MoveGrab reposition the window automatically.
-    pub fn apply_edge_pan(&mut self) {
-        let Some(output) = self.active_output() else {
-            return;
-        };
-        let Some(velocity) = self.effective_edge_pan_velocity(&output, Instant::now()) else {
-            return;
-        };
-        // velocity is screen-space speed; convert to canvas delta
-        let zoom = self.zoom();
-        let canvas_delta = Point::from((velocity.x / zoom, velocity.y / zoom));
-        self.edge_pan_camera_on(&output, canvas_delta);
-        self.update_output_from_camera();
-
-        // Touch move: re-drive the grab instead of warping the (hidden) pointer.
-        if let Some(output) = self.focused_output.clone()
-            && self.redrive_touch_edge_pan(&output)
-        {
-            return;
-        }
-
-        let pos = self.seat.get_pointer().unwrap().current_location();
-        self.warp_pointer(pos + canvas_delta);
     }
 
     /// Pan `output`'s camera by one edge-pan step. A zoom in flight rebuilds the
@@ -456,37 +406,6 @@ impl DriftWm {
         }
     }
 
-    /// Advance the camera animation toward `camera_target` using frame-rate independent lerp.
-    /// Shifts the pointer by the camera delta so the cursor stays at the same screen position.
-    pub fn apply_camera_animation(&mut self, dt: Duration) {
-        let Some(target) = self.camera_target() else {
-            return;
-        };
-
-        let old_camera = self.camera();
-
-        let factor = self.animation_factor(dt);
-
-        let dx = target.x - old_camera.x;
-        let dy = target.y - old_camera.y;
-
-        if dx * dx + dy * dy < 0.25 {
-            self.set_camera(target);
-            self.set_camera_target(None);
-        } else {
-            self.set_camera(Point::from((
-                old_camera.x + dx * factor,
-                old_camera.y + dy * factor,
-            )));
-        }
-
-        self.update_output_from_camera();
-
-        let delta = self.camera() - old_camera;
-        let pos = self.seat.get_pointer().unwrap().current_location();
-        self.warp_pointer(pos + delta);
-    }
-
     /// Manage the loading cursor: activate after grace period, clear after deadline.
     pub fn check_exec_cursor_timeout(&mut self) {
         let Some(deadline) = self.cursor.exec_cursor_deadline else {
@@ -509,102 +428,10 @@ impl DriftWm {
         }
     }
 
-    /// Advance zoom animation toward `zoom_target` using frame-rate independent lerp.
-    /// When `zoom_animation_anchor` is set (combined zoom+camera animation), keeps
-    /// its screen-space anchor stable while deriving camera, preventing drift.
-    /// Otherwise just adjusts pointer so cursor stays at the same screen position.
-    pub fn apply_zoom_animation(&mut self, dt: Duration) {
-        let Some(target) = self.zoom_target() else {
-            return;
-        };
-
-        let old_zoom = self.zoom();
-        let old_camera = self.camera();
-
-        let factor = self.animation_factor(dt);
-
-        let dz = target - old_zoom;
-        let zoom_close = dz.abs() < 0.001;
-        if zoom_close {
-            self.set_zoom(target);
-            if self.zoom_animation_anchor().is_none() {
-                self.set_zoom_target(None);
-            }
-        } else {
-            self.set_zoom(old_zoom + dz * factor);
-        }
-
-        if let Some(anchor) = self.zoom_animation_anchor() {
-            // Combined zoom+camera: lerp the canvas point at the fixed screen
-            // anchor, then derive camera. The anchor can be the viewport center
-            // (keyboard/fit) or the pointer position (wheel zoom).
-            let current_anchor: Point<f64, Logical> = Point::from((
-                old_camera.x + anchor.screen.x / old_zoom,
-                old_camera.y + anchor.screen.y / old_zoom,
-            ));
-            let cx = current_anchor.x + (anchor.canvas.x - current_anchor.x) * factor;
-            let cy = current_anchor.y + (anchor.canvas.y - current_anchor.y) * factor;
-
-            let cur_zoom = self.zoom();
-            self.set_camera(Point::from((
-                cx - anchor.screen.x / cur_zoom,
-                cy - anchor.screen.y / cur_zoom,
-            )));
-            self.update_output_from_camera();
-
-            // Suppress camera_animation — we set camera directly
-            self.set_camera_target(None);
-
-            let center_dx = anchor.canvas.x - current_anchor.x;
-            let center_dy = anchor.canvas.y - current_anchor.y;
-            if zoom_close && center_dx * center_dx + center_dy * center_dy < 0.25 {
-                // Finish both coordinates together to avoid a camera-only tail.
-                let cur_zoom = self.zoom();
-                let final_camera = Point::from((
-                    anchor.canvas.x - anchor.screen.x / cur_zoom,
-                    anchor.canvas.y - anchor.screen.y / cur_zoom,
-                ));
-                self.set_zoom_target(None);
-                self.clear_zoom_animation_anchor();
-                self.set_camera(final_camera);
-                self.update_output_from_camera();
-            }
-
-            // Warp pointer: compensate for both camera and zoom change
-            let pos = self.seat.get_pointer().unwrap().current_location();
-            let screen_x = (pos.x - old_camera.x) * old_zoom;
-            let screen_y = (pos.y - old_camera.y) * old_zoom;
-            let cur_zoom = self.zoom();
-            let cur_camera = self.camera();
-            let new_pos = Point::from((
-                screen_x / cur_zoom + cur_camera.x,
-                screen_y / cur_zoom + cur_camera.y,
-            ));
-            self.warp_pointer(new_pos);
-        } else if self.zoom() != old_zoom {
-            // Standalone zoom: just compensate pointer for zoom change
-            let pos = self.seat.get_pointer().unwrap().current_location();
-            let cur_camera = self.camera();
-            let screen_x = (pos.x - cur_camera.x) * old_zoom;
-            let screen_y = (pos.y - cur_camera.y) * old_zoom;
-            let cur_zoom = self.zoom();
-            let new_pos = Point::from((
-                screen_x / cur_zoom + cur_camera.x,
-                screen_y / cur_zoom + cur_camera.y,
-            ));
-            self.warp_pointer(new_pos);
-        }
-    }
-
-    /// Drop `output`'s pending camera/zoom flight while it is fullscreen. The
-    /// camera write is already guarded by `set_camera_on`, but a zoom target
-    /// left armed is never reached by the arrival check that would clear it,
-    /// so on winit the lerp would run for the whole fullscreen session.
-    ///
-    /// Call position is load-bearing, not stylistic: it must precede the zoom
-    /// tick. udev's `tick_zoom_animation_on` writes `os.zoom` directly rather
-    /// than through the guarded setter, so a disarm sequenced after it would let
-    /// the zoom leave the park and draw the parked window scaled.
+    /// Drop `output`'s pending camera/zoom flight while it is fullscreen.
+    /// `set_camera_on` and `set_zoom_on` keep the view parked regardless, but a
+    /// refused write never reaches the target, so the arrival check never
+    /// clears it and the lerp would run for the whole fullscreen session.
     pub(crate) fn disarm_view_flight_on_fullscreen(&mut self, output: &Output) {
         if !self.is_output_fullscreen(output) {
             return;
@@ -615,37 +442,36 @@ impl DriftWm {
         os.zoom_animation_anchor = None;
     }
 
-    // -- Multi-output animation ticking (udev backend) --
-    // The existing apply_* methods above operate on active_output() and are used
-    // by the winit backend (single output, timer-based). Winit gets away with
-    // tick-in-render because it's always single-output with a fixed timer.
-
-    /// Tick all per-output animations once per iteration.
-    /// Called from udev render_if_needed() before any render_frame() calls.
+    /// Run one frame's timed work, with `dt` the wall-clock time since the last
+    /// call, capped at 33 ms. Call once per frame, before composing any output.
     pub fn tick_all_animations(&mut self) {
         let now = Instant::now();
         let dt = (now - self.last_animation_tick).min(Duration::from_millis(33));
         self.last_animation_tick = now;
 
-        // Global (not per-output) ticks
         self.apply_key_repeat();
         self.check_exec_cursor_timeout();
+        // Before the viewports: a view move a window animation was holding
+        // (a fit's pan) is released here and takes its first step this frame.
         self.tick_window_animations(dt);
         // Re-arm cursor edge-pan from the current cursor position before the
         // per-output velocities are applied below (disarms outputs the cursor
         // has left; keeps the active output's speed stable frame-to-frame).
         self.refresh_cursor_edge_pan();
 
+        self.tick_viewports(dt);
+    }
+
+    /// Advance every output's viewport by `dt`. Only the active output carries
+    /// the pointer. The zoom step runs before the camera step: an anchored zoom
+    /// derives the camera itself and drops `camera_target`, which a camera step
+    /// run first would already have lerped toward, stepping the frame twice.
+    pub(crate) fn tick_viewports(&mut self, dt: Duration) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let active = self.active_output();
 
         for output in &outputs {
             let is_active = active.as_ref().is_some_and(|a| a == output);
-
-            {
-                let mut os = output_state(output);
-                os.last_frame_instant = now;
-            }
 
             self.tick_scroll_momentum_on(output, is_active, dt);
             self.tick_edge_pan_on(output, is_active);
@@ -658,6 +484,8 @@ impl DriftWm {
         self.update_output_from_camera();
     }
 
+    /// Coast `output`'s camera on its scroll momentum. Suppressed during an
+    /// active PanGrab to avoid interfering with grab tracking.
     fn tick_scroll_momentum_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         {
             let os = output_state(output);
@@ -675,15 +503,20 @@ impl DriftWm {
         let cam = output_state(output).camera;
         self.set_camera_on(output, Point::from((cam.x + delta.x, cam.y + delta.y)));
 
-        // Requested delta rather than applied, safe for the same reason as
-        // `apply_scroll_momentum`: a fullscreen output's momentum is stopped at
-        // entry and cannot be re-accumulated, so `tick` never yields one here.
+        // Warps by the requested delta, not the applied one, which is only safe
+        // because `set_camera_on` cannot refuse here: `enter_fullscreen` stops
+        // the momentum and clears its tracker, and `drift_pan_on` — the sole
+        // `accumulate` caller — refuses to refill it while fullscreen, so a
+        // fullscreen output can never have a coasting momentum to tick.
         if is_active {
             let pos = self.seat.get_pointer().unwrap().current_location();
             self.warp_pointer(pos + delta);
         }
     }
 
+    /// Edge auto-pan `output` during a window drag near its edges. The
+    /// synthetic pointer motion keeps the cursor at the same screen position
+    /// and lets the active MoveGrab reposition the window.
     fn tick_edge_pan_on(&mut self, output: &Output, is_active: bool) {
         let Some(velocity) = self.effective_edge_pan_velocity(output, Instant::now()) else {
             return;
@@ -706,6 +539,9 @@ impl DriftWm {
         }
     }
 
+    /// Advance `output`'s camera toward `camera_target` using frame-rate
+    /// independent lerp. On the active output, shifts the pointer by the camera
+    /// delta so the cursor stays at the same screen position.
     fn tick_camera_animation_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let (target, old_camera) = {
             let os = output_state(output);
@@ -736,6 +572,11 @@ impl DriftWm {
         }
     }
 
+    /// Advance `output`'s zoom toward `zoom_target` using frame-rate independent
+    /// lerp. When `zoom_animation_anchor` is set (combined zoom+camera
+    /// animation), keeps its screen-space anchor stable while deriving camera,
+    /// preventing drift. Either way, on the active output, moves the pointer so
+    /// the cursor stays at the same screen position.
     fn tick_zoom_animation_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let (target, old_zoom, old_camera, anim_anchor) = {
             let os = output_state(output);
@@ -747,20 +588,19 @@ impl DriftWm {
 
         let dz = target - old_zoom;
         let zoom_close = dz.abs() < 0.001;
-        {
-            let mut os = output_state(output);
-            if zoom_close {
-                os.zoom = target;
-                if anim_anchor.is_none() {
-                    os.zoom_target = None;
-                }
-                drop(os);
-            } else {
-                os.zoom = old_zoom + dz * factor;
+        if zoom_close {
+            self.set_zoom_on(output, target);
+            if anim_anchor.is_none() {
+                output_state(output).zoom_target = None;
             }
+        } else {
+            self.set_zoom_on(output, old_zoom + dz * factor);
         }
 
         if let Some(anchor) = anim_anchor {
+            // Lerp the canvas point at the fixed screen anchor, then derive
+            // camera. The anchor can be the viewport center (keyboard/fit) or
+            // the pointer position (wheel zoom).
             let current_anchor: Point<f64, Logical> = Point::from((
                 old_camera.x + anchor.screen.x / old_zoom,
                 old_camera.y + anchor.screen.y / old_zoom,
@@ -784,6 +624,7 @@ impl DriftWm {
                 let center_dx = anchor.canvas.x - current_anchor.x;
                 let center_dy = anchor.canvas.y - current_anchor.y;
                 if zoom_close && center_dx * center_dx + center_dy * center_dy < 0.25 {
+                    // Finish both coordinates together to avoid a camera-only tail.
                     let final_camera = Point::from((
                         anchor.canvas.x - anchor.screen.x / cur_zoom,
                         anchor.canvas.y - anchor.screen.y / cur_zoom,

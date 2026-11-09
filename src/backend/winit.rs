@@ -57,18 +57,7 @@ pub fn init_winit(
     {
         let mut backend = data.backend.take().unwrap();
         crate::render::init_background(data, backend.renderer(), size.to_logical(1), "winit");
-        data.render.shadow_shader = crate::render::compile_shadow_shader(backend.renderer());
-        data.render.border_shader = crate::render::compile_border_shader(backend.renderer());
-        data.render.corner_clip_shader =
-            crate::render::compile_corner_clip_shader(backend.renderer());
-        let (blur_down, blur_up, blur_mask) =
-            crate::render::compile_blur_shaders(backend.renderer());
-        data.render.blur_down_shader = blur_down;
-        data.render.blur_up_shader = blur_up;
-        data.render.blur_mask_shader = blur_mask;
-        // The blur's wrap mode is a property of the GL context, and this is a
-        // new one.
-        data.render.blur_wrap_mode = None;
+        data.render.compile_shaders(backend.renderer());
         data.backend = Some(backend);
     }
 
@@ -162,40 +151,9 @@ pub fn init_winit(
             // --- Flush Wayland client messages before rendering ---
             data.display_handle.flush_clients().ok();
 
-            // --- Delta time ---
-            let now = std::time::Instant::now();
-            let dt = (now - data.last_frame_instant()).min(std::time::Duration::from_millis(33));
-            data.set_last_frame_instant(now);
-
-            // --- Key repeat for compositor bindings ---
-            data.apply_key_repeat();
-
-            // --- Scroll momentum ---
-            data.apply_scroll_momentum(dt);
-
-            // --- Cursor edge-pan (recompute velocity from current cursor pos) ---
-            data.refresh_cursor_edge_pan();
-
-            // --- Edge auto-pan (window drag near viewport edges) ---
-            data.apply_edge_pan();
-
-            // Winit has one output; udev's per-output tick calls this per output instead.
-            if let Some(animated) = data.active_output() {
-                data.disarm_view_flight_on_fullscreen(&animated);
-            }
-
-            // --- Zoom animation (before camera so recomputed target is used) ---
-            data.apply_zoom_animation(dt);
-
-            // --- Camera animation (window navigation) ---
-            data.apply_camera_animation(dt);
-
-            data.tick_window_animations(dt);
-
+            // --- Animations ---
+            data.tick_all_animations();
             data.refresh_pointer_focus();
-
-            // --- Exec loading cursor timeout ---
-            data.check_exec_cursor_timeout();
 
             // --- Read per-output state for this frame ---
             let (cur_camera, cur_zoom) = data.world_view(&output);

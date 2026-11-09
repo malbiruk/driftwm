@@ -1,6 +1,6 @@
 //! Camera and zoom animations. `pan-viewport` extends `camera_target` and lets
-//! `apply_camera_animation` lerp the camera there, warping the pointer by each
-//! camera delta so the cursor keeps its screen position.
+//! the viewport tick lerp the camera there, warping the pointer by each camera
+//! delta so the cursor keeps its screen position.
 //! Combined zoom+camera animations pin the anchor's canvas point at a fixed
 //! screen point while zoom lerps to target, and finish both coordinates in the
 //! same tick — zoom snaps to target but keeps animating while the anchor is
@@ -27,7 +27,10 @@ use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_relative_motion_at,
     pointer_to, press, release, touch_down, touch_motion, touch_up, wheel_notch_down,
 };
-use super::{Fixture, config, end_grab, map_window, motion, window_by_app_id, window_position};
+use super::{
+    Fixture, adopt_last_configure, config, end_grab, map_window, motion, tick_until_settled,
+    window_by_app_id, window_position,
+};
 
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
@@ -52,12 +55,18 @@ fn point_at_screen(f: &mut Fixture, s: Point<f64, Logical>) -> Point<f64, Logica
     Point::from((camera.x + s.x / zoom, camera.y + s.y / zoom))
 }
 
+fn zoom_anchor(f: &mut Fixture) -> Option<ZoomAnimationAnchor> {
+    f.state()
+        .with_output_state(|os| os.zoom_animation_anchor)
+        .flatten()
+}
+
 fn run_camera_animation(f: &mut Fixture) {
     for _ in 0..MAX_TICKS {
         if f.state().camera_target().is_none() {
             return;
         }
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     panic!("camera animation did not converge within {MAX_TICKS} ticks");
 }
@@ -67,7 +76,7 @@ fn run_zoom_animation(f: &mut Fixture) {
         if f.state().zoom_target().is_none() {
             return;
         }
-        f.state().apply_zoom_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     panic!("zoom animation did not converge within {MAX_TICKS} ticks");
 }
@@ -151,7 +160,7 @@ fn pan_keeps_pointer_screen_position() {
         if f.state().camera_target().is_none() {
             break;
         }
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
         let camera_delta = f.state().camera() - camera_before;
         let pointer_delta =
             f.state().seat.get_pointer().unwrap().current_location() - pointer_before;
@@ -193,7 +202,7 @@ fn zoom_anchor_holds_screen_point() {
     let mut prev = dist_sq(point_at_screen(&mut f, s), c);
     let mut converged = false;
     for _ in 0..MAX_TICKS {
-        f.state().apply_zoom_animation(TICK);
+        f.state().tick_viewports(TICK);
         let d = dist_sq(point_at_screen(&mut f, s), c);
         assert!(
             d <= prev + 1e-6,
@@ -215,7 +224,7 @@ fn zoom_anchor_holds_screen_point() {
         approx(point_at_screen(&mut f, s), c, 1e-9),
         "the anchor's canvas point ends at its screen point"
     );
-    assert!(f.state().zoom_animation_anchor().is_none());
+    assert!(zoom_anchor(&mut f).is_none());
     assert!(
         f.state().camera_target().is_none(),
         "there is no camera-only handoff tail"
@@ -250,7 +259,7 @@ fn zoom_finish_is_coupled() {
         os.overview_return = None;
     });
 
-    f.state().apply_zoom_animation(TICK);
+    f.state().tick_viewports(TICK);
 
     assert_eq!(
         f.state().zoom(),
@@ -268,7 +277,7 @@ fn zoom_finish_is_coupled() {
 
     run_zoom_animation(&mut f);
 
-    assert!(f.state().zoom_animation_anchor().is_none());
+    assert!(zoom_anchor(&mut f).is_none());
     assert!(f.state().camera_target().is_none());
     let expected_camera = Point::from((c.x - s.x / 0.5, c.y - s.y / 0.5));
     assert!(
@@ -291,10 +300,7 @@ fn zoom_action_anchors_at_viewport_center() {
 
     f.state().execute_action(&Action::ZoomOut);
 
-    let anchor = f
-        .state()
-        .zoom_animation_anchor()
-        .expect("a zoom action arms the anchor");
+    let anchor = zoom_anchor(&mut f).expect("a zoom action arms the anchor");
     assert!(
         approx(anchor.screen, center, 1e-9),
         "the anchor screen point is the viewport center"
@@ -324,9 +330,16 @@ fn origin_view(f: &mut Fixture) {
 /// Put a camera and a zoom flight in progress, aimed far enough away that a
 /// handful of ticks move the camera by hundreds of canvas pixels.
 fn arm_distant_flight(f: &mut Fixture) {
+    arm_distant_pan(f);
+    f.state().with_output_state(|os| os.zoom_target = Some(2.0));
+}
+
+/// The camera half of `arm_distant_flight` alone. The tick runs the zoom step
+/// too, and a zoom moves the pointer's canvas position off the camera delta,
+/// so a test about what the pan does to a grab arms only the pan.
+fn arm_distant_pan(f: &mut Fixture) {
     f.state().with_output_state(|os| {
         os.camera_target = Some(Point::from((2000.0, 0.0)));
-        os.zoom_target = Some(2.0);
     });
 }
 
@@ -405,7 +418,7 @@ fn a_camera_flight_does_not_resize_the_window_a_resize_grab_just_took() {
     );
 
     for _ in 0..5 {
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     f.double_roundtrip(id);
 
@@ -445,7 +458,7 @@ fn a_camera_flight_does_not_move_the_window_a_move_grab_just_took() {
     );
 
     for _ in 0..5 {
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
 
     assert_eq!(
@@ -630,7 +643,7 @@ fn edge_pan_still_drives_the_camera_under_a_live_move_grab() {
     // stalls, not only as a missing first step.
     let mut previous = f.state().camera().x;
     for _ in 0..3 {
-        f.state().apply_edge_pan();
+        f.state().tick_viewports(TICK);
         let now = f.state().camera().x;
         assert!(
             now < previous,
@@ -645,10 +658,8 @@ fn edge_pan_still_drives_the_camera_under_a_live_move_grab() {
 /// rebuilds the camera from that anchor. Edge-pan moving the camera underneath
 /// it would get pulled straight back, stalling a drag in the edge zone — and the
 /// zoom would never finish either, the pan keeping it off its anchor.
-///
-/// `frame` runs one frame's edge-pan and zoom ticks, so each backend's own
-/// entry points can drive the same drag.
-fn wheel_zoom_during_an_edge_pan_drag(frame: impl Fn(&mut Fixture)) {
+#[test]
+fn a_wheel_zoom_during_an_edge_pan_drag_lets_both_carry_on() {
     let mut f = Fixture::with_config(config(
         r#"
         [mouse.on-window]
@@ -686,7 +697,9 @@ fn wheel_zoom_during_an_edge_pan_drag(frame: impl Fn(&mut Fixture)) {
 
     let mut trace = Vec::new();
     for _ in 0..60 {
-        frame(&mut f);
+        // The frame tick measures its own dt off the wall clock.
+        f.state().last_animation_tick = Instant::now() - TICK;
+        f.state().tick_all_animations();
         trace.push((f.state().camera().x, window_position(&mut f, &window).x));
     }
 
@@ -707,23 +720,6 @@ fn wheel_zoom_during_an_edge_pan_drag(frame: impl Fn(&mut Fixture)) {
 
     release(&mut f, &mouse, BTN_MIDDLE);
     key_release(&mut f, KEY_LEFTMETA);
-}
-
-#[test]
-fn a_wheel_zoom_during_an_edge_pan_drag_lets_both_carry_on_winit() {
-    wheel_zoom_during_an_edge_pan_drag(|f| {
-        f.state().apply_edge_pan();
-        f.state().apply_zoom_animation(TICK);
-    });
-}
-
-#[test]
-fn a_wheel_zoom_during_an_edge_pan_drag_lets_both_carry_on_udev() {
-    wheel_zoom_during_an_edge_pan_drag(|f| {
-        // The udev turn measures its own dt off the wall clock.
-        f.state().last_animation_tick = Instant::now() - TICK;
-        f.state().tick_all_animations();
-    });
 }
 
 /// A press on the canvas catches a flight in progress, as every grab install
@@ -750,8 +746,7 @@ fn a_press_on_the_canvas_catches_a_camera_flight() {
     );
 
     for _ in 0..10 {
-        f.state().apply_zoom_animation(TICK);
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     assert!(f.state().camera_target().is_none(), "the pan is called off");
     assert!(f.state().zoom_target().is_none(), "and so is the zoom");
@@ -840,14 +835,14 @@ fn a_camera_flight_armed_after_a_resize_grab_does_not_resize_the_window() {
     f.double_roundtrip(id);
     let before = configure_trace(&mut f, id, &surface);
 
-    arm_distant_flight(&mut f);
+    arm_distant_pan(&mut f);
     assert!(
         f.state().seat.get_pointer().unwrap().is_grabbed(),
         "precondition: the pointer is grabbed, so a warp reaches the grab \
          synchronously instead of taking the deferred branch"
     );
     for _ in 0..5 {
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     f.double_roundtrip(id);
 
@@ -963,9 +958,9 @@ fn a_camera_flight_armed_after_a_pinned_resize_grab_does_not_resize_the_window()
     f.double_roundtrip(id);
     let before = configure_trace(&mut f, id, &surface);
 
-    arm_distant_flight(&mut f);
+    arm_distant_pan(&mut f);
     for _ in 0..5 {
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
     f.double_roundtrip(id);
 
@@ -1003,9 +998,9 @@ fn a_camera_flight_armed_after_a_move_grab_still_carries_the_window() {
         "precondition: the grab itself moved nothing"
     );
 
-    arm_distant_flight(&mut f);
+    arm_distant_pan(&mut f);
     for _ in 0..5 {
-        f.state().apply_camera_animation(TICK);
+        f.state().tick_viewports(TICK);
     }
 
     let travelled = f.state().camera().x;
@@ -1573,7 +1568,7 @@ fn edge_pan_goes_inert_on_a_fullscreen_output() {
     let camera_before = f.state().camera();
     let pointer_before = f.state().seat.get_pointer().unwrap().current_location();
 
-    f.state().apply_edge_pan();
+    f.state().tick_viewports(TICK);
 
     assert_eq!(
         f.state().camera(),
@@ -1592,8 +1587,8 @@ fn edge_pan_goes_inert_on_a_fullscreen_output() {
 /// Arming a zoom/camera flight on a fullscreen output must clear it, not
 /// merely leave it stuck — `set_zoom_target(None)` is only reached once zoom
 /// *arrives*, so an ignored target would spin the lerp for the whole
-/// fullscreen session. Both backends call `disarm_view_flight_on_fullscreen`
-/// to answer it: winit inline, udev once per output per tick.
+/// fullscreen session. The frame tick answers it by calling
+/// `disarm_view_flight_on_fullscreen` once per output.
 #[test]
 fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     let mut f = Fixture::new();
@@ -1612,7 +1607,6 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
         "precondition: arming a target is not itself guarded"
     );
 
-    // Winit's frame loop calls this directly, once per frame.
     f.state().disarm_view_flight_on_fullscreen(&output);
     assert!(
         f.state().zoom_target().is_none(),
@@ -1621,7 +1615,6 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     assert!(f.state().camera_target().is_none());
     assert_eq!(f.state().zoom(), 1.0, "zoom itself never left the park");
 
-    // udev's tick_all_animations calls the same function once per output.
     f.state().zoom_to_anchored(0.5);
     f.state().tick_all_animations();
     assert!(
@@ -1631,4 +1624,100 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     assert_eq!(f.state().zoom(), 1.0);
 
     f.state().exit_fullscreen_on(&output);
+}
+
+/// A fit parks its camera move on the window's frozen geometry animation until
+/// the window tick releases it. That tick runs before the viewport step, so the
+/// released move takes its first step in the same frame.
+#[test]
+fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    origin_view(&mut f);
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((1500, 800)),
+        false,
+    );
+    tick_until_settled(&mut f);
+    origin_view(&mut f);
+
+    f.state().fit_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    let (staged_camera, staged_zoom) = f
+        .state()
+        .with_output_state(|os| (os.camera, os.zoom))
+        .unwrap();
+    f.state().with_output_state(|os| {
+        assert!(
+            os.camera_target.is_none() && os.zoom_target.is_none(),
+            "the fit's move is still parked on the window, not armed"
+        );
+    });
+
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+
+    let (camera, zoom) = f
+        .state()
+        .with_output_state(|os| (os.camera, os.zoom))
+        .unwrap();
+    assert!(
+        camera != staged_camera || zoom != staged_zoom,
+        "the tick that released the fit's view also moved it"
+    );
+}
+
+/// The frame tick runs every output's flight, but only the output under the
+/// cursor carries the pointer along.
+#[test]
+fn a_camera_flight_on_an_inactive_output_advances_without_moving_the_pointer() {
+    let mut f = Fixture::new();
+    let a = f.add_output(1, (1920, 1080));
+    let b = f.add_output(2, (1920, 1080));
+    f.state().focused_output = Some(a.clone());
+    assert_eq!(
+        f.state().active_output(),
+        Some(a.clone()),
+        "precondition: the flight below is on the output the pointer is not on"
+    );
+
+    for (output, camera) in [(&a, (0.0, 0.0)), (&b, (5000.0, 0.0))] {
+        let mut os = output_state(output);
+        os.camera = Point::from(camera);
+        os.zoom = 1.0;
+        os.camera_target = None;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+        os.momentum.stop();
+    }
+    let target = Point::from((9000.0, 0.0));
+    output_state(&b).camera_target = Some(target);
+
+    let camera_a = { output_state(&a).camera };
+    let camera_b = { output_state(&b).camera };
+    let pointer = f.state().seat.get_pointer().unwrap().current_location();
+
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+
+    let moved = { output_state(&b).camera }.x - camera_b.x;
+    assert!(
+        moved >= 1.0,
+        "the inactive output's camera flew toward its target, moved {moved}"
+    );
+    assert_eq!(
+        { output_state(&a).camera },
+        camera_a,
+        "the active output, which was never aimed anywhere, stayed put"
+    );
+    assert_eq!(
+        f.state().seat.get_pointer().unwrap().current_location(),
+        pointer,
+        "only the active output's steps warp the pointer"
+    );
 }

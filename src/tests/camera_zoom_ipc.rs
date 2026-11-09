@@ -248,8 +248,7 @@ fn camera_set_right_behind_a_zoom_set_lands_at_the_point_and_the_zoom() {
             Ok(Response::Zoom(0.5))
         );
         for _ in 0..ticks_between {
-            f.state().apply_zoom_animation(TICK);
-            f.state().apply_camera_animation(TICK);
+            f.state().tick_viewports(TICK);
         }
         let want = (300.0, -150.0);
         dispatch(Request::Camera(Some(want)), f.state()).unwrap();
