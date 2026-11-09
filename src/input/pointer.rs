@@ -21,8 +21,8 @@ use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
-    CLICK_NAVIGATE_SLOP, ClusterMember, ClusterResizeSnapshot, DriftWm, FocusTarget,
-    PendingMiddleClick, PickTarget, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
+    CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, PendingMiddleClick,
+    PickTarget, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
 use driftwm::canvas::{self, CanvasPos, canvas_to_screen};
 use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
@@ -222,8 +222,8 @@ impl DriftWm {
             return;
         }
         // A scene change and this press can share one dispatch — a bar unmaps,
-        // the finger lands — and the routing below reads `pointer_over_layer`
-        // and focus, which are only as fresh as the last pull.
+        // the finger lands — and the routing below reads `pointer_over` and
+        // focus, which are only as fresh as the last pull.
         self.refresh_pointer_focus();
         let serial = SERIAL_COUNTER.next_serial();
         let forward_serial = forward_serial.unwrap_or(serial);
@@ -324,7 +324,7 @@ impl DriftWm {
             if self.is_fullscreen() {
                 // An Overlay layer still renders over the window, and only what
                 // the layer branch below runs applies over it.
-                let mut fs_lookup = if self.pointer_over_layer {
+                let mut fs_lookup = if self.pointer_over.is_layer() {
                     self.layer_button_binding(&pointer, &mods, button)
                 } else {
                     self.config
@@ -336,7 +336,7 @@ impl DriftWm {
                 // needs its own gate here: the `Action(_)` arm falls through
                 // without returning.
                 if fs_lookup.is_some()
-                    && !self.pointer_over_layer
+                    && !self.pointer_over.is_layer()
                     && self.fullscreen_claims(&mods, config::MouseTrigger::Button(button))
                 {
                     fs_lookup = None;
@@ -387,7 +387,7 @@ impl DriftWm {
 
             // A press grants keyboard focus to an `OnDemand` layer under the
             // pointer.
-            if self.pointer_over_layer {
+            if self.pointer_over.is_layer() {
                 if self.try_layer_button(&pointer, pos, button, serial, &mods) {
                     return;
                 }
@@ -1181,26 +1181,18 @@ impl DriftWm {
         self.arm_interactive_move(&s.id);
         let suspended_constraints =
             crate::grabs::SizeConstraints::for_suspended(self.suspended_chrome());
-        let (start_screen, start_zoom) = crate::grabs::resize_screen_anchor(&output, pos);
-        let grab = ResizeGrab {
+        let grab = ResizeGrab::new(
             start_data,
-            target: ClusterMember::Suspended(s.id),
+            s.id,
             edges,
-            initial_window_location: origin,
-            initial_window_size: size,
-            last_window_size: size,
+            origin,
+            size,
             output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: pos,
-            snap: driftwm::layout::snap::SnapState::default(),
-            constraints: suspended_constraints,
+            suspended_constraints,
             cluster_resize,
-            pinned_initial_screen_pos: None,
-            touch_start: None,
-            touch_slots: 0,
-            locked_ratio: None,
-        };
+            None,
+            None,
+        );
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
@@ -1495,26 +1487,18 @@ impl DriftWm {
         };
         let constraints = crate::grabs::SizeConstraints::for_window(window);
         let locked_ratio = crate::grabs::locked_ratio_for(window, initial_window_size);
-        let (start_screen, start_zoom) = crate::grabs::resize_screen_anchor(&output, pos);
-        let grab = ResizeGrab {
+        let grab = ResizeGrab::new(
             start_data,
-            target: ClusterMember::Client(window.clone()),
+            window.clone(),
             edges,
             initial_window_location,
             initial_window_size,
-            last_window_size: initial_window_size,
             output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: pos,
-            snap: driftwm::layout::snap::SnapState::default(),
             constraints,
             cluster_resize,
             pinned_initial_screen_pos,
-            touch_start: None,
-            touch_slots: 0,
             locked_ratio,
-        };
+        );
         pointer.set_grab(self, grab, serial, Focus::Clear);
         true
     }
@@ -1529,7 +1513,7 @@ impl DriftWm {
         // Over a layer surface only `anywhere` bindings apply, and what they
         // leave unbound is the layer's scroll. The canvas-space hit tests below
         // read what lies beneath the layer, so each one skips it.
-        let over_layer = self.pointer_over_layer;
+        let over_layer = self.pointer_over.is_layer();
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
@@ -1828,6 +1812,42 @@ impl DriftWm {
         };
         let grab = NavigateGrab::new(start_data, screen_pos, output, action);
         pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    pub fn flush_middle_click(&mut self, press_time: u32, release_time: Option<u32>) {
+        let pointer = self.seat.get_pointer().unwrap();
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        pointer.button(
+            self,
+            &smithay::input::pointer::ButtonEvent {
+                button: driftwm::config::BTN_MIDDLE,
+                state: smithay::backend::input::ButtonState::Pressed,
+                serial,
+                time: press_time,
+            },
+        );
+        pointer.frame(self);
+        if let Some(rt) = release_time {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            pointer.button(
+                self,
+                &smithay::input::pointer::ButtonEvent {
+                    button: driftwm::config::BTN_MIDDLE,
+                    state: smithay::backend::input::ButtonState::Released,
+                    serial,
+                    time: rt,
+                },
+            );
+            pointer.frame(self);
+        }
+    }
+
+    /// Called by the calloop timer when no swipe followed the 3-finger tap.
+    pub fn flush_pending_middle_click(&mut self) {
+        let Some(pending) = self.pending_middle_click.take() else {
+            return;
+        };
+        self.flush_middle_click(pending.press_time, pending.release_time);
     }
 }
 

@@ -7,7 +7,8 @@ use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, ResizeGrab, TouchGestureGrab, edge_from_origin};
 use crate::input::{DecoTarget, PinnedChrome};
 use crate::state::{
-    ClusterMember, DriftWm, FocusTarget, NavZoom, StageWindow, SuspendedWindow, output_state,
+    ClusterMember, DriftWm, FocusTarget, NavZoom, PointerOver, StageWindow, SuspendedWindow,
+    output_state,
 };
 use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::window_ext::WindowExt;
@@ -527,9 +528,9 @@ impl DriftWm {
                 return;
             };
             let focus = FocusTarget(ls.wl_surface().clone());
-            // No hit-test runs on this path; clear the stale flag so a live
-            // gesture grab can't capture a bogus screen delta for this slot.
-            self.pointer_over_screen_space = false;
+            // No hit test runs on this path, so record what one would: the
+            // lock surface is neither a layer nor a pin.
+            self.pointer_over = PointerOver::Canvas;
             // This `down` is what re-points the slot's stored focus at the lock
             // surface, so from here its motion/up are safe to forward.
             self.touch_state.lock_slots.insert(slot);

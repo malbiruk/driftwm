@@ -97,7 +97,7 @@ fn map_layer(f: &mut Fixture, id: ClientId, layer: Layer) {
 fn point_at_layer(f: &mut Fixture, layer: Layer) {
     pointer_to_screen(f, &FakeDevice::mouse(), cursor_on(layer));
     assert!(
-        f.state().pointer_over_layer,
+        f.state().pointer_over.is_layer(),
         "{layer:?}: the pointer must rest on the layer"
     );
 }

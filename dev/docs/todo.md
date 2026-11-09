@@ -9,14 +9,14 @@ here. Line numbers drift; re-verify on pickup. Profiling tooling:
 ## Pointer focus
 
 - **One hit test, not two.** `focus_under` (`src/state/viewport_animation.rs`)
-  is a second cascade that forks on the cached `pointer_over_layer` flag, omits
+  is a second cascade that forks on the cached `pointer_over.is_layer()`, omits
   `pinned_window_under`, and omits the fullscreen cull of Top/Bottom. It feeds
   `warp_pointer`'s grabbed branch and `cursor_over_surface`, which
   `new_constraint` uses to decide whether to refresh — for a pinned window it
   always answers "not over", and only the lock guard in the pull saves it. Make
-  `focus_cascade` return a `PointerPick { under, over_layer, over_screen_space }`
-  so the classification travels with the result, have `pointer_focus_under_pick`
-  assign the fields, and delete `focus_under`.
+  `focus_cascade` return a `PointerPick { under, over: PointerOver }` so the
+  classification travels with the result, have `pointer_focus_under_pick`
+  assign `pointer_over`, and delete `focus_under`.
 - **The pull refreshes `wl_pointer`, not the tablet tool's own focus.** A window
   closing or moving under a *resting* pen leaves `tool.down` aimed at the tool's
   cached surface until the pen moves. Low; the pen's next event corrects it.

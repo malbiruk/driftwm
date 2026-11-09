@@ -38,6 +38,49 @@ use crate::ipc::protocol::{
 
 use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state};
 
+/// Change-detection baseline for the state file, and when the throttle last
+/// let a write through.
+pub struct StateFileBaseline {
+    pub cameras: HashMap<String, (Point<f64, Logical>, f64)>,
+    pub last_write: Instant,
+    pub layout: String,
+    pub windows: Vec<WindowInfo>,
+    pub layer_count: usize,
+    /// Sorted `(id, output, position, size)` of screen-pinned windows, as the
+    /// state file reports them: `position` is the frame center in rule
+    /// coordinates. Excluded from the canvas window list, like fullscreen
+    /// windows, so they need their own change detection to keep the state
+    /// file's per-output sections from going stale.
+    pub pinned: Vec<(u64, String, [i32; 2], [i32; 2])>,
+    /// Sorted `(output, id, app_id)` of fullscreen windows, kept for the same
+    /// reason as `pinned`.
+    pub fullscreen: Vec<(String, u64, String)>,
+    /// Sorted `(namespace, position, size)` of canvas-positioned layers, for
+    /// the same staleness detection as the pinned/fullscreen signatures.
+    pub canvas_layers: Vec<(String, [i32; 2], [i32; 2])>,
+    /// Name of the active output at the last state-file write. The file's
+    /// top-level camera and `StateInfo`'s per-output `active` flags follow the
+    /// active output, so switching outputs must dirty them even when no camera
+    /// moved.
+    pub active_output: Option<String>,
+}
+
+impl StateFileBaseline {
+    pub fn new() -> Self {
+        Self {
+            cameras: HashMap::new(),
+            last_write: Instant::now(),
+            layout: String::new(),
+            windows: Vec::new(),
+            layer_count: 0,
+            pinned: Vec::new(),
+            fullscreen: Vec::new(),
+            canvas_layers: Vec::new(),
+            active_output: None,
+        }
+    }
+}
+
 /// Whether an output's viewport moved far enough to count as motion rather than
 /// float jitter. The thresholds live here, inside the one predicate both change
 /// detectors call — this one for the runtime state file, and the durable session
@@ -384,7 +427,7 @@ impl DriftWm {
         // subscribers, keep the old cheap sub-throttle early-out before the
         // allocating window_inventory() + with_states locks.
         let throttle_elapsed =
-            self.state_file_last_write.elapsed() >= std::time::Duration::from_millis(100);
+            self.state_file.last_write.elapsed() >= std::time::Duration::from_millis(100);
         if !throttle_elapsed && self.ipc_subscribers.is_empty() {
             return;
         }
@@ -479,14 +522,14 @@ impl DriftWm {
             .collect();
         fullscreen_sig.sort();
 
-        let layout_dirty = self.state_file_layout != self.active_layout;
+        let layout_dirty = self.state_file.layout != self.active_layout;
         let mut any_output_dirty = false;
         for output in self.space.outputs() {
             let os = output_state(output);
             let name = output.name();
             let (cam, z) = (os.camera, os.zoom);
             drop(os);
-            if let Some(&cached) = self.state_file_cameras.get(&name) {
+            if let Some(&cached) = self.state_file.cameras.get(&name) {
                 if viewport_moved(cached, (cam, z)) {
                     any_output_dirty = true;
                     break;
@@ -496,18 +539,18 @@ impl DriftWm {
                 break;
             }
         }
-        let windows_dirty = window_list_changed(&window_fps, &self.state_file_windows)
-            || layers.len() != self.state_file_layer_count
-            || canvas_sig != self.state_file_canvas_layers;
+        let windows_dirty = window_list_changed(&window_fps, &self.state_file.windows)
+            || layers.len() != self.state_file.layer_count
+            || canvas_sig != self.state_file.canvas_layers;
         let screen_space_dirty =
-            pinned_sig != self.state_file_pinned || fullscreen_sig != self.state_file_fullscreen;
+            pinned_sig != self.state_file.pinned || fullscreen_sig != self.state_file.fullscreen;
 
-        let titles_dirty = window_titles_changed(&window_fps, &self.state_file_windows);
-        // The file's top-level camera and the snapshot's `active` flags follow
-        // the active output, so switching outputs dirties them even when no
-        // camera moved.
+        let titles_dirty = window_titles_changed(&window_fps, &self.state_file.windows);
+        // The file's top-level camera and `StateInfo`'s per-output `active`
+        // flags follow the active output, so switching outputs dirties them
+        // even when no camera moved.
         let active_name = self.active_output().map(|o| o.name());
-        let active_dirty = active_name != self.state_file_active_output;
+        let active_dirty = active_name != self.state_file.active_output;
         // Broadcast-only, like a title change (see `active_bookmark_dirty`).
         let incumbent_dirty = std::mem::take(&mut self.active_bookmark_dirty);
 
@@ -522,7 +565,7 @@ impl DriftWm {
                 // Cache the new titles or this re-fires every tick; the file
                 // itself deliberately stays stale on title-only changes.
                 if titles_dirty {
-                    self.state_file_windows = window_fps;
+                    self.state_file.windows = window_fps;
                 }
             }
             return;
@@ -530,12 +573,12 @@ impl DriftWm {
         crate::ipc::broadcast_state_event(self);
 
         // The file and the caches that gate the dirty flags wait for the
-        // throttle. Sub-throttle frames where the snapshot didn't actually
+        // throttle. Sub-throttle frames where the `StateInfo` didn't actually
         // change are deduped by the event-bytes hash in the broadcast.
         if !throttle_elapsed {
             return;
         }
-        self.state_file_last_write = Instant::now();
+        self.state_file.last_write = Instant::now();
 
         let z = self.zoom();
         let vp = self.get_viewport_size();
@@ -609,18 +652,19 @@ impl DriftWm {
         // transient FS error gets retried on the next call instead of being
         // silently swallowed.
         if driftwm::session::write_private(&tmp, &path, content.as_bytes(), false).is_ok() {
-            self.state_file_layer_count = layers.len();
+            self.state_file.layer_count = layers.len();
             for output in self.space.outputs() {
                 let os = output_state(output);
-                self.state_file_cameras
+                self.state_file
+                    .cameras
                     .insert(output.name(), (os.camera, os.zoom));
             }
-            self.state_file_layout = self.active_layout.clone();
-            self.state_file_windows = window_fps;
-            self.state_file_pinned = pinned_sig;
-            self.state_file_fullscreen = fullscreen_sig;
-            self.state_file_canvas_layers = canvas_sig;
-            self.state_file_active_output = active_name;
+            self.state_file.layout = self.active_layout.clone();
+            self.state_file.windows = window_fps;
+            self.state_file.pinned = pinned_sig;
+            self.state_file.fullscreen = fullscreen_sig;
+            self.state_file.canvas_layers = canvas_sig;
+            self.state_file.active_output = active_name;
         }
     }
 }

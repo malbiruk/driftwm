@@ -6,6 +6,8 @@ use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::utils::{Logical, Point, Transform};
 
+use super::DriftWm;
+
 /// Embedded left-pointer fallback used when no xcursor theme is resolvable
 /// (e.g. minimal NixOS configs). 24×24 RGBA, hotspot (7, 4). Sourced from
 /// the elementary cursor theme (GPL-3.0); see resources/fallback_cursor.LICENSE.md.
@@ -85,6 +87,18 @@ impl CursorState {
             self.cursor_buffers.insert(name.to_string(), frames);
         }
         self.cursor_buffers.get(name)
+    }
+}
+
+impl DriftWm {
+    pub fn cursor_is_animated(&self) -> bool {
+        self.cursor.is_animated()
+    }
+
+    pub fn load_xcursor(&mut self, name: &str) -> Option<&CursorFrames> {
+        let theme = self.config.cursor_theme.as_deref().unwrap_or("default");
+        let size = self.config.cursor_size.unwrap_or(24);
+        self.cursor.load_xcursor(name, theme, size)
     }
 }
 

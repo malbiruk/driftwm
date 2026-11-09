@@ -664,9 +664,8 @@ fn install_client_resize_grab(
     output: smithay::output::Output,
     cluster: crate::state::ClusterResizeSnapshot,
 ) {
-    use crate::grabs::{ResizeGrab, SizeConstraints, resize_screen_anchor};
-    use crate::state::{ClusterMember, StageWindow};
-    use driftwm::layout::snap::SnapState;
+    use crate::grabs::{ResizeGrab, SizeConstraints};
+    use crate::state::StageWindow;
     use smithay::input::pointer::{Focus, GrabStartData};
 
     let initial_window_location = f
@@ -680,30 +679,22 @@ fn install_client_resize_grab(
     f.state()
         .begin_client_resize(window, &surface, edges, initial_window_size, None);
 
-    let (start_screen, start_zoom) = resize_screen_anchor(&output, start);
-    let grab = ResizeGrab {
-        start_data: GrabStartData {
+    let grab = ResizeGrab::new(
+        GrabStartData {
             focus: None,
             button: driftwm::config::BTN_LEFT,
             location: start,
         },
-        target: ClusterMember::Client(window.clone()),
+        window.clone(),
         edges,
         initial_window_location,
         initial_window_size,
-        last_window_size: initial_window_size,
         output,
-        start_screen,
-        start_zoom,
-        last_clamped_location: start,
-        snap: SnapState::default(),
-        constraints: SizeConstraints::for_window(window),
-        cluster_resize: cluster,
-        pinned_initial_screen_pos: None,
-        touch_start: None,
-        touch_slots: 0,
-        locked_ratio: None,
-    };
+        SizeConstraints::for_window(window),
+        cluster,
+        None,
+        None,
+    );
 
     let pointer = f.state().seat.get_pointer().unwrap();
     let serial = SERIAL_COUNTER.next_serial();

@@ -6,7 +6,10 @@
 //! that goes around it.
 //!
 //! Also the per-surface teardown sweep, shared by the normal and crash
-//! shutdown paths so the two cannot drift apart and leak.
+//! shutdown paths so the two cannot drift apart and leak. The per-iteration
+//! housekeeping the main loop and the test pump share,
+//! `refresh_and_flush_clients`, lives here too: it is where a window whose
+//! client died without an `unmap_window` leaves the stage.
 
 use driftwm::config::AppliedWindowRule;
 use driftwm::window_ext::WindowExt;
@@ -152,6 +155,34 @@ impl DriftWm {
                 None => true,
                 Some(w) => w.wl_surface().is_none_or(|s| &*s != surface),
             });
+    }
+
+    /// The per-iteration duties shared by the main loop and the test server
+    /// pump, so the two can't drift apart; runs even on idle (no-render) turns.
+    /// The adoption sweep sits behind `retain_alive` on purpose — it adopts by
+    /// stage lookup, and a window whose client died in this iteration's
+    /// dispatch must be gone first — and ahead of the pull, so a reveal is
+    /// re-seated in the iteration that made it.
+    pub fn refresh_and_flush_clients(&mut self) {
+        self.stage.retain_alive();
+        // Prune animation entries whose window left the stage — covers crash
+        // paths (no `unmap_window`) and lets the fixture baseline drain without
+        // a tick source.
+        let stage = &self.stage;
+        self.window_animations
+            .retain_ids(|id| stage.window_by_id(id).is_some());
+        // Same sweep for the crossfade halves. It covers teardown only: the id
+        // survives `Stage::replace`, so conversion and adoption drop theirs at
+        // the replace itself.
+        self.resize_captures
+            .retain_ids(|id| stage.window_by_id(id).is_some());
+        self.resize_crossfades
+            .retain(|id, _| stage.window_by_id(*id).is_some());
+        self.refresh_window_outputs();
+        self.popups.cleanup();
+        self.sweep_deferred_adoptions();
+        self.refresh_pointer_focus();
+        self.display_handle.flush_clients().ok();
     }
 
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {

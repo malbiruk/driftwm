@@ -22,7 +22,6 @@ use driftwm::canvas::{self, CanvasPos, canvas_to_screen};
 use driftwm::config::{
     Action, BindingContext, ContinuousAction, GestureConfigEntry, GestureTrigger, ThresholdAction,
 };
-use driftwm::layout::snap::SnapState;
 use driftwm::window_ext::WindowExt;
 
 use crate::grabs::{MoveGrab, ResizeGrab};
@@ -586,30 +585,22 @@ impl DriftWm {
         let serial = SERIAL_COUNTER.next_serial();
         self.raise_and_focus_element(&element, serial);
 
-        let (start_screen, start_zoom) = crate::grabs::resize_screen_anchor(&output, pos);
-        let grab = ResizeGrab {
-            start_data: GrabStartData {
+        let grab = ResizeGrab::new(
+            GrabStartData {
                 focus: None,
                 button: 0, // no physical button — gesture-initiated
                 location: pos,
             },
-            target: grab_target,
+            grab_target,
             edges,
-            initial_window_location: initial_location,
-            initial_window_size: initial_size,
-            last_window_size: initial_size,
+            initial_location,
+            initial_size,
             output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: pos,
-            snap: SnapState::default(),
             constraints,
             cluster_resize,
-            pinned_initial_screen_pos: None,
-            touch_start: None,
-            touch_slots: 0,
+            None,
             locked_ratio,
-        };
+        );
         let pointer = self.seat.get_pointer().unwrap();
         pointer.set_grab(self, grab, serial, Focus::Clear);
 

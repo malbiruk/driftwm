@@ -99,7 +99,7 @@ pub struct SessionStore {
     /// debounce — the baseline [`DriftWm::session_store_watch_cameras`] diffs
     /// against. Keyed by output name, and dropped there on the first iteration
     /// that finds the output gone. Bounded by the connected outputs, so unlike
-    /// its sibling `state_file_cameras` it is deliberately absent from
+    /// its sibling `state_file.cameras` it is deliberately absent from
     /// `debug_counters`: the fixture does drive this one, and every scenario
     /// with a session path would end above baseline.
     last_seen_cameras: HashMap<String, (Point<f64, Logical>, f64)>,

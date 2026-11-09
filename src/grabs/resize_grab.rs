@@ -172,64 +172,61 @@ pub enum ResizeState {
 }
 
 pub struct ResizeGrab {
-    pub start_data: GrabStartData<DriftWm>,
+    start_data: GrabStartData<DriftWm>,
     /// The resized element as a `Send`-safe handle (a grab must be `Send`, so it
     /// can't hold a `StageWindow`/`Rc`). Re-resolved to a live `StageWindow`
     /// each motion tick; a failed resolve (client died, or a stand-in dismissed
-    /// / adopted mid-resize) degrades the grab to a pass-through. `pub` because
-    /// the client construction sites build the grab by struct literal.
-    pub target: ClusterMember,
-    pub edges: xdg_toplevel::ResizeEdge,
-    pub initial_window_location: Point<i32, Logical>,
-    pub initial_window_size: Size<i32, Logical>,
-    pub last_window_size: Size<i32, Logical>,
-    pub output: Output,
+    /// / adopted mid-resize) degrades the grab to a pass-through.
+    target: ClusterMember,
+    edges: xdg_toplevel::ResizeEdge,
+    initial_window_location: Point<i32, Logical>,
+    initial_window_size: Size<i32, Logical>,
+    last_window_size: Size<i32, Logical>,
+    output: Output,
     /// Grab-start cursor position in *screen* space, paired with the zoom it was
     /// taken at. The resize applies measure the drag against these instead of a
     /// frozen canvas point, so a camera flight armed after the grab installed
     /// slides the canvas under a still anchor instead of reading as drag input.
     /// The move grab deliberately does the opposite — a held window rides the
-    /// viewport. Build both with [`resize_screen_anchor`] on the grab's own
-    /// output, which is not always the active one.
-    pub start_screen: Point<f64, Logical>,
-    pub start_zoom: f64,
-    pub last_clamped_location: Point<f64, Logical>,
-    pub snap: SnapState,
+    /// viewport.
+    start_screen: Point<f64, Logical>,
+    start_zoom: f64,
+    last_clamped_location: Point<f64, Logical>,
+    snap: SnapState,
     /// Declared min/max size, read once at grab start. Used to clamp
     /// `new_w`/`new_h` before snap + propagation — otherwise the primary
     /// visually freezes at its real minimum while cluster members keep sliding
     /// in response to `width_delta` that doesn't match reality. The stand-in
     /// arm folds its `MIN_SUSPENDED_SIZE` floor in here.
-    pub constraints: SizeConstraints,
+    constraints: SizeConstraints,
     /// Snapshot of the primary's cluster captured at grab start. Empty
     /// `members` + empty `exclude` for single-window resize (every cluster
     /// loop becomes a no-op, `snap_targets` behaves as pre-slice-2).
-    pub cluster_resize: ClusterResizeSnapshot,
+    cluster_resize: ClusterResizeSnapshot,
     /// `Some` ⟹ resizing a screen-pinned window: the size delta is taken in
     /// output-relative screen space (× zoom), there's no snap or cluster reflow,
     /// and top/left-edge repositioning targets `screen_pos`. Holds the
     /// window's `screen_pos` at grab start. Pinned resize is client-only.
-    pub pinned_initial_screen_pos: Option<Point<i32, Logical>>,
+    pinned_initial_screen_pos: Option<Point<i32, Logical>>,
     /// Touch grab start data, present only for touch-initiated resizes. Mirrors
-    /// `MoveGrab`; `apply_resize` reads `start_data.location` so the
-    /// pointer and touch paths share one resize core.
-    pub touch_start: Option<TouchGrabStartData<DriftWm>>,
+    /// `MoveGrab`; [`Self::new_touch`] seeds `start_data` and the screen anchor
+    /// from the touch point, so the pointer and touch paths share one resize
+    /// core.
+    touch_start: Option<TouchGrabStartData<DriftWm>>,
     /// Fingers down for a touch resize; the grab unsets when this reaches zero,
     /// so a stray finger doesn't leak out of grab routing.
-    pub touch_slots: usize,
+    touch_slots: usize,
     /// `Some(w/h)` ⟹ the window carries `preserve_aspect_ratio`: the resize
     /// derives its non-driving axis from this ratio and skips edge snapping.
     /// Snapshotted from the window's size at grab start. Always `None` for a
     /// stand-in (the rule lookup needs a surface).
-    pub locked_ratio: Option<f64>,
+    locked_ratio: Option<f64>,
 }
 
 /// Project a canvas-space grab origin onto `output`'s screen space, returning it
 /// with that output's zoom — the seed for [`ResizeGrab::start_screen`] and
-/// [`ResizeGrab::start_zoom`]. `output` must be the one the grab will carry: a
-/// grab over a screen-pinned window takes the pin's output, and the anchor read
-/// through any other one lands hundreds of pixels off.
-pub fn resize_screen_anchor(
+/// [`ResizeGrab::start_zoom`].
+fn resize_screen_anchor(
     output: &Output,
     location: Point<f64, Logical>,
 ) -> (Point<f64, Logical>, f64) {
@@ -435,10 +432,50 @@ impl ResizeGrab {
         }
     }
 
-    /// Touch-initiated resize. The edge is fixed at grab start (chosen by where
-    /// the fingers landed); the drag drives the size from `touch_start.location`.
+    /// Pointer resize grab. The screen anchor reads `output`'s live camera and
+    /// zoom, so build this after `begin_client_resize` / `arm_interactive_move`
+    /// cancels any flight, and pass the output the grab works on (the pin's
+    /// output for a screen-pinned window, which is not always the active one).
     /// `constraints` and `locked_ratio` come from the caller because a stand-in
     /// has no client to read them from (see [`MIN_SUSPENDED_SIZE`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        start_data: GrabStartData<DriftWm>,
+        target: impl Into<ClusterMember>,
+        edges: xdg_toplevel::ResizeEdge,
+        initial_window_location: Point<i32, Logical>,
+        initial_window_size: Size<i32, Logical>,
+        output: Output,
+        constraints: SizeConstraints,
+        cluster_resize: ClusterResizeSnapshot,
+        pinned_initial_screen_pos: Option<Point<i32, Logical>>,
+        locked_ratio: Option<f64>,
+    ) -> Self {
+        let (start_screen, start_zoom) = resize_screen_anchor(&output, start_data.location);
+        Self {
+            last_clamped_location: start_data.location,
+            start_data,
+            target: target.into(),
+            edges,
+            initial_window_location,
+            initial_window_size,
+            last_window_size: initial_window_size,
+            output,
+            start_screen,
+            start_zoom,
+            snap: SnapState::default(),
+            constraints,
+            cluster_resize,
+            pinned_initial_screen_pos,
+            touch_start: None,
+            touch_slots: 0,
+            locked_ratio,
+        }
+    }
+
+    /// Touch-initiated resize (see [`Self::new`]): the touch point is the grab
+    /// start, and `slots` is the fingers already down. The edge is fixed at grab
+    /// start, chosen by where the fingers landed.
     #[allow(clippy::too_many_arguments)]
     pub fn new_touch(
         touch_start: TouchGrabStartData<DriftWm>,
@@ -453,29 +490,26 @@ impl ResizeGrab {
         pinned_initial_screen_pos: Option<Point<i32, Logical>>,
         locked_ratio: Option<f64>,
     ) -> Self {
-        let (start_screen, start_zoom) = resize_screen_anchor(&output, touch_start.location);
+        let start_data = GrabStartData {
+            focus: None,
+            button: 0,
+            location: touch_start.location,
+        };
         Self {
-            start_data: GrabStartData {
-                focus: None,
-                button: 0,
-                location: touch_start.location,
-            },
-            target: target.into(),
-            edges,
-            initial_window_location,
-            initial_window_size,
-            last_window_size: initial_window_size,
-            output,
-            start_screen,
-            start_zoom,
-            last_clamped_location: touch_start.location,
-            snap: SnapState::default(),
-            constraints,
-            cluster_resize,
-            pinned_initial_screen_pos,
             touch_start: Some(touch_start),
             touch_slots: slots,
-            locked_ratio,
+            ..Self::new(
+                start_data,
+                target,
+                edges,
+                initial_window_location,
+                initial_window_size,
+                output,
+                constraints,
+                cluster_resize,
+                pinned_initial_screen_pos,
+                locked_ratio,
+            )
         }
     }
 

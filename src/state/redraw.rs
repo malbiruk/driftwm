@@ -5,8 +5,10 @@
 //! Damage resolves against each output's zoom-aware visible canvas rect rather
 //! than `Space`'s cached mode-sized geometry, which undercounts at zoom < 1.
 
+use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::Logical;
 
 use super::{DriftWm, output_logical_size, output_state};
 
@@ -202,5 +204,18 @@ impl DriftWm {
             || !self.closing_snapshots.is_empty()
             || !self.standin_fades.is_empty()
             || !self.resize_crossfades.is_empty()
+    }
+
+    /// Bounding box of a mapped window in canvas coordinates: `window.bbox_with_popups()`
+    /// (which includes popup/subsurface overhang) placed at the stage position.
+    /// Mirrors `Space::element_bbox`.
+    pub(crate) fn window_bbox_with_popups(
+        &self,
+        window: &Window,
+    ) -> Option<smithay::utils::Rectangle<i32, Logical>> {
+        let pos = self.stage.position_of(window)?;
+        let mut bbox = window.bbox_with_popups();
+        bbox.loc += pos - window.geometry().loc;
+        Some(bbox)
     }
 }

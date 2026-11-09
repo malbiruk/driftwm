@@ -262,6 +262,14 @@ impl DriftWm {
             }
         }
     }
+
+    /// True if `window` is pinned to an output's screen space.
+    pub fn is_pinned<Q>(&self, window: &Q) -> bool
+    where
+        StageWindow: PartialEq<Q>,
+    {
+        self.stage.is_pinned(window)
+    }
 }
 
 /// Clamp a pin so its whole *visual frame* stays on an output of `output_size`.

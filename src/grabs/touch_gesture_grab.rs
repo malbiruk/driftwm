@@ -454,11 +454,12 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         }
         let (camera, zoom) = self.camera_zoom();
         let screen = canvas_to_screen(CanvasPos(event.location), camera, zoom).0;
-        // The hit-test that produced `focus` ran in this same dispatch, so the
-        // flag still reflects this touch's target. Capture (canvas - screen) now
-        // to rewrite later motion into the screen basis smithay freezes at down.
-        let screen_delta =
-            (focus.is_some() && data.pointer_over_screen_space).then(|| event.location - screen);
+        // The hit-test that produced `focus` ran in this same dispatch, so
+        // `pointer_over` still reflects this touch's target. Capture
+        // (canvas - screen) now to rewrite later motion into the screen basis
+        // smithay freezes at down.
+        let screen_delta = (focus.is_some() && data.pointer_over.is_screen_space())
+            .then(|| event.location - screen);
         self.focus.insert(
             event.slot,
             SlotDown {

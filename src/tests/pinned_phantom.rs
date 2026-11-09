@@ -989,6 +989,38 @@ fn a_touch_move_from_a_pins_border_moves_the_pin_not_the_window_behind() {
     );
 }
 
+/// The pin moves by the finger's exact screen travel from where the swipe was
+/// recognized (the grab anchors there, past the dead zone), whatever the camera
+/// and zoom: under a panned, zoomed view a canvas-space slip in the grab's
+/// offset would land the pin elsewhere.
+#[test]
+fn a_touch_move_of_a_pin_follows_the_finger_by_its_exact_screen_travel() {
+    let mut f = Fixture::with_config(config(PIN_RULE_WITH_TOUCH_MOVE));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "pin", (400, 300));
+    let pin = window_by_app_id(&mut f, "pin").unwrap();
+    let site = f.state().stage.pin_of(&pin).unwrap().screen_pos;
+    f.state().with_output_state(|os| {
+        os.zoom = 2.0;
+        os.camera = Point::from((300.0, 200.0));
+    });
+
+    let start_screen = pt(site.x as f64 - 4.0, site.y as f64 + 100.0);
+    let start = to_canvas(&mut f, start_screen);
+    touch_down(&mut f, start, 0);
+    let along = to_canvas(&mut f, start_screen + pt(0.0, 40.0));
+    let end = to_canvas(&mut f, start_screen + pt(60.0, 40.0));
+    touch_motion(&mut f, along, 0);
+    touch_motion(&mut f, end, 0);
+    touch_up(&mut f, 0);
+
+    assert_eq!(
+        f.state().stage.pin_of(&pin).unwrap().screen_pos,
+        site + Point::from((60, 0)),
+    );
+}
+
 /// Map P (CSD pin, 200x150 via [`PIN_RULE_SMALL`]) and return its client-side
 /// surface (for `map_popup`) and screen site.
 fn map_small_pin(f: &mut Fixture, id: ClientId) -> (WlSurface, Point<i32, Logical>) {

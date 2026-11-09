@@ -51,7 +51,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use super::{
-    CursorState, DriftWm, ErrorSource, RenderCache, SessionLock, TapTracker, client_is_unrestricted,
+    CursorState, DriftWm, ErrorSource, PointerOver, RenderCache, SessionLock, StateFileBaseline,
+    TapTracker, client_is_unrestricted,
 };
 
 impl DriftWm {
@@ -348,8 +349,7 @@ impl DriftWm {
             gamma_control_manager_state,
             session_lock: SessionLock::Unlocked,
             lock_surfaces: HashMap::new(),
-            pointer_over_layer: false,
-            pointer_over_screen_space: false,
+            pointer_over: PointerOver::Canvas,
             pointer_pen: None,
             canvas_layers: Vec::new(),
             config,
@@ -392,16 +392,8 @@ impl DriftWm {
             session: None,
             input_devices: Vec::new(),
             trackpad_send_events: None,
-            state_file_cameras: HashMap::new(),
-            state_file_last_write: Instant::now(),
+            state_file: StateFileBaseline::new(),
             active_layout: String::new(),
-            state_file_layout: String::new(),
-            state_file_windows: Vec::new(),
-            state_file_layer_count: 0,
-            state_file_pinned: Vec::new(),
-            state_file_canvas_layers: Vec::new(),
-            state_file_fullscreen: Vec::new(),
-            state_file_active_output: None,
             active_bookmark_dirty: false,
             autostart,
             active_outputs: HashSet::new(),

@@ -10,6 +10,7 @@
 //! grew past 3,000 lines of methods that each had a better home.
 
 mod activation;
+mod adoption;
 mod cluster_snapshot;
 mod cursor;
 mod edge_pan;
@@ -19,6 +20,7 @@ pub mod fit;
 mod focus;
 mod fullscreen;
 mod init;
+mod interactive_move;
 mod keyboard_focus;
 mod keyboard_snap;
 mod layers;
@@ -31,12 +33,14 @@ pub(crate) use pinned::clamp_pin_frame;
 mod placement;
 mod recenter;
 mod redraw;
+mod relaunch;
 mod reload;
 mod render_cache;
 mod resize;
 pub(crate) mod session_lock;
 mod session_store;
 mod stage_window;
+mod suspend_conversion;
 mod suspended;
 mod viewport;
 mod viewport_animation;
@@ -44,15 +48,17 @@ pub(crate) mod window_animation;
 mod window_animation_driver;
 mod window_frame;
 mod window_lifecycle;
+pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
-pub use cursor::{CursorFrames, CursorState};
+pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
-pub use persistence::{read_all_per_output_state, remove_state_file};
+pub use persistence::{StateFileBaseline, read_all_per_output_state, remove_state_file};
+pub use relaunch::{PendingRelaunch, RelaunchMarker};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};
 pub(crate) use session_store::{
@@ -60,10 +66,7 @@ pub(crate) use session_store::{
 };
 pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{StageWindow, SuspendedId, SuspendedWindow};
-pub use suspended::{
-    AdoptOrigin, DeferredAdopt, PendingRelaunch, RelaunchMarker, RevealCause, SuspendMark,
-    UnmapSnapshot,
-};
+pub use suspend_conversion::{SuspendMark, UnmapSnapshot};
 pub(crate) use window_frame::{configured_window_size, frame_loc_for_center, visual_frame_center};
 
 // Kept out of the group above so fixture scenarios can name the interval a
@@ -135,7 +138,6 @@ use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use driftwm::canvas::MomentumState;
 use driftwm::config::{Config, HotCorner};
-use driftwm::window_ext::WindowExt;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
 /// new window to its cluster — of the focused window, and of every candidate
@@ -668,6 +670,31 @@ pub struct PopupGrabState {
 /// point. See [`DriftWm::last_pointer_delivery`].
 pub type PointerDelivery = (FocusTarget, Point<f64, Logical>, Point<f64, Logical>);
 
+/// What the last pointer hit test landed on, as far as routing cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerOver {
+    /// A canvas window or its chrome, a suspended stand-in, a canvas-positioned
+    /// layer, a widget, or bare canvas.
+    Canvas,
+    /// A screen-pinned window or its chrome.
+    Pinned,
+    /// A screen-anchored layer surface (one in the layer map), any of the four
+    /// layers.
+    Layer,
+}
+
+impl PointerOver {
+    pub fn is_layer(self) -> bool {
+        self == Self::Layer
+    }
+
+    /// A screen-anchored layer surface or a screen-pinned window: both are hit
+    /// in screen coordinates, unlike anything on the canvas.
+    pub fn is_screen_space(self) -> bool {
+        matches!(self, Self::Layer | Self::Pinned)
+    }
+}
+
 /// Central compositor state.
 pub struct DriftWm {
     pub start_time: Instant,
@@ -814,10 +841,7 @@ pub struct DriftWm {
     pub session_lock: SessionLock,
     pub lock_surfaces: HashMap<Output, LockSurface>,
 
-    pub pointer_over_layer: bool,
-    /// Last pointer hit-test landed on a screen-space target — a wlr layer or a
-    /// screen-pinned window (both live in screen coords, unlike canvas windows).
-    pub pointer_over_screen_space: bool,
+    pub pointer_over: PointerOver,
     /// The pen that owns the seat pointer: the last device to move it, still
     /// in proximity. While set, a client with the tool bound is withheld from
     /// `wl_pointer` (see [`DriftWm::wl_pointer_under`]). Mouse motion clears
@@ -943,14 +967,14 @@ pub struct DriftWm {
     pub on_demand_layer: Option<WlSurface>,
     /// The active popup keyboard/pointer grab, if any. See [`PopupGrabState`].
     pub popup_grab: Option<PopupGrabState>,
-    /// Stage elements under an active interactive `MoveGrab`, tracked so the
-    /// relaunch adopt path and the animation start path can tell whether *this*
-    /// element is being dragged right now — a plain "any grab active" check
-    /// would wrongly block them while something else is being moved. Stand-ins
-    /// are drag targets too, hence [`ClusterMember`] rather than `Window`. A
-    /// multiset (not an `Option`) because a pointer move and a touch move can
-    /// run on different elements at once; grabs push on install and remove on
-    /// unset.
+    /// Stage elements under a live `MoveGrab` or a stand-in's `ResizeGrab`,
+    /// tracked so the relaunch adopt path and the animation start path can tell
+    /// whether *this* element is being dragged right now — a plain "any grab
+    /// active" check would wrongly block them while something else is being
+    /// moved. Stand-ins are drag targets too, hence [`ClusterMember`] rather
+    /// than `Window`. A multiset (not an `Option`) because a pointer move and a
+    /// touch move can run on different elements at once; grabs push on install
+    /// and remove on unset.
     pub interactive_move: Vec<ClusterMember>,
     /// View moves a live grab held back, keyed by the output each was staged
     /// for. Landing one warps the pointer into the grab, so it waits — and the
@@ -1009,26 +1033,9 @@ pub struct DriftWm {
     /// re-enable a trackpad the user turned off.
     pub trackpad_send_events: Option<driftwm::config::SendEvents>,
 
-    pub state_file_cameras: HashMap<String, (Point<f64, Logical>, f64)>,
-    pub state_file_last_write: Instant,
+    pub state_file: StateFileBaseline,
     /// Active XKB layout name (e.g. "English (US)"), updated on key events.
     pub active_layout: String,
-    pub state_file_layout: String,
-    pub state_file_windows: Vec<crate::ipc::protocol::WindowInfo>,
-    pub state_file_layer_count: usize,
-    /// Sorted `(id, output, screen_pos, size)` of screen-pinned windows and
-    /// `(output, id, app_id)` of fullscreen windows. Both are excluded from the
-    /// canvas window list, so they need their own change detection to keep the
-    /// state file's per-output sections from going stale.
-    pub state_file_pinned: Vec<(u64, String, [i32; 2], [i32; 2])>,
-    pub state_file_fullscreen: Vec<(String, u64, String)>,
-    /// Sorted `(namespace, position, size)` of canvas-positioned layers, for
-    /// the same staleness detection as the pinned/fullscreen signatures.
-    pub state_file_canvas_layers: Vec<(String, [i32; 2], [i32; 2])>,
-    /// Name of the active output at the last state-file write. The file's
-    /// top-level camera and the snapshot's `active` flags follow the active
-    /// output, so switching outputs must dirty them even when no camera moved.
-    pub state_file_active_output: Option<String>,
     /// Set by the per-frame ext-workspace refresh when any output's active
     /// bookmark flipped. Broadcast-only (like a title change): forces a
     /// subscription push without marking the state file dirty, since an
@@ -1205,198 +1212,6 @@ pub(crate) fn client_is_unrestricted(client: &smithay::reexports::wayland_server
 }
 
 impl DriftWm {
-    /// Drop dead inhibitors and tell idle-notifier whether any *visible*
-    /// inhibitor surface is scanning out. Hidden inhibitors don't count —
-    /// otherwise a backgrounded browser tab would keep the screen awake.
-    pub fn refresh_idle_inhibit(&mut self) {
-        use smithay::desktop::utils::surface_primary_scanout_output;
-        use smithay::wayland::compositor::with_states;
-
-        self.idle_inhibiting_surfaces.retain(|s| s.is_alive());
-
-        let is_inhibited = self.idle_inhibiting_surfaces.iter().any(|surface| {
-            with_states(surface, |states| {
-                surface_primary_scanout_output(surface, states).is_some()
-            })
-        });
-        self.idle_notifier_state.set_is_inhibited(is_inhibited);
-    }
-
-    /// Take every output's viewport out of flight — camera target, zoom target,
-    /// zoom anchor and momentum — and record `target` as under a fresh
-    /// interactive move grab. Called at grab install (not first motion) so a
-    /// press-and-hold with no motion is still guarded. Only the bookkeeping half
-    /// is balanced by `disarm_interactive_move` on grab unset; the cancel is a
-    /// one-way snapshot of the moment the grab took over.
-    pub fn arm_interactive_move<T: Clone + Into<ClusterMember>>(&mut self, target: &T) {
-        // The grab measures its delta against a frozen canvas anchor, and a
-        // camera tick warps the pointer synchronously into it — so a flight the
-        // grab did not cause would drag the window from a motionless mouse.
-        // Stopping momentum drops the pan samples behind it too, which is what
-        // we want: a drag decided mid-swipe must not inherit that swipe's fling.
-        self.cancel_animations_everywhere();
-        self.interactive_move.push(target.clone().into());
-    }
-
-    /// Drop one `target` entry armed by `arm_interactive_move`. Removes a single
-    /// occurrence so overlapping pointer/touch moves stay balanced. Mirroring
-    /// the arm's cancel, the last one out hands back the view moves the grab
-    /// held off.
-    pub fn disarm_interactive_move<T: Clone + Into<ClusterMember>>(&mut self, target: &T) {
-        let target = target.clone().into();
-        if let Some(i) = self.interactive_move.iter().position(|m| *m == target) {
-            self.interactive_move.remove(i);
-        }
-        self.flush_deferred_views();
-        self.schedule_deferred_adoptions();
-    }
-
-    /// Whether `element` is the target of a live move grab. Membership only —
-    /// [`Self::element_under_interactive_grab`] is the wider question, since a
-    /// client resize is witnessed by the surface rather than by this list.
-    pub(crate) fn element_under_interactive_move(&self, element: &StageWindow) -> bool {
-        self.interactive_move
-            .contains(&ClusterMember::from_element(element))
-    }
-
-    pub fn cursor_is_animated(&self) -> bool {
-        self.cursor.is_animated()
-    }
-
-    pub fn flush_middle_click(&mut self, press_time: u32, release_time: Option<u32>) {
-        let pointer = self.seat.get_pointer().unwrap();
-        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-        pointer.button(
-            self,
-            &smithay::input::pointer::ButtonEvent {
-                button: driftwm::config::BTN_MIDDLE,
-                state: smithay::backend::input::ButtonState::Pressed,
-                serial,
-                time: press_time,
-            },
-        );
-        pointer.frame(self);
-        if let Some(rt) = release_time {
-            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            pointer.button(
-                self,
-                &smithay::input::pointer::ButtonEvent {
-                    button: driftwm::config::BTN_MIDDLE,
-                    state: smithay::backend::input::ButtonState::Released,
-                    serial,
-                    time: rt,
-                },
-            );
-            pointer.frame(self);
-        }
-    }
-
-    /// Called by the calloop timer when no swipe followed the 3-finger tap.
-    pub fn flush_pending_middle_click(&mut self) {
-        let Some(pending) = self.pending_middle_click.take() else {
-            return;
-        };
-        self.flush_middle_click(pending.press_time, pending.release_time);
-    }
-
-    /// Bounding box of a mapped window in canvas coordinates: `window.bbox_with_popups()`
-    /// (which includes popup/subsurface overhang) placed at the stage position.
-    /// Mirrors `Space::element_bbox`.
-    pub(crate) fn window_bbox_with_popups(
-        &self,
-        window: &Window,
-    ) -> Option<smithay::utils::Rectangle<i32, Logical>> {
-        let pos = self.stage.position_of(window)?;
-        let mut bbox = window.bbox_with_popups();
-        bbox.loc += pos - window.geometry().loc;
-        Some(bbox)
-    }
-
-    /// True if `window` is pinned to an output's screen space.
-    pub fn is_pinned<Q>(&self, window: &Q) -> bool
-    where
-        StageWindow: PartialEq<Q>,
-    {
-        self.stage.is_pinned(window)
-    }
-
-    /// True if `window` is currently fullscreen on some output.
-    pub fn is_window_fullscreen<Q>(&self, window: &Q) -> bool
-    where
-        StageWindow: PartialEq<Q>,
-    {
-        self.stage.is_fullscreen(window)
-    }
-
-    /// The fullscreen window on `output`, if any.
-    pub fn fullscreen_window_on(&self, output: &Output) -> Option<Window> {
-        self.stage
-            .fullscreen_on(&output.name())
-            .and_then(|fs| fs.window.client())
-            .cloned()
-    }
-
-    /// The fullscreen window on the active output, if any.
-    pub fn active_fullscreen_window(&self) -> Option<Window> {
-        self.active_output()
-            .and_then(|o| self.fullscreen_window_on(&o))
-    }
-
-    /// True if `window` is a real canvas window — not a widget (wallpaper
-    /// layer, immovable), screen-pinned, fullscreen, or held back for a
-    /// deferred adopt. The eligibility test for canvas operations: navigation,
-    /// centering, fitting, snapping, zoom-to-fit, etc. A fullscreen window fills
-    /// its own output and is parked at that output's camera origin, so it must
-    /// never join another output's snap/cluster/fit geometry; a window awaiting
-    /// its adopt is not drawn at all, so nothing may aim the camera or a
-    /// placement at it.
-    pub fn is_canvas_window<Q>(&self, window: &Q) -> bool
-    where
-        Q: WindowExt + WaylandFocus,
-        StageWindow: PartialEq<Q>,
-    {
-        !window.is_widget()
-            && !self.is_pinned(window)
-            && !self.is_window_fullscreen(window)
-            && !self.hidden_by_deferred_adopt(window)
-    }
-
-    pub fn load_xcursor(&mut self, name: &str) -> Option<&CursorFrames> {
-        let theme = self.config.cursor_theme.as_deref().unwrap_or("default");
-        let size = self.config.cursor_size.unwrap_or(24);
-        self.cursor.load_xcursor(name, theme, size)
-    }
-}
-
-impl DriftWm {
-    /// The per-iteration duties shared by the main loop and the test server
-    /// pump, so the two can't drift apart; runs even on idle (no-render) turns.
-    /// The adoption sweep sits behind `retain_alive` on purpose — it adopts by
-    /// stage lookup, and a window whose client died in this iteration's
-    /// dispatch must be gone first — and ahead of the pull, so a reveal is
-    /// re-seated in the iteration that made it.
-    pub fn refresh_and_flush_clients(&mut self) {
-        self.stage.retain_alive();
-        // Prune animation entries whose window left the stage — covers crash
-        // paths (no `unmap_window`) and lets the fixture baseline drain without
-        // a tick source.
-        let stage = &self.stage;
-        self.window_animations
-            .retain_ids(|id| stage.window_by_id(id).is_some());
-        // Same sweep for the crossfade halves. It covers teardown only: the id
-        // survives `Stage::replace`, so conversion and adoption drop theirs at
-        // the replace itself.
-        self.resize_captures
-            .retain_ids(|id| stage.window_by_id(id).is_some());
-        self.resize_crossfades
-            .retain(|id, _| stage.window_by_id(*id).is_some());
-        self.refresh_window_outputs();
-        self.popups.cleanup();
-        self.sweep_deferred_adoptions();
-        self.refresh_pointer_focus();
-        self.display_handle.flush_clients().ok();
-    }
-
     /// Sizes of every unbounded, window/surface/client/output-name-keyed
     /// collection, keyed by field name. Exposed over IPC (`debug-counters`) and
     /// snapshotted by the test fixture at teardown, so a collection that grows
@@ -1451,7 +1266,7 @@ impl DriftWm {
                 "virtual_keymaps_held",
                 self.virtual_kb_bindings.held_keymap_count(),
             ),
-            ("state_file_cameras", self.state_file_cameras.len()),
+            ("state_file_cameras", self.state_file.cameras.len()),
             ("disconnected_outputs", self.disconnected_outputs.len()),
             ("pending_mode_changes", self.pending_mode_changes.len()),
             ("blur_cache", self.render.blur_cache.len()),
