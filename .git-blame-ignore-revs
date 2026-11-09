@@ -73,3 +73,9 @@ a0309a5d12dc15e35e4e9dd5ee383e14b968a99b
 c66e725a0b1624661e9dbae0f240affb5ad37cce
 # Move suspend-on-close conversion into suspend_conversion.rs
 dc2fd5d0553783b5df83c232812f62db2e3c816b
+
+# Move first-commit placement out of the commit handler into state/map_pending.rs
+# Move the first-commit placement into its own state module
+d6157b853e3fba907dc2b8c654d6b543f9d677ea
+# Move the centre spawn seed beside the other placement positions
+f876d73474dabd9cc4d3e36da91ecafa65621fef

@@ -9,7 +9,7 @@ use driftwm::canvas::Chrome;
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
 
 impl DriftWm {
-    /// Spawn pos for `placement = "cursor"`: center the visual frame
+    /// Spawn pos for `window_placement = "cursor"`: center the visual frame
     /// (titlebar + content + border) on the cursor, clamped to the active
     /// output's usable rect. Returns a content top-left.
     pub fn cursor_placement_pos(
@@ -57,12 +57,51 @@ impl DriftWm {
         Some((x.round() as i32, y.round() as i32))
     }
 
-    /// Spawn pos for `placement = "auto"`: snap-place adjacent to a cluster
-    /// already in view. Returns a content top-left — stepped in from the frame
-    /// `place_auto` picks, so it is the visual frame that snaps to the neighbor.
+    /// Spawn pos for `window_placement = "center"`: center the visual frame on
+    /// the active output's align point. Also the seed cursor and auto placement
+    /// fall back to when they find no spot. Returns a content top-left.
+    pub(super) fn center_placement_pos(
+        &self,
+        size: Size<i32, Logical>,
+        chrome: Chrome,
+    ) -> (i32, i32) {
+        let output = self
+            .active_output()
+            .filter(|o| self.space.output_geometry(o).is_some());
+        if let Some(output) = output {
+            // Seed under the align point, not the usable
+            // center, so the spawn doesn't visibly slide
+            // to the edge. The align point takes the zoom
+            // the navigate lands at while the canvas
+            // conversion keeps the current one: that makes
+            // the two agree exactly when they already
+            // match (the common case, and the only one
+            // where no-pan is reachable — a zoom change
+            // animates the camera regardless), and leaves
+            // the `Center` default untouched at every zoom.
+            let target_zoom =
+                self.navigation_target_zoom(&output, self.config.zoom_reset_on_new_window);
+            let align = self.align_point_on(&output, chrome, size, target_zoom);
+            // A border is symmetric and cancels out of a
+            // center; only the bar shifts it.
+            let bar_f = chrome.bar as f64;
+            let cam = self.camera();
+            let z = self.zoom();
+            let cx = (cam.x + align.x / z).round() as i32 - size.w / 2;
+            let cy = (cam.y + bar_f / 2.0 + align.y / z).round() as i32 - size.h / 2;
+            (cx, cy)
+        } else {
+            (0, 0)
+        }
+    }
+
+    /// Spawn pos for `window_placement = "auto"`: snap-place adjacent to a
+    /// cluster already in view. Returns a content top-left — stepped in from the
+    /// frame `place_auto` picks, so it is the visual frame that snaps to the
+    /// neighbor.
     ///
-    /// The anchor is the focus snapshotted at `new_toplevel` time while it is
-    /// *usable* — an eligible canvas element, visible enough that the user is
+    /// `anchor` is the focus snapshotted at `new_toplevel` time, used while it
+    /// is *usable* — an eligible canvas element, visible enough that the user is
     /// plausibly working on its cluster. When it isn't (panned away, on another
     /// output, widget/pinned/fullscreen, or gone) the nearest element in view
     /// stands in for it, so a new window still joins what you are looking at.
@@ -77,23 +116,15 @@ impl DriftWm {
     pub fn auto_placement_pos(
         &self,
         new_window: &Window,
+        anchor: Option<&StageWindow>,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<(i32, i32)> {
-        // Anchor = keyboard focus at `new_toplevel` time, snapshotted before
-        // focus was reassigned to the new surface. A missing entry means the
-        // anchor's surface died before placement — the same user situation as
-        // having had no focus at all, so both take the fallback below.
-        let new_surface = new_window.wl_surface()?.into_owned();
-        let snapshot = self
-            .auto_anchor_snapshot
-            .get(&new_surface)
-            .and_then(|a| a.as_ref())
-            .filter(|a| {
-                self.is_canvas_window(*a)
-                    && self.window_visible_at_least(*a, AUTO_PLACE_CLUSTER_THRESHOLD)
-            });
-        if let Some(focused) = snapshot {
+        let usable = anchor.filter(|a| {
+            self.is_canvas_window(*a)
+                && self.window_visible_at_least(*a, AUTO_PLACE_CLUSTER_THRESHOLD)
+        });
+        if let Some(focused) = usable {
             return self.place_adjacent_to(focused, new_window, new_size, chrome);
         }
 
@@ -142,13 +173,13 @@ impl DriftWm {
     }
 
     /// True while `w` is still parked on the viewport-center seed `new_toplevel`
-    /// gave it (`pending_center`): a `size` window rule holds it there through a
+    /// gave it (`map_pending`): a `size` window rule holds it there through a
     /// client roundtrip with real, fully-visible geometry, so it would otherwise
     /// score distance 0 and win the anchor with a rect it's about to leave.
     /// Stand-ins have no surface, so they're always eligible.
     fn awaiting_placement(&self, w: &StageWindow) -> bool {
         w.wl_surface()
-            .is_some_and(|s| self.pending_center.contains(&*s))
+            .is_some_and(|s| self.map_pending.contains_key(&*s))
     }
 
     /// Geometry-only placement of `placing` (content sized `new_size`, wearing
@@ -241,22 +272,16 @@ impl DriftWm {
     pub fn fullscreen_background_pos(
         &self,
         new_window: &Window,
+        anchor: Option<&StageWindow>,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<(i32, i32)> {
-        let new_surface = new_window.wl_surface()?.into_owned();
-
         // The fullscreen window to tuck behind: the map-time focus anchor when
         // it is itself fullscreen (auto/center/cursor all snapshot it), else the
         // active output's fullscreen window. The fallback covers a no-anchor map
         // and the case where focus sits on some other window while an output is
         // fullscreen — the pointer's output is the one the window lands on.
-        let anchor = self
-            .auto_anchor_snapshot
-            .get(&new_surface)
-            .and_then(|o| o.clone());
         let output = anchor
-            .as_ref()
             .and_then(|a| {
                 let name = self.stage.fullscreen_output_of(a).map(str::to_owned)?;
                 self.output_by_name(&name)

@@ -12,6 +12,7 @@ use smithay::wayland::seat::WaylandFocus;
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
+use crate::state::map_pending::may_focus_on_map;
 use crate::state::{DriftWm, StageWindow, SuspendedId};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
@@ -170,7 +171,7 @@ impl DriftWm {
     ///
     /// Only the first-commit origin hides: the activation origin defers an
     /// *already placed* window (the flush's own re-check aside, the handler
-    /// stashes only when the surface has left `pending_center`), which the user
+    /// stashes only when the surface has left `map_pending`), which the user
     /// has been looking at — and possibly dragging — all along.
     ///
     /// The stash itself is the flag, so nothing can desync from the reveal.
@@ -200,7 +201,7 @@ impl DriftWm {
     /// nothing is drawn at. Both queues are applied by whoever clears the
     /// condition, the placement or the reveal.
     pub(crate) fn queues_geometry_request(&self, surface: &WlSurface) -> bool {
-        self.pending_center.contains(surface) || self.root_hidden_by_deferred_adopt(surface)
+        self.map_pending.contains_key(surface) || self.root_hidden_by_deferred_adopt(surface)
     }
 
     /// Put a window the stash was hiding back on screen at the placement it has
@@ -241,8 +242,7 @@ impl DriftWm {
         // window is absent from the focus history entirely: Alt-Tab skips it,
         // and an adopt that follows finds no history slot to restore. Widgets
         // and `focus_on_open = false` keep their exemption.
-        let may_focus = driftwm::config::applied_rule(root)
-            .is_none_or(|r| !r.widget && r.focus_on_open != Some(false));
+        let may_focus = may_focus_on_map(driftwm::config::applied_rule(root).as_ref());
         // The background arm of the placement never focuses or raises a window
         // it tucked behind a fullscreen one, and the reveal stands in for that
         // placement. Asked against the membership as it is now, since the

@@ -603,7 +603,7 @@ fn fit_window_ignores_focus_placement_and_still_fills_the_viewport() {
 /// under the placement point, leaving the map's own navigate at most the
 /// cascade offset to travel. Pinned at zoom 1.0, where the seed's zoom
 /// conversion agrees with the navigate's target zoom (see the
-/// `compositor.rs` new-window seed comment for why that only holds there).
+/// `center_placement_pos` seed comment for why that only holds there).
 #[test]
 fn a_newly_mapped_window_seeds_under_the_placement_point() {
     let mut f = Fixture::with_config(config(r#"focus_placement = "left""#));

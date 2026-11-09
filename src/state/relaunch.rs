@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use smithay::desktop::Window;
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::wayland::xdg_activation::XdgActivationToken;
 
 use driftwm::desktop_entry::DesktopEntryCache;
@@ -143,17 +142,17 @@ impl DriftWm {
     }
 
     /// The suspended window a freshly-mapped relaunched `window` should adopt,
-    /// resolving both match signals. Signal A: an activation-token stash for
-    /// this exact surface (authoritative — a stale stash means normal
+    /// resolving both match signals. Signal A: `stashed`, the activation-token
+    /// stash for this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
     /// oldest pending relaunch of the same app whose 5s fallback window is still
-    /// open. Consumes the Signal-A stash.
+    /// open.
     pub(crate) fn adoption_target(
-        &mut self,
-        root: &WlSurface,
+        &self,
+        stashed: Option<SuspendedId>,
         window: &Window,
     ) -> Option<SuspendedId> {
-        if let Some(sid) = self.pending_adoptions.remove(root) {
+        if let Some(sid) = stashed {
             return (self.pending_relaunches.contains_key(&sid)
                 && self.find_suspended(sid).is_some())
             .then_some(sid);

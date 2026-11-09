@@ -332,9 +332,9 @@ impl XdgActivationHandler for DriftWm {
                 .as_ref()
                 .and_then(|w| w.wl_surface().map(|s| s.into_owned()))
                 .unwrap_or_else(|| surface.clone());
-            if self.pending_center.contains(&root) {
+            if let Some(pending) = self.map_pending.get_mut(&root) {
                 // Not yet placed: the first-commit placement arm adopts it.
-                self.pending_adoptions.insert(root, sid);
+                pending.adoption = Some(sid);
                 return;
             }
             // Already placed. Any window presenting our token is the app's own
@@ -664,9 +664,7 @@ impl XdgDialogHandler for DriftWm {
 use smithay::wayland::shell::xdg::ToplevelSurface;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 
-pub use driftwm::window_ext::{
-    decoration_mode_to_kde, decoration_mode_to_wire, set_tiled_states, unset_tiled_states,
-};
+use driftwm::window_ext::{decoration_mode_to_kde, decoration_mode_to_wire};
 
 impl XdgDecorationHandler for DriftWm {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {

@@ -24,6 +24,7 @@ mod interactive_move;
 mod keyboard_focus;
 mod keyboard_snap;
 mod layers;
+mod map_pending;
 mod membership;
 mod navigation;
 mod output;
@@ -55,6 +56,7 @@ use edge_pan::EdgePanDelay;
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
+pub use map_pending::MapPending;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{StateFileBaseline, read_all_per_output_state, remove_state_file};
@@ -849,8 +851,9 @@ pub struct DriftWm {
 
     pub config: Config,
 
-    pub pending_center: HashSet<WlSurface>,
-    pub pending_size: HashSet<WlSurface>,
+    /// Toplevels from `new_toplevel` until the commit that places them, with
+    /// what each gathers meanwhile.
+    pub map_pending: HashMap<WlSurface, MapPending>,
     /// Surfaces that requested set_maximized / set_fullscreen before their
     /// first sized commit. Deferred until after first-commit positioning so
     /// `restore_size` / `saved_size` capture the client's preferred geometry.
@@ -859,12 +862,6 @@ pub struct DriftWm {
     /// mapped to the client-requested output (if any). Resolved against window
     /// rules + active output when the deferred fullscreen fires on first commit.
     pub pending_fullscreen: HashMap<WlSurface, Option<Output>>,
-    /// Focused-element snapshot captured at `new_toplevel` time, keyed by the
-    /// new surface: the live window or suspended stand-in the user was working
-    /// with, so a new window auto-places beside it. `Some(None)` means user had
-    /// no focus (e.g. clicked empty canvas); missing entry means the snapshot
-    /// was already consumed.
-    pub auto_anchor_snapshot: HashMap<WlSurface, Option<StageWindow>>,
     /// Set only by a deliberate click on empty canvas, cleared by every focus
     /// write. Lets auto placement tell "the user asked for a blank slate" (stay
     /// centered) apart from "the anchor merely isn't usable" (fall back to the
@@ -934,10 +931,6 @@ pub struct DriftWm {
     /// "launching…" label ([`Self::is_suspended_launching`]) and both match
     /// signals; see [`PendingRelaunch`].
     pub pending_relaunches: BTreeMap<SuspendedId, PendingRelaunch>,
-    /// A relaunched surface that presented its activation token before its
-    /// first-commit placement, awaiting adoption into the suspended window it
-    /// names. Purged with the surface if the client dies before mapping.
-    pub pending_adoptions: HashMap<WlSurface, SuspendedId>,
     /// Adoptions a live interactive grab held back, in deferral order. The
     /// window keeps whatever placement it was given and moves into the
     /// stand-in's slot once the grab lets go; see
@@ -1225,11 +1218,9 @@ impl DriftWm {
             ("stage_pinned", self.stage.pinned_windows().count()),
             ("decorations", self.decorations.len()),
             ("pending_ssd", self.pending_ssd.len()),
-            ("pending_center", self.pending_center.len()),
-            ("pending_size", self.pending_size.len()),
+            ("map_pending", self.map_pending.len()),
             ("pending_fit", self.pending_fit.len()),
             ("pending_fullscreen", self.pending_fullscreen.len()),
-            ("auto_anchor_snapshot", self.auto_anchor_snapshot.len()),
             ("pending_recenter", self.pending_recenter.len()),
             ("stable_snap_rects", self.stable_snap_rects.len()),
             ("pending_adopt_settle", self.pending_adopt_settle.len()),
@@ -1244,7 +1235,6 @@ impl DriftWm {
             ("resize_crossfades", self.resize_crossfades.len()),
             ("unmap_snapshots", self.unmap_snapshots.len()),
             ("pending_relaunches", self.pending_relaunches.len()),
-            ("pending_adoptions", self.pending_adoptions.len()),
             ("deferred_adoptions", self.deferred_adoptions.len()),
             (
                 "idle_inhibiting_surfaces",

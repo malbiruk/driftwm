@@ -24,7 +24,8 @@ use super::client::ClientId;
 use super::real::TempDir;
 use super::{
     Fixture, adopt_last_configure, client_sees_maximized, config, end_grab,
-    install_client_resize_grab, is_activated, map_window, motion, server_surface, window_by_app_id,
+    install_client_resize_grab, is_activated, keyboard_focus, map_window, motion, server_surface,
+    window_by_app_id,
 };
 
 /// The live client window with `app_id`, if any. Unlike `window_by_app_id`, it
@@ -67,7 +68,7 @@ fn insert_suspended(
 }
 
 /// First half of a client toplevel's map: create + set app_id + commit (no
-/// buffer). The window is in `pending_center` at zero size.
+/// buffer). The window is in `map_pending` at zero size.
 fn begin_window(f: &mut Fixture, cid: ClientId, app_id: &str) -> ClientSurface {
     let window = f.client(cid).create_window();
     let surface = window.surface.clone();
@@ -164,7 +165,11 @@ fn token_adopt_pre_first_commit_preserves_slot_id_and_geometry() {
     present_token(&mut f, cid, &surface, token);
     // Marker honored despite zero size: the surface is stashed for adoption.
     assert_eq!(
-        f.state().debug_counters()["pending_adoptions"],
+        f.state()
+            .map_pending
+            .values()
+            .filter(|p| p.adoption.is_some())
+            .count(),
         1,
         "the zero-size early return did not eat the marker token"
     );
@@ -1847,7 +1852,7 @@ struct DeferredAdoptCase<'a> {
     /// is the only pass.)
     size_pass: Option<(u16, u16)>,
     /// Runs between the two placement passes, where the surface is back in
-    /// `pending_center` and a client request queues instead of applying.
+    /// `map_pending` and a client request queues instead of applying.
     before_size_pass: fn(&mut Fixture, ClientId, &ClientSurface),
     /// Set when `rules` makes the window a widget, which leaves the camera
     /// assertion below no work: the whole navigate block is skipped for a
@@ -2047,7 +2052,7 @@ fn a_client_queued_fullscreen_loses_to_a_deferred_first_commit_adopt() {
 }
 
 /// The same request landing *between* the two placement passes: the forced-size
-/// configure puts the surface back in `pending_center`, so it queues exactly as a
+/// configure puts the surface back in `map_pending`, so it queues exactly as a
 /// pre-first-buffer one does and the second pass would apply it.
 #[test]
 fn a_fullscreen_queued_between_placement_passes_loses_to_a_deferred_adopt() {
@@ -2249,7 +2254,11 @@ fn dismiss_in_flight_lets_late_token_map_normally() {
     let surface = begin_window(&mut f, cid, "myapp");
     present_token(&mut f, cid, &surface, token);
     assert_eq!(
-        f.state().debug_counters()["pending_adoptions"],
+        f.state()
+            .map_pending
+            .values()
+            .filter(|p| p.adoption.is_some())
+            .count(),
         0,
         "a stale token leaves no stash"
     );
@@ -2793,15 +2802,11 @@ fn auto_placement_reserves_no_ground_for_a_hidden_adopt() {
     let hidden = mapped_client(&mut f, "myapp").unwrap();
 
     let auto_pos = |f: &mut Fixture, placing: &smithay::desktop::Window| {
-        let s = server_surface(placing);
-        f.state()
-            .auto_anchor_snapshot
-            .insert(s, Some(anchor_elem.clone()));
         let chrome = f
             .state()
             .element_chrome(&StageWindow::Client(placing.clone()));
         f.state()
-            .auto_placement_pos(placing, Size::from((300, 200)), chrome)
+            .auto_placement_pos(placing, Some(&anchor_elem), Size::from((300, 200)), chrome)
     };
 
     let slot = auto_pos(&mut f, &placing).expect("auto placement docks beside the anchor");
@@ -4044,4 +4049,128 @@ fn ipc_relaunch_errors_on_unknown_selector() {
         f.state(),
     );
     assert!(reply.is_err());
+}
+
+/// One drive of the two tests below: a relaunched app asks for something before
+/// its first sized commit, and the immediate adopt (no grab in the way) takes
+/// the stand-in's slot instead of honouring it.
+fn assert_an_immediate_adopt_drops_the_request(
+    request: fn(&mut Fixture, ClientId, &ClientSurface),
+) {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (500, 500), (600, 400));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+
+    let cid = f.add_client();
+    let surface = begin_window(&mut f, cid, "myapp");
+    present_token(&mut f, cid, &surface, token);
+    request(&mut f, cid, &surface);
+    finish_window(&mut f, cid, &surface, (300, 200));
+
+    let adopted = mapped_client(&mut f, "myapp").expect("relaunched window adopted the slot");
+    assert!(
+        !suspended_present(&mut f),
+        "precondition: the adopt took the stand-in's slot"
+    );
+    assert!(!f.state().is_window_fullscreen(&adopted));
+    assert!(!f.state().stage.is_fit(&adopted));
+    assert_eq!(
+        f.state().stage.position_of(&adopted),
+        Some(Point::from((500, 500))),
+        "kept the stand-in's rect"
+    );
+    let counters = f.state().debug_counters();
+    assert_eq!(
+        (counters["pending_fullscreen"], counters["pending_fit"]),
+        (0, 0),
+        "nothing is left queued to apply against the adopted slot later"
+    );
+
+    client_close(&mut f, cid, &surface);
+}
+
+/// A fullscreen the client queued before its first sized commit does not
+/// survive an immediate adopt: the window keeps the slot instead of applying it
+/// against the adopted rect later.
+#[test]
+fn an_immediate_adopt_drops_a_queued_fullscreen() {
+    assert_an_immediate_adopt_drops_the_request(|f, cid, surface| {
+        f.client(cid).window(surface).set_fullscreen(None);
+        f.roundtrip(cid);
+    });
+}
+
+/// The maximize twin of the above.
+#[test]
+fn an_immediate_adopt_drops_a_queued_maximize() {
+    assert_an_immediate_adopt_drops_the_request(|f, cid, surface| {
+        f.client(cid).window(surface).set_maximized();
+        f.roundtrip(cid);
+    });
+}
+
+/// One drive of the two tests below: the window a deferred adopt held back is
+/// revealed when the stand-in it was bound for goes away, and keeps its rule's
+/// exemption from the keyboard focus the reveal otherwise hands over.
+fn assert_a_revealed_window_takes_no_focus(rules: &str) {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config(rules));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let other = f.add_client();
+    let other_surface = map_window(&mut f, other, "other", (200, 200));
+    let other_window = window_by_app_id(&mut f, "other").unwrap();
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
+    let cid = f.add_client();
+    let surface = hide_under_a_stand_in_drag(&mut f, cid, sid);
+
+    release_onto_a_dismissed_stand_in(&mut f, sid);
+
+    let revealed = mapped_client(&mut f, "myapp").unwrap();
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&other_window)),
+        "the reveal left the keyboard where it was"
+    );
+    assert!(
+        !is_activated(&revealed),
+        "and the Activated hint with the window that holds it"
+    );
+
+    client_close(&mut f, cid, &surface);
+    client_close(&mut f, other, &other_surface);
+}
+
+/// `focus_on_open = false` outlasts the deferral: the reveal is not a map the
+/// user asked to focus.
+#[test]
+fn a_reveal_under_focus_on_open_false_takes_no_focus() {
+    assert_a_revealed_window_takes_no_focus(
+        r#"
+[[window_rules]]
+app_id = "myapp"
+focus_on_open = false
+"#,
+    );
+}
+
+/// A widget is never focused, at a reveal or anywhere else.
+#[test]
+fn a_reveal_of_a_widget_takes_no_focus() {
+    assert_a_revealed_window_takes_no_focus(
+        r#"
+[[window_rules]]
+app_id = "myapp"
+widget = true
+"#,
+    );
 }

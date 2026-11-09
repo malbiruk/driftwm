@@ -8,7 +8,7 @@ use driftwm::layout::cluster::adjacent_side;
 use smithay::desktop::Window;
 use smithay::utils::{Point, SERIAL_COUNTER, Size};
 
-use crate::state::{StageWindow, SuspendedId};
+use crate::state::{MapPending, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::{Fixture, config, map_window, window_by_app_id};
@@ -42,13 +42,11 @@ fn auto_pos(
     placing: &Window,
     snapshot: Option<StageWindow>,
 ) -> Option<(i32, i32)> {
-    let surface = super::server_surface(placing);
-    f.state().auto_anchor_snapshot.insert(surface, snapshot);
     let chrome = f
         .state()
         .element_chrome(&StageWindow::Client(placing.clone()));
     f.state()
-        .auto_placement_pos(placing, Size::from((200, 200)), chrome)
+        .auto_placement_pos(placing, snapshot.as_ref(), Size::from((200, 200)), chrome)
 }
 
 /// Seat `placing` at `pos` and report whether it lands docked gap-adjacent to
@@ -165,8 +163,8 @@ fn a_window_still_awaiting_placement_is_never_an_anchor() {
         true,
     );
     f.state()
-        .pending_center
-        .insert(super::server_surface(&seeded));
+        .map_pending
+        .insert(super::server_surface(&seeded), MapPending::default());
 
     let side = stand_in(&mut f, 1, (300, 200), (200, 200));
     let pos = auto_pos(&mut f, &placing, None)
