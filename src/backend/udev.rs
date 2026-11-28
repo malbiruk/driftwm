@@ -67,6 +67,21 @@ const SUPPORTED_COLOR_FORMATS: &[Fourcc] = &[
     Fourcc::Abgr8888,
 ];
 
+/// Consecutive failed frame commits after which the surface re-reads the CRTC
+/// state and re-creates its mode blob. A system suspend/resume can make the
+/// kernel drop that state; `DrmSurface::reset_state` is the documented recovery.
+const STALE_SURFACE_FAILURES: u8 = 3;
+
+/// Consecutive failed commits after which the surface is rebuilt outright —
+/// a new DRM surface, swapchain and compositor on the same output. This is the
+/// software equivalent of re-plugging the cable, for a GPU that lost more than
+/// `reset_state` restores (e.g. the present buffers themselves).
+const REBUILD_SURFACE_FAILURES: u8 = 9;
+
+/// Cool-down between rebuild attempts on one surface, for a connector that is
+/// gone but never reported a hotplug.
+const REBUILD_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
 type GbmDrmCompositor = DrmCompositor<
     GbmAllocator<DrmDeviceFd>,
     GbmFramebufferExporter<DrmDeviceFd>,
@@ -178,6 +193,18 @@ struct SurfaceData {
     /// Per-surface dmabuf feedback sent to clients shown on this output.
     /// `None` if building it failed — clients fall back to the default global.
     dmabuf_feedback: Option<SurfaceDmabufFeedback>,
+    /// Consecutive frame commits that failed since the last one that queued.
+    /// A resume the kernel reports through no session event leaves the CRTC
+    /// state (and possibly the present buffers) unusable, so commits keep
+    /// failing until the surface is re-initialised; this walks the recovery
+    /// ladder in `on_frame_failure` instead of waiting for a hotplug.
+    frame_failures: u8,
+    /// Set once that ladder has run out of in-place fixes: the next render pass
+    /// rebuilds the DRM surface and compositor for this output.
+    rebuild_requested: bool,
+    /// When the last rebuild attempt started, so a dead connector doesn't get a
+    /// fresh swapchain every few frames.
+    last_rebuild_at: Option<Duration>,
 }
 
 /// Per-surface dmabuf feedback. `render` steers clients toward the primary
@@ -291,6 +318,18 @@ fn apply_gamma(
 }
 
 impl UdevDevice {
+    /// The render node of the GPU that scans `output` out, or `None` when this
+    /// device doesn't own it. Captures always render on the primary render
+    /// node, so this is what decides whether a client DMA-BUF can be written
+    /// directly (same device) or only through a foreign-device mapping.
+    pub(crate) fn render_node_of_output(&self, output: &Output) -> Option<DrmNode> {
+        let dev = self.0.borrow();
+        if !dev.surfaces.values().any(|s| s.output == *output) {
+            return None;
+        }
+        dev.gfx.as_ref().map(|g| g.render_node)
+    }
+
     /// The CRTC driving `output`, for callers that hold output-keyed state and
     /// need to consult the CRTC-keyed frame bookkeeping.
     pub(crate) fn crtc_for_output(&self, output: &Output) -> Option<CrtcKey> {
@@ -606,18 +645,52 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // 5. Render outputs that need it, per device.
     for device in &devices {
         let mut dev = device.0.borrow_mut();
-        if !dev.drm.is_active() {
+        let DeviceData {
+            kms_node,
+            drm,
+            gfx,
+            surfaces,
+            ..
+        } = &mut *dev;
+        if !drm.is_active() {
             continue;
         }
-        let kms_node = dev.kms_node;
-        let Some(render_node) = dev.gfx.as_ref().map(|g| g.render_node) else {
+        let Some(DeviceGfx {
+            gbm,
+            render_node,
+            render_formats,
+        }) = gfx.as_ref()
+        else {
             continue;
         };
-        for (&crtc, surface) in dev.surfaces.iter_mut() {
+        let (kms_node, render_node) = (*kms_node, *render_node);
+        for (&crtc, surface) in surfaces.iter_mut() {
             let key: CrtcKey = (kms_node, crtc);
             if data.dpms_off_outputs.contains(&surface.output) {
                 data.redraws_needed.remove(&surface.output);
                 continue;
+            }
+            if surface.rebuild_requested {
+                if !data.frames_pending.contains(&key)
+                    && rebuild_surface_compositor(
+                        data,
+                        drm,
+                        gbm,
+                        render_formats,
+                        render_node,
+                        kms_node,
+                        crtc,
+                        surface,
+                    )
+                {
+                    // The rebuild's first commit is the new modeset; let the
+                    // next pass render it rather than racing the staged state.
+                    continue;
+                }
+                // Give the rebuild up for now (dead connector, allocation
+                // failure); the failure ladder re-arms it after a cool-down.
+                surface.rebuild_requested = false;
+                surface.frame_failures = 0;
             }
             // An armed estimated-VBlank timer counts as waiting, like frames_pending:
             // re-rendering before either resolves spins render_frame past refresh rate.
@@ -1143,7 +1216,14 @@ pub fn init_udev(
                     return;
                 };
                 tracing::debug!("Udev device changed: {device_id:?}");
-                scan_device_connectors(data, &device);
+                if !scan_device_connectors(data, &device) {
+                    // The kernel emits this change on resume, and it is the
+                    // only suspend notification this seat gets (libseat reports
+                    // no session pause for sleep). Re-read the surfaces before
+                    // the next commit — with the state the kernel dropped, every
+                    // page flip fails until the cable is re-plugged.
+                    reinit_device_surfaces(data, &device);
+                }
             }
             UdevEvent::Added { device_id, path } => {
                 let Ok(node) = DrmNode::from_dev_id(device_id) else {
@@ -1466,7 +1546,12 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
 /// Rescan a device's connectors, creating surfaces for newly connected ones
 /// and tearing down disconnected ones. Shared between initial attach and
 /// udev change events.
-fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) {
+///
+/// Returns whether the scan reported anything for a connector. A DRM `change`
+/// uevent that reports nothing means the device was touched without a hotplug —
+/// on this seat that is how a system resume arrives.
+fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
+    let mut saw_connector_event = false;
     {
         let mut dev = device.0.borrow_mut();
         if !dev.drm.is_active() {
@@ -1477,7 +1562,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) {
                 "Display change while the session is paused; scanning connectors when it resumes"
             );
             dev.rescan_on_resume = true;
-            return;
+            return false;
         }
         let DeviceData {
             kms_node,
@@ -1493,11 +1578,12 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!("Failed to scan connectors: {e}");
-                return;
+                return false;
             }
         };
         let mut retry = false;
         for scan_event in scan_result {
+            saw_connector_event = true;
             let modes_changed = matches!(scan_event, DrmScanEvent::Changed { .. });
             match scan_event {
                 // A connector can report connected before its modes are
@@ -1702,6 +1788,29 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) {
         &mut data.output_management_state,
         head_state,
     );
+    saw_connector_event
+}
+
+/// Re-read the CRTC state of every surface on a device, without tearing the
+/// outputs down. The resume path the session notifier would have taken.
+fn reinit_device_surfaces(data: &mut DriftWm, device: &UdevDevice) {
+    let mut dev = device.0.borrow_mut();
+    let DeviceData {
+        kms_node,
+        drm,
+        surfaces,
+        ..
+    } = &mut *dev;
+    if !drm.is_active() || surfaces.is_empty() {
+        return;
+    }
+    tracing::info!("DRM device changed without a connector change; re-initialising output state");
+    let kms_node = *kms_node;
+    for (&crtc, surface) in surfaces.iter_mut() {
+        reset_surface_state(data, surface, (kms_node, crtc));
+        surface.frame_failures = 0;
+        data.redraws_needed.insert(surface.output.clone());
+    }
 }
 
 /// A whole GPU appeared at runtime (eGPU dock, driver rebind): open it and
@@ -2020,6 +2129,113 @@ fn resolve_pending_mode(
     }
 }
 
+/// Build the DRM compositor for an already-created surface. Split out of
+/// `create_surface` so `rebuild_surface_compositor` can replace a live output's
+/// compositor without touching the `Output` or its clients.
+#[allow(clippy::too_many_arguments)]
+fn build_compositor(
+    output: &Output,
+    drm: &mut DrmDevice,
+    gbm: &GbmDevice<DrmDeviceFd>,
+    render_formats: &[Format],
+    render_node: DrmNode,
+    drm_surface: smithay::backend::drm::DrmSurface,
+    crtc: crtc::Handle,
+    mode: control::Mode,
+    connector: connector::Handle,
+) -> Option<GbmDrmCompositor> {
+    let allocator = GbmAllocator::new(
+        gbm.clone(),
+        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+    );
+    // The exporter's import filter must name this device's render node:
+    // client buffers allocated there can go to a KMS plane directly
+    // (`NodeFilter::None` would veto direct scanout entirely).
+    match DrmCompositor::new(
+        output,
+        drm_surface,
+        None,
+        allocator.clone(),
+        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+        SUPPORTED_COLOR_FORMATS.iter().copied(),
+        render_formats.iter().copied(),
+        drm.cursor_size(),
+        Some(gbm.clone()),
+    ) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            // DrmCompositor::new consumes the surface on error — recreate it.
+            // Retry with Modifier::Invalid (implicit) only, which is the most
+            // compatible option (lets the driver pick the layout).
+            tracing::warn!("DrmCompositor failed ({e:?}), retrying with implicit modifier");
+
+            let fallback_surface = match drm.create_surface(crtc, mode, &[connector]) {
+                Ok(s) => s,
+                Err(e2) => {
+                    tracing::error!("Failed to recreate DRM surface: {e2}");
+                    return None;
+                }
+            };
+            let fallback_formats: Vec<Format> = render_formats
+                .iter()
+                .copied()
+                .filter(|f| f.modifier == Modifier::Invalid)
+                .collect();
+
+            match DrmCompositor::new(
+                output,
+                fallback_surface,
+                None,
+                allocator,
+                GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+                SUPPORTED_COLOR_FORMATS.iter().copied(),
+                fallback_formats,
+                drm.cursor_size(),
+                Some(gbm.clone()),
+            ) {
+                Ok(c) => Some(c),
+                Err(e2) => {
+                    tracing::error!("DrmCompositor failed even with implicit modifier: {e2:?}");
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Dmabuf feedback for a freshly built compositor, or `None` when the primary
+/// renderer isn't available to describe its formats.
+fn surface_dmabuf_feedback_for(
+    state: &mut DriftWm,
+    compositor: &GbmDrmCompositor,
+    render_node: DrmNode,
+    kms_node: DrmNode,
+    connector_name: &str,
+) -> Option<SurfaceDmabufFeedback> {
+    let Some(Backend::Udev(udev)) = state.backend.as_mut() else {
+        return None;
+    };
+    let primary_render_node = udev.primary_render_node;
+    let Ok(renderer) = udev.gpu_manager.single_renderer(&primary_render_node) else {
+        return None;
+    };
+    let primary_formats = renderer.dmabuf_formats();
+    drop(renderer);
+    match surface_dmabuf_feedback(
+        compositor,
+        primary_formats,
+        primary_render_node,
+        render_node,
+        kms_node,
+    ) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            tracing::warn!("Failed to build dmabuf feedback for {connector_name}: {e}");
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_surface(
     drm: &mut DrmDevice,
@@ -2125,63 +2341,17 @@ fn create_surface(
     output.change_current_state(Some(output_mode), Some(transform), Some(scale), None);
     output.set_preferred(output_mode);
 
-    let allocator = GbmAllocator::new(
-        gbm.clone(),
-        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
-    );
-    // The exporter's import filter must name this device's render node:
-    // client buffers allocated there can go to a KMS plane directly
-    // (`NodeFilter::None` would veto direct scanout entirely).
-    let compositor = match DrmCompositor::new(
+    let compositor = build_compositor(
         &output,
+        drm,
+        gbm,
+        render_formats,
+        render_node,
         drm_surface,
-        None,
-        allocator.clone(),
-        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
-        SUPPORTED_COLOR_FORMATS.iter().copied(),
-        render_formats.iter().copied(),
-        drm.cursor_size(),
-        Some(gbm.clone()),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            // DrmCompositor::new consumes the surface on error — recreate it.
-            // Retry with Modifier::Invalid (implicit) only, which is the most
-            // compatible option (lets the driver pick the layout).
-            tracing::warn!("DrmCompositor failed ({e:?}), retrying with implicit modifier");
-
-            let fallback_surface = match drm.create_surface(crtc, mode, &[connector.handle()]) {
-                Ok(s) => s,
-                Err(e2) => {
-                    tracing::error!("Failed to recreate DRM surface: {e2}");
-                    return None;
-                }
-            };
-            let fallback_formats: Vec<Format> = render_formats
-                .iter()
-                .copied()
-                .filter(|f| f.modifier == Modifier::Invalid)
-                .collect();
-
-            match DrmCompositor::new(
-                &output,
-                fallback_surface,
-                None,
-                allocator,
-                GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
-                SUPPORTED_COLOR_FORMATS.iter().copied(),
-                fallback_formats,
-                drm.cursor_size(),
-                Some(gbm.clone()),
-            ) {
-                Ok(c) => c,
-                Err(e2) => {
-                    tracing::error!("DrmCompositor failed even with implicit modifier: {e2:?}");
-                    return None;
-                }
-            }
-        }
-    };
+        crtc,
+        mode,
+        connector.handle(),
+    )?;
 
     let gamma_props = GammaProps::new(drm, crtc);
     if gamma_props.is_none() {
@@ -2191,26 +2361,8 @@ fn create_surface(
         );
     }
 
-    let mut dmabuf_feedback = None;
-    if let Some(crate::backend::Backend::Udev(udev)) = state.backend.as_mut() {
-        let primary_render_node = udev.primary_render_node;
-        if let Ok(renderer) = udev.gpu_manager.single_renderer(&primary_render_node) {
-            let primary_formats = renderer.dmabuf_formats();
-            drop(renderer);
-            match surface_dmabuf_feedback(
-                &compositor,
-                primary_formats,
-                primary_render_node,
-                render_node,
-                kms_node,
-            ) {
-                Ok(f) => dmabuf_feedback = Some(f),
-                Err(e) => {
-                    tracing::warn!("Failed to build dmabuf feedback for {connector_name}: {e}");
-                }
-            }
-        }
-    }
+    let dmabuf_feedback =
+        surface_dmabuf_feedback_for(state, &compositor, render_node, kms_node, &connector_name);
 
     // Created only after every fallible step: a late failure returns no
     // `SurfaceData`, so no teardown would ever disable the global, and clients
@@ -2227,6 +2379,9 @@ fn create_surface(
         gamma_props,
         pending_gamma_change: None,
         dmabuf_feedback,
+        frame_failures: 0,
+        rebuild_requested: false,
+        last_rebuild_at: None,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
     // this one until a gamma client sets its own. A CRTC with no LUT has nothing
@@ -2391,6 +2546,150 @@ fn report_fence_failure(output: &Output, what: &str, first: bool) {
     );
 }
 
+/// Re-read a surface's CRTC state and drop its present buffers. This is the
+/// same reset `SessionEvent::ActivateSession` performs: `DrmSurface::reset_state`
+/// re-creates the mode property blob "which might got lost after suspend/resume"
+/// (smithay's words), and the next commit becomes a full modeset.
+fn reset_surface_state(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey) {
+    tracing::info!(
+        "output {}: re-initialising surface state",
+        surface.output.name()
+    );
+    data.frames_pending.remove(&key);
+    if let Err(e) = surface.compositor.reset_state() {
+        tracing::warn!(
+            "output {}: failed to reset DRM surface state: {e}",
+            surface.output.name()
+        );
+    }
+    surface.compositor.reset_buffers();
+}
+
+/// Walk the stale-surface recovery ladder after a commit failed.
+///
+/// This seat never receives a `PauseSession`/`ActivateSession` for a system
+/// suspend (libseat's logind backend only reports device pauses), so the
+/// compositor can wake up with a CRTC the kernel no longer has configured. Every
+/// commit then fails with EINVAL and the output stays frozen until the cable is
+/// re-plugged. Count consecutive failures, re-initialise the surface once they
+/// look systemic, and rebuild it if that doesn't take.
+fn on_frame_failure(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey) {
+    surface.frame_failures = surface.frame_failures.saturating_add(1);
+    match frame_recovery(surface.frame_failures) {
+        FrameRecovery::KeepTrying => {}
+        FrameRecovery::ResetState => reset_surface_state(data, surface, key),
+        FrameRecovery::Rebuild => {
+            let now = data.start_time.elapsed();
+            if surface
+                .last_rebuild_at
+                .is_none_or(|last| now.saturating_sub(last) >= REBUILD_RETRY_INTERVAL)
+            {
+                tracing::warn!(
+                    "output {}: commits still failing after a state reset; rebuilding the surface",
+                    surface.output.name()
+                );
+                surface.rebuild_requested = true;
+                surface.last_rebuild_at = Some(now);
+            } else {
+                surface.frame_failures = 0;
+            }
+        }
+    }
+    // `render_frame` drained `redraws_needed` before compositing, so an
+    // unqueued frame has nothing left to retry it on.
+    data.redraws_needed.insert(surface.output.clone());
+}
+
+/// What the nth consecutive failed commit should trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameRecovery {
+    KeepTrying,
+    ResetState,
+    Rebuild,
+}
+
+fn frame_recovery(consecutive_failures: u8) -> FrameRecovery {
+    match consecutive_failures {
+        STALE_SURFACE_FAILURES => FrameRecovery::ResetState,
+        REBUILD_SURFACE_FAILURES => FrameRecovery::Rebuild,
+        _ => FrameRecovery::KeepTrying,
+    }
+}
+
+/// Rebuild a live output's DRM surface, swapchain and compositor in place,
+/// keeping the `Output` and its `wl_output` global so clients see no disconnect.
+/// Returns `false` without touching the surface if the connector is gone or the
+/// rebuild fails — a hotplug still recovers those normally.
+#[allow(clippy::too_many_arguments)]
+fn rebuild_surface_compositor(
+    data: &mut DriftWm,
+    drm: &mut DrmDevice,
+    gbm: &GbmDevice<DrmDeviceFd>,
+    render_formats: &[Format],
+    render_node: DrmNode,
+    kms_node: DrmNode,
+    crtc: crtc::Handle,
+    surface: &mut SurfaceData,
+) -> bool {
+    use smithay::reexports::drm::control::Device as _;
+
+    let name = surface.output.name();
+    let Ok(connector) = drm.get_connector(surface.connector, false) else {
+        tracing::warn!("cannot rebuild {name}: connector no longer exists");
+        return false;
+    };
+    if connector.state() != connector::State::Connected {
+        tracing::warn!("cannot rebuild {name}: connector disconnected");
+        return false;
+    }
+
+    let mode = surface.compositor.pending_mode();
+    let drm_surface = match drm.create_surface(crtc, mode, &[connector.handle()]) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("cannot rebuild {name}: failed to create DRM surface: {e}");
+            return false;
+        }
+    };
+    let Some(compositor) = build_compositor(
+        &surface.output,
+        drm,
+        gbm,
+        render_formats,
+        render_node,
+        drm_surface,
+        crtc,
+        mode,
+        connector.handle(),
+    ) else {
+        tracing::warn!("cannot rebuild {name}: failed to build compositor");
+        return false;
+    };
+
+    tracing::info!("output {name}: surface rebuilt");
+    surface.compositor = compositor;
+    surface.frame_failures = 0;
+    surface.rebuild_requested = false;
+    surface.dmabuf_feedback =
+        surface_dmabuf_feedback_for(data, &surface.compositor, render_node, kms_node, &name);
+
+    // The rebuild's first commit is a full modeset, which resets the CRTC gamma.
+    if let Some(ramp) = surface.pending_gamma_change.take() {
+        if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
+            tracing::warn!("failed to re-apply gamma after rebuilding {name}");
+        }
+    } else if let Some(gp) = &mut surface.gamma_props
+        && gp.has_previous_blob()
+        && gp.restore_gamma(drm).is_none()
+    {
+        tracing::warn!("failed to restore gamma after rebuilding {name}");
+    }
+
+    data.frames_pending.remove(&(kms_node, crtc));
+    data.redraws_needed.insert(surface.output.clone());
+    true
+}
+
 /// Render a single frame and queue it to the DRM compositor. `render_node` is
 /// the owning device's render node, deciding same-GPU vs cross-GPU rendering.
 fn render_frame(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey, render_node: DrmNode) {
@@ -2409,13 +2708,11 @@ fn render_frame_inner(
     #[cfg(feature = "profile-with-tracy")]
     let _span = tracy_client::span!("udev::render_frame");
 
-    let SurfaceData {
-        compositor,
-        output,
-        dmabuf_feedback,
-        ..
-    } = surface;
-    let output = &*output;
+    // The output handle is ref-counted; owning a clone keeps the rest of the
+    // function free to mutate `surface` (the failure ladder writes
+    // `frame_failures` / `rebuild_requested` there).
+    let output = surface.output.clone();
+    let output = &output;
 
     #[cfg(feature = "profile-with-tracy")]
     {
@@ -2440,7 +2737,7 @@ fn render_frame_inner(
     // Force full redraw when viewport shifts — DrmCompositor's damage tracker
     // doesn't know all elements moved, so without this we get partial-update artifacts.
     if camera_moved || zoom_changed {
-        compositor.reset_buffer_ages();
+        surface.compositor.reset_buffer_ages();
     }
 
     // Force full redraw when animated background is visible through transparent windows.
@@ -2459,7 +2756,7 @@ fn render_frame_inner(
             .filter_map(|w| w.client())
             .any(|w| data.effective_opacity_of(w, focused.as_ref()) < 1.0);
         if has_transparent {
-            compositor.reset_buffer_ages();
+            surface.compositor.reset_buffer_ages();
         }
     }
 
@@ -2476,8 +2773,11 @@ fn render_frame_inner(
     let renderer = if render_node == udev.primary_render_node {
         udev.gpu_manager.single_renderer(&udev.primary_render_node)
     } else {
-        udev.gpu_manager
-            .renderer(&udev.primary_render_node, &render_node, compositor.format())
+        udev.gpu_manager.renderer(
+            &udev.primary_render_node,
+            &render_node,
+            surface.compositor.format(),
+        )
     };
     let mut renderer = match renderer {
         Ok(r) => r,
@@ -2550,7 +2850,7 @@ fn render_frame_inner(
     // Render via DRM compositor (latency-sensitive — do first)
     #[cfg(feature = "profile-with-tracy")]
     let _composite_span = tracy_client::span!("udev::compositor_render_frame");
-    let render_result = compositor.render_frame(
+    let render_result = surface.compositor.render_frame(
         &mut renderer,
         &elements,
         [0.0f32, 0.0, 0.0, 1.0],
@@ -2581,7 +2881,7 @@ fn render_frame_inner(
     match render_result {
         Ok(render_result) => {
             crate::render::update_primary_scanout_output(data, output, &render_result.states);
-            if let Some(surface_feedback) = dmabuf_feedback.as_ref() {
+            if let Some(surface_feedback) = surface.dmabuf_feedback.as_ref() {
                 crate::render::send_dmabuf_feedbacks(
                     data,
                     output,
@@ -2594,10 +2894,11 @@ fn render_frame_inner(
             let queue_result = {
                 #[cfg(feature = "profile-with-tracy")]
                 let _span = tracy_client::span!("udev::queue_frame");
-                compositor.queue_frame(feedback)
+                surface.compositor.queue_frame(feedback)
             };
             match queue_result {
                 Ok(()) => {
+                    surface.frame_failures = 0;
                     data.frames_pending.insert(key);
                     data.rejected_flip_retried.remove(&key);
                     if lock_frame {
@@ -2639,13 +2940,14 @@ fn render_frame_inner(
                         // held slot is evicted rather than reset to age 0, which
                         // would allocate a new buffer on every failure.
                         drop(render_result);
-                        compositor.reset_buffer_ages();
+                        surface.compositor.reset_buffer_ages();
                         if data.rejected_flip_retried.insert(key) {
                             data.redraws_needed.insert(output.clone());
                         }
                     }
                     retry_dropped_lock_frame(data, output);
                     queue_estimated_vblank_timer(data, output, key);
+                    on_frame_failure(data, surface, key);
                 }
             }
         }
@@ -2653,6 +2955,7 @@ fn render_frame_inner(
             tracing::warn!("Render frame error: {e:?}");
             retry_dropped_lock_frame(data, output);
             queue_estimated_vblank_timer(data, output, key);
+            on_frame_failure(data, surface, key);
         }
     }
 
@@ -3321,5 +3624,31 @@ mod tests {
             (1, 0),
             "passes once the source goes quiet, then in the next dispatch"
         );
+    }
+
+    /// The ladder spends each of its two escapes exactly once: a reset after a
+    /// few failures, a rebuild only if the reset did not take. Any other count
+    /// keeps retrying (and the rebuild cool-down handles a surface that can
+    /// never come back, so the counter is allowed to saturate).
+    #[test]
+    fn recovery_ladder_escalates_once_per_threshold() {
+        assert_eq!(frame_recovery(0), FrameRecovery::KeepTrying);
+        assert_eq!(
+            frame_recovery(STALE_SURFACE_FAILURES - 1),
+            FrameRecovery::KeepTrying
+        );
+        assert_eq!(
+            frame_recovery(STALE_SURFACE_FAILURES),
+            FrameRecovery::ResetState
+        );
+        assert_eq!(
+            frame_recovery(REBUILD_SURFACE_FAILURES - 1),
+            FrameRecovery::KeepTrying
+        );
+        assert_eq!(
+            frame_recovery(REBUILD_SURFACE_FAILURES),
+            FrameRecovery::Rebuild
+        );
+        assert_eq!(frame_recovery(u8::MAX), FrameRecovery::KeepTrying);
     }
 }

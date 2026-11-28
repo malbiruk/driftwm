@@ -942,6 +942,16 @@ impl ScreencopyHandler for DriftWm {
     fn screencopy_state(&mut self) -> &mut ScreencopyManagerState {
         &mut self.screencopy_state
     }
+
+    fn dmabuf_capture_allowed(&self, output: &smithay::output::Output) -> bool {
+        let Some(crate::backend::Backend::Udev(udev)) = self.backend.as_ref() else {
+            return true;
+        };
+        let primary = udev.primary_render_node;
+        self.udev_devices
+            .values()
+            .any(|device| device.render_node_of_output(output) == Some(primary))
+    }
 }
 
 driftwm::delegate_screencopy!(DriftWm);

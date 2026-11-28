@@ -232,11 +232,13 @@ where
         };
 
         let overlay_cursor = overlay_cursor != 0;
+        let dmabuf_allowed = state.dmabuf_capture_allowed(&output);
         let info = ScreencopyFrameInfo {
             output,
             overlay_cursor,
             buffer_size,
             region_loc,
+            dmabuf_allowed,
         };
         let frame = data_init.init(
             frame,
@@ -256,11 +258,13 @@ where
         );
 
         if frame.version() >= 3 {
-            frame.linux_dmabuf(
-                Fourcc::Xrgb8888 as u32,
-                buffer_size.w as u32,
-                buffer_size.h as u32,
-            );
+            if dmabuf_allowed {
+                frame.linux_dmabuf(
+                    Fourcc::Xrgb8888 as u32,
+                    buffer_size.w as u32,
+                    buffer_size.h as u32,
+                );
+            }
             frame.buffer_done();
         }
 
@@ -290,6 +294,19 @@ where
 pub trait ScreencopyHandler {
     fn frame(&mut self, screencopy: Screencopy);
     fn screencopy_state(&mut self) -> &mut ScreencopyManagerState;
+
+    /// Whether this protocol may hand `output`'s frames a DMA-BUF.
+    ///
+    /// Captures are rendered on the primary render device, so a DMA-BUF that
+    /// lives on any other device has to be written through a foreign-device
+    /// PRIME mapping. Mesa's Intel driver does not survive that path (it aborts
+    /// in execbuf/fence code and takes the compositor with it), so such outputs
+    /// are served over SHM only. `ext-image-copy-capture` advertises the render
+    /// device up front, so its clients are unaffected.
+    fn dmabuf_capture_allowed(&self, output: &Output) -> bool {
+        let _ = output;
+        true
+    }
 }
 
 // --- Delegate macro ---
@@ -320,6 +337,7 @@ pub struct ScreencopyFrameInfo {
     buffer_size: Size<i32, Physical>,
     region_loc: Point<i32, Physical>,
     overlay_cursor: bool,
+    dmabuf_allowed: bool,
 }
 
 pub enum ScreencopyFrameState {
@@ -379,6 +397,13 @@ where
 
         // Try DMA-BUF first, fall back to SHM
         let sc_buffer = if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+            if !info.dmabuf_allowed {
+                frame.post_error(
+                    zwlr_screencopy_frame_v1::Error::InvalidBuffer,
+                    "dma-buf frames are not offered for this output",
+                );
+                return;
+            }
             if dmabuf.format().code != Fourcc::Xrgb8888
                 || dmabuf.width() != size.w as u32
                 || dmabuf.height() != size.h as u32
