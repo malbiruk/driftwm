@@ -162,8 +162,12 @@ pub fn render_screencopy<R: DriftRenderer>(
         match screencopy.buffer() {
             ScreencopyBuffer::Dmabuf(dmabuf) => {
                 let mut dmabuf = dmabuf.clone();
-                let cs = if use_persistent {
-                    Some(get_capture_state(
+                // Keep the entry alive for `max_capture_fps` bookkeeping, but
+                // never let it drive an incremental render: the client's buffer
+                // is one of a rotating pool, so what the previous capture left
+                // in it says nothing about this one. See `render_to_dmabuf`.
+                if use_persistent {
+                    get_capture_state(
                         &mut state.render.capture_state,
                         &capture_key,
                         size,
@@ -171,10 +175,8 @@ pub fn render_screencopy<R: DriftRenderer>(
                         transform,
                         paint_cursors,
                         timestamp,
-                    ))
-                } else {
-                    None
-                };
+                    );
+                }
                 match render_to_dmabuf(
                     renderer,
                     &mut dmabuf,
@@ -183,7 +185,6 @@ pub fn render_screencopy<R: DriftRenderer>(
                     transform,
                     opaque_clear,
                     &use_elements,
-                    cs,
                 ) {
                     Ok(sync) => {
                         if let Err(e) = renderer.wait(&sync) {
@@ -393,8 +394,15 @@ where
 /// (ext-image-copy-capture in the frame's `transform` event, wlr-screencopy
 /// out-of-band from `wl_output`).
 ///
-/// When `capture_state` is provided, reuses the damage tracker for incremental rendering.
-#[allow(clippy::too_many_arguments)]
+/// Every frame is rendered in full (age 0). Clients hand over buffers from a
+/// rotating pool — a screencast asks PipeWire for two or more and cycles them —
+/// so the buffer a frame lands in holds whatever *that* buffer held when it was
+/// last used, not what the previous capture painted. Incremental damage
+/// rendering against a per-output tracker therefore leaves everything not
+/// damaged since the previous frame stale (black, on a fresh buffer), which is
+/// exactly what a screen share then shows. The compositor-owned offscreen
+/// texture in `render_to_offscreen` is the only target whose contents survive a
+/// frame, so it is the only one allowed to skip repaints.
 fn render_to_dmabuf<R: DriftRenderer>(
     renderer: &mut R,
     dmabuf: &mut smithay::backend::allocator::dmabuf::Dmabuf,
@@ -403,7 +411,6 @@ fn render_to_dmabuf<R: DriftRenderer>(
     transform: Transform,
     opaque_clear: bool,
     elements: &[&OutputRenderElements<R>],
-    capture_state: Option<&mut crate::state::CaptureOutputState>,
 ) -> Result<smithay::backend::renderer::sync::SyncPoint, Box<dyn std::error::Error>>
 where
     OutputRenderElements<R>: RenderElement<R>,
@@ -412,24 +419,11 @@ where
     use smithay::backend::renderer::damage::OutputDamageTracker;
 
     let clear = clear_color_for(dmabuf.format().code, opaque_clear);
-    let sync = match capture_state {
-        Some(cs) => {
-            let mut target = renderer.bind(dmabuf)?;
-            let result = cs
-                .damage_tracker
-                .render_output(renderer, &mut target, cs.age, elements, clear)?
-                .sync;
-            cs.age += 1;
-            result
-        }
-        None => {
-            let mut target = renderer.bind(dmabuf)?;
-            let mut damage_tracker = OutputDamageTracker::new(size, scale, transform);
-            damage_tracker
-                .render_output(renderer, &mut target, 0, elements, clear)?
-                .sync
-        }
-    };
+    let mut target = renderer.bind(dmabuf)?;
+    let mut damage_tracker = OutputDamageTracker::new(size, scale, transform);
+    let sync = damage_tracker
+        .render_output(renderer, &mut target, 0, elements, clear)?
+        .sync;
 
     Ok(sync)
 }
@@ -516,8 +510,10 @@ pub fn render_capture_frames<R: DriftRenderer>(
         // Try DMA-BUF first, fall back to SHM
         let ok = if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&capture.buffer) {
             let mut dmabuf = dmabuf.clone();
-            let cs = if use_persistent {
-                Some(get_capture_state(
+            // Entry retained for `max_capture_fps` bookkeeping only; the buffer
+            // rotates, so it must be rendered in full. See `render_to_dmabuf`.
+            if use_persistent {
+                get_capture_state(
                     &mut state.render.capture_state,
                     &capture_key,
                     capture.buffer_size,
@@ -525,10 +521,8 @@ pub fn render_capture_frames<R: DriftRenderer>(
                     output_transform,
                     paint_cursors,
                     timestamp,
-                ))
-            } else {
-                None
-            };
+                );
+            }
             match render_to_dmabuf(
                 renderer,
                 &mut dmabuf,
@@ -537,7 +531,6 @@ pub fn render_capture_frames<R: DriftRenderer>(
                 output_transform,
                 opaque_clear,
                 &use_elements,
-                cs,
             ) {
                 Ok(sync) => {
                     if let Err(e) = renderer.wait(&sync) {
@@ -765,6 +758,8 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
         // Try DMA-BUF first, fall back to SHM.
         let ok = if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&capture.buffer) {
             let mut dmabuf = dmabuf.clone();
+            // The client's buffer rotates, so it is rendered in full; the
+            // tracker above serves only the SHM texture path.
             match render_to_dmabuf(
                 renderer,
                 &mut dmabuf,
@@ -775,7 +770,6 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 // sit on, fullscreen or not, is in it to leave holes.
                 false,
                 &elems_refs,
-                cs,
             ) {
                 Ok(sync) => match renderer.wait(&sync) {
                     Ok(()) => true,

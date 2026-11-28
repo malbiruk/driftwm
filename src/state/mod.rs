@@ -149,6 +149,9 @@ const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 pub struct CaptureOutputState {
     pub damage_tracker: OutputDamageTracker,
     pub offscreen_texture: Option<(GlesTexture, Size<i32, Physical>)>,
+    /// Frames rendered into `offscreen_texture` since it was last fully
+    /// repainted. Only the compositor-owned texture may be updated
+    /// incrementally; client buffers rotate, so they are always rendered whole.
     pub age: usize,
     /// Reset age when cursor inclusion changes between frames.
     pub last_paint_cursors: bool,
