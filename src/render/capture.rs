@@ -39,6 +39,45 @@ fn capture_min_interval(max_fps: u32) -> Option<std::time::Duration> {
     (max_fps > 0).then(|| std::time::Duration::from_secs_f64(1.0 / max_fps as f64))
 }
 
+/// Run `complete` only once the GPU has actually finished writing the capture
+/// target.
+///
+/// An EGL fence is a *server-side* wait: `Renderer::wait` inserts it into the GL
+/// command stream and returns immediately, so completing a capture right after
+/// it hands the client a buffer the GPU is still filling (observed as torn
+/// rows/black bands in a stream). Defer the completion to the fence fd becoming
+/// readable; without a fence the work is already ordered and completing now is
+/// correct.
+fn complete_after_sync(
+    state: &mut crate::state::DriftWm,
+    sync: smithay::backend::renderer::sync::SyncPoint,
+    complete: impl FnOnce(&mut crate::state::DriftWm) + 'static,
+) {
+    use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+
+    if !sync.contains_fence() {
+        complete(state);
+        return;
+    }
+    if let Some(fd) = sync.export() {
+        let mut complete = Some(complete);
+        let _ = state.loop_handle.insert_source(
+            Generic::new(fd, Interest::READ, Mode::OneShot),
+            move |_, _, data: &mut crate::state::DriftWm| {
+                if let Some(complete) = complete.take() {
+                    complete(data);
+                }
+                Ok(PostAction::Remove)
+            },
+        );
+        return;
+    }
+    // A fence that cannot be exported as an fd: block rather than let the
+    // client read a half-rendered buffer.
+    let _ = sync.wait();
+    complete(state);
+}
+
 /// Re-dirty the capture target once a rate-capped frame comes due. Output
 /// captures need that output rendered; toplevel captures drain from any
 /// output's pass, so every output is marked.
@@ -217,17 +256,15 @@ pub fn render_screencopy<R: DriftRenderer>(
                     &use_elements,
                 ) {
                     Ok(sync) => {
-                        if let Err(e) = renderer.wait(&sync) {
-                            tracing::warn!("screencopy: dmabuf sync wait failed: {e:?}");
-                            continue; // screencopy Drop sends failed()
-                        }
                         stamp_capture_submit(
                             &mut state.render.capture_state,
                             &capture_key,
                             use_persistent,
                             timestamp,
                         );
-                        screencopy.submit(false, timestamp);
+                        complete_after_sync(state, sync, move |_| {
+                            screencopy.submit(false, timestamp);
+                        });
                     }
                     Err(e) => {
                         tracing::warn!("screencopy: dmabuf render failed: {e:?}");
@@ -542,6 +579,7 @@ pub fn render_capture_frames<R: DriftRenderer>(
         }
 
         // Try DMA-BUF first, fall back to SHM
+        let mut sync = None;
         let ok = if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&capture.buffer) {
             let mut dmabuf = dmabuf.clone();
             // Entry retained for `max_capture_fps` bookkeeping only; the buffer
@@ -566,13 +604,9 @@ pub fn render_capture_frames<R: DriftRenderer>(
                 opaque_clear,
                 &use_elements,
             ) {
-                Ok(sync) => {
-                    if let Err(e) = renderer.wait(&sync) {
-                        tracing::warn!("capture: dmabuf sync wait failed: {e:?}");
-                        false
-                    } else {
-                        true
-                    }
+                Ok(s) => {
+                    sync = Some(s);
+                    true
                 }
                 Err(e) => {
                     tracing::warn!("capture: dmabuf render failed: {e:?}");
@@ -631,15 +665,20 @@ pub fn render_capture_frames<R: DriftRenderer>(
             capture
                 .frame
                 .presentation_time(tv_sec_hi, tv_sec_lo, tv_nsec);
-            capture.frame.ready();
-
-            let frame_data = capture
-                .frame
-                .data::<std::sync::Mutex<driftwm::protocols::image_copy_capture::CaptureFrameData>>(
-                );
-            if let Some(fd) = frame_data {
-                let fd = fd.lock().unwrap();
-                state.image_copy_capture_state.frame_done(&fd.session);
+            let frame = capture.frame.clone();
+            let done = move |data: &mut crate::state::DriftWm| {
+                frame.ready();
+                let frame_data = frame.data::<std::sync::Mutex<
+                    driftwm::protocols::image_copy_capture::CaptureFrameData,
+                >>();
+                if let Some(fd) = frame_data {
+                    let fd = fd.lock().unwrap();
+                    data.image_copy_capture_state.frame_done(&fd.session);
+                }
+            };
+            match sync.take() {
+                Some(sync) => complete_after_sync(state, sync, done),
+                None => done(state),
             }
         } else {
             capture.frame.failed(fail_reason);
@@ -790,6 +829,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
         ));
 
         // Try DMA-BUF first, fall back to SHM.
+        let mut sync = None;
         let ok = if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&capture.buffer) {
             let mut dmabuf = dmabuf.clone();
             // The client's buffer rotates, so it is rendered in full; the
@@ -805,13 +845,10 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 false,
                 &elems_refs,
             ) {
-                Ok(sync) => match renderer.wait(&sync) {
-                    Ok(()) => true,
-                    Err(e) => {
-                        tracing::warn!("toplevel capture: dmabuf sync wait failed: {e:?}");
-                        false
-                    }
-                },
+                Ok(s) => {
+                    sync = Some(s);
+                    true
+                }
                 Err(e) => {
                     tracing::warn!("toplevel capture: dmabuf render failed: {e:?}");
                     false
@@ -855,15 +892,20 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
             capture
                 .frame
                 .presentation_time(tv_sec_hi, tv_sec_lo, tv_nsec);
-            capture.frame.ready();
-
-            let frame_data = capture
-                .frame
-                .data::<std::sync::Mutex<driftwm::protocols::image_copy_capture::CaptureFrameData>>(
-                );
-            if let Some(fd) = frame_data {
-                let fd = fd.lock().unwrap();
-                state.image_copy_capture_state.frame_done(&fd.session);
+            let frame = capture.frame.clone();
+            let done = move |data: &mut crate::state::DriftWm| {
+                frame.ready();
+                let frame_data = frame.data::<std::sync::Mutex<
+                    driftwm::protocols::image_copy_capture::CaptureFrameData,
+                >>();
+                if let Some(fd) = frame_data {
+                    let fd = fd.lock().unwrap();
+                    data.image_copy_capture_state.frame_done(&fd.session);
+                }
+            };
+            match sync.take() {
+                Some(sync) => complete_after_sync(state, sync, done),
+                None => done(state),
             }
         } else {
             capture.frame.failed(fail_reason);
