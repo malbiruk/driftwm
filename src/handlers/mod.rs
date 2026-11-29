@@ -939,25 +939,45 @@ impl ImageCopyCaptureHandler for DriftWm {
     }
 
     fn capture_frame(&mut self, capture: PendingCapture) {
-        use driftwm::protocols::image_copy_capture::PendingCaptureKind;
-        // Kick a redraw so an idle-system capture is fulfilled promptly instead
-        // of stalling until unrelated damage. Toplevel captures drain on any
-        // output's render path, so the active output suffices.
-        match &capture.kind {
-            PendingCaptureKind::Output(output) => {
-                self.redraws_needed.insert(output.clone());
-            }
-            PendingCaptureKind::Toplevel(_) => {
-                if let Some(output) = self.active_output() {
-                    self.redraws_needed.insert(output);
-                }
-            }
-        }
+        wake_capture_output(self, &capture.kind);
         self.pending_captures.push(capture);
+    }
+
+    fn wake_capture(&mut self, kind: &driftwm::protocols::image_copy_capture::PendingCaptureKind) {
+        wake_capture_output(self, kind);
     }
 
     fn dmabuf_constraints(&self) -> Option<(u64, smithay::backend::allocator::format::FormatSet)> {
         Some((self.render_device?, self.render_dmabuf_formats.clone()?))
+    }
+}
+
+/// Kick a redraw so a pending capture is fulfilled on an idle system. An output
+/// capture turns the next pass on that output into a capture pass; a toplevel
+/// capture drains from any output's pass, so the active output suffices.
+fn wake_capture_output(
+    data: &mut DriftWm,
+    kind: &driftwm::protocols::image_copy_capture::PendingCaptureKind,
+) {
+    use driftwm::protocols::image_copy_capture::PendingCaptureKind;
+    match kind {
+        PendingCaptureKind::Output(output) => {
+            data.redraws_needed.insert(output.clone());
+        }
+        PendingCaptureKind::Toplevel(surface) => {
+            // Any output's pass drains toplevel captures; prefer the one the
+            // window is actually shown on so a dark/idle output can't starve it.
+            let output = data
+                .window_for_surface(surface)
+                .and_then(|window| data.output_for_window(&window))
+                .or_else(|| data.active_output());
+            match output {
+                Some(output) => {
+                    data.redraws_needed.insert(output);
+                }
+                None => data.mark_all_dirty(),
+            }
+        }
     }
 }
 

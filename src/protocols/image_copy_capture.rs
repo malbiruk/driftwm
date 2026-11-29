@@ -74,12 +74,19 @@ pub struct ImageCopyCaptureGlobalData {
     filter: Box<dyn for<'c> Fn(&'c Client) -> bool + Send + Sync>,
 }
 
-/// Rate-limits continuous captures: true when `min_interval` has not elapsed
-/// since `last`. Uncapped or first frame → false.
-fn capture_too_soon(last: Option<Duration>, now: Duration, min_interval: Option<Duration>) -> bool {
+/// How long until a capture capped by `min_interval` is due. `None` when it
+/// may be promoted now (uncapped or never captured).
+fn capture_due_in(
+    last: Option<Duration>,
+    now: Duration,
+    min_interval: Option<Duration>,
+) -> Option<Duration> {
     match (min_interval, last) {
-        (Some(iv), Some(last)) => now.saturating_sub(last) < iv,
-        _ => false,
+        (Some(iv), Some(last)) => {
+            let due = last.saturating_add(iv).saturating_sub(now);
+            (!due.is_zero()).then_some(due)
+        }
+        _ => None,
     }
 }
 
@@ -104,16 +111,18 @@ impl ImageCopyCaptureState {
         }
     }
 
-    /// Promote waiting frames to pending captures for an output that has new
-    /// damage. A session whose last frame is newer than `min_interval` is skipped;
-    /// its frame stays parked and retries on a later render.
+    /// Promote waiting frames for `output`. A session whose last frame is
+    /// newer than `min_interval` is held back; the returned delay is the
+    /// soonest one of those becomes due, so the caller can wake the loop then
+    /// instead of waiting for unrelated damage.
     pub fn promote_waiting_frames(
         &mut self,
         output: &Output,
         pending: &mut Vec<PendingCapture>,
         now: Duration,
         min_interval: Option<Duration>,
-    ) {
+    ) -> Option<Duration> {
+        let mut retry = None;
         for (_session_obj, session) in &mut self.sessions {
             if session.stopped {
                 continue;
@@ -121,12 +130,11 @@ impl ImageCopyCaptureState {
             let SourceKind::Output(ref session_output) = session.source else {
                 continue;
             };
-            if session_output != output {
+            if session_output != output || session.waiting_frame.is_none() {
                 continue;
             }
-            if session.waiting_frame.is_none()
-                || capture_too_soon(session.last_frame_time, now, min_interval)
-            {
+            if let Some(delay) = capture_due_in(session.last_frame_time, now, min_interval) {
+                retry = Some(retry.map_or(delay, |r: Duration| r.min(delay)));
                 continue;
             }
             let waiting = session.waiting_frame.take().unwrap();
@@ -139,6 +147,7 @@ impl ImageCopyCaptureState {
                 buffer_size: session.buffer_size,
             });
         }
+        retry
     }
 
     /// Mark a session's active frame as completed.
@@ -197,7 +206,8 @@ impl ImageCopyCaptureState {
         pending: &mut Vec<PendingCapture>,
         now: Duration,
         min_interval: Option<Duration>,
-    ) {
+    ) -> Option<Duration> {
+        let mut retry = None;
         for (_session_obj, session) in &mut self.sessions {
             if session.stopped {
                 continue;
@@ -205,12 +215,11 @@ impl ImageCopyCaptureState {
             let SourceKind::Toplevel { ref surface, .. } = session.source else {
                 continue;
             };
-            if !surface.is_alive() {
+            if !surface.is_alive() || session.waiting_frame.is_none() {
                 continue;
             }
-            if session.waiting_frame.is_none()
-                || capture_too_soon(session.last_frame_time, now, min_interval)
-            {
+            if let Some(delay) = capture_due_in(session.last_frame_time, now, min_interval) {
+                retry = Some(retry.map_or(delay, |r: Duration| r.min(delay)));
                 continue;
             }
             let waiting = session.waiting_frame.take().unwrap();
@@ -223,6 +232,22 @@ impl ImageCopyCaptureState {
                 buffer_size: session.buffer_size,
             });
         }
+        retry
+    }
+
+    /// Whether a session is waiting for a frame of `output` (including ones the
+    /// rate cap is holding back), so the render loop knows capture work exists.
+    pub fn has_waiting_frame(&self, output: &Output) -> bool {
+        self.sessions.iter().any(|(_, session)| {
+            if session.stopped || session.waiting_frame.is_none() {
+                return false;
+            }
+            match session.source {
+                SourceKind::Output(ref o) => o == output,
+                SourceKind::Toplevel { .. } => true,
+                SourceKind::Destroyed => false,
+            }
+        })
     }
 
     /// Clean up dead sessions.
@@ -236,6 +261,14 @@ impl ImageCopyCaptureState {
 pub trait ImageCopyCaptureHandler {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState;
     fn capture_frame(&mut self, capture: PendingCapture);
+
+    /// Ask the render loop to run a pass that can fulfil `kind`'s waiting
+    /// frame. Unlike wlr-screencopy's `copy_with_damage`, this protocol pulls:
+    /// the client asks for the current contents and waits for `ready`, so a
+    /// frame must not be withheld until the source happens to change.
+    fn wake_capture(&mut self, kind: &PendingCaptureKind) {
+        let _ = kind;
+    }
 
     /// DRM render-node `dev_t` and supported DMA-BUF formats. Returning `None`
     /// leaves SHM as the only buffer path — modern clients (xdph-cosmic) skip
@@ -562,17 +595,26 @@ where
                     };
                     state.capture_frame(capture);
                 } else {
-                    // Queue for next damage
-                    let cap_state = state.image_copy_capture_state();
-                    let session_entry = cap_state
-                        .sessions
-                        .iter_mut()
-                        .find(|(s, _)| *s == session_obj);
-                    if let Some((_, session_data)) = session_entry {
-                        session_data.waiting_frame = Some(WaitingFrame {
-                            frame: frame.clone(),
-                            buffer,
-                        });
+                    // The client pulls: park the frame and make sure a render
+                    // pass runs to fulfil it, whether or not the source changed.
+                    let parked = {
+                        let cap_state = state.image_copy_capture_state();
+                        let session_entry = cap_state
+                            .sessions
+                            .iter_mut()
+                            .find(|(s, _)| *s == session_obj);
+                        if let Some((_, session_data)) = session_entry {
+                            session_data.waiting_frame = Some(WaitingFrame {
+                                frame: frame.clone(),
+                                buffer,
+                            });
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if parked {
+                        state.wake_capture(&kind);
                     }
                 }
             }
@@ -662,50 +704,58 @@ macro_rules! delegate_image_copy_capture {
 
 #[cfg(test)]
 mod tests {
-    use super::capture_too_soon;
+    use super::capture_due_in;
     use std::time::Duration;
 
     #[test]
-    fn uncapped_is_never_too_soon() {
-        assert!(!capture_too_soon(
-            Some(Duration::from_secs(1)),
-            Duration::from_secs(1),
+    fn uncapped_is_due_now() {
+        assert_eq!(
+            capture_due_in(Some(Duration::from_secs(1)), Duration::from_secs(1), None),
             None
-        ));
+        );
     }
 
     #[test]
-    fn first_frame_is_never_too_soon() {
-        assert!(!capture_too_soon(
-            None,
-            Duration::from_secs(1),
-            Some(Duration::from_millis(16))
-        ));
+    fn first_frame_is_due_now() {
+        assert_eq!(
+            capture_due_in(
+                None,
+                Duration::from_secs(1),
+                Some(Duration::from_millis(16))
+            ),
+            None
+        );
     }
 
     #[test]
-    fn within_interval_is_too_soon() {
-        let iv = Some(Duration::from_millis(16));
-        assert!(capture_too_soon(
-            Some(Duration::from_millis(100)),
-            Duration::from_millis(110),
-            iv
-        ));
+    fn within_interval_reports_remaining_delay() {
+        assert_eq!(
+            capture_due_in(
+                Some(Duration::from_millis(100)),
+                Duration::from_millis(110),
+                Some(Duration::from_millis(16))
+            ),
+            Some(Duration::from_millis(6))
+        );
     }
 
     #[test]
-    fn at_or_past_interval_is_not_too_soon() {
-        let iv = Some(Duration::from_millis(16));
-        // Exactly at the boundary: elapsed == interval is not < interval.
-        assert!(!capture_too_soon(
-            Some(Duration::from_millis(100)),
-            Duration::from_millis(116),
-            iv
-        ));
-        assert!(!capture_too_soon(
-            Some(Duration::from_millis(100)),
-            Duration::from_millis(200),
-            iv
-        ));
+    fn at_or_past_interval_is_due_now() {
+        assert_eq!(
+            capture_due_in(
+                Some(Duration::from_millis(100)),
+                Duration::from_millis(116),
+                Some(Duration::from_millis(16))
+            ),
+            None
+        );
+        assert_eq!(
+            capture_due_in(
+                Some(Duration::from_millis(100)),
+                Duration::from_millis(200),
+                Some(Duration::from_millis(16))
+            ),
+            None
+        );
     }
 }
