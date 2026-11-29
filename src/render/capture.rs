@@ -43,6 +43,30 @@ fn capture_min_interval(max_fps: u32) -> Option<std::time::Duration> {
     (max_fps > 0).then(|| std::time::Duration::from_secs_f64(1.0 / max_fps as f64))
 }
 
+/// Re-dirty the capture target once a rate-capped frame comes due. Output
+/// captures need that output rendered; toplevel captures drain from any
+/// output's pass, so every output is marked.
+fn schedule_capture_retry(
+    state: &mut crate::state::DriftWm,
+    delay: std::time::Duration,
+    output: Option<Output>,
+) {
+    use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+    let timer = Timer::from_duration(delay);
+    let _ =
+        state
+            .loop_handle
+            .insert_source(timer, move |_, _, data: &mut crate::state::DriftWm| {
+                match &output {
+                    Some(output) => {
+                        data.redraws_needed.insert(output.clone());
+                    }
+                    None => data.mark_all_dirty(),
+                }
+                TimeoutAction::Drop
+            });
+}
+
 /// Record a successful screencopy submit time for `max_capture_fps` throttling.
 /// Per-output (shared across all wlr-screencopy clients on the output), so a
 /// concurrent one-shot grab can briefly throttle a recorder — acceptable.
@@ -70,10 +94,16 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
         timestamp,
         min_interval,
     );
-    state
+    if let Some(delay) = state
         .image_copy_capture_state
-        .promote_waiting_toplevel_frames(&mut state.pending_captures, timestamp, min_interval);
+        .promote_waiting_toplevel_frames(&mut state.pending_captures, timestamp, min_interval)
+    {
+        schedule_capture_retry(state, delay, None);
+    }
+    // A parked frame counts as work even while the rate cap holds it back: the
+    // capture pass is where the retry for it gets scheduled.
     !state.pending_captures.is_empty()
+        || state.image_copy_capture_state.has_waiting_frame(output)
         || state
             .pending_screencopies
             .iter()
@@ -415,13 +445,17 @@ pub fn render_capture_frames<R: DriftRenderer>(
     let timestamp = crate::state::monotonic_now();
     let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
 
-    // Promote sessions waiting for damage on this output (max_capture_fps gated).
-    state.image_copy_capture_state.promote_waiting_frames(
+    // Fulfil the client's pulled frame. `max_capture_fps` may hold it back from
+    // this pass; wake the loop when it comes due instead of stalling the stream
+    // until unrelated damage.
+    if let Some(delay) = state.image_copy_capture_state.promote_waiting_frames(
         output,
         &mut state.pending_captures,
         timestamp,
         min_interval,
-    );
+    ) {
+        schedule_capture_retry(state, delay, Some(output.clone()));
+    }
 
     // Extract captures for this output (toplevel captures are routed
     // separately by `render_toplevel_captures`).
