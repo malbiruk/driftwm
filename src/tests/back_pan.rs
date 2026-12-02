@@ -6,8 +6,12 @@ use driftwm::config::Config;
 use smithay::utils::Point;
 
 fn fixture(enabled: bool, zoom: f64) -> (Fixture, super::client::ClientId) {
-    let mut f =
-        Fixture::with_config(Config::from_toml(&format!("back_button_pan = {enabled}\n")).unwrap());
+    let toml = if enabled {
+        "[mouse.anywhere]\n\"back\" = \"pan-viewport\"\n"
+    } else {
+        ""
+    };
+    let mut f = Fixture::with_config(Config::from_toml(toml).unwrap());
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
@@ -97,10 +101,10 @@ fn releasing_back_before_another_button_does_not_send_orphan_releases() {
     pointer_relative_motion(&mut f, &mouse, Point::from((20.0, 0.0)));
     press(&mut f, &mouse, 272);
     release(&mut f, &mouse, 275);
-    assert!(!f.state().panning());
     release(&mut f, &mouse, 272);
     f.double_roundtrip(id);
     assert!(f.client(id).state.pointer_buttons.is_empty());
+    assert!(!f.state().panning());
     assert!(!f.state().seat.get_pointer().unwrap().is_grabbed());
 }
 

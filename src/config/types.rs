@@ -349,6 +349,23 @@ pub enum MouseAction {
     Action(Action),
 }
 
+impl MouseAction {
+    /// Whether a button bound to this follows the pointer from press to
+    /// release, rather than running once on the press.
+    pub fn is_drag(&self) -> bool {
+        matches!(
+            self,
+            Self::MoveWindow
+                | Self::MoveSnappedWindows
+                | Self::ResizeWindow
+                | Self::ResizeWindowSnapped
+                | Self::PanViewport
+                | Self::CenterNearest
+                | Self::FocusNearest
+        )
+    }
+}
+
 // ── Gesture types ────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

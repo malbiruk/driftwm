@@ -10,7 +10,7 @@ use smithay::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_protocols::xdg::shell::server::xdg_toplevel,
     },
-    utils::{Point, SERIAL_COUNTER, Serial},
+    utils::{IsAlive, Point, SERIAL_COUNTER, Serial},
 };
 
 use smithay::wayland::seat::WaylandFocus;
@@ -21,10 +21,11 @@ use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
-    CLICK_NAVIGATE_SLOP, ClusterMember, ClusterResizeSnapshot, DriftWm, FocusTarget,
-    PendingMiddleClick, PickTarget, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
+    BindingDrag, CLICK_NAVIGATE_SLOP, ClusterMember, ClusterResizeSnapshot, DriftWm, FocusTarget,
+    HeldBackPress, PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow,
+    ZoomAnimationAnchor,
 };
-use driftwm::canvas::{self, CanvasPos, canvas_to_screen};
+use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
 use driftwm::window_ext::WindowExt;
 use smithay::reexports::wayland_server::Resource;
@@ -80,12 +81,37 @@ impl DriftWm {
         button: u32,
         context: BindingContext,
     ) -> (Option<MouseAction>, bool) {
-        let binding = self
-            .config
-            .mouse_button_lookup_ctx(mods, button, context)
-            .cloned();
+        let binding = self.press_binding(mods, button, context);
         let has_modifier = binding.is_some() && !config::Modifiers::from_state(mods).is_empty();
         (binding, has_modifier)
+    }
+
+    /// The binding a press runs, which every lookup on the press path goes
+    /// through. A held-back press replays as a click with nothing bound.
+    ///
+    /// A bare drag binding over something counts as unbound where a drag
+    /// could not start, or a held-back press would break what the client
+    /// relies on: a fullscreen output (games), a pointer already grabbed or
+    /// with another button down, and a locked pointer. Empty canvas is exempt,
+    /// since a press there starts its drag at once.
+    fn press_binding(
+        &self,
+        mods: &smithay::input::keyboard::ModifiersState,
+        button: u32,
+        context: BindingContext,
+    ) -> Option<MouseAction> {
+        if self.replaying_press {
+            return None;
+        }
+        let binding = self.config.mouse_button_lookup_ctx(mods, button, context)?;
+        let counts_as_unbound = context != BindingContext::OnCanvas
+            && binding.is_drag()
+            && config::Modifiers::from_state(mods).is_empty()
+            && (self.is_fullscreen()
+                || self.seat.get_pointer().unwrap().is_grabbed()
+                || self.held_buttons.iter().any(|&held| held != button)
+                || self.pointer_constraint_locked());
+        (!counts_as_unbound).then(|| binding.clone())
     }
 
     /// Whether `window`'s `pass_mouse` rule claims this trigger, so the binding
@@ -181,20 +207,26 @@ impl DriftWm {
     }
 
     /// Keep `held_buttons` in sync with a button event, and drain the
-    /// swallowed set on release. Must run for every button event on every
-    /// dispatch path (including the locked-session one), or a release missed
-    /// while locked leaves a stuck entry that suppresses hot corners until the
-    /// button is pressed and released again — and, for the swallowed set,
-    /// suppresses a later real release. Returns `true` when this release lifts
-    /// a button whose press was swallowed, so the caller suppresses the client
-    /// forward too.
-    pub(super) fn track_held_button(&mut self, button: u32, state: ButtonState) -> bool {
+    /// swallowed and unsent sets on release. Must run for every button event
+    /// on every dispatch path (including the locked-session one), or a release
+    /// missed while locked leaves a stuck entry that suppresses hot corners
+    /// until the button is pressed and released again — and, for the other two
+    /// sets, suppresses a later real release. Reports which set this release
+    /// was drained from, so the caller suppresses the client forward too.
+    pub(super) fn track_held_button(
+        &mut self,
+        button: u32,
+        state: ButtonState,
+    ) -> ReleaseSuppression {
         if state == ButtonState::Pressed {
             self.held_buttons.insert(button);
-            false
+            ReleaseSuppression::default()
         } else {
             self.held_buttons.remove(&button);
-            self.swallowed_buttons.remove(&button)
+            ReleaseSuppression {
+                swallowed: self.swallowed_buttons.remove(&button),
+                unsent: self.unsent_buttons.remove(&button),
+            }
         }
     }
 
@@ -214,8 +246,35 @@ impl DriftWm {
     ) {
         let button = event.button_code();
         let button_state = event.state();
-        let released_swallowed = self.track_held_button(button, button_state);
+        // Only a middle press reads it: that is the button a touchpad tap emits.
+        let gesture_device = button == config::BTN_MIDDLE
+            && button_state == ButtonState::Pressed
+            && event.device().has_capability(DeviceCapability::Gesture);
+        let origin = PressOrigin {
+            gesture_device,
+            forward_serial,
+        };
+        let suppression = self.track_held_button(button, button_state);
+        self.pointer_button(
+            button,
+            button_state,
+            Event::time_msec(&event),
+            origin,
+            suppression,
+        );
+    }
 
+    /// [`Self::on_pointer_button`] on plain values, so a held-back press can
+    /// replay through it as a click. Runs after `track_held_button`, which a
+    /// replay does not repeat.
+    fn pointer_button(
+        &mut self,
+        button: u32,
+        button_state: ButtonState,
+        time: u32,
+        origin: PressOrigin,
+        mut suppression: ReleaseSuppression,
+    ) {
         // Outputs can transiently disappear (cable unplug, GPU resume race);
         // bail out so downstream active_output() / position lookups can't panic.
         if self.space.outputs().next().is_none() {
@@ -225,8 +284,9 @@ impl DriftWm {
         // the finger lands — and the routing below reads `pointer_over_layer`
         // and focus, which are only as fresh as the last pull.
         self.refresh_pointer_focus();
+        self.resolve_held_back_press(button, button_state, time, &mut suppression);
         let serial = SERIAL_COUNTER.next_serial();
-        let forward_serial = forward_serial.unwrap_or(serial);
+        let forward_serial = origin.forward_serial.unwrap_or(serial);
         let pointer = self.seat.get_pointer().unwrap();
 
         // Buffer BTN_MIDDLE release while a pending click is waiting
@@ -234,7 +294,7 @@ impl DriftWm {
             && button_state == ButtonState::Released
             && let Some(ref mut pending) = self.pending_middle_click
         {
-            pending.release_time = Some(Event::time_msec(&event));
+            pending.release_time = Some(time);
             return;
         }
 
@@ -279,16 +339,12 @@ impl DriftWm {
             // Gate buffering to gesture-capable devices — only touchpads emit the
             // 3-finger swipe; a real mouse's middle click must not be delayed.
             // Skip too when a modifier binding matches (e.g. alt+middle).
-            if button == config::BTN_MIDDLE
-                && event.device().has_capability(DeviceCapability::Gesture)
-                && {
-                    let kb = self.seat.get_keyboard().unwrap();
-                    let ctx = self.pointer_context(pointer.current_location());
-                    self.config
-                        .mouse_button_lookup_ctx(&kb.modifier_state(), button, ctx)
-                        .is_none()
-                }
-            {
+            if button == config::BTN_MIDDLE && origin.gesture_device && {
+                let kb = self.seat.get_keyboard().unwrap();
+                let ctx = self.pointer_context(pointer.current_location());
+                self.press_binding(&kb.modifier_state(), button, ctx)
+                    .is_none()
+            } {
                 // Cancel any existing pending click first
                 if let Some(old) = self.pending_middle_click.take() {
                     self.loop_handle.remove(old.timer_token);
@@ -305,7 +361,7 @@ impl DriftWm {
                         })
                 {
                     self.pending_middle_click = Some(PendingMiddleClick {
-                        press_time: Event::time_msec(&event),
+                        press_time: time,
                         release_time: None,
                         timer_token: token,
                     });
@@ -315,33 +371,6 @@ impl DriftWm {
             let mut pos = pointer.current_location();
             let keyboard = self.seat.get_keyboard().unwrap();
             let mods = keyboard.modifier_state();
-
-            // Linux mice normally report Back as BTN_SIDE (275); some use BTN_BACK (278).
-            if self.config.back_button_pan
-                && matches!(button, 275 | 278)
-                && !mods.ctrl
-                && !mods.alt
-                && !mods.shift
-                && !mods.logo
-                && !mods.iso_level5_shift
-                && !pointer.is_grabbed()
-                && !self.is_fullscreen()
-            {
-                let screen = canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0;
-                let focus = self.pointer_focus_under(screen, pos);
-                if let Some(pan) = self.make_pan_grab(pos, button, false) {
-                    let mut start_data = pan.start_data.clone();
-                    start_data.focus = focus;
-                    let grab = crate::grabs::BackPanGrab {
-                        start_data,
-                        pan,
-                        dragging: false,
-                        forwarded: false,
-                    };
-                    pointer.set_grab(self, grab, serial, Focus::Keep);
-                    return;
-                }
-            }
 
             // During fullscreen the window fills the screen, so bindings resolve
             // in the OnWindow context. Grab bindings exit fullscreen up front and
@@ -354,9 +383,7 @@ impl DriftWm {
                 let mut fs_lookup = if self.pointer_over_layer {
                     self.layer_button_binding(&pointer, &mods, button)
                 } else {
-                    self.config
-                        .mouse_button_lookup_ctx(&mods, button, BindingContext::OnWindow)
-                        .cloned()
+                    self.press_binding(&mods, button, BindingContext::OnWindow)
                 };
                 // A `pass_mouse` claim becomes "no binding", so the `None` arm
                 // below reclaims keyboard focus and forwards to the client. It
@@ -403,7 +430,7 @@ impl DriftWm {
                                 button,
                                 state: button_state,
                                 serial: forward_serial,
-                                time: Event::time_msec(&event),
+                                time,
                             },
                         );
                         pointer.frame(self);
@@ -415,7 +442,7 @@ impl DriftWm {
             // A press grants keyboard focus to an `OnDemand` layer under the
             // pointer.
             if self.pointer_over_layer {
-                if self.try_layer_button(&pointer, pos, button, serial, &mods) {
+                if self.try_layer_button(&pointer, pos, button, serial, &mods, origin) {
                     return;
                 }
                 if button_state == ButtonState::Pressed {
@@ -429,7 +456,7 @@ impl DriftWm {
                         button,
                         state: button_state,
                         serial: forward_serial,
-                        time: Event::time_msec(&event),
+                        time,
                     },
                 );
                 pointer.frame(self);
@@ -447,7 +474,8 @@ impl DriftWm {
                 serial,
                 forward_serial,
                 mods,
-                Event::time_msec(&event),
+                time,
+                origin,
             ) {
                 return;
             }
@@ -594,6 +622,8 @@ impl DriftWm {
 
             // Dispatch the matched mouse binding (move, resize, pan, etc.)
             if let Some(action) = binding {
+                // A bare drag binding over something leaves a click to the app.
+                let hold = !modifier_binding && context != BindingContext::OnCanvas;
                 match action {
                     MouseAction::MoveWindow | MouseAction::MoveSnappedWindows => {
                         let want_cluster = matches!(action, MouseAction::MoveSnappedWindows);
@@ -605,45 +635,13 @@ impl DriftWm {
                             && !config::applied_rule(&surface)
                                 .is_some_and(|r| r.widget_is_immovable())
                         {
-                            self.raise_and_focus(&window, serial);
-
-                            let Some(initial_window_location) = self.stage.position_of(&window)
-                            else {
-                                return;
-                            };
-                            let Some(output) = self.active_output() else {
-                                return;
-                            };
-                            let start_data = GrabStartData {
-                                focus: None,
-                                button,
-                                location: pos,
-                            };
-                            // Only MoveSnappedWindows captures the cluster;
-                            // plain MoveWindow stays strictly single-window.
-                            let cluster_members = if want_cluster {
-                                self.cluster_snapshot_for_drag(
-                                    &StageWindow::Client(window.clone()),
-                                    initial_window_location,
-                                )
-                            } else {
-                                Vec::new()
-                            };
-                            // Re-anchoring invalidates any fill restore point —
-                            // for the primary and every member dragged along.
-                            self.stage.clear_fill(&window);
-                            for (member, _) in &cluster_members {
-                                self.stage.clear_fill(member);
-                            }
-                            self.arm_interactive_move(&window);
-                            let grab = MoveGrab::new(
-                                start_data,
+                            let drag = BindingDrag::Move {
                                 window,
-                                initial_window_location,
-                                output,
-                                cluster_members,
+                                cluster: want_cluster,
+                            };
+                            self.start_or_hold_binding_drag(
+                                &pointer, drag, pos, button, serial, hold, origin,
                             );
-                            pointer.set_grab(self, grab, serial, Focus::Clear);
                             return;
                         }
                         // Empty canvas or an immovable widget — fall through to
@@ -661,15 +659,12 @@ impl DriftWm {
                                 .and_then(|s| config::applied_rule(&s))
                                 .is_some_and(|r| r.widget_is_immovable())
                         {
-                            self.raise_and_focus(&window, serial);
-
-                            self.start_compositor_resize(
-                                &pointer,
-                                &window,
-                                pos,
-                                button,
-                                serial,
-                                want_cluster,
+                            let drag = BindingDrag::Resize {
+                                window,
+                                cluster: want_cluster,
+                            };
+                            self.start_or_hold_binding_drag(
+                                &pointer, drag, pos, button, serial, hold, origin,
                             );
                             return;
                         }
@@ -677,26 +672,25 @@ impl DriftWm {
                     }
                     MouseAction::PanViewport => {
                         let from_empty = context == BindingContext::OnCanvas;
-                        self.start_pan_grab(&pointer, pos, button, serial, from_empty);
+                        let drag = BindingDrag::Pan {
+                            from_empty_canvas: from_empty,
+                        };
+                        self.start_or_hold_binding_drag(
+                            &pointer, drag, pos, button, serial, hold, origin,
+                        );
                         return;
                     }
                     MouseAction::CenterNearest => {
-                        self.start_navigate_grab(
-                            &pointer,
-                            pos,
-                            button,
-                            serial,
-                            Action::CenterNearest,
+                        let drag = BindingDrag::Navigate(Action::CenterNearest);
+                        self.start_or_hold_binding_drag(
+                            &pointer, drag, pos, button, serial, hold, origin,
                         );
                         return;
                     }
                     MouseAction::FocusNearest => {
-                        self.start_navigate_grab(
-                            &pointer,
-                            pos,
-                            button,
-                            serial,
-                            Action::FocusNearest,
+                        let drag = BindingDrag::Navigate(Action::FocusNearest);
+                        self.start_or_hold_binding_drag(
+                            &pointer, drag, pos, button, serial, hold, origin,
                         );
                         return;
                     }
@@ -760,9 +754,11 @@ impl DriftWm {
         // down any active grab and resolve's is_grabbed() guard must still see a
         // gesture/edge-pan grab. A promoted move grab, though, must still receive
         // the release to self-terminate, so only suppress the forward when no
-        // grab is active.
+        // grab is active. A held-back press that was never sent owns no grab,
+        // so its release goes nowhere, grab or not.
         let released = button_state == ButtonState::Released;
-        let suppress_forward = released && released_swallowed && !pointer.is_grabbed();
+        let suppress_forward =
+            released && (suppression.unsent || (suppression.swallowed && !pointer.is_grabbed()));
         if released {
             self.resolve_pick(button);
         }
@@ -774,7 +770,7 @@ impl DriftWm {
                     button,
                     state: button_state,
                     serial: forward_serial,
-                    time: Event::time_msec(&event),
+                    time,
                 },
             );
             pointer.frame(self);
@@ -853,8 +849,7 @@ impl DriftWm {
         if pointer.is_grabbed() {
             return None;
         }
-        self.config
-            .mouse_button_lookup_ctx(mods, button, BindingContext::Anywhere)
+        self.press_binding(mods, button, BindingContext::Anywhere)
             .filter(|b| {
                 matches!(
                     b,
@@ -864,7 +859,6 @@ impl DriftWm {
                         | MouseAction::Action(_)
                 )
             })
-            .cloned()
     }
 
     /// Run [`Self::layer_button_binding`] for a press over a layer. Returns
@@ -877,31 +871,31 @@ impl DriftWm {
         button: u32,
         serial: Serial,
         mods: &smithay::input::keyboard::ModifiersState,
+        origin: PressOrigin,
     ) -> bool {
-        match self.layer_button_binding(pointer, mods, button) {
-            Some(MouseAction::PanViewport) => {
-                self.start_pan_grab(pointer, pos, button, serial, false);
-            }
-            Some(MouseAction::CenterNearest) => {
-                self.start_navigate_grab(pointer, pos, button, serial, Action::CenterNearest);
-            }
-            Some(MouseAction::FocusNearest) => {
-                self.start_navigate_grab(pointer, pos, button, serial, Action::FocusNearest);
-            }
+        let hold = config::Modifiers::from_state(mods).is_empty();
+        let drag = match self.layer_button_binding(pointer, mods, button) {
+            Some(MouseAction::PanViewport) => BindingDrag::Pan {
+                from_empty_canvas: false,
+            },
+            Some(MouseAction::CenterNearest) => BindingDrag::Navigate(Action::CenterNearest),
+            Some(MouseAction::FocusNearest) => BindingDrag::Navigate(Action::FocusNearest),
             Some(MouseAction::Action(action)) => {
                 // No grab is left to take the release.
                 self.swallowed_buttons.insert(button);
                 self.execute_action(&action);
+                return true;
             }
             _ => return false,
-        }
+        };
+        self.start_or_hold_binding_drag(pointer, drag, pos, button, serial, hold, origin);
         true
     }
 
     /// Dispatch a button press over a suspended window. Suspended windows are
     /// opaque, so this consumes every button over one (returning `true`) unless
-    /// a non-move/resize modifier binding should beat the chrome, in which case
-    /// it defers to normal dispatch.
+    /// a non-move/resize modifier binding should beat the chrome, or a bare
+    /// viewport drag pans over it, in which case it defers to normal dispatch.
     pub(crate) fn try_suspended_button(
         &mut self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
@@ -917,7 +911,8 @@ impl DriftWm {
 
         // A held-modifier move/resize binding grabs the stand-in; other modifier
         // bindings defer to normal dispatch. A bare binding does NOT beat chrome —
-        // the opaque frame acts like a title bar.
+        // the opaque frame acts like a title bar — save a viewport drag, which
+        // defers too.
         let (binding, modifier_binding) =
             self.modifier_button_binding(&mods, button, BindingContext::OnWindow);
         match binding {
@@ -942,6 +937,7 @@ impl DriftWm {
                 return true;
             }
             Some(_) if modifier_binding => return false,
+            _ if viewport_drag_passes_through(binding.as_ref(), button) => return false,
             _ => {}
         }
 
@@ -1007,13 +1003,14 @@ impl DriftWm {
             return false;
         }
         // Configured held-modifier bindings win, so e.g. alt+drag still moves a
-        // single window. Hardcode OnWindow rather than calling pointer_context
+        // single window, and so does a bare viewport drag, so panning works
+        // zoomed out. Hardcode OnWindow rather than calling pointer_context
         // (which runs three hit-tests the target lookup below repeats);
         // try_suspended_button re-runs this same lookup harmlessly on the
         // fall-through.
-        let (_, modifier_binding) =
+        let (binding, modifier_binding) =
             self.modifier_button_binding(&mods, button, BindingContext::OnWindow);
-        if modifier_binding {
+        if modifier_binding || viewport_drag_passes_through(binding.as_ref(), button) {
             return false;
         }
 
@@ -1129,6 +1126,220 @@ impl DriftWm {
                 self.cursor.grab_cursor = true;
                 self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
             }
+        }
+        true
+    }
+
+    /// Start a drag binding's grab, or with `hold` keep the press back as a
+    /// [`HeldBackPress`] until it drags or clicks. Nothing is raised, focused,
+    /// forwarded or grabbed while it is held.
+    #[allow(clippy::too_many_arguments)]
+    fn start_or_hold_binding_drag(
+        &mut self,
+        pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
+        drag: BindingDrag,
+        pos: Point<f64, smithay::utils::Logical>,
+        button: u32,
+        serial: Serial,
+        hold: bool,
+        origin: PressOrigin,
+    ) {
+        if hold && let Some(output) = self.active_output() {
+            self.held_back_press = Some(HeldBackPress {
+                button,
+                screen_pos: canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0,
+                output,
+                drag,
+                origin,
+            });
+            return;
+        }
+        self.start_binding_drag(pointer, drag, pos, button, serial);
+    }
+
+    /// Start the grab a drag binding runs, from canvas `pos`. Returns whether a
+    /// grab was installed.
+    fn start_binding_drag(
+        &mut self,
+        pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
+        drag: BindingDrag,
+        pos: Point<f64, smithay::utils::Logical>,
+        button: u32,
+        serial: Serial,
+    ) -> bool {
+        match drag {
+            BindingDrag::Move {
+                window,
+                cluster: want_cluster,
+            } => {
+                self.raise_and_focus(&window, serial);
+
+                let Some(initial_window_location) = self.stage.position_of(&window) else {
+                    return false;
+                };
+                let Some(output) = self.active_output() else {
+                    return false;
+                };
+                let start_data = GrabStartData {
+                    focus: None,
+                    button,
+                    location: pos,
+                };
+                // Only MoveSnappedWindows captures the cluster;
+                // plain MoveWindow stays strictly single-window.
+                let cluster_members = if want_cluster {
+                    self.cluster_snapshot_for_drag(
+                        &StageWindow::Client(window.clone()),
+                        initial_window_location,
+                    )
+                } else {
+                    Vec::new()
+                };
+                // Re-anchoring invalidates any fill restore point —
+                // for the primary and every member dragged along.
+                self.stage.clear_fill(&window);
+                for (member, _) in &cluster_members {
+                    self.stage.clear_fill(member);
+                }
+                self.arm_interactive_move(&window);
+                let grab = MoveGrab::new(
+                    start_data,
+                    window,
+                    initial_window_location,
+                    output,
+                    cluster_members,
+                );
+                pointer.set_grab(self, grab, serial, Focus::Clear);
+                true
+            }
+            BindingDrag::Resize { window, cluster } => {
+                self.raise_and_focus(&window, serial);
+                self.start_compositor_resize(pointer, &window, pos, button, serial, cluster)
+            }
+            BindingDrag::PinnedMove(window) => {
+                self.raise_and_focus(&window, serial);
+                self.start_pinned_move(pointer, &window, pos, button, serial)
+            }
+            BindingDrag::Pan { from_empty_canvas } => {
+                self.start_pan_grab(pointer, pos, button, serial, from_empty_canvas)
+            }
+            BindingDrag::Navigate(action) => {
+                self.start_navigate_grab(pointer, pos, button, serial, action)
+            }
+        }
+    }
+
+    /// Resolve a held-back press as a click when this button event ends its
+    /// hold: the press's own release, or another button going down while it
+    /// is still held. A fresh press of the same button means its release was
+    /// lost, so the stale press goes with nothing delivered.
+    fn resolve_held_back_press(
+        &mut self,
+        button: u32,
+        button_state: ButtonState,
+        time: u32,
+        suppression: &mut ReleaseSuppression,
+    ) {
+        let Some(held_button) = self.held_back_press.as_ref().map(|held| held.button) else {
+            return;
+        };
+        match button_state {
+            ButtonState::Released if button == held_button => {
+                self.deliver_held_press(time);
+                // `track_held_button` drained this release before the replay,
+                // which can swallow the press (pick mode) or leave it unsent.
+                suppression.swallowed |= self.swallowed_buttons.remove(&button);
+                suppression.unsent |= self.unsent_buttons.remove(&button);
+            }
+            ButtonState::Pressed if button == held_button => self.held_back_press = None,
+            ButtonState::Pressed if self.held_buttons.contains(&held_button) => {
+                self.deliver_held_press(time);
+            }
+            ButtonState::Pressed => self.held_back_press = None,
+            ButtonState::Released => {}
+        }
+    }
+
+    /// Replay the held-back press as though nothing were bound to it, at
+    /// `time` and with a fresh serial (or the one its other stream announced).
+    /// A press that can no longer reach what it landed on — a grab arrived
+    /// meanwhile, or the pointer is on another output — is dropped instead,
+    /// and its release with it.
+    fn deliver_held_press(&mut self, time: u32) {
+        let Some(held) = self.held_back_press.take() else {
+            return;
+        };
+        let grabbed = self.seat.get_pointer().unwrap().is_grabbed();
+        if grabbed || self.active_output().as_ref() != Some(&held.output) {
+            self.unsent_buttons.insert(held.button);
+            return;
+        }
+        self.replaying_press = true;
+        self.pointer_button(
+            held.button,
+            ButtonState::Pressed,
+            time,
+            held.origin,
+            ReleaseSuppression::default(),
+        );
+        self.replaying_press = false;
+    }
+
+    /// Once a held-back press has dragged past the click slop, start the grab
+    /// its binding resolved at the press, from the press point, so the
+    /// triggering motion carries the whole distance travelled. Called from
+    /// both motion handlers before `pointer.motion` so the grab sees that
+    /// motion. Returns `true` when it installed a grab.
+    pub(crate) fn maybe_promote_held_press(
+        &mut self,
+        canvas_pos: Point<f64, smithay::utils::Logical>,
+    ) -> bool {
+        let Some(held) = self.held_back_press.as_ref() else {
+            return false;
+        };
+        // A release lost while locked or after an output drop leaves the
+        // press held with no button down; a drag from it would glue the grab
+        // to the cursor.
+        if !self.held_buttons.contains(&held.button) {
+            self.held_back_press = None;
+            return false;
+        }
+        let pointer = self.seat.get_pointer().unwrap();
+        // The release resolves the press in each of these. A fullscreen window
+        // or a pointer lock can arrive while the press is held, and the
+        // binding counts as unbound under either.
+        if pointer.is_grabbed()
+            || self.active_output().as_ref() != Some(&held.output)
+            || self.is_fullscreen()
+            || self.pointer_constraint_locked()
+        {
+            return false;
+        }
+        let cur_screen = canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
+        let dx = cur_screen.x - held.screen_pos.x;
+        let dy = cur_screen.y - held.screen_pos.y;
+        if dx * dx + dy * dy <= CLICK_NAVIGATE_SLOP * CLICK_NAVIGATE_SLOP {
+            return false;
+        }
+
+        let Some(held) = self.held_back_press.take() else {
+            return false;
+        };
+        // Checked before anything raises: the window may have closed or been
+        // suspended while the press was held.
+        if held
+            .drag
+            .window()
+            .is_some_and(|w| !w.alive() || self.stage.position_of(w).is_none())
+        {
+            self.unsent_buttons.insert(held.button);
+            return false;
+        }
+        let start = screen_to_canvas(ScreenPos(held.screen_pos), self.camera(), self.zoom()).0;
+        let serial = SERIAL_COUNTER.next_serial();
+        if !self.start_binding_drag(&pointer, held.drag, start, held.button, serial) {
+            self.unsent_buttons.insert(held.button);
+            return false;
         }
         true
     }
@@ -1256,6 +1467,7 @@ impl DriftWm {
         forward_serial: smithay::utils::Serial,
         mods: smithay::input::keyboard::ModifiersState,
         time: u32,
+        origin: PressOrigin,
     ) -> bool {
         if !self.stage.has_pinned() {
             return false;
@@ -1324,20 +1536,23 @@ impl DriftWm {
         {
             match action {
                 MouseAction::MoveWindow | MouseAction::MoveSnappedWindows => {
-                    self.raise_and_focus(&window, serial);
-                    self.start_pinned_move(pointer, &window, pos, button, serial);
+                    let drag = BindingDrag::PinnedMove(window);
+                    let hold = !modifier_binding;
+                    self.start_or_hold_binding_drag(
+                        pointer, drag, pos, button, serial, hold, origin,
+                    );
                     return true;
                 }
                 MouseAction::ResizeWindow | MouseAction::ResizeWindowSnapped => {
-                    self.raise_and_focus(&window, serial);
-                    // Infer the edge in screen space against the pinned rect.
-                    let edge = self
-                        .stage
-                        .pin_of(&window)
-                        .map(|site| site.screen_pos)
-                        .map(|sp| edges_from_position(screen_pos, sp, window.geometry().size));
-                    self.start_compositor_resize_with_edge(
-                        pointer, &window, pos, button, serial, edge, false,
+                    // Pins never cluster; the resize infers the edge in screen
+                    // space against the pinned rect.
+                    let drag = BindingDrag::Resize {
+                        window,
+                        cluster: false,
+                    };
+                    let hold = !modifier_binding;
+                    self.start_or_hold_binding_drag(
+                        pointer, drag, pos, button, serial, hold, origin,
                     );
                     return true;
                 }
@@ -1489,8 +1704,6 @@ impl DriftWm {
         let edges = explicit_edge.unwrap_or_else(|| {
             // Pinned windows live in screen space — infer the edge against their
             // screen rect, since the canvas-space inference is wrong at zoom != 1.
-            // (Pinned dispatch already passes an explicit edge; this keeps the
-            // function correct for any future inferred-edge caller.)
             if let Some((sp, output)) = self.stage.pin_of(window).and_then(|site| {
                 self.output_by_name(&site.output)
                     .map(|o| (site.screen_pos, o))
@@ -2016,26 +2229,13 @@ impl DriftWm {
         button: u32,
         serial: Serial,
         from_empty_canvas: bool,
-    ) {
+    ) -> bool {
         self.set_panning(true);
-        let Some(grab) = self.make_pan_grab(canvas_pos, button, from_empty_canvas) else {
-            return;
+        let Some(output) = self.active_output() else {
+            return false;
         };
-        // The grab ignores the warps a flight sends it, so a
-        // flight left running would fly on under the hand.
-        self.cancel_animations_on(&grab.output);
-        pointer.set_grab(self, grab, serial, Focus::Clear);
-    }
-
-    fn make_pan_grab(
-        &self,
-        canvas_pos: Point<f64, smithay::utils::Logical>,
-        button: u32,
-        from_empty_canvas: bool,
-    ) -> Option<PanGrab> {
-        let output = self.active_output()?;
         let screen_pos = canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
-        Some(PanGrab {
+        let grab = PanGrab {
             start_data: GrabStartData {
                 focus: None,
                 button,
@@ -2047,7 +2247,12 @@ impl DriftWm {
             dragged: false,
             output,
             last_clamped_location: canvas_pos,
-        })
+        };
+        // The grab ignores the warps a flight sends it, so a
+        // flight left running would fly on under the hand.
+        self.cancel_animations_on(&grab.output);
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+        true
     }
 
     fn start_navigate_grab(
@@ -2057,9 +2262,9 @@ impl DriftWm {
         button: u32,
         serial: Serial,
         action: fn(Direction) -> Action,
-    ) {
+    ) -> bool {
         let Some(output) = self.active_output() else {
-            return;
+            return false;
         };
         let screen_pos = canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
         let start_data = GrabStartData {
@@ -2069,7 +2274,29 @@ impl DriftWm {
         };
         let grab = NavigateGrab::new(start_data, screen_pos, output, action);
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        true
     }
+}
+
+/// Why a release goes nowhere, as `track_held_button` drained it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ReleaseSuppression {
+    /// The press was swallowed, so no client saw it.
+    swallowed: bool,
+    /// The press was held back and dropped, so it never reached smithay.
+    unsent: bool,
+}
+
+/// Whether a bare press over a pick target or a stand-in goes on to the main
+/// dispatch rather than being swallowed there: a viewport drag on any button
+/// but left, so panning still works while zoomed out. Left keeps its pick
+/// and chrome meaning, and a bare move or resize binding stays unapplied.
+fn viewport_drag_passes_through(binding: Option<&MouseAction>, button: u32) -> bool {
+    button != config::BTN_LEFT
+        && matches!(
+            binding,
+            Some(MouseAction::PanViewport | MouseAction::CenterNearest | MouseAction::FocusNearest)
+        )
 }
 
 /// Determine resize edges from pointer position within a 3×3 grid on the window.

@@ -1329,6 +1329,7 @@ impl DriftWm {
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        self.maybe_promote_held_press(canvas_pos);
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.frame(self);
         self.update_decoration_cursor(canvas_pos);
@@ -1556,6 +1557,7 @@ impl DriftWm {
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        self.maybe_promote_held_press(canvas_pos);
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.relative_motion(
             self,

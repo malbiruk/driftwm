@@ -18,10 +18,6 @@
 # # they set. Empty canvas keeps focus; click it to unfocus.
 # focus_follows_mouse = false
 
-# # Hold Back and drag at least 6 screen pixels to pan; release without dragging sends Back.
-# # Fullscreen, modified clicks and existing grabs retain normal mouse behaviour.
-# back_button_pan = false
-
 # # Where navigation parks a window within the usable area (the screen minus
 # # panels): "center", "top", "bottom", "left", "right", "top-left",
 # # "top-right", "bottom-left" or "bottom-right". An edge or corner keeps the
@@ -499,6 +495,12 @@
 # # defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere
 # # as the fallback. Triggers: left, right, middle, back, forward,
 # # trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
+# #
+# # A drag action on a button with no modifier, over a window or a layer
+# # surface, starts once the pointer moves a few pixels; a click without a drag
+# # goes to the app. Over a fullscreen window such a press always goes to the
+# # app. "back" = "pan-viewport" pans on a Back drag and leaves the Back click
+# # alone.
 # #
 # # Mouse actions:
 # #   move-window             — drag the window

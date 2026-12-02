@@ -22,6 +22,8 @@ impl DriftWm {
     pub(crate) fn reset_held_input_state(&mut self) {
         self.suppressed_keys.clear();
         self.held_buttons.clear();
+        self.held_back_press = None;
+        self.unsent_buttons.clear();
         self.held_action = None;
         self.stage.cancel_cycle();
         self.tap.reset();

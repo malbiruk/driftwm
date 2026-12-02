@@ -83,7 +83,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Serial, Size},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
@@ -134,7 +134,7 @@ use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use driftwm::canvas::MomentumState;
-use driftwm::config::{Config, HotCorner};
+use driftwm::config::{Action, Config, Direction, HotCorner};
 use driftwm::window_ext::WindowExt;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -210,6 +210,51 @@ pub struct PendingPick {
     pub press_screen_pos: Point<f64, Logical>,
     pub button: u32,
     pub output: Output,
+}
+
+/// What a bare drag binding starts, resolved at its press.
+pub enum BindingDrag {
+    Move { window: Window, cluster: bool },
+    Resize { window: Window, cluster: bool },
+    PinnedMove(Window),
+    Pan { from_empty_canvas: bool },
+    Navigate(fn(Direction) -> Action),
+}
+
+impl BindingDrag {
+    pub fn window(&self) -> Option<&Window> {
+        match self {
+            Self::Move { window, .. } | Self::Resize { window, .. } | Self::PinnedMove(window) => {
+                Some(window)
+            }
+            Self::Pan { .. } | Self::Navigate(_) => None,
+        }
+    }
+}
+
+/// What a press carries from its backend event besides the button, kept with
+/// a held-back press so its replay is the press it was.
+#[derive(Clone, Copy)]
+pub struct PressOrigin {
+    /// The device emits touchpad gestures, so a middle press may be the start
+    /// of a three-finger tap.
+    pub gesture_device: bool,
+    /// The serial another stream already announced the press with.
+    pub forward_serial: Option<Serial>,
+}
+
+/// A bare drag binding's press over a window, chrome or layer surface,
+/// neither acted on nor forwarded yet: a drag past the slop starts `drag`, a
+/// click replays the press as though nothing were bound.
+pub struct HeldBackPress {
+    pub button: u32,
+    /// Screen position of the press. The grab's canvas start is derived from
+    /// it through the camera at promotion, so a camera that moved during the
+    /// hold does not make the first drag motion jump.
+    pub screen_pos: Point<f64, Logical>,
+    pub output: Output,
+    pub drag: BindingDrag,
+    pub origin: PressOrigin,
 }
 
 /// Session lock state machine: Unlocked → Pending → Locked → Unlocked.
@@ -1184,6 +1229,18 @@ pub struct DriftWm {
 
     /// Left click armed in pick mode (see `PendingPick`, `arm_pick`).
     pub pending_pick: Option<PendingPick>,
+
+    /// A bare drag binding's press waiting to become a drag or a click.
+    pub held_back_press: Option<HeldBackPress>,
+
+    /// Set only while a held-back press replays as a click: every binding
+    /// lookup on the press path then answers none.
+    pub replaying_press: bool,
+
+    /// Buttons whose held-back press was dropped while the button was down.
+    /// The press never reached smithay, so the release goes nowhere, even
+    /// through a grab. Drained in `track_held_button`.
+    pub unsent_buttons: HashSet<u32>,
 
     /// Timer for the deferred click-navigate pan. The pan waits out the
     /// double-click window so a second click can cancel it; a fresh press clears
