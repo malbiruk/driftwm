@@ -277,7 +277,9 @@ A `flake.nix` is included. To build:
 nix build
 ```
 
-For development (provides native deps, uses your system Rust):
+`nix build`, `nix run` and `nix develop` use the nixpkgs pinned in driftwm's `flake.lock`. A build from an older nixpkgs than your NixOS system's can fail to load the system's Mesa driver (`version 'GLIBC_2.xx' not found`), so on NixOS install driftwm through one of the modules below, and add `--override-input nixpkgs nixpkgs` to these commands to build from the `nixpkgs` in your flake registry (on a flake-based system, the system's own).
+
+For development (provides native deps, cargo, rustc and rustfmt):
 
 ```bash
 nix develop
@@ -296,7 +298,10 @@ Using Flakes:
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    driftwm.url = "github:malbiruk/driftwm";
+    driftwm = {
+      url = "github:malbiruk/driftwm";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = { self, nixpkgs, driftwm, ... }: {
@@ -332,6 +337,18 @@ in
 ```
 
 `programs.driftwm.package` selects the package providing the compositor binary.
+By default it is built from source against your system's nixpkgs (NixOS 26.05 or newer),
+so it shares glibc with your Mesa driver and rebuilds when that nixpkgs changes.
+If `hardware.graphics.package` comes from another nixpkgs, build driftwm from that one
+too, in a module where the `driftwm` input is in scope:
+
+```nix
+programs.driftwm.package = pkgs-unstable.callPackage "${driftwm}/nix/package.nix" { };
+```
+
+`driftwm.packages.<system>.default` uses driftwm's own `flake.lock` unless your
+`driftwm` input follows your `nixpkgs`.
+
 XWayland via `xwayland-satellite` is on by default; set
 `programs.xwayland.enable = false;` to disable it.
 
@@ -346,8 +363,14 @@ Using Flakes:
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    home-manager.url = "github:nix-community/home-manager";
-    driftwm.url = "github:malbiruk/driftwm";
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    driftwm = {
+      url = "github:malbiruk/driftwm";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = { self, nixpkgs, home-manager, driftwm, ... }: {
@@ -383,6 +406,11 @@ in
 ```
 
 `wayland.windowManager.driftwm.package` selects the package providing the compositor binary.
+By default it is built from source against your Home Manager nixpkgs (26.05 or newer).
+With standalone Home Manager on NixOS, keep that nixpkgs at or ahead of the system's,
+whose Mesa driver driftwm loads. On other distros, set `targets.genericLinux.enable = true;`
+and run the `sudo` command Home Manager prints, so the Mesa driver comes from that nixpkgs too.
+
 XWayland via `xwayland-satellite` is on by default; set
 `wayland.windowManager.driftwm.settings.xwayland.enabled = false;` to disable it
 (and `wayland.windowManager.driftwm.xwaylandSatellitePackage = null;` to skip installing the package).

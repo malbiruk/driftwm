@@ -2,7 +2,6 @@
 , lib
 , pkgs
 , driftwm-module
-, driftwm-package
 , ...
 }:
 
@@ -12,10 +11,7 @@ pkgs.testers.runNixOSTest {
   nodes.machine = { config, pkgs, ... }: {
     imports = [ driftwm-module ];
 
-    programs.driftwm = {
-      enable = true;
-      package = driftwm-package;
-    };
+    programs.driftwm.enable = true;
 
     # Set up a test user
     users.users.alice = {
