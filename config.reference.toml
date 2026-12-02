@@ -497,8 +497,8 @@
 
 # # Mouse bindings: "Modifier+...+Trigger" = "action", merged with the
 # # defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere
-# # as the fallback. Triggers: left, right, middle, trackpad-scroll,
-# # wheel-scroll, and wheel-up / wheel-down (once per notch).
+# # as the fallback. Triggers: left, right, middle, back, forward,
+# # trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
 # #
 # # Mouse actions:
 # #   move-window             — drag the window

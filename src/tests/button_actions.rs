@@ -2,7 +2,7 @@
 //! the compositor's: the client under the pointer sees neither the press nor
 //! the release.
 
-use driftwm::config::{BTN_MIDDLE, BTN_RIGHT};
+use driftwm::config::{BTN_MIDDLE, BTN_SIDE};
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -23,12 +23,12 @@ const KEY_LEFTMETA: u32 = 125;
 /// zoom, so only a zoom out moves the target and proves the binding ran.
 const ZOOM_OUT: &str = r#"
 [mouse.on-window]
-"mod+right" = "zoom-out"
+"mod+back" = "zoom-out"
 "#;
 
 const PINNED_ZOOM_OUT: &str = r#"
 [mouse.on-window]
-"mod+right" = "zoom-out"
+"mod+back" = "zoom-out"
 
 [[window_rules]]
 app_id = "app"
@@ -86,7 +86,7 @@ fn a_bound_action_runs_on_the_press_and_keeps_the_click_off_the_wire() {
     let (id, _, _) = window_under_pointer(&mut f);
     let resting = f.state().zoom_target();
 
-    let after_press = modified_click(&mut f, KEY_LEFTMETA, BTN_RIGHT);
+    let after_press = modified_click(&mut f, KEY_LEFTMETA, BTN_SIDE);
 
     assert_ne!(after_press, resting, "the action runs on the press");
     assert_eq!(
@@ -133,7 +133,7 @@ fn a_bound_action_over_a_pinned_window_keeps_the_click_off_the_wire() {
     assert!(f.state().stage.pin_of(&window).is_some(), "precondition");
     let resting = f.state().zoom_target();
 
-    let after_press = modified_click(&mut f, KEY_LEFTMETA, BTN_RIGHT);
+    let after_press = modified_click(&mut f, KEY_LEFTMETA, BTN_SIDE);
 
     assert_ne!(after_press, resting, "the action runs on the press");
     assert_eq!(client_buttons(&mut f, id), Vec::new());

@@ -9,6 +9,10 @@ use smithay::utils::Transform;
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
+pub const BTN_SIDE: u32 = 0x113;
+pub const BTN_EXTRA: u32 = 0x114;
+pub const BTN_FORWARD: u32 = 0x115;
+pub const BTN_BACK: u32 = 0x116;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Direction {
@@ -303,6 +307,18 @@ impl MouseTrigger {
     /// lookup and the `pass_mouse` claim for the same reason.
     pub fn for_wheel_step(up: bool) -> Self {
         if up { Self::WheelUp } else { Self::WheelDown }
+    }
+
+    /// The button trigger an event's button code presses, shared by the
+    /// binding lookup and the `pass_mouse` claim for the same reason. Mice
+    /// report their back and forward buttons under either of two codes, and
+    /// `back` / `forward` each name both.
+    pub fn for_button(code: u32) -> Self {
+        Self::Button(match code {
+            BTN_BACK => BTN_SIDE,
+            BTN_FORWARD => BTN_EXTRA,
+            other => other,
+        })
     }
 }
 

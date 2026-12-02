@@ -262,7 +262,8 @@ need it, since `alt+left`/`alt+middle`/`alt+right` are the on-window move / fit 
 resize defaults.
 
 Combo syntax is the `[mouse.*]` binding syntax: modifiers plus one of `left`,
-`right`, `middle`, `trackpad-scroll`, `wheel-scroll`, `wheel-up`, `wheel-down`.
+`right`, `middle`, `back`, `forward`, `trackpad-scroll`, `wheel-scroll`,
+`wheel-up`, `wheel-down`.
 `mod` resolves through `mod_key` as everywhere else. To hand an app the default
 `mod+wheel-scroll` zoom, list `"mod+wheel-scroll"`.
 

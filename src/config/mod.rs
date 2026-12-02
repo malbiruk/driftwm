@@ -345,7 +345,7 @@ impl Config {
     ) -> Option<&MouseAction> {
         let binding = MouseBinding {
             modifiers: Modifiers::from_state(modifiers),
-            trigger: MouseTrigger::Button(button),
+            trigger: MouseTrigger::for_button(button),
         };
         self.mouse.lookup(&binding, context)
     }

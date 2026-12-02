@@ -364,7 +364,7 @@ impl DriftWm {
                 // without returning.
                 if fs_lookup.is_some()
                     && !self.pointer_over_layer
-                    && self.fullscreen_claims(&mods, config::MouseTrigger::Button(button))
+                    && self.fullscreen_claims(&mods, config::MouseTrigger::for_button(button))
                 {
                     fs_lookup = None;
                 }
@@ -479,7 +479,7 @@ impl DriftWm {
             if binding.is_some()
                 && context == BindingContext::OnWindow
                 && !self.pick_mode()
-                && self.target_claims(pos, &mods, config::MouseTrigger::Button(button))
+                && self.target_claims(pos, &mods, config::MouseTrigger::for_button(button))
             {
                 binding = None;
                 modifier_binding = false;
@@ -1269,7 +1269,8 @@ impl DriftWm {
         // `pass_mouse` resolves its subject here rather than reusing the owner
         // lookup below: the chrome arm in between deliberately hits outside the
         // surface, and clearing `modifier_binding` has to reach it.
-        if binding.is_some() && self.target_claims(pos, &mods, config::MouseTrigger::Button(button))
+        if binding.is_some()
+            && self.target_claims(pos, &mods, config::MouseTrigger::for_button(button))
         {
             binding = None;
             modifier_binding = false;

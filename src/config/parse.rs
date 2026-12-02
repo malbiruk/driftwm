@@ -63,7 +63,8 @@ pub fn parse_key_combo(s: &str, mod_key: ModKey) -> Result<KeyCombo, String> {
 }
 
 /// Parse a mouse binding string like "Mod+Shift+Left" into a MouseBinding.
-/// Last segment is the trigger: Left, Right, Middle, TrackpadScroll, WheelScroll.
+/// Last segment is the trigger: left, right, middle, back, forward,
+/// trackpad-scroll, wheel-scroll, wheel-up or wheel-down.
 pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, String> {
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
     if parts.is_empty() {
@@ -77,6 +78,8 @@ pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, Str
         "left" => MouseTrigger::Button(BTN_LEFT),
         "right" => MouseTrigger::Button(BTN_RIGHT),
         "middle" => MouseTrigger::Button(BTN_MIDDLE),
+        "back" => MouseTrigger::Button(BTN_SIDE),
+        "forward" => MouseTrigger::Button(BTN_EXTRA),
         "trackpad-scroll" => MouseTrigger::TrackpadScroll,
         "wheel-scroll" => MouseTrigger::WheelScroll,
         "wheel-up" => MouseTrigger::WheelUp,
