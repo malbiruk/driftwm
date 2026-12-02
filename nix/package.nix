@@ -19,7 +19,6 @@
 , libxrandr
 , libxi
 , libxcb
-, pixman
 }:
 
 let
@@ -38,7 +37,6 @@ let
     libxrandr
     libxi
     libxcb
-    pixman
   ];
 in
 rustPlatform.buildRustPackage {
