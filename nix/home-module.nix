@@ -31,6 +31,17 @@ in
           that are used by {command}`driftwm-session`.
         '';
       };
+
+      # Home Manager's way-displays module sets this on every window manager.
+      variables = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = ''
+          Environment variables to be imported in the systemd & D-Bus user
+          environment. Not used by driftwm, as {command}`driftwm-session`
+          already imports the whole login environment.
+        '';
+      };
     };
 
     xwaylandSatellitePackage = lib.mkPackageOption pkgs "xwayland-satellite" {
