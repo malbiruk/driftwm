@@ -1,0 +1,35 @@
+name: Nix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: nix flake check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: cachix/install-nix-action@v32
+
+      - run: nix flake check -L
+
+  stable:
+    name: VM test on nixos-26.05
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: cachix/install-nix-action@v32
+
+      # The oldest nixpkgs the README promises the modules build against.
+      - run: nix build -L .#checks.x86_64-linux.default --override-input nixpkgs github:NixOS/nixpkgs/nixos-26.05
