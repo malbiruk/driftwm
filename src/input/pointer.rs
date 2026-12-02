@@ -713,6 +713,8 @@ impl DriftWm {
                             // client hidden beneath it.
                             self.focus_and_raise_suspended(s.id);
                         }
+                        // No grab is left to take the release.
+                        self.swallowed_buttons.insert(button);
                         self.execute_action(action);
                         return;
                     }
@@ -1341,6 +1343,8 @@ impl DriftWm {
                 MouseAction::Action(ref a) => {
                     self.raise_and_focus(&window, serial);
                     let a = a.clone();
+                    // No grab is left to take the release.
+                    self.swallowed_buttons.insert(button);
                     self.execute_action(&a);
                     return true;
                 }

@@ -24,6 +24,7 @@ mod auto_navigate_click;
 mod auto_placement;
 mod blur_pixels;
 mod bookmarks;
+mod button_actions;
 mod camera_animation;
 mod camera_zoom_ipc;
 mod capture_pixels;
