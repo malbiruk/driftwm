@@ -750,6 +750,42 @@ widget = true
     assert!(z(&mut f, &widget) < z(&mut f, &normal));
 }
 
+/// A `size` rule that only starts matching at the first sized commit (its title
+/// arrives with that buffer) makes the rule's size the one a fit returns the
+/// window to, not the size the client first drew at.
+#[test]
+fn size_rule_matched_at_the_first_sized_commit_restores_to_the_rule_size() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+title = "ready"
+size = [640, 480]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id("late");
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_title("ready");
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    super::adopt_last_configure(&mut f, id, &surface);
+    let late = window_by_app_id(&mut f, "late").unwrap();
+    assert_eq!(late.geometry().size, (640, 480).into(), "precondition");
+
+    f.state().fit_window(&late);
+    f.state().unfit_window(&late);
+
+    assert_eq!(super::last_configured(&mut f, id, &surface), (640, 480));
+}
+
 /// A screen-pinned widget takes neither the keyboard nor the Activated hint
 /// when it maps: the widget gate holds inside the pinned arm too.
 #[test]

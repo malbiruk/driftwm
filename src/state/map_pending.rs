@@ -139,14 +139,20 @@ impl DriftWm {
             self.pending_fit.remove(root);
         }
 
+        let (applied, already_applied) = self.resolve_and_store_rule(window, root);
+        let forced_size = applied
+            .as_ref()
+            .and_then(|a| a.size)
+            .filter(|_| !pending.size_forced);
+
         // Capture preferred size once; later updated only on
         // user resize-grab completion. Adoption sets its own
-        // restore size (the body rect).
-        if has_size && !is_fit && !is_fullscreen && adopted_sid.is_none() {
+        // restore size (the body rect). A size the rule forces this
+        // pass replaces the one committed here, so the follow-up
+        // commit at the rule size is the one captured.
+        if has_size && !is_fit && !is_fullscreen && adopted_sid.is_none() && forced_size.is_none() {
             self.stage.set_restore_size_if_missing(window, geo.size);
         }
-
-        let (applied, already_applied) = self.resolve_and_store_rule(window, root);
 
         // Resolved before positioning so centering math accounts
         // for the SSD title bar (decorations map gets populated
@@ -167,10 +173,7 @@ impl DriftWm {
             self.pending_fullscreen.remove(root);
             self.pending_fit.remove(root);
             Placement::Adopted
-        } else if let Some(ref applied) = applied
-            && let Some((w, h)) = applied.size
-            && !pending.size_forced
-        {
+        } else if let Some((w, h)) = forced_size {
             // One-shot: when a rule forces a size, first commit
             // arrives at the client's preferred size; configure with
             // the rule size and defer positioning/decoration/nav to
