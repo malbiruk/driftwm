@@ -307,7 +307,13 @@ impl XdgShellHandler for DriftWm {
                 .is_some()
                 && let Some(undo) = self.decoration_undo_plan(window, conv.rect)
             {
+                // The follow re-maps what it moves, which raises it; a close
+                // leaves the stack as it was.
+                let stack: Vec<StageWindow> = self.stage.windows().cloned().collect();
                 self.shift_fit_cluster(window, undo.worn, undo.opened, None);
+                for element in &stack {
+                    self.stage.raise(element);
+                }
                 conv.csd = undo.csd;
             }
             self.convert_to_suspended(window, &wl_surface, conv);

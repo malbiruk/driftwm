@@ -11,6 +11,7 @@ use driftwm::config::{
 use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::layout::snap::SnapRect;
 use driftwm::session::{self, SessionEntry};
+use driftwm::window_ext::WindowExt as _;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
@@ -878,6 +879,8 @@ struct Converted {
     stand_in: Rectangle<i32, Logical>,
     csd: bool,
     neighbour: Option<Point<i32, Logical>>,
+    /// The stack bottom to top, by app id.
+    stack: Vec<String>,
 }
 
 /// `"p"` closes through `close` into a stand-in.
@@ -900,6 +903,15 @@ fn converted(mut s: Stacked, close: impl FnOnce(&mut Stacked)) -> Converted {
         ),
         csd: stand_in.csd,
         neighbour: f.state().stage.position_of(&s.n),
+        stack: f
+            .state()
+            .stage
+            .windows()
+            .map(|w| match w.suspended() {
+                Some(_) => "stand-in".to_string(),
+                None => w.app_id_or_class().unwrap_or_default(),
+            })
+            .collect(),
     };
     f.state().dismiss_suspended(stand_in.id);
     converted
@@ -943,6 +955,33 @@ fn a_window_unmapped_before_it_closes_leaves_the_stand_in_it_opened_as() {
 fn unmap_then_close(s: &mut Stacked) {
     client_unmap(&mut s.f, s.id, &s.p_surface);
     client_close(&mut s.f, s.id, &s.p_surface);
+}
+
+/// The follow back re-maps the windows it moves; the close must not lift them,
+/// or the stand-in, over a window stacked above.
+#[test]
+fn a_stand_in_keeps_the_windows_place_in_the_stack() {
+    let cover_then_close = |s: &mut Stacked| {
+        map_window(&mut s.f, s.id, "x", (300, 200));
+        let x = window_by_app_id(&mut s.f, "x").unwrap();
+        let over_p = s.f.state().stage.position_of(&s.p).unwrap() + Point::from((200, 150));
+        s.f.state()
+            .map_window(StageWindow::Client(x), over_p, false);
+        client_close(&mut s.f, s.id, &s.p_surface);
+    };
+    let converted_from = |toggled: bool| {
+        converted(
+            n_docked_above_p(SUSPEND_ON_CLOSE, toggled),
+            cover_then_close,
+        )
+    };
+    let untoggled = converted_from(false);
+    assert_eq!(
+        untoggled.stack.last().map(String::as_str),
+        Some("x"),
+        "precondition: x on top"
+    );
+    assert_eq!(converted_from(true), untoggled);
 }
 
 /// [`n_docked_above_p`] for a `"p"` with no `decoration` rule that wears our
