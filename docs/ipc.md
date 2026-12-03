@@ -60,7 +60,12 @@ a fullscreen video the first time it writes. Reading is always safe; `camera` an
 `cursor` and `screenshot region --from-screen` use a third space, the global
 output layout: the one outputs advertise their positions in and slurp prints, in
 logical pixels from the layout's origin with Y pointing down. `cursor` also
-names the output the pointer is on, and reads the same on the lock screen.
+names the output the pointer is on, and its position and output read the same
+on the lock screen. Its `--json` reply adds `canvas`: the pointer's point on the
+canvas, Y-up like the positions above, so a script can put something where the
+pointer is. `camera` takes the numbers as they are, `move` once rounded to
+whole numbers. The lock screen covers the canvas, so `canvas` is left out while
+the session is locked.
 
 ### Sizes and the visual frame
 
@@ -211,7 +216,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 {"Ok":{"Camera":{"x":500.0,"y":300.0}}}
 {"Ok":{"Zoom":0.5}}
 {"Ok":{"Layout":"English (US)"}}    // or "us" for {"Layout":{"short":true}}
-{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}   // global output layout, screen space, Y-down
+{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}   // x, y: global output layout, Y-down; canvas: Y-up, absent while locked
 {"Ok":{"Focused":{"id":5,"app_id":"alacritty"}}}   // or {"Ok":{"Focused":null}}
 {"Ok":{"Position":{"x":100,"y":200}}}
 {"Ok":{"Size":{"width":800,"height":600}}}

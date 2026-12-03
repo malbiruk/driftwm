@@ -33,7 +33,7 @@ pub enum Request {
         short: bool,
     },
     /// The pointer in the global output layout (screen space, not canvas), plus
-    /// the output it is on.
+    /// the output it is on and, unless the session is locked, its canvas point.
     Cursor,
     State,
     /// The effective keyboard, tap, mouse, gesture and touch bindings: built-in
@@ -160,6 +160,10 @@ pub enum Response {
         x: f64,
         y: f64,
         output: String,
+        /// Absent while the session is locked: the lock screen covers the
+        /// canvas, so the pointer has no place on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        canvas: Option<CanvasPoint>,
     },
     /// Boxed so the whole-state snapshot doesn't bloat every other (tiny)
     /// reply variant. Serde-transparent, so the wire shape is unchanged.
@@ -232,6 +236,13 @@ pub struct BindingsInfo {
     /// Touchscreen gestures (`[touch]`); their triggers carry no modifiers.
     #[serde(default)]
     pub touch: Vec<BindingInfo>,
+}
+
+/// A canvas point, Y-up: the convention `move`, `camera` and window rules take.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CanvasPoint {
+    pub x: f64,
+    pub y: f64,
 }
 
 /// The focused window in a [`Response::Focused`] reply.
@@ -687,6 +698,13 @@ mod tests {
                 x: 2600.5,
                 y: 12.0,
                 output: "DP-1".into(),
+                canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+            }),
+            Ok(Response::Cursor {
+                x: 2600.5,
+                y: 12.0,
+                output: "DP-1".into(),
+                canvas: None,
             }),
             Ok(Response::State(Box::new(sample_state()))),
             Ok(Response::Bindings(BindingsInfo {
@@ -793,6 +811,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(older.pid, None);
+    }
+
+    /// The documented `cursor` reply: `canvas` nests as an `{x, y}` object, is
+    /// left out entirely while locked, and a reply without it still parses.
+    #[test]
+    fn cursor_canvas_wire_contract() {
+        let reply: Reply = Ok(Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+        });
+        assert_eq!(
+            serde_json::to_string(&reply).unwrap(),
+            r#"{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}"#
+        );
+
+        let locked: Reply = Ok(Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: None,
+        });
+        let json = serde_json::to_string(&locked).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}"#
+        );
+
+        let parsed: Reply = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, locked);
     }
 
     /// The documented wire contract for `mode`: `Fit`/`Fill` serialize to those

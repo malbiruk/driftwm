@@ -212,7 +212,11 @@ pub enum Msg {
     /// Print the pointer position in the global output layout (logical pixels,
     /// Y-down, the space slurp prints) and the output it is on.
     ///
-    /// `--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}`.
+    /// `--json` also carries `canvas`, the pointer's point on the canvas in the
+    /// Y-up convention `move` and `camera` take (`move` wants whole numbers).
+    /// It is left out while the session is locked.
+    ///
+    /// `--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}`.
     Cursor,
     /// Run a config action, e.g. `action close-window`, `action switch-layout next`.
     ///
@@ -632,7 +636,8 @@ fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<(
         Response::Camera { x, y } => writeln!(out, "{x} {y}"),
         Response::Zoom(zoom) => writeln!(out, "{zoom}"),
         Response::Layout(layout) => writeln!(out, "{layout}"),
-        Response::Cursor { x, y, output } => writeln!(out, "{x} {y} {output}"),
+        // Scripts split this line on spaces; the canvas point is `--json` only.
+        Response::Cursor { x, y, output, .. } => writeln!(out, "{x} {y} {output}"),
         Response::Focused(Some(w)) => {
             writeln!(
                 out,
@@ -759,8 +764,9 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::super::protocol::{
-        BindingInfo, BindingsInfo, CanvasLayerInfo, OutputFullscreen, OutputInfo, OutputPinned,
-        Request, Response, ScreenshotTarget, StateInfo, WindowInfo, WindowMode, WindowSelector,
+        BindingInfo, BindingsInfo, CanvasLayerInfo, CanvasPoint, OutputFullscreen, OutputInfo,
+        OutputPinned, Request, Response, ScreenshotTarget, StateInfo, WindowInfo, WindowMode,
+        WindowSelector,
     };
     use super::{Msg, ShotTarget, StdoutCapture, parse_region, print_response, to_request};
 
@@ -1315,5 +1321,16 @@ mod tests {
              touch\n  \
              1-finger-swipe [on-canvas] = pan-viewport\n"
         );
+    }
+
+    #[test]
+    fn cursor_plain_text_leaves_the_canvas_point_out() {
+        let cursor = Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+        };
+        assert_eq!(plain_text(cursor), "2600.5 12 DP-1\n");
     }
 }

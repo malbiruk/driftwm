@@ -23,8 +23,8 @@ pub mod client;
 pub mod protocol;
 
 use self::protocol::{
-    BindingInfo, BindingsInfo, Event, OutputInfo, Reply, Request, Response, ScreenshotTarget,
-    StateInfo, WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, Reply, Request, Response,
+    ScreenshotTarget, StateInfo, WindowSelector, socket_path,
 };
 
 /// Reject a command line longer than this (without a newline) — bounds the
@@ -390,15 +390,22 @@ fn cmd_cursor(state: &mut DriftWm) -> Reply {
         let os = crate::state::output_state(&output);
         (os.camera, os.zoom, os.layout_position)
     };
-    let screen = if state.session_lock.is_locked() {
-        location
+    let (screen, canvas) = if state.session_lock.is_locked() {
+        (location, None)
     } else {
-        driftwm::canvas::canvas_to_screen(driftwm::canvas::CanvasPos(location), camera, zoom).0
+        (
+            driftwm::canvas::canvas_to_screen(driftwm::canvas::CanvasPos(location), camera, zoom).0,
+            Some(CanvasPoint {
+                x: location.x,
+                y: -location.y,
+            }),
+        )
     };
     Ok(Response::Cursor {
         x: origin.x as f64 + screen.x,
         y: origin.y as f64 + screen.y,
         output: output.name(),
+        canvas,
     })
 }
 

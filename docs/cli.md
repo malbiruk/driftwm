@@ -348,7 +348,9 @@ driftwm msg cursor
 
 Print the pointer position in the global output layout (logical pixels, Y-down, the space slurp prints) and the output it is on.
 
-`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}`.
+`--json` also carries `canvas`, the pointer's point on the canvas in the Y-up convention `move` and `camera` take (`move` wants whole numbers). It is left out while the session is locked.
+
+`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}`.
 
 ```bash
 driftwm msg --json cursor
