@@ -112,8 +112,9 @@ restore_windows = true
 Every eligible open window is saved as you go, about a second after the canvas
 changes — pan and zoom take a longer five seconds, since a camera moves
 constantly and costs little to lose. On the next launch they come back as
-dormant suspended windows at the positions they were at; nothing auto-launches,
-you relaunch each one same as any other suspended window (or leave it be).
+dormant suspended windows at the positions they were at, and you relaunch each
+one same as any other suspended window (or leave it be). To have them relaunch
+by themselves, see [Relaunching at session start](#relaunching-at-session-start).
 
 Nothing extra is saved when the compositor exits, so a logout, a `kill -9` and a
 crash all restore whatever that rolling save last held — up to about a second of
@@ -151,6 +152,42 @@ Two things to keep in mind:
 - **Key the rule on `app_id`.** Saved records carry no title, so a `title`
   criterion narrows only what gets *saved*; on the way back the rule is read
   off `app_id` alone, and decides for every saved window of that app.
+
+### Relaunching at session start
+
+```toml
+[session]
+restore_windows = "relaunch"
+```
+
+With `"relaunch"`, windows are saved and restored exactly as with `true`, and
+every restored stand-in then relaunches by itself as the session starts. The
+stand-ins you made on purpose, with `suspend-window` or `suspend_on_close`,
+still wait for you. A stand-in whose launch brings no window back stays a
+stand-in and is tried again at the next start.
+
+Windows of one app start one after another; different apps start together. A
+window that answers its relaunch takes its stand-in's place without moving the
+view, and one that matches no stand-in opens like any new window. An app that
+ignores the activation token and takes longer than 5 seconds to open its window
+is matched to none: its window opens as a new one and the stand-in stays, so at
+the next start both come back. Give such an app a rule with
+`restore_windows = true` as well.
+
+Each window gets one launch, so an app that reopens its own windows (a browser
+set to restore its last session) ends up with extra ones: give that app a rule
+with `restore_windows = true`. An app also listed in `autostart` opens twice, so
+pick one of the two.
+
+The rule works both ways here too: `"relaunch"` for the session with a `true`
+rule for the apps that should wait, or `true` for the session with a
+`"relaunch"` rule for the few that should start by themselves.
+
+```toml
+[[window_rules]]
+app_id          = "firefox"
+restore_windows = true   # restores its own windows
+```
 
 ## `restore_camera`
 

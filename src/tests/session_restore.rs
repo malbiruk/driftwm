@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use driftwm::config::Config;
+use driftwm::config::{Config, RestoreWindows};
 use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope, SessionOutput};
 use smithay::utils::{Point, Rectangle, SERIAL_COUNTER, Size};
@@ -858,7 +858,7 @@ fn restore_flip_on_drops_carried_quit_for_relaunched_app() {
     map_at(&mut f, id, "onlyquit", (400, 300), (300, 300));
 
     // Config hot-reload flips restore on; the next flush records the live windows.
-    f.state().config.session.restore_windows = true;
+    f.state().config.session.restore_windows = RestoreWindows::StandIn;
     f.state().session_store_write_now();
 
     // The app is written exactly once (the live window), not duplicated by the
@@ -909,7 +909,7 @@ fn restore_flip_on_preserves_unrelaunched_carried_quit() {
     map_at(&mut f, id, "appa", (400, 300), (300, 300));
 
     // Flip restore on, then quit.
-    f.state().config.session.restore_windows = true;
+    f.state().config.session.restore_windows = RestoreWindows::StandIn;
     f.state().session_store_write_now();
 
     let after = session::read(&path);

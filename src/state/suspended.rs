@@ -242,6 +242,11 @@ impl DriftWm {
                 deadline: now + RELAUNCH_TTL,
             },
         );
+        // A stand-in gets one launch whoever starts it, so a hand relaunch takes
+        // it off the start-up queue.
+        self.session_store
+            .startup_relaunches
+            .retain(|&queued| queued != id);
 
         let (command, env) =
             relaunch_command_and_env(&argv, token.as_str(), &self.config.child_env);
@@ -262,6 +267,7 @@ impl DriftWm {
     fn cancel_pending_relaunch(&mut self, id: SuspendedId) {
         if let Some(pending) = self.pending_relaunches.remove(&id) {
             self.xdg_activation_state.remove_token(&pending.token);
+            self.advance_startup_relaunches();
         }
     }
 
@@ -287,6 +293,7 @@ impl DriftWm {
         }
         // A reverted label needs a redraw.
         self.mark_all_dirty();
+        self.advance_startup_relaunches();
     }
 
     /// The suspended window a freshly-mapped relaunched `window` should adopt,

@@ -29,7 +29,8 @@ use defaults::{
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, non_negative, parse_backend_config,
     parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
-    parse_output_rule, parse_pattern, parse_window_rule, positive_or_default,
+    parse_output_rule, parse_pattern, parse_restore_windows, parse_window_rule,
+    positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -138,10 +139,11 @@ pub struct SessionConfig {
     /// leaves a suspended window behind instead of destroying the window.
     /// Overridable per window rule. Read at close time, so hot-reload applies.
     pub suspend_on_close: bool,
-    /// When true, eligible windows are serialized into the rolling durable save
-    /// and materialized as suspended windows on the next launch. Read at use, so
-    /// hot-reload applies.
-    pub restore_windows: bool,
+    /// Unless `Off`, eligible windows are serialized into the rolling durable
+    /// save and materialized as suspended windows on the next launch, and
+    /// `Relaunch` relaunches them at session start. Read at use, so hot-reload
+    /// applies to what the next save and launch do.
+    pub restore_windows: RestoreWindows,
     /// When true, each output's camera and zoom are seeded from the durable
     /// session on the next launch. Read at load time, so a mid-session flip
     /// takes effect on the next launch, not immediately.
@@ -1130,12 +1132,21 @@ impl Config {
                 .collect(),
         };
 
+        let restore_windows = match raw.session.restore_windows.map(parse_restore_windows) {
+            None => RestoreWindows::StandIn,
+            Some(Ok(mode)) => mode,
+            Some(Err(other)) => {
+                warn_and_collect!("config: unknown restore_windows '{other}', using true");
+                RestoreWindows::StandIn
+            }
+        };
+
         let config = Self {
             mod_key,
             focus_follows_mouse: raw.focus_follows_mouse.unwrap_or(false),
             session: SessionConfig {
                 suspend_on_close: raw.session.suspend_on_close.unwrap_or(false),
-                restore_windows: raw.session.restore_windows.unwrap_or(true),
+                restore_windows,
                 restore_camera: raw.session.restore_camera.unwrap_or(true),
                 restore_bookmarks: raw.session.restore_bookmarks.unwrap_or(true),
             },

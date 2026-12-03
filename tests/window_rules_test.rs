@@ -1,7 +1,7 @@
 use driftwm::config::{
     AppliedWindowRule, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, DecorationConfig, DecorationMode,
-    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, WidgetKind, WindowRule,
-    effective_blur, effective_opacity, glob_matches,
+    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, RestoreWindows,
+    WidgetKind, WindowRule, effective_blur, effective_opacity, glob_matches,
 };
 
 fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
@@ -760,14 +760,14 @@ fn restore_windows_parses_and_merges_last_wins() {
             .resolve_window_rules("myapp", "")
             .unwrap()
             .restore_windows,
-        Some(true)
+        Some(RestoreWindows::StandIn)
     );
     assert_eq!(
         config
             .resolve_window_rules("otherapp", "")
             .unwrap()
             .restore_windows,
-        Some(false)
+        Some(RestoreWindows::Off)
     );
 }
 

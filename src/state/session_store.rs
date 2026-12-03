@@ -30,6 +30,7 @@ use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{Chrome, ScreenPos, content_to_rule, rule_to_internal, screen_to_canvas};
+use driftwm::config::RestoreWindows;
 use driftwm::desktop_entry::AppIdentity;
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope, SessionOutput};
 use driftwm::window_ext::WindowExt;
@@ -96,6 +97,12 @@ pub struct SessionStore {
     /// while nothing else holds focus, so an off-screen boot defers the record
     /// to the next one instead of erasing it.
     pub(crate) restore_focus: Option<SuspendedId>,
+    /// Restored stand-ins still to relaunch at session start, in materialize
+    /// order. Filled once by `load_session`; nothing adds to it afterwards.
+    pub(crate) startup_relaunches: Vec<SuspendedId>,
+    /// Set by [`DriftWm::start_restored_relaunches`]. Until then nothing
+    /// launches: `load_session` runs before the display is in `child_env`.
+    pub(crate) startup_relaunches_begun: bool,
     /// Per-output camera/zoom as of the last viewport motion that armed the
     /// debounce — the baseline [`DriftWm::session_store_watch_cameras`] diffs
     /// against. Keyed by output name, and dropped there on the first iteration
@@ -163,11 +170,19 @@ impl DriftWm {
             .collect();
         let (materialize, carried) = session::partition_for_restore(entries, |e| {
             self.resolve_restore_windows_for_record(&e.app_id)
+                .restores()
         });
         self.session_store.carried_forward = carried;
         for entry in materialize {
             let held_focus = entry.focused;
+            // A stand-in made on purpose waits for the user, whatever the flag.
+            let relaunch = entry.origin == Origin::Quit
+                && self.resolve_restore_windows_for_record(&entry.app_id)
+                    == RestoreWindows::Relaunch;
             let sid = self.materialize_entry(entry);
+            if relaunch {
+                self.session_store.startup_relaunches.push(sid);
+            }
             // Last flag wins: a hand-edited file with several entries flagged
             // resolves to the last one, not the first. This build's own writes
             // never produce more than one.
@@ -257,6 +272,50 @@ impl DriftWm {
         }
         self.session_store.restore_focus = None;
         self.set_suspended_focus(id, SERIAL_COUNTER.next_serial());
+    }
+
+    /// Begin relaunching the stand-ins `load_session` restored under
+    /// `restore_windows = "relaunch"`. Called once, from the event loop, when
+    /// the display and `DISPLAY` are in `child_env` for the apps to reach.
+    pub fn start_restored_relaunches(&mut self) {
+        self.session_store.startup_relaunches_begun = true;
+        self.advance_startup_relaunches();
+    }
+
+    /// Launch every queued restored stand-in whose app has no relaunch in
+    /// flight; run again whenever a pending relaunch ends. Each stand-in gets
+    /// one launch, so one gone from the stage just leaves the queue, and
+    /// `relaunch_suspended` takes off one relaunched by hand.
+    ///
+    /// One app relaunches one window at a time. With several relaunches of one
+    /// app pending, a window that shows its activation token only after its
+    /// first sized commit is first adopted by `app_id` into the oldest stand-in
+    /// and then moved by its token into its own, leaving a slot empty. A single
+    /// pending relaunch per app makes both the token and the `app_id` fallback
+    /// exact.
+    pub(crate) fn advance_startup_relaunches(&mut self) {
+        if !self.session_store.startup_relaunches_begun {
+            return;
+        }
+        let queue = std::mem::take(&mut self.session_store.startup_relaunches);
+        let mut waiting = Vec::new();
+        for id in queue {
+            let Some(standin) = self.find_suspended(id) else {
+                continue;
+            };
+            let app_pending = self.pending_relaunches.keys().any(|&pending| {
+                self.find_suspended(pending)
+                    .is_some_and(|s| s.identity.app_id == standin.identity.app_id)
+            });
+            if app_pending {
+                waiting.push(id);
+                continue;
+            }
+            // `false` is an app with nothing to launch: it is logged, and the
+            // stand-in stays dormant.
+            self.relaunch_suspended(id);
+        }
+        self.session_store.startup_relaunches = waiting;
     }
 
     /// Per-output cameras to restore on connect: the durable fresh-boot seed
@@ -592,7 +651,7 @@ impl DriftWm {
     /// The effective `restore_windows` for `(app_id, title)`: a matching window
     /// rule's override wins, else the global default. Resolved live (not the
     /// stamped applied rule) so a hot-reload takes effect on the next write.
-    fn resolve_restore_windows(&self, app_id: &str, title: &str) -> bool {
+    fn resolve_restore_windows(&self, app_id: &str, title: &str) -> RestoreWindows {
         self.config
             .resolve_window_rules(app_id, title)
             .and_then(|r| r.restore_windows)
@@ -607,7 +666,7 @@ impl DriftWm {
     /// as a stand-in that saves itself again every cycle. A rule with no
     /// `app_id` can't be keyed to a record and is skipped, rather than left to
     /// answer for every app. Last match wins, as in `resolve_window_rules`.
-    fn resolve_restore_windows_for_record(&self, app_id: &str) -> bool {
+    fn resolve_restore_windows_for_record(&self, app_id: &str) -> RestoreWindows {
         self.config
             .window_rules
             .iter()
@@ -629,7 +688,7 @@ impl DriftWm {
         }
         let app_id = window.app_id_or_class().unwrap_or_default();
         let title = window.window_title().unwrap_or_default();
-        if !self.resolve_restore_windows(&app_id, &title) {
+        if !self.resolve_restore_windows(&app_id, &title).restores() {
             return None;
         }
         let identity = self.resolve_identity(&app_id)?;

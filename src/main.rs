@@ -401,23 +401,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // waitpid() during session setup.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
 
-    // Defer autostart so the event loop is running first — GTK apps (swaync)
-    // need Wayland event processing before they connect.
+    // Defer everything launched at startup so the event loop is running first —
+    // GTK apps (swaync) need Wayland event processing before they connect. By
+    // then the display and `DISPLAY` are in `child_env` and children are
+    // reaped, which the restored relaunches need as much as autostart does.
     let autostart = data.autostart.clone();
-    if !autostart.is_empty() {
-        event_loop.handle().insert_source(
-            smithay::reexports::calloop::timer::Timer::from_duration(
-                std::time::Duration::from_millis(100),
-            ),
-            move |_, _, data: &mut DriftWm| {
-                for cmd in &autostart {
-                    tracing::info!("Autostart: {cmd}");
-                    state::spawn_command(cmd, &data.config.child_env);
-                }
-                smithay::reexports::calloop::timer::TimeoutAction::Drop
-            },
-        )?;
-    }
+    event_loop.handle().insert_source(
+        smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_millis(
+            100,
+        )),
+        move |_, _, data: &mut DriftWm| {
+            data.start_restored_relaunches();
+            for cmd in &autostart {
+                tracing::info!("Autostart: {cmd}");
+                state::spawn_command(cmd, &data.config.child_env);
+            }
+            smithay::reexports::calloop::timer::TimeoutAction::Drop
+        },
+    )?;
 
     tracing::info!("Starting event loop — launch apps with: WAYLAND_DISPLAY={socket_name} <app>");
     let run_result = event_loop.run(None, &mut data, |data| {
