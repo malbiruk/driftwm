@@ -79,9 +79,13 @@ it screen-sized regardless of zoom level).
 
 The two velocities are measured on each output between the frames it draws,
 as a speed per second, so a shader looks the same on a 60 Hz and a 144 Hz
-monitor. Both are exactly zero while the view is still. `u_camera` is the
-viewport's top-left, so a zoom anchored anywhere else moves it too:
-`u_camera_velocity` is non-zero during a zoom, not only during a pan.
+monitor. When the view stops, they keep their last value for a moment (four
+refresh intervals, and at least 50 ms), so a pan doesn't flicker to zero
+between two touchpad events, then read exactly zero until the view moves
+again. A view that jumps in one frame, such as a bookmark jump with
+`camera_speed = 1`, reads as a short burst of speed for that moment.
+`u_camera` is the viewport's top-left, so a zoom anchored anywhere else moves
+it too: `u_camera_velocity` is non-zero during a zoom, not only during a pan.
 
 ## Output
 
@@ -156,7 +160,7 @@ void main() {
   `u_time`, unless `animate_fps` caps the rate.
 - **Motion-driven shaders**: a shader that reads `u_camera_velocity` or
   `u_zoom_velocity` but not `u_time` re-renders only while the view moves, plus
-  one frame to draw the velocities back at zero once it stops.
+  once more when the velocities fall back to zero a moment after it stops.
 - **Zoom-aware shaders**: declare `uniform float u_zoom;` to react to viewport
   zoom. Common pattern: divide canvas-pixel sizes by `u_zoom` to keep features
   the same screen size at any zoom level (e.g. `DOT_RADIUS / u_zoom`).
