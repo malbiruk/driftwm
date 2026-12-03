@@ -7,10 +7,12 @@
 //! `#[ignore]`d out of the default lane (needs Mesa's surfaceless EGL,
 //! self-skipping when that is missing); each scenario takes [`gl::lock`] first.
 
+use std::time::{Duration, Instant};
+
 use image::RgbaImage;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
-use smithay::utils::{Physical, Scale, Size};
+use smithay::utils::{Physical, Point, Scale, Size};
 
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -219,6 +221,112 @@ fn the_frost_sees_backdrop_a_pad_without_the_output_scale_would_miss() {
              {edge} against a centre of {centre}"
         );
     }
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// Red and green stripes, for [`frost_bounds`] to find the frost by, and a blue
+/// that glows with the camera's speed: full from 100 canvas px/s up.
+fn velocity_glow_shader() -> String {
+    "precision highp float;\n\
+     varying vec2 v_coords;\n\
+     uniform vec2 u_camera_velocity;\n\
+     void main() {\n\
+     \x20   float s = step(0.5, fract(v_coords.x * 100.0));\n\
+     \x20   float glow = clamp(length(u_camera_velocity) / 100.0, 0.0, 1.0);\n\
+     \x20   gl_FragColor = vec4(s, s, glow, 1.0);\n\
+     }\n"
+    .to_string()
+}
+
+/// One frame the way a backend draws it at `now`: the view velocity sampled
+/// before composing, and the view it drew recorded after.
+fn drawn_frame(f: &mut Fixture, output: &Output, now: Instant) -> RgbaImage {
+    crate::render::prepare_background_frame(f.state(), output, now);
+    let img = live_frame(f, output);
+    let (camera, zoom) = f.state().world_view(output);
+    let mut os = crate::state::output_state(output);
+    os.last_rendered_camera = camera;
+    os.last_rendered_zoom = zoom;
+    img
+}
+
+fn frost_glow(img: &RgbaImage) -> u8 {
+    let (x0, y0, x1, y1) = frost_bounds(img);
+    img.get_pixel((x0 + x1) / 2, (y0 + y1) / 2)[2]
+}
+
+/// The view stops a few frames before a velocity background draws its reading
+/// back at zero, and the frost has to follow the background there: at
+/// `animate_blur_fps = 0` nothing else ever redraws it, so the window would keep
+/// the glow of the last pan over a background long gone dark.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_frost_over_a_velocity_background_settles_with_the_view() {
+    let _gl = gl::lock();
+    let Some(renderer) = gl::surfaceless_renderer("frost over a settling velocity") else {
+        return;
+    };
+    let temp = TempDir::new();
+    let shader = temp.path().join("velocity_glow.glsl");
+    std::fs::write(&shader, velocity_glow_shader()).unwrap();
+
+    let mut f = Fixture::with_config(super::config(&config_toml(
+        shader.to_str().unwrap(),
+        5,
+        1.5,
+    )));
+    let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), SCALE);
+    install_with_blur(&mut f, renderer);
+
+    let client = f.add_client();
+    let pixels =
+        super::render_pixels::solid_bgra(WINDOW_PHYSICAL.0, WINDOW_PHYSICAL.1, GHOST_BGRA, false);
+    super::map_window_shm(
+        &mut f,
+        client,
+        "frosted",
+        WINDOW_LOGICAL,
+        WINDOW_PHYSICAL,
+        &pixels,
+    );
+    super::tick_until_settled(&mut f);
+
+    let frame = Duration::from_millis(16);
+    let mut now = Instant::now();
+    let still = frost_glow(&drawn_frame(&mut f, &output, now));
+
+    for step in 1..=3 {
+        let camera = f.state().camera();
+        f.state()
+            .set_camera_on(&output, camera + Point::from((10.0, 0.0)));
+        now += frame;
+        let glow = frost_glow(&drawn_frame(&mut f, &output, now));
+        assert!(
+            glow >= 250,
+            "the frost glows on moving frame {step}, got {glow} against {still} at rest"
+        );
+    }
+
+    let mut settled = None;
+    for _ in 0..20 {
+        now += frame;
+        let img = drawn_frame(&mut f, &output, now);
+        if !crate::state::output_state(&output)
+            .view_velocity
+            .is_moving()
+        {
+            settled = Some(img);
+            break;
+        }
+    }
+    let img = settled.expect("the view velocity settles once the view stops");
+    assert_eq!(img.get_pixel(4, 4)[2], 0, "the background no longer glows");
+    let glow = frost_glow(&img);
+    assert!(
+        glow.abs_diff(still) <= 2,
+        "the frost settles with the background: {glow} against {still} at rest"
+    );
 
     uninstall_with_blur(&mut f, &output);
 }

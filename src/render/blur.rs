@@ -134,11 +134,18 @@ fn background_structure_changed(
 /// physical pixels — between two rounded values, and on those frames the
 /// backdrop would stand still while the windows slicing it moved.
 ///
+/// The view velocity belongs to it too: a background that reads it draws
+/// another picture at another reading, and the frame that settles the reading
+/// to zero leaves the camera where it was. Zero for any other background, so a
+/// reading it never draws re-blurs nothing.
+///
 /// The seed is NaN so a never-captured backdrop compares unequal to every view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewStamp {
     pub camera: Point<f64, Logical>,
     pub zoom: f64,
+    pub camera_velocity: Point<f64, Logical>,
+    pub zoom_velocity: f64,
 }
 
 impl ViewStamp {
@@ -146,6 +153,8 @@ impl ViewStamp {
         Self {
             camera: Point::from((f64::NAN, f64::NAN)),
             zoom: f64::NAN,
+            camera_velocity: Point::from((f64::NAN, f64::NAN)),
+            zoom_velocity: f64::NAN,
         }
     }
 }
@@ -1069,7 +1078,21 @@ pub(crate) fn process_blur_requests(
     let context_id = renderer.context_id();
     let output_name = output.name();
     let geom_gen = state.render.blur_geometry_generation;
-    let view = ViewStamp { camera, zoom };
+    let (camera_velocity, zoom_velocity) = if state.render.background_uses_velocity {
+        let os = crate::state::output_state(output);
+        (
+            os.view_velocity.camera_velocity(),
+            os.view_velocity.zoom_velocity(),
+        )
+    } else {
+        (Point::default(), 0.0)
+    };
+    let view = ViewStamp {
+        camera,
+        zoom,
+        camera_velocity,
+        zoom_velocity,
+    };
 
     // Where each request's own elements sit in `all_elements`, before any
     // splice. The range end is where "below this window" begins.
@@ -2624,6 +2647,8 @@ mod tests {
         ViewStamp {
             camera: Point::from((x, y)),
             zoom,
+            camera_velocity: Point::default(),
+            zoom_velocity: 0.0,
         }
     }
 
