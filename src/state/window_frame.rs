@@ -155,6 +155,14 @@ impl DriftWm {
         self.mark_all_dirty();
     }
 
+    /// Whether a pointer or touch grab is live. A drag re-places its cluster
+    /// from where it started on every motion, so a frame change made under one
+    /// has its neighbours' follow undone by the next motion.
+    pub(crate) fn grab_holds_the_layout(&self) -> bool {
+        self.seat.get_pointer().is_some_and(|p| p.is_grabbed())
+            || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
+    }
+
     /// Whether going back to the mode `window` opened with shows our bar: the
     /// bar it opened with, unless the app has since asked to draw its own and
     /// the decoration handler would take ours away for that, as it does for a

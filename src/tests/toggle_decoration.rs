@@ -24,7 +24,9 @@ use crate::ipc::protocol::{Request, Response};
 use crate::state::{DriftWm, StageWindow};
 
 use super::client::ClientId;
-use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_to, press, release, touch_down, touch_up,
+};
 use super::real::TempDir;
 use super::{
     FillRecord, FitPushRecord, Fixture, adopt_last_configure, config, map_window, park_view,
@@ -669,6 +671,32 @@ fn a_toggle_during_a_drag_does_nothing_and_works_after_the_release() {
     assert_docked(&mut f, &primary, &neighbour, "after the release");
 }
 
+/// A finger dragging a window holds the layout as a pointer drag does.
+#[test]
+fn a_toggle_during_a_touch_drag_does_nothing_and_works_after_the_lift() {
+    let Stacked { mut f, p, n, .. } = n_docked_above_p("", false);
+    let state = |f: &mut Fixture| (look(f, &p), window_position(f, &p), window_position(f, &n));
+    let loc = window_position(&mut f, &p);
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let on_bar = Point::from((f64::from(loc.x + 200), f64::from(loc.y) - bar / 2.0));
+    touch_down(&mut f, on_bar, 0);
+    assert!(
+        f.state().seat.get_touch().unwrap().is_grabbed(),
+        "precondition: dragging"
+    );
+    assert_focused(&mut f, &p);
+    let before = state(&mut f);
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    assert_eq!(state(&mut f), before, "during the drag");
+
+    touch_up(&mut f, 0);
+    toggle(&mut f, &DecorationMode::Minimal);
+    tick_until_settled(&mut f);
+    assert_eq!(look(&mut f, &p), reference(&DecorationMode::Minimal));
+    assert_docked(&mut f, &p, &n, "after the lift");
+}
+
 /// A `minimal` window `"p"` docked below a focused `"w"` centred on screen, and
 /// `"w"`'s client surface.
 fn p_docked_below_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
@@ -1220,6 +1248,62 @@ fn the_session_file_saves_a_toggled_window_gone_fullscreen_as_it_opened() {
     let saved = fullscreen(true);
     assert_eq!(saved.len(), 2, "precondition: both windows saved");
     assert_eq!(saved, fullscreen(false));
+}
+
+/// A drag re-places its cluster from where it started on every motion, which
+/// would undo a follow back: a window closing during one leaves the stand-in it
+/// wore, and the neighbour the drag carries stays docked to it.
+#[test]
+fn a_toggled_window_closing_during_a_drag_is_captured_as_worn() {
+    // Snapping off: it would pull the neighbour onto a stand-in within reach,
+    // hiding where the drag itself puts it.
+    let unsnapped = format!("{SUSPEND_ON_CLOSE}[snap]\nenabled = false\n");
+    let Stacked {
+        mut f,
+        id,
+        p_surface,
+        n,
+        ..
+    } = n_docked_above_p(&unsnapped, true);
+    let tmp = TempDir::new();
+    inject_cache(&mut f, &tmp, &["p"]);
+    let loc = window_position(&mut f, &n);
+    let on_n = Point::from((f64::from(loc.x + 200), f64::from(loc.y + 100)));
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, on_n);
+    // The default `move-snapped-windows` binding grabs on the press.
+    key_press(&mut f, KEY_LEFTALT);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    press(&mut f, &mouse, BTN_LEFT);
+    assert!(
+        f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "precondition: dragging"
+    );
+    pointer_to(&mut f, &mouse, on_n + Point::from((30.0, 0.0)));
+
+    client_close(&mut f, id, &p_surface);
+    pointer_to(&mut f, &mouse, on_n + Point::from((60.0, 0.0)));
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTALT);
+
+    let stand_in = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().cloned())
+        .expect("a stand-in took the window's place");
+    let gap = f.state().config.snap_gap;
+    let stand_in_frame = f
+        .state()
+        .snap_rect_for(&StageWindow::Suspended(stand_in.clone()))
+        .unwrap();
+    assert_eq!(
+        frame_gap(&frame(&mut f, &n), &stand_in_frame),
+        gap,
+        "the stand-in stays docked to the neighbour"
+    );
+    f.state().dismiss_suspended(stand_in.id);
 }
 
 /// A pin closing itself has no frame on the canvas for its neighbours to

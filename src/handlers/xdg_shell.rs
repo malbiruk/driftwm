@@ -300,10 +300,12 @@ impl XdgShellHandler for DriftWm {
             );
             // A toggle ends with the window: the stand-in takes the opened frame
             // and neighbours follow back. A window with no canvas frame (a pin
-            // closing itself) can't carry the follow out and is captured as worn.
-            if self
-                .snap_rect_for(&StageWindow::Client(window.clone()))
-                .is_some()
+            // closing itself) can't carry the follow out, nor can one closing
+            // under a drag, so either is captured as worn.
+            if !self.grab_holds_the_layout()
+                && self
+                    .snap_rect_for(&StageWindow::Client(window.clone()))
+                    .is_some()
                 && let Some(undo) = self.decoration_undo_plan(window, conv.rect)
             {
                 // The follow re-maps what it moves, which raises it; a close

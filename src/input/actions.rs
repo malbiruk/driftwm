@@ -804,7 +804,7 @@ impl DriftWm {
     /// lose the switch or be re-measured, and a drag re-places its cluster from
     /// the start on every motion, undoing the neighbours' follow.
     fn decoration_toggle_target(&self) -> Option<Window> {
-        if self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {
+        if self.grab_holds_the_layout() {
             return None;
         }
         self.focused_window().filter(|w| {
