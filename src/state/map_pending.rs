@@ -26,6 +26,7 @@ use crate::state::{
     AdoptOrigin, DriftWm, FocusTarget, NavZoom, StageWindow, SuspendedId, clamp_pin_frame,
     output_logical_size, output_state,
 };
+use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// What a toplevel gathers before its placement pass. `pending_fit` /
 /// `pending_fullscreen` stay outside it: they keep queueing while a deferred
@@ -243,7 +244,15 @@ impl DriftWm {
         {
             self.enforce_below_windows();
             self.stage.drop_from_focus_history(window);
-            if let Some(prev) = self.stage.focus_history().first().cloned() {
+            // A widget's own map never focuses it, so the keyboard is its to
+            // hand on only if something focused it before this rule matched.
+            // Otherwise it stays put: the history's head is the last normal
+            // window, not the pinned window, modal dialog or on-demand layer
+            // that may hold the keyboard now.
+            let held_focus = self
+                .window_focus_surface()
+                .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
+            if held_focus && let Some(prev) = self.stage.focus_history().first().cloned() {
                 let serial = SERIAL_COUNTER.next_serial();
                 let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
                 self.set_window_focus(focus, serial);
