@@ -1247,8 +1247,9 @@ pub struct DriftWm {
     /// Set while a held-back press replays as a click: binding lookups answer none.
     pub replaying_press: bool,
 
-    /// Buttons whose held-back press was dropped while down: the press never
-    /// reached smithay, so the release goes nowhere, even through a grab.
+    /// Buttons whose held-back press was dropped (or lost to a VT switch) while
+    /// down: the press never reached smithay, so the release goes nowhere, even
+    /// through a grab.
     pub unsent_buttons: HashSet<u32>,
 
     /// Timer for the deferred click-navigate pan. The pan waits out the

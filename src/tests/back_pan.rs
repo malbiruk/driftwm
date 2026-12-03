@@ -214,10 +214,10 @@ fn a_back_drag_ended_by_another_buttons_release_sends_no_back_release() {
     assert!(!grabbed(&mut f));
 }
 
-/// Likewise for a pan that started on the press, over empty canvas, with the
-/// pointer back on the window by the time Back lifts.
+/// A bare-left pan on empty canvas replaces the Back pan; with the pointer
+/// back on the window by the time Back lifts, the client still sees no release.
 #[test]
-fn a_canvas_pan_ended_by_another_buttons_release_sends_no_back_release() {
+fn a_left_pan_replacing_a_back_pan_leaves_no_back_release_for_the_client() {
     let (mut f, id, _) = browser(BACK_PANS, 1.0);
     pointer_to(&mut f, &FakeDevice::mouse(), Point::from((1000.0, 700.0)));
 
