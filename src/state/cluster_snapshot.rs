@@ -177,11 +177,18 @@ impl ClusterResizeSnapshot {
             let Some(element) = m.window.resolve(stage) else {
                 continue;
             };
-            // Shifting a member re-anchors it, invalidating any fill restore point.
-            stage.clear_fill(&element);
             let new_pos = m.initial_pos + Point::from((*dx, *dy));
-            if stage.position_of(&element) != Some(new_pos) {
+            let old_pos = stage.position_of(&element);
+            if old_pos != Some(new_pos) {
                 moved.push(element.clone());
+            }
+            // A push moves the member whole, so its fit and fill records move
+            // with it. Measured from where this call found it: a drag re-maps
+            // from `initial_pos` every tick.
+            if let Some(old) = old_pos
+                && old != new_pos
+            {
+                stage.translate_fit_and_fill(&element, new_pos - old);
             }
             stage.map(element, new_pos);
         }

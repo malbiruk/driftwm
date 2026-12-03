@@ -13,7 +13,7 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 use super::{
-    Fixture, TICK, adopt_last_configure, client_sees_maximized, map_top_panel, settle,
+    Fixture, TICK, adopt_last_configure, client_sees_maximized, map_top_panel, park_view, settle,
     window_by_app_id,
 };
 
@@ -57,19 +57,6 @@ fn origin_view(f: &mut Fixture) {
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));
-    });
-}
-
-/// Park the viewport at `camera`/`zoom` with nothing in flight. Mapping a
-/// window arms a navigation, so any test that later runs an animation to a
-/// standstill has to disarm that first or it settles somewhere else.
-fn park_view(f: &mut Fixture, camera: Point<f64, Logical>, zoom: f64) {
-    f.state().with_output_state(|os| {
-        os.camera = camera;
-        os.camera_target = None;
-        os.zoom = zoom;
-        os.zoom_target = None;
-        os.zoom_animation_anchor = None;
     });
 }
 

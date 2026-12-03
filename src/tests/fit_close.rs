@@ -7,6 +7,7 @@
 use driftwm::config::Action;
 use driftwm::desktop_entry::DesktopEntryCache;
 use smithay::desktop::Window;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -15,7 +16,8 @@ use crate::state::StageWindow;
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, map_window, settle, tick_until_settled, window_by_app_id,
+    Fixture, adopt_last_configure, end_grab, install_client_resize_grab, map_window, motion,
+    park_view, settle, tick_until_settled, window_by_app_id,
 };
 
 /// Map `app_id` at `size` and park it at canvas `pos`.
@@ -104,6 +106,65 @@ fn closing_a_snapped_fit_window_pulls_its_neighbour_back() {
     assert!(
         f.state().window_animations.generation_of(eid).is_some(),
         "and it slides back rather than jumping"
+    );
+}
+
+/// After the fit, a drag on the left neighbour's right edge pushes the fit
+/// window right, wavering on the way. The close finds the cluster around where
+/// the window was pushed to: the left neighbour comes back to where it docked,
+/// the right one to where it docked plus the push.
+#[test]
+fn closing_a_snapped_fit_window_a_drag_pushed_pulls_its_neighbours_back() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let gap = f.state().config.snap_gap as i32;
+    let id = f.add_client();
+    let (left_surface, left) = map_at(&mut f, id, "left", (400, 300), (400, 300));
+    let (surface, primary) = map_at(&mut f, id, "primary", (400, 300), (800 + gap, 300));
+    let (_, right) = map_at(&mut f, id, "right", (300, 300), (1200 + 2 * gap, 300));
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    let docked = (position(&mut f, &left), position(&mut f, &right));
+    fit_and_settle(&mut f, id, &surface, true, &primary);
+    assert_ne!(
+        (position(&mut f, &left), position(&mut f, &right)),
+        docked,
+        "precondition: the fit pushed both neighbours aside"
+    );
+    // The fit pushed the left neighbour off screen; the grab needs its edge on.
+    park_view(&mut f, Point::from((-500.0, 0.0)), 1.0);
+    let edge_x = f64::from(position(&mut f, &left).x + 400);
+    let edge = ResizeEdge::Right;
+    let cluster = f
+        .state()
+        .cluster_snapshot_for_resize(&StageWindow::Client(left.clone()), edge);
+    install_client_resize_grab(
+        &mut f,
+        &left,
+        edge,
+        Point::from((edge_x, 450.0)),
+        output,
+        cluster,
+    );
+    let before = position(&mut f, &primary);
+    for dx in [50.0, 100.0, 80.0, 120.0] {
+        motion(&mut f, Point::from((edge_x + dx, 450.0)));
+    }
+    end_grab(&mut f);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &left_surface);
+    let pushed_by = position(&mut f, &primary) - before;
+    assert_eq!(
+        pushed_by,
+        Point::from((120, 0)),
+        "precondition: the drag pushed the fit window"
+    );
+
+    client_close(&mut f, id, &surface);
+
+    assert_eq!(
+        (position(&mut f, &left), position(&mut f, &right)),
+        (docked.0, docked.1 + pushed_by)
     );
 }
 

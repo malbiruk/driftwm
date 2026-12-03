@@ -225,7 +225,7 @@ pub fn resolve_cluster_shifts(
     (shifts, new_bonds)
 }
 
-fn translate_rect(r: &SnapRect, dx: i32, dy: i32) -> SnapRect {
+pub(crate) fn translate_rect(r: &SnapRect, dx: i32, dy: i32) -> SnapRect {
     SnapRect {
         x_low: r.x_low + dx as f64,
         x_high: r.x_high + dx as f64,

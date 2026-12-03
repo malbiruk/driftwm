@@ -16,6 +16,7 @@ mod tests;
 
 pub use element::StageElement;
 
+use crate::layout::cluster::translate_rect;
 use crate::layout::snap::SnapRect;
 use smithay::utils::{Logical, Point, Size};
 use std::collections::BTreeMap;
@@ -636,6 +637,27 @@ impl<W: StageElement> Stage<W> {
     {
         if let Some(e) = self.entry_mut(window) {
             e.fill_saved = None;
+        }
+    }
+
+    /// Move `window`'s fit push and fill records by `by`, for a window a
+    /// neighbour's frame pushed: the push moves it whole, so what it was fit or
+    /// filled into moves with it. The pre-fill size and the output stay.
+    pub fn translate_fit_and_fill<Q>(&mut self, window: &Q, by: Point<i32, Logical>)
+    where
+        W: PartialEq<Q>,
+    {
+        let Some(e) = self.entry_mut(window) else {
+            return;
+        };
+        if let Some(push) = &mut e.fit_push {
+            push.fitted = translate_rect(&push.fitted, by.x, by.y);
+            push.home = translate_rect(&push.home, by.x, by.y);
+        }
+        if let Some(fill) = &mut e.fill_saved {
+            fill.pre_fill_position += by;
+            fill.filled_at += by;
+            fill.viewport_bounds = translate_rect(&fill.viewport_bounds, by.x, by.y);
         }
     }
 

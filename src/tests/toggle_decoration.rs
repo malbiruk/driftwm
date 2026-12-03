@@ -27,8 +27,8 @@ use super::client::ClientId;
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, config, map_window, server_surface, settle, tick_until_settled,
-    window_by_app_id,
+    FillRecord, FitPushRecord, Fixture, adopt_last_configure, config, map_window, park_view,
+    server_surface, settle, tick_until_settled, window_by_app_id, window_position,
 };
 
 /// Every mode draws something different under this config: `none` drops the
@@ -701,6 +701,164 @@ fn a_neighbour_above_follows_a_bar_the_window_gains() {
     assert_docked(&mut f, &w, &p, "after");
 }
 
+/// Run `action` on the focused window through the client taking the size it
+/// was configured, with the view and the animations settled.
+fn act_and_settle(f: &mut Fixture, id: ClientId, surface: &ClientSurface, action: &Action) {
+    f.state().execute_action(action);
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, surface);
+    settle(f);
+    tick_until_settled(f);
+}
+
+/// [`p_docked_below_w`] with `"w"` filled, then pushed by `"p"` dropping its
+/// border. `filled` and `fill_view` are from before the push.
+struct PushedFill {
+    f: Fixture,
+    id: ClientId,
+    w_surface: ClientSurface,
+    w: Window,
+    filled: FillRecord,
+    fill_view: (Point<f64, Logical>, f64),
+    pushed_by: Point<i32, Logical>,
+}
+
+fn filled_w_pushed_by_a_toggle() -> PushedFill {
+    let (mut f, id, w_surface, w, p) = p_docked_below_w();
+    act_and_settle(&mut f, id, &w_surface, &Action::FillWindow);
+    let filled = FillRecord::of(&mut f, &w).expect("precondition: filled");
+    assert_docked(&mut f, &w, &p, "precondition: the fill kept the pair");
+    let fill_view = (f.state().camera(), f.state().zoom());
+    let before = window_position(&mut f, &w);
+    focus(&mut f, &p);
+
+    toggle(&mut f, &DecorationMode::None);
+    tick_until_settled(&mut f);
+
+    assert_docked(&mut f, &w, &p, "precondition: w followed");
+    let pushed_by = window_position(&mut f, &w) - before;
+    assert_ne!(pushed_by, Point::default(), "precondition: w was pushed");
+    PushedFill {
+        f,
+        id,
+        w_surface,
+        w,
+        filled,
+        fill_view,
+        pushed_by,
+    }
+}
+
+#[test]
+fn a_filled_neighbour_pushed_by_a_toggle_stays_filled_where_it_landed() {
+    let mut s = filled_w_pushed_by_a_toggle();
+
+    assert_eq!(
+        FillRecord::of(&mut s.f, &s.w),
+        Some(s.filled.moved_by(s.pushed_by))
+    );
+}
+
+#[test]
+fn center_window_takes_a_pushed_filled_neighbour_to_its_fill_view_moved_with_it() {
+    let mut s = filled_w_pushed_by_a_toggle();
+    let (fill_camera, fill_zoom) = s.fill_view;
+    // Away from the fill view, at another zoom, so landing on it is the restore.
+    park_view(&mut s.f, Point::from((4000.0, -3000.0)), 0.5);
+    focus(&mut s.f, &s.w);
+
+    s.f.state().execute_action(&Action::CenterWindow);
+    settle(&mut s.f);
+
+    let (camera, zoom) = (s.f.state().camera(), s.f.state().zoom());
+    let expected = fill_camera + s.pushed_by.to_f64();
+    assert!(
+        (camera.x - expected.x).abs() < 1e-6
+            && (camera.y - expected.y).abs() < 1e-6
+            && (zoom - fill_zoom).abs() < 1e-9,
+        "camera {camera:?} at zoom {zoom}, expected {expected:?} at zoom {fill_zoom}"
+    );
+}
+
+#[test]
+fn unfilling_a_pushed_neighbour_restores_its_size_where_the_push_left_it() {
+    let mut s = filled_w_pushed_by_a_toggle();
+    focus(&mut s.f, &s.w);
+
+    act_and_settle(&mut s.f, s.id, &s.w_surface, &Action::FillWindow);
+
+    assert_eq!(
+        (window_position(&mut s.f, &s.w), s.w.geometry().size),
+        (
+            s.filled.pre_fill_position + s.pushed_by,
+            s.filled.pre_fill_size
+        )
+    );
+}
+
+/// [`p_docked_below_w`] with `"w"` fit snapped, which pushes `"p"` down out of
+/// its way, then pushed up by a bar `"p"` gains. `docked` is where `"p"` sat
+/// before the fit, `fit_push` is from before the bar.
+struct PushedFit {
+    f: Fixture,
+    id: ClientId,
+    w_surface: ClientSurface,
+    w: Window,
+    p: Window,
+    docked: Point<i32, Logical>,
+    fit_push: FitPushRecord,
+    pushed_by: Point<i32, Logical>,
+}
+
+fn fit_w_pushed_by_a_toggle() -> PushedFit {
+    let (mut f, id, w_surface, w, p) = p_docked_below_w();
+    let docked = window_position(&mut f, &p);
+    act_and_settle(&mut f, id, &w_surface, &Action::FitWindowSnapped);
+    let fit_push = FitPushRecord::of(&mut f, &w).expect("precondition: the fit pushed p");
+    assert_docked(&mut f, &w, &p, "precondition: the fit kept the pair");
+    let before = window_position(&mut f, &w);
+    focus(&mut f, &p);
+
+    toggle(&mut f, &DecorationMode::Server);
+    tick_until_settled(&mut f);
+
+    assert_docked(&mut f, &w, &p, "precondition: w followed");
+    let pushed_by = window_position(&mut f, &w) - before;
+    assert_ne!(pushed_by, Point::default(), "precondition: w was pushed");
+    PushedFit {
+        f,
+        id,
+        w_surface,
+        w,
+        p,
+        docked,
+        fit_push,
+        pushed_by,
+    }
+}
+
+#[test]
+fn a_fit_neighbour_pushed_by_a_toggle_carries_its_fit_push_along() {
+    let mut s = fit_w_pushed_by_a_toggle();
+
+    assert_eq!(
+        FitPushRecord::of(&mut s.f, &s.w),
+        Some(s.fit_push.moved_by(s.pushed_by))
+    );
+}
+
+/// The close finds what the fit pushed around the fit window's moved frame and
+/// brings it back. `"p"`'s bar grew upward, so its content goes back to where
+/// it docked.
+#[test]
+fn closing_a_fit_neighbour_a_toggle_pushed_brings_back_what_its_fit_pushed() {
+    let mut s = fit_w_pushed_by_a_toggle();
+
+    client_close(&mut s.f, s.id, &s.w_surface);
+
+    assert_eq!(window_position(&mut s.f, &s.p), s.docked);
+}
+
 /// The bar grows the frame upward, into a neighbour above.
 #[test]
 fn a_neighbour_above_follows_the_title_bar() {
@@ -766,6 +924,7 @@ struct Stacked {
     f: Fixture,
     id: ClientId,
     p_surface: ClientSurface,
+    n_surface: ClientSurface,
     p: Window,
     n: Window,
 }
@@ -786,7 +945,7 @@ fn n_docked_above(
     let gap = f.state().config.snap_gap;
     let p = window_by_app_id(&mut f, "p").unwrap();
     let a = frame(&mut f, &p);
-    map_window(&mut f, id, "n", (400, 200));
+    let n_surface = map_window(&mut f, id, "n", (400, 200));
     let n = window_by_app_id(&mut f, "n").unwrap();
     place_frame_at(&mut f, &n, |own| {
         (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
@@ -810,6 +969,7 @@ fn n_docked_above(
         f,
         id,
         p_surface,
+        n_surface,
         p,
         n,
     }
@@ -896,6 +1056,46 @@ fn a_suspended_window_leaves_the_stand_in_it_opened_as() {
         converted(n_docked_above_p("", true), suspend),
         converted(n_docked_above_p("", false), suspend)
     );
+}
+
+/// The stand-in takes back the bar `"p"` opened with and pushes the fit `"n"`
+/// above it up, which stays fit with its fit push moved along.
+#[test]
+fn a_fit_neighbour_follows_a_stand_in_back_to_the_opened_frame_and_stays_fit() {
+    let tmp = TempDir::new();
+    let Stacked {
+        mut f,
+        id,
+        p_surface,
+        n_surface,
+        p,
+        n,
+    } = n_docked_above_p("", true);
+    inject_cache(&mut f, &tmp, &["p"]);
+    focus(&mut f, &n);
+    act_and_settle(&mut f, id, &n_surface, &Action::FitWindowSnapped);
+    let fit_push = FitPushRecord::of(&mut f, &n).expect("precondition: the fit pushed p");
+    focus(&mut f, &p);
+    let before = window_position(&mut f, &n);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, id, &p_surface);
+
+    let bar = f.state().config.decorations.title_bar_height;
+    let followed_by = window_position(&mut f, &n) - before;
+    assert_eq!(followed_by, Point::from((0, -bar)), "pushed up by the bar");
+    assert!(f.state().stage.is_fit(&n), "still fit");
+    assert_eq!(
+        FitPushRecord::of(&mut f, &n),
+        Some(fit_push.moved_by(followed_by))
+    );
+    let stand_in = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("a stand-in took the window's place");
+    f.state().dismiss_suspended(stand_in);
 }
 
 #[test]
