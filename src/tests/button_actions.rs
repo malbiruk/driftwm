@@ -2,7 +2,7 @@
 //! the compositor's: the client under the pointer sees neither the press nor
 //! the release.
 
-use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_SIDE};
+use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE};
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -157,4 +157,37 @@ fn a_bound_action_over_a_pinned_window_keeps_the_click_off_the_wire() {
 
     assert_ne!(after_press, resting, "the action runs on the press");
     assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A click grab from an earlier forwarded press can still be up when a later
+/// press of the same button is swallowed. That grab forwards to the client, so
+/// the swallowed press's release must not ride it out as a lone release.
+#[test]
+fn a_swallowed_press_does_not_send_its_release_through_an_earlier_click_grab() {
+    let mut f = Fixture::new();
+    let (id, _, window) = window_under_pointer(&mut f);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_MIDDLE);
+    press(&mut f, &mouse, BTN_RIGHT);
+    release(&mut f, &mouse, BTN_MIDDLE);
+    key_press(&mut f, KEY_LEFTALT);
+    press(&mut f, &mouse, BTN_MIDDLE);
+    assert!(
+        f.state().stage.is_fit(&window),
+        "alt+middle fits the window under the pointer"
+    );
+    release(&mut f, &mouse, BTN_MIDDLE);
+    key_release(&mut f, KEY_LEFTALT);
+    release(&mut f, &mouse, BTN_RIGHT);
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![
+            (BTN_MIDDLE, 1),
+            (BTN_RIGHT, 1),
+            (BTN_MIDDLE, 0),
+            (BTN_RIGHT, 0)
+        ]
+    );
 }

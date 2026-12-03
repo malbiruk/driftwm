@@ -207,7 +207,8 @@ impl DriftWm {
     }
 
     /// Keep `held_buttons` in sync with a button event, and drain the
-    /// swallowed and unsent sets on release. Must run for every button event
+    /// swallowed and unsent sets on release (a press clears the button's
+    /// stale entries). Must run for every button event
     /// on every dispatch path (including the locked-session one), or a release
     /// missed while locked leaves a stuck entry that suppresses hot corners
     /// until the button is pressed and released again — and, for the other two
@@ -759,12 +760,16 @@ impl DriftWm {
         // down any active grab and resolve's is_grabbed() guard must still see a
         // gesture/edge-pan grab. Only a grab this button started must still
         // receive the release to end; any other grab would hand it to a client
-        // that never saw the press, or end on it. A dropped held-back press
-        // owns no grab, so its release goes nowhere.
+        // that never saw the press, or end on it. Swallowed presses start only
+        // focus-less grabs, so a client-forwarding grab of this button belongs
+        // to an earlier forwarded press. A dropped held-back press owns no
+        // grab, so its release goes nowhere.
         let released = button_state == ButtonState::Released;
-        let own_grab = pointer
-            .grab_start_data()
-            .is_some_and(|start| start.button == button);
+        let own_grab = released
+            && suppression.swallowed
+            && pointer
+                .grab_start_data()
+                .is_some_and(|start| start.button == button && start.focus.is_none());
         let suppress_forward =
             released && (suppression.unsent || (suppression.swallowed && !own_grab));
         if released {
