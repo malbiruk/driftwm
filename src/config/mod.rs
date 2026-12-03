@@ -1775,6 +1775,34 @@ mod tests {
     }
 
     #[test]
+    fn a_toggle_decoration_binding_without_a_switchable_mode_is_dropped() {
+        let (config, warnings) = Config::from_toml_collect(
+            r#"
+            [keybindings]
+            "mod+t" = "toggle-decoration client"
+            "mod+shift+t" = "toggle-decoration"
+            "mod+ctrl+t" = "toggle-decoration bare"
+            "mod+b" = "toggle-decoration none"
+            "#,
+        )
+        .unwrap();
+        let toggles: Vec<&Action> = config
+            .bindings
+            .values()
+            .filter(|a| matches!(a, Action::ToggleDecoration(_)))
+            .collect();
+        assert_eq!(toggles, [&Action::ToggleDecoration(DecorationMode::None)]);
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.contains("toggle-decoration"))
+                .count(),
+            3,
+            "got: {warnings:?}"
+        );
+    }
+
+    #[test]
     fn a_bad_hot_corner_action_drops_only_that_corner() {
         let toml_str = r#"
             [[outputs]]

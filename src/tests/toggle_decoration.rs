@@ -1,0 +1,517 @@
+//! `toggle-decoration <mode>`: switching a live window between the `server`,
+//! `minimal` and `none` decoration modes, and back to the one it opened with.
+//! A switched window has to wear exactly what a window opened with that
+//! `decoration` rule wears, so most scenarios compare against a reference
+//! window opened that way.
+
+use driftwm::config::{
+    Action, DecorationMode, applied_rule, effective_corner_radius, effective_decoration_mode,
+    effective_shadow_enabled,
+};
+use driftwm::layout::snap::SnapRect;
+use smithay::desktop::Window;
+use smithay::reexports::wayland_server::Resource as _;
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+use smithay::utils::{Point, SERIAL_COUNTER};
+use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Request, Response};
+use crate::state::{DriftWm, StageWindow};
+
+use super::client::ClientId;
+use super::{
+    Fixture, adopt_last_configure, config, map_window, server_surface, settle, tick_until_settled,
+    window_by_app_id,
+};
+
+/// Every mode draws something different under this config: `none` drops the
+/// border, corner clip and shadow that `minimal` keeps, and `server` adds the bar.
+const BORDERED: &str = "[decorations]\nborder_width = 4\ncorner_radius = 12\n";
+
+const MODES: [DecorationMode; 3] = [
+    DecorationMode::Server,
+    DecorationMode::Minimal,
+    DecorationMode::None,
+];
+
+/// What a window wears, read the way the renderer, the snap and cluster code,
+/// and the pointer read it.
+#[derive(Debug, PartialEq)]
+struct Look {
+    bar: i32,
+    border: i32,
+    corner_radius: i32,
+    shadow: bool,
+    /// How far the snap rect reaches past the content: left, top, right,
+    /// bottom. `None` for an element with no snap rect (a widget).
+    frame_insets: Option<[i32; 4]>,
+    /// What the pointer lands on 2, 12 and 27 px above the content's top edge:
+    /// resize border or title bar or nothing, depending on the bar.
+    above_content: [Option<String>; 3],
+}
+
+fn look(f: &mut Fixture, window: &Window) -> Look {
+    let state: &DriftWm = f.state();
+    let applied = applied_rule(&server_surface(window));
+    let decorations = &state.config.decorations;
+    let mode = effective_decoration_mode(
+        applied.as_ref().and_then(|r| r.decoration.as_ref()),
+        &decorations.default_mode,
+    );
+    let chrome = state.element_chrome(window);
+    let loc = state.stage.position_of(window).expect("staged");
+    let size = window.geometry().size;
+    let frame_insets = state
+        .snap_rect_for(&StageWindow::Client(window.clone()))
+        .map(|r| {
+            [
+                loc.x - r.x_low as i32,
+                loc.y - r.y_low as i32,
+                r.x_high as i32 - (loc.x + size.w),
+                r.y_high as i32 - (loc.y + size.h),
+            ]
+        });
+    let hit = |dy: i32| {
+        state
+            .decoration_under(Point::from((f64::from(loc.x + 20), f64::from(loc.y - dy))))
+            .map(|(_, hit)| format!("{hit:?}"))
+    };
+    Look {
+        bar: chrome.bar,
+        border: chrome.border,
+        corner_radius: effective_corner_radius(applied.as_ref(), mode, decorations),
+        shadow: effective_shadow_enabled(applied.as_ref(), mode, decorations),
+        frame_insets,
+        above_content: [hit(2), hit(12), hit(27)],
+    }
+}
+
+fn rule(app_id: &str, mode: &DecorationMode) -> String {
+    format!("[[window_rules]]\napp_id = \"{app_id}\"\ndecoration = \"{mode}\"\n")
+}
+
+/// One output and one client under [`BORDERED`] plus `extra`.
+fn fixture(extra: &str) -> (Fixture, ClientId) {
+    let mut f = Fixture::with_config(config(&format!("{BORDERED}{extra}")));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    (f, id)
+}
+
+/// A focused 400x300 window `"w"`, mapped under [`BORDERED`] plus `extra`.
+fn window_under(extra: &str) -> (Fixture, ClientId, Window) {
+    let (mut f, id) = fixture(extra);
+    map_window(&mut f, id, "w", (400, 300));
+    let window = window_by_app_id(&mut f, "w").unwrap();
+    (f, id, window)
+}
+
+fn opened_with(mode: &DecorationMode) -> (Fixture, ClientId, Window) {
+    window_under(&rule("w", mode))
+}
+
+/// What a window opened with `decoration = mode` looks like.
+fn reference(mode: &DecorationMode) -> Look {
+    let (mut f, _, window) = opened_with(mode);
+    look(&mut f, &window)
+}
+
+fn toggle(f: &mut Fixture, mode: &DecorationMode) {
+    f.state()
+        .execute_action(&Action::ToggleDecoration(mode.clone()));
+}
+
+fn focus(f: &mut Fixture, window: &Window) {
+    f.state()
+        .raise_and_focus(window, SERIAL_COUNTER.next_serial());
+    assert_eq!(
+        f.state().focused_window().as_ref(),
+        Some(window),
+        "precondition: the action's target holds focus"
+    );
+}
+
+/// Every comparison below leans on this: were two modes to look alike, a toggle
+/// between them could do nothing and still pass.
+#[test]
+fn under_the_test_config_each_mode_looks_different() {
+    let [server, minimal, none] = MODES.each_ref().map(reference);
+    assert_ne!(server, minimal);
+    assert_ne!(minimal, none);
+    assert_ne!(none, server);
+}
+
+#[test]
+fn a_toggled_window_looks_opened_with_the_mode_and_toggles_back() {
+    for opened in &MODES {
+        for target in MODES.iter().filter(|m| *m != opened) {
+            let (mut f, _, window) = opened_with(opened);
+
+            toggle(&mut f, target);
+            assert_eq!(
+                look(&mut f, &window),
+                reference(target),
+                "opened {opened}, toggled {target}: looks opened with {target}"
+            );
+
+            toggle(&mut f, target);
+            assert_eq!(
+                look(&mut f, &window),
+                reference(opened),
+                "opened {opened}, toggled {target} twice: back to {opened}"
+            );
+        }
+    }
+}
+
+/// Toggling to the mode a window is in sends it back to the one it opened
+/// with, which is that same mode.
+#[test]
+fn toggling_to_the_mode_a_window_opened_with_changes_nothing() {
+    for mode in &MODES {
+        let (mut f, _, window) = opened_with(mode);
+        let before = look(&mut f, &window);
+
+        toggle(&mut f, mode);
+
+        assert_eq!(look(&mut f, &window), before, "opened {mode}");
+    }
+}
+
+/// The app draws its own title bar; nothing the action switches to fits it.
+#[test]
+fn a_client_decorated_window_is_left_alone() {
+    let client_rule = rule("w", &DecorationMode::Client);
+    for (extra, which) in [(client_rule.as_str(), "client rule"), ("", "no rule")] {
+        for target in &MODES {
+            let (mut f, _, window) = window_under(extra);
+            let before = look(&mut f, &window);
+
+            toggle(&mut f, target);
+
+            assert_eq!(look(&mut f, &window), before, "{which}, toggled {target}");
+        }
+    }
+}
+
+/// A window with no rule took its mode from `default_mode`; going back restores
+/// exactly that, with no `decoration` value left behind for a later
+/// `default_mode` to lose to.
+#[test]
+fn a_window_without_a_rule_toggles_back_to_following_default_mode() {
+    let default_minimal = "default_mode = \"minimal\"\n";
+    let (mut f, _, window) = window_under(default_minimal);
+    let opened = look(&mut f, &window);
+
+    toggle(&mut f, &DecorationMode::None);
+    let (mut g, _, bare) = window_under(&format!(
+        "{default_minimal}{}",
+        rule("w", &DecorationMode::None)
+    ));
+    assert_eq!(look(&mut f, &window), look(&mut g, &bare));
+
+    toggle(&mut f, &DecorationMode::None);
+    assert_eq!(look(&mut f, &window), opened);
+    assert_eq!(
+        applied_rule(&server_surface(&window)).and_then(|r| r.decoration),
+        None
+    );
+}
+
+#[test]
+fn the_ipc_action_verb_toggles_and_refuses_client() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Minimal);
+
+    assert_eq!(
+        dispatch(Request::Action("toggle-decoration none".into()), f.state()),
+        Ok(Response::Ok)
+    );
+    assert_eq!(look(&mut f, &window), reference(&DecorationMode::None));
+
+    assert!(
+        dispatch(
+            Request::Action("toggle-decoration client".into()),
+            f.state()
+        )
+        .is_err()
+    );
+}
+
+/// A `server` window `"w"` gone fullscreen, and how it looked before.
+fn fullscreen_server_window() -> (Fixture, ClientId, ClientSurface, Window, Look) {
+    let (mut f, id) = fixture(&rule("w", &DecorationMode::Server));
+    let surface = map_window(&mut f, id, "w", (400, 300));
+    let window = window_by_app_id(&mut f, "w").unwrap();
+    let before = look(&mut f, &window);
+    let output = f.state().active_output();
+    f.state().enter_fullscreen(&window, output);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    (f, id, surface, window, before)
+}
+
+/// The client takes the restore size the exit configured, and the view settles.
+fn finish_exit(f: &mut Fixture, id: ClientId, surface: &ClientSurface) {
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, surface);
+    tick_until_settled(f);
+}
+
+/// The action must not take the guard that exits fullscreen first: the window
+/// stays fullscreen and comes out of it with the bar it went in with.
+#[test]
+fn a_fullscreen_window_stays_fullscreen_and_keeps_its_bar() {
+    let (mut f, id, surface, window, before) = fullscreen_server_window();
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    assert!(f.state().is_window_fullscreen(&window), "still fullscreen");
+
+    f.state().exit_fullscreen();
+    finish_exit(&mut f, id, &surface);
+    assert_eq!(look(&mut f, &window), before);
+}
+
+/// Until the client takes its restore size, the exit owes a recenter measured
+/// against the bar, which a bar switched in between would throw off.
+#[test]
+fn a_window_still_settling_out_of_fullscreen_is_left_alone() {
+    let (mut f, id, surface, window, before) = fullscreen_server_window();
+    f.state().exit_fullscreen();
+
+    toggle(&mut f, &DecorationMode::Minimal);
+
+    finish_exit(&mut f, id, &surface);
+    assert_eq!(look(&mut f, &window), before);
+}
+
+/// A fit or fill was sized against the bar the window has now; the toggle
+/// would leave it a bar off the area it fills.
+#[test]
+fn fit_and_filled_windows_are_left_alone() {
+    for action in [Action::FitWindow, Action::FillWindow] {
+        let (mut f, id) = fixture(&rule("w", &DecorationMode::Server));
+        let surface = map_window(&mut f, id, "w", (400, 300));
+        let window = window_by_app_id(&mut f, "w").unwrap();
+        f.state().execute_action(&action);
+        f.double_roundtrip(id);
+        adopt_last_configure(&mut f, id, &surface);
+        settle(&mut f);
+        tick_until_settled(&mut f);
+        assert!(
+            f.state().stage.is_fit(&window) || f.state().stage.is_fill(&window),
+            "precondition: {action} took"
+        );
+        let before = look(&mut f, &window);
+
+        toggle(&mut f, &DecorationMode::Minimal);
+
+        assert_eq!(look(&mut f, &window), before, "{action}");
+    }
+}
+
+/// A widget's frame is its rule's, movable or not.
+#[test]
+fn widgets_are_left_alone() {
+    for kind in ["true", "\"movable\""] {
+        let (mut f, id) = fixture(&format!(
+            "{}widget = {kind}\n",
+            rule("w", &DecorationMode::Server)
+        ));
+        map_window(&mut f, id, "w", (400, 300));
+        let widget = window_by_app_id(&mut f, "w").unwrap();
+        focus(&mut f, &widget);
+        let before = look(&mut f, &widget);
+
+        toggle(&mut f, &DecorationMode::Minimal);
+
+        assert_eq!(look(&mut f, &widget), before, "widget = {kind}");
+    }
+}
+
+/// An app that asks for client-side decoration after mapping under a `server`
+/// rule keeps the bar, so its mode is `server`, and the bar can be hidden.
+#[test]
+fn a_server_window_whose_app_turns_to_client_side_can_still_hide_its_bar() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Server);
+    let toplevel = window.toplevel().unwrap().clone();
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel, Mode::ClientSide);
+    let bar = f.state().config.decorations.title_bar_height;
+    assert_eq!(
+        f.state().window_ssd_bar(&window),
+        bar,
+        "precondition: the rule kept the bar"
+    );
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    assert_eq!(f.state().window_ssd_bar(&window), 0, "hidden");
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    assert_eq!(f.state().window_ssd_bar(&window), bar, "back");
+}
+
+/// An app that draws its own title bar would show two.
+#[test]
+fn a_minimal_window_whose_app_draws_its_own_bar_gets_no_second_one() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Minimal);
+    let toplevel = window.toplevel().unwrap().clone();
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel, Mode::ClientSide);
+
+    toggle(&mut f, &DecorationMode::Server);
+
+    assert_eq!(f.state().window_ssd_bar(&window), 0);
+}
+
+/// The snap rect is cached at settle events. A frame that changes without the
+/// cache following would read as a resize on the next commit.
+#[test]
+fn the_cached_snap_rect_follows_the_frame() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Server);
+    let id = server_surface(&window).id();
+    let element = StageWindow::Client(window.clone());
+    for target in [DecorationMode::Minimal, DecorationMode::None] {
+        for step in ["switched", "back"] {
+            toggle(&mut f, &target);
+            let cached = f.state().stable_snap_rects.get(&id).copied().unwrap();
+            let live = f.state().snap_rect_for(&element).unwrap();
+            assert_eq!(edges(&cached), edges(&live), "{target}, {step}");
+        }
+    }
+}
+
+/// `none` overrides a rule's own border width without losing it.
+#[test]
+fn going_back_restores_a_rules_own_border_width() {
+    let (mut f, _, window) = window_under(&format!(
+        "{}border_width = 9\n",
+        rule("w", &DecorationMode::Minimal)
+    ));
+    assert_eq!(f.state().element_chrome(&window).border, 9);
+
+    toggle(&mut f, &DecorationMode::None);
+    assert_eq!(f.state().element_chrome(&window).border, 0);
+
+    toggle(&mut f, &DecorationMode::None);
+    assert_eq!(f.state().element_chrome(&window).border, 9);
+}
+
+fn edges(r: &SnapRect) -> [f64; 4] {
+    [r.x_low, r.y_low, r.x_high, r.y_high]
+}
+
+fn frame(f: &mut Fixture, window: &Window) -> SnapRect {
+    f.state()
+        .snap_rect_for(&StageWindow::Client(window.clone()))
+        .unwrap()
+}
+
+/// Map `app_id` with its frame's top-left at `corner`, chrome and all.
+fn map_frame_at(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+    size: (u16, u16),
+    corner: impl FnOnce(&SnapRect) -> (f64, f64),
+) -> Window {
+    map_window(f, id, app_id, size);
+    let window = window_by_app_id(f, app_id).unwrap();
+    let rect = frame(f, &window);
+    let loc = f.state().stage.position_of(&window).unwrap();
+    let (x, y) = corner(&rect);
+    let to = Point::from((
+        loc.x + (x - rect.x_low) as i32,
+        loc.y + (y - rect.y_low) as i32,
+    ));
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), to, false);
+    window
+}
+
+/// The gap between two frames side by side or stacked: the one positive
+/// distance between facing edges.
+fn frame_gap(a: &SnapRect, b: &SnapRect) -> f64 {
+    [
+        b.x_low - a.x_high,
+        a.x_low - b.x_high,
+        b.y_low - a.y_high,
+        a.y_low - b.y_high,
+    ]
+    .into_iter()
+    .fold(f64::MIN, f64::max)
+}
+
+/// `neighbour` is docked to `primary`: one cluster, frames exactly a gap apart.
+fn assert_docked(f: &mut Fixture, primary: &Window, neighbour: &Window, when: &str) {
+    let gap = f.state().config.snap_gap;
+    let rects = f.state().all_windows_with_snap_rects();
+    assert!(
+        driftwm::layout::cluster::cluster_of(&StageWindow::Client(primary.clone()), &rects, gap)
+            .contains(&StageWindow::Client(neighbour.clone())),
+        "{when}: one cluster"
+    );
+    let (a, b) = (frame(f, primary), frame(f, neighbour));
+    assert_eq!(frame_gap(&a, &b), gap, "{when}: frames a gap apart");
+}
+
+/// Toggle `primary` to `target` and back: after each, `neighbour` is still
+/// docked to its frame, and its content has the place and size it had.
+fn assert_neighbour_follows(
+    f: &mut Fixture,
+    primary: &Window,
+    neighbour: &Window,
+    target: DecorationMode,
+) {
+    let content = |f: &mut Fixture| {
+        (
+            f.state().stage.position_of(primary),
+            primary.geometry().size,
+        )
+    };
+    assert_docked(f, primary, neighbour, "precondition");
+    let before = content(f);
+    focus(f, primary);
+
+    for step in ["switched", "back"] {
+        toggle(f, &target);
+        tick_until_settled(f);
+
+        assert_docked(f, primary, neighbour, step);
+        assert_eq!(
+            content(f),
+            before,
+            "{step}: the content kept its place and size"
+        );
+    }
+}
+
+#[test]
+fn a_neighbour_to_the_right_follows_the_border() {
+    let (mut f, id) = fixture(&rule("primary", &DecorationMode::Minimal));
+    let gap = f.state().config.snap_gap;
+    let primary = map_frame_at(&mut f, id, "primary", (400, 300), |_| (900.0, 300.0));
+    let a = frame(&mut f, &primary);
+    let neighbour = map_frame_at(&mut f, id, "neighbour", (300, 300), |_| {
+        (a.x_high + gap, a.y_low)
+    });
+    settle(&mut f);
+    tick_until_settled(&mut f);
+
+    assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::None);
+}
+
+/// The bar grows the frame upward, into a neighbour above.
+#[test]
+fn a_neighbour_above_follows_the_title_bar() {
+    let (mut f, id) = fixture(&rule("primary", &DecorationMode::Server));
+    let gap = f.state().config.snap_gap;
+    let primary = map_frame_at(&mut f, id, "primary", (400, 300), |_| (900.0, 300.0));
+    let a = frame(&mut f, &primary);
+    let neighbour = map_frame_at(&mut f, id, "neighbour", (400, 200), |own| {
+        (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
+    });
+    settle(&mut f);
+    tick_until_settled(&mut f);
+
+    assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::Minimal);
+}
