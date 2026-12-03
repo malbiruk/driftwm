@@ -170,14 +170,19 @@ Windows of one app start one after another; different apps start together. A
 window that answers its relaunch takes its stand-in's place without moving the
 view, and one that matches no stand-in opens like any new window.
 
+A slow app still lands each window in its own slot, even one that ignores the
+activation token: until a launch is answered, the next window of that app to
+open takes its stand-in. So a window of the same app that you open yourself
+while its relaunch is still starting takes the slot instead, and the relaunched
+window opens as a new one.
+
 Some apps don't suit it; give each one a rule with `restore_windows = true`:
 
 - An app that reopens its own windows (a browser set to restore its last
   session) ends up with extra ones, since each window gets its own launch.
-- An app that ignores the activation token and takes longer than 5 seconds to
-  open its window matches no stand-in: the window opens as a new one, the
-  stand-in stays, and the app's next window waits 30 seconds for that launch to
-  time out. At the next start both relaunch, so the windows multiply.
+- An app that takes longer than 30 seconds to open its window: the launch has
+  given up by then, so the window opens as a new one, the stand-in stays, and at
+  the next start both relaunch.
 - An app that answers a launch by handing the token to a window it already has
   moves that window from stand-in to stand-in, and one window comes back where
   there were several.

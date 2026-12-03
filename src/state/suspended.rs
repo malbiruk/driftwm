@@ -61,8 +61,10 @@ pub struct UnmapSnapshot {
 const MARK_TTL: Duration = Duration::from_secs(10);
 
 /// How long the identity fallback (Signal B) keeps matching a token-less new
-/// window to a pending relaunch. Kept tight — token-ignoring clients map
-/// quickly, and a short window shrinks the same-app capture hazard.
+/// window to a relaunch the user started. Kept tight — token-ignoring clients
+/// map quickly, and a short window shrinks the same-app capture hazard. A
+/// start-up relaunch keeps the fallback until its relaunch ends, see
+/// [`DriftWm::relaunch_at_startup`].
 const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
 
 /// How long a pending relaunch lives before it is garbage-collected: the token
@@ -192,6 +194,18 @@ impl DriftWm {
     /// relaunch` can report it); an already-in-flight relaunch is a `true`
     /// no-op.
     pub fn relaunch_suspended(&mut self, id: SuspendedId) -> bool {
+        self.begin_relaunch(id, FALLBACK_WINDOW)
+    }
+
+    /// Relaunch for the session-start queue. The fallback lasts the whole
+    /// pending time: the queue keeps one relaunch per app in flight, so the
+    /// only window it can take by mistake is one of the same app the user opens
+    /// while it is still starting.
+    pub(crate) fn relaunch_at_startup(&mut self, id: SuspendedId) -> bool {
+        self.begin_relaunch(id, RELAUNCH_TTL)
+    }
+
+    fn begin_relaunch(&mut self, id: SuspendedId, fallback: Duration) -> bool {
         let Some(s) = self.find_suspended(id) else {
             return true;
         };
@@ -238,7 +252,7 @@ impl DriftWm {
             PendingRelaunch {
                 token: token.clone(),
                 spawned_at: now,
-                fallback_deadline: now + FALLBACK_WINDOW,
+                fallback_deadline: now + fallback,
                 deadline: now + RELAUNCH_TTL,
             },
         );
@@ -300,7 +314,7 @@ impl DriftWm {
     /// resolving both match signals. Signal A: an activation-token stash for
     /// this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
-    /// oldest pending relaunch of the same app whose 5s fallback window is still
+    /// oldest pending relaunch of the same app whose fallback window is still
     /// open. Consumes the Signal-A stash.
     pub(crate) fn adoption_target(
         &mut self,

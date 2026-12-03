@@ -289,7 +289,8 @@ impl DriftWm {
     /// One app relaunches one window at a time: with several pending, a window
     /// that shows its activation token only after its first sized commit is
     /// adopted by `app_id` into the oldest stand-in, then moved by its token
-    /// into its own, leaving a slot empty.
+    /// into its own, leaving a slot empty. It is also what keeps the
+    /// whole-launch fallback from taking another relaunch's window.
     pub(crate) fn advance_startup_relaunches(&mut self) {
         if !self.session_store.startup_relaunches_begun {
             return;
@@ -309,7 +310,7 @@ impl DriftWm {
                 continue;
             }
             // An app with nothing to launch is logged and stays dormant.
-            self.relaunch_suspended(id);
+            self.relaunch_at_startup(id);
         }
         self.session_store.startup_relaunches = waiting;
     }
