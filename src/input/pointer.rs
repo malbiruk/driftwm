@@ -220,6 +220,10 @@ impl DriftWm {
     ) -> ReleaseSuppression {
         if state == ButtonState::Pressed {
             self.held_buttons.insert(button);
+            // A press follows a release, so an entry still here outlived a
+            // release some path lost, and would take this press's release.
+            self.swallowed_buttons.remove(&button);
+            self.unsent_buttons.remove(&button);
             ReleaseSuppression::default()
         } else {
             self.held_buttons.remove(&button);

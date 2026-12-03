@@ -753,6 +753,46 @@ fn a_back_press_held_through_a_session_lock_is_dropped() {
     assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
 }
 
+/// A release lost on some path leaves its button's entry behind. A fresh press
+/// of the button means the entry is stale, so it must not take the release of
+/// an ordinary click and leave that click's grab stuck.
+#[test]
+fn a_stale_unsent_entry_leaves_the_next_click_whole() {
+    let (mut f, id, _) = browser("", 1.0);
+    f.state().unsent_buttons.insert(BTN_LEFT);
+
+    click(&mut f, BTN_LEFT);
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_LEFT, PRESSED), (BTN_LEFT, RELEASED)]
+    );
+    assert!(!grabbed(&mut f), "the click's grab ended with its release");
+}
+
+/// Likewise a stale swallow, which would keep a click's release out of the
+/// grab another button's click holds.
+#[test]
+fn a_stale_swallow_leaves_a_click_under_another_buttons_click_whole() {
+    let (mut f, id, _) = browser("", 1.0);
+    f.state().swallowed_buttons.insert(BTN_LEFT);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_RIGHT);
+    click(&mut f, BTN_LEFT);
+    release(&mut f, &FakeDevice::mouse(), BTN_RIGHT);
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![
+            (BTN_RIGHT, PRESSED),
+            (BTN_LEFT, PRESSED),
+            (BTN_LEFT, RELEASED),
+            (BTN_RIGHT, RELEASED),
+        ]
+    );
+    assert!(!grabbed(&mut f));
+}
+
 /// The title bar is the compositor's: a bare left move binding does not hold
 /// its press back.
 #[test]
