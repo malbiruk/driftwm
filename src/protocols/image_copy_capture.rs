@@ -493,7 +493,8 @@ where
                         "damage_buffer after capture",
                     );
                 }
-                // Accept all damage — we always render full frames
+                // Buffer damage is not needed: every frame writes the whole buffer
+                // (dmabuf: a full render; SHM: the whole persistent texture is copied out).
             }
             ext_image_copy_capture_frame_v1::Request::Capture => {
                 let mut fd = data.lock().unwrap();

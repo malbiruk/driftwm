@@ -153,8 +153,9 @@ use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 /// alternative (dropping the new window in the middle of an unrelated region).
 const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 
-/// Per-output screencopy state reused across frames so the damage tracker's
-/// age increments and smithay re-renders only damaged regions.
+/// Per-output capture state. The damage tracker and texture back the SHM path's
+/// persistent texture; the entry also carries the rate cap and idle bookkeeping
+/// for every capture of that output/protocol (dmabuf included).
 pub struct CaptureOutputState {
     pub damage_tracker: OutputDamageTracker,
     pub offscreen_texture: Option<(GlesTexture, Size<i32, Physical>)>,
