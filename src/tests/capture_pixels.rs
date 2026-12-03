@@ -9,14 +9,14 @@
 //! takes [`gl::lock`] first.
 
 use smithay::output::Output;
-use smithay::utils::{Logical, Physical, Rectangle, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_shm::Format;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
 use super::capture_client::{CaptureBuffer, Record};
 use super::client::ClientId;
-use super::{Fixture, gl, map_window_shm};
+use super::{Fixture, gl, map_window_shm, window_by_app_id};
 
 const OUTPUT: (u16, u16) = (640, 400);
 /// Inside the window, away from the output's origin.
@@ -431,6 +431,138 @@ fn an_ext_capture_into_a_buffer_that_does_not_fit_fails_on_constraints() {
             "nothing is written into a {what} buffer"
         );
     }
+
+    teardown(f, &output);
+}
+
+const DOT: u16 = 40;
+const DOT_RGBA: [u8; 4] = [250, 20, 200, 255];
+
+/// A fresh one-shot render of the scene as RGB, row by row: no damage history
+/// to get wrong, so it is what any capture of the same frame must equal.
+fn reference_rgb(f: &mut Fixture, output: &Output) -> Vec<[u8; 3]> {
+    let mut backend = f
+        .state()
+        .backend
+        .take()
+        .expect("the fixture has a renderer");
+    let renderer = backend.renderer();
+    let elements = crate::render::compose_frame(f.state(), renderer, output, Vec::new());
+    let refs: Vec<_> = elements.iter().collect();
+    let mode = output.current_mode().unwrap().size;
+    let rgba = crate::render::render_elements_to_rgba(renderer, mode, Scale::from(1.0), &refs)
+        .expect("the reference renders");
+    f.state().backend = Some(backend);
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| [p[0], p[1], p[2]])
+        .collect()
+}
+
+/// Full-output shm captures in a row, with a small window moving between them,
+/// each equal a fresh render of the same frame: the texture a recording reuses
+/// stays whole across incremental frames.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn persistent_shm_captures_stay_whole_across_incremental_frames() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("persistent shm captures") else {
+        return;
+    };
+    let name = output.name();
+    let (w, h) = (i32::from(OUTPUT.0), i32::from(OUTPUT.1));
+
+    let gradient = window_by_app_id(&mut f, "gradient").expect("the gradient window is mapped");
+    let origin = f.state().stage.position_of(&gradient).unwrap();
+    let dot_pixels = DOT_RGBA.repeat(usize::from(DOT) * usize::from(DOT));
+    map_window_shm(
+        &mut f,
+        client,
+        "dot",
+        (DOT, DOT),
+        (i32::from(DOT), i32::from(DOT)),
+        &dot_pixels,
+    );
+    let dot = window_by_app_id(&mut f, "dot").expect("the dot window is mapped");
+
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, session_record) = f.client(client).ext_capture_session(&globals, &name);
+    f.roundtrip(client);
+    let (ext_w, ext_h, _) = session_record
+        .lock()
+        .unwrap()
+        .shm
+        .expect("the session announced its buffer size");
+    assert_eq!(
+        (ext_w, ext_h),
+        (w, h),
+        "the session captures the whole output"
+    );
+
+    let mut references = Vec::new();
+    let (mut wlr_off, mut ext_off) = (Vec::new(), Vec::new());
+    for round in 0..3 {
+        let at = Point::from((origin.x + 100 + 3 * round, origin.y + 100 + 2 * round));
+        f.state().stage.set_position(&dot, at);
+        super::tick_until_settled(&mut f);
+
+        let (wlr, wlr_record) = f.client(client).wlr_capture(&globals, &name, None);
+        f.roundtrip(client);
+        let wlr_buffer = wlr_copy(&mut f, client, &wlr, &wlr_record, 0, 0);
+        let ext_buffer = f.client(client).capture_buffer(
+            Format::Xrgb8888,
+            (w, h),
+            w * 4,
+            0,
+            (w * 4 * h) as usize,
+            FILL,
+        );
+        let (_frame, ext_record) = f.client(client).ext_capture(&session, &ext_buffer.buffer);
+        f.roundtrip(client);
+        render_captures(&mut f, &output);
+        f.roundtrip(client);
+        assert!(
+            wlr_record.lock().unwrap().ready,
+            "round {round}: wlr is ready"
+        );
+        assert!(
+            ext_record.lock().unwrap().ready,
+            "round {round}: ext is ready"
+        );
+
+        let reference = reference_rgb(&mut f, &output);
+        let wlr_px = rgb_pixels(&wlr_buffer.pool_bytes(), 0, w as usize * 4, (w, h));
+        let ext_px = rgb_pixels(&ext_buffer.pool_bytes(), 0, w as usize * 4, (w, h));
+        if wlr_px != reference {
+            wlr_off.push(round);
+        }
+        if ext_px != reference {
+            ext_off.push(round);
+        }
+        references.push(reference);
+    }
+
+    // Collected, not asserted per round, so one protocol failing can't hide
+    // the other.
+    assert!(
+        wlr_off.is_empty() && ext_off.is_empty(),
+        "captures differing from a fresh render, by round: wlr {wlr_off:?}, ext {ext_off:?}"
+    );
+    assert!(
+        references.windows(2).all(|pair| pair[0] != pair[1]),
+        "the window's move is visible between rounds"
+    );
+    let changed = references[0]
+        .iter()
+        .zip(&references[1])
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        changed < (w * h) as usize / 20,
+        "the move changes only a small part of the output ({changed} px)"
+    );
 
     teardown(f, &output);
 }
