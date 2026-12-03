@@ -311,9 +311,8 @@ fn toml_touch_timings_reject_negatives_with_a_warning() {
 
 // ── [[input.touch.devices]] per-device output overrides ─────────────────
 
-/// The fix for "cannot map multiple touchscreens to different outputs": a
-/// device entry resolves into a pattern + connector name, and the first
-/// matching entry wins.
+/// Each device entry resolves into a pattern + connector name, and a device
+/// that two entries match takes the earlier entry's output.
 #[test]
 fn toml_touch_device_entries_parse_and_first_match_wins() {
     let toml = r#"
@@ -322,7 +321,7 @@ fn toml_touch_device_entries_parse_and_first_match_wins() {
         map_to_output = "DP-2"
 
         [[input.touch.devices]]
-        name = "/Wacom.*(HID|Pen)/"
+        name = "/^(ELAN|Wacom)/"
         map_to_output = "HDMI-A-1"
     "#;
     let (config, warnings) = Config::from_toml_collect(toml).unwrap();
@@ -332,13 +331,20 @@ fn toml_touch_device_entries_parse_and_first_match_wins() {
     );
     assert_eq!(config.touch.devices.len(), 2);
 
-    // First match wins — the ELAN entry answers for anything it matches even
-    // though the second entry's regex doesn't.
+    let elan_name = "ELAN1234:00 04F3:2E2E Touchscreen";
+    assert!(
+        config.touch.devices[1].name.matches(elan_name),
+        "the second entry must match the ELAN panel too, or order can't decide anything"
+    );
     let elan = config
         .touch
-        .device_mapping_for("ELAN1234:00 04F3:2E2E Touchscreen")
+        .device_mapping_for(elan_name)
         .expect("glob must match the real device name");
-    assert_eq!(elan.map_to_output.as_deref(), Some("DP-2"));
+    assert_eq!(
+        elan.map_to_output.as_deref(),
+        Some("DP-2"),
+        "a device both entries match must take the first entry's output"
+    );
 
     let wacom = config
         .touch
