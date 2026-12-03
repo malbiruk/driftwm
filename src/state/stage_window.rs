@@ -27,10 +27,10 @@ use driftwm::window_ext::WindowExt;
 pub struct SuspendedId(pub u64);
 
 /// Compositor-drawn body + centered label, cached across frames so the damage
-/// tracker sees stable element ids. Rebuilt only when size, scale, or the
-/// "launching…" flag change. Lives on the `Rc<SuspendedWindow>` (interior
-/// mutability) so the render pass can refresh it without a `&mut DriftWm`
-/// borrow while the stage iterator is live.
+/// tracker sees stable element ids. Rebuilt only when size, scale, the
+/// "launching…" flag, or the relaunch text change. Lives on the
+/// `Rc<SuspendedWindow>` (interior mutability) so the render pass can refresh
+/// it without a `&mut DriftWm` borrow while the stage iterator is live.
 #[derive(Debug, Default)]
 pub struct SuspendedChrome {
     /// Body fill in the SSD background color with rounded bottom corners (the
@@ -47,6 +47,16 @@ pub struct SuspendedChrome {
     pub label_key: Option<(i32, i32, i32, bool, bool)>,
     /// Label rect in body-local logical coords, for the `Label` hit region.
     pub label_rect: Option<Rectangle<i32, Logical>>,
+    /// Smaller, fainter line under the label naming what a click relaunches:
+    /// the relaunch command's label, else its words. Absent without a relaunch
+    /// command, and when the body is too short for two lines.
+    pub relaunch_line: Option<MemoryRenderBuffer>,
+    /// The relaunch text both lines were laid out for. Kept beside `label_key`
+    /// because a command set over IPC changes nothing that key sees.
+    pub relaunch_line_key: Option<String>,
+    /// Relaunch line rect in body-local logical coords; part of the `Label` hit
+    /// region too.
+    pub relaunch_line_rect: Option<Rectangle<i32, Logical>>,
 }
 
 /// A window kept on the canvas after its client is gone: size and identity,

@@ -2595,15 +2595,18 @@ impl DriftWm {
         if crate::decorations::title_bar_contains(pos, loc, size.w, bar) {
             return Some(DecorationHit::TitleBar);
         }
-        // Body: the content rect below the title bar. A centered label sub-rect
-        // relaunches; the rest focuses + raises.
+        // Body: the content rect below the title bar. The centered label and the
+        // relaunch line under it relaunch; the rest focuses + raises.
         let in_body = pos.x >= loc.x as f64
             && pos.x < (loc.x + size.w) as f64
             && pos.y >= loc.y as f64
             && pos.y < (loc.y + size.h) as f64;
         if in_body {
-            let label = s.chrome.borrow().label_rect;
-            if let Some(r) = label {
+            let chrome = s.chrome.borrow();
+            for r in [chrome.label_rect, chrome.relaunch_line_rect]
+                .into_iter()
+                .flatten()
+            {
                 let lx = (loc.x + r.loc.x) as f64;
                 let ly = (loc.y + r.loc.y) as f64;
                 if pos.x >= lx

@@ -75,6 +75,7 @@ mod popups;
 mod pull_cost;
 mod real_clients;
 mod relaunch;
+mod relaunch_line;
 mod render_pixels;
 mod resize_actions;
 mod resize_ipc;

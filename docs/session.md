@@ -218,6 +218,10 @@ the command alone; `--json` reports both, as
 `{"command":["kitty","nvim","notes.md"],"label":"notes"}`, with `label` `null`
 when unset.
 
+A stand-in with a relaunch command shows it on a second, smaller line under the
+app's name: the label if one is set, else the command itself. Clicking either
+line relaunches. A stand-in too short for two lines shows the name alone.
+
 The command and its label ride along everywhere the window does: they are saved
 in the session file for open windows, kept on the stand-in when the window is
 suspended or closed, and handed to the window that adopts the stand-in's slot on
