@@ -10,21 +10,21 @@ JSON, so any language can speak it directly.
 Run `driftwm msg <command>` from inside a driftwm session. The commands —
 `camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `close`,
 `suspend`, `relaunch`, `layout`, `cursor`, `action`, `bookmark`, `screenshot`,
-`state`, `subscribe`, and `debug-counters` — with their arguments, flags, and
-JSON reply shapes are documented in the generated [CLI reference](cli.md);
-`driftwm msg <command> --help` prints the same for one command. The conventions
-they share follow below.
+`state`, `bindings`, `subscribe`, and `debug-counters` — with their arguments,
+flags, and JSON reply shapes are documented in the generated
+[CLI reference](cli.md); `driftwm msg <command> --help` prints the same for one
+command. The conventions they share follow below.
 
 `camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, and `bookmark`
 read when given no arguments and write when given arguments. The others don't
 follow that rule: `action` requires its arguments, `close`/`suspend`/`relaunch`
 act on the focused window when given no selector, and `layout`, `cursor`,
-`screenshot`, `state`, `subscribe`, and `debug-counters` need no arguments at
-all. A command that fails (bad value, no focused window, no match) prints an
-error to stderr and exits non-zero, so scripts can branch on it. `focus`,
-`suspend`, `pin on`, and a `move` or `opacity` that writes also fail on a window
-that is not on screen yet, so a script that launches an app and then acts on its
-window should retry until the window appears.
+`screenshot`, `state`, `bindings`, `subscribe`, and `debug-counters` need no
+arguments at all. A command that fails (bad value, no focused window, no match)
+prints an error to stderr and exits non-zero, so scripts can branch on it.
+`focus`, `suspend`, `pin on`, and a `move` or `opacity` that writes also fail on
+a window that is not on screen yet, so a script that launches an app and then
+acts on its window should retry until the window appears.
 
 Add `--json` to print the raw JSON reply. The default output is a human-readable
 rendering for a terminal, not a stable format — parse `--json`, or the
@@ -201,6 +201,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 | screenshot        | `{"Screenshot":{"target":"Viewport","scale":1.0,"path":"/abs/shot.png"}}` (all three fields required; `path` must be absolute) |
 | screenshot target | `"Viewport"` / `"All"` / `{"Window":{}}` / `{"Window":{"window":5}}` (selector optional) / `{"Region":{"x":0,"y":0,"w":640,"h":480,"from_screen":false}}` (all five required) |
 | state             | `"State"`                                                                           |
+| bindings          | `"Bindings"`                                                                        |
 | subscribe         | `"Subscribe"`                                                                       |
 | debug counters    | `"DebugCounters"` (reply keys are unstable — see [Debug counters](#debug-counters)) |
 
@@ -226,6 +227,11 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
   {"id":3,"app_id":"foot","title":"~","position":[0,0],"size":[800,480],
    "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal","pid":4242}
 ]}}}
+{"Ok":{"Bindings":{"mod_key":"super",
+  "keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[],
+  "mouse":[{"trigger":"alt+left","context":"on-window","action":"move-window"}],
+  "gestures":[{"trigger":"3-finger-swipe","action":"pan-viewport"}],
+  "touch":[{"trigger":"1-finger-swipe","context":"on-canvas","action":"pan-viewport"}]}}}   // abridged
 {"Err":"no focused window"}
 ```
 
