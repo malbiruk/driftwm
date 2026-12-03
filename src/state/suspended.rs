@@ -61,11 +61,9 @@ pub struct UnmapSnapshot {
 const MARK_TTL: Duration = Duration::from_secs(10);
 
 /// How long the identity fallback (Signal B) keeps matching a token-less new
-/// window to a relaunch the user started. Kept tight — token-ignoring clients
-/// map quickly, and a short window shrinks the same-app capture hazard. A
-/// start-up relaunch keeps the fallback for its whole launch while it is its
-/// app's only relaunch in flight, see [`DriftWm::relaunch_at_startup`]; beside
-/// a hand relaunch of the same app it gets this span.
+/// window to a pending relaunch. Kept tight — token-ignoring clients map
+/// quickly, and a short window shrinks the same-app capture hazard. Start-up
+/// relaunches may outlast it, see [`DriftWm::relaunch_at_startup`].
 const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
 
 /// How long a pending relaunch lives before it is garbage-collected: the token
@@ -198,11 +196,12 @@ impl DriftWm {
         self.begin_relaunch(id, FALLBACK_WINDOW)
     }
 
-    /// Relaunch for the session-start queue. The fallback lasts the whole
-    /// pending time while this is its app's only relaunch in flight: the queue
-    /// keeps one per app, so the only window it can take by mistake is one of
-    /// the same app the user opens while it is still starting. Beside a hand
-    /// relaunch of the same app it gets a click's span.
+    /// Relaunch for the session-start queue. A slow app may map its window
+    /// without its token late into the launch, so the app-id fallback lasts the
+    /// whole pending time while this is its app's only relaunch in flight (the
+    /// queue keeps one per app, so the only window it can take by mistake is
+    /// one the user opens meanwhile). Beside a hand relaunch of the same app it
+    /// would take that one's window, so it gets [`FALLBACK_WINDOW`] instead.
     pub(crate) fn relaunch_at_startup(&mut self, id: SuspendedId) -> bool {
         self.begin_relaunch(id, RELAUNCH_TTL)
     }
@@ -317,8 +316,7 @@ impl DriftWm {
     /// this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
     /// oldest pending relaunch of the same app whose fallback window is still
-    /// open (a start-up relaunch's long one only while it is the app's sole
-    /// relaunch). Consumes the Signal-A stash.
+    /// open. Consumes the Signal-A stash.
     pub(crate) fn adoption_target(
         &mut self,
         root: &WlSurface,
@@ -346,9 +344,7 @@ impl DriftWm {
             })
             .map(|(&sid, p)| (sid, p))
             .collect();
-        // A start-up relaunch's long fallback is safe only while nothing else of
-        // the app is starting; beside another relaunch it would take that one's
-        // window for its whole launch, so it gets a click's span.
+        // See `relaunch_at_startup`: the long fallback needs the app's sole relaunch.
         let shared = same_app.len() > 1;
         same_app.retain(|(_, p)| {
             let end = if shared {
