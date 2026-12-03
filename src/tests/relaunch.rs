@@ -4169,3 +4169,171 @@ fn an_empty_relaunch_command_is_refused_and_the_old_one_kept() {
     );
     client_close(&mut f, cid, &surface);
 }
+
+/// Every fixture client connects over a socketpair made in this process, so
+/// this pid owns every fixture window, and one that owns nothing stands for the
+/// processes between a caller and its window's client.
+const NO_WINDOWS: u32 = u32::MAX;
+
+/// `msg relaunch-command` with no selector, as sent from a process whose
+/// ancestors, nearest first, are `pids`.
+fn relaunch_command_by_pids(
+    f: &mut Fixture,
+    pids: Vec<u32>,
+    command: Option<Vec<String>>,
+) -> crate::ipc::protocol::Reply {
+    crate::ipc::dispatch(
+        crate::ipc::protocol::Request::RelaunchCommand {
+            window: None,
+            pids,
+            command,
+            clear: false,
+        },
+        f.state(),
+    )
+}
+
+fn stage_id(f: &mut Fixture, app_id: &str) -> u64 {
+    let window = mapped_client(f, app_id).unwrap();
+    f.state().stage.id_of(&window).unwrap().0
+}
+
+/// The walk up the caller's ancestors passes over a process that owns no
+/// window.
+#[test]
+fn relaunch_command_without_a_selector_skips_ancestors_that_own_no_window() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let id = stage_id(&mut f, "myapp");
+    let command = argv(&["myapp", "--resume"]);
+
+    assert_eq!(
+        relaunch_command_by_pids(
+            &mut f,
+            vec![NO_WINDOWS, std::process::id()],
+            Some(command.clone())
+        ),
+        Ok(Response::Ok)
+    );
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, None),
+        Ok(Response::RelaunchCommand(Some(command)))
+    );
+    client_close(&mut f, cid, &surface);
+}
+
+/// Nothing says which of a single-instance app's windows the caller runs in,
+/// so the request is refused rather than landing on a guess.
+#[test]
+fn relaunch_command_refuses_to_guess_between_one_processs_windows() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let first = map_window(&mut f, cid, "first", (400, 300));
+    let second = map_window(&mut f, cid, "second", (400, 300));
+
+    let err = relaunch_command_by_pids(&mut f, vec![std::process::id()], Some(argv(&["myapp"])))
+        .unwrap_err();
+    assert!(err.contains("--id"), "the refusal names the way out: {err}");
+    for app_id in ["first", "second"] {
+        let id = stage_id(&mut f, app_id);
+        assert_eq!(
+            relaunch_command_by_id(&mut f, id, None),
+            Ok(Response::RelaunchCommand(None)),
+            "{app_id} got no command"
+        );
+    }
+    client_close(&mut f, cid, &second);
+    client_close(&mut f, cid, &first);
+}
+
+/// A dialog can never become a stand-in, so it is no second window to choose
+/// between: the command lands on the app's main window.
+#[test]
+fn relaunch_command_without_a_selector_passes_over_a_dialog() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let dialog = begin_window(&mut f, cid, "myapp-dialog");
+    let parent = f.client(cid).window(&surface).xdg_toplevel.clone();
+    f.client(cid).window(&dialog).set_parent(Some(&parent));
+    finish_window(&mut f, cid, &dialog, (200, 100));
+    let command = argv(&["myapp", "--resume"]);
+
+    assert_eq!(
+        relaunch_command_by_pids(&mut f, vec![std::process::id()], Some(command.clone())),
+        Ok(Response::Ok)
+    );
+    let main_id = stage_id(&mut f, "myapp");
+    assert_eq!(
+        relaunch_command_by_id(&mut f, main_id, None),
+        Ok(Response::RelaunchCommand(Some(command)))
+    );
+    let dialog_id = stage_id(&mut f, "myapp-dialog");
+    assert_eq!(
+        relaunch_command_by_id(&mut f, dialog_id, None),
+        Ok(Response::RelaunchCommand(None))
+    );
+    client_close(&mut f, cid, &dialog);
+    client_close(&mut f, cid, &surface);
+}
+
+/// A widget can never become a stand-in, yet its process still decides: the
+/// request is refused rather than walking on to the window of whatever
+/// launched the widget.
+#[test]
+fn relaunch_command_without_a_selector_refuses_a_process_with_only_a_widget() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"mywidget\"\nwidget = true\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "mywidget", (300, 200));
+
+    let err = relaunch_command_by_pids(&mut f, vec![std::process::id()], Some(argv(&["mywidget"])))
+        .unwrap_err();
+    assert!(
+        err.contains("owns no window that can be suspended") && err.contains("--id"),
+        "{err}"
+    );
+    let id = stage_id(&mut f, "mywidget");
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, None),
+        Ok(Response::RelaunchCommand(None))
+    );
+    client_close(&mut f, cid, &surface);
+}
+
+#[test]
+fn relaunch_command_without_a_selector_needs_an_ancestor_that_owns_a_window() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+
+    for pids in [vec![NO_WINDOWS], vec![]] {
+        assert!(
+            relaunch_command_by_pids(&mut f, pids.clone(), Some(argv(&["myapp"]))).is_err(),
+            "{pids:?} own no window"
+        );
+    }
+    let id = stage_id(&mut f, "myapp");
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, None),
+        Ok(Response::RelaunchCommand(None))
+    );
+    client_close(&mut f, cid, &surface);
+}

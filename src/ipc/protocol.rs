@@ -97,9 +97,11 @@ pub enum Request {
     /// Relaunch a suspended window (the focused stand-in when `None`).
     Relaunch(Option<WindowSelector>),
     /// Get, set, or clear the command a window relaunches with. With no
-    /// `window`, the target is the window whose client process is one of `pids`
-    /// (the caller's ancestors, nearest first). `command` sets, `clear` removes, and
-    /// neither gets. Live windows and suspended stand-ins both qualify.
+    /// `window`, the first of `pids` (the caller's ancestors, nearest first)
+    /// that owns any window decides: its one window that can become a stand-in
+    /// (no widget or dialog) is the target, and none or several is an error.
+    /// `command` sets, `clear` removes, and neither gets. Live windows and
+    /// suspended stand-ins both qualify.
     RelaunchCommand {
         #[serde(default)]
         window: Option<WindowSelector>,

@@ -1099,9 +1099,10 @@ enum RelaunchTarget {
 }
 
 /// Get, set, or clear a window's relaunch command. A selector names a live
-/// window first, then a stand-in; without one, the first window whose client
-/// process is among `pids` (the caller's ancestors) is the target, the focused
-/// one winning when a single process owns several windows.
+/// window first, then a stand-in; without one, the nearest process among
+/// `pids` (the caller's ancestors) that owns any window decides, and its one
+/// window that can become a stand-in is the target, refused when it has none
+/// or several.
 fn cmd_relaunch_command(
     sel: Option<WindowSelector>,
     pids: &[u32],
@@ -1125,7 +1126,6 @@ fn cmd_relaunch_command(
                 .ok_or(e)?,
         }
     } else {
-        let focused = state.focused_window();
         let owned = |pid: u32| -> Vec<smithay::desktop::Window> {
             state
                 .stage
@@ -1138,18 +1138,35 @@ fn cmd_relaunch_command(
                 .cloned()
                 .collect()
         };
-        pids.iter()
-            .map(|&pid| owned(pid))
-            .find(|windows| !windows.is_empty())
-            .and_then(|windows| {
-                windows
-                    .iter()
-                    .find(|w| focused.as_ref() == Some(*w))
-                    .or(windows.first())
-                    .cloned()
-            })
-            .map(RelaunchTarget::Live)
-            .ok_or("no window owned by this process or its ancestors")?
+        let Some((pid, windows)) = pids
+            .iter()
+            .map(|&pid| (pid, owned(pid)))
+            .find(|(_, windows)| !windows.is_empty())
+        else {
+            return Err("no window owned by this process or its ancestors".to_string());
+        };
+        // The nearest process with any window decides, even when none of them
+        // can become a stand-in: walking on would land on the window of
+        // whatever launched it, e.g. the terminal a widget was started from.
+        // Dialogs don't count, so an app with one open still resolves to its
+        // main window.
+        let mut eligible: Vec<_> = windows
+            .into_iter()
+            .filter(|w| !w.is_widget() && w.parent_surface().is_none() && !w.is_modal())
+            .collect();
+        match eligible.len() {
+            0 => {
+                return Err(format!(
+                    "process {pid} owns no window that can be suspended; pick one with --id"
+                ));
+            }
+            1 => RelaunchTarget::Live(eligible.remove(0)),
+            n => {
+                return Err(format!(
+                    "process {pid} owns {n} windows; pick one with --id"
+                ));
+            }
+        }
     };
 
     let update = clear || command.is_some();

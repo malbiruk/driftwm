@@ -196,7 +196,8 @@ Run from inside the window (a hook, a shell prompt), the command targets the
 window whose client process is an ancestor of the caller; pass `--id` or an
 `app_id` to target another window or a stand-in. `--clear` removes it, and
 with no command it prints the current one. Where one process owns several
-windows (a single-instance terminal), the focused one wins, else the first.
+windows (a single-instance terminal), the request is refused: pick the window
+with `--id`.
 
 The command rides along everywhere the window does: it is saved in the session
 file for open windows, kept on the stand-in when the window is suspended or
