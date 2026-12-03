@@ -349,11 +349,13 @@ impl DriftWm {
     /// [`Self::shift_fit_cluster`]`(window, from, to, _)` run over `layout`
     /// instead of the stage; elements that would stay put are left out. Mirrors
     /// the two passes of [`Self::shift_cluster_around_primary`], the second over
-    /// the rects the first leaves behind, and leaves `layout` as the shift would,
-    /// with `window` at `to`.
+    /// the rects the first leaves behind, and leaves `layout` as the shift would:
+    /// the members moved, and `window` at `to`.
     ///
-    /// A window with no canvas frame (fullscreen, pinned) is planned as sitting
-    /// at `from`, where the real shift moves nothing for it.
+    /// A window absent from `layout` (fullscreen, pinned: no canvas frame) is
+    /// planned as sitting at `from`, where the real shift moves nothing for it,
+    /// and is left out of `layout` again, so the plans after it cluster without
+    /// it as they do without any other frameless window.
     #[allow(clippy::mutable_key_type)]
     pub(super) fn cluster_shift_plan(
         &self,
@@ -365,36 +367,46 @@ impl DriftWm {
         use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 
         let primary = StageWindow::Client(window.clone());
-        match layout.iter_mut().find(|(w, _)| *w == primary) {
-            Some((_, r)) => *r = from,
-            None => layout.push((primary.clone(), from)),
-        }
-        let mut plan: HashMap<StageWindow, Point<i32, Logical>> = HashMap::new();
-        let Some((dx_left, dy_top, dx_right, dy_bottom)) = edge_deltas(from, to) else {
-            return plan;
+        let framed = match layout.iter_mut().find(|(w, _)| *w == primary) {
+            Some((_, r)) => {
+                *r = from;
+                true
+            }
+            None => {
+                layout.push((primary.clone(), from));
+                false
+            }
         };
-        let gap = self.config.snap_gap;
-        for (edge, width_delta, height_delta) in [
-            (ResizeEdge::BottomRight, dx_right, dy_bottom),
-            (ResizeEdge::TopLeft, -dx_left, -dy_top),
-        ] {
-            let mut snapshot = self.cluster_snapshot_for_resize_with_rects(&primary, edge, layout);
-            let shifts = snapshot.compute_shifts(&self.stage, width_delta, height_delta, gap);
-            for (i, (dx, dy)) in shifts {
-                let Some(member) = snapshot.members[i].window.resolve(&self.stage) else {
-                    continue;
-                };
-                if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == member) {
-                    r.x_low += dx as f64;
-                    r.x_high += dx as f64;
-                    r.y_low += dy as f64;
-                    r.y_high += dy as f64;
+        let mut plan: HashMap<StageWindow, Point<i32, Logical>> = HashMap::new();
+        if let Some((dx_left, dy_top, dx_right, dy_bottom)) = edge_deltas(from, to) {
+            let gap = self.config.snap_gap;
+            for (edge, width_delta, height_delta) in [
+                (ResizeEdge::BottomRight, dx_right, dy_bottom),
+                (ResizeEdge::TopLeft, -dx_left, -dy_top),
+            ] {
+                let mut snapshot =
+                    self.cluster_snapshot_for_resize_with_rects(&primary, edge, layout);
+                let shifts = snapshot.compute_shifts(&self.stage, width_delta, height_delta, gap);
+                for (i, (dx, dy)) in shifts {
+                    let Some(member) = snapshot.members[i].window.resolve(&self.stage) else {
+                        continue;
+                    };
+                    if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == member) {
+                        r.x_low += dx as f64;
+                        r.x_high += dx as f64;
+                        r.y_low += dy as f64;
+                        r.y_high += dy as f64;
+                    }
+                    *plan.entry(member).or_default() += Point::from((dx, dy));
                 }
-                *plan.entry(member).or_default() += Point::from((dx, dy));
             }
         }
-        if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == primary) {
-            *r = to;
+        if framed {
+            if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == primary) {
+                *r = to;
+            }
+        } else {
+            layout.retain(|(w, _)| *w != primary);
         }
         plan.retain(|_, shift| *shift != Point::default());
         plan

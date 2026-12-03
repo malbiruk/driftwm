@@ -1771,3 +1771,30 @@ fn the_session_file_saves_a_toggled_chain_as_closing_it_in_turn_leaves() {
         saved_layout(&session_after_closing_in_turn(toggled()))
     );
 }
+
+/// A fullscreen window has no canvas frame for another window's undo to move,
+/// toggled or not, so the file does not depend on which of two toggled windows
+/// is undone first.
+#[test]
+fn the_session_file_saves_a_chain_around_a_toggled_fullscreen_window_whatever_the_stack() {
+    let saved_with_on_top = |top: &str| {
+        let mut s = toggled_trio(
+            &Trio::Chain,
+            &DecorationMode::Server,
+            &DecorationMode::Minimal,
+        );
+        let c = window_by_app_id(&mut s.f, "c").unwrap();
+        let output = s.f.state().active_output();
+        s.f.state().enter_fullscreen(&c, output);
+        s.f.double_roundtrip(s.id);
+        adopt_last_configure(&mut s.f, s.id, &s.c_surface);
+        assert!(
+            s.f.state().is_window_fullscreen(&c),
+            "precondition: fullscreen"
+        );
+        let top = window_by_app_id(&mut s.f, top).unwrap();
+        s.f.state().raise_window(&top, false);
+        saved_layout(&session_file(&mut s.f))
+    };
+    assert_eq!(saved_with_on_top("c"), saved_with_on_top("d"));
+}
