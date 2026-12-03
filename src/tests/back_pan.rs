@@ -195,6 +195,43 @@ fn releasing_back_before_another_button_does_not_send_orphan_releases() {
     assert!(!f.state().seat.get_pointer().unwrap().is_grabbed());
 }
 
+/// The pan's grab ends once smithay sees no button down, and Back never
+/// reached it, so lifting another button can end the pan while Back is still
+/// held. Back's release then finds no grab, and the window never saw its press.
+#[test]
+fn a_back_drag_ended_by_another_buttons_release_sends_no_back_release() {
+    let (mut f, id) = fixture(true, 1.0);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    nudge(&mut f, 20.0);
+    click(&mut f, BTN_LEFT);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert!(!f.state().panning());
+    assert!(!grabbed(&mut f));
+}
+
+/// Likewise for a pan that started on the press, over empty canvas, with the
+/// pointer back on the window by the time Back lifts.
+#[test]
+fn a_canvas_pan_ended_by_another_buttons_release_sends_no_back_release() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    pointer_to(&mut f, &FakeDevice::mouse(), Point::from((1000.0, 700.0)));
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    assert!(
+        grab_is::<PanGrab>(&mut f),
+        "precondition: the pan starts at once"
+    );
+    click(&mut f, BTN_LEFT);
+    pointer_to(&mut f, &FakeDevice::mouse(), ON_BROWSER.into());
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert!(!grabbed(&mut f));
+}
+
 #[test]
 fn modified_back_click_keeps_normal_client_handling() {
     let (mut f, id) = fixture(true, 1.0);

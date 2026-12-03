@@ -2,7 +2,7 @@
 //! the compositor's: the client under the pointer sees neither the press nor
 //! the release.
 
-use driftwm::config::{BTN_MIDDLE, BTN_SIDE};
+use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_SIDE};
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -124,6 +124,26 @@ fn the_default_alt_middle_fit_keeps_the_click_off_the_wire() {
     key_release(&mut f, KEY_LEFTALT);
 
     assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Another button's click holds the pointer and forwards what it is handed, so
+/// it must not be handed the release of a press its client never saw.
+#[test]
+fn a_bound_action_beside_another_buttons_click_keeps_its_release_off_the_wire() {
+    let mut f = Fixture::with_config(config(ZOOM_OUT));
+    let (id, _, _) = window_under_pointer(&mut f);
+    let resting = f.state().zoom_target();
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_LEFT);
+    let after_press = modified_click(&mut f, KEY_LEFTMETA, BTN_SIDE);
+    release(&mut f, &mouse, BTN_LEFT);
+
+    assert_ne!(after_press, resting, "the action runs on the press");
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_LEFT, 1), (BTN_LEFT, 0)]
+    );
 }
 
 #[test]

@@ -752,13 +752,18 @@ impl DriftWm {
         // client that never saw the press), and a pick-mode release resolves
         // the pick. Resolve *before* the forward below, because that forward tears
         // down any active grab and resolve's is_grabbed() guard must still see a
-        // gesture/edge-pan grab. A promoted move grab, though, must still receive
-        // the release to self-terminate, so only suppress the forward when no
-        // grab is active. A held-back press that was never sent owns no grab,
-        // so its release goes nowhere, grab or not.
+        // gesture/edge-pan grab. A grab this button started (a binding's, a
+        // promoted pick's) must still receive the release to end, so it alone
+        // gets it: any other grab (another button's click, a popup, a gesture)
+        // would hand it to a client that never saw the press, or end on it. A
+        // held-back press that was never sent owns no grab, so its release
+        // goes nowhere, grab or not.
         let released = button_state == ButtonState::Released;
+        let own_grab = pointer
+            .grab_start_data()
+            .is_some_and(|start| start.button == button);
         let suppress_forward =
-            released && (suppression.unsent || (suppression.swallowed && !pointer.is_grabbed()));
+            released && (suppression.unsent || (suppression.swallowed && !own_grab));
         if released {
             self.resolve_pick(button);
         }
@@ -1154,6 +1159,8 @@ impl DriftWm {
             });
             return;
         }
+        // Consumed even when the grab bails: no client sees this press.
+        self.swallowed_buttons.insert(button);
         self.start_binding_drag(pointer, drag, pos, button, serial);
     }
 
@@ -1341,6 +1348,7 @@ impl DriftWm {
             self.unsent_buttons.insert(held.button);
             return false;
         }
+        self.swallowed_buttons.insert(held.button);
         true
     }
 
@@ -2281,7 +2289,8 @@ impl DriftWm {
 /// Why a release goes nowhere, as `track_held_button` drained it.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ReleaseSuppression {
-    /// The press was swallowed, so no client saw it.
+    /// The press was swallowed, so no client saw it; only a grab the press
+    /// started takes the release.
     swallowed: bool,
     /// The press was held back and dropped, so it never reached smithay.
     unsent: bool,
