@@ -796,14 +796,11 @@ impl DriftWm {
         }
     }
 
-    /// The window `toggle-decoration` acts on: the focused one, unless its
-    /// frame is not its own to change. A fit, fill or fullscreen window (or one
-    /// queued for it) was sized against the chrome it has now, and nothing here
-    /// would redo that; a widget's chrome is its rule's. A window not placed yet
-    /// would have the switch dropped when its placement rewrites the stored
-    /// rule, and one still settling an exit would be moved again by the owed
-    /// recenter, measured against the new bar. A drag in progress re-places a
-    /// cluster from where it started on every motion, which would undo the
+    /// The focused window, unless its frame is not ours to change: fit, fill
+    /// and fullscreen windows (or ones queued for it) were sized against the
+    /// current chrome, a widget's chrome is its rule's, a window still placing
+    /// or settling an exit would lose the switch or be re-measured, and a drag
+    /// re-places its cluster from the start on every motion, undoing the
     /// neighbours' follow.
     fn decoration_toggle_target(&self) -> Option<Window> {
         if self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {

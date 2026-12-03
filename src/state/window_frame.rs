@@ -53,12 +53,10 @@ impl DriftWm {
     }
 
     /// Switch `window` to `mode`, or back to the mode it opened with when it is
-    /// already shown in `mode`. All three modes the action takes are
-    /// `ServerSide` on the wire, so the client is not told. The content keeps its
-    /// canvas position and size while the frame around it changes, so a snapped
-    /// window's cluster follows the frame. The switch is written into the stored
-    /// rule: it lasts until the window closes, and the session file never holds
-    /// the mode, only the frame the window wears.
+    /// already shown in `mode`. All three modes are `ServerSide` on the wire, so
+    /// the client is not told. Content keeps its canvas position and size, so a
+    /// snapped cluster follows the frame. The switch lives in the stored rule
+    /// until the window closes; the session file saves only the frame worn.
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
@@ -86,9 +84,8 @@ impl DriftWm {
             return;
         }
         let back_to_opened = new == opened.mode;
-        // Going back restores the window's own rule value and the bar it opened
-        // with, unless the app has since started drawing its own title bar:
-        // ours would then sit over it.
+        // Going back restores the bar it opened with unless the app has since
+        // started drawing its own.
         let shows_bar = if back_to_opened {
             opened.mode == DecorationMode::Server
                 && opened
@@ -99,7 +96,7 @@ impl DriftWm {
         } else {
             new == DecorationMode::Server
         };
-        // An app that asked to draw its own title bar would show two.
+        // Our bar over the app's own would show two.
         if shows_bar
             && !back_to_opened
             && window.toplevel().is_some_and(|t| {
@@ -145,17 +142,14 @@ impl DriftWm {
             self.shift_fit_cluster(window, old_rect, new_rect, None);
         }
         self.refresh_stable_snap_rect(&element);
-        // The session saves whether a window wears our bar.
         self.session_store_mark_dirty();
         self.mark_all_dirty();
     }
 
     /// The decoration mode `window` is shown in. The bar on screen decides
-    /// `server` (see [`Self::element_chrome`]): a `decoration = "server"` window
-    /// whose app asks for client-side decoration after mapping keeps our bar,
-    /// and reading the wire mode instead would call it `client`. Without a bar,
-    /// the mode resolves as it did at mapping, the rule now carrying any earlier
-    /// switch.
+    /// `server` (see [`Self::element_chrome`]): a `server`-rule window whose app
+    /// later asks for client-side decoration keeps our bar, so the wire mode
+    /// would wrongly say `client`.
     fn shown_decoration_mode(&self, window: &Window, surface: &WlSurface) -> DecorationMode {
         if self
             .decorations
@@ -224,8 +218,8 @@ impl DriftWm {
     }
 
     /// The mode a window resolves to: its rule, else its xdg-decoration
-    /// negotiation, else `[decorations] default_mode`. It reads the current wire
-    /// mode, so after mapping it reflects what the client has negotiated since.
+    /// negotiation, else `[decorations] default_mode`. The wire mode is read
+    /// live, so after mapping it follows any renegotiation.
     pub(crate) fn mapping_decoration_mode(
         &self,
         window: &Window,

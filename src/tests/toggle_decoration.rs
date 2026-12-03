@@ -184,8 +184,7 @@ fn a_toggled_window_looks_opened_with_the_mode_and_toggles_back() {
     }
 }
 
-/// Toggling to the mode a window is in sends it back to the one it opened
-/// with, which is that same mode.
+/// Toggling to the mode a window is in sends it back to the one it opened with.
 #[test]
 fn toggling_to_the_mode_a_window_opened_with_changes_nothing() {
     for mode in &MODES {
@@ -372,7 +371,7 @@ fn a_server_window_whose_app_turns_to_client_side_can_still_hide_its_bar() {
     assert_eq!(f.state().window_ssd_bar(&window), bar, "back");
 }
 
-/// An app that draws its own title bar would show two.
+/// Our bar over an app's own title bar would show two.
 #[test]
 fn a_minimal_window_whose_app_draws_its_own_bar_gets_no_second_one() {
     let (mut f, _, window) = opened_with(&DecorationMode::Minimal);
