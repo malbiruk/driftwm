@@ -11,7 +11,7 @@ use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::layer_map_for_output;
 use smithay::utils::{Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::session_lock::{LockSurfaceConfigure, LockSurfaceData, LockSurfaceState};
-use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState, LayerSurfaceData};
+use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState};
 use smithay::{
     reexports::{
         calloop::Interest,
@@ -635,8 +635,8 @@ impl CompositorHandler for DriftWm {
                         )
                         .0
                         .to_i32_round();
-                        let activate =
-                            !suppress_focus_on_open && applied.as_ref().is_none_or(|a| !a.widget);
+                        let activate = !suppress_focus_on_open
+                            && applied.as_ref().is_none_or(|a| !a.is_widget());
                         self.map_window(window.clone(), canvas, false);
                         if activate {
                             self.activate_riding_batch(&window);
@@ -745,7 +745,7 @@ impl CompositorHandler for DriftWm {
                         let activate = !place_in_background
                             && !suppress_focus_on_open
                             && !hidden_for_adopt
-                            && applied.as_ref().is_none_or(|a| !a.widget);
+                            && applied.as_ref().is_none_or(|a| !a.is_widget());
                         self.map_window(window.clone(), pos.into(), false);
                         if activate {
                             self.activate_riding_batch(&window);
@@ -766,7 +766,7 @@ impl CompositorHandler for DriftWm {
                         // pos/size) and `None` mode (truly bare); otherwise
                         // Tiled tells GTK et al. to drop their own shadow /
                         // rounded corners since we draw uniform chrome.
-                        let skip_tiled = applied.as_ref().is_some_and(|a| a.widget)
+                        let skip_tiled = applied.as_ref().is_some_and(|a| a.is_widget())
                             || matches!(effective, driftwm::config::DecorationMode::None);
                         if skip_tiled {
                             crate::handlers::unset_tiled_states(toplevel);
@@ -798,11 +798,11 @@ impl CompositorHandler for DriftWm {
                     if let Some(ref applied) = applied
                         && !already_applied
                     {
-                        if applied.widget {
+                        if applied.is_widget() {
                             self.enforce_below_windows();
                         }
 
-                        if applied.widget {
+                        if applied.is_widget() {
                             self.stage.drop_from_focus_history(&window);
                             if let Some(prev) = self.stage.focus_history().first().cloned() {
                                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -838,7 +838,7 @@ impl CompositorHandler for DriftWm {
                             self.pending_fullscreen.entry(root.clone()).or_insert(None);
                         }
 
-                        let is_widget = applied.as_ref().is_some_and(|a| a.widget);
+                        let is_widget = applied.as_ref().is_some_and(|a| a.is_widget());
                         // Deferred fit/fullscreen will override camera/zoom/raise
                         // /focus — skip navigate_to_window then. Pinned windows
                         // have no canvas position to navigate the camera to.
@@ -1110,7 +1110,9 @@ impl DriftWm {
 
         // A 0 in the size request means fill the output; the protocol only
         // allows it with both edges of that axis anchored. A changed request
-        // gets a fresh configure, which is how a self-sizing widget grows.
+        // gets a fresh configure, which is how a self-sizing widget grows. So
+        // does the fresh initial commit after a hide, though it may ask for
+        // the size it had; the hide itself is owed none.
         let requested = with_states(&root, |states| {
             let mut guard = states.cached_state.get::<LayerSurfaceCachedState>();
             guard.current().size
@@ -1121,7 +1123,10 @@ impl DriftWm {
             fill(requested.w, output_size.w),
             fill(requested.h, output_size.h),
         ));
-        if self.canvas_layers[idx].configured_size != Some(size) {
+        if !crate::state::layer_awaits_initial_commit(&self.canvas_layers[idx].surface)
+            && (crate::state::layer_owes_initial_configure(&root)
+                || self.canvas_layers[idx].configured_size != Some(size))
+        {
             let layer = self.canvas_layers[idx].surface.layer_surface();
             layer.with_pending_state(|state| state.size = Some(size));
             layer.send_configure();
@@ -1133,6 +1138,8 @@ impl DriftWm {
             &self.canvas_layers[idx].output,
         );
 
+        let layer = self.canvas_layers[idx].surface.clone();
+        self.drop_unmapped_layer_claims(&layer);
         self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
 
         self.popups.commit(surface);
@@ -1169,28 +1176,22 @@ impl DriftWm {
         let mut map = layer_map_for_output(&output);
         map.arrange();
 
-        let initial_configure_sent = with_states(&root, |states| {
-            states
-                .data_map
-                .get::<LayerSurfaceData>()
-                .map(|data| data.lock().unwrap().initial_configure_sent)
-                .unwrap_or(true)
-        });
-
         let desktop_layer = map
             .layer_for_surface(&root, smithay::desktop::WindowSurfaceType::ALL)
             .cloned();
         if let Some(desktop_layer) = &desktop_layer {
             crate::handlers::layer_shell::send_layer_preferred_scale(desktop_layer, &output);
         }
-        let layer_surface = desktop_layer.map(|l| l.layer_surface().clone());
 
         // Drop the map guard before set_focus reenters SeatHandler.
         drop(map);
 
-        if let Some(layer_surface) = layer_surface {
-            if !initial_configure_sent {
-                layer_surface.send_configure();
+        if let Some(desktop_layer) = desktop_layer {
+            self.drop_unmapped_layer_claims(&desktop_layer);
+            if crate::state::layer_owes_initial_configure(&root)
+                && !crate::state::layer_awaits_initial_commit(&desktop_layer)
+            {
+                desktop_layer.layer_surface().send_configure();
             }
             self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
         }

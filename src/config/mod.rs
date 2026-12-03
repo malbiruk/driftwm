@@ -1,4 +1,5 @@
 mod defaults;
+mod display;
 
 mod parse;
 mod parse_helpers;
@@ -28,7 +29,7 @@ use defaults::{
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, non_negative, parse_backend_config,
     parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
-    parse_output_rule, parse_window_rule, positive_or_default,
+    parse_output_rule, parse_pattern, parse_window_rule, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -321,6 +322,14 @@ impl Config {
         self.bindings.get(&combo)
     }
 
+    pub fn iter_key_bindings(&self) -> impl Iterator<Item = (&KeyCombo, &Action)> {
+        self.bindings.iter()
+    }
+
+    pub fn iter_tap_bindings(&self) -> impl Iterator<Item = (&Modifiers, &Action)> {
+        self.tap_bindings.iter()
+    }
+
     /// Look up a tap-modifier binding by the completed chord's modifier set.
     pub fn tap_lookup(&self, mods: &Modifiers) -> Option<&Action> {
         self.tap_bindings.get(mods)
@@ -335,7 +344,7 @@ impl Config {
     ) -> Option<&MouseAction> {
         let binding = MouseBinding {
             modifiers: Modifiers::from_state(modifiers),
-            trigger: MouseTrigger::Button(button),
+            trigger: MouseTrigger::for_button(button),
         };
         self.mouse.lookup(&binding, context)
     }
@@ -806,6 +815,7 @@ impl Config {
                 // `"none"` means "use the libinput device default", same as unset.
                 click_method: t.click_method.clone().filter(|m| m.as_str() != "none"),
                 disable_while_typing: t.disable_while_typing.unwrap_or(true),
+                scroll_liftoff_damping: t.scroll_liftoff_damping.unwrap_or(false),
                 // `enable = false` wins: a trackpad the user turned off outright
                 // shouldn't come back the moment the mouse is unplugged.
                 send_events: match (
@@ -849,6 +859,29 @@ impl Config {
                 enable: t.enable.unwrap_or(true),
                 // `"none"` means auto-detect the touchscreen's output, same as unset.
                 map_to_output: t.map_to_output.clone().filter(|o| o.as_str() != "none"),
+                devices: t
+                    .devices
+                    .iter()
+                    .flatten()
+                    .filter_map(|d| {
+                        // A nameless entry can never match anything; keeping
+                        // it would silently do nothing, so drop it like a
+                        // window rule with no criteria.
+                        let Some(name) = d.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+                        else {
+                            warn_and_collect!(
+                                "config: [[input.touch.devices]] entry with no name, ignoring"
+                            );
+                            return None;
+                        };
+                        Some(TouchDeviceMapping {
+                            name: parse_pattern(name.to_string(), &mut errors),
+                            // `"none"` opts this device out of the global
+                            // `map_to_output`, same sentinel as the scalar.
+                            map_to_output: d.map_to_output.clone().filter(|o| o.as_str() != "none"),
+                        })
+                    })
+                    .collect(),
             }
         };
 

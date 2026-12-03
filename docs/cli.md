@@ -51,6 +51,7 @@ driftwm msg --json focus --id 5
 | Command | Description |
 | --- | --- |
 | [`state`](#driftwm-msg-state) | Dump camera, zoom, and the window inventory |
+| [`bindings`](#driftwm-msg-bindings) | List the effective bindings: built-in defaults merged with the config |
 | [`subscribe`](#driftwm-msg-subscribe) | Stream state snapshots as they change (one JSON line per event with --json) |
 | [`focus`](#driftwm-msg-focus) | Print the focused window, or focus one by `app_id` substring or `--id` |
 | [`move`](#driftwm-msg-move) | Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up) |
@@ -84,6 +85,22 @@ Also prints the keyboard layout, the fullscreen and pinned screen-space inventor
 
 ```bash
 driftwm msg --json state | jq '.Ok.State.windows'
+```
+
+#### `driftwm msg bindings`
+
+```
+driftwm msg bindings
+```
+
+List the effective bindings: built-in defaults merged with the config.
+
+Prints keyboard, tap, mouse, gesture and touch bindings in config syntax; mouse, gesture and touch bindings limited to one context are tagged `[on-window]` or `[on-canvas]`. Reflects the config as currently loaded, including hot reloads.
+
+`--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..],"gestures":[..],"touch":[..]}}}`.
+
+```bash
+driftwm msg --json bindings | jq -r '.Ok.Bindings.keys[] | "\(.trigger)\t\(.action)"'
 ```
 
 #### `driftwm msg subscribe`
@@ -129,7 +146,7 @@ driftwm msg move [OPTIONS] [X] [Y]
 
 Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up).
 
-Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits.
+Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved this way — a `widget = true` one only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits.
 
 `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
 
@@ -148,7 +165,7 @@ driftwm msg resize [OPTIONS] [WIDTH] [HEIGHT]
 
 Get a window's size, or resize it to `<width> <height>`.
 
-Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. Refused for pinned, fullscreen and widget windows, and while the window is under an interactive move or resize.
+Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. Refused for pinned, fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
 
 `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
 
@@ -355,7 +372,9 @@ driftwm msg cursor
 
 Print the pointer position in the global output layout (logical pixels, Y-down, the space slurp prints) and the output it is on.
 
-`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}`.
+`--json` also carries `canvas`, the pointer's point on the canvas in the Y-up convention `move` and `camera` take (`move` wants whole numbers). It is left out while the session is locked.
+
+`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}`.
 
 ```bash
 driftwm msg --json cursor

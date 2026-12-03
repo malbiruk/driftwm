@@ -10,18 +10,21 @@ JSON, so any language can speak it directly.
 Run `driftwm msg <command>` from inside a driftwm session. The commands —
 `camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `close`,
 `suspend`, `relaunch`, `restore-cmd`, `layout`, `cursor`, `action`, `bookmark`, `screenshot`,
-`state`, `subscribe`, and `debug-counters` — with their arguments, flags, and
-JSON reply shapes are documented in the generated [CLI reference](cli.md);
-`driftwm msg <command> --help` prints the same for one command. The conventions
-they share follow below.
+`state`, `bindings`, `subscribe`, and `debug-counters` — with their arguments,
+flags, and JSON reply shapes are documented in the generated
+[CLI reference](cli.md); `driftwm msg <command> --help` prints the same for one
+command. The conventions they share follow below.
 
 `camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, and `bookmark`
 read when given no arguments and write when given arguments. The others don't
 follow that rule: `action` requires its arguments, `close`/`suspend`/`relaunch`
 act on the focused window when given no selector, and `layout`, `cursor`,
-`screenshot`, `state`, `subscribe`, and `debug-counters` need no arguments at
-all. A command that fails (bad value, no focused window, no match) prints an
-error to stderr and exits non-zero, so scripts can branch on it.
+`screenshot`, `state`, `bindings`, `subscribe`, and `debug-counters` need no
+arguments at all. A command that fails (bad value, no focused window, no match)
+prints an error to stderr and exits non-zero, so scripts can branch on it.
+`focus`, `suspend`, `pin on`, and a `move` or `opacity` that writes also fail on
+a window that is not on screen yet, so a script that launches an app and then
+acts on its window should retry until the window appears.
 
 Add `--json` to print the raw JSON reply. The default output is a human-readable
 rendering for a terminal, not a stable format — parse `--json`, or the
@@ -41,10 +44,11 @@ still works.
 `move`, it refuses a fullscreen window, whose pin reads `false` until fullscreen
 ends; the `toggle-pin-to-screen` action leaves fullscreen first instead.
 
-Widgets are the mirror image: they hold a canvas position but ignore drags,
-gestures and nudges, so `move` is the only way to reposition one. `resize` still
-refuses them, and the move lasts only for the session — widgets never enter the
-session store.
+Widgets are the mirror image: they hold a canvas position, so `move`
+repositions any widget. A `widget = true` one ignores drags, gestures and
+nudges, so `move` is the only way to reposition it, and `resize` still refuses
+it. A `widget = "movable"` one takes `resize` and hand drags as well. Either
+way the move lasts only for the session — widgets never enter the session store.
 
 `camera` and `zoom` take the opposite policy. A fullscreen window parks the
 viewport, so **setting** either one exits fullscreen first and then applies,
@@ -56,7 +60,12 @@ a fullscreen video the first time it writes. Reading is always safe; `camera` an
 `cursor` and `screenshot region --from-screen` use a third space, the global
 output layout: the one outputs advertise their positions in and slurp prints, in
 logical pixels from the layout's origin with Y pointing down. `cursor` also
-names the output the pointer is on, and reads the same on the lock screen.
+names the output the pointer is on, and its position and output read the same
+on the lock screen. Its `--json` reply adds `canvas`: the pointer's point on the
+canvas, Y-up like the positions above, so a script can put something where the
+pointer is. `camera` takes the numbers as they are, `move` once rounded to
+whole numbers. The lock screen covers the canvas, so `canvas` is left out while
+the session is locked.
 
 ### Sizes and the visual frame
 
@@ -198,6 +207,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 | screenshot        | `{"Screenshot":{"target":"Viewport","scale":1.0,"path":"/abs/shot.png"}}` (all three fields required; `path` must be absolute) |
 | screenshot target | `"Viewport"` / `"All"` / `{"Window":{}}` / `{"Window":{"window":5}}` (selector optional) / `{"Region":{"x":0,"y":0,"w":640,"h":480,"from_screen":false}}` (all five required) |
 | state             | `"State"`                                                                           |
+| bindings          | `"Bindings"`                                                                        |
 | subscribe         | `"Subscribe"`                                                                       |
 | debug counters    | `"DebugCounters"` (reply keys are unstable — see [Debug counters](#debug-counters)) |
 
@@ -207,7 +217,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 {"Ok":{"Camera":{"x":500.0,"y":300.0}}}
 {"Ok":{"Zoom":0.5}}
 {"Ok":{"Layout":"English (US)"}}    // or "us" for {"Layout":{"short":true}}
-{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}   // global output layout, screen space, Y-down
+{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}   // x, y: global output layout, Y-down; canvas: Y-up, absent while locked
 {"Ok":{"Focused":{"id":5,"app_id":"alacritty"}}}   // or {"Ok":{"Focused":null}}
 {"Ok":{"Position":{"x":100,"y":200}}}
 {"Ok":{"Size":{"width":800,"height":600}}}
@@ -224,6 +234,11 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
   {"id":3,"app_id":"foot","title":"~","position":[0,0],"size":[800,480],
    "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal","pid":4242}
 ]}}}
+{"Ok":{"Bindings":{"mod_key":"super",
+  "keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[],
+  "mouse":[{"trigger":"alt+left","context":"on-window","action":"move-window"}],
+  "gestures":[{"trigger":"3-finger-swipe","action":"pan-viewport"}],
+  "touch":[{"trigger":"1-finger-swipe","context":"on-canvas","action":"pan-viewport"}]}}}   // abridged
 {"Err":"no focused window"}
 ```
 

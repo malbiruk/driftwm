@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use crate::state::{
 use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::window_ext::WindowExt;
 use smithay::{
-    backend::input::{Event, InputBackend, TouchEvent, TouchSlot},
+    backend::input::{Device, Event, InputBackend, TouchEvent, TouchSlot},
     desktop::Window,
     input::touch::{DownEvent, GrabStartData as TouchGrabStartData, MotionEvent, UpEvent},
     output::Output,
@@ -100,11 +100,13 @@ pub struct TouchState {
     /// Set by an active touch move grab while the finger sits in an edge zone.
     /// Cleared when the grab ends or the finger leaves the zone.
     pub edge_pan: Option<TouchEdgePan>,
-    /// Output the live touch interaction maps to, resolved once at touch-down
-    /// and reused for the rest of the sequence. Motion reads this instead of
-    /// re-resolving per event, so it can't diverge from the grab's output on a
-    /// mid-gesture hotplug or `map_to_output` reload (and avoids per-event work).
-    pub output: Option<Output>,
+    /// Output each touchscreen's touches map to, keyed by `Device::id()` and
+    /// resolved at each of that device's touch-downs. Motion reads this instead
+    /// of re-resolving per event, so a hotplug or `map_to_output` reload while a
+    /// finger moves can't pull it off the grab's output (and avoids per-event
+    /// work). Per device so a finger landing on a second touchscreen can't
+    /// re-route the first one's motion.
+    pub outputs: HashMap<String, Output>,
     /// Withheld events of the live sequence; lives here rather than in the
     /// gesture grab so the deadline timer can reach it.
     pub holdback: Option<HoldbackBuffer>,
@@ -138,7 +140,7 @@ impl TouchState {
             pending_close: None,
             pending_center_timer: None,
             edge_pan: None,
-            output: None,
+            outputs: HashMap::new(),
             holdback: None,
             replaying_holdback: false,
             lock_slots: HashSet::new(),
@@ -149,15 +151,20 @@ impl TouchState {
 
 impl DriftWm {
     /// Output a touch from `device` maps to. Resolved per-device so multiple
-    /// touchscreens each drive their own monitor. Resolution order: explicit
-    /// config first, then libinput's output tag, then a single-output shortcut,
-    /// then physical-size match (a digitizer is the same physical size as the
-    /// panel it overlays), then the internal panel, then the first output.
+    /// touchscreens each drive their own monitor. Resolution order: a matching
+    /// `[[input.touch.devices]]` entry (glob/regex on the device name) claims
+    /// the device outright, then the global `[input.touch] map_to_output`, then
+    /// libinput's output tag, then a single-output shortcut, then
+    /// physical-size match (a digitizer is the same physical size as the panel
+    /// it overlays), then the internal panel, then the first output.
     ///
-    /// The last two steps are best-effort guesses: a device that reports no
-    /// output tag and no physical size on a multi-output system falls back to
-    /// the internal panel even if it's an external touchscreen. Set
-    /// `[touch] map_to_output` to pin such a device explicitly.
+    /// A matched entry whose `map_to_output` is unset (or `"none"`, or names an
+    /// output that isn't connected) skips the global override and runs the
+    /// auto-detect chain, which is how an entry opts one touchscreen out of a
+    /// global pin. The chain's last steps are best-effort guesses: a device
+    /// that reports no output tag and no physical size on a multi-output system
+    /// falls back to the internal panel even if it's an external touchscreen.
+    /// Pin such a device with an entry or the global override.
     pub(crate) fn touch_output_for_device<I: InputBackend>(
         &self,
         device: &I::Device,
@@ -165,13 +172,19 @@ impl DriftWm {
     where
         I::Device: 'static,
     {
-        if let Some(name) = self.config.touch.map_to_output.as_deref()
+        let libinput_device = as_libinput_device::<I>(device);
+
+        if let Some(entry) = self.config.touch.device_mapping_for(&device.name()) {
+            if let Some(name) = entry.map_to_output.as_deref()
+                && let Some(o) = self.output_by_name(name)
+            {
+                return Some(o);
+            }
+        } else if let Some(name) = self.config.touch.map_to_output.as_deref()
             && let Some(o) = self.output_by_name(name)
         {
             return Some(o);
         }
-
-        let libinput_device = as_libinput_device::<I>(device);
 
         if let Some(name) = libinput_device.and_then(LibinputDevice::output_name)
             && let Some(o) = self.output_by_name(&name)
@@ -506,8 +519,10 @@ impl DriftWm {
             return;
         };
         // Touch acts on its own output and hides the pointer. Cache the output
-        // for the rest of the sequence so motion reuses it (see `TouchState`).
-        self.touch_state.output = Some(output.clone());
+        // per device for the rest of the sequence (see `TouchState`).
+        self.touch_state
+            .outputs
+            .insert(event.device().id(), output.clone());
         self.focused_output = Some(output.clone());
         self.cursor.hidden_by_touch = true;
 
@@ -575,7 +590,9 @@ impl DriftWm {
         // windows render above canvas content and hit-test their SSD in screen
         // space — the canvas-space walk nested below can't see them.
         match self.pinned_decoration_under(screen_pos) {
-            PinnedChrome::Hit(window, DecorationHit::TitleBar) => {
+            // The pin's bar drags for the same price as the canvas one: a widget
+            // pays it only with `widget = "movable"`.
+            PinnedChrome::Hit(window, DecorationHit::TitleBar) if !window.widget_is_immovable() => {
                 self.start_touch_pinned_move(&window, slot, canvas_pos, serial);
                 return;
             }
@@ -596,7 +613,12 @@ impl DriftWm {
             // and fall to the canvas-gesture grab below.
             PinnedChrome::Hit(..) | PinnedChrome::Covered => {}
             PinnedChrome::Miss => match self.decoration_under(canvas_pos) {
-                Some((DecoTarget::Client(window), DecorationHit::TitleBar)) => {
+                // `widget = "movable"` is what makes a widget draggable, here as on
+                // the pointer: an immovable one falls past this arm to the focus
+                // below instead of moving.
+                Some((DecoTarget::Client(window), DecorationHit::TitleBar))
+                    if !window.widget_is_immovable() =>
+                {
                     self.start_touch_move(
                         &StageWindow::Client(window),
                         slot,
@@ -849,9 +871,9 @@ impl DriftWm {
         if !self.config.touch.enable {
             return;
         }
-        // Reuse the output resolved at touch-down; the down always precedes its
-        // motion, so this is set for any live sequence.
-        let Some(output) = self.touch_state.output.clone() else {
+        // Reuse the output resolved at this device's touch-down; the down always
+        // precedes its motion, so this is set for any live sequence.
+        let Some(output) = self.touch_state.outputs.get(&event.device().id()).cloned() else {
             return;
         };
         let Some(output_geo) = self.space.output_geometry(&output) else {

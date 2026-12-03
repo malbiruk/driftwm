@@ -378,7 +378,7 @@ pub(crate) fn compose_capture_elements(
         let is_fullscreen = state.stage.is_fullscreen(window);
 
         let applied = driftwm::config::applied_rule(&wl_surface);
-        let is_widget = applied.as_ref().is_some_and(|r| r.widget);
+        let is_widget = applied.as_ref().is_some_and(|r| r.is_widget());
         let is_focused = focused_window.as_ref() == Some(window);
         // An isolated window is captured as itself, not as the unfocused window
         // it is while the command runs.
@@ -956,7 +956,7 @@ pub fn compose_frame(
         let is_fullscreen = chrome_alpha <= 0.0;
 
         let applied = driftwm::config::applied_rule(&wl_surface);
-        let is_widget = applied.as_ref().is_some_and(|r| r.widget);
+        let is_widget = applied.as_ref().is_some_and(|r| r.is_widget());
         // Live pin membership — `window_render_transform` below decides the
         // canvas/screen frame from the same source, and the animation reference
         // frame has to agree with it.

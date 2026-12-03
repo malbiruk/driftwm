@@ -206,6 +206,12 @@ Default: `true`
 
 palm rejection
 
+### `scroll_liftoff_damping`
+
+Default: `false`
+
+damp the delta burst a trackpad emits as contact breaks. Lifting fingers shifts the contact centroid, and some pads report a run of accelerating deltas; a client reads those as a fast flick and keeps scrolling after the gesture ended, and the canvas flings the same way. Each finger delta is capped against the sliding average of the deltas before it, and the lift parts with a fraction of that average ahead of the stop. Wheels are never capped.
+
 ### `enable`
 
 Default: `true`
@@ -258,12 +264,33 @@ enable touchscreen support
 
 Default: `"none"`
 
-connector name; "none" auto-detects. Set it only to tell two same-size touchscreens apart.
+connector name; "none" auto-detects. Applied to every touchscreen; [[input.touch.devices]] entries below override it per device.
 
 **Example:**
 
 ```toml
 map_to_output = "DP-2"
+```
+
+## Touchscreen device overrides
+
+Route specific touchscreens to specific outputs by their input device name (what `libinput list-devices` prints). The pattern syntax is window-rule glob (`*` wildcards) or /regex/, case-sensitive. First matching entry wins; a matched device never consults the scalar map_to_output above, so an entry with map_to_output = "none" pins that device to auto-detection while everything else keeps the global value.
+
+Supported fields:
+
+- `name` — device-name pattern: a glob or /regex/, as in [[window_rules]]
+- `map_to_output` — connector name for this device; "none" auto-detects
+
+**Example: two touchscreens, two outputs**
+
+```toml
+[[input.touch.devices]]
+name = "ELAN*Touchscreen"
+map_to_output = "DP-2"
+
+[[input.touch.devices]]
+name = "Wacom*"
+map_to_output = "HDMI-A-1"
 ```
 
 ## `[input.tablet]`
@@ -922,7 +949,9 @@ Default: `true`
 
 A maximize from the window (its maximize button or a title-bar double-click), the app or a taskbar carries the window's snap cluster along, as fit-window-snapped does. Bindings follow their own action (fit-window or fit-window-snapped).
 
-Mouse bindings: "Modifier+...+Trigger" = "action", merged with the defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere as the fallback. Triggers: left, right, middle, trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
+Mouse bindings: "Modifier+...+Trigger" = "action", merged with the defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere as the fallback. Triggers: left, right, middle, back, forward, trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
+
+A drag action on a button with no modifier, over a window or a layer surface, starts once the pointer moves a few pixels; a click without a drag does what the button does unbound, so a click on a window reaches the app, and "back" = "pan-viewport" pans on a Back drag and leaves the Back click alone.
 
 Mouse actions:
 
@@ -1287,7 +1316,10 @@ Supported fields:
 - `size` — [width, height] of the visual frame (content plus driftwm's title bar and border) at open; you and the app can resize it later (widget = true blocks resizing by hand).
 - `fullscreen` — true: open the window fullscreen.
 - `focus_on_open` — false: map the window without focusing it or moving the camera to it (default: true).
-- `widget` — true: can't be moved by hand (`msg move` still works), sits below normal windows, skipped by navigation and Alt-Tab (default: false).
+- `widget` — a widget sits below normal windows, skipped by navigation and Alt-Tab:
+  - widget = true — can't be moved or resized by hand (`msg move` still works)
+  - widget = "movable" — drags, gestures, nudges and `msg resize` reach it too, and it snaps to other widgets
+  - widget = false / omit — a normal window (default)
 - `pinned_to_screen` — true: lock the window to the screen, ignoring pan and zoom; `position` becomes output-relative. Toggle with toggle-pin-to-screen (Mod+T). (default: false)
 - `suspend_on_close` — override [session].suspend_on_close for matched windows (default: inherit).
 - `restore_windows` — override [session].restore_windows for matched windows. Match on app_id: a title-only rule governs saving only. (default: inherit)

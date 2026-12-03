@@ -117,7 +117,10 @@ impl DriftWm {
         // clients that speak no tablet protocol; a client that does is
         // withheld from `wl_pointer` while the pen owns the pointer.
         self.pointer_pen = Some(event.tool());
-        let under = self.dispatch_absolute_motion(&output, screen_pos, canvas_pos, serial, time);
+        // The position the pick was made at: a drag this motion promoted can
+        // leave fullscreen and move the camera before the pick.
+        let (under, canvas_pos) =
+            self.dispatch_absolute_motion(&output, screen_pos, canvas_pos, serial, time);
 
         // Forward native tablet events to supporting clients
         let tablet_seat = self.seat.tablet_seat();
@@ -242,11 +245,9 @@ impl DriftWm {
         // installs. Only while the pointer is at the tool: after a mouse moved
         // it the press lands on whatever client is under the mouse, whose click
         // the pen's client could then take over.
-        let at_tool = tool.as_ref().and_then(|tool| tool.current_location())
-            == Some(self.seat.get_pointer().unwrap().current_location());
         self.on_pointer_button::<I, _>(
             TabletTipButtonEvent::new(event, button_state),
-            at_tool.then_some(serial),
+            self.pointer_at_pen().then_some(serial),
         );
     }
 

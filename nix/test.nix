@@ -2,7 +2,6 @@
 , lib
 , pkgs
 , driftwm-module
-, driftwm-package
 , ...
 }:
 
@@ -12,10 +11,7 @@ pkgs.testers.runNixOSTest {
   nodes.machine = { config, pkgs, ... }: {
     imports = [ driftwm-module ];
 
-    programs.driftwm = {
-      enable = true;
-      package = driftwm-package;
-    };
+    programs.driftwm.enable = true;
 
     # Set up a test user
     users.users.alice = {
@@ -43,7 +39,10 @@ pkgs.testers.runNixOSTest {
     # Verify that the driftwm binary is present and runnable
     print(machine.succeed("driftwm --version"))
 
-    # Verify that the systemd user service can be found/loaded
-    machine.succeed("su - alice -c 'systemctl --user list-unit-files | grep driftwm'")
+    # Verify that the package's systemd user units are installed; only the
+    # package ships driftwm-shutdown.target, the module itself adds a drop-in
+    # driftwm.service. Retried because the autologin user manager starts late,
+    # and `su -` doesn't set up the environment the user bus needs.
+    machine.wait_until_succeeds("su - alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemctl --user list-unit-files | grep driftwm-shutdown.target'")
   '';
 }

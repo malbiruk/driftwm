@@ -57,6 +57,10 @@ cargo test --bin driftwm -- --include-ignored --test-threads=1 soak
 keep them in your head — `dev/scripts/ci-local clippy` runs a single stage
 (`fmt | lock | clippy | test | soak`).
 
+`.github/workflows/nix.yml` separately builds the Nix flake and runs its NixOS
+VM test. Nothing local runs it, so a crate that links a new native library also
+needs that library in `nix/package.nix`.
+
 Two ways a local run drifts from CI, worth knowing however you invoke it:
 
 - **CI lints `--all-targets`.** Plain `cargo clippy`, and `cargo clippy --bin

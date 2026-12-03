@@ -20,7 +20,7 @@ impl DriftWm {
         let Some((horizontal, forward)) = axis_of(dir) else {
             return;
         };
-        let Some(element) = self.focused_element().filter(|e| self.is_canvas_window(e)) else {
+        let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e)) else {
             return;
         };
         let Some(loc) = self.stage.position_of(&element) else {

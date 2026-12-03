@@ -33,9 +33,12 @@ pub enum Request {
         short: bool,
     },
     /// The pointer in the global output layout (screen space, not canvas), plus
-    /// the output it is on.
+    /// the output it is on and, unless the session is locked, its canvas point.
     Cursor,
     State,
+    /// The effective keyboard, tap, mouse, gesture and touch bindings: built-in
+    /// defaults merged with the user's config, as currently loaded.
+    Bindings,
     /// Sizes of the compositor's leak-prone internal collections, keyed by
     /// field name. A debug/introspection endpoint — the keys are unstable
     /// implementation detail, not a compatibility surface.
@@ -171,11 +174,16 @@ pub enum Response {
         x: f64,
         y: f64,
         output: String,
+        /// Absent while the session is locked: the lock screen covers the
+        /// canvas, so the pointer has no place on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        canvas: Option<CanvasPoint>,
     },
     /// Boxed so the whole-state snapshot doesn't bloat every other (tiny)
     /// reply variant. Serde-transparent, so the wire shape is unchanged.
     State(Box<StateInfo>),
     DebugCounters(BTreeMap<String, usize>),
+    Bindings(BindingsInfo),
     Focused(Option<FocusedWindow>),
     /// Visible-frame center, Y-up coordinates.
     Position {
@@ -215,6 +223,44 @@ pub enum Response {
 
 /// The result of a request: `Ok(Response)` or a human-readable error string.
 pub type Reply = Result<Response, String>;
+
+/// One binding in a [`Response::Bindings`] reply, in config syntax.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingInfo {
+    /// The trigger as written in the config, e.g. `super+Return` or `super+left`.
+    pub trigger: String,
+    /// `on-window` or `on-canvas` for a mouse, gesture or touch binding limited
+    /// to one; absent for keys, taps and bindings that apply everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// The action as written in the config, e.g. `focus-nearest up`.
+    pub action: String,
+}
+
+/// The payload of a [`Response::Bindings`] reply. Each list is sorted by trigger
+/// so the reply is stable across runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingsInfo {
+    /// The key `super`, `alt` or `mod3` that `mod` stands for in the config.
+    pub mod_key: String,
+    pub keys: Vec<BindingInfo>,
+    /// Bare modifier chords that fire when released with no other key pressed.
+    pub taps: Vec<BindingInfo>,
+    pub mouse: Vec<BindingInfo>,
+    /// Trackpad gestures (`[gestures]`).
+    #[serde(default)]
+    pub gestures: Vec<BindingInfo>,
+    /// Touchscreen gestures (`[touch]`); their triggers carry no modifiers.
+    #[serde(default)]
+    pub touch: Vec<BindingInfo>,
+}
+
+/// A canvas point, Y-up: the convention `move`, `camera` and window rules take.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CanvasPoint {
+    pub x: f64,
+    pub y: f64,
+}
 
 /// The focused window in a [`Response::Focused`] reply.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -414,6 +460,7 @@ mod tests {
             Request::Layout { short: true },
             Request::Cursor,
             Request::State,
+            Request::Bindings,
             Request::DebugCounters,
             Request::Subscribe,
             Request::Focus(None),
@@ -680,8 +727,39 @@ mod tests {
                 x: 2600.5,
                 y: 12.0,
                 output: "DP-1".into(),
+                canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+            }),
+            Ok(Response::Cursor {
+                x: 2600.5,
+                y: 12.0,
+                output: "DP-1".into(),
+                canvas: None,
             }),
             Ok(Response::State(Box::new(sample_state()))),
+            Ok(Response::Bindings(BindingsInfo {
+                mod_key: "super".into(),
+                keys: vec![BindingInfo {
+                    trigger: "super+Return".into(),
+                    context: None,
+                    action: "exec-terminal".into(),
+                }],
+                taps: vec![],
+                mouse: vec![BindingInfo {
+                    trigger: "super+left".into(),
+                    context: Some("on-window".into()),
+                    action: "move-window".into(),
+                }],
+                gestures: vec![BindingInfo {
+                    trigger: "super+3-finger-swipe".into(),
+                    context: None,
+                    action: "focus-nearest".into(),
+                }],
+                touch: vec![BindingInfo {
+                    trigger: "1-finger-swipe".into(),
+                    context: Some("on-canvas".into()),
+                    action: "pan-viewport".into(),
+                }],
+            })),
             Ok(Response::DebugCounters(
                 [("stage_entries".to_string(), 2usize)]
                     .into_iter()
@@ -764,6 +842,37 @@ mod tests {
         assert_eq!(older.pid, None);
     }
 
+    /// The documented `cursor` reply: `canvas` nests as an `{x, y}` object, is
+    /// left out entirely while locked, and a reply without it still parses.
+    #[test]
+    fn cursor_canvas_wire_contract() {
+        let reply: Reply = Ok(Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+        });
+        assert_eq!(
+            serde_json::to_string(&reply).unwrap(),
+            r#"{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}"#
+        );
+
+        let locked: Reply = Ok(Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: None,
+        });
+        let json = serde_json::to_string(&locked).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}"#
+        );
+
+        let parsed: Reply = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, locked);
+    }
+
     /// The documented wire contract for `mode`: `Fit`/`Fill` serialize to those
     /// exact JSON strings, not a `rename_all`-cased or wrapped variant.
     #[test]
@@ -800,6 +909,19 @@ mod tests {
         assert!(info.outputs.is_empty());
         assert_eq!(info.windows.len(), 1);
         assert_eq!(info.windows[0].mode, WindowMode::Normal);
+    }
+
+    /// A newer `driftwm msg` against a compositor that lists no gestures or
+    /// touch yet.
+    #[test]
+    fn bindings_reply_without_gesture_and_touch_lists_parses() {
+        let old = r#"{"Ok":{"Bindings":{"mod_key":"super","keys":[],"taps":[],"mouse":[]}}}"#;
+        let reply: Reply = serde_json::from_str(old).unwrap();
+        let Ok(Response::Bindings(info)) = reply else {
+            panic!("expected a Bindings reply");
+        };
+        assert!(info.gestures.is_empty());
+        assert!(info.touch.is_empty());
     }
 
     #[test]

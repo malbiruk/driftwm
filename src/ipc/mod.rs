@@ -1,3 +1,5 @@
+use std::fmt::Display;
+use std::hash::Hash;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
@@ -14,14 +16,15 @@ use smithay::wayland::seat::WaylandFocus;
 
 use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, NavZoom, RevealPan, StageWindow, SuspendedId};
+use driftwm::config::{Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
 pub mod client;
 pub mod protocol;
 
 use self::protocol::{
-    Event, OutputInfo, Reply, Request, Response, ScreenshotTarget, StateInfo, WindowSelector,
-    socket_path,
+    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, Reply, Request, Response,
+    ScreenshotTarget, StateInfo, WindowSelector, socket_path,
 };
 
 /// Reject a command line longer than this (without a newline) — bounds the
@@ -269,6 +272,7 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
         Request::Layout { short } => cmd_layout(short, state),
         Request::Cursor => cmd_cursor(state),
         Request::State => Ok(cmd_state(state)),
+        Request::Bindings => Ok(Response::Bindings(bindings_info(&state.config))),
         Request::DebugCounters => Ok(Response::DebugCounters(state.debug_counters())),
         // Handled in serve_connection, which has the raw stream Subscribe needs.
         Request::Subscribe => unreachable!("Subscribe is handled before dispatch"),
@@ -394,15 +398,22 @@ fn cmd_cursor(state: &mut DriftWm) -> Reply {
         let os = crate::state::output_state(&output);
         (os.camera, os.zoom, os.layout_position)
     };
-    let screen = if state.session_lock.is_locked() {
-        location
+    let (screen, canvas) = if state.session_lock.is_locked() {
+        (location, None)
     } else {
-        driftwm::canvas::canvas_to_screen(driftwm::canvas::CanvasPos(location), camera, zoom).0
+        (
+            driftwm::canvas::canvas_to_screen(driftwm::canvas::CanvasPos(location), camera, zoom).0,
+            Some(CanvasPoint {
+                x: location.x,
+                y: -location.y,
+            }),
+        )
     };
     Ok(Response::Cursor {
         x: origin.x as f64 + screen.x,
         y: origin.y as f64 + screen.y,
         output: output.name(),
+        canvas,
     })
 }
 
@@ -438,6 +449,59 @@ fn layout_code(layout_list: &str, index: usize) -> Option<String> {
         .map(str::trim)
         .filter(|code| !code.is_empty())
         .map(str::to_owned)
+}
+
+fn bindings_info(config: &Config) -> BindingsInfo {
+    fn sorted(mut list: Vec<BindingInfo>) -> Vec<BindingInfo> {
+        list.sort_by(|a, b| (&a.trigger, &a.context).cmp(&(&b.trigger, &b.context)));
+        list
+    }
+    fn binding(trigger: String, context: Option<&str>, action: String) -> BindingInfo {
+        BindingInfo {
+            trigger,
+            context: context.map(str::to_owned),
+            action,
+        }
+    }
+    fn by_context<K: Display + Eq + Hash, V: Display>(
+        bindings: &ContextBindings<K, V>,
+    ) -> Vec<BindingInfo> {
+        [
+            (&bindings.anywhere, None),
+            (&bindings.on_window, Some("on-window")),
+            (&bindings.on_canvas, Some("on-canvas")),
+        ]
+        .into_iter()
+        .flat_map(|(map, context)| {
+            map.iter().map(move |(trigger, action)| {
+                binding(trigger.to_string(), context, action.to_string())
+            })
+        })
+        .collect()
+    }
+
+    let keys = config
+        .iter_key_bindings()
+        .map(|(combo, action)| binding(combo.to_string(), None, action.to_string()))
+        .collect();
+    let taps = config
+        .iter_tap_bindings()
+        .map(|(mods, action)| binding(mods.to_string(), None, action.to_string()))
+        .collect();
+
+    BindingsInfo {
+        mod_key: match config.mod_key {
+            ModKey::Alt => "alt",
+            ModKey::Super => "super",
+            ModKey::Mod3 => "mod3",
+        }
+        .to_owned(),
+        keys: sorted(keys),
+        taps: sorted(taps),
+        mouse: sorted(by_context(&config.mouse)),
+        gestures: sorted(by_context(&config.gestures)),
+        touch: sorted(by_context(&config.touch_gestures)),
+    }
 }
 
 fn cmd_state(state: &mut DriftWm) -> Response {
@@ -529,6 +593,15 @@ fn window_by_selector(
     }
 }
 
+/// Whether `window` is still to be put on screen: its placement is to come, or
+/// it is held back for a deferred adopt. Until then its position and size are
+/// provisional.
+fn not_on_screen_yet(state: &DriftWm, window: &smithay::desktop::Window) -> bool {
+    window
+        .wl_surface()
+        .is_some_and(|s| state.queues_geometry_request(&s))
+}
+
 /// Resolve a selector to a suspended window's [`SuspendedId`], if it names one.
 /// `None` selector resolves to the gated-focused suspended window. Id matches
 /// the stage `ElementId` (the IPC handle, stable across suspend/relaunch);
@@ -602,13 +675,14 @@ fn cmd_focus(arg: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
         let id = focused_window_info(state, &window).id;
         return Err(format!("window #{id} is a widget and cannot be focused"));
     }
-    // A window still held back for a deferred adopt is drawn nowhere: focusing
-    // it would put the keyboard somewhere the user cannot see, and it arrives on
-    // its own once the grab holding the adopt lets go.
-    if state.hidden_by_deferred_adopt(&window) {
+    // A window not on screen yet is about to be put somewhere, and before its
+    // first buffer a keyboard enter is unusable: the placement's own focus is
+    // then a no-op, so the client could stay unfocused. Its placement or reveal
+    // decides whether it takes the keyboard.
+    if not_on_screen_yet(state, &window) {
         let id = focused_window_info(state, &window).id;
         return Err(format!(
-            "window #{id} is mid-relaunch and cannot be focused yet"
+            "window #{id} is not on screen yet and cannot be focused"
         ));
     }
     let info = focused_window_info(state, &window);
@@ -742,12 +816,13 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
         }
         Some((x, y)) => {
             // A pinned window renders at its pin, a fullscreen one at its
-            // camera park, and one held back for a deferred adopt is about to be
-            // teleported into a slot — writing the canvas position would
-            // silently do nothing, displace the park, or be overwritten.
+            // camera park, and one whose placement is still to come — or that
+            // is held back for a deferred adopt — is about to be put somewhere:
+            // writing the canvas position would silently do nothing, displace
+            // the park, or be overwritten.
             if state.is_pinned(&window)
                 || state.is_window_fullscreen(&window)
-                || state.hidden_by_deferred_adopt(&window)
+                || not_on_screen_yet(state, &window)
             {
                 return Err(
                     "this window has no canvas position to move: it is pinned, fullscreen, or \
@@ -759,9 +834,8 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             // focus; a selector can reach any window. Widgets never activate.
             let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
             state.map_window_to_rule_point(&window, x, y, activate);
-            // `stage.map` always raises and nothing re-asserts stacking until
-            // the next raise. The render buckets keep a widget painted below
-            // windows either way, but the input hit-tests walk raw stage order.
+            // The restack bumps the blur geometry generation, which frosted
+            // windows over the widget's old and new rect sample.
             if window.is_widget() {
                 state.enforce_below_windows();
             }
@@ -799,13 +873,14 @@ fn cmd_resize(
         return Err("size must be positive".to_string());
     }
     check_size(width, height)?;
-    // A pinned window renders at its pin, a fullscreen one fills its output, and
-    // one held back for a deferred adopt is about to be replaced — none of them
-    // hold a canvas rect a resize could write.
-    if !state.is_canvas_window(&element) {
+    // A pinned window renders at its pin, a fullscreen one fills its output, an
+    // immovable widget is nailed to the canvas, and one held back for a deferred
+    // adopt is about to be replaced — none of them hold a canvas rect a resize
+    // could write.
+    if !state.is_movable_window(&element) {
         return Err(
-            "this window has no canvas size to set: it is pinned, fullscreen, a widget, or not \
-             on screen yet"
+            "this window has no canvas size to set: it is pinned, fullscreen, an immovable \
+             widget, or not on screen yet"
                 .into(),
         );
     }
@@ -872,6 +947,13 @@ fn cmd_opacity(window: Option<WindowSelector>, value: Option<f64>, state: &mut D
             if !v.is_finite() || !(0.0..=1.0).contains(&v) {
                 return Err("opacity must be between 0.0 and 1.0".to_string());
             }
+            // The placement pass still to come rewrites the stored record when a
+            // rule matches, so the value would be lost. A window only held back
+            // for a deferred adopt would keep it, and is refused anyway so every
+            // verb shares one "not on screen yet" rule.
+            if not_on_screen_yet(state, &window) {
+                return Err("this window is not on screen yet".to_string());
+            }
             smithay::wayland::compositor::with_states(&surface, |states| {
                 states.data_map.insert_if_missing_threadsafe(|| {
                     std::sync::Mutex::new(driftwm::config::AppliedWindowRule::default())
@@ -908,9 +990,10 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         return Ok(Response::Pin(value));
     }
     if value {
-        // Drawn nowhere until its adopt lands, and the reveal then maps it into
-        // a slot a pin would make visually inert.
-        if state.hidden_by_deferred_adopt(&window) {
+        // Not on screen yet: a pin would be taken from a provisional position,
+        // which the placement never re-derives, and the reveal maps a held-back
+        // window into a slot a pin would make visually inert.
+        if not_on_screen_yet(state, &window) {
             return Err("this window is not on screen yet".to_string());
         }
         state.pin_window(&window)?;
@@ -919,8 +1002,7 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         // selector can reach any window. Widgets never activate.
         let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
         state.unpin_window(&window, activate);
-        // `stage.map` always raises; the render buckets keep a widget painted
-        // below windows either way, but the input hit-tests walk raw stage order.
+        // The restack bumps the blur geometry generation (see `cmd_move`).
         if window.is_widget() {
             state.enforce_below_windows();
         }
@@ -983,6 +1065,11 @@ fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     if state.hidden_by_deferred_adopt(&window) {
         state.suspend_window(&window, None);
         return Ok(Response::Ok);
+    }
+    // A window whose placement is still to come has only a provisional size and
+    // position to make a stand-in from.
+    if not_on_screen_yet(state, &window) {
+        return Err("this window is not on screen yet".to_string());
     }
     if state.focused_window().as_ref() != Some(&window) {
         state.raise_and_focus(&window, SERIAL_COUNTER.next_serial());

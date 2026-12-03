@@ -111,7 +111,7 @@ pub fn refresh<D, W>(
     ft_state.toplevels.retain(|surface, data| {
         let alive = stage.windows().any(|w| {
             w.wl_surface().as_deref() == Some(surface)
-                && !crate::config::applied_rule(surface).is_some_and(|r| r.widget)
+                && !crate::config::applied_rule(surface).is_some_and(|r| r.is_widget())
         });
         if !alive {
             for instance in data.instances.keys() {
@@ -128,7 +128,7 @@ pub fn refresh<D, W>(
         let Some(wl_surface) = window.wl_surface() else {
             continue;
         };
-        if crate::config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if crate::config::applied_rule(&wl_surface).is_some_and(|r| r.is_widget()) {
             continue;
         }
         let wl_surface = wl_surface.into_owned();

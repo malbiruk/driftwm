@@ -83,6 +83,20 @@ pub(super) struct TabletDeviceFileConfig {
 pub(super) struct TouchDeviceFileConfig {
     pub enable: Option<bool>,
     pub map_to_output: Option<String>,
+    /// `[[input.touch.devices]]` per-device output overrides, first match
+    /// wins over the scalar `map_to_output` above.
+    pub devices: Option<Vec<TouchDeviceMapFile>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TouchDeviceMapFile {
+    /// Input device name: a glob (`*` wildcards) or a `/regex/`, matched like
+    /// window rules against the name libinput reports. A missing or empty
+    /// name is dropped with a warning — it could never match.
+    pub name: Option<String>,
+    /// Connector name to pin this device to; `"none"` auto-detects.
+    pub map_to_output: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -97,6 +111,7 @@ pub(super) struct TrackpadConfig {
     pub disable_while_typing: Option<bool>,
     pub enable: Option<bool>,
     pub disable_on_external_mouse: Option<bool>,
+    pub scroll_liftoff_damping: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -291,6 +306,19 @@ pub(super) enum PassListFile {
     List(Vec<String>),
 }
 
+/// A window rule's `widget` value: a bool, or the name of a widget kind.
+///
+/// ```toml
+/// widget = true        # a widget nothing moves by hand
+/// widget = "movable"   # a widget that still takes hand moves and resizes
+/// ```
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum WidgetFile {
+    Bool(bool),
+    Name(String),
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WindowRuleFile {
@@ -302,8 +330,7 @@ pub(super) struct WindowRuleFile {
     /// `false` — don't focus or navigate the camera to this window when it
     /// first maps. Omit to keep the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
-    #[serde(default)]
-    pub widget: bool,
+    pub widget: Option<WidgetFile>,
     /// Pin the window to one output's screen space: it ignores pan/zoom and
     /// renders above normal windows. `position` is then output-relative
     /// (center, Y-up), not a canvas coordinate.

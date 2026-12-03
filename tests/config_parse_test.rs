@@ -1,9 +1,9 @@
 use driftwm::config::{
-    Action, BTN_LEFT, BTN_RIGHT, BackgroundKind, BindingContext, Config, ContinuousAction,
-    Direction, GestureConfigEntry, LayoutSwitch, ModKey, MouseAction, MouseTrigger,
-    ThresholdAction, parse_action, parse_direction, parse_gesture_binding,
-    parse_gesture_config_entry, parse_gesture_trigger, parse_key_combo, parse_mouse_action,
-    parse_mouse_binding,
+    Action, BTN_BACK, BTN_EXTRA, BTN_FORWARD, BTN_LEFT, BTN_RIGHT, BTN_SIDE, BackgroundKind,
+    BindingContext, Config, ContinuousAction, Direction, GestureConfigEntry, LayoutSwitch, ModKey,
+    MouseAction, MouseTrigger, ThresholdAction, parse_action, parse_direction,
+    parse_gesture_binding, parse_gesture_config_entry, parse_gesture_trigger, parse_key_combo,
+    parse_mouse_action, parse_mouse_binding,
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
@@ -310,6 +310,50 @@ fn parse_mouse_binding_mod_wheel_scroll_with_super() {
 fn parse_mouse_binding_unknown_trigger_is_error() {
     let result = parse_mouse_binding("Mod+BadTrigger", ModKey::Super);
     assert!(result.is_err(), "unknown mouse trigger should return Err");
+}
+
+#[test]
+fn parse_mouse_binding_back_and_forward() {
+    let back = parse_mouse_binding("back", ModKey::Super).unwrap();
+    assert!(back.modifiers.is_empty());
+    assert_eq!(back.trigger, MouseTrigger::Button(BTN_SIDE));
+
+    let forward = parse_mouse_binding("forward", ModKey::Super).unwrap();
+    assert!(forward.modifiers.is_empty());
+    assert_eq!(forward.trigger, MouseTrigger::Button(BTN_EXTRA));
+
+    let mod_back = parse_mouse_binding("mod+back", ModKey::Super).unwrap();
+    assert!(mod_back.modifiers.logo);
+    assert_eq!(mod_back.trigger, MouseTrigger::Button(BTN_SIDE));
+}
+
+/// Mice report back and forward under either of two codes, and one binding
+/// answers both.
+#[test]
+fn one_back_or_forward_binding_answers_both_codes_of_its_button() {
+    let config = Config::from_toml(
+        r#"
+[mouse.anywhere]
+"back" = "pan-viewport"
+"forward" = "focus-nearest"
+"#,
+    )
+    .unwrap();
+    let bare = ModifiersState::default();
+    for code in [BTN_SIDE, BTN_BACK] {
+        assert_eq!(
+            config.mouse_button_lookup_ctx(&bare, code, BindingContext::Anywhere),
+            Some(&MouseAction::PanViewport),
+            "back binding for code {code:#x}"
+        );
+    }
+    for code in [BTN_EXTRA, BTN_FORWARD] {
+        assert_eq!(
+            config.mouse_button_lookup_ctx(&bare, code, BindingContext::Anywhere),
+            Some(&MouseAction::FocusNearest),
+            "forward binding for code {code:#x}"
+        );
+    }
 }
 
 // ── parse_mouse_action ────────────────────────────────────────────────────

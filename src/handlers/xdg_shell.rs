@@ -105,13 +105,16 @@ impl XdgShellHandler for DriftWm {
         };
 
         // Reject grabs whose root isn't the focused surface — xdg-shell requires
-        // popup grabs to follow user input on the focused window. A misbehaving
-        // (or hostile) client otherwise steals keyboard focus from a hidden window.
+        // popup grabs to follow user input on the focused window — or is a
+        // layer nobody can see. A misbehaving (or hostile) client otherwise
+        // steals input through a hidden window or layer.
         if !self.popup_grab_allowed(&root) {
+            self.track_popup_for_dismissal(kind.wl_surface());
             let _ = smithay::desktop::PopupManager::dismiss_popup(&root, &kind);
             return;
         }
 
+        let popup_surface = kind.wl_surface().clone();
         let root_focus = FocusTarget(root.clone());
         let Ok(mut grab) = self.popups.grab_popup(root_focus, kind, &self.seat, serial) else {
             return;
@@ -138,8 +141,22 @@ impl XdgShellHandler for DriftWm {
             && !(pointer.has_grab(serial)
                 || grab.previous_serial().is_none_or(|s| pointer.has_grab(s)));
         if keyboard_mismatch || pointer_mismatch {
+            self.track_popup_for_dismissal(&popup_surface);
             grab.ungrab(PopupUngrabStrategy::All);
             return;
+        }
+
+        // A shell can switch its bar from `None` to `OnDemand` only as it
+        // opens a menu on it, after the click that would have granted
+        // on-demand focus. Grant it here, or the next focus recompute finds
+        // the keyboard away from the grab root and tears the grab down,
+        // closing the menu. Only once the grab is accepted, and before the
+        // keyboard grab is set, which would ignore the focus change.
+        if self.layer_interactivity(&root) == Some(KeyboardInteractivity::OnDemand) {
+            self.focus_layer_if_on_demand(
+                Some(root.clone()),
+                smithay::utils::SERIAL_COUNTER.next_serial(),
+            );
         }
 
         if has_keyboard_grab {
@@ -434,7 +451,7 @@ impl XdgShellHandler for DriftWm {
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {
         let wl_surface = surface.wl_surface().clone();
-        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget_is_immovable()) {
             return;
         }
         let Some(window) = self.window_for_surface(&wl_surface) else {
@@ -537,7 +554,7 @@ impl XdgShellHandler for DriftWm {
         edges: xdg_toplevel::ResizeEdge,
     ) {
         let wl_surface = surface.wl_surface().clone();
-        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget_is_immovable()) {
             return;
         }
         let Some(window) = self.window_for_surface(&wl_surface) else {
@@ -668,14 +685,29 @@ fn check_touch_grab(
 }
 
 impl DriftWm {
+    /// Make `popup` findable by a grab dismissal. A layer's popup joins its
+    /// root's popup tree on its first commit, and a grab sent before that is
+    /// answered inside it, so until then a dismissal finds nothing.
+    fn track_popup_for_dismissal(
+        &mut self,
+        popup: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) {
+        self.popups.commit(popup);
+    }
+
     /// Decide whether a popup grab on `root` should be honored.
     ///
     /// Rules:
     ///   - When the session is locked, only the active lock surface(s) may grab.
     ///   - When `root` is a regular xdg-toplevel, it must currently hold keyboard
     ///     focus. Otherwise a hidden / unfocused client could steal input.
-    ///   - Layer-shell and canvas-layer parents always pass — they grab as part
-    ///     of normal panel/menu behavior and aren't governed by window focus.
+    ///   - Layer-shell and canvas-layer parents pass while they can be seen —
+    ///     they grab as part of normal panel/menu behavior and aren't governed
+    ///     by window focus. One with no buffer, or a screen layer behind a
+    ///     fullscreen window, would take input for a menu nobody can see. Only
+    ///     screen layers are checked against fullscreen: a canvas layer under a
+    ///     fullscreen window still passes.
+    ///   - Any other root passes.
     pub(crate) fn popup_grab_allowed(
         &self,
         root: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -692,7 +724,11 @@ impl DriftWm {
             .windows()
             .any(|w| w.wl_surface().as_deref() == Some(root));
         if !is_window {
-            return true;
+            // Applied state: a grab in the same flush as a re-map commit held
+            // by a buffer-readiness blocker is refused; rare enough to accept.
+            return self.find_layer(root).is_none_or(|layer| {
+                crate::state::layer_is_mapped(&layer) && !self.layer_hidden_by_fullscreen(root)
+            });
         }
 
         let keyboard = self.seat.get_keyboard().unwrap();

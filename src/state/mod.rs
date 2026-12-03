@@ -39,7 +39,7 @@ mod session_store;
 mod stage_window;
 mod suspended;
 mod viewport;
-mod viewport_animation;
+pub(crate) mod viewport_animation;
 pub(crate) mod window_animation;
 mod window_animation_driver;
 mod window_frame;
@@ -50,6 +50,9 @@ use edge_pan::EdgePanDelay;
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
+pub(crate) use layers::{
+    layer_awaits_initial_commit, layer_is_mapped, layer_owes_initial_configure,
+};
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{read_all_per_output_state, remove_state_file};
@@ -77,13 +80,14 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{LoopHandle, LoopSignal},
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Serial, Size},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
@@ -93,7 +97,7 @@ use smithay::{
         shm::ShmState,
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
@@ -134,7 +138,7 @@ use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use driftwm::canvas::MomentumState;
-use driftwm::config::{Config, HotCorner};
+use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 use driftwm::window_ext::WindowExt;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -210,6 +214,71 @@ pub struct PendingPick {
     pub press_screen_pos: Point<f64, Logical>,
     pub button: u32,
     pub output: Output,
+}
+
+/// What a bare drag binding starts, resolved at its press unless it is
+/// `Unresolved`.
+pub enum BindingDrag {
+    Move {
+        window: Window,
+        cluster: bool,
+    },
+    /// `edge: None` infers it from where the grab starts.
+    Resize {
+        window: Window,
+        cluster: bool,
+        edge: Option<xdg_toplevel::ResizeEdge>,
+    },
+    PinnedMove(Window),
+    Pan {
+        from_empty_canvas: bool,
+    },
+    Navigate(fn(Direction) -> Action),
+    /// A drag pressed over the fullscreen `window`: its target is found at the
+    /// press point once the output has left fullscreen. `window` is not that
+    /// target, only what the press was on: closed or suspended during the
+    /// hold, it takes the press with it.
+    Unresolved {
+        action: MouseAction,
+        window: Window,
+    },
+}
+
+impl BindingDrag {
+    pub fn window(&self) -> Option<&Window> {
+        match self {
+            Self::Move { window, .. }
+            | Self::Resize { window, .. }
+            | Self::PinnedMove(window)
+            | Self::Unresolved { window, .. } => Some(window),
+            Self::Pan { .. } | Self::Navigate(_) => None,
+        }
+    }
+}
+
+/// What a press carries from its backend event besides the button, kept with
+/// a held-back press so its replay is the press it was.
+#[derive(Clone, Copy)]
+pub struct PressOrigin {
+    /// The device emits touchpad gestures, so a middle press may be the start
+    /// of a three-finger tap.
+    pub gesture_device: bool,
+    /// The serial another stream already announced the press with.
+    pub forward_serial: Option<Serial>,
+}
+
+/// A bare drag binding's press over a window, chrome or layer surface,
+/// neither acted on nor forwarded yet: a drag past the slop starts `drag`, a
+/// click replays the press as though nothing were bound.
+pub struct HeldBackPress {
+    pub button: u32,
+    /// Screen position of the press. The grab's canvas start is derived from
+    /// it through the camera at promotion, so a camera that moved during the
+    /// hold does not make the first drag motion jump.
+    pub screen_pos: Point<f64, Logical>,
+    pub output: Output,
+    pub drag: BindingDrag,
+    pub origin: PressOrigin,
 }
 
 /// Session lock state machine: Unlocked → Pending → Locked → Unlocked.
@@ -966,6 +1035,31 @@ pub struct DriftWm {
     /// flips discard the residual.
     pub wheel_notch_accum: f64,
 
+    /// The last finger-scroll deltas delivered, newest last: the sliding
+    /// window `trackpad.scroll_liftoff_damping` caps against and parts from.
+    /// Cleared at every lift; wheels and other axis sources clear it and never
+    /// add to it.
+    ///
+    /// Per axis the sample is `None` when the event carried no delta for it,
+    /// which is not the same as a delta of zero: counting an absent axis as
+    /// `0.0` would drag its average toward zero, and a vertical gesture would
+    /// leave the horizontal cap resting on an average of nothing.
+    pub scroll_window: VecDeque<(Option<f64>, Option<f64>)>,
+
+    /// Event time of the newest sample in [`Self::scroll_window`]. libinput
+    /// reports nothing at all while fingers rest motionless on the pad, so the
+    /// window alone cannot tell a gesture still in flight from one that paused
+    /// — this timestamp can, and a window older than the pause threshold is
+    /// dropped rather than used.
+    pub scroll_window_time: Option<u32>,
+
+    /// The last finger-scroll frame delivered and the pointer focus it went
+    /// to. The frame is the template the parting delta at a lift is built
+    /// from — it carries the source and per-axis relative direction the
+    /// client is already seeing — and the focus is the one surface that delta
+    /// may reach.
+    pub scroll_last_frame: Option<(smithay::input::pointer::AxisFrame, Option<FocusTarget>)>,
+
     pub tap: TapTracker,
     /// Action queued by a completed tap chord, run after the closure forwards
     /// the modifier events so the focused client still sees them.
@@ -1042,6 +1136,10 @@ pub struct DriftWm {
     pub active_outputs: HashSet<Output>,
     pub redraws_needed: HashSet<Output>,
     pub frames_pending: HashSet<crtc::Handle>,
+    /// CRTCs whose rejected flip has already armed its one retry, until a flip
+    /// lands. Bounds the retry, which would otherwise spin at refresh rate on a
+    /// failure a full repaint can't cure.
+    pub rejected_flip_retried: HashSet<crtc::Handle>,
     /// One-shot timers armed when queue_frame returned EmptyFrame so the loop
     /// still wakes at ~refresh rate to advance animations (e.g. xcursor frames).
     pub estimated_vblank_timers: HashMap<crtc::Handle, RegistrationToken>,
@@ -1085,9 +1183,10 @@ pub struct DriftWm {
     /// The viewport `(camera, zoom)` sloppy focus was last evaluated at, on the
     /// active output. Written by [`DriftWm::maybe_hover_focus`] on every path
     /// through it, and by the pull while [`Self::hover_follows_camera`] holds
-    /// it back; read by [`DriftWm::refresh_pointer_focus`] to tell a viewport
-    /// that has moved — the case where a different window slides under a cursor
-    /// that never does — from a scene change that left the one under it alone.
+    /// it back or touch hides the cursor; read by
+    /// [`DriftWm::refresh_pointer_focus`] to tell a viewport that has moved —
+    /// the case where a different window slides under a cursor that never
+    /// does — from a scene change that left the one under it alone.
     pub hover_viewport: Option<(Point<f64, Logical>, f64)>,
     /// Whether a camera move may still hand sloppy focus to whatever slides
     /// under the cursor — the viewport gate's other half, beside
@@ -1099,7 +1198,8 @@ pub struct DriftWm {
     /// camera move the user drives brings it back, since then the viewport is
     /// where they are looking and sloppy focus owes them the window it lands
     /// on. Real pointer motion never reads it: a hover the user steered to with
-    /// the cursor is unaffected.
+    /// the cursor is unaffected. The pull also declines while touch hides the
+    /// cursor, regardless of this flag.
     pub hover_follows_camera: bool,
     /// wl_surface commits since the last rendered frame. Tracy diagnostic
     /// counter (plotted as `frame.commits`); sampled and reset on every
@@ -1153,6 +1253,17 @@ pub struct DriftWm {
 
     /// Left click armed in pick mode (see `PendingPick`, `arm_pick`).
     pub pending_pick: Option<PendingPick>,
+
+    /// A bare drag binding's press waiting to become a drag or a click.
+    pub held_back_press: Option<HeldBackPress>,
+
+    /// Set while a held-back press replays as a click: binding lookups answer none.
+    pub replaying_press: bool,
+
+    /// Buttons whose held-back press was dropped (or lost to a VT switch) while
+    /// down: the press never reached smithay, so the release goes nowhere, even
+    /// through a grab.
+    pub unsent_buttons: HashSet<u32>,
 
     /// Timer for the deferred click-navigate pan. The pan waits out the
     /// double-click window so a second click can cancel it; a fresh press clears
@@ -1356,6 +1467,21 @@ impl DriftWm {
         StageWindow: PartialEq<Q>,
     {
         !window.is_widget()
+            && !self.is_pinned(window)
+            && !self.is_window_fullscreen(window)
+            && !self.hidden_by_deferred_adopt(window)
+    }
+
+    /// [`Self::is_canvas_window`] with the widget immunity lifted where
+    /// `widget = "movable"` says so: a movable widget is still canvas furniture —
+    /// below windows, out of navigation and alt-tab — but its geometry is the
+    /// user's to change, so drags, gestures, nudges and `msg resize` reach it.
+    pub fn is_movable_window<Q>(&self, window: &Q) -> bool
+    where
+        Q: WindowExt + WaylandFocus,
+        StageWindow: PartialEq<Q>,
+    {
+        !window.widget_is_immovable()
             && !self.is_pinned(window)
             && !self.is_window_fullscreen(window)
             && !self.hidden_by_deferred_adopt(window)
