@@ -452,8 +452,7 @@ impl DriftWm {
                         // shared placement re-aims what that exit still owes.
                         // Widgets never activate.
                         self.map_window_to_rule_point(&window, rx, ry, !window.is_widget());
-                        // As after `msg move`: the restack is kept for the blur
-                        // geometry generation it bumps.
+                        // Restack for the blur geometry generation, as in `cmd_move`.
                         if window.is_widget() {
                             self.enforce_below_windows();
                         }

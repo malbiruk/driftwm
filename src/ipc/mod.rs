@@ -762,9 +762,8 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             // focus; a selector can reach any window. Widgets never activate.
             let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
             state.map_window_to_rule_point(&window, x, y, activate);
-            // `stage.map` never lifts a widget past a window; the restack is
-            // kept for the blur geometry generation it bumps, as frosted
-            // windows over the widget's old and new rect sample it.
+            // The restack bumps the blur geometry generation, which frosted
+            // windows over the widget's old and new rect sample.
             if window.is_widget() {
                 state.enforce_below_windows();
             }
@@ -931,9 +930,7 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         // selector can reach any window. Widgets never activate.
         let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
         state.unpin_window(&window, activate);
-        // `stage.map` never lifts a widget past a window; the restack is kept
-        // for the blur geometry generation it bumps, as frosted windows over
-        // the widget's new canvas rect sample it.
+        // The restack bumps the blur geometry generation (see `cmd_move`).
         if window.is_widget() {
             state.enforce_below_windows();
         }
