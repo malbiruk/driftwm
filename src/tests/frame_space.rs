@@ -436,11 +436,11 @@ fn move_to_bookmark_and_msg_move_agree_for_a_stand_in() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A `widget = true` widget is nailed to the geometry its rule gives
-/// it: no titlebar drag, gesture or nudge, and neither `msg move` nor
-/// `msg resize` writes it either. Reading both still answers.
+/// A `widget = true` widget cannot be moved by hand (no titlebar drag, gesture,
+/// or nudge) and `msg resize` refuses it, but `msg move --id <ID> <X> <Y>`
+/// still repositions it.
 #[test]
-fn an_immovable_widget_takes_no_geometry_from_anywhere() {
+fn an_immovable_widget_is_moved_by_ipc_but_not_by_hand() {
     let mut f = Fixture::with_config(config(
         r#"
 [[window_rules]]
@@ -485,17 +485,31 @@ app_id = "normal"
         "gesture move declines widgets"
     );
 
-    // And so does every IPC arm: the rule's `position` and `size` are the only
-    // writers of a widget's geometry.
-    let moved = mv(
-        &mut f,
-        Some(WindowSelector::Id(widget_id)),
-        Some((500, -250)),
+    // IPC move by ID repositions the widget to (500, -250).
+    assert_eq!(
+        mv(
+            &mut f,
+            Some(WindowSelector::Id(widget_id)),
+            Some((500, -250))
+        ),
+        Ok(Response::Position { x: 500, y: -250 })
     );
-    assert!(
-        moved.is_err(),
-        "an immovable widget refuses `msg move`: {moved:?}"
+
+    // Querying the position via IPC matches what was written.
+    assert_eq!(
+        mv(&mut f, Some(WindowSelector::Id(widget_id)), None),
+        Ok(Response::Position { x: 500, y: -250 })
     );
+
+    // And the widget sits there: a 200x100 frame centered on (500, -250) Y-up
+    // has its top-left at (400, 200).
+    assert_eq!(
+        f.state().stage.position_of(&widget),
+        Some(Point::from((400, 200))),
+        "the move landed the widget on the requested point"
+    );
+
+    // `msg resize` still refuses it; reading its size still answers.
     let resized = resize(
         &mut f,
         Some(WindowSelector::Id(widget_id)),
@@ -504,17 +518,6 @@ app_id = "normal"
     assert!(
         resized.is_err(),
         "an immovable widget refuses `msg resize`: {resized:?}"
-    );
-    assert_eq!(
-        f.state().stage.position_of(&widget),
-        Some(placed),
-        "the refused writes left it where the rule put it"
-    );
-
-    // Reading is not a write, so both read arms still answer.
-    assert!(
-        mv(&mut f, Some(WindowSelector::Id(widget_id)), None).is_ok(),
-        "`msg move` still reads an immovable widget's position"
     );
     assert!(
         resize(&mut f, Some(WindowSelector::Id(widget_id)), None).is_ok(),
@@ -576,7 +579,8 @@ app_id = "normal"
         "a movable widget stays out of the focus chain"
     );
 
-    // Where the plain widget was refused both arms, it now answers both.
+    // `msg resize`, which the plain widget is refused, answers it, and so does
+    // `msg move`.
     assert_eq!(
         resize(
             &mut f,

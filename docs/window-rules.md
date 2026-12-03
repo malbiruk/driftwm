@@ -309,19 +309,17 @@ widget     = true
 decoration = "none"
 ```
 
-A widget ignores drags, gestures and nudges, and `driftwm msg move` /
-`msg resize` refuse to write its geometry either: the rule's `position` and
-`size` are the only words said about where it is and how big it is. A client that
-places widgets from outside — a desktop-icon layer scattering icons across the
-canvas — needs `widget = "movable"` before `msg move` will answer.
+A widget ignores drags, gestures and nudges, so `position` is where it stays —
+but `driftwm msg move <X> <Y> --id <ID>` still repositions one at runtime, which
+is how external desktop-icon clients scatter icons across the canvas. That move
+lasts only for the session.
 
 ### Movable widget (drag it around the canvas)
 
 `widget = "movable"` lifts exactly that immunity: the widget takes its chrome
-drags, mouse bindings, gestures, keyboard nudges, `driftwm msg move` and
-`driftwm msg resize` back. Everything else about a widget is untouched — it still
-paints **below** normal windows, stays out of Alt-Tab and navigation, and never
-suspends.
+drags, mouse bindings, gestures, keyboard nudges and `driftwm msg resize` back.
+Everything else about a widget is untouched — it still paints **below** normal
+windows, stays out of Alt-Tab and navigation, and never suspends.
 
 ```toml
 [[window_rules]]

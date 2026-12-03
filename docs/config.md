@@ -1317,12 +1317,12 @@ Supported fields:
 - `app_id` — match: Wayland app_id (X11 apps: their WM_CLASS instance, usually lowercase). Needs app_id or title; every criterion given must match.
 - `title` — match: window title.
 - `position` — [x, y] of the visual frame's center, Y-up: canvas coords, or output-relative (origin at the output center) when pinned_to_screen.
-- `size` — [width, height] of the visual frame (content plus driftwm's title bar and border) at open; you and the app can resize it later, unless the window is a `widget = true` one, whose size nothing but this rule changes.
+- `size` — [width, height] of the visual frame (content plus driftwm's title bar and border) at open; you and the app can resize it later (widget = true blocks resizing by hand).
 - `fullscreen` — true: open the window fullscreen.
 - `focus_on_open` — false: map the window without focusing it or moving the camera to it (default: true).
 - `widget` — a widget sits below normal windows, skipped by navigation and Alt-Tab:
-  - widget = true — nothing moves or sizes it: no drag, gesture, nudge, `msg move` or `msg resize`
-  - widget = "movable" — drags, gestures, nudges, `msg move` and `msg resize` reach it, and it snaps to other widgets
+  - widget = true — can't be moved or resized by hand (`msg move` still works)
+  - widget = "movable" — drags, gestures, nudges and `msg resize` reach it too, and it snaps to other widgets
   - widget = false / omit — a normal window (default)
 - `pinned_to_screen` — true: lock the window to the screen, ignoring pan and zoom; `position` becomes output-relative. Toggle with toggle-pin-to-screen (Mod+T). (default: false)
 - `suspend_on_close` — override [session].suspend_on_close for matched windows (default: inherit).

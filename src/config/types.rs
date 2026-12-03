@@ -865,8 +865,9 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
-    /// `Some` makes the window a widget: excluded from navigation/alt-tab and
-    /// always stacked below normal windows. Its kind says whether it still
+    /// `Some` makes the window a widget: excluded from navigation/alt-tab,
+    /// always stacked below normal windows, and repositioned by
+    /// `driftwm msg move` whatever its kind. The kind says whether it also
     /// takes hand moves and resizes.
     pub widget: Option<WidgetKind>,
     /// Pin the window to one output's screen space (ignores pan/zoom, renders
