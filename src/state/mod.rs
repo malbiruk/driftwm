@@ -135,7 +135,7 @@ use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use driftwm::canvas::MomentumState;
-use driftwm::config::{Action, Config, Direction, HotCorner};
+use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 use driftwm::window_ext::WindowExt;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -213,7 +213,8 @@ pub struct PendingPick {
     pub output: Output,
 }
 
-/// What a bare drag binding starts, resolved at its press.
+/// What a bare drag binding starts, resolved at its press unless it is
+/// `Unresolved`.
 pub enum BindingDrag {
     Move {
         window: Window,
@@ -230,6 +231,9 @@ pub enum BindingDrag {
         from_empty_canvas: bool,
     },
     Navigate(fn(Direction) -> Action),
+    /// A drag pressed over a fullscreen window: its target is found at the
+    /// press point once the output has left fullscreen.
+    Unresolved(MouseAction),
 }
 
 impl BindingDrag {
@@ -238,7 +242,7 @@ impl BindingDrag {
             Self::Move { window, .. } | Self::Resize { window, .. } | Self::PinnedMove(window) => {
                 Some(window)
             }
-            Self::Pan { .. } | Self::Navigate(_) => None,
+            Self::Pan { .. } | Self::Navigate(_) | Self::Unresolved(_) => None,
         }
     }
 }

@@ -91,9 +91,9 @@ impl DriftWm {
     ///
     /// A bare drag binding over something counts as unbound where a drag
     /// could not start, or a held-back press would break what the client
-    /// relies on: a fullscreen output (games), a pointer already grabbed or
-    /// with another button down, and a locked pointer. Empty canvas is exempt,
-    /// since a press there starts its drag at once.
+    /// relies on: a pointer already grabbed or with another button down, and
+    /// a locked pointer. Empty canvas is exempt, since a press there starts
+    /// its drag at once.
     fn press_binding(
         &self,
         mods: &smithay::input::keyboard::ModifiersState,
@@ -107,8 +107,7 @@ impl DriftWm {
         let counts_as_unbound = context != BindingContext::OnCanvas
             && binding.is_drag()
             && config::Modifiers::from_state(mods).is_empty()
-            && (self.is_fullscreen()
-                || self.seat.get_pointer().unwrap().is_grabbed()
+            && (self.seat.get_pointer().unwrap().is_grabbed()
                 || self.held_buttons.iter().any(|&held| held != button)
                 || self.pointer_constraint_locked());
         (!counts_as_unbound).then(|| binding.clone())
@@ -378,8 +377,9 @@ impl DriftWm {
             let mods = keyboard.modifier_state();
 
             // During fullscreen the window fills the screen, so bindings resolve
-            // in the OnWindow context. Grab bindings exit fullscreen up front and
-            // dispatch on the restored canvas; discrete actions dispatch like
+            // in the OnWindow context. Modifier grab bindings exit fullscreen up
+            // front and dispatch on the restored canvas; a bare one holds its
+            // press and leaves only on a drag; discrete actions dispatch like
             // keybindings (execute_action's guard exits when needed); unbound
             // clicks forward to the app.
             if self.is_fullscreen() {
@@ -405,6 +405,18 @@ impl DriftWm {
                         // Deferring to execute_action keeps its was_fullscreen
                         // snapshot live — no pre-exit stash that could strand
                         // if the post-exit dispatch lookup missed.
+                    }
+                    Some(action)
+                        if action.is_drag() && config::Modifiers::from_state(&mods).is_empty() =>
+                    {
+                        // Over a layer, the layer branch below holds it.
+                        if !self.pointer_over_layer {
+                            let drag = BindingDrag::Unresolved(action);
+                            self.start_or_hold_binding_drag(
+                                &pointer, drag, pos, button, serial, true, origin,
+                            );
+                            return;
+                        }
                     }
                     Some(_) => {
                         // The exit warps the pointer to keep its screen spot.
@@ -630,76 +642,6 @@ impl DriftWm {
                 // A bare drag binding over something leaves a click to the app.
                 let hold = !modifier_binding && context != BindingContext::OnCanvas;
                 match action {
-                    MouseAction::MoveWindow | MouseAction::MoveSnappedWindows => {
-                        let want_cluster = matches!(action, MouseAction::MoveSnappedWindows);
-                        // Chrome counts: the modifier suppressed the decoration
-                        // branch above, so a title-bar press must still resolve
-                        // to its window. The walk skips pinned windows.
-                        if let Some(window) = self.topmost_client_under(pos)
-                            && let Some(surface) = window.wl_surface()
-                            && !config::applied_rule(&surface)
-                                .is_some_and(|r| r.widget_is_immovable())
-                        {
-                            let drag = BindingDrag::Move {
-                                window,
-                                cluster: want_cluster,
-                            };
-                            self.start_or_hold_binding_drag(
-                                &pointer, drag, pos, button, serial, hold, origin,
-                            );
-                            return;
-                        }
-                        // Empty canvas or an immovable widget — fall through to
-                        // normal click
-                    }
-                    MouseAction::ResizeWindow | MouseAction::ResizeWindowSnapped => {
-                        // Opt-in cluster propagation: only
-                        // `ResizeWindowSnapped` captures the cluster; plain
-                        // `ResizeWindow` builds an empty snapshot so the
-                        // grab behaves like pre-slice-2 single-window resize.
-                        let want_cluster = matches!(action, MouseAction::ResizeWindowSnapped);
-                        if let Some(window) = self.topmost_client_under(pos)
-                            && !window
-                                .wl_surface()
-                                .and_then(|s| config::applied_rule(&s))
-                                .is_some_and(|r| r.widget_is_immovable())
-                        {
-                            let drag = BindingDrag::Resize {
-                                window,
-                                cluster: want_cluster,
-                                edge: None,
-                            };
-                            self.start_or_hold_binding_drag(
-                                &pointer, drag, pos, button, serial, hold, origin,
-                            );
-                            return;
-                        }
-                        // Empty canvas or an immovable widget — fall through
-                    }
-                    MouseAction::PanViewport => {
-                        let from_empty = context == BindingContext::OnCanvas;
-                        let drag = BindingDrag::Pan {
-                            from_empty_canvas: from_empty,
-                        };
-                        self.start_or_hold_binding_drag(
-                            &pointer, drag, pos, button, serial, hold, origin,
-                        );
-                        return;
-                    }
-                    MouseAction::CenterNearest => {
-                        let drag = BindingDrag::Navigate(Action::CenterNearest);
-                        self.start_or_hold_binding_drag(
-                            &pointer, drag, pos, button, serial, hold, origin,
-                        );
-                        return;
-                    }
-                    MouseAction::FocusNearest => {
-                        let drag = BindingDrag::Navigate(Action::FocusNearest);
-                        self.start_or_hold_binding_drag(
-                            &pointer, drag, pos, button, serial, hold, origin,
-                        );
-                        return;
-                    }
                     MouseAction::Action(ref action) => {
                         if let Some((window, _)) =
                             self.element_under(pos).map(|(w, l)| (w.clone(), l))
@@ -718,7 +660,16 @@ impl DriftWm {
                         self.execute_action(action);
                         return;
                     }
-                    MouseAction::Zoom => {} // n/a for button clicks
+                    _ => {
+                        if let Some(drag) = self.binding_drag_at(&action, pos, context) {
+                            self.start_or_hold_binding_drag(
+                                &pointer, drag, pos, button, serial, hold, origin,
+                            );
+                            return;
+                        }
+                        // Empty canvas or an immovable widget — fall through to
+                        // normal click
+                    }
                 }
             }
 
@@ -1178,6 +1129,70 @@ impl DriftWm {
         self.start_binding_drag(pointer, drag, pos, button, serial);
     }
 
+    /// The drag `action` runs from canvas `pos`, its target resolved there.
+    /// `None` for an action that is not a drag, and for a move or resize with
+    /// no window under `pos` to take (empty canvas, an immovable widget).
+    fn binding_drag_at(
+        &self,
+        action: &MouseAction,
+        pos: Point<f64, smithay::utils::Logical>,
+        context: BindingContext,
+    ) -> Option<BindingDrag> {
+        let moves = match action {
+            MouseAction::MoveWindow | MouseAction::MoveSnappedWindows => true,
+            MouseAction::ResizeWindow | MouseAction::ResizeWindowSnapped => false,
+            MouseAction::PanViewport => {
+                return Some(BindingDrag::Pan {
+                    from_empty_canvas: context == BindingContext::OnCanvas,
+                });
+            }
+            MouseAction::CenterNearest => {
+                return Some(BindingDrag::Navigate(Action::CenterNearest));
+            }
+            MouseAction::FocusNearest => return Some(BindingDrag::Navigate(Action::FocusNearest)),
+            MouseAction::Action(_) | MouseAction::Zoom => return None,
+        };
+        // The walk below skips pins and would take the canvas window drawn
+        // under one. A held drag over a fullscreen window meets a pin when the
+        // window was pinned before it went fullscreen: the exit pins it again.
+        if self.stage.has_pinned()
+            && let Some(window) = self
+                .pinned_owner_under(canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0)
+        {
+            if window.widget_is_immovable() {
+                return None;
+            }
+            return Some(if moves {
+                BindingDrag::PinnedMove(window)
+            } else {
+                // Pins never cluster.
+                BindingDrag::Resize {
+                    window,
+                    cluster: false,
+                    edge: None,
+                }
+            });
+        }
+        // Chrome counts: a modifier binding skips the decoration branch, so a
+        // title-bar press must still resolve to its window.
+        let window = self
+            .topmost_client_under(pos)
+            .filter(|w| !w.widget_is_immovable())?;
+        let cluster = matches!(
+            action,
+            MouseAction::MoveSnappedWindows | MouseAction::ResizeWindowSnapped
+        );
+        Some(if moves {
+            BindingDrag::Move { window, cluster }
+        } else {
+            BindingDrag::Resize {
+                window,
+                cluster,
+                edge: None,
+            }
+        })
+    }
+
     /// Start the grab a drag binding runs, from canvas `pos`. Returns whether a
     /// grab was installed.
     fn start_binding_drag(
@@ -1253,6 +1268,14 @@ impl DriftWm {
             BindingDrag::Navigate(action) => {
                 self.start_navigate_grab(pointer, pos, button, serial, action)
             }
+            // OnWindow, as the fullscreen press looked its binding up: a pan
+            // from there is never from empty canvas.
+            BindingDrag::Unresolved(action) => {
+                match self.binding_drag_at(&action, pos, BindingContext::OnWindow) {
+                    Some(drag) => self.start_binding_drag(pointer, drag, pos, button, serial),
+                    None => false,
+                }
+            }
         }
     }
 
@@ -1323,7 +1346,12 @@ impl DriftWm {
     /// its binding resolved at the press, from the press point, so the
     /// triggering motion carries the whole distance travelled. Called from
     /// both motion handlers before `pointer.motion` so the grab sees that
-    /// motion. Returns `true` when it installed a grab.
+    /// motion.
+    ///
+    /// Returns `true` once the press passed the slop and was taken, whether
+    /// or not a grab started. The drag may have left fullscreen, which moves
+    /// the camera under the triggering motion, so the caller re-reads that
+    /// motion's canvas position.
     pub(crate) fn maybe_promote_held_press(
         &mut self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
@@ -1339,12 +1367,11 @@ impl DriftWm {
             return false;
         }
         let pointer = self.seat.get_pointer().unwrap();
-        // The release resolves the press in each of these. A fullscreen window
-        // or a pointer lock can arrive while the press is held, and the
-        // binding counts as unbound under either.
+        // The release resolves the press in each of these. A pointer lock can
+        // arrive while the press is held, and the binding counts as unbound
+        // under one.
         if pointer.is_grabbed()
             || self.active_output().as_ref() != Some(&held.output)
-            || self.is_fullscreen()
             || self.pointer_constraint_locked()
         {
             return false;
@@ -1359,6 +1386,13 @@ impl DriftWm {
         let Some(held) = self.held_back_press.take() else {
             return false;
         };
+        // A drag leaves fullscreen as a modifier drag binding's press does, so
+        // what it acts on is read off the restored canvas. Ahead of the checks
+        // below: only the exit pins again a window pinned before it went
+        // fullscreen.
+        if self.is_fullscreen() {
+            self.exit_fullscreen();
+        }
         // Checked before anything raises: the window may have closed or been
         // suspended while the press was held, or been pinned or unpinned,
         // which takes it out of the space its move was resolved for. A resize
@@ -1374,15 +1408,15 @@ impl DriftWm {
         };
         if gone || pin_flipped {
             self.unsent_buttons.insert(held.button);
-            return false;
+            return true;
         }
         let start = screen_to_canvas(ScreenPos(held.screen_pos), self.camera(), self.zoom()).0;
         let serial = SERIAL_COUNTER.next_serial();
-        if !self.start_binding_drag(&pointer, held.drag, start, held.button, serial) {
+        if self.start_binding_drag(&pointer, held.drag, start, held.button, serial) {
+            self.swallowed_buttons.insert(held.button);
+        } else {
             self.unsent_buttons.insert(held.button);
-            return false;
         }
-        self.swallowed_buttons.insert(held.button);
         true
     }
 

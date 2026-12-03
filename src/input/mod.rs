@@ -1326,17 +1326,22 @@ impl DriftWm {
         &mut self,
         output: &smithay::output::Output,
         screen_pos: Point<f64, smithay::utils::Logical>,
-        canvas_pos: Point<f64, smithay::utils::Logical>,
+        mut canvas_pos: Point<f64, smithay::utils::Logical>,
         serial: Serial,
         time: u32,
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
         let pointer = self.seat.get_pointer().unwrap();
         let old_focus = pointer.current_focus();
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
-        self.maybe_promote_held_press(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.frame(self);
         self.update_decoration_cursor(canvas_pos);
@@ -1502,7 +1507,7 @@ impl DriftWm {
             let os = crate::state::output_state(&target_output);
             (os.camera, os.zoom)
         };
-        let canvas_pos =
+        let mut canvas_pos =
             driftwm::canvas::screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
 
         let prev_focused_output = self.focused_output.clone();
@@ -1514,7 +1519,7 @@ impl DriftWm {
         // so zwp_relative_pointer clients agree with wl_pointer about the target
         // surface — otherwise relative motion lands on a window underneath a
         // layer surface while wl_pointer.motion lands on the layer.
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
 
         // Reject a confined move that would leave the surface or its region:
         // forward only the relative delta (the app still tracks motion) and hold
@@ -1564,7 +1569,12 @@ impl DriftWm {
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
-        self.maybe_promote_held_press(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.relative_motion(
             self,

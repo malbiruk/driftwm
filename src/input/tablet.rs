@@ -118,6 +118,9 @@ impl DriftWm {
         // withheld from `wl_pointer` while the pen owns the pointer.
         self.pointer_pen = Some(event.tool());
         let under = self.dispatch_absolute_motion(&output, screen_pos, canvas_pos, serial, time);
+        // A held drag this motion promoted may have left fullscreen, moving
+        // the camera `under` was picked through.
+        let canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
 
         // Forward native tablet events to supporting clients
         let tablet_seat = self.seat.tablet_seat();

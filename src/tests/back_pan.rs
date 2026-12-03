@@ -487,10 +487,10 @@ fn a_back_drag_over_a_layer_pans_and_the_layer_never_hears_it() {
     assert_eq!(client_buttons(&mut f, layer), Vec::new());
 }
 
-/// Games live fullscreen and act on the press, so it is never held there,
-/// and the binding that would have panned does not run.
+/// Over a fullscreen window the press is held as over any other, and a click
+/// reaches the window with the output still fullscreen.
 #[test]
-fn a_back_press_on_a_fullscreen_window_reaches_it_at_once_and_never_pans() {
+fn a_back_click_on_a_fullscreen_window_reaches_it_and_keeps_it_fullscreen() {
     let (mut f, id, window) = browser(BACK_PANS, 1.0);
     let output = f.state().active_output().unwrap();
     f.state().enter_fullscreen(&window, Some(output));
@@ -503,10 +503,13 @@ fn a_back_press_on_a_fullscreen_window_reaches_it_at_once_and_never_pans() {
     let camera = f.state().camera();
 
     press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
-    assert_eq!(client_buttons(&mut f, id), vec![(BTN_SIDE, PRESSED)]);
-    nudge(&mut f, 20.0);
+    assert_eq!(client_buttons(&mut f, id), Vec::new(), "the press is held");
     release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
 
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
     assert_eq!(f.state().camera(), camera);
     assert!(f.state().is_fullscreen());
 }
@@ -1080,29 +1083,28 @@ fn a_dropped_back_press_sends_no_release_after_a_vt_switch() {
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// A client going fullscreen during the hold turns the drag off, as it would
-/// have at the press; the release still delivers the click.
+/// A client going fullscreen during the hold leaves it again on the drag,
+/// which then pans from the restored camera.
 #[test]
-fn a_window_going_fullscreen_during_the_hold_stops_the_drag() {
+fn a_window_going_fullscreen_during_the_hold_leaves_it_on_the_drag() {
     let (mut f, id, window) = browser(BACK_PANS, 1.0);
+    let camera = f.state().camera();
 
     press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
     let output = f.state().active_output().unwrap();
     f.state().enter_fullscreen(&window, Some(output));
     f.double_roundtrip(id);
-    let camera = f.state().camera();
     nudge(&mut f, 20.0);
-    assert!(!grabbed(&mut f), "no drag starts under fullscreen");
+    assert!(!f.state().is_fullscreen());
+    assert!(grab_is::<PanGrab>(&mut f));
     release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
 
-    assert_eq!(f.state().camera(), camera);
-    assert_eq!(
-        client_buttons(&mut f, id),
-        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
-    );
+    assert_eq!(f.state().camera(), camera - Point::from((20.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// Likewise for a pointer lock taken during the hold, reached by absolute
+/// A pointer lock taken during the hold turns the drag off, as it would have
+/// at the press; the release still delivers the click. Reached by absolute
 /// motion, which a lock does not stop at the door.
 #[test]
 fn a_pointer_lock_taken_during_the_hold_stops_the_drag() {

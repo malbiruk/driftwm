@@ -500,7 +500,7 @@
 # # surface, starts once the pointer moves a few pixels; a click without a drag
 # # does what the button does unbound, so a click on a window reaches the app,
 # # and "back" = "pan-viewport" pans on a Back drag and leaves the Back click
-# # alone. Over a fullscreen window such a press always goes to the app.
+# # alone.
 # #
 # # Mouse actions:
 # #   move-window             — drag the window
