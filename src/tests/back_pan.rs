@@ -1324,9 +1324,8 @@ fn a_back_drag_by_absolute_motion_on_a_fullscreen_window_pans_the_restored_view(
 }
 
 /// A pen drags a fullscreen window's view like a mouse, and the tablet stream
-/// reads the pen through the view restored at zoom 0.5, not the parked one:
-/// (240, 150) is its spot there before this motion's own pan, as on any pen
-/// pan.
+/// reads the pen through the restored zoom-0.5 view, not the parked one, as
+/// it stood before this motion's own pan.
 #[test]
 fn a_pen_drag_on_a_fullscreen_window_reports_the_pen_in_the_restored_view() {
     let (mut f, id, _) = fullscreen_browser("[mouse.anywhere]\n\"left\" = \"pan-viewport\"\n", 0.5);
