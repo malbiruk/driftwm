@@ -58,9 +58,15 @@ fn a_matched_device_with_none_ignores_the_global_pin() {
     ));
     let out1 = f.add_output(1, (1920, 1080));
     let out2 = f.add_output(2, (1920, 1080));
+    // A dropped touch must not pass as landing on the first output.
+    f.state().focused_output = Some(out2.clone());
 
     touch_down(&mut f, Point::<f64, Logical>::from((0.0, 0.0)), 0);
 
+    assert!(
+        f.state().seat.get_touch().unwrap().is_grabbed(),
+        "the touch must be delivered, not dropped"
+    );
     assert_eq!(
         f.state().focused_output.as_ref(),
         Some(&out1),
@@ -78,7 +84,7 @@ fn an_unmatched_device_still_gets_the_global_pin() {
 
             [[input.touch.devices]]
             name = "some other panel"
-            map_to_output = "HEADLESS-2"
+            map_to_output = "HEADLESS-1"
             "#,
     ));
     let out1 = f.add_output(1, (1920, 1080));
