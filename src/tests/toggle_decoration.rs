@@ -1104,3 +1104,28 @@ fn a_pin_closing_into_a_stand_in_is_captured_as_worn() {
     assert!(converted.csd, "the stand-in has the barless origin worn");
     assert_eq!(converted.neighbour, neighbour);
 }
+
+/// The session leaves a `restore_windows = false` window out, so nothing of its
+/// toggle is undone there: the neighbour is saved where it sits.
+#[test]
+fn a_toggled_window_left_out_of_the_session_leaves_its_neighbour_as_it_sits() {
+    let (cache, dir) = (TempDir::new(), TempDir::new());
+    let path = dir.path().join("session.json");
+    let left_out = "[[window_rules]]\napp_id = \"p\"\nrestore_windows = false\n";
+    let mut s = n_docked_above_p(&format!("{RESTORE_WINDOWS}{left_out}"), true);
+    inject_cache(&mut s.f, &cache, &["p", "n"]);
+    s.f.state().session_store.path = Some(path.clone());
+    let saved_n = |f: &mut Fixture| {
+        f.state().session_store_write_now();
+        let entries = session::read(&path).entries;
+        let [n] = entries.as_slice() else {
+            panic!("precondition: only the neighbour saved, got {entries:?}");
+        };
+        (n.position, n.size, n.csd)
+    };
+    let beside_p = saved_n(&mut s.f);
+
+    client_close(&mut s.f, s.id, &s.p_surface);
+
+    assert_eq!(beside_p, saved_n(&mut s.f));
+}

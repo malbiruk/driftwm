@@ -491,11 +491,11 @@ impl DriftWm {
         let mut opened_csd: HashMap<StageWindow, bool> = HashMap::new();
         if include_live {
             for window in &windows {
-                let Some(client) = window.client() else {
+                let Some((client, _)) = self.saved_live_window(window) else {
                     continue;
                 };
-                let (loc, size) = self.live_window_rect(client);
-                let Some(undo) = self.decoration_undo_plan(client, Rectangle::new(loc, size))
+                let (loc, size) = self.live_window_rect(&client);
+                let Some(undo) = self.decoration_undo_plan(&client, Rectangle::new(loc, size))
                 else {
                     continue;
                 };
@@ -599,19 +599,12 @@ impl DriftWm {
             .unwrap_or(self.config.session.restore_windows)
     }
 
-    /// A `Quit` record for one live client window, or `None` when it can't come
-    /// back: a widget, a dialog (has a parent — dead or alive — or is modal,
-    /// matching suspend eligibility), an app a `restore_windows = false` rule
-    /// keeps out of the save, or an app that resolves to no `.desktop` entry.
-    /// `offset` moves the recorded rect and `csd` overrides the origin read
-    /// from the decorations map, for a decoration toggle undone for the save.
-    fn live_window_entry(
-        &mut self,
-        window: &StageWindow,
-        next_id: &mut u64,
-        offset: Point<i32, Logical>,
-        csd: Option<bool>,
-    ) -> Option<SessionEntry> {
+    /// A live client window whose `Quit` record the session saves, with the
+    /// identity it relaunches as; `None` when it can't come back: a widget, a
+    /// dialog (has a parent — dead or alive — or is modal, matching suspend
+    /// eligibility), an app a `restore_windows = false` rule keeps out of the
+    /// save, or an app that resolves to no `.desktop` entry.
+    fn saved_live_window(&mut self, window: &StageWindow) -> Option<(Window, AppIdentity)> {
         let client = window.client()?.clone();
         if window.is_widget() || window.parent_surface().is_some() || window.is_modal() {
             return None;
@@ -622,6 +615,21 @@ impl DriftWm {
             return None;
         }
         let identity = self.resolve_identity(&app_id)?;
+        Some((client, identity))
+    }
+
+    /// The `Quit` record for one live client window, if
+    /// [`Self::saved_live_window`] saves it. `offset` moves the recorded rect
+    /// and `csd` overrides the origin read from the decorations map, for a
+    /// decoration toggle undone for the save.
+    fn live_window_entry(
+        &mut self,
+        window: &StageWindow,
+        next_id: &mut u64,
+        offset: Point<i32, Logical>,
+        csd: Option<bool>,
+    ) -> Option<SessionEntry> {
+        let (client, identity) = self.saved_live_window(window)?;
         // A CSD window restores to a stand-in whose body is shrunk under the
         // bar, so persist that shrunken body — the same rect a live suspend
         // leaves, so restore + adopt reproduce the original footprint.
