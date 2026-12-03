@@ -1285,10 +1285,11 @@ impl DriftWm {
     }
 
     /// Replay the held-back press as though nothing were bound to it, at
-    /// `time` and with a fresh serial (or the one its other stream announced).
-    /// A press that can no longer reach what it landed on — a grab arrived
-    /// meanwhile, or the pointer is on another output — is dropped instead,
-    /// and its release with it.
+    /// `time` and with a fresh serial (or the one its other stream announced,
+    /// while the pointer is still where that stream pressed). A press that can
+    /// no longer reach what it landed on — a grab arrived meanwhile, or the
+    /// pointer is on another output — is dropped instead, and its release
+    /// with it.
     fn deliver_held_press(&mut self, time: u32) {
         let Some(held) = self.held_back_press.take() else {
             return;
@@ -1298,12 +1299,18 @@ impl DriftWm {
             self.unsent_buttons.insert(held.button);
             return;
         }
+        // As on the tip itself, its serial goes only where the tool is: the
+        // mouse may have moved the pointer onto another client meanwhile.
+        let origin = PressOrigin {
+            forward_serial: held.origin.forward_serial.filter(|_| self.pointer_at_pen()),
+            ..held.origin
+        };
         self.replaying_press = true;
         self.pointer_button(
             held.button,
             ButtonState::Pressed,
             time,
-            held.origin,
+            origin,
             ReleaseSuppression::default(),
         );
         self.replaying_press = false;

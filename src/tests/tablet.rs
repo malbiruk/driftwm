@@ -16,7 +16,7 @@ use smithay::utils::{Logical, Point};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
-use driftwm::config::BTN_LEFT;
+use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 
 use crate::state::StageWindow;
 
@@ -24,11 +24,13 @@ use super::client::{ClientId, DataDeviceEvent, LayerConfigureProps, TabletEvent,
 use super::input_backend::{
     FakeDevice, FakeTabletAxes, fake_tool, key_press, pen_proximity_in, pen_proximity_in_screen,
     pen_proximity_out, pen_tip_down, pen_tip_up, pen_to, pen_to_screen_with, pen_to_with,
-    pointer_to, tablet_added, tablet_removed, touch_down, trackpad_scroll,
+    pointer_relative_motion, pointer_to, press, tablet_added, tablet_removed, touch_down,
+    trackpad_scroll,
 };
 use super::popups::grow_popup;
 use super::{
-    Fixture, config, keyboard_focus, map_window, pointer_focus, server_surface, window_by_app_id,
+    Fixture, config, keyboard_focus, map_top_layer, map_window, pointer_focus, server_surface,
+    to_canvas, window_by_app_id,
 };
 
 /// evdev code of the left Super key, the default `mod_key`.
@@ -1452,6 +1454,58 @@ fn a_tip_pressing_on_another_client_does_not_lend_it_the_tips_serial() {
     f.client(id).start_drag(&surface, serial);
     f.roundtrip(id);
     pen_to(&mut f, &device, at + Point::from((10.0, 0.0)));
+    f.double_roundtrip(id);
+
+    assert!(
+        f.client(id).state.data_device_events.is_empty(),
+        "no drag may start off another client's press: {:?}",
+        f.client(id).state.data_device_events
+    );
+}
+
+/// A tip pressed with a bare drag binding under it is held back, and another
+/// button's press delivers it as a click wherever the pointer is then. Once
+/// the mouse has moved the pointer off the pen, that click lands on whatever
+/// client is under the mouse and must not carry the tip's serial either.
+#[test]
+fn a_held_tip_replayed_under_the_mouse_does_not_lend_the_tips_serial() {
+    let mut f = Fixture::with_config(config("[mouse.on-window]\n\"left\" = \"move-window\"\n"));
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _) = tablet_client_with_window(&mut f);
+    f.client(id).get_data_device();
+    f.double_roundtrip(id);
+    // A layer centred on the output, so its left edge sits at screen x 760,
+    // with no resize band around it, and the pen three pixels left of it on
+    // the tablet client's window: a nudge inside the click slop takes the
+    // mouse onto the layer.
+    let bar = f.add_client();
+    map_top_layer(&mut f, bar, "bar", (400, 300), None);
+    let at = to_canvas(&mut f, Point::from((757.0, 540.0)));
+    let window = window_by_app_id(&mut f, "canvas").unwrap();
+    f.state()
+        .stage
+        .set_position(&window, (at - Point::from((100.0, 100.0))).to_i32_round());
+    let device = pen_in_proximity(&mut f, at);
+    pen_to(&mut f, &device, at);
+
+    pen_tip_down(&mut f, &device);
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((4.0, 0.0)));
+    press(&mut f, &FakeDevice::mouse(), BTN_RIGHT);
+    f.double_roundtrip(bar);
+    assert_eq!(
+        f.client(bar).state.pointer_buttons,
+        vec![(BTN_LEFT, 1), (BTN_RIGHT, 1)],
+        "precondition: the held tip lands on the client under the mouse"
+    );
+    let serial = f
+        .client(id)
+        .state
+        .tablet_down_serial
+        .expect("precondition: the tool's down reaches the pen's client");
+
+    f.client(id).start_drag(&surface, serial);
+    f.roundtrip(id);
+    pen_to(&mut f, &device, at - Point::from((50.0, 0.0)));
     f.double_roundtrip(id);
 
     assert!(
