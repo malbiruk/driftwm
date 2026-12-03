@@ -1123,7 +1123,7 @@ impl DriftWm {
             fill(requested.w, output_size.w),
             fill(requested.h, output_size.h),
         ));
-        if !crate::state::layer_role_just_reset(&self.canvas_layers[idx].surface)
+        if !crate::state::layer_awaits_initial_commit(&self.canvas_layers[idx].surface)
             && (crate::state::layer_owes_initial_configure(&root)
                 || self.canvas_layers[idx].configured_size != Some(size))
         {
@@ -1189,7 +1189,7 @@ impl DriftWm {
         if let Some(desktop_layer) = desktop_layer {
             self.drop_hidden_layer_claims(&desktop_layer);
             if crate::state::layer_owes_initial_configure(&root)
-                && !crate::state::layer_role_just_reset(&desktop_layer)
+                && !crate::state::layer_awaits_initial_commit(&desktop_layer)
             {
                 desktop_layer.layer_surface().send_configure();
             }

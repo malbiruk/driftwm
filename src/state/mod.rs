@@ -50,7 +50,9 @@ use edge_pan::EdgePanDelay;
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
-pub(crate) use layers::{layer_is_mapped, layer_owes_initial_configure, layer_role_just_reset};
+pub(crate) use layers::{
+    layer_awaits_initial_commit, layer_is_mapped, layer_owes_initial_configure,
+};
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{read_all_per_output_state, remove_state_file};

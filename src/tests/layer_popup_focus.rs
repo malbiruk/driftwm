@@ -21,8 +21,8 @@ use super::input_backend::{
 };
 use super::popups::{grow_popup, keyboard_enter_serial};
 use super::{
-    Fixture, adopt_last_configure, keyboard_focus, map_window, pointer_focus, server_surface,
-    tick_until_settled, to_canvas, window_by_app_id,
+    Fixture, adopt_last_configure, config, keyboard_focus, map_window, pointer_focus,
+    server_surface, tick_until_settled, to_canvas, window_by_app_id,
 };
 
 /// evdev code of Super, the default `mod_key`.
@@ -811,6 +811,18 @@ fn a_bar_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
     layer.attach_null();
     layer.commit();
     f.double_roundtrip(bid);
+    // smithay's reset on the null commit wiped the flip: the fresh initial
+    // commit asks for `OnDemand` again, still with no buffer.
+    let layer = f.client(bid).layer(&bar);
+    layer.set_configure_props(LayerConfigureProps {
+        size: Some((300, 40)),
+        anchor: Some(zwlr_layer_surface_v1::Anchor::Top),
+        kb_interactivity: Some(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand),
+        layer: Some(zwlr_layer_shell_v1::Layer::Top),
+        ..Default::default()
+    });
+    layer.commit();
+    f.double_roundtrip(bid);
 
     let popup = request_layer_popup_grab(&mut f, bid, &bar, 1);
 
@@ -820,6 +832,78 @@ fn a_bar_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
         Some(app),
         "the window must keep the keyboard"
     );
+}
+
+/// Places a layer with the `widget` namespace on the canvas.
+const CANVAS_WIDGET: &str = r#"
+[[window_rules]]
+app_id = "widget"
+position = [0, 0]
+"#;
+
+/// Map a 200×150 layer the `widget` rule places on the canvas. Returns its
+/// client surface.
+fn map_canvas_widget(
+    f: &mut Fixture,
+    id: ClientId,
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    let created = f
+        .client(id)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Top, "widget");
+    let surface = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some((200, 150)),
+        ..Default::default()
+    });
+    created.commit();
+    f.roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.set_size(200, 150);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_eq!(
+        f.state().canvas_layers.len(),
+        1,
+        "test setup bug: the rule must place the layer on the canvas"
+    );
+    surface
+}
+
+#[test]
+fn a_shown_canvas_layer_can_grab_for_its_popup() {
+    let mut f = Fixture::with_config(config(CANVAS_WIDGET));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let widget = map_canvas_widget(&mut f, id);
+
+    let popup = request_layer_popup_grab(&mut f, id, &widget, 1);
+
+    assert!(
+        !f.client(id).popup(&popup).popup_done,
+        "a shown canvas layer's menu must stay open"
+    );
+    assert!(
+        f.state().popup_grab.is_some(),
+        "a shown canvas layer's menu must hold its grab"
+    );
+}
+
+#[test]
+fn a_canvas_layer_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
+    let mut f = Fixture::with_config(config(CANVAS_WIDGET));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let widget = map_canvas_widget(&mut f, id);
+    let layer = f.client(id).layer(&widget);
+    layer.attach_null();
+    layer.commit();
+    f.double_roundtrip(id);
+
+    let popup = request_layer_popup_grab(&mut f, id, &widget, 1);
+
+    assert_popup_grab_refused(&mut f, id, &popup);
 }
 
 /// Whether a bar is hidden is read on the bar's own output: a fullscreen
@@ -863,13 +947,16 @@ fn a_bar_hidden_on_its_own_output_does_not_take_the_keyboard_while_another_outpu
         "test setup bug: the active output must show no fullscreen window"
     );
 
-    open_grabbed_layer_popup(&mut f, bar_client, &bar, 1);
+    // Grabbed on the menu's buffer commit, so the menu is in its bar's popup
+    // tree when the refusal dismisses it.
+    let popup = open_grabbed_layer_popup(&mut f, bar_client, &bar, 1);
 
     assert_eq!(
         keyboard_focus(&mut f),
         Some(game),
         "a bar hidden on its own output must not take the keyboard"
     );
+    assert_popup_grab_refused(&mut f, bar_client, &popup);
 }
 
 /// Whether a bar is hidden is read on the bar's own output: with no

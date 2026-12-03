@@ -704,8 +704,10 @@ impl DriftWm {
     ///     focus. Otherwise a hidden / unfocused client could steal input.
     ///   - Layer-shell and canvas-layer parents pass while they can be seen —
     ///     they grab as part of normal panel/menu behavior and aren't governed
-    ///     by window focus. One with no buffer, or behind a fullscreen window,
-    ///     would take input for a menu nobody can see.
+    ///     by window focus. One with no buffer, or a screen layer behind a
+    ///     fullscreen window, would take input for a menu nobody can see. Only
+    ///     screen layers are checked against fullscreen: a canvas layer under a
+    ///     fullscreen window still passes.
     ///   - Any other root passes.
     pub(crate) fn popup_grab_allowed(
         &self,
@@ -723,6 +725,9 @@ impl DriftWm {
             .windows()
             .any(|w| w.wl_surface().as_deref() == Some(root));
         if !is_window {
+            // The applied state: a grab in the same flush as a re-map commit
+            // that a buffer-readiness blocker still holds finds the layer
+            // unmapped and is refused, which is rare enough to accept.
             return self.find_layer(root).is_none_or(|layer| {
                 crate::state::layer_is_mapped(&layer) && !self.layer_hidden_by_fullscreen(root)
             });

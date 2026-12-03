@@ -71,14 +71,14 @@ pub(crate) fn layer_owes_initial_configure(surface: &WlSurface) -> bool {
     })
 }
 
-/// Whether `layer` holds the state smithay resets a layer to when a commit
-/// removes its buffer: zero size, no anchors. No client commit can produce it
-/// (a zero size needs both anchors of its axis, and smithay rejects the rest),
-/// so the client has yet to make the fresh initial commit a configure answers.
-/// The same state reads before a role's first commit and after a role is
-/// destroyed and re-created, when only child-surface commits reach the commit
-/// handlers, and those are owed no configure either.
-pub(crate) fn layer_role_just_reset(layer: &smithay::desktop::LayerSurface) -> bool {
+/// Whether `layer` has yet to make the initial commit a configure answers. Its
+/// committed state is then smithay's default, zero size and no anchors, which
+/// no client commit can produce (a zero size needs both anchors of its axis,
+/// and smithay rejects the rest). That holds before a role's first commit,
+/// after a role is destroyed and re-created, and after a commit that removes
+/// the buffer, which smithay answers by resetting the role. No commit seen in
+/// that state, the unmapping one or a child surface's, is owed a configure.
+pub(crate) fn layer_awaits_initial_commit(layer: &smithay::desktop::LayerSurface) -> bool {
     let state = layer.cached_state();
     state.size.w == 0 && state.size.h == 0 && state.anchor.is_empty()
 }
@@ -212,7 +212,8 @@ impl DriftWm {
         indices.into_iter().map(|(_, idx)| idx).collect()
     }
 
-    /// The layer surface, canvas or screen-space, whose root is `surface`.
+    /// The layer surface, canvas or screen-space, whose own `wl_surface` is
+    /// `surface`; a subsurface or popup of a layer finds nothing.
     pub(crate) fn find_layer(&self, surface: &WlSurface) -> Option<smithay::desktop::LayerSurface> {
         if let Some(cl) = self
             .canvas_layers
