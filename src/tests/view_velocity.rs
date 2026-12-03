@@ -199,10 +199,8 @@ fn fly(f: &mut Fixture, output: &Output, now: &mut Instant) -> Vec<(Point<f64, L
     panic!("the flight did not land within {MAX_FRAMES} frames");
 }
 
-/// After a flight has landed: the output asks for frames while the reading
-/// eases off as the flight leaves the window, each of them pushes its reading,
-/// which never grows, the last pushes exactly zero, and from then on the output
-/// asks for no frame at all.
+/// After a flight has landed: each frame the output still asks for pushes its
+/// reading, which never grows; the last pushes exactly zero, then no more frames.
 fn assert_one_zero_frame_after_landing(f: &mut Fixture, output: &Output, now: &mut Instant) {
     let mut previous = velocity(output);
     let mut frames = 0;
@@ -309,10 +307,9 @@ fn pan_flight_at(hz: u32, frames: u32) -> (Point<f64, Logical>, Point<f64, Logic
 /// a 60 Hz and a 144 Hz output read the same speed although the camera steps
 /// well over twice as far per frame on the first.
 ///
-/// "The same" within 30%: the reading is the camera's average speed over the
-/// window, which on the easing curve lags the current speed by about half the
-/// window, and the window is 66.7 ms at 60 Hz but 50 ms at 144 Hz — about 24%
-/// apart at the default `camera_speed`.
+/// "The same" within 30%: the reading averages over the window, so it lags the
+/// current speed by about half of it, and the window is 66.7 ms at 60 Hz but
+/// 50 ms at 144 Hz — about 24% apart at the default `camera_speed`.
 #[test]
 fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     let (v60, step60) = pan_flight_at(60, 5);
@@ -373,10 +370,9 @@ fn input_pan_ratios(panel_hz: u32, input_hz: u32, phase: u32) -> Vec<f64> {
     ratios
 }
 
-/// Input moves the view per event, not per refresh, so each frame catches a
-/// different number of events. Still, a 90 Hz or a 125 Hz device panning a
-/// 60 Hz or a 144 Hz output reads within 20% of its true speed on every frame,
-/// whatever the events' phase against the frames.
+/// Each frame catches a different number of input events, yet a 90 or 125 Hz
+/// device panning a 60 or 144 Hz output reads within 20% of its true speed on
+/// every frame, whatever the events' phase against the frames.
 #[test]
 fn a_pan_by_input_reads_its_speed_at_any_input_and_refresh_rate() {
     for panel_hz in [60, 144] {

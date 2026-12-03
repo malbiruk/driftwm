@@ -779,21 +779,19 @@ fn speed_dependent_drift(drift: f64, speed: f64) -> f64 {
 /// pan on a fast panel doesn't read as stopping between them.
 const VIEW_PAUSE_FLOOR: Duration = Duration::from_millis(50);
 
-/// How fast an output's view moves, measured from that output's composed
-/// frames: camera in canvas px/s, zoom in zoom units/s. The average over a
-/// window of four refresh intervals (at least [`VIEW_PAUSE_FLOOR`]), not the
-/// change over one frame: input moves the view per event, not per refresh, so
-/// one frame catches one event or two and its reading would beat between them.
-/// Averaged, it reads the same at any refresh rate and any input rate.
+/// How fast an output's view moves, from that output's composed frames: camera
+/// in canvas px/s, zoom in zoom units/s. Averaged over four refresh intervals
+/// (at least [`VIEW_PAUSE_FLOOR`]) rather than taken per frame, since input moves
+/// the view per event and one frame catches one event or two.
 ///
-/// A move from rest is averaged from where it started — the last frame drawn
-/// at rest, or one refresh before the move when that frame is older — so it
-/// reads from its first frame instead of creeping up over a whole window. Once the view stops, the reading falls as the move leaves the
+/// A move from rest is averaged from the last frame drawn at rest (or one
+/// refresh before the move if that is older), so it reads at full speed from its
+/// first frame. Once the view stops, the reading falls as the move leaves the
 /// window and is exactly zero when it has.
 #[derive(Clone, Debug, Default)]
 pub struct ViewVelocity {
-    /// Oldest first: the newest sample at or before the window's start, to
-    /// interpolate from, then every sample after it.
+    /// Oldest first: the newest sample at or before the window's start, then
+    /// every sample after it.
     history: VecDeque<ViewSample>,
     camera: Point<f64, Logical>,
     zoom: f64,
@@ -842,10 +840,9 @@ impl ViewVelocity {
                 return;
             }
             // A move from rest asks for the next frame, so it began at most a
-            // refresh ago: a longer gap since the last rest frame is idle time,
-            // and counting it would hold the reading low for a whole window.
-            // Mid-motion a gap is the time the move took, however long a stall
-            // stretched it.
+            // refresh ago; a longer gap since the last rest frame is idle time
+            // and would hold the reading low for a whole window. Mid-motion a
+            // gap is real move time.
             let gap = now.saturating_duration_since(last.at);
             if gap.is_zero() || gap > refresh {
                 let Some(moved_from) = now.checked_sub(refresh) else {
