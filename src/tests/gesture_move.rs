@@ -520,6 +520,77 @@ widget = true
     );
 }
 
+/// The same stop, reached without a hand raise: widgets stack among themselves
+/// by map order, so a fixed widget opened after a movable one sits above it.
+/// Where the two overlap, the fixed one stops both move gestures; clear of it,
+/// the movable one drags.
+#[test]
+fn a_fixed_widget_over_a_movable_one_stops_a_move_gesture() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "movable"
+widget = "movable"
+
+[[window_rules]]
+app_id = "fixed"
+widget = true
+"#,
+    ));
+    let out = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let id = f.add_client();
+    map_window(&mut f, id, "movable", (400, 300));
+    let movable = StageWindow::Client(window_by_app_id(&mut f, "movable").unwrap());
+    map_window(&mut f, id, "fixed", (400, 300));
+    let fixed = StageWindow::Client(window_by_app_id(&mut f, "fixed").unwrap());
+    // Placed in map order too: a re-map lifts a widget past the widgets above.
+    let fixed_at = Point::from((500, 400));
+    f.state().map_window(movable.clone(), INITIAL, false);
+    f.state().map_window(fixed.clone(), fixed_at, false);
+    let order: Vec<_> = f.state().stage.windows().cloned().collect();
+    assert!(
+        order.iter().position(|w| *w == fixed) > order.iter().position(|w| *w == movable),
+        "precondition: the fixed widget sits above the movable one"
+    );
+
+    // Inside both: the movable widget spans (400..800, 300..600), the fixed
+    // one (500..900, 400..700).
+    let overlap = pt(600.0, 450.0);
+    assert!(
+        !f.state().try_start_gesture_move(overlap, false),
+        "the trackpad gesture stops at the fixed widget"
+    );
+    assert!(
+        !start_touch_gesture_move(&mut f, overlap, out),
+        "the touch gesture stops at the fixed widget too"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&movable),
+        Some(INITIAL),
+        "the movable widget beneath it never moved"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&fixed),
+        Some(fixed_at),
+        "the fixed widget never moved"
+    );
+
+    let clear = pt(450.0, 350.0);
+    assert!(
+        f.state().try_start_gesture_move(clear, false),
+        "clear of the fixed widget the gesture finds the movable one"
+    );
+    motion(&mut f, pt(350.0, 250.0));
+    end_swipe(&mut f);
+    assert_ne!(
+        f.state().stage.position_of(&movable),
+        Some(INITIAL),
+        "the movable widget followed the pointer"
+    );
+}
+
 /// `widget = "movable"` lifts the drag lock: the movable widget takes the
 /// drag the plain one stopped at, and still ends up below a client in raw
 /// stage order — movable changes the lock, never the stacking class.
