@@ -71,10 +71,10 @@ const EXAMPLES: &[(&str, &[&str])] = &[
     ("driftwm msg suspend", &["driftwm msg suspend firefox"]),
     ("driftwm msg relaunch", &["driftwm msg relaunch firefox"]),
     (
-        "driftwm msg restore-cmd",
+        "driftwm msg relaunch-command",
         &[
-            "driftwm msg restore-cmd -- kitty --directory ~/src claude --resume abc123",
-            "driftwm msg restore-cmd --clear",
+            "driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123",
+            "driftwm msg relaunch-command --clear",
         ],
     ),
     (

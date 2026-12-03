@@ -98,15 +98,15 @@ pub enum Request {
     Relaunch(Option<WindowSelector>),
     /// Get, set, or clear the command a window relaunches with. With no
     /// `window`, the target is the window whose client process is one of `pids`
-    /// (the caller's ancestors, nearest first). `cmd` sets, `clear` removes, and
+    /// (the caller's ancestors, nearest first). `command` sets, `clear` removes, and
     /// neither gets. Live windows and suspended stand-ins both qualify.
-    RestoreCmd {
+    RelaunchCommand {
         #[serde(default)]
         window: Option<WindowSelector>,
         #[serde(default)]
         pids: Vec<u32>,
         #[serde(default)]
-        cmd: Option<Vec<String>>,
+        command: Option<Vec<String>>,
         #[serde(default)]
         clear: bool,
     },
@@ -210,7 +210,7 @@ pub enum Response {
     },
     /// A window's relaunch command; `None` when it relaunches from its
     /// `.desktop` entry.
-    RestoreCmd(Option<Vec<String>>),
+    RelaunchCommand(Option<Vec<String>>),
     /// Every bookmark, name → [x, y] (Y-up), sorted by name.
     Bookmarks(BTreeMap<String, [f64; 2]>),
     /// One bookmark's canvas point (Y-up), echoed on get and set.
@@ -533,16 +533,16 @@ mod tests {
             Request::Relaunch(None),
             Request::Relaunch(Some(WindowSelector::AppId("foot".into()))),
             Request::Action("switch-layout next".into()),
-            Request::RestoreCmd {
+            Request::RelaunchCommand {
                 window: None,
                 pids: vec![42, 7],
-                cmd: Some(vec!["kitty".into(), "claude".into()]),
+                command: Some(vec!["kitty".into(), "claude".into()]),
                 clear: false,
             },
-            Request::RestoreCmd {
+            Request::RelaunchCommand {
                 window: Some(WindowSelector::Id(3)),
                 pids: vec![],
-                cmd: None,
+                command: None,
                 clear: true,
             },
             Request::Bookmark {

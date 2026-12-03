@@ -162,7 +162,7 @@ pub enum Msg {
     /// Get, set, or clear the command a window relaunches with.
     ///
     /// A suspended window normally relaunches from its `.desktop` entry, which
-    /// reopens the bare app. With a restore command set, the stand-in (and the
+    /// reopens the bare app. With a relaunch command set, the stand-in (and the
     /// saved session) relaunch with that argv instead — e.g. a terminal running
     /// a specific program. Give the command after `--`; with none, prints the
     /// current one (empty when unset).
@@ -171,19 +171,19 @@ pub enum Msg {
     /// is an ancestor of this command, so a script running inside the window can
     /// set its own. The command is stored in the session file and run as you.
     ///
-    /// `--json` reply: `{"Ok":{"RestoreCmd":["kitty","claude"]}}` (get),
-    /// `{"Ok":{"RestoreCmd":null}}` (unset), or `{"Ok":"Ok"}` (set/clear).
-    RestoreCmd {
+    /// `--json` reply: `{"Ok":{"RelaunchCommand":["kitty","claude"]}}` (get),
+    /// `{"Ok":{"RelaunchCommand":null}}` (unset), or `{"Ok":"Ok"}` (set/clear).
+    RelaunchCommand {
         app_id: Option<String>,
         /// Target this window id.
         #[arg(long, conflicts_with = "app_id")]
         id: Option<u64>,
-        /// Remove the restore command.
-        #[arg(long, conflicts_with = "cmd")]
+        /// Remove the relaunch command.
+        #[arg(long, conflicts_with = "command")]
         clear: bool,
         /// The relaunch command and its arguments.
         #[arg(last = true)]
-        cmd: Vec<String>,
+        command: Vec<String>,
     },
     /// Get the camera position, or pan the viewport to `<x> <y>` (canvas point, Y-up).
     ///
@@ -519,21 +519,21 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
         Msg::Suspend { app_id, id } => Request::Suspend(window_selector(app_id, *id)),
         Msg::Relaunch { app_id, id } => Request::Relaunch(window_selector(app_id, *id)),
         Msg::Action { spec } => Request::Action(spec.join(" ")),
-        Msg::RestoreCmd {
+        Msg::RelaunchCommand {
             app_id,
             id,
             clear,
-            cmd,
+            command,
         } => {
             let window = window_selector(app_id, *id);
-            Request::RestoreCmd {
+            Request::RelaunchCommand {
                 pids: if window.is_none() {
                     ancestor_pids()
                 } else {
                     Vec::new()
                 },
                 window,
-                cmd: (!cmd.is_empty()).then(|| cmd.clone()),
+                command: (!command.is_empty()).then(|| command.clone()),
                 clear: *clear,
             }
         }
@@ -724,8 +724,8 @@ fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<(
         Response::Size { width, height } => writeln!(out, "{width} {height}"),
         Response::Opacity(value) => writeln!(out, "{value}"),
         Response::Pin(value) => writeln!(out, "{value}"),
-        Response::RestoreCmd(Some(cmd)) => writeln!(out, "{}", cmd.join(" ")),
-        Response::RestoreCmd(None) => writeln!(out),
+        Response::RelaunchCommand(Some(command)) => writeln!(out, "{}", command.join(" ")),
+        Response::RelaunchCommand(None) => writeln!(out),
         Response::Bookmark { x, y } => writeln!(out, "{x} {y}"),
         Response::Bookmarks(bookmarks) => {
             for (name, [x, y]) in bookmarks {

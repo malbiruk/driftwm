@@ -123,7 +123,7 @@ fn entry(id: u64, app: &str, origin: Origin) -> SessionEntry {
         origin,
         csd: false,
         focused: false,
-        restore_cmd: None,
+        relaunch_command: None,
     }
 }
 
@@ -181,10 +181,10 @@ fn quit_serialize_round_trip() {
     }
 }
 
-/// A restore command set on a live window rides into the session file and
+/// A relaunch command set on a live window rides into the session file and
 /// back onto the stand-in the next boot materializes.
 #[test]
-fn restore_cmd_round_trips_through_the_session_file() {
+fn relaunch_command_round_trips_through_the_session_file() {
     let tmp = TempDir::new();
     let path = tmp.path().join("session.json");
     let cmd = vec![
@@ -205,14 +205,14 @@ fn restore_cmd_round_trips_through_the_session_file() {
         let b = f.add_client();
         map_at(&mut f, b, "beta", (200, 200), (-300, 100));
         let alpha = window_by_app_id(&mut f, "alpha").unwrap();
-        crate::state::RestoreCmd::set(&alpha, Some(cmd.clone()));
+        crate::state::RelaunchCommand::set(&alpha, Some(cmd.clone()));
 
         f.state().session_store_write_now();
     }
 
     let saved = session::read(&path);
-    assert_eq!(saved.entries[0].restore_cmd.as_ref(), Some(&cmd));
-    assert_eq!(saved.entries[1].restore_cmd, None);
+    assert_eq!(saved.entries[0].relaunch_command.as_ref(), Some(&cmd));
+    assert_eq!(saved.entries[1].relaunch_command, None);
 
     let mut f = Fixture::with_config(config_restore(true));
     f.add_output(1, (1920, 1080));
@@ -220,8 +220,8 @@ fn restore_cmd_round_trips_through_the_session_file() {
     f.state().load_session();
 
     let restored = suspended_in_order(&mut f);
-    assert_eq!(*restored[0].0.restore_cmd.borrow(), Some(cmd));
-    assert_eq!(*restored[1].0.restore_cmd.borrow(), None);
+    assert_eq!(*restored[0].0.relaunch_command.borrow(), Some(cmd));
+    assert_eq!(*restored[1].0.relaunch_command.borrow(), None);
     for (s, _) in restored {
         f.state().dismiss_suspended(s.id);
     }
@@ -985,7 +985,7 @@ fn v2_session_entry_round_trips_unchanged() {
             origin: Origin::Explicit,
             csd: false,
             focused: false,
-            restore_cmd: None,
+            relaunch_command: None,
         }],
         outputs: BTreeMap::new(),
     };

@@ -4047,7 +4047,7 @@ fn ipc_relaunch_errors_on_unknown_selector() {
 }
 
 #[test]
-fn relaunch_uses_the_restore_cmd_over_the_desktop_entry() {
+fn relaunch_uses_the_relaunch_command_over_the_desktop_entry() {
     let tmp = TempDir::new();
     let mut f = Fixture::with_config(Config::default());
     f.add_output(1, (1920, 1080));
@@ -4058,7 +4058,7 @@ fn relaunch_uses_the_restore_cmd_over_the_desktop_entry() {
     *f.state()
         .find_suspended(sid)
         .unwrap()
-        .restore_cmd
+        .relaunch_command
         .borrow_mut() = Some(vec!["myapp".into(), "--resume".into(), "a b".into()]);
 
     assert!(f.state().relaunch_suspended(sid));
@@ -4070,7 +4070,7 @@ fn relaunch_uses_the_restore_cmd_over_the_desktop_entry() {
 }
 
 #[test]
-fn restore_cmd_survives_suspend_and_flows_back_onto_the_adopting_window() {
+fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
     let tmp = TempDir::new();
     let mut f = Fixture::with_config(Config::default());
     f.add_output(1, (1920, 1080));
@@ -4081,7 +4081,7 @@ fn restore_cmd_survives_suspend_and_flows_back_onto_the_adopting_window() {
     let first = map_window(&mut f, cid, "myapp", (400, 300));
     let window = mapped_client(&mut f, "myapp").unwrap();
     let cmd = vec!["myapp".to_string(), "--resume".to_string()];
-    crate::state::RestoreCmd::set(&window, Some(cmd.clone()));
+    crate::state::RelaunchCommand::set(&window, Some(cmd.clone()));
 
     f.state()
         .raise_and_focus(&window, smithay::utils::SERIAL_COUNTER.next_serial());
@@ -4094,7 +4094,11 @@ fn restore_cmd_survives_suspend_and_flows_back_onto_the_adopting_window() {
         .find_map(|w| w.suspended().map(|s| s.id))
         .expect("window was suspended");
     assert_eq!(
-        *f.state().find_suspended(sid).unwrap().restore_cmd.borrow(),
+        *f.state()
+            .find_suspended(sid)
+            .unwrap()
+            .relaunch_command
+            .borrow(),
         Some(cmd.clone()),
         "the stand-in carries the command"
     );
@@ -4107,6 +4111,6 @@ fn restore_cmd_survives_suspend_and_flows_back_onto_the_adopting_window() {
     finish_window(&mut f, cid2, &surface, (300, 200));
 
     let adopted = mapped_client(&mut f, "myapp").expect("relaunched window adopted the slot");
-    assert_eq!(crate::state::RestoreCmd::get(&adopted), Some(cmd));
+    assert_eq!(crate::state::RelaunchCommand::get(&adopted), Some(cmd));
     client_close(&mut f, cid2, &surface);
 }

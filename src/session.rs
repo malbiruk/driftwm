@@ -68,7 +68,7 @@ pub struct SessionEntry {
     /// reopen what the window held, not just the bare app. Additive: a file
     /// without this field relaunches from the `.desktop` entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restore_cmd: Option<Vec<String>>,
+    pub relaunch_command: Option<Vec<String>>,
 }
 
 /// A per-output camera/zoom, mirroring the runtime state file's shape.
@@ -258,7 +258,7 @@ mod tests {
             origin,
             csd: false,
             focused: false,
-            restore_cmd: None,
+            relaunch_command: None,
         }
     }
 
@@ -533,11 +533,11 @@ mod tests {
     }
 
     #[test]
-    fn restore_cmd_round_trips_and_defaults_none_for_old_files() {
+    fn relaunch_command_round_trips_and_defaults_none_for_old_files() {
         let tmp = TempDir::new();
         let path = tmp.path.join("session.json");
         let mut with_cmd = entry(1, Origin::Explicit);
-        with_cmd.restore_cmd = Some(vec!["kitty".into(), "claude".into()]);
+        with_cmd.relaunch_command = Some(vec!["kitty".into(), "claude".into()]);
         let envelope = SessionEnvelope {
             version: VERSION,
             saved_at: 0,
@@ -547,7 +547,11 @@ mod tests {
         };
         write(&path, &envelope, false).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(raw.matches("restore_cmd").count(), 1, "None is not written");
+        assert_eq!(
+            raw.matches("relaunch_command").count(),
+            1,
+            "None is not written"
+        );
         assert_eq!(read(&path), envelope);
 
         std::fs::write(
@@ -557,6 +561,6 @@ mod tests {
                  "position":[0,0],"size":[400,300],"origin":"explicit"}]}"#,
         )
         .unwrap();
-        assert_eq!(read(&path).entries[0].restore_cmd, None);
+        assert_eq!(read(&path).entries[0].relaunch_command, None);
     }
 }

@@ -284,12 +284,12 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
         Request::Close(sel) => cmd_close(sel, state),
         Request::Suspend(sel) => cmd_suspend(sel, state),
         Request::Relaunch(sel) => cmd_relaunch(sel, state),
-        Request::RestoreCmd {
+        Request::RelaunchCommand {
             window,
             pids,
-            cmd,
+            command,
             clear,
-        } => cmd_restore_cmd(window, &pids, cmd, clear, state),
+        } => cmd_relaunch_command(window, &pids, command, clear, state),
         Request::Action(spec) => cmd_action(&spec, state),
         Request::Bookmark { name, to, delete } => cmd_bookmark(name, to, delete, state),
         Request::Screenshot {
@@ -314,8 +314,8 @@ fn is_mutating(request: &Request) -> bool {
             | Request::Suspend(_)
             | Request::Relaunch(_)
             | Request::Action(_)
-            | Request::RestoreCmd { cmd: Some(_), .. }
-            | Request::RestoreCmd { clear: true, .. }
+            | Request::RelaunchCommand { command: Some(_), .. }
+            | Request::RelaunchCommand { clear: true, .. }
             // Setting or deleting a bookmark can flip an active-bookmark incumbent
             // without moving the camera; the per-frame refresh needs a render to
             // pick it up. Bare get/list (no `to`, no `delete`) stays a pure query.
@@ -1093,7 +1093,7 @@ fn cmd_relaunch(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     }
 }
 
-enum RestoreTarget {
+enum RelaunchTarget {
     Live(smithay::desktop::Window),
     Suspended(std::rc::Rc<crate::state::SuspendedWindow>),
 }
@@ -1102,23 +1102,23 @@ enum RestoreTarget {
 /// window first, then a stand-in; without one, the first window whose client
 /// process is among `pids` (the caller's ancestors) is the target, the focused
 /// one winning when a single process owns several windows.
-fn cmd_restore_cmd(
+fn cmd_relaunch_command(
     sel: Option<WindowSelector>,
     pids: &[u32],
-    cmd: Option<Vec<String>>,
+    command: Option<Vec<String>>,
     clear: bool,
     state: &mut DriftWm,
 ) -> Reply {
-    use crate::state::RestoreCmd;
-    if cmd.as_ref().is_some_and(|c| c[0].is_empty()) {
-        return Err("restore command must not start with an empty word".to_string());
+    use crate::state::RelaunchCommand;
+    if command.as_ref().is_some_and(|c| c[0].is_empty()) {
+        return Err("relaunch command must not start with an empty word".to_string());
     }
     let target = if sel.is_some() {
         match window_by_selector(state, sel.as_ref()) {
-            Ok(window) => RestoreTarget::Live(window),
+            Ok(window) => RelaunchTarget::Live(window),
             Err(e) => suspended_by_selector(state, sel.as_ref())
                 .and_then(|id| state.find_suspended(id))
-                .map(RestoreTarget::Suspended)
+                .map(RelaunchTarget::Suspended)
                 .ok_or(e)?,
         }
     } else {
@@ -1145,24 +1145,26 @@ fn cmd_restore_cmd(
                     .or(windows.first())
                     .cloned()
             })
-            .map(RestoreTarget::Live)
+            .map(RelaunchTarget::Live)
             .ok_or("no window owned by this process or its ancestors")?
     };
 
-    let update = clear || cmd.is_some();
+    let update = clear || command.is_some();
     match target {
-        RestoreTarget::Live(window) => {
+        RelaunchTarget::Live(window) => {
             if update {
-                RestoreCmd::set(&window, cmd);
+                RelaunchCommand::set(&window, command);
             } else {
-                return Ok(Response::RestoreCmd(RestoreCmd::get(&window)));
+                return Ok(Response::RelaunchCommand(RelaunchCommand::get(&window)));
             }
         }
-        RestoreTarget::Suspended(s) => {
+        RelaunchTarget::Suspended(s) => {
             if update {
-                *s.restore_cmd.borrow_mut() = cmd;
+                *s.relaunch_command.borrow_mut() = command;
             } else {
-                return Ok(Response::RestoreCmd(s.restore_cmd.borrow().clone()));
+                return Ok(Response::RelaunchCommand(
+                    s.relaunch_command.borrow().clone(),
+                ));
             }
         }
     }

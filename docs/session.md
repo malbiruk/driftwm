@@ -182,14 +182,14 @@ resets to the config seeds on every launch, so a `set-bookmark` or `driftwm msg
 bookmark` edit lasts only for the session. Like the camera flag, it's read at
 launch.
 
-## Restore commands
+## Relaunch commands
 
 A stand-in normally relaunches from its `.desktop` entry, which reopens the bare
-app — a terminal comes back as an empty shell. A **restore command** replaces
+app — a terminal comes back as an empty shell. A **relaunch command** replaces
 that `Exec=` line for one window, so a relaunch can reopen what the window held:
 
 ```bash
-driftwm msg restore-cmd -- kitty --directory ~/src claude --resume abc123
+driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123
 ```
 
 Run from inside the window (a hook, a shell prompt), the command targets the
