@@ -11,14 +11,25 @@ use std::collections::HashMap;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::Chrome;
 use driftwm::config::{AppliedWindowRule, DecorationMode, OpenedDecoration};
+use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::{WindowExt, decoration_mode_to_wire};
 
 use super::{DriftWm, StageWindow};
+
+/// See [`DriftWm::decoration_undo_plan`].
+pub(crate) struct DecorationUndo {
+    pub worn: SnapRect,
+    pub opened: SnapRect,
+    /// Whether the window opened without our bar.
+    pub csd: bool,
+    /// Where switching back would move each neighbour that moves.
+    pub moves: HashMap<StageWindow, Point<i32, Logical>>,
+}
 
 /// Mutate the window's stored rule in place, creating it if the window has none.
 fn update_applied_rule(
@@ -58,7 +69,8 @@ impl DriftWm {
     /// already shown in `mode`. All three modes are `ServerSide` on the wire, so
     /// the client is not told. Content keeps its canvas position and size, so a
     /// snapped cluster follows the frame. The switch lives in the stored rule
-    /// until the window closes; the session file saves only the frame worn.
+    /// until the window closes, and nothing that outlives the window keeps it:
+    /// see [`Self::decoration_undo_plan`].
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
@@ -86,15 +98,8 @@ impl DriftWm {
             return;
         }
         let back_to_opened = new == opened.mode;
-        // Going back restores the bar it opened with unless the app has since
-        // started drawing its own.
         let shows_bar = if back_to_opened {
-            opened.mode == DecorationMode::Server
-                && opened
-                    .rule
-                    .clone()
-                    .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
-                    != DecorationMode::Client
+            self.opened_shows_bar(window, &opened)
         } else {
             new == DecorationMode::Server
         };
@@ -163,6 +168,64 @@ impl DriftWm {
         self.refresh_stable_snap_rect(&element);
         self.session_store_mark_dirty();
         self.mark_all_dirty();
+    }
+
+    /// Whether going back to the mode `window` opened with shows our bar: the
+    /// bar it opened with, unless the app has since started drawing its own.
+    fn opened_shows_bar(&self, window: &Window, opened: &OpenedDecoration) -> bool {
+        opened.mode == DecorationMode::Server
+            && opened
+                .rule
+                .clone()
+                .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
+                != DecorationMode::Client
+    }
+
+    /// How to capture `window`, content at `content`, for something that
+    /// outlives it (a stand-in, the session file) as if its decoration toggle
+    /// had been undone first, neighbours included. `None` captures it as worn:
+    /// it carries no toggle, or the way back would be refused — it is fit or
+    /// filled, or a fit or filled neighbour would have to move.
+    ///
+    /// The worn frame is read from the stored rule, never the decorations map,
+    /// which a client tearing down may already have changed.
+    #[allow(clippy::mutable_key_type)]
+    pub(crate) fn decoration_undo_plan(
+        &self,
+        window: &Window,
+        content: Rectangle<i32, Logical>,
+    ) -> Option<DecorationUndo> {
+        let surface = window.wl_surface()?;
+        let applied = driftwm::config::applied_rule(&surface)?;
+        let opened = applied.opened_decoration.as_ref()?;
+        if self.stage.is_fit(window) || self.stage.is_fill(window) {
+            return None;
+        }
+        let frame = |shows_bar: bool, decoration: Option<&DecorationMode>| {
+            let bar = if shows_bar {
+                self.config.decorations.title_bar_height
+            } else {
+                0
+            };
+            let border = self.border_width_for(Some(&applied), decoration);
+            super::fit::snap_rect_at(content.loc, content.size, bar, border)
+        };
+        let worn = frame(
+            applied.decoration == Some(DecorationMode::Server),
+            applied.decoration.as_ref(),
+        );
+        let opened_bar = self.opened_shows_bar(window, opened);
+        let opened_frame = frame(opened_bar, opened.rule.as_ref());
+        let moves = self.cluster_shift_plan(window, worn, opened_frame);
+        if self.moves_fit_or_fill(&moves) {
+            return None;
+        }
+        Some(DecorationUndo {
+            worn,
+            opened: opened_frame,
+            csd: !opened_bar,
+            moves,
+        })
     }
 
     #[allow(clippy::mutable_key_type)]

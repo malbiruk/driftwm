@@ -286,7 +286,7 @@ impl XdgShellHandler for DriftWm {
         // focus-follow / unmap path below and before `cleanup_surface_state`,
         // which the conversion relies on to purge the surface-keyed state.
         if let Some(window) = &window
-            && let Some(conv) =
+            && let Some(mut conv) =
                 self.resolve_suspend_conversion(&wl_surface, window, fullscreen_restore_rect)
         {
             // Crossfade the dying window over the stand-in that takes its rect
@@ -298,6 +298,12 @@ impl XdgShellHandler for DriftWm {
                 fullscreen_centre,
                 true,
             );
+            // A decoration toggle ends with the window: the stand-in takes the
+            // frame it opened with, and its neighbours follow back.
+            if let Some(undo) = self.decoration_undo_plan(window, conv.rect) {
+                self.shift_fit_cluster(window, undo.worn, undo.opened, None);
+                conv.csd = undo.csd;
+            }
             self.convert_to_suspended(window, &wl_surface, conv);
             self.cleanup_surface_state(&wl_surface);
             return;

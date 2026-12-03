@@ -8,11 +8,13 @@ use driftwm::config::{
     Action, BTN_LEFT, DecorationMode, applied_rule, effective_corner_radius,
     effective_decoration_mode, effective_shadow_enabled,
 };
+use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::layout::snap::SnapRect;
+use driftwm::session::{self, SessionEntry};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-use smithay::utils::{Point, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
@@ -22,6 +24,7 @@ use crate::state::{DriftWm, StageWindow};
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
+use super::real::TempDir;
 use super::{
     Fixture, adopt_last_configure, config, map_window, server_surface, settle, tick_until_settled,
     window_by_app_id,
@@ -514,8 +517,14 @@ fn map_frame_at(
 ) -> Window {
     map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
-    let rect = frame(f, &window);
-    let loc = f.state().stage.position_of(&window).unwrap();
+    place_frame_at(f, &window, corner);
+    window
+}
+
+/// Move `window` so its frame's top-left lands at `corner`.
+fn place_frame_at(f: &mut Fixture, window: &Window, corner: impl FnOnce(&SnapRect) -> (f64, f64)) {
+    let rect = frame(f, window);
+    let loc = f.state().stage.position_of(window).unwrap();
     let (x, y) = corner(&rect);
     let to = Point::from((
         loc.x + (x - rect.x_low) as i32,
@@ -523,7 +532,6 @@ fn map_frame_at(
     ));
     f.state()
         .map_window(StageWindow::Client(window.clone()), to, false);
-    window
 }
 
 /// The gap between two frames side by side or stacked: the one positive
@@ -726,4 +734,201 @@ fn a_neighbour_above_follows_the_title_bar() {
     tick_until_settled(&mut f);
 
     assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::Minimal);
+}
+
+/// A focused `server` window `"p"` with `"n"` docked above it, under `extra`.
+/// Toggled, `"p"` is switched to `minimal` and `"n"` has slid down after it.
+struct Stacked {
+    f: Fixture,
+    id: ClientId,
+    p_surface: ClientSurface,
+    n_surface: ClientSurface,
+    p: Window,
+    n: Window,
+}
+
+fn n_docked_above_p(extra: &str, toggled: bool) -> Stacked {
+    let (mut f, id) = fixture(&format!("{extra}{}", rule("p", &DecorationMode::Server)));
+    let gap = f.state().config.snap_gap;
+    let p_surface = map_window(&mut f, id, "p", (400, 300));
+    let p = window_by_app_id(&mut f, "p").unwrap();
+    let a = frame(&mut f, &p);
+    let n_surface = map_window(&mut f, id, "n", (400, 200));
+    let n = window_by_app_id(&mut f, "n").unwrap();
+    place_frame_at(&mut f, &n, |own| {
+        (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
+    });
+    focus(&mut f, &p);
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_docked(&mut f, &p, &n, "precondition");
+    if toggled {
+        let before = f.state().stage.position_of(&n);
+        toggle(&mut f, &DecorationMode::Minimal);
+        tick_until_settled(&mut f);
+        assert_ne!(
+            f.state().stage.position_of(&n),
+            before,
+            "precondition: the neighbour followed the toggle"
+        );
+    }
+    Stacked {
+        f,
+        id,
+        p_surface,
+        n_surface,
+        p,
+        n,
+    }
+}
+
+/// Seat a desktop-entry cache resolving each `stem` to a launchable identity.
+fn inject_cache(f: &mut Fixture, tmp: &TempDir, stems: &[&str]) {
+    for stem in stems {
+        let contents = format!("[Desktop Entry]\nType=Application\nName={stem}\nExec={stem}\n");
+        std::fs::write(tmp.path().join(format!("{stem}.desktop")), contents).unwrap();
+    }
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![tmp.path().to_path_buf()]));
+}
+
+fn client_close(f: &mut Fixture, id: ClientId, surface: &ClientSurface) {
+    f.client(id).window(surface).destroy();
+    f.roundtrip(id);
+    f.dispatch();
+}
+
+/// A null-buffer commit, the unmap some toolkits run before destroying.
+fn client_unmap(f: &mut Fixture, id: ClientId, surface: &ClientSurface) {
+    f.client(id).window(surface).attach_null();
+    f.client(id).window(surface).commit();
+    f.roundtrip(id);
+    f.dispatch();
+}
+
+/// What `"p"` closing into a stand-in leaves behind.
+#[derive(Debug, PartialEq)]
+struct Converted {
+    stand_in: Rectangle<i32, Logical>,
+    csd: bool,
+    neighbour: Option<Point<i32, Logical>>,
+}
+
+/// `"p"`, toggled or not, closes through `close` into a stand-in.
+fn converted(extra: &str, toggled: bool, close: impl FnOnce(&mut Stacked)) -> Converted {
+    let tmp = TempDir::new();
+    let mut s = n_docked_above_p(extra, toggled);
+    inject_cache(&mut s.f, &tmp, &["p"]);
+    close(&mut s);
+    let f = &mut s.f;
+    let stand_in = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().cloned())
+        .expect("a stand-in took the window's place");
+    let element = StageWindow::Suspended(stand_in.clone());
+    let converted = Converted {
+        stand_in: Rectangle::new(
+            f.state().stage.position_of(&element).unwrap(),
+            stand_in.size.get(),
+        ),
+        csd: stand_in.csd,
+        neighbour: f.state().stage.position_of(&s.n),
+    };
+    f.state().dismiss_suspended(stand_in.id);
+    converted
+}
+
+const SUSPEND_ON_CLOSE: &str = "[session]\nsuspend_on_close = true\n";
+
+/// A toggle ends with the window: whatever outlives it records the window as
+/// it opened.
+#[test]
+fn a_suspended_window_leaves_the_stand_in_it_opened_as() {
+    let suspend = |s: &mut Stacked| {
+        s.f.state().execute_action(&Action::SuspendWindow);
+        client_close(&mut s.f, s.id, &s.p_surface);
+    };
+    assert_eq!(converted("", true, suspend), converted("", false, suspend));
+}
+
+#[test]
+fn a_window_closing_into_a_stand_in_leaves_the_one_it_opened_as() {
+    let close = |s: &mut Stacked| client_close(&mut s.f, s.id, &s.p_surface);
+    assert_eq!(
+        converted(SUSPEND_ON_CLOSE, true, close),
+        converted(SUSPEND_ON_CLOSE, false, close)
+    );
+}
+
+/// The unmap may take the decoration entry and the geometry before the
+/// destroy, so what it opened as is read from the stored rule.
+#[test]
+fn a_window_unmapped_before_it_closes_leaves_the_stand_in_it_opened_as() {
+    let close = |s: &mut Stacked| {
+        client_unmap(&mut s.f, s.id, &s.p_surface);
+        client_close(&mut s.f, s.id, &s.p_surface);
+    };
+    assert_eq!(
+        converted(SUSPEND_ON_CLOSE, true, close),
+        converted(SUSPEND_ON_CLOSE, false, close)
+    );
+}
+
+/// The session file, written while the toggle is live.
+fn saved_session(toggled: bool) -> Vec<SessionEntry> {
+    let (cache, dir) = (TempDir::new(), TempDir::new());
+    let path = dir.path().join("session.json");
+    let mut s = n_docked_above_p("[session]\nrestore_windows = true\n", toggled);
+    inject_cache(&mut s.f, &cache, &["p", "n"]);
+    s.f.state().session_store.path = Some(path.clone());
+    s.f.state().session_store_write_now();
+    session::read(&path).entries
+}
+
+#[test]
+fn the_session_file_saves_a_toggled_window_as_it_opened() {
+    let saved = saved_session(true);
+    assert_eq!(saved.len(), 2, "precondition: both windows saved");
+    assert_eq!(saved, saved_session(false));
+}
+
+/// Undoing the toggle would push the fit neighbour off its fit, so the
+/// stand-in takes the frame worn and the neighbour stays put.
+#[test]
+fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
+    let tmp = TempDir::new();
+    let Stacked {
+        mut f,
+        id,
+        p_surface,
+        n_surface,
+        p,
+        n,
+    } = n_docked_above_p("", true);
+    inject_cache(&mut f, &tmp, &["p"]);
+    focus(&mut f, &n);
+    f.state().execute_action(&Action::FitWindowSnapped);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &n_surface);
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert!(f.state().stage.is_fit(&n), "precondition: fit");
+    assert_docked(&mut f, &n, &p, "precondition: the fit kept the pair");
+    focus(&mut f, &p);
+    let before = f.state().stage.position_of(&n);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, id, &p_surface);
+
+    assert_eq!(f.state().stage.position_of(&n), before);
+    assert!(f.state().stage.is_fit(&n), "still fit");
+    let stand_in = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("a stand-in took the window's place");
+    f.state().dismiss_suspended(stand_in);
 }

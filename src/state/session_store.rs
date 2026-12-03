@@ -482,6 +482,30 @@ impl DriftWm {
             self.session_store.restore_focus = None;
         }
         let pending_focus = self.session_store.restore_focus;
+        // A decoration toggle ends with the window, so a live window is saved
+        // with the frame it opened with and its neighbours where they would sit
+        // around it.
+        #[allow(clippy::mutable_key_type)]
+        let mut offsets: HashMap<StageWindow, Point<i32, Logical>> = HashMap::new();
+        #[allow(clippy::mutable_key_type)]
+        let mut opened_csd: HashMap<StageWindow, bool> = HashMap::new();
+        if include_live {
+            for window in &windows {
+                let Some(client) = window.client() else {
+                    continue;
+                };
+                let (loc, size) = self.live_window_rect(client);
+                let Some(undo) = self.decoration_undo_plan(client, Rectangle::new(loc, size))
+                else {
+                    continue;
+                };
+                for (element, shift) in undo.moves {
+                    *offsets.entry(element).or_default() += shift;
+                }
+                opened_csd.insert(window.clone(), undo.csd);
+            }
+        }
+        let offset = |w: &StageWindow| offsets.get(w).copied().unwrap_or_default();
         // Z-ordered tail: suspended stand-ins + (with restore on) live windows.
         // Tally live windows per app so carried quit records can be deduped
         // against the apps that actually came back.
@@ -490,14 +514,19 @@ impl DriftWm {
         for window in &windows {
             let has_focus = focused.as_ref() == Some(window);
             if let Some(s) = window.suspended() {
-                let loc = self.stage.position_of(window).unwrap_or_default();
+                let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
                 let mut entry = suspended_entry(s, loc, self.suspended_chrome());
                 // `pending_focus` is `None` whenever anything holds focus, so
                 // the two sources can never flag two entries.
                 entry.focused = has_focus || pending_focus == Some(s.id);
                 tail.push(entry);
             } else if include_live
-                && let Some(mut entry) = self.live_window_entry(window, &mut next_live_id)
+                && let Some(mut entry) = self.live_window_entry(
+                    window,
+                    &mut next_live_id,
+                    offset(window),
+                    opened_csd.get(window).copied(),
+                )
             {
                 entry.focused = has_focus;
                 *live_counts.entry(entry.app_id.clone()).or_default() += 1;
@@ -574,10 +603,14 @@ impl DriftWm {
     /// back: a widget, a dialog (has a parent — dead or alive — or is modal,
     /// matching suspend eligibility), an app a `restore_windows = false` rule
     /// keeps out of the save, or an app that resolves to no `.desktop` entry.
+    /// `offset` moves the recorded rect and `csd` overrides the origin read
+    /// from the decorations map, for a decoration toggle undone for the save.
     fn live_window_entry(
         &mut self,
         window: &StageWindow,
         next_id: &mut u64,
+        offset: Point<i32, Logical>,
+        csd: Option<bool>,
     ) -> Option<SessionEntry> {
         let client = window.client()?.clone();
         if window.is_widget() || window.parent_surface().is_some() || window.is_modal() {
@@ -592,9 +625,10 @@ impl DriftWm {
         // A CSD window restores to a stand-in whose body is shrunk under the
         // bar, so persist that shrunken body — the same rect a live suspend
         // leaves, so restore + adopt reproduce the original footprint.
-        let csd = client.wl_surface().is_none_or(|s| self.surface_is_csd(&s));
+        let csd =
+            csd.unwrap_or_else(|| client.wl_surface().is_none_or(|s| self.surface_is_csd(&s)));
         let (loc, size) = self.live_window_rect(&client);
-        let body = self.standin_body_rect(Rectangle::new(loc, size), csd);
+        let body = self.standin_body_rect(Rectangle::new(loc + offset, size), csd);
         // Recorded as the frame the stand-in will wear, like a live suspend's.
         let chrome = self.suspended_chrome();
         let frame = chrome.frame_size(body.size);
