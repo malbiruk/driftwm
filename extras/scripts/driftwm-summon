@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""driftwm-summon: bring a window to where you are, and send it home again.
+
+A drop-down terminal on one key. The first press starts it, the next parks it
+at its home on the canvas, the next brings it back to the same spot on screen.
+
+    # config.toml
+    [keybindings]
+    "mod+grave" = "spawn driftwm-summon dropdown-term foot --app-id dropdown-term"
+
+    [[window_rules]]
+    app_id = "dropdown-term"   # its own app_id (kitty: --class dropdown-term)
+    pinned_to_screen = true    # opens on the screen, not beside your windows
+    position = [0, 150]        # from the screen center, Y-up
+    size = [1000, 400]
+
+Usage: driftwm-summon [--home X Y] APP_ID [COMMAND...]
+--home is the canvas point (Y-up) where the window waits; default 0 0.
+Deps: python3, and `driftwm` on PATH.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+
+def msg(*args):
+    out = subprocess.run(["driftwm", "msg", "--json", *args], capture_output=True, text=True)
+    reply = json.loads(out.stdout or '{"Err": "no reply from driftwm"}')
+    if "Err" in reply:
+        sys.exit(f"driftwm-summon: {reply['Err']}")
+    return reply["Ok"]
+
+
+parser = argparse.ArgumentParser(usage="driftwm-summon [--home X Y] APP_ID [COMMAND...]")
+parser.add_argument("--home", nargs=2, type=int, default=[0, 0], metavar=("X", "Y"))
+parser.add_argument("app_id")
+parser.add_argument("command", nargs=argparse.REMAINDER)
+args = parser.parse_args()
+
+# What to restore next time: the focused window, the view, the spot on screen.
+memo_path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"driftwm-summon-{args.app_id}.json")
+try:
+    with open(memo_path) as f:
+        memo = json.load(f)
+except (OSError, ValueError):
+    memo = {}
+
+state = msg("state")["State"]
+camera, zoom = state["camera"], state["zoom"]
+focused = next((w["id"] for w in state["windows"] if w.get("is_focused")), None)
+here = next((w for w in state["pinned"] if w["app_id"] == args.app_id), None)
+away = next((w for w in state["windows"] if w["app_id"] == args.app_id), None)
+
+if here:
+    wid = str(here["id"])
+    msg("pin", "off", "--id", wid)
+    msg("move", str(args.home[0]), str(args.home[1]), "--id", wid)
+    # A pixel of rounding is not a move; only a real one changes the spot.
+    spot = memo.get("spot")
+    if spot is None or max(abs(a - b) for a, b in zip(spot, here["position"])) > 1:
+        memo["spot"] = here["position"]
+    # Focusing a window out of view pans to it, so hand focus back only
+    # while the view is where the window was brought.
+    if memo.get("focus") is not None and memo.get("camera") == camera:
+        subprocess.run(["driftwm", "msg", "focus", "--id", str(memo["focus"])], capture_output=True)
+elif away:
+    wid = str(away["id"])
+    spot = memo.get("spot", [0, 0])
+    # `msg move` takes whole canvas points.
+    x, y = round(camera[0] + spot[0] / zoom), round(camera[1] + spot[1] / zoom)
+    msg("move", str(x), str(y), "--id", wid)
+    msg("pin", "on", "--id", wid)
+    msg("focus", "--id", wid)
+    if focused not in (None, away["id"]):
+        memo["focus"] = focused
+    memo["camera"] = camera
+elif args.command:
+    memo = {"focus": focused, "camera": camera}
+else:
+    sys.exit(f"driftwm-summon: no window with app_id {args.app_id!r}, and no command to start")
+
+with open(memo_path, "w") as f:
+    json.dump(memo, f)
+if not (here or away):
+    os.execvp(args.command[0], args.command)

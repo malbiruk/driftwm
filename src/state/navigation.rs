@@ -168,14 +168,18 @@ impl DriftWm {
         zoom: f64,
         pan: MinimalPan,
     ) -> bool {
-        let target = self.minimal_pan_camera(element, frame, camera, zoom, pan);
+        let Some(output) = self.active_output() else {
+            return false;
+        };
+        let target = self.minimal_pan_camera(&output, element, frame, camera, zoom, pan);
         (target.x - camera.x).abs().max((target.y - camera.y).abs()) * zoom > IN_VIEW_NOISE
     }
 
-    /// Where the active output's camera goes from `camera` at `zoom` when it
-    /// pans the least that keeps `element`'s `frame` in view as `pan` says.
+    /// Where `output`'s camera goes from `camera` at `zoom` when it pans the
+    /// least that keeps `element`'s `frame` in view as `pan` says.
     fn minimal_pan_camera(
         &self,
+        output: &Output,
         element: &StageWindow,
         frame: &SnapRect,
         camera: Point<f64, Logical>,
@@ -185,8 +189,11 @@ impl DriftWm {
         // A border wider than `outer_gap` puts the inset past the usable edge,
         // which would leave the revealed frame clipped.
         let border = self.element_chrome(element).border;
-        let inset = self.config.outer_frame_inset(border).max(0.0);
-        let usable = self.get_usable_area();
+        let inset = self
+            .config
+            .outer_frame_inset(&output.name(), border)
+            .max(0.0);
+        let usable = self.usable_area_on(output);
         match pan {
             MinimalPan::Whole => minimal_reveal_camera(frame, camera, zoom, usable, inset),
             MinimalPan::LeadingEdge {
@@ -219,7 +226,7 @@ impl DriftWm {
         // As in `navigate_to_window_on`.
         self.hover_follows_camera = false;
 
-        let target = self.minimal_pan_camera(element, frame, camera, zoom, pan);
+        let target = self.minimal_pan_camera(&output, element, frame, camera, zoom, pan);
 
         // Through the anchor, not a bare `camera_target`: an anchor still armed
         // by the previous pan would steer the camera back every tick.
@@ -783,7 +790,7 @@ impl DriftWm {
         !window
             .wl_surface()
             .and_then(|s| driftwm::config::applied_rule(&s))
-            .is_some_and(|r| r.widget)
+            .is_some_and(|r| r.is_widget())
             && !self.is_pinned(window)
             && !window.is_modal()
     }

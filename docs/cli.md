@@ -51,6 +51,7 @@ driftwm msg --json focus --id 5
 | Command | Description |
 | --- | --- |
 | [`state`](#driftwm-msg-state) | Dump camera, zoom, and the window inventory |
+| [`bindings`](#driftwm-msg-bindings) | List the effective bindings: built-in defaults merged with the config |
 | [`subscribe`](#driftwm-msg-subscribe) | Stream state snapshots as they change (one JSON line per event with --json) |
 | [`focus`](#driftwm-msg-focus) | Print the focused window, or focus one by `app_id` substring or `--id` |
 | [`move`](#driftwm-msg-move) | Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up) |
@@ -60,6 +61,7 @@ driftwm msg --json focus --id 5
 | [`pin`](#driftwm-msg-pin) | Get whether a window is pinned to the screen, or set it with `on`/`off` |
 | [`suspend`](#driftwm-msg-suspend) | Suspend the focused window, or one by `app_id` substring or `--id` |
 | [`relaunch`](#driftwm-msg-relaunch) | Relaunch a suspended window: the focused stand-in, or one by `app_id` substring or `--id` |
+| [`relaunch-command`](#driftwm-msg-relaunch-command) | Get, set, or clear the command a window relaunches with |
 | [`camera`](#driftwm-msg-camera) | Get the camera position, or pan the viewport to `<x> <y>` (canvas point, Y-up) |
 | [`zoom`](#driftwm-msg-zoom) | Get the zoom level, or set it with `<level>` |
 | [`bookmark`](#driftwm-msg-bookmark) | List bookmarks, get or set one by `<name>`, or delete with `--delete` |
@@ -83,6 +85,22 @@ Also prints the keyboard layout, the fullscreen and pinned screen-space inventor
 
 ```bash
 driftwm msg --json state | jq '.Ok.State.windows'
+```
+
+#### `driftwm msg bindings`
+
+```
+driftwm msg bindings
+```
+
+List the effective bindings: built-in defaults merged with the config.
+
+Prints keyboard, tap, mouse, gesture and touch bindings in config syntax; mouse, gesture and touch bindings limited to one context are tagged `[on-window]` or `[on-canvas]`. Reflects the config as currently loaded, including hot reloads.
+
+`--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..],"gestures":[..],"touch":[..]}}}`.
+
+```bash
+driftwm msg --json bindings | jq -r '.Ok.Bindings.keys[] | "\(.trigger)\t\(.action)"'
 ```
 
 #### `driftwm msg subscribe`
@@ -128,7 +146,7 @@ driftwm msg move [OPTIONS] [X] [Y]
 
 Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up).
 
-Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits.
+Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved this way — a `widget = true` one only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits.
 
 `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
 
@@ -147,7 +165,7 @@ driftwm msg resize [OPTIONS] [WIDTH] [HEIGHT]
 
 Get a window's size, or resize it to `<width> <height>`.
 
-Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. Refused for pinned, fullscreen and widget windows, and while the window is under an interactive move or resize.
+Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. Refused for pinned, fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
 
 `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
 
@@ -249,6 +267,31 @@ Spawns the app from its `.desktop` entry and adopts the new window into the stan
 driftwm msg relaunch firefox
 ```
 
+#### `driftwm msg relaunch-command`
+
+```
+driftwm msg relaunch-command [OPTIONS] [APP_ID] [COMMAND]...
+```
+
+Get, set, or clear the command a window relaunches with.
+
+A suspended window normally relaunches from its `.desktop` entry, which reopens the bare app. With a relaunch command set, the stand-in (and the saved session) relaunch with that argv instead — e.g. a terminal running a specific program. Give the command after `--`; with none, prints the current one (empty when unset). `--label` names the command; setting a command again without one drops the old label.
+
+With neither `--id` nor `APP_ID`, the target is the window whose client process is an ancestor of this command, so a script running inside the window can set its own. Where that process owns several windows, or none that can be suspended, the request is refused: pick one with `--id`. X11 windows all report xwayland-satellite as their client, so run from inside an X11 app the command can land on the window the app was started from: pass `--id` there. The command is stored in the session file and run as you.
+
+`--json` reply: `{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}` (get; `label` is `null` when unset), `{"Ok":{"RelaunchCommand":null}}` (no command set), or `{"Ok":"Ok"}` (set/clear).
+
+- `--id <ID>` — Target this window id
+- `--clear` — Remove the relaunch command and its label
+- `--label <LABEL>` — Name the command; kept and reported with it
+- `[COMMAND]...` — The relaunch command and its arguments
+
+```bash
+driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123
+driftwm msg relaunch-command --label notes -- kitty nvim notes.md
+driftwm msg relaunch-command --clear
+```
+
 #### `driftwm msg camera`
 
 ```
@@ -331,7 +374,9 @@ driftwm msg cursor
 
 Print the pointer position in the global output layout (logical pixels, Y-down, the space slurp prints) and the output it is on.
 
-`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}`.
+`--json` also carries `canvas`, the pointer's point on the canvas in the Y-up convention `move` and `camera` take (`move` wants whole numbers). It is left out while the session is locked.
+
+`--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}`.
 
 ```bash
 driftwm msg --json cursor

@@ -1335,6 +1335,12 @@ impl SessionLockHandler for DriftWm {
         if let Some(pending) = self.pending_middle_click.take() {
             self.loop_handle.remove(pending.timer_token);
         }
+        // The client never saw the press, so its release must not reach it.
+        if let Some(held) = self.held_back_press.take()
+            && self.held_buttons.contains(&held.button)
+        {
+            self.unsent_buttons.insert(held.button);
+        }
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().unwrap();
         pointer.unset_grab(self, serial, 0);

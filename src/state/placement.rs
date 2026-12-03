@@ -177,7 +177,7 @@ impl DriftWm {
             let widget = w
                 .wl_surface()
                 .and_then(|s| driftwm::config::applied_rule(&s))
-                .is_some_and(|r| r.widget);
+                .is_some_and(|r| r.is_widget());
             let is_fs = self.is_window_fullscreen(w);
             // A window awaiting a deferred adopt occupies no visible ground: it
             // is not drawn where it sits and the flush moves it, so reserving
@@ -292,7 +292,7 @@ impl DriftWm {
             let widget = w
                 .wl_surface()
                 .and_then(|s| driftwm::config::applied_rule(&s))
-                .is_some_and(|r| r.widget);
+                .is_some_and(|r| r.is_widget());
             if widget || self.is_window_fullscreen(w) || self.is_pinned(w) {
                 continue;
             }

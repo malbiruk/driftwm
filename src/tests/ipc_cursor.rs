@@ -1,10 +1,12 @@
 //! `driftwm msg cursor` reports the pointer in the global output layout: screen
 //! space, Y-down, offset by its output's layout position, whatever camera and
-//! zoom that output views the canvas through.
+//! zoom that output views the canvas through. Unless the session is locked, it
+//! also reports the pointer's canvas point, Y-up.
 
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
 use smithay::output::Output;
 use smithay::utils::Point;
+use smithay::wayland::session_lock::SessionLockHandler;
 
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
@@ -14,7 +16,14 @@ use super::{Fixture, config, map_window, window_by_app_id};
 
 fn read_cursor(f: &mut Fixture) -> (f64, f64, String) {
     match dispatch(Request::Cursor, f.state()) {
-        Ok(Response::Cursor { x, y, output }) => (x, y, output),
+        Ok(Response::Cursor { x, y, output, .. }) => (x, y, output),
+        other => panic!("expected a Cursor reply, got {other:?}"),
+    }
+}
+
+fn read_canvas(f: &mut Fixture) -> Option<(f64, f64)> {
+    match dispatch(Request::Cursor, f.state()) {
+        Ok(Response::Cursor { canvas, .. }) => canvas.map(|p| (p.x, p.y)),
         other => panic!("expected a Cursor reply, got {other:?}"),
     }
 }
@@ -129,4 +138,43 @@ fn cursor_reads_the_same_across_a_session_lock() {
          (2560, 0), got ({x}, {y})"
     );
     assert_eq!(name, output.name());
+}
+
+#[test]
+fn cursor_reports_the_canvas_point_through_camera_and_zoom() {
+    let (mut f, _) = output_laid_out_off_the_origin();
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((300.0, 200.0)));
+    assert_eq!(
+        f.state().zoom(),
+        0.5,
+        "precondition: nothing reset the zoom"
+    );
+
+    let canvas = read_canvas(&mut f).expect("unlocked, so the reply carries a canvas point");
+    // Screen (300, 200) at zoom 0.5 lies (600, 400) past the camera at
+    // (-700, 300), on the canvas's own Y-down axis; the reply flips Y.
+    assert!(approx(canvas, (-100.0, -700.0), 0.01), "got {canvas:?}");
+}
+
+/// The lock screen covers the canvas, so the point is left out while locked
+/// and comes back on the same spot once unlocked.
+#[test]
+fn cursor_leaves_the_canvas_point_out_while_locked() {
+    let (mut f, _) = output_laid_out_off_the_origin();
+    let id = f.add_client();
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((300.0, 200.0)));
+    let before = read_canvas(&mut f).expect("precondition: unlocked, so the reply carries one");
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    assert!(f.state().session_lock.is_locked(), "precondition: locked");
+    assert_eq!(read_canvas(&mut f), None);
+
+    f.state().unlock();
+    f.pump(1);
+    let after = read_canvas(&mut f).expect("unlocked again, so the point is back");
+    assert!(
+        approx(after, before, 0.01),
+        "before {before:?}, after {after:?}"
+    );
 }

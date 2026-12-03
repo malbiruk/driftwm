@@ -19,7 +19,8 @@ in config order and merged together:
 - **Boolean flags** (`widget`, `pinned_to_screen`, `blur`,
   `preserve_aspect_ratio`): sticky-on — once set by any matching rule, the flag
   stays set regardless of later rules. There is no way to turn one back off:
-  writing `blur = false` or `widget = false` in a rule does nothing.
+  writing `blur = false` or `widget = false` in a rule does nothing. `widget`
+  also takes `"movable"`, which beats `true` whichever rule says it.
 - **`pass_keys`**: `All` is sticky-on; `Only` lists are unioned across
   rules (see [`pass_keys`](#pass_keys)).
 - **`pass_mouse`**: same shape — `true` is sticky-on; combo lists are unioned
@@ -187,7 +188,7 @@ decoration       = "none"
   unpins the window to fill the screen; exiting fullscreen re-pins it in place.
   Any canvas pan/zoom exits fullscreen, just like a normal window.
 - **Dragging it across monitors** reassigns it to that output. Combine with
-  `widget = true` to make it immovable.
+  `widget = true` to make it immovable (`widget = "movable"` keeps the drags).
 
 To find the numbers for a rule, pin the window live with `toggle-pin-to-screen`
 (`Mod+T`), drag and resize it into place, then copy `position`/`size` from its
@@ -261,7 +262,8 @@ need it, since `alt+left`/`alt+middle`/`alt+right` are the on-window move / fit 
 resize defaults.
 
 Combo syntax is the `[mouse.*]` binding syntax: modifiers plus one of `left`,
-`right`, `middle`, `trackpad-scroll`, `wheel-scroll`, `wheel-up`, `wheel-down`.
+`right`, `middle`, `back`, `forward`, `trackpad-scroll`, `wheel-scroll`,
+`wheel-up`, `wheel-down`.
 `mod` resolves through `mod_key` as everywhere else. To hand an app the default
 `mod+wheel-scroll` zoom, list `"mod+wheel-scroll"`.
 
@@ -312,6 +314,39 @@ A widget ignores drags, gestures and nudges, so `position` is where it stays —
 but `driftwm msg move <X> <Y> --id <ID>` still repositions one at runtime, which
 is how external desktop-icon clients scatter icons across the canvas. That move
 lasts only for the session.
+
+### Movable widget (drag it around the canvas)
+
+`widget = "movable"` lifts exactly that immunity: the widget takes its chrome
+drags, mouse bindings, gestures, keyboard nudges and `driftwm msg resize` back.
+Everything else about a widget is untouched — it still paints **below** normal
+windows, stays out of Alt-Tab and navigation, and never suspends.
+
+```toml
+[[window_rules]]
+app_id     = "my-widget"
+widget     = "movable"
+position   = [0, 0]        # where it opens; drag it anywhere from there
+decoration = "minimal"     # no title bar: move it with alt+drag
+```
+
+When several rules match, `"movable"` beats `true` in either order: one
+`widget = "movable"` rule anywhere in the list hands the widget its drags.
+
+A `decoration = "none"` widget has no title bar to grab, so move it with the
+`move-window` mouse binding (`alt+drag` by default) and resize it with the
+compositor-side resize margin (`[mouse] resize_on_border`, default on).
+
+Movable widgets snap the way windows do — to each other. A dragged widget docks to
+the widget beside it and pulls its adjacent widgets along as a cluster; it never
+magnetises to an application window, and a window never magnetises to a widget. An
+immovable widget is still a fine thing to snap *to* — aligning a panel to the bar
+it sits against is the point — it just never joins the cluster being dragged.
+
+Like any widget move, a drag lasts for the session: widgets never enter the
+session store, so the rule's `position` is where the window lands on the next
+compositor start. Copy the dragged coordinates — `driftwm msg move --id <ID>`
+reads them back — into the rule to make the new spot durable.
 
 ### Pictures and text on the canvas (decals)
 
@@ -442,6 +477,29 @@ title            = "my-hud"
 pinned_to_screen = true
 focus_on_open    = false
 ```
+
+### Drop-down terminal on one key
+
+```toml
+[keybindings]
+"mod+grave" = "spawn driftwm-summon dropdown-term foot --app-id dropdown-term"
+
+[[window_rules]]
+app_id           = "dropdown-term"
+pinned_to_screen = true
+position         = [0, 150]
+size             = [1000, 400]
+```
+
+[`extras/scripts/driftwm-summon`](../extras/scripts/driftwm-summon) (deps:
+python3) toggles one window between the screen and a home point on the canvas.
+The first press starts the terminal, which the rule opens pinned; the next
+unpins it and parks it at its home; the next brings it back to the same spot
+on screen, at the same size. Nothing is hidden: while it is away the window
+sits at its home like any other. `--home X Y` sets that point (default `0 0`).
+
+The script is a few `driftwm msg` calls (`state`, `move`, `pin`, `focus`), so
+it doubles as a starting point for other bring-it-here tools.
 
 ### Suppress a stray window titled "winit window"
 

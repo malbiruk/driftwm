@@ -111,6 +111,14 @@
                               # count picks the button) or "button_areas"
                               # (where you press picks the button)
 # disable_while_typing = true  # palm rejection
+# scroll_liftoff_damping = false  # damp the delta burst a trackpad emits as contact
+                              # breaks. Lifting fingers shifts the contact centroid, and
+                              # some pads report a run of accelerating deltas; a client
+                              # reads those as a fast flick and keeps scrolling after the
+                              # gesture ended, and the canvas flings the same way. Each
+                              # finger delta is capped against the sliding average of the
+                              # deltas before it, and the lift parts with a fraction of
+                              # that average ahead of the stop. Wheels are never capped.
 # enable = true               # false turns the trackpad off; set-trackpad
                               # overrides it until a restart or a config edit
                               # that changes it
@@ -125,10 +133,32 @@
 [input.touch]
 # # Touchscreen hardware. Gesture thresholds and bindings live in [touch].
 # enable = true               # enable touchscreen support
-# map_to_output = "none"      # connector name; "none" auto-detects. Set it only
-                              # to tell two same-size touchscreens apart.
+# map_to_output = "none"      # connector name; "none" auto-detects. Applied to
+                              # every touchscreen; [[input.touch.devices]]
+                              # entries below override it per device.
 # # Example:
 # # map_to_output = "DP-2"
+
+# ## Touchscreen device overrides
+# # Route specific touchscreens to specific outputs by their input device
+# # name (what `libinput list-devices` prints). The pattern syntax is
+# # window-rule glob (`*` wildcards) or /regex/, case-sensitive. First
+# # matching entry wins; a matched device never consults the scalar
+# # map_to_output above, so an entry with map_to_output = "none" pins that
+# # device to auto-detection while everything else keeps the global value.
+# #
+# # Supported fields:
+# #   name — device-name pattern: a glob or /regex/, as in [[window_rules]]
+# #   map_to_output — connector name for this device; "none" auto-detects
+# #
+# # Example: two touchscreens, two outputs
+# # [[input.touch.devices]]
+# # name = "ELAN*Touchscreen"
+# # map_to_output = "DP-2"
+# #
+# # [[input.touch.devices]]
+# # name = "Wacom*"
+# # map_to_output = "HDMI-A-1"
 
 [input.tablet]
 # # Output this tablet maps to; "none" auto-detects (libinput tags, physical
@@ -175,10 +205,12 @@
 
 [navigation.edge_pan]
 # zone = 100.0                # activation zone width (px from viewport edge)
-# speed_min = 4.0             # px/frame at zone boundary
-# speed_max = 10.0            # px/frame at viewport edge
+# speed_min = 4.0             # px/frame: raises the speed inside the zone;
+                              # the pan starts from 0 at its inner boundary
+# speed_max = 10.0            # px/frame at the viewport edge (the usable
+                              # area's edge, for the bare cursor)
 # cursor_pan = false          # also pan when the bare cursor touches an edge
-# cursor_zone = 20.0          # bare-cursor zone (px); pans at speed_max
+# cursor_zone = 20.0          # bare-cursor zone (px), with a window drag's ramp
 # latency_ms = 120            # delay before panning at an edge shared with
                               # another monitor (0 = none)
 
@@ -204,7 +236,8 @@
                                # form a snap cluster
 # outer_gap = 12.0             # canvas px from the usable area's edge, for
                                # fill-window, focus_placement, focus-nearest and
-                               # resize-to-snap (fit-window is edge to edge)
+                               # resize-to-snap (fit-window is edge to edge).
+                               # Overridable per monitor (see Outputs).
 # distance = 24.0              # screen px from an edge where snapping starts
 # break_force = 32.0           # screen px past a snap to break free
 # corners = true               # also line up parallel edges (e.g. top to top)
@@ -469,8 +502,14 @@
 
 # # Mouse bindings: "Modifier+...+Trigger" = "action", merged with the
 # # defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere
-# # as the fallback. Triggers: left, right, middle, trackpad-scroll,
-# # wheel-scroll, and wheel-up / wheel-down (once per notch).
+# # as the fallback. Triggers: left, right, middle, back, forward,
+# # trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
+# #
+# # A drag action on a button with no modifier, over a window or a layer
+# # surface, starts once the pointer moves a few pixels; a click without a drag
+# # does what the button does unbound, so a click on a window reaches the app,
+# # and "back" = "pan-viewport" pans on a Back drag and leaves the Back click
+# # alone.
 # #
 # # Mouse actions:
 # #   move-window             — drag the window
@@ -655,7 +694,7 @@
 # ## Outputs
 # # Per-monitor settings, matched by connector name (see `wlr-randr` or the
 # # startup log). An output with no entry gets scale 1.0. On the winit backend
-# # only `position` and `focus_placement` apply.
+# # only `position`, `focus_placement` and `outer_gap` apply.
 # #
 # # `name = "*"` matches every output without its own entry; its `position` is
 # # ignored (always "auto"). An exact entry replaces it wholesale: fields don't
@@ -674,6 +713,7 @@
 # #   position        — "auto" (left to right) or [x, y] in layout coords.
 # #   mode            — see above (default: preferred).
 # #   focus_placement — overrides the top-level focus_placement on this monitor.
+# #   outer_gap       — overrides [snap] outer_gap on this monitor.
 # #   hot_corners     — corner actions for this monitor (see below).
 # #
 # # Hot corners run any [keybindings] action when the cursor enters a corner of
@@ -686,6 +726,7 @@
 # # transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
 # # position = "auto"        # "auto" (left-to-right) or [x, y] in layout coords
 # # mode = "preferred"       # "preferred", "max", "1920x1080", or "2560x1440@144"
+# # outer_gap = 6.0          # a tighter margin on the small laptop screen
 # #
 # # [[outputs]]
 # # name = "HDMI-A-1"
@@ -721,9 +762,13 @@
 # #   fullscreen — true: open the window fullscreen.
 # #   focus_on_open — false: map the window without focusing it or moving the
 # #                camera to it (default: true).
-# #   widget     — true: can't be moved by hand (`msg move` still works), sits
-# #                below normal windows, skipped by navigation and Alt-Tab
-# #                (default: false).
+# #   widget     — a widget sits below normal windows, skipped by navigation
+# #                and Alt-Tab:
+# #                  widget = true — can't be moved or resized by hand
+# #                    (`msg move` still works)
+# #                  widget = "movable" — drags, gestures, nudges and
+# #                    `msg resize` reach it too, and it snaps to other widgets
+# #                  widget = false / omit — a normal window (default)
 # #   pinned_to_screen — true: lock the window to the screen, ignoring pan and
 # #                zoom; `position` becomes output-relative. Toggle with
 # #                toggle-pin-to-screen (Mod+T). (default: false)

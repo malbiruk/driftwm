@@ -2,16 +2,19 @@
 //! window's title bar / content edge, not to its visual frame — the border
 //! lies outside that inset, off screen at `outer_gap = 0`. Fit ignores it: a
 //! fitted window's content covers the usable area edge to edge, its border
-//! hanging off screen.
+//! hanging off screen. An `[[outputs]]` entry's own `outer_gap` replaces it on
+//! that monitor.
 
 use smithay::desktop::Window;
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::output::Output;
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 
-use crate::state::StageWindow;
+use crate::state::{NavZoom, StageWindow};
+use driftwm::config::{Action, Direction};
 
 use super::{
-    Fixture, TICK, adopt_last_configure, config, map_top_panel, map_window, settle,
-    tick_until_settled, window_by_app_id,
+    Fixture, TICK, adopt_last_configure, config, last_configured, map_top_panel, map_window,
+    settle, tick_until_settled, window_by_app_id,
 };
 
 /// Fit `window`, deliver the configure, ack it at the size the compositor
@@ -267,12 +270,12 @@ fn fill_on_a_lone_window_lands_content_on_the_usable_area() {
 #[test]
 fn fill_on_a_lone_window_stops_the_default_12_px_in() {
     let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
     assert_eq!(
-        f.state().config.snap_outer_gap,
+        f.state().config.outer_gap_on(&output.name()),
         12.0,
         "precondition: the default outer_gap"
     );
-    f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
     // Fill no-ops on a window off the active viewport, so fill before any
@@ -325,4 +328,270 @@ fn fit_rounds_the_camera_to_a_whole_pixel_even_with_an_odd_height_window() {
         (content.loc.x - usable.loc.x).abs() < 1e-6 && (content.loc.y - usable.loc.y).abs() < 1e-6,
         "content edge must land exactly on usable.loc, got {content:?}"
     );
+}
+
+const OUTPUT_1_GAP: f64 = 8.0;
+const OUTPUT_2_GAP: f64 = 40.0;
+const SNAP_GAP: f64 = 20.0;
+const BORDER: f64 = 4.0;
+
+/// Two 1920x1080 outputs: `HEADLESS-1` with its own `outer_gap` of 8,
+/// `HEADLESS-2` with 40, `[snap]` saying 20 for anything else; every window has
+/// a 4 px border. The returned output is the active one, at the canvas origin
+/// and zoom 1, while the other is panned far away so a window near the origin
+/// is on the active output alone.
+fn two_outputs_active_on(n: u8) -> (Fixture, Output) {
+    let mut f = Fixture::with_config(config(
+        r#"
+        focus_placement = "left"
+
+        [snap]
+        outer_gap = 20.0
+
+        [decorations]
+        border_width = 4
+
+        [[outputs]]
+        name = "HEADLESS-1"
+        outer_gap = 8.0
+
+        [[outputs]]
+        name = "HEADLESS-2"
+        outer_gap = 40.0
+        "#,
+    ));
+    let outputs = [f.add_output(1, (1920, 1080)), f.add_output(2, (1920, 1080))];
+    f.skip_baseline_check();
+    let (active, other) = if n == 1 { (0, 1) } else { (1, 0) };
+    crate::state::output_state(&outputs[other]).camera = Point::from((50_000.0, 50_000.0));
+    let output = outputs[active].clone();
+    f.state().focused_output = Some(output.clone());
+    park_at_origin(&mut f);
+    (f, output)
+}
+
+/// Back to the canvas origin at zoom 1 with nothing in flight: mapping a
+/// window can arm a camera flight of its own.
+fn park_at_origin(f: &mut Fixture) {
+    f.state().with_output_state(|os| {
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+    });
+}
+
+fn window_on_canvas(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    app_id: &str,
+    loc: (i32, i32),
+    size: (u16, u16),
+) -> (Window, wayland_client::protocol::wl_surface::WlSurface) {
+    let surface = map_window(f, id, app_id, size);
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), Point::from(loc), true);
+    (window, surface)
+}
+
+fn fill_lands_content_at_the_outputs_margin(n: u8, gap: f64) {
+    let (mut f, _) = two_outputs_active_on(n);
+    let id = f.add_client();
+    let (window, surface) = window_on_canvas(&mut f, id, "a", (300, 300), (400, 300));
+
+    f.state().fill_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+
+    let usable = f.state().get_usable_area().to_f64();
+    let content = content_screen_rect(&mut f, &window);
+    assert_eq!(
+        (content.loc.x, content.loc.y, content.size.w, content.size.h),
+        (
+            usable.loc.x + gap,
+            usable.loc.y + gap,
+            usable.size.w - 2.0 * gap,
+            usable.size.h - 2.0 * gap
+        )
+    );
+}
+
+/// Fill on the first output stops at that output's own `outer_gap`.
+#[test]
+fn fill_stops_at_the_first_outputs_outer_gap() {
+    fill_lands_content_at_the_outputs_margin(1, OUTPUT_1_GAP);
+}
+
+/// Fill on the second output stops at that output's own `outer_gap`, not the
+/// first's or `[snap]`'s, with a border outside the margin.
+#[test]
+fn fill_stops_at_the_second_outputs_outer_gap() {
+    fill_lands_content_at_the_outputs_margin(2, OUTPUT_2_GAP);
+}
+
+/// Fill stops at the margin of the output showing the window, not the active
+/// one's.
+#[test]
+fn fill_on_a_window_only_the_inactive_output_shows_stops_at_that_outputs_margin() {
+    let (mut f, active) = two_outputs_active_on(1);
+    let other = f.state().output_by_name("HEADLESS-2").unwrap();
+    let id = f.add_client();
+    let (window, surface) = window_on_canvas(&mut f, id, "a", (50_300, 50_300), (400, 300));
+    assert_eq!(
+        f.state().output_for_window(&window).map(|o| o.name()),
+        Some(other.name()),
+        "precondition: HEADLESS-2 alone shows the window"
+    );
+    assert_eq!(
+        f.state().active_output().map(|o| o.name()),
+        Some(active.name())
+    );
+
+    f.state().fill_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+
+    let (camera, zoom) = {
+        let os = crate::state::output_state(&other);
+        (os.camera, os.zoom)
+    };
+    let loc = f.state().stage.position_of(&window).unwrap();
+    let size = window.geometry().size;
+    let usable = f.state().usable_area_on(&other).to_f64();
+    assert_eq!(
+        (
+            (loc.x as f64 - camera.x) * zoom,
+            (loc.y as f64 - camera.y) * zoom,
+            size.w as f64 * zoom,
+            size.h as f64 * zoom
+        ),
+        (
+            usable.loc.x + OUTPUT_2_GAP,
+            usable.loc.y + OUTPUT_2_GAP,
+            usable.size.w - 2.0 * OUTPUT_2_GAP,
+            usable.size.h - 2.0 * OUTPUT_2_GAP
+        )
+    );
+}
+
+fn left_placement_parks_frame_at_the_outputs_inset(n: u8, gap: f64) {
+    let (mut f, output) = two_outputs_active_on(n);
+    let id = f.add_client();
+    let (window, _surface) = window_on_canvas(&mut f, id, "a", (300, 300), (400, 300));
+
+    f.state()
+        .navigate_to_window_on(&window, &output, NavZoom::Reset);
+    settle(&mut f);
+
+    let usable = f.state().usable_area_on(&output);
+    let frame = frame_screen_rect(&mut f, &window);
+    assert_eq!(frame.loc.x, usable.loc.x as f64 + gap - BORDER);
+}
+
+/// An edge `focus_placement` on the first output parks the frame at that
+/// output's `outer_gap` less the border.
+#[test]
+fn left_placement_parks_at_the_first_outputs_inset() {
+    left_placement_parks_frame_at_the_outputs_inset(1, OUTPUT_1_GAP);
+}
+
+/// The same on the second output, whose `outer_gap` differs.
+#[test]
+fn left_placement_parks_at_the_second_outputs_inset() {
+    left_placement_parks_frame_at_the_outputs_inset(2, OUTPUT_2_GAP);
+}
+
+fn resize_to_snap_stops_at_the_outputs_margin(n: u8, gap: f64) {
+    let (mut f, _) = two_outputs_active_on(n);
+    let id = f.add_client();
+    let (window, surface) = window_on_canvas(&mut f, id, "a", (100, 100), (400, 300));
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&window, serial);
+
+    f.state()
+        .execute_action(&Action::ResizeToSnap(Direction::Right));
+
+    let (width, _) = last_configured(&mut f, id, &surface);
+    assert_eq!(f64::from(width), 1920.0 - gap - 100.0);
+}
+
+/// Resize-to-snap toward the right edge of the first output stops at its margin.
+#[test]
+fn resize_to_snap_stops_at_the_first_outputs_margin() {
+    resize_to_snap_stops_at_the_outputs_margin(1, OUTPUT_1_GAP);
+}
+
+/// The same on the second output.
+#[test]
+fn resize_to_snap_stops_at_the_second_outputs_margin() {
+    resize_to_snap_stops_at_the_outputs_margin(2, OUTPUT_2_GAP);
+}
+
+fn focus_nearest_reveals_at_the_outputs_margin(n: u8, gap: f64) {
+    let (mut f, _) = two_outputs_active_on(n);
+    let id = f.add_client();
+    // One snap gap between the frames, borders included, makes them a cluster.
+    let (a, _) = window_on_canvas(&mut f, id, "a", (1400, 100), (300, 200));
+    let (b, _) = window_on_canvas(&mut f, id, "b", (1720, 100), (300, 200));
+    park_at_origin(&mut f);
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&a, serial);
+
+    f.state()
+        .execute_action(&Action::FocusNearest(Direction::Right));
+    settle(&mut f);
+
+    let frame = frame_screen_rect(&mut f, &b);
+    let usable = f.state().get_usable_area().to_f64();
+    assert_eq!(
+        frame.loc.x + frame.size.w,
+        usable.loc.x + usable.size.w - (gap - BORDER)
+    );
+}
+
+/// Revealing a clipped window pans it in to the first output's margin.
+#[test]
+fn focus_nearest_reveals_at_the_first_outputs_margin() {
+    focus_nearest_reveals_at_the_outputs_margin(1, OUTPUT_1_GAP);
+}
+
+/// The same on the second output.
+#[test]
+fn focus_nearest_reveals_at_the_second_outputs_margin() {
+    focus_nearest_reveals_at_the_outputs_margin(2, OUTPUT_2_GAP);
+}
+
+/// An output with no `[[outputs]]` entry of its own takes `[snap] outer_gap`.
+#[test]
+fn an_output_without_an_entry_fills_at_the_snap_outer_gap() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [snap]
+        outer_gap = 20.0
+
+        [[outputs]]
+        name = "HEADLESS-1"
+        outer_gap = 8.0
+        "#,
+    ));
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    f.skip_baseline_check();
+    crate::state::output_state(&out1).camera = Point::from((50_000.0, 50_000.0));
+    f.state().focused_output = Some(out2);
+    let id = f.add_client();
+    let (window, surface) = window_on_canvas(&mut f, id, "a", (300, 300), (400, 300));
+
+    f.state().fill_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+
+    let usable = f.state().get_usable_area().to_f64();
+    let content = content_screen_rect(&mut f, &window);
+    assert_eq!(content.loc.x, usable.loc.x + SNAP_GAP);
 }

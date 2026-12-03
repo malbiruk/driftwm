@@ -5,15 +5,30 @@
 //! frame and the content coincide, so a config without either carries no
 //! signal for this conversion at all.
 
+use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
+use crate::decorations::DecorationHit;
+use crate::input::DecoTarget;
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Reply, Request, Response, WindowSelector};
 use crate::state::{NavZoom, StageWindow};
-use driftwm::config::Action;
+use driftwm::config::{Action, BTN_LEFT};
+use driftwm::window_ext::WindowExt;
 
-use super::{Fixture, config, map_window, settle, window_by_app_id};
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_to, press, release, touch_down, touch_motion,
+    touch_up,
+};
+use super::{
+    Fixture, adopt_last_configure, assert_widget_below, config, end_grab, is_activated, map_window,
+    motion, settle, window_by_app_id,
+};
+
+/// The evdev code `key_press` reports Alt as; `alt+left` is the default
+/// `move-window` binding.
+const KEY_LEFTALT: u32 = 56;
 
 fn mv(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i32, i32)>) -> Reply {
     dispatch(Request::Move { window, to }, f.state())
@@ -431,15 +446,18 @@ fn move_to_bookmark_and_msg_move_agree_for_a_stand_in() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A widget cannot be moved manually (no titlebar drag, gesture, or nudge),
-/// but can be moved via IPC `msg move --id <ID> <X> <Y>`.
+/// A `widget = true` widget cannot be moved by hand (no titlebar drag, gesture,
+/// or nudge) and `msg resize` refuses it, but `msg move --id <ID> <X> <Y>`
+/// still repositions it. Before and after, it stays beneath the window it
+/// overlaps.
 #[test]
-fn widget_can_be_moved_by_ipc_but_not_manually() {
+fn an_immovable_widget_is_moved_by_ipc_but_not_by_hand() {
     let mut f = Fixture::with_config(config(
         r#"
 [[window_rules]]
 app_id = "widget"
 widget = true
+position = [550, -225]
 
 [[window_rules]]
 app_id = "normal"
@@ -451,21 +469,28 @@ app_id = "normal"
 
     map_window(&mut f, id, "normal", (400, 300));
     let normal = window_by_app_id(&mut f, "normal").unwrap();
+    f.state().map_window(
+        StageWindow::Client(normal.clone()),
+        Point::from((500, 250)),
+        false,
+    );
 
     map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
+    assert_widget_below(&mut f, &widget, &normal, "before the move");
 
     let widget_id = f.state().stage.id_of(&widget).unwrap().0;
+    let placed = f.state().stage.position_of(&widget).unwrap();
 
-    // Precondition: manual moves decline the widget.
-    let widget_loc = f.state().stage.position_of(&widget).unwrap();
-    let center = Point::from((widget_loc.x as f64 + 100.0, widget_loc.y as f64 + 50.0));
+    // Manual moves decline the widget. Aimed clear of the window, so the picks
+    // answer for the widget and not for the window over it.
+    let clear = Point::from((placed.x as f64 + 10.0, placed.y as f64 + 10.0));
     assert!(
-        f.state().draggable_element_under(center).is_none(),
+        f.state().draggable_element_under(clear).is_none(),
         "draggable_element_under declines widgets"
     );
     assert!(
-        !f.state().try_start_gesture_move(center, false),
+        !f.state().try_start_gesture_move(clear, false),
         "gesture move declines widgets"
     );
 
@@ -485,23 +510,325 @@ app_id = "normal"
         Ok(Response::Position { x: 500, y: -250 })
     );
 
-    // Widgets must remain below normal windows in stacking.
-    let entries: Vec<_> = f
-        .state()
-        .stage
-        .entries()
-        .map(|e| e.window.clone())
-        .collect();
-    let widget_idx = entries
-        .iter()
-        .position(|w| w == &StageWindow::Client(widget.clone()))
-        .unwrap();
-    let normal_idx = entries
-        .iter()
-        .position(|w| w == &StageWindow::Client(normal.clone()))
-        .unwrap();
+    // And the widget sits there: a 200x100 frame centered on (500, -250) Y-up
+    // has its top-left at (400, 200).
+    assert_eq!(
+        f.state().stage.position_of(&widget),
+        Some(Point::from((400, 200))),
+        "the move landed the widget on the requested point"
+    );
+    assert_widget_below(&mut f, &widget, &normal, "after the move");
+
+    // `msg resize` still refuses it; reading its size still answers.
+    let resized = resize(
+        &mut f,
+        Some(WindowSelector::Id(widget_id)),
+        Some((400, 200)),
+    );
     assert!(
-        widget_idx < normal_idx,
-        "widget must remain stacked below normal windows"
+        resized.is_err(),
+        "an immovable widget refuses `msg resize`: {resized:?}"
+    );
+    assert!(
+        resize(&mut f, Some(WindowSelector::Id(widget_id)), None).is_ok(),
+        "`msg resize` still reads its size"
+    );
+}
+
+/// `widget = "movable"` hands a widget's geometry back without changing what
+/// it is: drags and `msg resize` reach it, while it stays stacked below the
+/// window it overlaps and out of the focus chain.
+#[test]
+fn a_movable_widget_takes_geometry_back_but_keeps_its_class() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+position = [400, -250]
+
+[[window_rules]]
+app_id = "normal"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    f.state().map_window(
+        StageWindow::Client(normal.clone()),
+        Point::from((400, 250)),
+        false,
+    );
+
+    let wsurface = map_window(&mut f, id, "widget", (200, 100));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    let widget_element = StageWindow::Client(widget.clone());
+    let widget_id = f.state().stage.id_of(&widget).unwrap().0;
+
+    // The widget still *is* a widget: focusable, never in the switcher.
+    assert!(widget.is_widget(), "the widget flag is untouched");
+    assert!(
+        !f.state().stage.focus_history().iter().any(|w| w == &widget),
+        "a movable widget stays out of the focus chain"
+    );
+
+    // `msg resize`, which the plain widget is refused, answers it, and so does
+    // `msg move`.
+    assert_eq!(
+        resize(
+            &mut f,
+            Some(WindowSelector::Id(widget_id)),
+            Some((400, 200))
+        ),
+        Ok(Response::Size {
+            width: 400,
+            height: 200
+        }),
+        "a movable widget has a canvas size to set"
+    );
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &wsurface);
+    assert_widget_below(&mut f, &widget, &normal, "after `msg resize`");
+    assert_eq!(
+        mv(
+            &mut f,
+            Some(WindowSelector::Id(widget_id)),
+            Some((500, -250))
+        ),
+        Ok(Response::Position { x: 500, y: -250 }),
+        "a movable widget has a canvas position to set"
+    );
+    assert_eq!(
+        mv(&mut f, Some(WindowSelector::Id(widget_id)), None),
+        Ok(Response::Position { x: 500, y: -250 }),
+        "and reads back the point it was given"
+    );
+    assert_widget_below(&mut f, &widget, &normal, "after `msg move`");
+
+    // And so do the pickers the plain widget stopped, aimed clear of the
+    // window so they answer for the widget.
+    let loc = f.state().stage.position_of(&widget_element).unwrap();
+    let clear = Point::from((loc.x as f64 + 10.0, loc.y as f64 + 10.0));
+    assert_eq!(
+        f.state().draggable_element_under(clear),
+        Some(widget_element.clone()),
+        "draggable_element_under offers the movable widget"
+    );
+    assert!(
+        f.state().try_start_gesture_move(clear, false),
+        "gesture move accepts it"
+    );
+    motion(&mut f, clear + Point::from((20.0, 10.0)));
+    end_grab(&mut f);
+    assert_eq!(
+        f.state().stage.position_of(&widget_element),
+        Some(loc + Point::from((20, 10))),
+        "the drag moved the widget"
+    );
+    assert_widget_below(&mut f, &widget, &normal, "after the drag");
+}
+
+/// Mid-height of a window's right-hand resize band: four pixels outside its
+/// content rect, so inside the eight-pixel margin the compositor drags by.
+fn right_band(f: &mut Fixture, w: &Window) -> Point<f64, Logical> {
+    let loc = f.state().stage.position_of(w).unwrap();
+    let size = w.geometry().size;
+    Point::from((
+        loc.x as f64 + size.w as f64 + 4.0,
+        loc.y as f64 + size.h as f64 / 2.0,
+    ))
+}
+
+/// A borderless widget is sized by hand through the compositor's resize margin,
+/// so that band is where `widget = "movable"` shows up for a CSD window: it answers
+/// for a movable widget and stays inert over an immovable one.
+#[test]
+fn a_movable_widget_answers_to_its_resize_margin() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "movable"
+widget = "movable"
+
+[[window_rules]]
+app_id = "nailed"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+
+    map_window(&mut f, id, "movable", (200, 100));
+    let movable = window_by_app_id(&mut f, "movable").unwrap();
+    map_window(&mut f, id, "nailed", (200, 100));
+    let nailed = window_by_app_id(&mut f, "nailed").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(movable.clone()), (0, 0).into(), false);
+    f.state()
+        .map_window(StageWindow::Client(nailed.clone()), (1000, 0).into(), false);
+
+    let movable_band = right_band(&mut f, &movable);
+    let nailed_band = right_band(&mut f, &nailed);
+
+    assert!(
+        matches!(
+            f.state().decoration_under(movable_band),
+            Some((DecoTarget::Client(w), DecorationHit::ResizeBorder(_))) if w == movable
+        ),
+        "the band outside a movable widget is chrome the pointer can drag"
+    );
+    assert!(
+        !matches!(
+            f.state().decoration_under(nailed_band),
+            Some((DecoTarget::Client(w), DecorationHit::ResizeBorder(_))) if w == nailed
+        ),
+        "the same band outside an immovable widget stays inert"
+    );
+}
+
+/// A finger drags a title bar, a movable widget's included. An immovable
+/// widget's bar answers with focus instead, exactly as the pointer's does.
+#[test]
+fn a_finger_drags_a_movable_widgets_title_bar_and_not_an_immovable_ones() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "movable"
+widget = "movable"
+decoration = "server"
+
+[[window_rules]]
+app_id = "nailed"
+widget = true
+decoration = "server"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+
+    map_window(&mut f, id, "movable", (200, 100));
+    let movable = window_by_app_id(&mut f, "movable").unwrap();
+    map_window(&mut f, id, "nailed", (200, 100));
+    let nailed = window_by_app_id(&mut f, "nailed").unwrap();
+    // Low enough that a title bar — 25px above the content — stays on the
+    // viewport a device could report.
+    let movable_at = Point::from((300, 400));
+    let nailed_at = Point::from((1200, 400));
+    f.state()
+        .map_window(StageWindow::Client(movable.clone()), movable_at, false);
+    f.state()
+        .map_window(StageWindow::Client(nailed.clone()), nailed_at, false);
+
+    let title_bar = |f: &mut Fixture, w: &Window| {
+        let loc = f.state().stage.position_of(w).unwrap();
+        Point::from((loc.x as f64 + 40.0, loc.y as f64 - 6.0))
+    };
+    let movable_bar = title_bar(&mut f, &movable);
+    let nailed_bar = title_bar(&mut f, &nailed);
+    assert!(
+        matches!(
+            f.state().decoration_under(movable_bar),
+            Some((DecoTarget::Client(w), DecorationHit::TitleBar)) if w == movable
+        ),
+        "setup: the probe sits on the widget's own title bar"
+    );
+
+    for start in [movable_bar, nailed_bar] {
+        touch_down(&mut f, start, 0);
+        touch_motion(&mut f, Point::from((start.x + 120.0, start.y + 60.0)), 0);
+        touch_up(&mut f, 0);
+        f.double_roundtrip(id);
+    }
+
+    assert_ne!(
+        f.state().stage.position_of(&movable),
+        Some(movable_at),
+        "a movable widget follows the finger"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&nailed),
+        Some(nailed_at),
+        "an immovable widget stays where its rule put it"
+    );
+}
+
+/// Grabbing a movable widget raises and focuses it, but a widget never takes
+/// the `Activated` hint: an alt+left drag and a finger on its title bar both
+/// leave the hint on the window that had it.
+#[test]
+fn dragging_a_movable_widget_leaves_the_activated_hint_where_it_was() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+decoration = "server"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    map_window(&mut f, id, "widget", (200, 100));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    let widget_at = Point::from((1000, 400));
+    f.state().map_window(
+        StageWindow::Client(normal.clone()),
+        Point::from((100, 400)),
+        false,
+    );
+    f.state()
+        .map_window(StageWindow::Client(widget.clone()), widget_at, false);
+    f.state().with_output_state(|os| {
+        os.zoom = 1.0;
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom_target = None;
+    });
+    assert!(
+        is_activated(&normal) && !is_activated(&widget),
+        "setup: the normal window holds the hint"
+    );
+
+    let mouse = FakeDevice::mouse();
+    key_press(&mut f, KEY_LEFTALT);
+    pointer_to(&mut f, &mouse, Point::from((1100.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, Point::from((1200.0, 500.0)));
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTALT);
+    let dragged = f.state().stage.position_of(&widget).unwrap();
+    assert_ne!(dragged, widget_at, "setup: alt+left dragged the widget");
+    assert!(
+        !is_activated(&widget),
+        "the alt+left drag left the widget unactivated"
+    );
+    assert!(
+        is_activated(&normal),
+        "the alt+left drag left the hint on the normal window"
+    );
+
+    let bar = Point::from((dragged.x as f64 + 40.0, dragged.y as f64 - 6.0));
+    touch_down(&mut f, bar, 0);
+    touch_motion(&mut f, Point::from((bar.x + 120.0, bar.y + 60.0)), 0);
+    touch_up(&mut f, 0);
+    assert_ne!(
+        f.state().stage.position_of(&widget),
+        Some(dragged),
+        "setup: the finger dragged the widget's title bar"
+    );
+    assert!(
+        !is_activated(&widget),
+        "the title-bar drag left the widget unactivated"
+    );
+    assert!(
+        is_activated(&normal),
+        "the title-bar drag left the hint on the normal window"
     );
 }

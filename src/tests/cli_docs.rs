@@ -41,6 +41,12 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         &["driftwm msg --json state | jq '.Ok.State.windows'"],
     ),
     (
+        "driftwm msg bindings",
+        &[
+            "driftwm msg --json bindings | jq -r '.Ok.Bindings.keys[] | \"\\(.trigger)\\t\\(.action)\"'",
+        ],
+    ),
+    (
         "driftwm msg subscribe",
         &["driftwm msg --json subscribe | jq --unbuffered -r '.State.zoom'"],
     ),
@@ -64,6 +70,14 @@ const EXAMPLES: &[(&str, &[&str])] = &[
     ),
     ("driftwm msg suspend", &["driftwm msg suspend firefox"]),
     ("driftwm msg relaunch", &["driftwm msg relaunch firefox"]),
+    (
+        "driftwm msg relaunch-command",
+        &[
+            "driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123",
+            "driftwm msg relaunch-command --label notes -- kitty nvim notes.md",
+            "driftwm msg relaunch-command --clear",
+        ],
+    ),
     (
         "driftwm msg camera",
         &["driftwm msg camera", "driftwm msg camera 500 300"],

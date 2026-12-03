@@ -18,7 +18,8 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
 use driftwm::window_ext::WindowExt;
 
-use crate::state::{ClusterResizeSnapshot, NavZoom, StageWindow, SuspendedId};
+use crate::ipc::protocol::{RelaunchCommandInfo, Reply, Request, Response, WindowSelector};
+use crate::state::{ClusterResizeSnapshot, NavZoom, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::real::TempDir;
@@ -4044,4 +4045,529 @@ fn ipc_relaunch_errors_on_unknown_selector() {
         f.state(),
     );
     assert!(reply.is_err());
+}
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+fn relaunch_command(command: &[&str], label: Option<&str>) -> RelaunchCommand {
+    RelaunchCommand::new(argv(command), label.map(String::from)).expect("a runnable command")
+}
+
+fn info(command: &[&str], label: Option<&str>) -> RelaunchCommandInfo {
+    RelaunchCommandInfo {
+        command: argv(command),
+        label: label.map(String::from),
+    }
+}
+
+/// `msg relaunch-command --id <id>`, as a raw socket client may send it.
+fn relaunch_command_by_id(
+    f: &mut Fixture,
+    id: u64,
+    command: Option<&[&str]>,
+    label: Option<&str>,
+    clear: bool,
+) -> Reply {
+    crate::ipc::dispatch(
+        Request::RelaunchCommand {
+            window: Some(WindowSelector::Id(id)),
+            pids: Vec::new(),
+            command: command.map(argv),
+            label: label.map(String::from),
+            clear,
+        },
+        f.state(),
+    )
+}
+
+/// What `msg relaunch-command --id <id>` reports.
+fn relaunch_command_of(f: &mut Fixture, id: u64) -> Option<RelaunchCommandInfo> {
+    match relaunch_command_by_id(f, id, None, None, false) {
+        Ok(Response::RelaunchCommand(info)) => info,
+        other => panic!("expected a RelaunchCommand reply, got {other:?}"),
+    }
+}
+
+/// Every fixture client connects over a socketpair made in this process, so
+/// this pid owns every fixture window, and one that owns nothing stands for the
+/// processes between a caller and its window's client.
+const NO_WINDOWS: u32 = u32::MAX;
+
+/// `msg relaunch-command -- <command>` with no selector, as sent from a process
+/// whose ancestors, nearest first, are `pids`.
+fn relaunch_command_by_pids(f: &mut Fixture, pids: Vec<u32>, command: &[&str]) -> Reply {
+    crate::ipc::dispatch(
+        Request::RelaunchCommand {
+            window: None,
+            pids,
+            command: Some(argv(command)),
+            label: None,
+            clear: false,
+        },
+        f.state(),
+    )
+}
+
+fn stage_id(f: &mut Fixture, app_id: &str) -> u64 {
+    let window = mapped_client(f, app_id).unwrap();
+    f.state().stage.id_of(&window).unwrap().0
+}
+
+#[test]
+fn relaunch_uses_the_relaunch_command_over_the_desktop_entry() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (500, 500), (600, 400));
+    *f.state()
+        .find_suspended(sid)
+        .unwrap()
+        .relaunch_command
+        .borrow_mut() = Some(relaunch_command(
+        &["myapp", "--resume", "a b"],
+        Some("notes"),
+    ));
+
+    assert!(f.state().relaunch_suspended(sid));
+
+    let spawns = f.state().take_relaunch_spawns_for_test();
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0].0, "'myapp' '--resume' 'a b'");
+    f.state().dismiss_suspended(sid);
+}
+
+/// The command travels with its label as one value: onto the stand-in, and
+/// back onto the window that adopts its slot.
+#[test]
+fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let cid = f.add_client();
+    let first = map_window(&mut f, cid, "myapp", (400, 300));
+    let window = mapped_client(&mut f, "myapp").unwrap();
+    let command = relaunch_command(&["myapp", "--resume"], Some("notes"));
+    RelaunchCommand::set(&window, Some(command.clone()));
+
+    f.state()
+        .raise_and_focus(&window, smithay::utils::SERIAL_COUNTER.next_serial());
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, cid, &first);
+    let sid = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("window was suspended");
+    assert_eq!(
+        *f.state()
+            .find_suspended(sid)
+            .unwrap()
+            .relaunch_command
+            .borrow(),
+        Some(command.clone()),
+        "the stand-in carries the command"
+    );
+
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid2 = f.add_client();
+    let surface = begin_window(&mut f, cid2, "myapp");
+    present_token(&mut f, cid2, &surface, token);
+    finish_window(&mut f, cid2, &surface, (300, 200));
+
+    let adopted = mapped_client(&mut f, "myapp").expect("relaunched window adopted the slot");
+    assert_eq!(RelaunchCommand::get(&adopted), Some(command));
+    client_close(&mut f, cid2, &surface);
+}
+
+#[test]
+fn relaunch_command_set_over_ipc_survives_suspend_session_relaunch_and_adoption() {
+    let tmp = TempDir::new();
+    let session_path = tmp.path().join("session.json");
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+    f.state().session_store.path = Some(session_path.clone());
+
+    let cid = f.add_client();
+    let first = map_window(&mut f, cid, "myapp", (400, 300));
+    let live_id = stage_id(&mut f, "myapp");
+    let command: &[&str] = &["myapp", "--resume", "a b"];
+    assert_eq!(
+        relaunch_command_by_id(&mut f, live_id, Some(command), Some("notes"), false),
+        Ok(Response::Ok)
+    );
+
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(live_id))),
+        f.state(),
+    );
+    assert_eq!(reply, Ok(Response::Ok));
+    client_close(&mut f, cid, &first);
+
+    let sid = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("window was suspended");
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let stand_in_id = f.state().stage.id_of(&stand_in).unwrap().0;
+    assert_eq!(
+        relaunch_command_of(&mut f, stand_in_id),
+        Some(info(command, Some("notes"))),
+        "the stand-in carries the command and label"
+    );
+
+    f.state().session_store_write_now();
+    let envelope = driftwm::session::read(&session_path);
+    let entry = envelope
+        .entries
+        .iter()
+        .find(|e| e.app_id == "myapp")
+        .expect("the stand-in is in the session file");
+    assert_eq!(
+        (entry.relaunch_command.clone(), entry.relaunch_label.clone()),
+        (Some(argv(command)), Some("notes".to_string())),
+        "the session entry carries the command and label"
+    );
+
+    let reply = crate::ipc::dispatch(
+        Request::Relaunch(Some(WindowSelector::Id(stand_in_id))),
+        f.state(),
+    );
+    assert_eq!(reply, Ok(Response::Ok));
+    let spawns = f.state().take_relaunch_spawns_for_test();
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(
+        spawns[0].0, "'myapp' '--resume' 'a b'",
+        "the command runs in place of the desktop entry's Exec"
+    );
+
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid2 = f.add_client();
+    let surface = begin_window(&mut f, cid2, "myapp");
+    present_token(&mut f, cid2, &surface, token);
+    finish_window(&mut f, cid2, &surface, (300, 200));
+
+    let adopted_id = stage_id(&mut f, "myapp");
+    assert_eq!(
+        relaunch_command_of(&mut f, adopted_id),
+        Some(info(command, Some("notes"))),
+        "the adopting window inherits the command and label"
+    );
+    client_close(&mut f, cid2, &surface);
+}
+
+/// A raw socket client can send a command with nothing to run. The request is
+/// refused, and the window keeps the command it already had.
+#[test]
+fn an_empty_relaunch_command_is_refused_and_the_old_one_kept() {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let id = stage_id(&mut f, "myapp");
+    let kept: &[&str] = &["myapp", "--resume"];
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, Some(kept), None, false),
+        Ok(Response::Ok)
+    );
+
+    let empties: [&[&str]; 3] = [&[], &[""], &["", "--resume"]];
+    for empty in empties {
+        assert!(
+            relaunch_command_by_id(&mut f, id, Some(empty), None, false).is_err(),
+            "{empty:?} is refused"
+        );
+    }
+    assert_eq!(relaunch_command_of(&mut f, id), Some(info(kept, None)));
+    client_close(&mut f, cid, &surface);
+}
+
+/// The walk up the caller's ancestors passes over a process that owns no
+/// window.
+#[test]
+fn relaunch_command_without_a_selector_skips_ancestors_that_own_no_window() {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let command: &[&str] = &["myapp", "--resume"];
+
+    assert_eq!(
+        relaunch_command_by_pids(&mut f, vec![NO_WINDOWS, std::process::id()], command),
+        Ok(Response::Ok)
+    );
+    let id = stage_id(&mut f, "myapp");
+    assert_eq!(relaunch_command_of(&mut f, id), Some(info(command, None)));
+    client_close(&mut f, cid, &surface);
+}
+
+/// Nothing says which of a single-instance app's windows the caller runs in,
+/// so the request is refused rather than landing on a guess.
+#[test]
+fn relaunch_command_refuses_to_guess_between_one_processs_windows() {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let first = map_window(&mut f, cid, "first", (400, 300));
+    let second = map_window(&mut f, cid, "second", (400, 300));
+
+    let err = relaunch_command_by_pids(&mut f, vec![std::process::id()], &["myapp"]).unwrap_err();
+    assert!(err.contains("--id"), "the refusal names the way out: {err}");
+    for app_id in ["first", "second"] {
+        let id = stage_id(&mut f, app_id);
+        assert_eq!(
+            relaunch_command_of(&mut f, id),
+            None,
+            "{app_id} got no command"
+        );
+    }
+    client_close(&mut f, cid, &second);
+    client_close(&mut f, cid, &first);
+}
+
+/// A dialog can never become a stand-in, so it is no second window to choose
+/// between: the command lands on the app's main window.
+#[test]
+fn relaunch_command_without_a_selector_passes_over_a_dialog() {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let dialog = begin_window(&mut f, cid, "myapp-dialog");
+    let parent = f.client(cid).window(&surface).xdg_toplevel.clone();
+    f.client(cid).window(&dialog).set_parent(Some(&parent));
+    finish_window(&mut f, cid, &dialog, (200, 100));
+    let command: &[&str] = &["myapp", "--resume"];
+
+    assert_eq!(
+        relaunch_command_by_pids(&mut f, vec![std::process::id()], command),
+        Ok(Response::Ok)
+    );
+    let main_id = stage_id(&mut f, "myapp");
+    assert_eq!(
+        relaunch_command_of(&mut f, main_id),
+        Some(info(command, None))
+    );
+    let dialog_id = stage_id(&mut f, "myapp-dialog");
+    assert_eq!(relaunch_command_of(&mut f, dialog_id), None);
+    client_close(&mut f, cid, &dialog);
+    client_close(&mut f, cid, &surface);
+}
+
+/// A widget can never become a stand-in, yet its process still decides: the
+/// request is refused rather than walking on to the window of whatever
+/// launched the widget.
+#[test]
+fn relaunch_command_without_a_selector_refuses_a_process_with_only_a_widget() {
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"mywidget\"\nwidget = true\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "mywidget", (300, 200));
+
+    let err =
+        relaunch_command_by_pids(&mut f, vec![std::process::id()], &["mywidget"]).unwrap_err();
+    assert!(
+        err.contains("owns no window that can be suspended") && err.contains("--id"),
+        "{err}"
+    );
+    let id = stage_id(&mut f, "mywidget");
+    assert_eq!(relaunch_command_of(&mut f, id), None);
+    client_close(&mut f, cid, &surface);
+}
+
+#[test]
+fn relaunch_command_without_a_selector_needs_an_ancestor_that_owns_a_window() {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+
+    for pids in [vec![NO_WINDOWS], vec![]] {
+        assert!(
+            relaunch_command_by_pids(&mut f, pids.clone(), &["myapp"]).is_err(),
+            "{pids:?} own no window"
+        );
+    }
+    let id = stage_id(&mut f, "myapp");
+    assert_eq!(relaunch_command_of(&mut f, id), None);
+    client_close(&mut f, cid, &surface);
+}
+
+/// Run `check` against a live window and then a stand-in, each addressed by
+/// its stage id, since `msg relaunch-command` treats the two alike.
+fn on_a_live_window_and_a_stand_in(check: impl Fn(&mut Fixture, u64)) {
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let live = stage_id(&mut f, "myapp");
+    let sid = insert_suspended(&mut f, 1, "other", (800, 500), (400, 300));
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let stand_in = f.state().stage.id_of(&stand_in).unwrap().0;
+
+    check(&mut f, live);
+    check(&mut f, stand_in);
+
+    f.state().dismiss_suspended(sid);
+    client_close(&mut f, cid, &surface);
+}
+
+#[test]
+fn setting_a_relaunch_command_again_without_a_label_drops_the_old_label() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty", "nvim"]), Some("notes"), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(
+            relaunch_command_of(f, id),
+            Some(info(&["kitty", "nvim"], Some("notes")))
+        );
+
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), None, false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(relaunch_command_of(f, id), Some(info(&["kitty"], None)));
+    });
+}
+
+#[test]
+fn clearing_a_relaunch_command_drops_its_label() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some("notes"), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(
+            relaunch_command_by_id(f, id, None, None, true),
+            Ok(Response::Ok)
+        );
+        assert_eq!(relaunch_command_of(f, id), None);
+    });
+}
+
+/// A raw socket client can send what the CLI refuses up front: a label with no
+/// command to name. An empty label is no label, so it still clears.
+#[test]
+fn a_label_without_a_command_is_refused() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), None, false);
+        assert_eq!(reply, Ok(Response::Ok));
+
+        for clear in [false, true] {
+            let reply = relaunch_command_by_id(f, id, None, Some("notes"), clear);
+            assert!(reply.is_err(), "refused with clear = {clear}");
+        }
+        assert_eq!(
+            relaunch_command_of(f, id),
+            Some(info(&["kitty"], None)),
+            "the refused requests changed nothing"
+        );
+
+        assert_eq!(
+            relaunch_command_by_id(f, id, None, Some(""), true),
+            Ok(Response::Ok)
+        );
+        assert_eq!(relaunch_command_of(f, id), None);
+    });
+}
+
+#[test]
+fn an_empty_label_is_stored_as_none() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some(""), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(relaunch_command_of(f, id), Some(info(&["kitty"], None)));
+    });
+}
+
+/// The stand-in draws the label, so the spaces around it go when it is set, and
+/// a label of only spaces is no label: it still clears, as an empty one does.
+#[test]
+fn a_label_is_trimmed_and_one_of_only_spaces_is_none() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some("  notes \t"), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(
+            relaunch_command_of(f, id),
+            Some(info(&["kitty"], Some("notes")))
+        );
+
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some("   "), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(relaunch_command_of(f, id), Some(info(&["kitty"], None)));
+
+        assert_eq!(
+            relaunch_command_by_id(f, id, None, Some("   "), true),
+            Ok(Response::Ok)
+        );
+        assert_eq!(relaunch_command_of(f, id), None);
+    });
+}
+
+/// Answer a stand-in's relaunch with a window a pin rule keeps from adopting
+/// it, carrying `own` beforehand. Returns the command the window ends up with.
+fn command_after_a_relaunch_skips_the_adopt(
+    own: Option<RelaunchCommand>,
+) -> Option<RelaunchCommand> {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(
+        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n")
+            .unwrap(),
+    );
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (300, 200));
+    let pinned = window_by_app_id(&mut f, "myapp").unwrap();
+    RelaunchCommand::set(&pinned, own);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
+    *f.state()
+        .find_suspended(sid)
+        .unwrap()
+        .relaunch_command
+        .borrow_mut() = Some(relaunch_command(&["myapp", "--resume"], Some("notes")));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    present_token(&mut f, cid, &surface, token);
+
+    assert!(f.state().is_pinned(&pinned), "not adopted");
+    assert!(!suspended_present(&mut f), "the stand-in was dismissed");
+    let carried = RelaunchCommand::get(&pinned);
+    client_close(&mut f, cid, &surface);
+    carried
+}
+
+/// A window that answers a relaunch but can't take the stand-in's place still
+/// inherits its command and label, as an adopting window does: dismissing the
+/// stand-in must not lose them.
+#[test]
+fn a_window_that_cannot_adopt_still_inherits_the_relaunch_command() {
+    assert_eq!(
+        command_after_a_relaunch_skips_the_adopt(None),
+        Some(relaunch_command(&["myapp", "--resume"], Some("notes")))
+    );
+}
+
+/// As on an adopt, a command the app already set on the window wins.
+#[test]
+fn a_window_that_cannot_adopt_keeps_its_own_relaunch_command() {
+    let own = relaunch_command(&["myapp", "--own"], None);
+    assert_eq!(
+        command_after_a_relaunch_skips_the_adopt(Some(own.clone())),
+        Some(own)
+    );
 }

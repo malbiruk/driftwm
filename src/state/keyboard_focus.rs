@@ -12,7 +12,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::window_ext::WindowExt;
 
-use super::{DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId};
+use super::{DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId, layer_is_mapped};
 
 impl DriftWm {
     /// Innermost modal descendant for focus redirect. Chases modal chains
@@ -281,6 +281,7 @@ impl DriftWm {
             let cl = &self.canvas_layers[idx];
             let s = cl.surface.wl_surface();
             if s.alive()
+                && layer_is_mapped(&cl.surface)
                 && cl.surface.cached_state().keyboard_interactivity
                     == KeyboardInteractivity::Exclusive
             {
@@ -296,6 +297,7 @@ impl DriftWm {
                     // so a sibling that is already dead can still be mapped here.
                     if surface.alive()
                         && s.alive()
+                        && layer_is_mapped(&surface)
                         && surface.cached_state().keyboard_interactivity
                             == KeyboardInteractivity::Exclusive
                     {
@@ -358,6 +360,24 @@ impl DriftWm {
 
         if self.on_demand_layer.take().is_some() {
             self.update_keyboard_focus(serial);
+        }
+    }
+
+    /// Once `layer` has no buffer, drop what it held while shown. The click that
+    /// granted it on-demand focus goes, so shown again it waits for a new one
+    /// as on its first map. Its menu's grab goes too: a pointer-only grab ends
+    /// on no focus recompute, and would keep every other client from the
+    /// pointer until the next click.
+    pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
+        if layer_is_mapped(layer) {
+            return;
+        }
+        let surface = layer.wl_surface();
+        if self.on_demand_layer.as_ref() == Some(surface) {
+            self.on_demand_layer = None;
+        }
+        if self.popup_grab.as_ref().is_some_and(|g| &g.root == surface) {
+            self.tear_down_popup_grab();
         }
     }
 

@@ -491,13 +491,14 @@ widget = true
     f.state()
         .map_window(StageWindow::Client(client.clone()), INITIAL, true);
 
-    // Mapped last over the same rect, so the widget is the topmost element at
-    // the grab point.
     let idw = f.add_client();
     map_window(&mut f, idw, "w", (400, 300));
     let widget = window_by_app_id(&mut f, "w").unwrap();
     f.state()
         .map_window(StageWindow::Client(widget.clone()), INITIAL, true);
+    // The stage never stacks a widget above a window; raised by hand to give
+    // the occlusion guard something to stop at.
+    f.state().stage.raise(&widget);
     assert_eq!(
         f.state().stage.windows().next_back(),
         Some(&StageWindow::Client(widget)),
@@ -517,6 +518,177 @@ widget = true
         Some(INITIAL),
         "the client behind the widget never moved"
     );
+}
+
+/// The same stop, reached without a hand raise: widgets stack among themselves
+/// by map order, so a fixed widget opened after a movable one sits above it.
+/// Where the two overlap, the fixed one stops both move gestures; clear of it,
+/// the movable one drags.
+#[test]
+fn a_fixed_widget_over_a_movable_one_stops_a_move_gesture() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "movable"
+widget = "movable"
+
+[[window_rules]]
+app_id = "fixed"
+widget = true
+"#,
+    ));
+    let out = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let id = f.add_client();
+    map_window(&mut f, id, "movable", (400, 300));
+    let movable = StageWindow::Client(window_by_app_id(&mut f, "movable").unwrap());
+    map_window(&mut f, id, "fixed", (400, 300));
+    let fixed = StageWindow::Client(window_by_app_id(&mut f, "fixed").unwrap());
+    // Placed in map order too: a re-map lifts a widget past the widgets above.
+    let fixed_at = Point::from((500, 400));
+    f.state().map_window(movable.clone(), INITIAL, false);
+    f.state().map_window(fixed.clone(), fixed_at, false);
+    let order: Vec<_> = f.state().stage.windows().cloned().collect();
+    assert!(
+        order.iter().position(|w| *w == fixed) > order.iter().position(|w| *w == movable),
+        "precondition: the fixed widget sits above the movable one"
+    );
+
+    // Inside both: the movable widget spans (400..800, 300..600), the fixed
+    // one (500..900, 400..700).
+    let overlap = pt(600.0, 450.0);
+    assert!(
+        !f.state().try_start_gesture_move(overlap, false),
+        "the trackpad gesture stops at the fixed widget"
+    );
+    assert!(
+        !start_touch_gesture_move(&mut f, overlap, out),
+        "the touch gesture stops at the fixed widget too"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&movable),
+        Some(INITIAL),
+        "the movable widget beneath it never moved"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&fixed),
+        Some(fixed_at),
+        "the fixed widget never moved"
+    );
+
+    let clear = pt(450.0, 350.0);
+    assert!(
+        f.state().try_start_gesture_move(clear, false),
+        "clear of the fixed widget the gesture finds the movable one"
+    );
+    motion(&mut f, pt(350.0, 250.0));
+    end_swipe(&mut f);
+    assert_ne!(
+        f.state().stage.position_of(&movable),
+        Some(INITIAL),
+        "the movable widget followed the pointer"
+    );
+}
+
+/// `widget = "movable"` lifts the drag lock: the movable widget takes the
+/// drag the plain one stopped at, and still ends up below a client in raw
+/// stage order — movable changes the lock, never the stacking class.
+#[test]
+fn swipe_move_drags_a_movable_widget() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "w"
+widget = "movable"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let idc = f.add_client();
+    map_window(&mut f, idc, "c", (400, 300));
+    let client = window_by_app_id(&mut f, "c").unwrap();
+    // Clear of the widget's whole drag, so the gesture can only find the widget.
+    f.state().map_window(
+        StageWindow::Client(client.clone()),
+        Point::from((1200, 300)),
+        true,
+    );
+
+    let idw = f.add_client();
+    map_window(&mut f, idw, "w", (400, 300));
+    let widget = window_by_app_id(&mut f, "w").unwrap();
+    let widget_element = StageWindow::Client(widget.clone());
+    f.state().map_window(widget_element.clone(), INITIAL, true);
+
+    assert!(
+        f.state().try_start_gesture_move(grab_point(), false),
+        "the trackpad gesture finds the movable widget to drag"
+    );
+    for m in drag_path() {
+        motion(&mut f, m);
+    }
+    assert_eq!(
+        f.state().stage.position_of(&widget_element),
+        Some(EXPECTED),
+        "the widget followed the pointer"
+    );
+    end_swipe(&mut f);
+
+    let entries: Vec<_> = f
+        .state()
+        .stage
+        .entries()
+        .map(|e| e.window.clone())
+        .collect();
+    assert!(
+        entries.iter().position(|w| *w == widget_element).unwrap()
+            < entries
+                .iter()
+                .position(|w| *w == StageWindow::Client(client.clone()))
+                .unwrap(),
+        "the drag left the widget stacked below the normal window"
+    );
+    assert!(
+        !f.state().stage.focus_history().iter().any(|w| w == &widget),
+        "dragging it focuses it without putting it in the switcher"
+    );
+}
+
+/// The touch channel drags a movable widget to where the finger lifts, exactly
+/// as it does a window: the picker and `MoveGrab::new_touch` are both
+/// widget-agnostic once the lock is lifted.
+#[test]
+fn touch_gesture_move_drops_a_movable_widget_where_the_finger_leaves_it() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "w"
+widget = "movable"
+"#,
+    ));
+    let out = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+    map_window(&mut f, id, "w", (400, 300));
+    let widget = window_by_app_id(&mut f, "w").unwrap();
+    let widget_element = StageWindow::Client(widget);
+    f.state().map_window(widget_element.clone(), INITIAL, true);
+
+    assert!(
+        start_touch_gesture_move(&mut f, grab_point(), out),
+        "the touch gesture found the movable widget under the finger"
+    );
+    for m in drag_path() {
+        touch_motion(&mut f, m);
+    }
+    assert_eq!(
+        f.state().stage.position_of(&widget_element),
+        Some(EXPECTED),
+        "the widget followed the finger to the same destination a window would"
+    );
+    lift_finger(&mut f);
 }
 
 /// A stand-in covering a client claims the drag: the gesture moves the stand-in

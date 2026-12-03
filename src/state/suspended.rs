@@ -25,7 +25,7 @@ use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
 use crate::grabs::ResizeState;
-use crate::state::{DriftWm, NavZoom, StageWindow, SuspendedId, SuspendedWindow};
+use crate::state::{DriftWm, NavZoom, RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// A close whose `toplevel_destroyed` should convert into a suspended window,
@@ -202,7 +202,12 @@ impl DriftWm {
         // Resolve the command fresh — the app may have been uninstalled since
         // the window was suspended.
         let desktop_id = s.identity.desktop_id.clone();
-        let argv = {
+        let relaunch_command = s
+            .relaunch_command
+            .borrow()
+            .as_ref()
+            .map(|command| command.argv().to_vec());
+        let argv = relaunch_command.or_else(|| {
             let cache = self.desktop_entry_cache.get_or_insert_with(|| {
                 tracing::info!(
                     "desktop-entry cache used before warm completed; building synchronously"
@@ -211,7 +216,7 @@ impl DriftWm {
             });
             cache.refresh();
             cache.launch_command(&desktop_id)
-        };
+        });
         let Some(argv) = argv else {
             tracing::info!(
                 "relaunch of {id:?}: '{desktop_id}' no longer resolves to a launchable entry"
@@ -403,6 +408,13 @@ impl DriftWm {
             tracing::debug!(
                 "relaunch adopt of {sid:?} skipped: window is fullscreen/pinned/widget/dialog; dismissing stand-in"
             );
+            // The window still answers this stand-in's relaunch, so it inherits
+            // the command as an adopting window would.
+            if let Some(s) = self.find_suspended(sid)
+                && RelaunchCommand::get(window).is_none()
+            {
+                RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+            }
             self.dismiss_suspended(sid);
             return;
         }
@@ -534,7 +546,7 @@ impl DriftWm {
         // and an adopt that follows finds no history slot to restore. Widgets
         // and `focus_on_open = false` keep their exemption.
         let may_focus = driftwm::config::applied_rule(root)
-            .is_none_or(|r| !r.widget && r.focus_on_open != Some(false));
+            .is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false));
         // The background arm of the placement never focuses or raises a window
         // it tucked behind a fullscreen one, and the reveal stands in for that
         // placement. Asked against the membership as it is now, since the
@@ -892,6 +904,12 @@ impl DriftWm {
             .remove(&DecorationKey::Suspended(sid));
 
         self.cancel_pending_relaunch(sid);
+
+        // The adopting window inherits the stand-in's command unless the app has
+        // already set its own.
+        if RelaunchCommand::get(window).is_none() {
+            RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+        }
 
         if refocus {
             let serial = SERIAL_COUNTER.next_serial();
@@ -1555,6 +1573,7 @@ impl DriftWm {
             driftwm::session::Origin::Explicit,
             conv.csd,
         ));
+        *suspended.relaunch_command.borrow_mut() = RelaunchCommand::get(window);
         let new_element = StageWindow::Suspended(suspended);
 
         // Cleanup checklist: drop the dead client from focus history, clear the

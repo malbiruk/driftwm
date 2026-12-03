@@ -1,4 +1,5 @@
 mod defaults;
+mod display;
 
 mod parse;
 mod parse_helpers;
@@ -28,7 +29,7 @@ use defaults::{
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, non_negative, parse_backend_config,
     parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
-    parse_output_rule, parse_window_rule, positive_or_default,
+    parse_output_rule, parse_pattern, parse_window_rule, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -233,7 +234,9 @@ pub struct Config {
     pub snap_gap: f64,
     /// Inset from the usable area's edge to a window's title bar / content edge
     /// under fill, parking, focus-nearest's reveal and resize-to-snap's stop.
-    pub snap_outer_gap: f64,
+    /// The `[snap]` value [`Self::outer_gap_on`] falls back to; private so
+    /// nothing reads the margin without naming its output.
+    snap_outer_gap: f64,
     pub snap_distance: f64,
     pub snap_break_force: f64,
     pub snap_corners: bool,
@@ -304,12 +307,20 @@ pub struct Config {
 }
 
 impl Config {
+    /// The `outer_gap` in effect on the output named `connector_name`: its
+    /// `[[outputs]]` override when it carries one, else `[snap] outer_gap`.
+    pub fn outer_gap_on(&self, connector_name: &str) -> f64 {
+        self.output_config(connector_name)
+            .and_then(|c| c.outer_gap)
+            .unwrap_or(self.snap_outer_gap)
+    }
+
     /// Inset from the usable area to a window's visual frame, in canvas px.
     /// `outer_gap` measures to the title bar / content edge and the border lies
     /// outside it, so the frame sits one border closer — outside the usable
     /// area at 0.
-    pub fn outer_frame_inset(&self, border_width: i32) -> f64 {
-        self.snap_outer_gap - border_width as f64
+    pub fn outer_frame_inset(&self, connector_name: &str, border_width: i32) -> f64 {
+        self.outer_gap_on(connector_name) - border_width as f64
     }
 
     pub fn lookup(&self, modifiers: &ModifiersState, sym: Keysym) -> Option<&Action> {
@@ -319,6 +330,14 @@ impl Config {
         };
         combo.normalize();
         self.bindings.get(&combo)
+    }
+
+    pub fn iter_key_bindings(&self) -> impl Iterator<Item = (&KeyCombo, &Action)> {
+        self.bindings.iter()
+    }
+
+    pub fn iter_tap_bindings(&self) -> impl Iterator<Item = (&Modifiers, &Action)> {
+        self.tap_bindings.iter()
     }
 
     /// Look up a tap-modifier binding by the completed chord's modifier set.
@@ -335,7 +354,7 @@ impl Config {
     ) -> Option<&MouseAction> {
         let binding = MouseBinding {
             modifiers: Modifiers::from_state(modifiers),
-            trigger: MouseTrigger::Button(button),
+            trigger: MouseTrigger::for_button(button),
         };
         self.mouse.lookup(&binding, context)
     }
@@ -806,6 +825,7 @@ impl Config {
                 // `"none"` means "use the libinput device default", same as unset.
                 click_method: t.click_method.clone().filter(|m| m.as_str() != "none"),
                 disable_while_typing: t.disable_while_typing.unwrap_or(true),
+                scroll_liftoff_damping: t.scroll_liftoff_damping.unwrap_or(false),
                 // `enable = false` wins: a trackpad the user turned off outright
                 // shouldn't come back the moment the mouse is unplugged.
                 send_events: match (
@@ -849,6 +869,29 @@ impl Config {
                 enable: t.enable.unwrap_or(true),
                 // `"none"` means auto-detect the touchscreen's output, same as unset.
                 map_to_output: t.map_to_output.clone().filter(|o| o.as_str() != "none"),
+                devices: t
+                    .devices
+                    .iter()
+                    .flatten()
+                    .filter_map(|d| {
+                        // A nameless entry can never match anything; keeping
+                        // it would silently do nothing, so drop it like a
+                        // window rule with no criteria.
+                        let Some(name) = d.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+                        else {
+                            warn_and_collect!(
+                                "config: [[input.touch.devices]] entry with no name, ignoring"
+                            );
+                            return None;
+                        };
+                        Some(TouchDeviceMapping {
+                            name: parse_pattern(name.to_string(), &mut errors),
+                            // `"none"` opts this device out of the global
+                            // `map_to_output`, same sentinel as the scalar.
+                            map_to_output: d.map_to_output.clone().filter(|o| o.as_str() != "none"),
+                        })
+                    })
+                    .collect(),
             }
         };
 
@@ -1593,7 +1636,7 @@ mod tests {
     #[test]
     fn outer_frame_inset_goes_negative_at_zero_outer_gap_with_a_border() {
         let (config, _) = Config::from_toml_collect("[snap]\nouter_gap = 0.0\n").unwrap();
-        assert_eq!(config.outer_frame_inset(4), -4.0);
+        assert_eq!(config.outer_frame_inset("eDP-1", 4), -4.0);
     }
 
     #[test]
@@ -2015,6 +2058,108 @@ mod tests {
                 .any(|w| w.contains("focus_placement") && w.contains("diagonal")),
             "got: {warnings:?}"
         );
+    }
+
+    #[test]
+    fn output_outer_gap_overrides_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            outer_gap = 40.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 40.0);
+    }
+
+    #[test]
+    fn output_outer_gap_absent_inherits_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            scale = 2.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+    }
+
+    #[test]
+    fn output_without_an_entry_uses_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            outer_gap = 40.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("HDMI-A-1"), 12.0);
+    }
+
+    #[test]
+    fn wildcard_output_outer_gap_applies_to_an_output_without_its_own_entry() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "*"
+            outer_gap = 30.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("HDMI-A-1"), 30.0);
+    }
+
+    #[test]
+    fn exact_output_entry_without_outer_gap_does_not_take_the_wildcards() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "*"
+            outer_gap = 30.0
+
+            [[outputs]]
+            name = "eDP-1"
+            scale = 2.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+    }
+
+    #[test]
+    fn invalid_output_outer_gap_keeps_other_fields_and_warns() {
+        for value in ["-5.0", "nan", "-inf"] {
+            let toml_str = format!(
+                r#"
+                [snap]
+                outer_gap = 12.0
+
+                [[outputs]]
+                name = "eDP-1"
+                scale = 2.0
+                mode = "1920x1080"
+                outer_gap = {value}
+                "#
+            );
+            let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+            assert_eq!(config.output_configs.len(), 1, "{value}");
+            let oc = &config.output_configs[0];
+            assert_eq!(oc.scale, Some(2.0), "{value}");
+            assert_eq!(oc.mode, OutputMode::Size(1920, 1080), "{value}");
+            assert_eq!(config.outer_gap_on("eDP-1"), 12.0, "{value}");
+            assert!(
+                warnings.iter().any(|w| w.contains("outer_gap")),
+                "{value}: got {warnings:?}"
+            );
+        }
     }
 
     #[test]

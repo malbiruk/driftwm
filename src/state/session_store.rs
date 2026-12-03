@@ -36,7 +36,8 @@ use driftwm::window_ext::WindowExt;
 
 use super::persistence::viewport_moved;
 use super::{
-    AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow, SuspendedId, SuspendedWindow, output_state,
+    AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, RelaunchCommand, StageWindow, SuspendedId,
+    SuspendedWindow, output_state,
 };
 
 /// How long a move/resize coalesces before the durable write lands.
@@ -151,6 +152,7 @@ impl DriftWm {
             .entries
             .into_iter()
             .filter(valid_entry_geometry)
+            .map(clean_relaunch_command)
             .map(|entry| {
                 if envelope.version == 1 {
                     body_entry_to_frame(entry, chrome)
@@ -217,6 +219,9 @@ impl DriftWm {
             entry.origin,
             entry.csd,
         ));
+        *s.relaunch_command.borrow_mut() = entry
+            .relaunch_command
+            .and_then(|argv| RelaunchCommand::new(argv, entry.relaunch_label));
         self.map_window(StageWindow::Suspended(s), loc, false);
         sid
     }
@@ -594,6 +599,7 @@ impl DriftWm {
         let chrome = self.suspended_chrome();
         let frame = chrome.frame_size(body.size);
         let (x, y) = content_to_rule(body.loc, body.size, chrome);
+        let (relaunch_command, relaunch_label) = relaunch_fields(RelaunchCommand::get(&client));
         let id = *next_id;
         *next_id += 1;
         Some(SessionEntry {
@@ -606,6 +612,8 @@ impl DriftWm {
             origin: Origin::Quit,
             csd,
             focused: false,
+            relaunch_command,
+            relaunch_label,
         })
     }
 
@@ -671,6 +679,7 @@ fn suspended_entry(s: &SuspendedWindow, loc: Point<i32, Logical>, chrome: Chrome
     let size = Size::from((size.w.min(max.w), size.h.min(max.h)));
     let frame = chrome.frame_size(size);
     let (x, y) = content_to_rule(loc, size, chrome);
+    let (relaunch_command, relaunch_label) = relaunch_fields(s.relaunch_command.borrow().clone());
     SessionEntry {
         id: s.id.0,
         app_id: s.identity.app_id.clone(),
@@ -681,7 +690,18 @@ fn suspended_entry(s: &SuspendedWindow, loc: Point<i32, Logical>, chrome: Chrome
         origin: s.origin,
         csd: s.csd,
         focused: false,
+        relaunch_command,
+        relaunch_label,
     }
+}
+
+fn relaunch_fields(command: Option<RelaunchCommand>) -> (Option<Vec<String>>, Option<String>) {
+    command.map_or((None, None), |command| {
+        (
+            Some(command.argv().to_vec()),
+            command.label().map(String::from),
+        )
+    })
 }
 
 /// Merge the durable fresh-boot seed under the runtime file, which wins.
@@ -737,6 +757,27 @@ fn valid_entry_geometry(entry: &SessionEntry) -> bool {
         );
     }
     ok
+}
+
+/// Rebuild an entry's relaunch command through [`RelaunchCommand::new`], so a
+/// hand-edit leaves no command with nothing to run (the window relaunches from
+/// its `.desktop` entry instead), no empty label and no label without a
+/// command. Done at load rather than at materialize so a carried-forward record
+/// heals on the next write too.
+fn clean_relaunch_command(mut entry: SessionEntry) -> SessionEntry {
+    let label = entry.relaunch_label.take();
+    let command = entry.relaunch_command.take().and_then(|argv| {
+        let command = RelaunchCommand::new(argv, label);
+        if command.is_none() {
+            tracing::warn!(
+                "session store: ignoring the empty relaunch command of '{}'",
+                entry.app_id
+            );
+        }
+        command
+    });
+    (entry.relaunch_command, entry.relaunch_label) = relaunch_fields(command);
+    entry
 }
 
 /// The canvas range `msg camera` and bookmarks may point the view at.
@@ -846,6 +887,8 @@ mod tests {
             origin: Origin::Explicit,
             csd: false,
             focused: false,
+            relaunch_command: None,
+            relaunch_label: None,
         }
     }
 

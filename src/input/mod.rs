@@ -38,7 +38,9 @@ use self::constraint::{
     ConstraintKind, activate_constraint, deactivate_constraint, find_constraint,
 };
 use crate::decorations::{DecorationHit, DecorationKey};
-use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
+use crate::state::{
+    DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow, cursor_edge_pan_velocity,
+};
 use driftwm::canvas::{
     CanvasPos, ScreenPos, clamp_to_output, screen_space_focus_loc, screen_to_canvas,
 };
@@ -111,64 +113,12 @@ pub(crate) enum PinnedChrome {
     Miss,
 }
 
-/// Constant-speed edge-pan velocity for the bare cursor: a steady glide
-/// whenever the cursor sits within `zone` px of an edge of the *usable* area
-/// (output minus layer-shell exclusive zones), directed away from the edge(s)
-/// it's near. Measuring from the usable area rather than the raw output keeps
-/// the pan zone reachable below a bar that reserves an exclusive zone — against
-/// the raw output, a bar taller than `zone` swallows that edge's zone entirely
-/// and panning toward it becomes impossible. Unlike the window-drag joystick
-/// curve, the magnitude does not ramp with depth — so the speed stays the same
-/// no matter how hard the cursor is pushed into the edge. Diagonals are
-/// normalized so a corner doesn't pan √2 faster. Returns `None` outside the
-/// zone.
-fn cursor_edge_pan_velocity(
-    screen_pos: Point<f64, Logical>,
-    usable: smithay::utils::Rectangle<i32, Logical>,
-    zone: f64,
-    speed: f64,
-) -> Option<Point<f64, Logical>> {
-    let usable_x = usable.loc.x as f64;
-    let usable_y = usable.loc.y as f64;
-    let usable_right = usable_x + usable.size.w as f64;
-    let usable_bottom = usable_y + usable.size.h as f64;
-
-    // Outside the usable area (e.g. over a bar's reserved space) the distances
-    // below go negative, which would read as "even deeper in the zone" and pan.
-    if screen_pos.x < usable_x
-        || screen_pos.x > usable_right
-        || screen_pos.y < usable_y
-        || screen_pos.y > usable_bottom
-    {
-        return None;
-    }
-
-    let dist_left = screen_pos.x - usable_x;
-    let dist_right = usable_right - screen_pos.x;
-    let dist_top = screen_pos.y - usable_y;
-    let dist_bottom = usable_bottom - screen_pos.y;
-
-    let mut vx: f64 = 0.0;
-    let mut vy: f64 = 0.0;
-    if dist_left < zone {
-        vx -= 1.0;
-    }
-    if dist_right < zone {
-        vx += 1.0;
-    }
-    if dist_top < zone {
-        vy -= 1.0;
-    }
-    if dist_bottom < zone {
-        vy += 1.0;
-    }
-
-    let len = (vx * vx + vy * vy).sqrt();
-    if len == 0.0 {
-        return None;
-    }
-    Some(Point::from((vx / len * speed, vy / len * speed)))
-}
+/// The pick an absolute motion dispatched to, and the canvas position it was
+/// made at.
+pub(crate) type DispatchedMotion = (
+    Option<(FocusTarget, Point<f64, Logical>)>,
+    Point<f64, Logical>,
+);
 
 /// Map an absolute-position event into `output`-local screen space, honouring
 /// the output's rotation.
@@ -770,7 +720,7 @@ impl DriftWm {
         let is_widget = window
             .wl_surface()
             .and_then(|s| driftwm::config::applied_rule(&s))
-            .is_some_and(|r| r.widget);
+            .is_some_and(|r| r.is_widget());
         if is_widget {
             return;
         }
@@ -985,6 +935,13 @@ impl DriftWm {
     /// The tool of the pen that owns the seat pointer, if one does.
     pub(crate) fn pointer_pen_tool(&self) -> Option<TabletToolHandle<DriftWm>> {
         self.seat.tablet_seat().get_tool(self.pointer_pen.as_ref()?)
+    }
+
+    /// Whether the pointer sits where the pen's tool is.
+    pub(crate) fn pointer_at_pen(&self) -> bool {
+        self.pointer_pen_tool()
+            .and_then(|tool| tool.current_location())
+            == Some(self.seat.get_pointer().unwrap().current_location())
     }
 
     /// `under` as `wl_pointer` may see it: a client with the pen's tool bound
@@ -1230,9 +1187,19 @@ impl DriftWm {
         // viewport the user is looking around in. A pull it holds back still
         // stamps the view, so a later restore re-checks only what moves after
         // it, never the navigation's own move.
+        //
+        // The third keeps a hidden cursor out of it: there sloppy focus would
+        // *follow* a pointer nobody is steering. Touch hides the cursor and
+        // leaves it parked, so a camera move by any device — a finger pan or
+        // pinch, the keyboard, IPC, the wheel, the trackpad — slides windows
+        // under that stale spot, and the keyboard would chase an invisible
+        // cursor. Touch focuses by the touch itself, on any touch on window
+        // content. Pointer motion, a pen or the lock clears the hidden flag (a
+        // button press does not), and motion hovers at the cursor on the same
+        // event.
         let view = Some((self.camera(), self.zoom()));
         if self.hover_viewport != view {
-            if self.hover_follows_camera {
+            if self.hover_follows_camera && !self.cursor.hidden_by_touch {
                 self.maybe_hover_focus(canvas_pos);
             } else {
                 self.hover_viewport = view;
@@ -1299,9 +1266,10 @@ impl DriftWm {
 
     /// The shared tail of every absolute motion that moves the seat pointer:
     /// focus cascade, pick promotion, dispatch, and the per-motion side
-    /// effects, in the order they have to run. Returns the pick, which the
-    /// tablet path forwards on tablet-v2; it is not what `wl_pointer` saw,
-    /// since a pen withholds that from a client that takes the tool.
+    /// effects, in the order they have to run. Returns the pick and the canvas
+    /// position it was made at, for the tablet path to forward on tablet-v2.
+    /// The pick is not what `wl_pointer` saw, since a pen withholds that from
+    /// a client that takes the tool.
     ///
     /// Both callers route through here on purpose: a second copy of this
     /// sequence silently falls behind it.
@@ -1309,16 +1277,22 @@ impl DriftWm {
         &mut self,
         output: &smithay::output::Output,
         screen_pos: Point<f64, smithay::utils::Logical>,
-        canvas_pos: Point<f64, smithay::utils::Logical>,
+        mut canvas_pos: Point<f64, smithay::utils::Logical>,
         serial: Serial,
         time: u32,
-    ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+    ) -> DispatchedMotion {
         let pointer = self.seat.get_pointer().unwrap();
         let old_focus = pointer.current_focus();
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.frame(self);
         self.update_decoration_cursor(canvas_pos);
@@ -1326,7 +1300,7 @@ impl DriftWm {
         self.check_hot_corners(output, screen_pos);
         self.maybe_hover_focus(canvas_pos);
         self.refresh_cursor_edge_pan();
-        under
+        (under, canvas_pos)
     }
 
     /// Handle relative pointer motion (libinput mice/trackpads).
@@ -1484,7 +1458,7 @@ impl DriftWm {
             let os = crate::state::output_state(&target_output);
             (os.camera, os.zoom)
         };
-        let canvas_pos =
+        let mut canvas_pos =
             driftwm::canvas::screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
 
         let prev_focused_output = self.focused_output.clone();
@@ -1496,7 +1470,7 @@ impl DriftWm {
         // so zwp_relative_pointer clients agree with wl_pointer about the target
         // surface — otherwise relative motion lands on a window underneath a
         // layer surface while wl_pointer.motion lands on the layer.
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
 
         // Reject a confined move that would leave the surface or its region:
         // forward only the relative delta (the app still tracks motion) and hold
@@ -1546,6 +1520,12 @@ impl DriftWm {
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.relative_motion(
             self,
@@ -1572,9 +1552,7 @@ impl DriftWm {
     /// it. (A per-motion latch goes stale the instant the cursor stops, so a
     /// resting cursor would keep whatever speed the last motion event sampled,
     /// while a continuously-pushed one stays at full speed: pushing felt
-    /// faster.) The speed is constant within the zone, not ramped by depth, so
-    /// pushing deeper never speeds it up either — a steady glide, like a game's
-    /// screen-edge scroll.
+    /// faster.)
     ///
     /// Only the output the cursor is on is ever armed; every other output is
     /// disarmed, so a monitor the cursor leaves stops panning immediately
@@ -1659,6 +1637,7 @@ impl DriftWm {
             screen_pos,
             usable,
             self.config.edge_pan_cursor_zone,
+            self.config.edge_pan_min,
             self.config.edge_pan_max,
         );
         self.update_edge_pan_request(&output, velocity, screen_pos);
@@ -1849,33 +1828,39 @@ impl DriftWm {
     /// affordance, and the scroll fallback so the three agree on exactly what a
     /// click below the threshold hits and where the affordance appears. Pinned,
     /// fullscreen and widget windows are excluded (the walk skips pins and
-    /// off-output fullscreen; `is_canvas_window` rejects the rest).
+    /// off-output fullscreen; `is_canvas_window` rejects the rest, including
+    /// the movable widget `draggable_element_under` offers to gestures), so a
+    /// widget stays interactive below the threshold.
     pub(crate) fn pick_target_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<PickTarget> {
-        match self.draggable_element_under(canvas_pos)? {
+        match self
+            .draggable_element_under(canvas_pos)
+            .filter(|e| self.is_canvas_window(e))?
+        {
             StageWindow::Suspended(s) => Some(PickTarget::Suspended(s.id)),
             StageWindow::Client(w) => Some(PickTarget::Client(w)),
         }
     }
 
     /// The stage element a move or resize gesture at `canvas_pos` may drag — a
-    /// client window or a suspended stand-in. Shared by the trackpad and touch
-    /// paths of both. Screen-pinned windows are *not* resolved here; they
-    /// hit-test in screen space and each caller checks `pinned_owner_under`
-    /// first.
+    /// client window, a `widget = "movable"` one included, or a suspended
+    /// stand-in. Shared by the trackpad and touch paths of both. Screen-pinned
+    /// windows are *not* resolved here; they hit-test in screen space and each
+    /// caller checks `pinned_owner_under` first.
     ///
     /// Pinned is a *skip* inside the walk — a pinned window's stale canvas rect
-    /// never masks what is really rendered beneath it. Widget and fullscreen are
-    /// *stops* via the canvas gate: either one on top makes the gesture find
-    /// nothing rather than reaching through to the window underneath.
+    /// never masks what is really rendered beneath it. An immovable widget
+    /// (`widget = true`, not `"movable"`) and fullscreen are *stops* via
+    /// the movable-window gate: either one on top makes the gesture find nothing
+    /// rather than reaching through to the window underneath.
     pub(crate) fn draggable_element_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<StageWindow> {
         let (element, _) = self.topmost_under(canvas_pos, |_, _| true)?;
-        self.is_canvas_window(&element).then_some(element)
+        self.is_movable_window(&element).then_some(element)
     }
 
     /// The screen-pinned window whose content — popups and subsurfaces
@@ -1971,7 +1956,7 @@ impl DriftWm {
             }
             let rule = driftwm::config::applied_rule(&wl_surface);
             if let Some(want_widget) = widget_filter {
-                let is_widget = rule.as_ref().is_some_and(|r| r.widget);
+                let is_widget = rule.as_ref().is_some_and(|r| r.is_widget());
                 if is_widget != want_widget {
                     continue;
                 }
@@ -2015,9 +2000,9 @@ impl DriftWm {
                 // rect. Catches Zed-class clients that drop their own edge handles
                 // on seeing our Tiled hint. Clients that kept their handles
                 // (Brave, Nautilus) own the inside; we own the outside — no overlap.
-                let is_widget = rule.as_ref().is_some_and(|r| r.widget);
+                let immovable = rule.as_ref().is_some_and(|r| r.widget_is_immovable());
                 let is_fullscreen = self.is_window_fullscreen(window);
-                if !is_widget
+                if !immovable
                     && !is_fullscreen
                     && crate::decorations::resize_edge_at(pos, loc, size, 0, border_width).is_some()
                 {
@@ -2111,9 +2096,9 @@ impl DriftWm {
                     return None;
                 }
             } else {
-                let is_widget =
-                    driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget);
-                if !is_widget
+                let immovable = driftwm::config::applied_rule(&wl_surface)
+                    .is_some_and(|r| r.widget_is_immovable());
+                if !immovable
                     && crate::decorations::resize_edge_at(
                         screen_pos,
                         p.screen_pos,
@@ -2196,10 +2181,10 @@ impl DriftWm {
                     return PinnedChrome::Hit(window.clone(), DecorationHit::ResizeBorder(edge));
                 }
             } else {
-                let is_widget =
-                    driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget);
+                let immovable = driftwm::config::applied_rule(&wl_surface)
+                    .is_some_and(|r| r.widget_is_immovable());
                 if self.config.resize_on_border
-                    && !is_widget
+                    && !immovable
                     && let Some(edge) =
                         crate::decorations::resize_edge_at(screen_pos, loc, size, 0, border_width)
                 {
@@ -2512,7 +2497,7 @@ impl DriftWm {
         // point actually in the margin — the walks that call this visit every
         // window on every pointer motion.
         let edge = crate::decorations::resize_edge_at(pos, loc, size, 0, border_width)?;
-        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget)
+        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget_is_immovable())
             || self.is_window_fullscreen(window)
         {
             return None;
@@ -2610,15 +2595,18 @@ impl DriftWm {
         if crate::decorations::title_bar_contains(pos, loc, size.w, bar) {
             return Some(DecorationHit::TitleBar);
         }
-        // Body: the content rect below the title bar. A centered label sub-rect
-        // relaunches; the rest focuses + raises.
+        // Body: the content rect below the title bar. The centered label and the
+        // relaunch line under it relaunch; the rest focuses + raises.
         let in_body = pos.x >= loc.x as f64
             && pos.x < (loc.x + size.w) as f64
             && pos.y >= loc.y as f64
             && pos.y < (loc.y + size.h) as f64;
         if in_body {
-            let label = s.chrome.borrow().label_rect;
-            if let Some(r) = label {
+            let chrome = s.chrome.borrow();
+            for r in [chrome.label_rect, chrome.relaunch_line_rect]
+                .into_iter()
+                .flatten()
+            {
                 let lx = (loc.x + r.loc.x) as f64;
                 let ly = (loc.y + r.loc.y) as f64;
                 if pos.x >= lx

@@ -5,12 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use driftwm::config::{Action, Direction, parse_action};
+use driftwm::config::{Action, BTN_LEFT, Direction, parse_action};
 use driftwm::session::{self, SessionEnvelope};
 use smithay::utils::{Logical, Point};
 
+use super::input_backend::{FakeDevice, click};
 use super::real::TempDir;
-use super::{Fixture, TICK, adopt_last_configure, config, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, TICK, adopt_last_configure, config, is_activated, map_window, settle, window_by_app_id,
+};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 
@@ -253,6 +256,61 @@ fn move_to_bookmark_refuses_a_pinned_window() {
         .execute_action(&Action::MoveToBookmark("b".into()));
     // The pinned window is left in screen space, not re-mapped onto the canvas.
     assert!(f.state().is_pinned(&window));
+}
+
+/// A movable widget moves to a bookmark like any window and keeps a widget's
+/// standing: no xdg `Activated` hint, which `msg move` never hands one either.
+#[test]
+fn move_to_bookmark_leaves_a_focused_widget_unactivated() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "widget", (400, 300));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    f.state().with_output_state(|os| {
+        os.zoom = 1.0;
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom_target = None;
+    });
+    f.state()
+        .map_window(widget.clone(), Point::from((100, 100)), false);
+    click(
+        &mut f,
+        &FakeDevice::mouse(),
+        Point::from((300.0, 250.0)),
+        BTN_LEFT,
+    );
+    assert_eq!(
+        f.state().focused_window().as_ref(),
+        Some(&widget),
+        "test setup bug: the click must focus the widget"
+    );
+    assert!(
+        !is_activated(&widget),
+        "focusing a widget does not activate it"
+    );
+
+    f.state().bookmarks.insert("b".into(), [300.0, -200.0]);
+    f.state()
+        .execute_action(&Action::MoveToBookmark("b".into()));
+
+    let loc = f.state().stage.position_of(&widget).unwrap();
+    assert_eq!(
+        driftwm::canvas::internal_to_rule(loc, widget.geometry().size),
+        (300, -200),
+        "the widget moved to the bookmark"
+    );
+    assert!(
+        !is_activated(&widget),
+        "the move did not activate the widget"
+    );
 }
 
 #[test]

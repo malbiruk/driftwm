@@ -77,7 +77,13 @@ impl FakeDevice {
     }
 
     pub fn touchscreen() -> Self {
-        Self::new("fake-touchscreen", &[DeviceCapability::Touch])
+        Self::touchscreen_named("fake-touchscreen")
+    }
+
+    /// A touchscreen under a chosen name: device-name routing
+    /// (`[[input.touch.devices]]`) needs touchscreens that differ by name.
+    pub fn touchscreen_named(name: &str) -> Self {
+        Self::new(name, &[DeviceCapability::Touch])
     }
 
     pub fn keyboard() -> Self {
@@ -251,14 +257,20 @@ impl PointerMotionEvent<FakeInput> for FakeRelativeEvent {
 pub struct FakeAxisEvent {
     device: FakeDevice,
     source: AxisSource,
-    amount: f64,
+    /// Per axis, horizontal first. `None` is an axis the event did not carry
+    /// at all, which libinput distinguishes from a delta of zero — and so does
+    /// the liftoff cap, which counts each axis's samples separately.
+    amount: (Option<f64>, Option<f64>),
     v120: Option<f64>,
     time: u32,
 }
 
 impl PointerAxisEvent<FakeInput> for FakeAxisEvent {
     fn amount(&self, axis: Axis) -> Option<f64> {
-        (axis == Axis::Vertical).then_some(self.amount)
+        match axis {
+            Axis::Horizontal => self.amount.0,
+            _ => self.amount.1,
+        }
     }
 
     fn amount_v120(&self, axis: Axis) -> Option<f64> {
@@ -649,10 +661,11 @@ fn assert_on_viewport(f: &mut Fixture, screen: Point<f64, Logical>) {
 ///
 /// Touch resolves its output from the *device* instead
 /// (`DriftWm::touch_output_for_device`), so with more than one output this can
-/// answer for the wrong viewport; every scenario so far has one, where the two
-/// agree. This is also the inverse of the mapping under test, so it can only
-/// aim a scenario, never confirm the mapping — `input_dispatch` has a scenario
-/// that checks that from hand-computed numbers.
+/// answer for the wrong viewport: a multi-output touch scenario either keeps
+/// the outputs' cameras and sizes identical or reports screen positions
+/// directly ([`touch_down_screen_at`]). This is also the inverse of the mapping
+/// under test, so it can only aim a scenario, never confirm the mapping —
+/// `input_dispatch` has a scenario that checks that from hand-computed numbers.
 fn screen_of(f: &mut Fixture, canvas: Point<f64, Logical>) -> Point<f64, Logical> {
     let camera = f.state().camera();
     let zoom = f.state().zoom();
@@ -767,6 +780,17 @@ pub fn click(f: &mut Fixture, device: &FakeDevice, at: Point<f64, Logical>, butt
 }
 
 fn axis(f: &mut Fixture, device: &FakeDevice, source: AxisSource, amount: f64, v120: Option<f64>) {
+    axis_at(f, device, source, (None, Some(amount)), v120, next_time());
+}
+
+pub fn axis_at(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    source: AxisSource,
+    amount: (Option<f64>, Option<f64>),
+    v120: Option<f64>,
+    time: u32,
+) {
     f.state()
         .process_input_event::<FakeInput>(InputEvent::PointerAxis {
             event: FakeAxisEvent {
@@ -774,7 +798,7 @@ fn axis(f: &mut Fixture, device: &FakeDevice, source: AxisSource, amount: f64, v
                 source,
                 amount,
                 v120,
-                time: next_time(),
+                time,
             },
         });
 }
@@ -793,30 +817,97 @@ pub fn trackpad_scroll(f: &mut Fixture, device: &FakeDevice) {
     axis(f, device, AxisSource::Finger, 15.0, None);
 }
 
+/// A finger-scroll frame with each axis and the timestamp spelled out.
+///
+/// `None` for an axis is an event that did not carry it, the case the liftoff
+/// cap counts separately — a sideways spike must not be measured against
+/// frames that were purely vertical. The time is pinned because `next_time` is
+/// a process-global counter: two "consecutive" frames can land arbitrarily far
+/// apart once other tests run in parallel, and past the cap's idle threshold
+/// that reads as the fingers having stopped.
+pub fn trackpad_scroll_axes_at(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    amount: (Option<f64>, Option<f64>),
+    time: u32,
+) {
+    axis_at(f, device, AxisSource::Finger, amount, None, time);
+}
+
+/// Lift both fingers off the trackpad at a pinned time, the counterpart of
+/// [`trackpad_scroll_axes_at`] — libinput marks the end of a finger scroll
+/// with an event carrying no distance.
+pub fn trackpad_scroll_lift_at(f: &mut Fixture, device: &FakeDevice, time: u32) {
+    axis_at(f, device, AxisSource::Finger, (None, Some(0.0)), None, time);
+}
+
 /// Put one finger down on canvas-space `at`.
 pub fn touch_down(f: &mut Fixture, at: Point<f64, Logical>, slot: u32) {
     let screen = screen_of(f, at);
-    f.state()
-        .process_input_event::<FakeInput>(InputEvent::TouchDown {
-            event: FakeTouchDownEvent {
-                device: FakeDevice::touchscreen(),
-                screen,
-                slot: TouchSlot::from(Some(slot)),
-                time: next_time(),
-            },
-        });
+    touch_down_screen_at(f, screen, slot, next_time());
 }
 
 /// Move the finger holding `slot` to canvas-space `at`.
 pub fn touch_motion(f: &mut Fixture, at: Point<f64, Logical>, slot: u32) {
     let screen = screen_of(f, at);
+    touch_motion_screen_at(f, screen, slot, next_time());
+}
+
+/// Put one finger down at the raw screen position `at`, with the timestamp
+/// pinned. Screen positions, not canvas ones: the canvas-space pair above
+/// re-derives screen points from the live camera, which a pan in progress
+/// invalidates between events — a scenario driving a drag across its own
+/// camera moves reports screen positions directly, as a touchscreen does.
+/// The timestamp is an argument for the same reason as
+/// [`pointer_relative_motion_at`]'s: the fake clock's 1 ms step reads a
+/// multi-event drag at many times real speed, and the velocity the drag
+/// banks comes back as a coast of thousands of pixels.
+pub fn touch_down_screen_at(f: &mut Fixture, at: Point<f64, Logical>, slot: u32, time_ms: u32) {
+    touch_down_screen_from(f, &FakeDevice::touchscreen(), at, slot, time_ms);
+}
+
+/// [`touch_down_screen_at`] from a chosen touchscreen.
+pub fn touch_down_screen_from(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    at: Point<f64, Logical>,
+    slot: u32,
+    time_ms: u32,
+) {
+    assert_on_viewport(f, at);
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::TouchDown {
+            event: FakeTouchDownEvent {
+                device: device.clone(),
+                screen: at,
+                slot: TouchSlot::from(Some(slot)),
+                time: time_ms,
+            },
+        });
+}
+
+/// Move the finger holding `slot` to the raw screen position `at`, with the
+/// timestamp pinned (see [`touch_down_screen_at`]).
+pub fn touch_motion_screen_at(f: &mut Fixture, at: Point<f64, Logical>, slot: u32, time_ms: u32) {
+    touch_motion_screen_from(f, &FakeDevice::touchscreen(), at, slot, time_ms);
+}
+
+/// [`touch_motion_screen_at`] from a chosen touchscreen.
+pub fn touch_motion_screen_from(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    at: Point<f64, Logical>,
+    slot: u32,
+    time_ms: u32,
+) {
+    assert_on_viewport(f, at);
     f.state()
         .process_input_event::<FakeInput>(InputEvent::TouchMotion {
             event: FakeTouchMotionEvent {
-                device: FakeDevice::touchscreen(),
-                screen,
+                device: device.clone(),
+                screen: at,
                 slot: TouchSlot::from(Some(slot)),
-                time: next_time(),
+                time: time_ms,
             },
         });
 }

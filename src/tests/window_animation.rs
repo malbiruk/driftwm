@@ -5648,7 +5648,7 @@ fn unpinning_at_zoom_half_shrinks_from_the_pin_site_to_the_canvas_rect() {
 }
 
 /// At zoom 1 the pin site and the pre-toggle canvas rect coincide exactly, so
-/// the toggle is visually a no-op — no special-cased skip, just seed == target.
+/// pinning is visually a no-op — no special-cased skip, just seed == target.
 #[test]
 fn pin_toggle_at_zoom_one_is_visually_a_no_op() {
     let mut f = Fixture::new();
@@ -5728,6 +5728,48 @@ fn a_late_fit_ack_after_a_pin_toggle_resizes_the_pin_entry_live() {
         0,
         "the pin entry's target flipped to the new live size and converged \
          there, rather than stalling on the pre-fit one"
+    );
+}
+
+/// The unpin's seed is the pinned picture read before the pin entry is
+/// cancelled: an unpin while that entry still draws the old size must arm its
+/// own entry, since the live rect it lands on differs on screen.
+#[test]
+fn unpinning_while_the_pin_entry_lags_the_live_size_arms_an_entry() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    reset_view(&mut f);
+    f.state()
+        .map_window(window.clone(), Point::from((600, 400)), false);
+    let eid = element_id(&mut f, &window);
+    tick_until_settled(&mut f);
+
+    f.state().fit_window(&window);
+    let pre_fit_size = window.geometry().size;
+    f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(f.state().is_pinned(&window), "the toggle pinned the window");
+
+    f.double_roundtrip(id);
+    super::adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+    assert_ne!(
+        window.geometry().size,
+        pre_fit_size,
+        "precondition: the late ack changed the live size under the pin entry"
+    );
+
+    f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(
+        !f.state().is_pinned(&window),
+        "the toggle unpinned the window"
+    );
+    assert_eq!(
+        f.state().window_animations.geometry_space(eid),
+        Some(AnimSpace::Canvas),
+        "the pinned picture differs from the landed rect, so an entry is armed"
     );
 }
 

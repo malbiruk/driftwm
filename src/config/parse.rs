@@ -63,7 +63,8 @@ pub fn parse_key_combo(s: &str, mod_key: ModKey) -> Result<KeyCombo, String> {
 }
 
 /// Parse a mouse binding string like "Mod+Shift+Left" into a MouseBinding.
-/// Last segment is the trigger: Left, Right, Middle, TrackpadScroll, WheelScroll.
+/// Last segment is the trigger: left, right, middle, back, forward,
+/// trackpad-scroll, wheel-scroll, wheel-up or wheel-down.
 pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, String> {
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
     if parts.is_empty() {
@@ -74,14 +75,14 @@ pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, Str
     let mods = parse_modifiers(modifier_parts, mod_key)?;
 
     let trigger = match trigger_name.to_lowercase().as_str() {
-        "left" => MouseTrigger::Button(BTN_LEFT),
-        "right" => MouseTrigger::Button(BTN_RIGHT),
-        "middle" => MouseTrigger::Button(BTN_MIDDLE),
         "trackpad-scroll" => MouseTrigger::TrackpadScroll,
         "wheel-scroll" => MouseTrigger::WheelScroll,
         "wheel-up" => MouseTrigger::WheelUp,
         "wheel-down" => MouseTrigger::WheelDown,
-        other => return Err(format!("unknown mouse trigger: {other}")),
+        other => match MOUSE_BUTTONS.iter().find(|&&(name, _)| name == other) {
+            Some(&(_, code)) => MouseTrigger::Button(code),
+            None => return Err(format!("unknown mouse trigger: {other}")),
+        },
     };
 
     Ok(MouseBinding {

@@ -47,7 +47,7 @@ use smithay::{
         xdg_foreign::XdgForeignState,
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use super::{
@@ -380,6 +380,9 @@ impl DriftWm {
             deferred_views: HashMap::new(),
             held_action: None,
             wheel_notch_accum: 0.0,
+            scroll_window: VecDeque::new(),
+            scroll_window_time: None,
+            scroll_last_frame: None,
             tap: TapTracker::default(),
             pending_tap_action: None,
             suppressed_keys: HashSet::new(),
@@ -407,6 +410,7 @@ impl DriftWm {
             active_outputs: HashSet::new(),
             redraws_needed: HashSet::new(),
             frames_pending: HashSet::new(),
+            rejected_flip_retried: HashSet::new(),
             estimated_vblank_timers: HashMap::new(),
             fence_failures: HashMap::new(),
             lock_confirm_timer: None,
@@ -433,6 +437,9 @@ impl DriftWm {
             hot_corner_latch: None,
             pending_click_navigate: None,
             pending_pick: None,
+            held_back_press: None,
+            replaying_press: false,
+            unsent_buttons: HashSet::new(),
             click_navigate_timer: None,
             errors: init_errors,
             cursor_edge_pan: edge_pan_cursor,
