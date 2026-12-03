@@ -26,7 +26,7 @@ pub(crate) struct EdgePanDelay {
 /// from its edge in proportion to its own depth into the zone, times a speed
 /// that rises quadratically from `speed_min` with the nearest edge's depth, and
 /// a diagonal is capped at that speed. `None` outside the zone, and for a zone
-/// of 0 or less.
+/// of 0 or less or one that is not finite.
 pub(crate) fn edge_pan_velocity(
     screen_pos: Point<f64, Logical>,
     area: Rectangle<f64, Logical>,
@@ -35,8 +35,9 @@ pub(crate) fn edge_pan_velocity(
     speed_max: f64,
 ) -> Option<Point<f64, Logical>> {
     // Every depth below divides by the zone: at 0 a position past the edge comes
-    // out NaN, and nothing between here and the camera filters it.
-    if zone <= 0.0 {
+    // out NaN, and under an infinite zone every position does (inf / inf).
+    // Nothing between here and the camera filters a NaN.
+    if zone <= 0.0 || !zone.is_finite() {
         return None;
     }
 
@@ -71,7 +72,9 @@ pub(crate) fn edge_pan_velocity(
         vy += speed * ((zone - dist_bottom) / zone);
     }
 
-    // Normalize diagonal so it doesn't go √2 faster
+    // Keeps a deep corner from exceeding `speed`. Below a depth of ~0.71 on both
+    // axes the two pushes stay under the cap, so a corner there still runs up to
+    // √2 faster than an edge at the same depth.
     let len = (vx * vx + vy * vy).sqrt();
     if len > speed {
         vx = vx / len * speed;
@@ -109,7 +112,17 @@ pub(crate) fn cursor_edge_pan_velocity(
         return None;
     }
 
-    edge_pan_velocity(screen_pos, usable, zone, speed_min, speed_max)
+    // The pointer stops on the output's last pixel, one short of the far edge,
+    // so measure the right and bottom edges to that pixel or a cursor pushed
+    // against them never reaches the ramp's top.
+    let reachable = Rectangle::new(
+        usable.loc,
+        Size::from((
+            (usable.size.w - 1.0).max(0.0),
+            (usable.size.h - 1.0).max(0.0),
+        )),
+    );
+    edge_pan_velocity(screen_pos, reachable, zone, speed_min, speed_max)
 }
 
 impl DriftWm {
@@ -369,9 +382,51 @@ mod tests {
         assert_eq!(v, None);
     }
 
+    /// No bar, then a bar on the top, left, right and bottom in turn.
+    fn usable_areas() -> [Rectangle<i32, Logical>; 5] {
+        [
+            usable(),
+            Rectangle::new((0, 40).into(), (1000, 760).into()),
+            Rectangle::new((60, 0).into(), (940, 800).into()),
+            Rectangle::new((0, 0).into(), (940, 800).into()),
+            Rectangle::new((0, 0).into(), (1000, 760).into()),
+        ]
+    }
+
+    #[test]
+    fn cursor_pan_on_the_right_edges_last_pixel_is_speed_max() {
+        for usable in usable_areas() {
+            let x = usable.loc.x + usable.size.w - 1;
+            let y = usable.loc.y + usable.size.h / 2;
+            let pos = Point::from((x as f64, y as f64));
+            let v = cursor_edge_pan_velocity(pos, usable, ZONE, MIN, MAX).unwrap();
+            assert!(
+                (v.x - MAX).abs() < 1e-9 && v.y == 0.0,
+                "{usable:?}: velocity {v:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_pan_on_the_bottom_edges_last_pixel_is_speed_max() {
+        for usable in usable_areas() {
+            let x = usable.loc.x + usable.size.w / 2;
+            let y = usable.loc.y + usable.size.h - 1;
+            let pos = Point::from((x as f64, y as f64));
+            let v = cursor_edge_pan_velocity(pos, usable, ZONE, MIN, MAX).unwrap();
+            assert!(
+                v.x == 0.0 && (v.y - MAX).abs() < 1e-9,
+                "{usable:?}: velocity {v:?}"
+            );
+        }
+    }
+
     #[test]
     fn cursor_pan_with_a_zero_zone_never_pans() {
-        let v = cursor_edge_pan_velocity(Point::from((0.0, 400.0)), usable(), 0.0, MIN, MAX);
+        // Inside the usable area by the rejection's count, yet 1 px past the
+        // last pixel the ramp measures to: a negative distance a zero zone would
+        // divide into NaN.
+        let v = cursor_edge_pan_velocity(Point::from((1000.0, 400.0)), usable(), 0.0, MIN, MAX);
         assert_eq!(v, None);
     }
 
@@ -379,6 +434,13 @@ mod tests {
     fn shared_pan_with_a_zero_zone_and_a_position_off_the_area_is_none_not_nan() {
         let area = Rectangle::from_size((1000.0, 800.0).into());
         let v = edge_pan_velocity(Point::from((-5.0, 400.0)), area, 0.0, MIN, MAX);
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn shared_pan_with_an_infinite_zone_is_none_not_nan() {
+        let area = Rectangle::from_size((1000.0, 800.0).into());
+        let v = edge_pan_velocity(Point::from((500.0, 400.0)), area, f64::INFINITY, MIN, MAX);
         assert_eq!(v, None);
     }
 
