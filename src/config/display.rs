@@ -158,3 +158,64 @@ impl fmt::Display for MouseBinding {
         self.trigger.fmt(f)
     }
 }
+
+impl fmt::Display for GestureTrigger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (fingers, kind) = match *self {
+            GestureTrigger::Swipe { fingers } => (fingers, "swipe"),
+            GestureTrigger::SwipeUp { fingers } => (fingers, "swipe-up"),
+            GestureTrigger::SwipeDown { fingers } => (fingers, "swipe-down"),
+            GestureTrigger::SwipeLeft { fingers } => (fingers, "swipe-left"),
+            GestureTrigger::SwipeRight { fingers } => (fingers, "swipe-right"),
+            GestureTrigger::DoubletapSwipe { fingers } => (fingers, "doubletap-swipe"),
+            GestureTrigger::Pinch { fingers } => (fingers, "pinch"),
+            GestureTrigger::PinchIn { fingers } => (fingers, "pinch-in"),
+            GestureTrigger::PinchOut { fingers } => (fingers, "pinch-out"),
+            GestureTrigger::Hold { fingers } => (fingers, "hold"),
+            GestureTrigger::Tap { fingers } => (fingers, "tap"),
+            GestureTrigger::Doubletap { fingers } => (fingers, "doubletap"),
+            GestureTrigger::HoldSwipe { fingers } => (fingers, "hold-swipe"),
+            GestureTrigger::DoubletapHoldSwipe { fingers } => (fingers, "doubletap-hold-swipe"),
+        };
+        write!(f, "{fingers}-finger-{kind}")
+    }
+}
+
+impl fmt::Display for GestureBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_modifier_prefix(f, &self.modifiers)?;
+        self.trigger.fmt(f)
+    }
+}
+
+impl fmt::Display for ContinuousAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ContinuousAction::PanViewport => "pan-viewport",
+            ContinuousAction::Zoom => "zoom",
+            ContinuousAction::MoveWindow => "move-window",
+            ContinuousAction::MoveSnappedWindows => "move-snapped-windows",
+            ContinuousAction::ResizeWindow => "resize-window",
+            ContinuousAction::ResizeWindowSnapped => "resize-window-snapped",
+        })
+    }
+}
+
+impl fmt::Display for ThresholdAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ThresholdAction::CenterNearest => f.write_str("center-nearest"),
+            ThresholdAction::FocusNearest => f.write_str("focus-nearest"),
+            ThresholdAction::Fixed(action) => action.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for GestureConfigEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GestureConfigEntry::Continuous(action) => action.fmt(f),
+            GestureConfigEntry::Threshold(action) => action.fmt(f),
+        }
+    }
+}

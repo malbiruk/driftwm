@@ -24,14 +24,14 @@ pub enum Msg {
     ///
     /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"windows":[..],"outputs":[..]}}}`.
     State,
-    /// List the effective keybindings: built-in defaults merged with the config.
+    /// List the effective bindings: built-in defaults merged with the config.
     ///
-    /// Prints keyboard, tap and mouse bindings in config syntax; mouse
-    /// bindings are tagged with the `[mouse.*]` context they live in. Reflects the config as
-    /// currently loaded, including hot reloads. Gesture and touch bindings are
-    /// not listed.
+    /// Prints keyboard, tap, mouse, gesture and touch bindings in config syntax;
+    /// mouse, gesture and touch bindings limited to one context are tagged
+    /// `[on-window]` or `[on-canvas]`. Reflects the config as currently loaded,
+    /// including hot reloads.
     ///
-    /// `--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..]}}}`.
+    /// `--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..],"gestures":[..],"touch":[..]}}}`.
     Bindings,
     /// Stream state snapshots as they change (one JSON line per event with --json).
     ///
@@ -667,6 +667,8 @@ fn print_bindings(info: &BindingsInfo) {
         ("keys", &info.keys),
         ("taps", &info.taps),
         ("mouse", &info.mouse),
+        ("gestures", &info.gestures),
+        ("touch", &info.touch),
     ];
     for (name, bindings) in sections {
         println!("{name}");

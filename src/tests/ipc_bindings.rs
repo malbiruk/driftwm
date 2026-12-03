@@ -1,5 +1,5 @@
-//! The IPC `bindings` verb: the effective key, tap and mouse bindings, in
-//! config syntax, after defaults and the user's config are merged.
+//! The IPC `bindings` verb: the effective key, tap, mouse, gesture and touch
+//! bindings, in config syntax, after defaults and the user's config are merged.
 
 use super::{Fixture, config};
 use crate::ipc::dispatch;
@@ -54,8 +54,15 @@ fn user_bindings_override_defaults_and_none_unbinds() {
 
 #[test]
 fn disabled_default_categories_are_absent() {
-    let mut f = Fixture::with_config(config("[bindings]\ndisable_defaults = [\"keys\"]\n"));
-    assert!(bindings(&mut f).keys.is_empty());
+    let mut f = Fixture::with_config(config(
+        "[bindings]\ndisable_defaults = [\"keys\", \"mouse\", \"gestures\", \"touch\"]\n",
+    ));
+    let info = bindings(&mut f);
+
+    assert!(info.keys.is_empty());
+    assert!(info.mouse.is_empty());
+    assert!(info.gestures.is_empty());
+    assert!(info.touch.is_empty());
 }
 
 #[test]
@@ -88,11 +95,58 @@ fn mouse_bindings_carry_their_context() {
 }
 
 #[test]
+fn default_gestures_and_touch_carry_their_context() {
+    let mut f = Fixture::new();
+    let info = bindings(&mut f);
+    let listed = |list: &[BindingInfo], trigger: &str, context: Option<&str>, action: &str| {
+        list.iter()
+            .any(|b| b.trigger == trigger && b.context.as_deref() == context && b.action == action)
+    };
+
+    for (trigger, context, action) in [
+        (
+            "alt+3-finger-swipe",
+            Some("on-window"),
+            "resize-window-snapped",
+        ),
+        ("3-finger-swipe", None, "pan-viewport"),
+        ("super+3-finger-swipe", None, "focus-nearest"),
+    ] {
+        assert!(
+            listed(&info.gestures, trigger, context, action),
+            "no {trigger} {context:?} = {action} in {:?}",
+            info.gestures
+        );
+    }
+    for (trigger, context, action) in [
+        ("3-finger-tap", None, "center-window"),
+        ("1-finger-swipe", Some("on-canvas"), "pan-viewport"),
+        (
+            "3-finger-doubletap-hold-swipe",
+            Some("on-window"),
+            "move-snapped-windows",
+        ),
+    ] {
+        assert!(
+            listed(&info.touch, trigger, context, action),
+            "no {trigger} {context:?} = {action} in {:?}",
+            info.touch
+        );
+    }
+}
+
+#[test]
 fn every_list_is_sorted_by_trigger() {
     let mut f = Fixture::new();
     let info = bindings(&mut f);
 
-    for list in [&info.keys, &info.taps, &info.mouse] {
+    for list in [
+        &info.keys,
+        &info.taps,
+        &info.mouse,
+        &info.gestures,
+        &info.touch,
+    ] {
         let triggers: Vec<_> = list.iter().map(|b| (&b.trigger, &b.context)).collect();
         assert!(triggers.is_sorted());
     }

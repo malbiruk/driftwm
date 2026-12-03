@@ -1,3 +1,5 @@
+use std::fmt::Display;
+use std::hash::Hash;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
@@ -14,7 +16,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, NavZoom, RevealPan, StageWindow, SuspendedId};
-use driftwm::config::{Config, ModKey};
+use driftwm::config::{Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
 pub mod client;
@@ -439,11 +441,29 @@ fn bindings_info(config: &Config) -> BindingsInfo {
         list.sort_by(|a, b| (&a.trigger, &a.context).cmp(&(&b.trigger, &b.context)));
         list
     }
-    let binding = |trigger: String, context: Option<&str>, action: String| BindingInfo {
-        trigger,
-        context: context.map(str::to_owned),
-        action,
-    };
+    fn binding(trigger: String, context: Option<&str>, action: String) -> BindingInfo {
+        BindingInfo {
+            trigger,
+            context: context.map(str::to_owned),
+            action,
+        }
+    }
+    fn by_context<K: Display + Eq + Hash, V: Display>(
+        bindings: &ContextBindings<K, V>,
+    ) -> Vec<BindingInfo> {
+        [
+            (&bindings.anywhere, None),
+            (&bindings.on_window, Some("on-window")),
+            (&bindings.on_canvas, Some("on-canvas")),
+        ]
+        .into_iter()
+        .flat_map(|(map, context)| {
+            map.iter().map(move |(trigger, action)| {
+                binding(trigger.to_string(), context, action.to_string())
+            })
+        })
+        .collect()
+    }
 
     let keys = config
         .iter_key_bindings()
@@ -453,17 +473,6 @@ fn bindings_info(config: &Config) -> BindingsInfo {
         .iter_tap_bindings()
         .map(|(mods, action)| binding(mods.to_string(), None, action.to_string()))
         .collect();
-    let mouse = [
-        (&config.mouse.anywhere, None),
-        (&config.mouse.on_window, Some("on-window")),
-        (&config.mouse.on_canvas, Some("on-canvas")),
-    ]
-    .into_iter()
-    .flat_map(|(map, context)| {
-        map.iter()
-            .map(move |(trigger, action)| binding(trigger.to_string(), context, action.to_string()))
-    })
-    .collect();
 
     BindingsInfo {
         mod_key: match config.mod_key {
@@ -474,7 +483,9 @@ fn bindings_info(config: &Config) -> BindingsInfo {
         .to_owned(),
         keys: sorted(keys),
         taps: sorted(taps),
-        mouse: sorted(mouse),
+        mouse: sorted(by_context(&config.mouse)),
+        gestures: sorted(by_context(&config.gestures)),
+        touch: sorted(by_context(&config.touch_gestures)),
     }
 }
 

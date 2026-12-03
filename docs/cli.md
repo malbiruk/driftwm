@@ -51,7 +51,7 @@ driftwm msg --json focus --id 5
 | Command | Description |
 | --- | --- |
 | [`state`](#driftwm-msg-state) | Dump camera, zoom, and the window inventory |
-| [`bindings`](#driftwm-msg-bindings) | List the effective keybindings: built-in defaults merged with the config |
+| [`bindings`](#driftwm-msg-bindings) | List the effective bindings: built-in defaults merged with the config |
 | [`subscribe`](#driftwm-msg-subscribe) | Stream state snapshots as they change (one JSON line per event with --json) |
 | [`focus`](#driftwm-msg-focus) | Print the focused window, or focus one by `app_id` substring or `--id` |
 | [`move`](#driftwm-msg-move) | Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up) |
@@ -92,11 +92,11 @@ driftwm msg --json state | jq '.Ok.State.windows'
 driftwm msg bindings
 ```
 
-List the effective keybindings: built-in defaults merged with the config.
+List the effective bindings: built-in defaults merged with the config.
 
-Prints keyboard, tap and mouse bindings in config syntax; mouse bindings are tagged with the `[mouse.*]` context they live in. Reflects the config as currently loaded, including hot reloads. Gesture and touch bindings are not listed.
+Prints keyboard, tap, mouse, gesture and touch bindings in config syntax; mouse, gesture and touch bindings limited to one context are tagged `[on-window]` or `[on-canvas]`. Reflects the config as currently loaded, including hot reloads.
 
-`--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..]}}}`.
+`--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..],"gestures":[..],"touch":[..]}}}`.
 
 ```bash
 driftwm msg --json bindings | jq -r '.Ok.Bindings.keys[] | "\(.trigger)\t\(.action)"'

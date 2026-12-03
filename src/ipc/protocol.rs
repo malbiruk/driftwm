@@ -36,8 +36,8 @@ pub enum Request {
     /// the output it is on.
     Cursor,
     State,
-    /// The effective keyboard, tap and mouse bindings: built-in defaults merged
-    /// with the user's config, as currently loaded.
+    /// The effective keyboard, tap, mouse, gesture and touch bindings: built-in
+    /// defaults merged with the user's config, as currently loaded.
     Bindings,
     /// Sizes of the compositor's leak-prone internal collections, keyed by
     /// field name. A debug/introspection endpoint — the keys are unstable
@@ -208,8 +208,8 @@ pub type Reply = Result<Response, String>;
 pub struct BindingInfo {
     /// The trigger as written in the config, e.g. `super+Return` or `super+left`.
     pub trigger: String,
-    /// `on-window` or `on-canvas` for a mouse binding limited to one; absent for
-    /// keys, taps and mouse bindings that apply everywhere.
+    /// `on-window` or `on-canvas` for a mouse, gesture or touch binding limited
+    /// to one; absent for keys, taps and bindings that apply everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// The action as written in the config, e.g. `focus-nearest up`.
@@ -226,6 +226,10 @@ pub struct BindingsInfo {
     /// Bare modifier chords that fire when released with no other key pressed.
     pub taps: Vec<BindingInfo>,
     pub mouse: Vec<BindingInfo>,
+    /// Trackpad gestures (`[gestures]`).
+    pub gestures: Vec<BindingInfo>,
+    /// Touchscreen gestures (`[touch]`); their triggers carry no modifiers.
+    pub touch: Vec<BindingInfo>,
 }
 
 /// The focused window in a [`Response::Focused`] reply.
@@ -695,6 +699,16 @@ mod tests {
                     trigger: "super+left".into(),
                     context: Some("on-window".into()),
                     action: "move-window".into(),
+                }],
+                gestures: vec![BindingInfo {
+                    trigger: "super+3-finger-swipe".into(),
+                    context: None,
+                    action: "focus-nearest".into(),
+                }],
+                touch: vec![BindingInfo {
+                    trigger: "1-finger-swipe".into(),
+                    context: Some("on-canvas".into()),
+                    action: "pan-viewport".into(),
                 }],
             })),
             Ok(Response::DebugCounters(
