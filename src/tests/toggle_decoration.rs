@@ -350,6 +350,22 @@ fn widgets_are_left_alone() {
     }
 }
 
+/// A pin holds its screen spot and has no canvas frame for the switch to
+/// re-measure.
+#[test]
+fn a_pinned_window_is_left_alone() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Server);
+    f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(f.state().is_pinned(&window), "precondition: pinned");
+    assert_focused(&mut f, &window);
+    let decoration = || applied_rule(&server_surface(&window)).and_then(|r| r.decoration);
+    let before = (look(&mut f, &window), decoration());
+
+    toggle(&mut f, &DecorationMode::Minimal);
+
+    assert_eq!((look(&mut f, &window), decoration()), before);
+}
+
 /// An app that asks for client-side decoration after mapping under a `server`
 /// rule keeps the bar, so its mode is `server`, and the bar can be hidden.
 #[test]

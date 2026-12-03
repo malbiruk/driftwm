@@ -392,7 +392,7 @@
 # #   toggle-pin-to-screen    — pin the focused window to the screen, ignoring pan and zoom
 # #   toggle-decoration <mode> — switch the focused window to server, minimal or none (the decoration rule's
 # #                             modes); again to return to the mode it opened with. Windows in client mode, and
-# #                             fit, fill, fullscreen or widget windows, are left alone
+# #                             fit, fill, fullscreen, pinned or widget windows, are left alone
 # #   reload-config           — hot-reload the config file
 # #   toggle-cursor-pan       — toggle bare-cursor edge-pan (see [navigation.edge_pan])
 # #   set-trackpad on|off|toggle — turn every trackpad on or off for this session

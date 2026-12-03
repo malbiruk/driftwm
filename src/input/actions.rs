@@ -798,10 +798,11 @@ impl DriftWm {
 
     /// The focused window, unless its frame is not ours to change: fit, fill
     /// and fullscreen windows (or ones queued for it) were sized against the
-    /// current chrome, a widget's chrome is its rule's, a window still placing
-    /// or settling an exit would lose the switch or be re-measured, and a drag
-    /// re-places its cluster from the start on every motion, undoing the
-    /// neighbours' follow.
+    /// current chrome, a widget's chrome is its rule's, a pinned window holds
+    /// its screen spot with no canvas frame to re-measure (a bar could land
+    /// past the screen edge), a window still placing or settling an exit would
+    /// lose the switch or be re-measured, and a drag re-places its cluster from
+    /// the start on every motion, undoing the neighbours' follow.
     fn decoration_toggle_target(&self) -> Option<Window> {
         if self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {
             return None;
@@ -811,6 +812,7 @@ impl DriftWm {
                 return false;
             };
             !w.is_widget()
+                && !self.is_pinned(w)
                 && !self.is_window_fullscreen(w)
                 && !self.stage.is_fit(w)
                 && !self.stage.is_fill(w)
