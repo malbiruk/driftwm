@@ -589,6 +589,13 @@ fn render_captures(f: &mut Fixture, output: &Output) {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_capture_leaves_the_sample_alone() {
     let _gl = gl::lock();
+    // Well behind the real clock: a capture that sampled the view at its own
+    // instant would find a long pause since the last frame and settle the
+    // reading.
+    let Some(mut now) = Instant::now().checked_sub(Duration::from_secs(5)) else {
+        eprintln!("skipping capture and velocity: the clock started under 5 s ago");
+        return;
+    };
     let Some(renderer) = gl::surfaceless_renderer("capture and velocity") else {
         return;
     };
@@ -600,10 +607,6 @@ fn a_capture_leaves_the_sample_alone() {
     let globals = f.client(client).bind_capture_globals();
     f.roundtrip(client);
 
-    // Well behind the real clock: a capture that sampled the view at its own
-    // instant would find a long pause since the last frame and settle the
-    // reading.
-    let mut now = Instant::now() - Duration::from_secs(5);
     draw(&mut f, &output, now);
     pan_camera(&mut f, &output, 10.0);
     now += FRAME;
