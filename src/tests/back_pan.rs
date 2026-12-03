@@ -2,10 +2,11 @@
 //! press back: a drag past the slop starts the binding from the press point,
 //! and a click reaches the app as though nothing were bound. Modifier
 //! bindings, empty canvas, and presses no drag could serve act at once.
-use super::client::{ClientId, LayerConfigureProps};
+use super::client::{ClientId, LayerConfigureProps, TabletToolEvent};
 use super::input_backend::{
-    FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, pointer_to_screen,
-    press, release,
+    FakeDevice, FakeTabletAxes, key_press, key_release, pen_proximity_in_screen, pen_tip_down,
+    pen_tip_up, pen_to_screen_with, pointer_relative_motion, pointer_to, pointer_to_screen, press,
+    release, tablet_added,
 };
 use super::{
     Fixture, adopt_last_configure, config, end_grab, give_ssd, keyboard_focus, map_top_layer,
@@ -514,10 +515,7 @@ fn a_back_click_on_a_fullscreen_window_reaches_it_and_keeps_it_fullscreen() {
     assert!(f.state().is_fullscreen());
 }
 
-/// A window claiming `back` gets the press as it happens, under either code.
-#[test]
-fn a_window_claiming_back_gets_the_press_at_once() {
-    const CLAIMED: &str = r#"
+const BROWSER_CLAIMS_BACK: &str = r#"
 [mouse.anywhere]
 "back" = "pan-viewport"
 
@@ -525,8 +523,12 @@ fn a_window_claiming_back_gets_the_press_at_once() {
 app_id = "browser"
 pass_mouse = ["back"]
 "#;
+
+/// A window claiming `back` gets the press as it happens, under either code.
+#[test]
+fn a_window_claiming_back_gets_the_press_at_once() {
     for button in [BTN_SIDE, BTN_BACK] {
-        let (mut f, id, _) = browser(CLAIMED, 1.0);
+        let (mut f, id, _) = browser(BROWSER_CLAIMS_BACK, 1.0);
 
         press(&mut f, &FakeDevice::mouse(), button);
 
@@ -1271,5 +1273,271 @@ fn a_window_pinned_during_the_hold_starts_no_canvas_drag() {
     );
     release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
 
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Where the pointer rests on the fullscreen "browser" window, in screen
+/// coordinates. The client never commits the fullscreen size, so the window
+/// keeps its 400x300 at the camera origin.
+const ON_FULLSCREEN: (f64, f64) = (100.0, 75.0);
+
+/// `browser` with the window fullscreen and the pointer resting on it.
+/// Fullscreen parks the view at zoom 1; its exit restores `zoom`.
+fn fullscreen_browser(toml: &str, zoom: f64) -> (Fixture, ClientId, Window) {
+    let (mut f, id, window) = browser(toml, zoom);
+    let output = f.state().active_output().unwrap();
+    f.state().enter_fullscreen(&window, Some(output));
+    f.double_roundtrip(id);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), ON_FULLSCREEN.into());
+    f.client(id).state.pointer_buttons.clear();
+    (f, id, window)
+}
+
+/// The pan runs from the view the drag restored, zoomed out to 0.5, where
+/// the 20 px travelled are 40 canvas units, not from the parked one at zoom 1.
+#[test]
+fn a_back_drag_on_a_fullscreen_window_leaves_it_and_pans_the_restored_view() {
+    let (mut f, id, _) = fullscreen_browser(BACK_PANS, 0.5);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(f.state().camera(), Point::from((-40.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Likewise when the drag arrives as absolute motion, which has a handler of
+/// its own.
+#[test]
+fn a_back_drag_by_absolute_motion_on_a_fullscreen_window_pans_the_restored_view() {
+    let (mut f, id, _) = fullscreen_browser(BACK_PANS, 0.5);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((120.0, 75.0)));
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(f.state().camera(), Point::from((-40.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A pen drags a fullscreen window's view like a mouse, and the tablet stream
+/// follows the pan: the pen stays on the point of the window it pressed, at
+/// (200, 150) in the view restored at zoom 0.5.
+#[test]
+fn a_pen_drag_on_a_fullscreen_window_keeps_the_pen_on_the_point_it_pressed() {
+    let (mut f, id, _) = fullscreen_browser("[mouse.anywhere]\n\"left\" = \"pan-viewport\"\n", 0.5);
+    f.client(id).get_tablet_seat();
+    f.double_roundtrip(id);
+    let pen = FakeDevice::tablet();
+    tablet_added(&mut f, &pen);
+    let at = Point::from(ON_FULLSCREEN);
+    pen_proximity_in_screen(&mut f, &pen, at);
+    pen_to_screen_with(&mut f, &pen, at, FakeTabletAxes::default());
+
+    pen_tip_down(&mut f, &pen);
+    let dragged_to = at + Point::from((20.0, 0.0));
+    pen_to_screen_with(&mut f, &pen, dragged_to, FakeTabletAxes::default());
+    pen_tip_up(&mut f, &pen);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(f.state().camera(), Point::from((-40.0, 0.0)));
+    f.double_roundtrip(id);
+    let last_motion = f
+        .client(id)
+        .drain_tablet_tool_events()
+        .into_iter()
+        .rev()
+        .find(|e| matches!(e, TabletToolEvent::Motion { .. }));
+    assert_eq!(
+        last_motion,
+        Some(TabletToolEvent::Motion { x: 200.0, y: 150.0 })
+    );
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A bare move binding's drag leaves fullscreen and moves the window it
+/// pressed on by the whole distance travelled.
+#[test]
+fn a_bare_move_drag_on_a_fullscreen_window_leaves_it_and_moves_the_window() {
+    let (mut f, id, window) = fullscreen_browser(MIDDLE_MOVES, 1.0);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    nudge(&mut f, 3.0);
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(window_pos(&mut f, &window), Point::from((23, 0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A modifier binding is no click of the app's, so over a fullscreen window
+/// it leaves fullscreen on the press and its drag starts at once.
+#[test]
+fn a_mod_back_press_on_a_fullscreen_window_leaves_it_and_pans_at_once() {
+    let (mut f, id, _) =
+        fullscreen_browser("[mouse.anywhere]\n\"mod+back\" = \"pan-viewport\"\n", 1.0);
+    key_press(&mut f, KEY_LEFTMETA);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    assert!(!f.state().is_fullscreen(), "the press left fullscreen");
+    assert!(grab_is::<PanGrab>(&mut f), "the pan started on the press");
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    key_release(&mut f, KEY_LEFTMETA);
+
+    assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A fullscreen window claiming `back` gets the press as it happens, and stays
+/// fullscreen.
+#[test]
+fn a_fullscreen_window_claiming_back_gets_the_press_at_once() {
+    let (mut f, id, _) = fullscreen_browser(BROWSER_CLAIMS_BACK, 1.0);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, id), vec![(BTN_SIDE, PRESSED)]);
+    assert!(f.state().is_fullscreen());
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+}
+
+/// A game locks the pointer in fullscreen, where a late press would break its
+/// hold-to-act as anywhere else.
+#[test]
+fn a_back_press_on_a_locked_fullscreen_window_reaches_it_at_once() {
+    let (mut f, id, _) = fullscreen_browser(BACK_PANS, 1.0);
+    let surface = f.client(id).state.windows[0].surface.clone();
+    let _lock = f.client(id).lock_pointer(&surface);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().pointer_constraint_locked(),
+        "precondition: the lock is active"
+    );
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, id), vec![(BTN_SIDE, PRESSED)]);
+    assert!(f.state().is_fullscreen());
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+}
+
+/// A 400x300 Overlay layer, the one layer drawn over a fullscreen window,
+/// centred on the output and owned by a client of its own, with the pointer
+/// resting on it.
+fn overlay_under_pointer(f: &mut Fixture) -> ClientId {
+    let id = f.add_client();
+    let created = f.client(id).create_layer(None, Layer::Overlay, "osd");
+    let surface = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some((400, 300)),
+        ..Default::default()
+    });
+    created.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&surface);
+    layer.set_size(400, 300);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    pointer_to_screen(f, &FakeDevice::mouse(), Point::from((960.0, 540.0)));
+    assert!(
+        f.state().pointer_over_layer,
+        "precondition: the pointer rests on the overlay"
+    );
+    id
+}
+
+/// Over an Overlay on a fullscreen output the Back click is the overlay's,
+/// and the output stays fullscreen.
+#[test]
+fn a_back_click_on_an_overlay_over_a_fullscreen_window_reaches_the_overlay() {
+    let (mut f, id, _) = fullscreen_browser(BACK_PANS, 1.0);
+    let overlay = overlay_under_pointer(&mut f);
+
+    click(&mut f, BTN_SIDE);
+
+    assert_eq!(
+        client_buttons(&mut f, overlay),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert!(f.state().is_fullscreen());
+}
+
+/// The drag leaves fullscreen and pans, and the overlay never hears it.
+#[test]
+fn a_back_drag_on_an_overlay_over_a_fullscreen_window_leaves_it_and_pans() {
+    let (mut f, _, _) = fullscreen_browser(BACK_PANS, 1.0);
+    let overlay = overlay_under_pointer(&mut f);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, overlay), Vec::new());
+}
+
+/// The exit pins a window pinned before it went fullscreen again, so the
+/// drag moves the pin, not the canvas window drawn under it.
+#[test]
+fn a_move_drag_on_a_fullscreen_window_pinned_before_moves_the_pin() {
+    let (mut f, id, window) = browser(MIDDLE_MOVES, 1.0);
+    let (under_id, under) = window_at(&mut f, "under", (0, 0));
+    hold_view(&mut f, 1.0);
+    f.state().pin_window(&window).unwrap();
+    let site = f.state().stage.pin_of(&window).unwrap().screen_pos;
+    let output = f.state().active_output().unwrap();
+    f.state().enter_fullscreen(&window, Some(output));
+    f.double_roundtrip(id);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), ON_FULLSCREEN.into());
+    f.client(id).state.pointer_buttons.clear();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    nudge(&mut f, 3.0);
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert!(!f.state().is_fullscreen());
+    assert_eq!(
+        f.state().stage.pin_of(&window).map(|pin| pin.screen_pos),
+        Some(site + Point::from((23, 0)))
+    );
+    assert_eq!(window_pos(&mut f, &under), Point::from((0, 0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert_eq!(client_buttons(&mut f, under_id), Vec::new());
+}
+
+/// A pan held from a fullscreen window is no press on empty canvas, so it
+/// never clears the keyboard focus. The output's edge can stop a drag past
+/// the slop inside the pan's own click distance, where such a press would.
+#[test]
+fn a_back_drag_off_a_fullscreen_window_stopped_by_the_output_edge_keeps_its_focus() {
+    let (mut f, id, window) = fullscreen_browser(BACK_PANS, 1.0);
+    let surface = f.client(id).state.windows[0].surface.clone();
+    adopt_last_configure(&mut f, id, &surface);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((1914.5, 75.0)));
+    f.client(id).state.pointer_buttons.clear();
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "precondition: the fullscreen window holds the keyboard"
+    );
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    // 5.1 px out, past the slop; the pan stops at the last pixel column,
+    // 4.5 px out.
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((1919.6, 75.0)));
+    assert!(grab_is::<PanGrab>(&mut f), "precondition: the drag started");
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&window)));
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
