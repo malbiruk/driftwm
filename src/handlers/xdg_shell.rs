@@ -685,10 +685,9 @@ fn check_touch_grab(
 }
 
 impl DriftWm {
-    /// Make `popup` findable by a dismissal of its grab. A layer's popup joins
-    /// its root's popup tree on its first commit, and a grab sent before that
-    /// commit is answered inside it: until then a dismissal finds nothing, and
-    /// no `popup_done` goes out.
+    /// Make `popup` findable by a grab dismissal. A layer's popup joins its
+    /// root's popup tree on its first commit, and a grab sent before that is
+    /// answered inside it, so until then a dismissal finds nothing.
     fn track_popup_for_dismissal(
         &mut self,
         popup: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -725,9 +724,8 @@ impl DriftWm {
             .windows()
             .any(|w| w.wl_surface().as_deref() == Some(root));
         if !is_window {
-            // The applied state: a grab in the same flush as a re-map commit
-            // that a buffer-readiness blocker still holds finds the layer
-            // unmapped and is refused, which is rare enough to accept.
+            // Applied state: a grab in the same flush as a re-map commit held
+            // by a buffer-readiness blocker is refused; rare enough to accept.
             return self.find_layer(root).is_none_or(|layer| {
                 crate::state::layer_is_mapped(&layer) && !self.layer_hidden_by_fullscreen(root)
             });
