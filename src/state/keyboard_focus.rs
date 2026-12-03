@@ -363,12 +363,12 @@ impl DriftWm {
         }
     }
 
-    /// Once `layer` is hidden, drop what it held while shown. The click that
+    /// Once `layer` has no buffer, drop what it held while shown. The click that
     /// granted it on-demand focus goes, so shown again it waits for a new one
     /// as on its first map. Its menu's grab goes too: a pointer-only grab ends
     /// on no focus recompute, and would keep every other client from the
     /// pointer until the next click.
-    pub(crate) fn drop_hidden_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
+    pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
         if layer_is_mapped(layer) {
             return;
         }

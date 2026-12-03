@@ -1139,7 +1139,7 @@ impl DriftWm {
         );
 
         let layer = self.canvas_layers[idx].surface.clone();
-        self.drop_hidden_layer_claims(&layer);
+        self.drop_unmapped_layer_claims(&layer);
         self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
 
         self.popups.commit(surface);
@@ -1187,7 +1187,7 @@ impl DriftWm {
         drop(map);
 
         if let Some(desktop_layer) = desktop_layer {
-            self.drop_hidden_layer_claims(&desktop_layer);
+            self.drop_unmapped_layer_claims(&desktop_layer);
             if crate::state::layer_owes_initial_configure(&root)
                 && !crate::state::layer_awaits_initial_commit(&desktop_layer)
             {
