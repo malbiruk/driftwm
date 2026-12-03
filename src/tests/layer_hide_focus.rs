@@ -1,7 +1,8 @@
 //! A layer surface hidden by a null-buffer commit, the way a drop-down
 //! terminal hides while keeping its layer-shell role. smithay resets the role
 //! on that commit, and the client sends its whole state again in a bufferless
-//! commit before it shows. Until a buffer is back, the layer holds no keyboard.
+//! commit before it shows. Until a buffer is back, the layer holds no keyboard,
+//! and it is owed no configure until that fresh initial commit.
 
 use driftwm::config::{BTN_LEFT, Config};
 use smithay::utils::{Point, SERIAL_COUNTER};
@@ -25,6 +26,13 @@ fn drop_down(layer: Layer, interactivity: KeyboardInteractivity) -> LayerConfigu
         ..Default::default()
     }
 }
+
+/// Places a layer with the `drop-down` namespace on the canvas.
+const DROP_DOWN_ON_CANVAS: &str = r#"
+[[window_rules]]
+app_id = "drop-down"
+position = [0, 0]
+"#;
 
 /// A 200×150 unanchored `Top` layer asking for `OnDemand`: centred on a
 /// 1920×1080 output at screen (860,465)-(1060,615).
@@ -185,16 +193,7 @@ fn a_hidden_exclusive_layer_leaves_the_keyboard_until_it_shows_again() {
 
 #[test]
 fn a_hidden_exclusive_canvas_layer_leaves_the_keyboard_until_it_shows_again() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
-[[window_rules]]
-app_id = "drop-down"
-position = [0, 0]
-"#,
-        )
-        .unwrap(),
-    );
+    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let a = focused_window(&mut f, id);
@@ -396,5 +395,112 @@ fn a_click_on_a_window_while_an_exclusive_layer_is_hidden_focuses_the_window() {
         keyboard_focus(&mut f),
         Some(a),
         "a click on the window must give it the keyboard"
+    );
+}
+
+/// Hide the shown layer `surface` and show it again: the hide is owed no
+/// configure, and the fresh initial commit gets exactly one, of `expected`
+/// size, whether or not it changed anything.
+fn hide_and_show_counting_configures(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+    props: LayerConfigureProps,
+    expected: (u32, u32),
+) {
+    let layer = f.client(id).layer(surface);
+    layer.configures_looked_at = layer.configures_received.len();
+
+    hide(f, id, surface);
+    assert_eq!(
+        f.client(id).layer(surface).format_recent_configures(),
+        "",
+        "a hidden layer is owed no configure until its fresh initial commit"
+    );
+
+    recommit_hidden(f, id, surface, props);
+    let sizes: Vec<_> = f
+        .client(id)
+        .layer(surface)
+        .recent_configures()
+        .map(|c| c.size)
+        .collect();
+    assert_eq!(
+        sizes,
+        [expected],
+        "the fresh initial commit is answered by exactly one configure"
+    );
+
+    show(f, id, surface);
+}
+
+#[test]
+fn a_hidden_layer_is_configured_only_after_its_fresh_initial_commit() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let props = drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive);
+    let surface = create_layer(&mut f, id, "drop-down", props);
+    show(&mut f, id, &surface);
+    let root = screen_layer_root(&mut f);
+
+    hide_and_show_counting_configures(&mut f, id, &surface, props, (1920, 400));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root),
+        "the layer shows again on the configure it was sent"
+    );
+}
+
+/// A canvas layer filling the output asks for the size it was configured
+/// with before the hide, and still gets a configure for its fresh initial
+/// commit.
+#[test]
+fn a_hidden_canvas_layer_filling_the_output_is_configured_again_when_it_shows() {
+    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let props = LayerConfigureProps {
+        size: Some((0, 0)),
+        anchor: Some(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right),
+        kb_interactivity: Some(KeyboardInteractivity::Exclusive),
+        layer: Some(Layer::Overlay),
+        ..Default::default()
+    };
+    let surface = create_layer(&mut f, id, "drop-down", props);
+    show(&mut f, id, &surface);
+    let root = f.state().canvas_layers[0].surface.wl_surface().clone();
+
+    hide_and_show_counting_configures(&mut f, id, &surface, props, (1920, 1080));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root),
+        "the canvas layer shows again on the configure it was sent"
+    );
+}
+
+#[test]
+fn a_hidden_fixed_size_canvas_layer_is_configured_only_after_its_fresh_initial_commit() {
+    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let props = LayerConfigureProps {
+        size: Some((200, 150)),
+        kb_interactivity: Some(KeyboardInteractivity::Exclusive),
+        layer: Some(Layer::Overlay),
+        ..Default::default()
+    };
+    let surface = create_layer(&mut f, id, "drop-down", props);
+    show(&mut f, id, &surface);
+    let root = f.state().canvas_layers[0].surface.wl_surface().clone();
+
+    hide_and_show_counting_configures(&mut f, id, &surface, props, (200, 150));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root),
+        "the canvas layer shows again on the configure it was sent"
     );
 }

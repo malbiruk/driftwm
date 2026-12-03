@@ -60,6 +60,18 @@ pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     layer.cached_state().last_acked.is_some()
 }
 
+/// Whether `layer` holds the state smithay resets a layer to when a commit
+/// removes its buffer: zero size, no anchors. No client commit can produce it
+/// (a zero size needs both anchors of its axis, and smithay rejects the rest),
+/// so the client has yet to make the fresh initial commit a configure answers.
+/// The same state reads before a role's first commit and after a role is
+/// destroyed and re-created, when only child-surface commits reach the commit
+/// handlers, and those are owed no configure either.
+pub(crate) fn layer_role_just_reset(layer: &smithay::desktop::LayerSurface) -> bool {
+    let state = layer.cached_state();
+    state.size.w == 0 && state.size.h == 0 && state.anchor.is_empty()
+}
+
 /// A layer surface pinned to a canvas position instead of being anchored
 /// via LayerMap. Created when a layer's namespace matches a rule with `position`.
 pub struct CanvasLayer {
