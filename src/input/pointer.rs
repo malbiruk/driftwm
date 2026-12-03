@@ -1609,6 +1609,14 @@ impl DriftWm {
         let Some(window) = self.pinned_owner_under(screen_pos) else {
             return false;
         };
+        // Viewport actions aren't pinned-specific — defer to normal dispatch,
+        // even over an immovable widget, which they leave where it is.
+        if matches!(
+            binding,
+            Some(MouseAction::PanViewport | MouseAction::CenterNearest | MouseAction::FocusNearest)
+        ) {
+            return false;
+        }
         if let Some(action) = binding
             && !window.widget_is_immovable()
         {
@@ -1643,10 +1651,6 @@ impl DriftWm {
                     self.execute_action(&a);
                     return true;
                 }
-                // Viewport actions aren't pinned-specific — defer to normal dispatch.
-                MouseAction::PanViewport
-                | MouseAction::CenterNearest
-                | MouseAction::FocusNearest => return false,
                 _ => {}
             }
         }

@@ -1039,6 +1039,50 @@ fn a_bare_move_press_on_a_fixed_pinned_widget_reaches_it_and_leaves_the_pin_put(
     assert_eq!(f.state().stage.pin_of(&window).unwrap().screen_pos, before);
 }
 
+/// A pan needs no pin to move, so over a pinned widget of either kind it
+/// holds its press, and a click reaches the widget whole.
+#[test]
+fn a_bare_pan_click_on_a_pinned_widget_reaches_it() {
+    for kind in [FIXED, MOVABLE] {
+        let (mut f, id, _) = pinned_by("pan-viewport", &pinned_widget_rule("browser", kind));
+
+        press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+        assert_eq!(
+            client_buttons(&mut f, id),
+            Vec::new(),
+            "{kind}: the press is held"
+        );
+        release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+        assert_eq!(
+            client_buttons(&mut f, id),
+            vec![(BTN_MIDDLE, PRESSED), (BTN_MIDDLE, RELEASED)],
+            "{kind}"
+        );
+    }
+}
+
+/// Its drag pans and leaves the pin where it was.
+#[test]
+fn a_bare_pan_drag_on_a_pinned_widget_pans_and_leaves_the_pin_put() {
+    for kind in [FIXED, MOVABLE] {
+        let (mut f, id, window) = pinned_by("pan-viewport", &pinned_widget_rule("browser", kind));
+        let before = f.state().stage.pin_of(&window).unwrap().screen_pos;
+
+        press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+        nudge(&mut f, 20.0);
+        release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+        assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)), "{kind}");
+        assert_eq!(
+            f.state().stage.pin_of(&window).unwrap().screen_pos,
+            before,
+            "{kind}"
+        );
+        assert_eq!(client_buttons(&mut f, id), Vec::new(), "{kind}");
+    }
+}
+
 /// The "browser" window fullscreen under a bare middle move, over a "pin"
 /// window of another client pinned to the screen as a widget of `kind`. The
 /// browser's own rect lies under the pin, and the pointer rests where the
