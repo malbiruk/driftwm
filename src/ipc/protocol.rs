@@ -227,8 +227,10 @@ pub struct BindingsInfo {
     pub taps: Vec<BindingInfo>,
     pub mouse: Vec<BindingInfo>,
     /// Trackpad gestures (`[gestures]`).
+    #[serde(default)]
     pub gestures: Vec<BindingInfo>,
     /// Touchscreen gestures (`[touch]`); their triggers carry no modifiers.
+    #[serde(default)]
     pub touch: Vec<BindingInfo>,
 }
 
@@ -829,6 +831,19 @@ mod tests {
         assert!(info.outputs.is_empty());
         assert_eq!(info.windows.len(), 1);
         assert_eq!(info.windows[0].mode, WindowMode::Normal);
+    }
+
+    /// A newer `driftwm msg` against a compositor that lists no gestures or
+    /// touch yet.
+    #[test]
+    fn bindings_reply_without_gesture_and_touch_lists_parses() {
+        let old = r#"{"Ok":{"Bindings":{"mod_key":"super","keys":[],"taps":[],"mouse":[]}}}"#;
+        let reply: Reply = serde_json::from_str(old).unwrap();
+        let Ok(Response::Bindings(info)) = reply else {
+            panic!("expected a Bindings reply");
+        };
+        assert!(info.gestures.is_empty());
+        assert!(info.touch.is_empty());
     }
 
     #[test]
