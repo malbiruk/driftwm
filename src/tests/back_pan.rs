@@ -1151,3 +1151,42 @@ fn a_bare_move_drag_on_a_pinned_window_moves_the_pin_the_whole_distance() {
     );
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
+
+/// A pin dropped during the hold leaves the screen-space move nothing to
+/// move: no grab starts, the window is neither raised nor focused for a drag
+/// that never happens, and its release goes nowhere.
+#[test]
+fn a_window_unpinned_during_the_hold_starts_no_drag_and_takes_no_focus() {
+    let (mut f, id, window) = pinned("move-window");
+    let (_, other) = window_at(&mut f, "other", (-2000, -2000));
+    hold_view(&mut f, 1.0);
+    let focus = Some(server_surface(&other));
+    assert_eq!(keyboard_focus(&mut f), focus, "precondition");
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    f.state().unpin_window(&window, false);
+    nudge(&mut f, 20.0);
+    assert!(!grabbed(&mut f), "no drag starts for a pin that is gone");
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert_eq!(keyboard_focus(&mut f), focus);
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A pin taken during the hold puts the window in screen space, where a
+/// canvas move would fight the pin.
+#[test]
+fn a_window_pinned_during_the_hold_starts_no_canvas_drag() {
+    let (mut f, id, window) = browser(MIDDLE_MOVES, 1.0);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    f.state().pin_window(&window).unwrap();
+    nudge(&mut f, 20.0);
+    assert!(
+        !grabbed(&mut f),
+        "no canvas drag starts for a pinned window"
+    );
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}

@@ -1346,12 +1346,19 @@ impl DriftWm {
             return false;
         };
         // Checked before anything raises: the window may have closed or been
-        // suspended while the press was held.
-        if held
+        // suspended while the press was held, or been pinned or unpinned,
+        // which takes it out of the space its move was resolved for. A resize
+        // starts in either space.
+        let gone = held
             .drag
             .window()
-            .is_some_and(|w| !w.alive() || self.stage.position_of(w).is_none())
-        {
+            .is_some_and(|w| !w.alive() || self.stage.position_of(w).is_none());
+        let pin_flipped = match &held.drag {
+            BindingDrag::Move { window, .. } => self.stage.pin_of(window).is_some(),
+            BindingDrag::PinnedMove(window) => self.stage.pin_of(window).is_none(),
+            _ => false,
+        };
+        if gone || pin_flipped {
             self.unsent_buttons.insert(held.button);
             return false;
         }
