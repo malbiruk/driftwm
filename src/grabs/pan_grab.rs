@@ -135,13 +135,25 @@ impl PointerGrab<DriftWm> for PanGrab {
                 let serial = SERIAL_COUNTER.next_serial();
                 data.clear_focus_to_empty_canvas(serial);
             }
-            data.set_panning(false);
+            // The grab's own output, not the active one: a pen or a touch can
+            // make another output active mid-drag with no motion to pull it back.
+            output_state(&self.output).panning = false;
             data.launch_momentum_on(&self.output);
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }
 
-    fn unset(&mut self, _data: &mut DriftWm) {}
+    /// The release has already cleared the flag and launched its fling. Any
+    /// other end — another grab taking over, an unplug — finds it still set,
+    /// and a set flag holds every later fling on this output back for good.
+    /// A pan cut off that way stops where it is rather than coasting on.
+    fn unset(&mut self, _data: &mut DriftWm) {
+        let mut os = output_state(&self.output);
+        if os.panning {
+            os.panning = false;
+            os.momentum.stop();
+        }
+    }
 
     crate::grabs::forward_pointer_grab_methods!();
 }

@@ -17,15 +17,16 @@ use smithay::input::keyboard::ModifiersState;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 
-use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, Config, Direction};
+use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, Direction};
 
-use crate::grabs::PanGrab;
+use crate::grabs::{NavigateGrab, PanGrab};
 use crate::state::{StageWindow, ZoomAnimationAnchor, output_state};
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, key_press, key_release, pointer_relative_motion, pointer_relative_motion_at,
-    pointer_to, press, release, touch_down, touch_motion, touch_up, wheel_notch_down,
+    FakeDevice, key_press, key_release, pen_proximity_in_screen, pointer_relative_motion,
+    pointer_relative_motion_at, pointer_to, press, release, tablet_added, touch_down, touch_motion,
+    touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
 };
 use super::{
     Fixture, adopt_last_configure, config, end_grab, map_window, motion, tick_until_settled,
@@ -1295,6 +1296,159 @@ fn launching_one_output_leaves_anothers_pending_launch_armed() {
         coasting(&out2),
         "so the burst still gets the auto-launch it was waiting for"
     );
+}
+
+const RIGHT_DRAG_FOCUSES_NEAREST: &str = r#"
+[mouse.on-canvas]
+"right" = "focus-nearest"
+"#;
+
+const MIDDLE_DRAG_PANS: &str = r#"
+[mouse.on-canvas]
+"middle" = "pan-viewport"
+"#;
+
+const TABLET_ON_SECOND_OUTPUT: &str = r#"
+[input.tablet]
+map_to_output = "HEADLESS-2"
+"#;
+
+/// A two-finger scroll over empty canvas, lifted while still moving.
+fn trackpad_fling(f: &mut Fixture) {
+    let touchpad = FakeDevice::touchpad();
+    for time in [20_000, 20_004, 20_008] {
+        trackpad_scroll_axes_at(f, &touchpad, (None, Some(30.0)), time);
+    }
+    trackpad_scroll_lift_at(f, &touchpad, 20_012);
+}
+
+/// Tick until nothing on `output` animates any more; false if it never stops.
+fn comes_to_rest(f: &mut Fixture, output: &smithay::output::Output) -> bool {
+    for _ in 0..MAX_TICKS {
+        if !f.state().output_has_active_animations(output) {
+            return true;
+        }
+        f.state().tick_viewports(TICK);
+    }
+    false
+}
+
+/// A pan whose grab another button's drag takes over never sees its own
+/// release. That must not leave its output holding momentum back as though the
+/// pan were still live: the next fling there coasts and comes to rest, rather
+/// than hanging as an animation that never ticks.
+#[test]
+fn a_fling_after_a_pan_another_drag_took_over_coasts_and_comes_to_rest() {
+    let mut f = Fixture::with_config(config(RIGHT_DRAG_FOCUSES_NEAREST));
+    let output = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((600.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_relative_motion(&mut f, &mouse, Point::from((40.0, 0.0)));
+    press(&mut f, &mouse, BTN_RIGHT);
+    assert!(
+        f.state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<NavigateGrab>())
+            .unwrap_or(false),
+        "precondition: the right press took the grab over from the pan"
+    );
+    release(&mut f, &mouse, BTN_RIGHT);
+    release(&mut f, &mouse, BTN_LEFT);
+
+    trackpad_fling(&mut f);
+    let lifted_at = f.state().camera();
+    assert!(comes_to_rest(&mut f, &output), "the fling comes to rest");
+    assert_ne!(
+        f.state().camera(),
+        lifted_at,
+        "after coasting the camera on"
+    );
+}
+
+/// A pen coming into range on another output makes that output the active one
+/// while a mouse pan is still held. The release lifts the hold on the output
+/// the pan ran on, which is where its fling goes.
+#[test]
+fn a_pan_released_after_a_pen_made_another_output_active_flings_where_it_panned() {
+    let mut f = Fixture::with_config(config(TABLET_ON_SECOND_OUTPUT));
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1280, 720));
+    origin_view(&mut f);
+    let pen = FakeDevice::tablet();
+    tablet_added(&mut f, &pen);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((600.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    // Pinned 10 ms apart, so the release has a fling to launch.
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_000);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_010);
+    pen_proximity_in_screen(&mut f, &pen, Point::from((640.0, 360.0)));
+    assert_eq!(
+        f.state().active_output(),
+        Some(out2),
+        "precondition: the pen made its own output the active one"
+    );
+    release(&mut f, &mouse, BTN_LEFT);
+
+    let released_at = output_state(&out1).camera;
+    assert!(comes_to_rest(&mut f, &out1), "the fling comes to rest");
+    assert_ne!(
+        output_state(&out1).camera,
+        released_at,
+        "after coasting the panned camera on"
+    );
+}
+
+/// A pan whose grab a second pan takes over hands the hold straight on, so
+/// momentum that auto-launches under the still hand leaves the camera where
+/// the hand holds it.
+#[test]
+fn a_pan_taking_over_from_another_pan_still_holds_the_camera() {
+    let mut f = Fixture::with_config(config(MIDDLE_DRAG_PANS));
+    let output = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((600.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    press(&mut f, &mouse, BTN_MIDDLE);
+    assert_eq!(
+        f.state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<PanGrab>().then(|| g.start_data().button))
+            .flatten(),
+        Some(BTN_MIDDLE),
+        "precondition: the middle press started a pan of its own"
+    );
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_000);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_010);
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    assert!(
+        coasting(&output),
+        "precondition: the still hand auto-launched momentum"
+    );
+
+    let held_at = f.state().camera();
+    for _ in 0..10 {
+        f.state().tick_viewports(TICK);
+    }
+    assert_eq!(
+        f.state().camera(),
+        held_at,
+        "the camera stays under the hand"
+    );
+
+    release(&mut f, &mouse, BTN_MIDDLE);
+    release(&mut f, &mouse, BTN_LEFT);
 }
 
 /// A fullscreen window is parked at its output's camera; a drag that outlives
