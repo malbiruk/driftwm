@@ -405,8 +405,13 @@ pub fn compile_border_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelPro
 
 /// Key that fully determines border element identity & geometry, in post-zoom
 /// physical pixels: `[inner_x0, inner_y0, inner_x1, inner_y1, element_x, element_y,
-/// element_w, element_h, border_width, focused_flag]`.
-pub type BorderPhysKey = [i32; 10];
+/// element_w, element_h, border_width, focused_flag, inner_radius_bits]`.
+///
+/// The radius goes in as the bits of its exact physical value rather than
+/// rounded: a frame landing flush with the usable area squares its corners
+/// without moving the ring by a pixel, and a sub-pixel change still shifts the
+/// anti-aliased arc.
+pub type BorderPhysKey = [i32; 11];
 
 #[allow(clippy::too_many_arguments)]
 fn border_uniforms_precise(
@@ -481,6 +486,7 @@ fn border_uniforms_precise(
         border_post.size.h,
         border_width_phys.round() as i32,
         focused as i32,
+        inner_radius_phys.to_bits() as i32,
     ];
 
     (uniforms, key)

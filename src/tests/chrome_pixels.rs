@@ -21,7 +21,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
 use super::client::ClientId;
-use super::{Fixture, config, gl, tick_until_settled};
+use super::{Fixture, config, gl, tick_until_settled, window_by_app_id, window_position};
 
 const SCALES: [f64; 2] = [1.0, 1.5];
 const OUTPUT_LOGICAL: (u16, u16) = (800, 600);
@@ -852,6 +852,38 @@ fn a_stand_in_body_cached_at_one_zoom_matches_a_fresh_one_at_the_next() {
     let fresh = scene.frame();
 
     assert_same_pixels(&reused, &fresh);
+}
+
+/// A camera landing a fraction of a pixel away squares the corners of a window
+/// it leaves exactly flush with the output, without moving the ring by a whole
+/// pixel: the cached ring must pick up the new radius all the same.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_border_cached_round_squares_when_the_camera_lands_its_window_flush() {
+    let _gl = gl::lock();
+    // BASE's 2 px ring around this content fills the output exactly.
+    let content = (OUTPUT_LOGICAL.0 - 4, OUTPUT_LOGICAL.1 - 4);
+    let Some(mut scene) = Scene::new(BASE, OUTPUT_LOGICAL, 1.0, |f| {
+        let id = f.add_client();
+        map(f, id, "a", content, 1.0);
+    }) else {
+        return;
+    };
+    let window = window_by_app_id(&mut scene.f, "a").unwrap();
+    let loc = window_position(&mut scene.f, &window);
+    let flush = (f64::from(loc.x - 2), f64::from(loc.y - 2));
+
+    scene.view((flush.0 + 0.3, flush.1), 1.0);
+    let off_flush = scene.frame();
+    scene.view(flush, 1.0);
+    let landed = scene.frame();
+    scene.f.state().render.border_cache.clear();
+    let fresh = scene.frame();
+
+    let ring = opaque(FOCUSED_RGB);
+    assert_ne!(px(&off_flush, 0, 0), ring, "off flush, the corner is round");
+    assert_eq!(px(&fresh, 0, 0), ring, "flush, the corner is square");
+    assert_same_pixels(&landed, &fresh);
 }
 
 #[test]
