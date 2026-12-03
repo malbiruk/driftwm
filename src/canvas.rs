@@ -838,8 +838,9 @@ impl ViewVelocity {
             };
             return;
         }
-        // After a pause the gap is idle time, not the time the move took.
-        let step = if elapsed.is_zero() || elapsed > pause {
+        // Out of rest the gap is idle time, not the time the move took. Mid-motion
+        // it is the time the move took, however long a stall stretched it.
+        let step = if elapsed.is_zero() || !self.is_moving() {
             refresh
         } else {
             elapsed
@@ -1754,6 +1755,36 @@ mod tests {
         );
         let one_frame = 10.0 / refresh.as_secs_f64();
         assert!((v.camera_velocity().x - one_frame).abs() < 1e-6);
+    }
+
+    #[test]
+    fn view_velocity_measures_a_stall_mid_motion_over_its_whole_gap() {
+        // A hitch while the view moves: the view kept moving through the gap,
+        // so the gap is the time the move took, not idle time.
+        let refresh = every(60.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        for frame in 0..4 {
+            let at = refresh * frame;
+            v.sample(
+                cam(600.0 * at.as_secs_f64(), 0.0),
+                1.0,
+                false,
+                start + at,
+                refresh,
+            );
+        }
+        // 120 ms: past the pause window of four refreshes.
+        let at = refresh * 3 + Duration::from_millis(120);
+        v.sample(
+            cam(600.0 * at.as_secs_f64(), 0.0),
+            1.0,
+            false,
+            start + at,
+            refresh,
+        );
+        let camera = v.camera_velocity();
+        assert!((camera.x - 600.0).abs() < 1e-6, "{camera:?}");
     }
 
     #[test]
