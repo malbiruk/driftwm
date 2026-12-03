@@ -661,10 +661,11 @@ fn assert_on_viewport(f: &mut Fixture, screen: Point<f64, Logical>) {
 ///
 /// Touch resolves its output from the *device* instead
 /// (`DriftWm::touch_output_for_device`), so with more than one output this can
-/// answer for the wrong viewport; every scenario so far has one, where the two
-/// agree. This is also the inverse of the mapping under test, so it can only
-/// aim a scenario, never confirm the mapping — `input_dispatch` has a scenario
-/// that checks that from hand-computed numbers.
+/// answer for the wrong viewport: a multi-output touch scenario either keeps
+/// the outputs' cameras and sizes identical or reports screen positions
+/// directly ([`touch_down_screen_at`]). This is also the inverse of the mapping
+/// under test, so it can only aim a scenario, never confirm the mapping —
+/// `input_dispatch` has a scenario that checks that from hand-computed numbers.
 fn screen_of(f: &mut Fixture, canvas: Point<f64, Logical>) -> Point<f64, Logical> {
     let camera = f.state().camera();
     let zoom = f.state().zoom();

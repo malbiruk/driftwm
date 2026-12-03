@@ -416,8 +416,9 @@ impl TouchGestureGrab {
         // `focus_at` is screen space against `self.output`, captured at grab
         // start, while `pinned_owner_under` filters pins by the *active*
         // output. They agree because touch-down sets the active output to the
-        // one under the finger; a pointer motion to another output between the
-        // finger's down and up would break that.
+        // one under the finger; a pointer motion to another output, or a finger
+        // landing on another touchscreen, between the finger's down and up
+        // would break that.
         let under = data
             .pinned_owner_under(focus_at)
             .or_else(|| data.element_under_raw(canvas).map(|(w, _)| w.clone()));
