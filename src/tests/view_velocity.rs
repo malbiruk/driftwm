@@ -307,9 +307,9 @@ fn pan_flight_at(hz: u32, frames: u32) -> (Point<f64, Logical>, Point<f64, Logic
 /// a 60 Hz and a 144 Hz output read the same speed although the camera steps
 /// well over twice as far per frame on the first.
 ///
-/// "The same" within 30%: the reading averages over the window, so it lags the
-/// current speed by about half of it, and the window is 66.7 ms at 60 Hz but
-/// 50 ms at 144 Hz — about 24% apart at the default `camera_speed`.
+/// "The same" within 5%: both average the same 50 ms of the eased flight, so
+/// only how each rate steps the flight sets them apart — about 0.3% at the
+/// default `camera_speed`.
 #[test]
 fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     let (v60, step60) = pan_flight_at(60, 5);
@@ -323,7 +323,7 @@ fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     }
     let ratio = v60.x / v144.x;
     assert!(
-        (ratio - 1.0).abs() < 0.3,
+        (ratio - 1.0).abs() < 0.05,
         "60 Hz reads {} px/s, 144 Hz {} px/s",
         v60.x,
         v144.x
@@ -342,7 +342,7 @@ fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
 /// against the frames, in eighths of an event interval.
 fn input_pan_ratios(panel_hz: u32, input_hz: u32, phase: u32) -> Vec<f64> {
     const STEP: f64 = 8.0;
-    // Past the longest window here: four refreshes at 60 Hz, 67 ms.
+    // Past the 50 ms window.
     const FILLED: Duration = Duration::from_millis(100);
     let mut f = Fixture::new();
     let output = f.add_output(1, (1920, 1080));

@@ -77,11 +77,11 @@ grow/shrink with zoom, same as windows; `u_zoom` lets you change that
 relationship if you want (e.g. divide a feature's size by `u_zoom` to keep
 it screen-sized regardless of zoom level).
 
-The two velocities are the view's average speed over the last four refresh
-intervals (and at least 50 ms), measured on each output from the frames it
-draws, so a steady move reads the same at any refresh rate and whatever rate
-the input device sends its events at. A move from rest is averaged from the moment it
-starts, so it reads from its first frame. When the view stops, they ease down
+The two velocities are the view's average speed over the last 50 ms, measured
+on each output from the frames it draws, so a move reads the same at any
+refresh rate, and a steady one whatever rate the input device sends its events
+at. A move from rest is averaged from the moment it starts, so it reads from its
+first frame. When the view stops, they ease down
 to exactly zero over that same time, and stay zero until the view moves again.
 A view that jumps in one frame, such as a bookmark jump with
 `camera_speed = 1`, reads as a short burst of speed.
