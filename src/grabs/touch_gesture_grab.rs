@@ -183,12 +183,12 @@ impl TouchGestureGrab {
         cluster: bool,
     ) -> bool {
         // Pinned windows sit above canvas content and drag in screen space;
-        // cluster doesn't apply (they don't participate in snap), and widgets
-        // stay grab-proof like on the canvas.
+        // cluster doesn't apply (they don't participate in snap), and an
+        // immovable widget stays grab-proof like on the canvas.
         let (camera, zoom) = self.camera_zoom();
         let finger_screen = canvas_to_screen(CanvasPos(event.location), camera, zoom).0;
         if let Some(window) = data.pinned_owner_under(finger_screen) {
-            if window.is_widget() {
+            if window.widget_is_immovable() {
                 return false;
             }
             let start = TouchGrabStartData {
@@ -248,7 +248,7 @@ impl TouchGestureGrab {
         // Pinned windows resize in screen space; `build_touch_resize_grab`
         // resolves the pinned anchor itself (snapped is moot — no cluster).
         if let Some(window) = data.pinned_owner_under(screen_centroid) {
-            if window.is_widget() {
+            if window.widget_is_immovable() {
                 return false;
             }
             let Some(site) = data.stage.pin_of(&window).cloned() else {
@@ -416,8 +416,9 @@ impl TouchGestureGrab {
         // `focus_at` is screen space against `self.output`, captured at grab
         // start, while `pinned_owner_under` filters pins by the *active*
         // output. They agree because touch-down sets the active output to the
-        // one under the finger; a pointer motion to another output between the
-        // finger's down and up would break that.
+        // one under the finger; a pointer motion to another output, or a finger
+        // landing on another touchscreen, between the finger's down and up
+        // would break that.
         let under = data
             .pinned_owner_under(focus_at)
             .or_else(|| data.element_under_raw(canvas).map(|(w, _)| w.clone()));

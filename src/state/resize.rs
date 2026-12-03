@@ -368,7 +368,7 @@ impl DriftWm {
     pub(super) fn step_target(&self) -> Option<(StageWindow, StepStart)> {
         let element = self
             .focused_element()
-            .filter(|e| self.is_canvas_window(e))?;
+            .filter(|e| self.is_movable_window(e))?;
         // A grab recomputes the rect absolutely from its own start anchors on
         // every motion tick, so a step landing mid-drag is erased by the next
         // one — and the settling tail still owes a top/left compensation this

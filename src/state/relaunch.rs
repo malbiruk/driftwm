@@ -59,7 +59,12 @@ impl DriftWm {
         // Resolve the command fresh — the app may have been uninstalled since
         // the window was suspended.
         let desktop_id = s.identity.desktop_id.clone();
-        let argv = {
+        let relaunch_command = s
+            .relaunch_command
+            .borrow()
+            .as_ref()
+            .map(|command| command.argv().to_vec());
+        let argv = relaunch_command.or_else(|| {
             let cache = self.desktop_entry_cache.get_or_insert_with(|| {
                 tracing::info!(
                     "desktop-entry cache used before warm completed; building synchronously"
@@ -68,7 +73,7 @@ impl DriftWm {
             });
             cache.refresh();
             cache.launch_command(&desktop_id)
-        };
+        });
         let Some(argv) = argv else {
             tracing::info!(
                 "relaunch of {id:?}: '{desktop_id}' no longer resolves to a launchable entry"

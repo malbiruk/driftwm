@@ -152,7 +152,7 @@ fn camera_speed_zero_falls_back_to_default() {
 #[test]
 fn outer_frame_inset_goes_negative_at_zero_outer_gap_with_a_border() {
     let (config, _) = Config::from_toml_collect("[snap]\nouter_gap = 0.0\n").unwrap();
-    assert_eq!(config.outer_frame_inset(4), -4.0);
+    assert_eq!(config.outer_frame_inset("eDP-1", 4), -4.0);
 }
 
 #[test]
@@ -287,6 +287,34 @@ fn removed_go_to_binding_is_dropped_and_bookmarks_still_bind() {
     assert_eq!(
         config.bindings.get(&combo("mod+9")),
         Some(&Action::GoToBookmark("home".into()))
+    );
+}
+
+#[test]
+fn a_toggle_decoration_binding_without_a_switchable_mode_is_dropped() {
+    let (config, warnings) = Config::from_toml_collect(
+        r#"
+        [keybindings]
+        "mod+t" = "toggle-decoration client"
+        "mod+shift+t" = "toggle-decoration"
+        "mod+ctrl+t" = "toggle-decoration bare"
+        "mod+b" = "toggle-decoration none"
+        "#,
+    )
+    .unwrap();
+    let toggles: Vec<&Action> = config
+        .bindings
+        .values()
+        .filter(|a| matches!(a, Action::ToggleDecoration(_)))
+        .collect();
+    assert_eq!(toggles, [&Action::ToggleDecoration(DecorationMode::None)]);
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.contains("toggle-decoration"))
+            .count(),
+        3,
+        "got: {warnings:?}"
     );
 }
 
@@ -574,6 +602,108 @@ fn invalid_output_focus_placement_keeps_other_fields_and_warns() {
             .any(|w| w.contains("focus_placement") && w.contains("diagonal")),
         "got: {warnings:?}"
     );
+}
+
+#[test]
+fn output_outer_gap_overrides_snap_outer_gap() {
+    let toml_str = r#"
+        [snap]
+        outer_gap = 12.0
+
+        [[outputs]]
+        name = "eDP-1"
+        outer_gap = 40.0
+    "#;
+    let config = Config::from_toml(toml_str).unwrap();
+    assert_eq!(config.outer_gap_on("eDP-1"), 40.0);
+}
+
+#[test]
+fn output_outer_gap_absent_inherits_snap_outer_gap() {
+    let toml_str = r#"
+        [snap]
+        outer_gap = 12.0
+
+        [[outputs]]
+        name = "eDP-1"
+        scale = 2.0
+    "#;
+    let config = Config::from_toml(toml_str).unwrap();
+    assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+}
+
+#[test]
+fn output_without_an_entry_uses_snap_outer_gap() {
+    let toml_str = r#"
+        [snap]
+        outer_gap = 12.0
+
+        [[outputs]]
+        name = "eDP-1"
+        outer_gap = 40.0
+    "#;
+    let config = Config::from_toml(toml_str).unwrap();
+    assert_eq!(config.outer_gap_on("HDMI-A-1"), 12.0);
+}
+
+#[test]
+fn wildcard_output_outer_gap_applies_to_an_output_without_its_own_entry() {
+    let toml_str = r#"
+        [snap]
+        outer_gap = 12.0
+
+        [[outputs]]
+        name = "*"
+        outer_gap = 30.0
+    "#;
+    let config = Config::from_toml(toml_str).unwrap();
+    assert_eq!(config.outer_gap_on("HDMI-A-1"), 30.0);
+}
+
+#[test]
+fn exact_output_entry_without_outer_gap_does_not_take_the_wildcards() {
+    let toml_str = r#"
+        [snap]
+        outer_gap = 12.0
+
+        [[outputs]]
+        name = "*"
+        outer_gap = 30.0
+
+        [[outputs]]
+        name = "eDP-1"
+        scale = 2.0
+    "#;
+    let config = Config::from_toml(toml_str).unwrap();
+    assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+}
+
+#[test]
+fn invalid_output_outer_gap_keeps_other_fields_and_warns() {
+    for value in ["-5.0", "nan", "-inf"] {
+        let toml_str = format!(
+            r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            scale = 2.0
+            mode = "1920x1080"
+            outer_gap = {value}
+            "#
+        );
+        let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+        assert_eq!(config.output_configs.len(), 1, "{value}");
+        let oc = &config.output_configs[0];
+        assert_eq!(oc.scale, Some(2.0), "{value}");
+        assert_eq!(oc.mode, OutputMode::Size(1920, 1080), "{value}");
+        assert_eq!(config.outer_gap_on("eDP-1"), 12.0, "{value}");
+        assert!(
+            warnings.iter().any(|w| w.contains("outer_gap")),
+            "{value}: got {warnings:?}"
+        );
+    }
 }
 
 #[test]

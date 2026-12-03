@@ -63,7 +63,8 @@ pub fn parse_key_combo(s: &str, mod_key: ModKey) -> Result<KeyCombo, String> {
 }
 
 /// Parse a mouse binding string like "Mod+Shift+Left" into a MouseBinding.
-/// Last segment is the trigger: Left, Right, Middle, TrackpadScroll, WheelScroll.
+/// Last segment is the trigger: left, right, middle, back, forward,
+/// trackpad-scroll, wheel-scroll, wheel-up or wheel-down.
 pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, String> {
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
     if parts.is_empty() {
@@ -74,14 +75,14 @@ pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, Str
     let mods = parse_modifiers(modifier_parts, mod_key)?;
 
     let trigger = match trigger_name.to_lowercase().as_str() {
-        "left" => MouseTrigger::Button(BTN_LEFT),
-        "right" => MouseTrigger::Button(BTN_RIGHT),
-        "middle" => MouseTrigger::Button(BTN_MIDDLE),
         "trackpad-scroll" => MouseTrigger::TrackpadScroll,
         "wheel-scroll" => MouseTrigger::WheelScroll,
         "wheel-up" => MouseTrigger::WheelUp,
         "wheel-down" => MouseTrigger::WheelDown,
-        other => return Err(format!("unknown mouse trigger: {other}")),
+        other => match MOUSE_BUTTONS.iter().find(|&&(name, _)| name == other) {
+            Some(&(_, code)) => MouseTrigger::Button(code),
+            None => return Err(format!("unknown mouse trigger: {other}")),
+        },
     };
 
     Ok(MouseBinding {
@@ -215,6 +216,27 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             Ok(Action::SwitchLayout(target))
         }
         "toggle-pin-to-screen" => Ok(Action::TogglePinToScreen),
+        "toggle-decoration" => {
+            let mode = match arg {
+                None => {
+                    return Err("toggle-decoration requires server, minimal, or none".to_string());
+                }
+                Some(a) if a.eq_ignore_ascii_case("server") => DecorationMode::Server,
+                Some(a) if a.eq_ignore_ascii_case("minimal") => DecorationMode::Minimal,
+                Some(a) if a.eq_ignore_ascii_case("none") => DecorationMode::None,
+                Some(a) if a.eq_ignore_ascii_case("client") => {
+                    return Err("toggle-decoration: a window can't be switched to client, \
+                         because the app draws its own title bar; use server, minimal, or none"
+                        .to_string());
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "toggle-decoration: expected server, minimal, or none, got '{other}'"
+                    ));
+                }
+            };
+            Ok(Action::ToggleDecoration(mode))
+        }
         "reload-config" => Ok(Action::ReloadConfig),
         "toggle-cursor-pan" => Ok(Action::ToggleCursorPan),
         "set-trackpad" => {
@@ -271,6 +293,7 @@ pub const ACTION_NAMES: &[(&str, &str)] = &[
     ("suspend-window", "suspend-window"),
     ("switch-layout", "switch-layout next"),
     ("toggle-cursor-pan", "toggle-cursor-pan"),
+    ("toggle-decoration", "toggle-decoration minimal"),
     ("toggle-fullscreen", "toggle-fullscreen"),
     ("toggle-pin-to-screen", "toggle-pin-to-screen"),
     ("zoom-in", "zoom-in"),
@@ -661,6 +684,7 @@ mod tests {
             Action::SendCursorToOutput(_) => "send-cursor-to-output",
             Action::FocusCenter => "focus-center",
             Action::TogglePinToScreen => "toggle-pin-to-screen",
+            Action::ToggleDecoration(_) => "toggle-decoration",
             Action::SwitchLayout(_) => "switch-layout",
             Action::ReloadConfig => "reload-config",
             Action::ToggleCursorPan => "toggle-cursor-pan",
@@ -754,6 +778,39 @@ mod tests {
         );
         assert!(parse_action("set-trackpad maybe").is_err());
         assert!(parse_action("set-trackpad").is_err());
+    }
+
+    #[test]
+    fn toggle_decoration_takes_the_three_server_side_modes() {
+        assert_eq!(
+            parse_action("toggle-decoration server"),
+            Ok(Action::ToggleDecoration(DecorationMode::Server))
+        );
+        assert_eq!(
+            parse_action("toggle-decoration Minimal"),
+            Ok(Action::ToggleDecoration(DecorationMode::Minimal))
+        );
+        assert_eq!(
+            parse_action("toggle-decoration none"),
+            Ok(Action::ToggleDecoration(DecorationMode::None))
+        );
+    }
+
+    #[test]
+    fn toggle_decoration_refuses_client_and_a_missing_or_unknown_mode() {
+        let client = parse_action("toggle-decoration client").unwrap_err();
+        assert!(
+            client.contains("own title bar"),
+            "the refusal says why client is out: {client}"
+        );
+        assert_eq!(
+            parse_action("toggle-decoration"),
+            Err("toggle-decoration requires server, minimal, or none".into())
+        );
+        assert_eq!(
+            parse_action("toggle-decoration bare"),
+            Err("toggle-decoration: expected server, minimal, or none, got 'bare'".into())
+        );
     }
 
     #[test]

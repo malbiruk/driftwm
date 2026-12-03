@@ -1,6 +1,6 @@
 use driftwm::config::{
     AppliedWindowRule, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, DecorationConfig, DecorationMode,
-    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, WindowRule,
+    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, WidgetKind, WindowRule,
     effective_blur, effective_opacity, glob_matches,
 };
 
@@ -12,7 +12,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         size: None,
         fullscreen: None,
         focus_on_open: None,
-        widget: false,
+        widget: None,
         pinned_to_screen: false,
         suspend_on_close: None,
         restore_windows: None,
@@ -312,7 +312,7 @@ fn applied_rule_position_last_wins() {
 #[test]
 fn from_window_rule_copies_all_scalar_fields() {
     let rule = WindowRule {
-        widget: true,
+        widget: Some(WidgetKind::Fixed),
         blur: true,
         opacity: Some(0.5),
         position: Some((1, 2)),
@@ -322,7 +322,7 @@ fn from_window_rule_copies_all_scalar_fields() {
         ..bare_rule(Some("x"), None)
     };
     let applied = AppliedWindowRule::from(&rule);
-    assert!(applied.widget);
+    assert_eq!(applied.widget, Some(WidgetKind::Fixed));
     assert!(applied.blur);
     assert_eq!(applied.opacity, Some(0.5));
     assert_eq!(applied.position, Some((1, 2)));
@@ -441,6 +441,128 @@ fn resolve_window_rules_wildcard_rule_matches_all_apps() {
     let b = config.resolve_window_rules("alacritty", "term").unwrap();
     assert_eq!(a.decoration, Some(DecorationMode::Server));
     assert_eq!(b.decoration, Some(DecorationMode::Server));
+}
+
+fn widget_of(toml: &str) -> Option<WidgetKind> {
+    Config::from_toml(toml)
+        .unwrap()
+        .resolve_window_rules("app", "title")
+        .unwrap()
+        .widget
+}
+
+/// Two matching rules, `first` from a wildcard and `second` from the app's own.
+fn widget_of_two_rules(first: &str, second: &str) -> Option<WidgetKind> {
+    widget_of(&format!(
+        r#"
+        [[window_rules]]
+        app_id = "*"
+        widget = {first}
+
+        [[window_rules]]
+        app_id = "app"
+        widget = {second}
+        "#
+    ))
+}
+
+#[test]
+fn widget_true_parses_to_a_fixed_widget() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "app"
+        widget = true
+    "#;
+    assert_eq!(widget_of(toml), Some(WidgetKind::Fixed));
+}
+
+#[test]
+fn widget_named_movable_parses_to_a_movable_widget() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "app"
+        widget = "movable"
+    "#;
+    assert_eq!(widget_of(toml), Some(WidgetKind::Movable));
+}
+
+#[test]
+fn widget_false_or_omitted_is_not_a_widget() {
+    let off = r#"
+        [[window_rules]]
+        app_id = "app"
+        widget = false
+    "#;
+    let omitted = r#"
+        [[window_rules]]
+        app_id = "app"
+        blur = true
+    "#;
+    assert_eq!(widget_of(off), None);
+    assert_eq!(widget_of(omitted), None);
+}
+
+#[test]
+fn widget_with_an_unknown_name_warns_and_is_not_a_widget() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "app"
+        widget = "moveable"
+    "#;
+    let warnings = warnings_for(toml);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("widget") && w.contains("moveable")),
+        "the warning must name the field and the value: {warnings:?}"
+    );
+    assert_eq!(widget_of(toml), None);
+}
+
+#[test]
+fn a_movable_widget_beats_a_fixed_one_in_either_rule_order() {
+    assert_eq!(
+        widget_of_two_rules("true", r#""movable""#),
+        Some(WidgetKind::Movable)
+    );
+    assert_eq!(
+        widget_of_two_rules(r#""movable""#, "true"),
+        Some(WidgetKind::Movable)
+    );
+}
+
+#[test]
+fn widget_is_sticky_on_against_a_later_false() {
+    assert_eq!(
+        widget_of_two_rules(r#""movable""#, "false"),
+        Some(WidgetKind::Movable)
+    );
+    assert_eq!(
+        widget_of_two_rules("true", "false"),
+        Some(WidgetKind::Fixed)
+    );
+}
+
+#[test]
+fn only_a_fixed_widget_is_immovable() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "clock"
+        widget = "movable"
+
+        [[window_rules]]
+        app_id = "waybar"
+        widget = true
+
+        [[window_rules]]
+        app_id = "firefox"
+        blur = true
+    "#;
+    let config = Config::from_toml(toml).unwrap();
+    let rule = |app_id| config.resolve_window_rules(app_id, "").unwrap();
+    assert!(rule("clock").is_widget() && !rule("clock").widget_is_immovable());
+    assert!(rule("waybar").is_widget() && rule("waybar").widget_is_immovable());
+    assert!(!rule("firefox").is_widget() && !rule("firefox").widget_is_immovable());
 }
 
 // ── pinned_to_screen ─────────────────────────────────────────────────────────
@@ -777,7 +899,7 @@ fn effective_opacity_pin_beats_the_fullscreen_exemption() {
 #[test]
 fn effective_opacity_of_a_widget_is_opaque() {
     let applied = applied_from_toml_rule(&WindowRule {
-        widget: true,
+        widget: Some(WidgetKind::Fixed),
         ..bare_rule(Some("x"), None)
     });
     let dec = decorations(0.5, 0.9, false);
@@ -787,7 +909,7 @@ fn effective_opacity_of_a_widget_is_opaque() {
 #[test]
 fn effective_opacity_pin_beats_the_widget_exemption() {
     let applied = applied_from_toml_rule(&WindowRule {
-        widget: true,
+        widget: Some(WidgetKind::Fixed),
         opacity: Some(0.7),
         ..bare_rule(Some("x"), None)
     });

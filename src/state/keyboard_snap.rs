@@ -20,7 +20,7 @@ impl DriftWm {
         let Some((horizontal, forward)) = axis_of(dir) else {
             return;
         };
-        let Some(element) = self.focused_element().filter(|e| self.is_canvas_window(e)) else {
+        let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e)) else {
             return;
         };
         let Some(loc) = self.stage.position_of(&element) else {
@@ -161,7 +161,7 @@ impl DriftWm {
         // viewport's far edge is no bound for a window screens away.
         let fence = self
             .usable_canvas_bounds(&output)
-            .inset(self.config.outer_frame_inset(bw));
+            .inset(self.config.outer_frame_inset(&output.name(), bw));
         if !frame.overlaps(&fence) {
             return;
         }

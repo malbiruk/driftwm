@@ -23,7 +23,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 use crate::decorations::DecorationHit;
 use crate::input::DecoTarget;
-use crate::state::{CameraSeed, FocusTarget, StageWindow, SuspendedWindow, WRITE_DEBOUNCE};
+use crate::state::{
+    CameraSeed, FocusTarget, RelaunchCommand, StageWindow, SuspendedWindow, WRITE_DEBOUNCE,
+};
 
 use super::real::TempDir;
 use super::{Fixture, map_window, server_surface, window_by_app_id};
@@ -123,6 +125,8 @@ fn entry(id: u64, app: &str, origin: Origin) -> SessionEntry {
         origin,
         csd: false,
         focused: false,
+        relaunch_command: None,
+        relaunch_label: None,
     }
 }
 
@@ -175,6 +179,221 @@ fn quit_serialize_round_trip() {
     assert_eq!(restored[1].1, Point::from((-300, 125)));
     assert_eq!(restored[1].0.size.get(), Size::from((200, 175)));
 
+    for (s, _) in restored {
+        f.state().dismiss_suspended(s.id);
+    }
+}
+
+/// A relaunch command set on a live window rides into the session file with
+/// its label, and back onto the stand-in the next boot materializes.
+#[test]
+fn relaunch_command_round_trips_through_the_session_file() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let cmd = vec![
+        "alpha".to_string(),
+        "--resume".to_string(),
+        "x y".to_string(),
+    ];
+    let command = RelaunchCommand::new(cmd.clone(), Some("notes".into())).unwrap();
+
+    {
+        let cache = TempDir::new();
+        let mut f = Fixture::with_config(config_restore(true));
+        f.add_output(1, (1920, 1080));
+        inject_cache(&mut f, &cache, &["alpha", "beta"]);
+        f.state().session_store.path = Some(path.clone());
+
+        let a = f.add_client();
+        map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+        let b = f.add_client();
+        map_at(&mut f, b, "beta", (200, 200), (-300, 100));
+        let alpha = window_by_app_id(&mut f, "alpha").unwrap();
+        RelaunchCommand::set(&alpha, Some(command.clone()));
+
+        f.state().session_store_write_now();
+    }
+
+    let saved = session::read(&path);
+    assert_eq!(saved.entries[0].relaunch_command, Some(cmd));
+    assert_eq!(saved.entries[0].relaunch_label.as_deref(), Some("notes"));
+    assert_eq!(saved.entries[1].relaunch_command, None);
+    assert_eq!(saved.entries[1].relaunch_label, None);
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+
+    let restored = suspended_in_order(&mut f);
+    assert_eq!(*restored[0].0.relaunch_command.borrow(), Some(command));
+    assert_eq!(*restored[1].0.relaunch_command.borrow(), None);
+    for (s, _) in restored {
+        f.state().dismiss_suspended(s.id);
+    }
+}
+
+/// An entry whose `desktop_id` resolves through `inject_cache`, which matches
+/// the bare stem, carrying `relaunch_command` as written.
+fn entry_with_command(id: u64, app: &str, command: Vec<&str>) -> SessionEntry {
+    SessionEntry {
+        desktop_id: app.to_string(),
+        relaunch_command: Some(command.into_iter().map(String::from).collect()),
+        ..entry(id, app, Origin::Explicit)
+    }
+}
+
+/// A hand-edited relaunch command with nothing to run doesn't cost the window:
+/// it restores, relaunches from its `.desktop` entry, and the next write drops
+/// the command from the file.
+#[test]
+fn an_empty_relaunch_command_in_the_file_relaunches_from_the_desktop_entry() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let envelope = SessionEnvelope {
+        version: session::VERSION,
+        bookmarks: BTreeMap::new(),
+        saved_at: 0,
+        entries: vec![
+            entry_with_command(1, "alpha", vec![]),
+            entry_with_command(2, "beta", vec!["", "--resume"]),
+        ],
+        outputs: BTreeMap::new(),
+    };
+    session::write(&path, &envelope, false).unwrap();
+
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha", "beta"]);
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+
+    let restored = suspended_in_order(&mut f);
+    assert_eq!(restored.len(), 2, "both windows are restored");
+    assert!(
+        restored
+            .iter()
+            .all(|(s, _)| s.relaunch_command.borrow().is_none())
+    );
+
+    f.state().session_store_write_now();
+    assert!(
+        session::read(&path)
+            .entries
+            .iter()
+            .all(|e| e.relaunch_command.is_none()),
+        "the next write drops the empty commands"
+    );
+
+    for (s, _) in &restored {
+        assert!(f.state().relaunch_suspended(s.id));
+    }
+    let spawned: Vec<String> = f
+        .state()
+        .take_relaunch_spawns_for_test()
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    assert_eq!(spawned, ["'alpha'", "'beta'"]);
+    for (s, _) in restored {
+        f.state().dismiss_suspended(s.id);
+    }
+}
+
+/// A record carried forward unmaterialized is cleaned at load too, so the empty
+/// command doesn't outlive the next write while `restore_windows` is off.
+#[test]
+fn a_carried_entry_loses_its_empty_relaunch_command() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let carried = SessionEntry {
+        origin: Origin::Quit,
+        ..entry_with_command(1, "alpha", vec![""])
+    };
+    let envelope = SessionEnvelope {
+        version: session::VERSION,
+        bookmarks: BTreeMap::new(),
+        saved_at: 0,
+        entries: vec![carried],
+        outputs: BTreeMap::new(),
+    };
+    session::write(&path, &envelope, false).unwrap();
+
+    let mut f = Fixture::with_config(config_restore(false));
+    f.add_output(1, (1920, 1080));
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+    assert!(
+        suspended_in_order(&mut f).is_empty(),
+        "precondition: the record is carried, not materialized"
+    );
+
+    f.state().session_store_write_now();
+    let after = session::read(&path);
+    assert_eq!(after.entries.len(), 1);
+    assert_eq!(after.entries[0].relaunch_command, None);
+}
+
+/// A label means nothing without a command, and an empty one is no label. A
+/// hand-edit leaving either loads as none, on a restored stand-in and on a
+/// record carried forward unmaterialized alike, and the next write drops it.
+#[test]
+fn a_stray_or_empty_relaunch_label_loads_as_none() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let stray = |id, app, origin| SessionEntry {
+        origin,
+        relaunch_command: None,
+        relaunch_label: Some("notes".into()),
+        ..entry(id, app, origin)
+    };
+    let empty = |id, app: &str, origin| SessionEntry {
+        origin,
+        relaunch_label: Some(String::new()),
+        ..entry_with_command(id, app, vec![app, "--resume"])
+    };
+    let envelope = SessionEnvelope {
+        version: session::VERSION,
+        bookmarks: BTreeMap::new(),
+        saved_at: 0,
+        entries: vec![
+            stray(1, "alpha", Origin::Explicit),
+            empty(2, "beta", Origin::Explicit),
+            stray(3, "gamma", Origin::Quit),
+            empty(4, "delta", Origin::Quit),
+        ],
+        outputs: BTreeMap::new(),
+    };
+    session::write(&path, &envelope, false).unwrap();
+
+    // Restore off: the explicit records materialize, the quit ones are carried.
+    let mut f = Fixture::with_config(config_restore(false));
+    f.add_output(1, (1920, 1080));
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+
+    let restored = suspended_in_order(&mut f);
+    assert_eq!(restored.len(), 2);
+    assert_eq!(*restored[0].0.relaunch_command.borrow(), None);
+    assert_eq!(
+        *restored[1].0.relaunch_command.borrow(),
+        RelaunchCommand::new(vec!["beta".into(), "--resume".into()], None)
+    );
+
+    f.state().session_store_write_now();
+    let after = session::read(&path);
+    assert_eq!(after.entries.len(), 4);
+    assert!(
+        after.entries.iter().all(|e| e.relaunch_label.is_none()),
+        "the next write drops the stray and empty labels"
+    );
+    let delta = after.entries.iter().find(|e| e.app_id == "delta").unwrap();
+    assert_eq!(
+        delta.relaunch_command,
+        Some(vec!["delta".into(), "--resume".into()]),
+        "an empty label costs the carried record nothing else"
+    );
     for (s, _) in restored {
         f.state().dismiss_suspended(s.id);
     }
@@ -938,6 +1157,8 @@ fn v2_session_entry_round_trips_unchanged() {
             origin: Origin::Explicit,
             csd: false,
             focused: false,
+            relaunch_command: None,
+            relaunch_label: None,
         }],
         outputs: BTreeMap::new(),
     };

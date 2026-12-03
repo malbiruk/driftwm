@@ -84,14 +84,14 @@ impl DriftWm {
         window: &Window,
         target_output: Option<smithay::output::Output>,
     ) {
-        // Widgets (immovable canvas layers) never fullscreen. Pinned windows
+        // Widgets, movable or not, never fullscreen. Pinned windows
         // do: they temporarily unpin into a normal fullscreen and re-pin on
         // exit (saved_pinned), so a PiP video can fill the screen and snap back.
         if window
             .wl_surface()
             .as_ref()
             .and_then(|s| driftwm::config::applied_rule(s))
-            .is_some_and(|r| r.widget)
+            .is_some_and(|r| r.is_widget())
         {
             return;
         }

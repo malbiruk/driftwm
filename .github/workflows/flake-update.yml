@@ -1,0 +1,28 @@
+name: Bump flake.lock
+
+on:
+  schedule:
+    - cron: '23 6 1 * *'
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: cachix/install-nix-action@v32
+
+      - uses: DeterminateSystems/update-flake-lock@v29
+        with:
+          commit-msg: Bump the flake's nixpkgs
+          pr-title: Bump the flake's nixpkgs
+          pr-body: |
+            ```
+            {{ env.GIT_COMMIT_MESSAGE }}
+            ```
+
+            CI runs on this PR once its workflows are approved.

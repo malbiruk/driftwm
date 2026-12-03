@@ -276,7 +276,7 @@ impl DriftWm {
         let is_widget = window
             .wl_surface()
             .and_then(|s| driftwm::config::applied_rule(&s))
-            .is_some_and(|r| r.widget);
+            .is_some_and(|r| r.is_widget());
         if is_widget {
             return;
         }
@@ -491,6 +491,13 @@ impl DriftWm {
     /// The tool of the pen that owns the seat pointer, if one does.
     pub(crate) fn pointer_pen_tool(&self) -> Option<TabletToolHandle<DriftWm>> {
         self.seat.tablet_seat().get_tool(self.pointer_pen.as_ref()?)
+    }
+
+    /// Whether the pointer sits where the pen's tool is.
+    pub(crate) fn pointer_at_pen(&self) -> bool {
+        self.pointer_pen_tool()
+            .and_then(|tool| tool.current_location())
+            == Some(self.seat.get_pointer().unwrap().current_location())
     }
 
     /// `under` as `wl_pointer` may see it: a client with the pen's tool bound
@@ -736,9 +743,19 @@ impl DriftWm {
         // viewport the user is looking around in. A pull it holds back still
         // stamps the view, so a later restore re-checks only what moves after
         // it, never the navigation's own move.
+        //
+        // The third keeps a hidden cursor out of it: there sloppy focus would
+        // *follow* a pointer nobody is steering. Touch hides the cursor and
+        // leaves it parked, so a camera move by any device — a finger pan or
+        // pinch, the keyboard, IPC, the wheel, the trackpad — slides windows
+        // under that stale spot, and the keyboard would chase an invisible
+        // cursor. Touch focuses by the touch itself, on any touch on window
+        // content. Pointer motion, a pen or the lock clears the hidden flag (a
+        // button press does not), and motion hovers at the cursor on the same
+        // event.
         let view = Some((self.camera(), self.zoom()));
         if self.hover_viewport != view {
-            if self.hover_follows_camera {
+            if self.hover_follows_camera && !self.cursor.hidden_by_touch {
                 self.maybe_hover_focus(canvas_pos);
             } else {
                 self.hover_viewport = view;

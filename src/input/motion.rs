@@ -11,68 +11,16 @@ use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use super::constraint::{ConstraintKind, find_constraint};
 use super::{event_screen_pos, window_origin_for_surface};
-use crate::state::{DriftWm, FocusTarget};
+use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity};
 use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
 
-/// Constant-speed edge-pan velocity for the bare cursor: a steady glide
-/// whenever the cursor sits within `zone` px of an edge of the *usable* area
-/// (output minus layer-shell exclusive zones), directed away from the edge(s)
-/// it's near. Measuring from the usable area rather than the raw output keeps
-/// the pan zone reachable below a bar that reserves an exclusive zone — against
-/// the raw output, a bar taller than `zone` swallows that edge's zone entirely
-/// and panning toward it becomes impossible. Unlike the window-drag joystick
-/// curve, the magnitude does not ramp with depth — so the speed stays the same
-/// no matter how hard the cursor is pushed into the edge. Diagonals are
-/// normalized so a corner doesn't pan √2 faster. Returns `None` outside the
-/// zone.
-fn cursor_edge_pan_velocity(
-    screen_pos: Point<f64, Logical>,
-    usable: smithay::utils::Rectangle<i32, Logical>,
-    zone: f64,
-    speed: f64,
-) -> Option<Point<f64, Logical>> {
-    let usable_x = usable.loc.x as f64;
-    let usable_y = usable.loc.y as f64;
-    let usable_right = usable_x + usable.size.w as f64;
-    let usable_bottom = usable_y + usable.size.h as f64;
-
-    // Outside the usable area (e.g. over a bar's reserved space) the distances
-    // below go negative, which would read as "even deeper in the zone" and pan.
-    if screen_pos.x < usable_x
-        || screen_pos.x > usable_right
-        || screen_pos.y < usable_y
-        || screen_pos.y > usable_bottom
-    {
-        return None;
-    }
-
-    let dist_left = screen_pos.x - usable_x;
-    let dist_right = usable_right - screen_pos.x;
-    let dist_top = screen_pos.y - usable_y;
-    let dist_bottom = usable_bottom - screen_pos.y;
-
-    let mut vx: f64 = 0.0;
-    let mut vy: f64 = 0.0;
-    if dist_left < zone {
-        vx -= 1.0;
-    }
-    if dist_right < zone {
-        vx += 1.0;
-    }
-    if dist_top < zone {
-        vy -= 1.0;
-    }
-    if dist_bottom < zone {
-        vy += 1.0;
-    }
-
-    let len = (vx * vx + vy * vy).sqrt();
-    if len == 0.0 {
-        return None;
-    }
-    Some(Point::from((vx / len * speed, vy / len * speed)))
-}
+/// The pick an absolute motion dispatched to, and the canvas position it was
+/// made at.
+pub(crate) type DispatchedMotion = (
+    Option<(FocusTarget, Point<f64, Logical>)>,
+    Point<f64, Logical>,
+);
 
 /// Advance the per-output hot-corner latch and return a newly entered corner.
 ///
@@ -217,9 +165,10 @@ impl DriftWm {
 
     /// The shared tail of every absolute motion that moves the seat pointer:
     /// focus cascade, pick promotion, dispatch, and the per-motion side
-    /// effects, in the order they have to run. Returns the pick, which the
-    /// tablet path forwards on tablet-v2; it is not what `wl_pointer` saw,
-    /// since a pen withholds that from a client that takes the tool.
+    /// effects, in the order they have to run. Returns the pick and the canvas
+    /// position it was made at, for the tablet path to forward on tablet-v2.
+    /// The pick is not what `wl_pointer` saw, since a pen withholds that from
+    /// a client that takes the tool.
     ///
     /// Both callers route through here on purpose: a second copy of this
     /// sequence silently falls behind it.
@@ -227,16 +176,22 @@ impl DriftWm {
         &mut self,
         output: &smithay::output::Output,
         screen_pos: Point<f64, smithay::utils::Logical>,
-        canvas_pos: Point<f64, smithay::utils::Logical>,
+        mut canvas_pos: Point<f64, smithay::utils::Logical>,
         serial: Serial,
         time: u32,
-    ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+    ) -> DispatchedMotion {
         let pointer = self.seat.get_pointer().unwrap();
         let old_focus = pointer.current_focus();
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.frame(self);
         self.update_decoration_cursor(canvas_pos);
@@ -244,7 +199,7 @@ impl DriftWm {
         self.check_hot_corners(output, screen_pos);
         self.maybe_hover_focus(canvas_pos);
         self.refresh_cursor_edge_pan();
-        under
+        (under, canvas_pos)
     }
 
     /// Handle relative pointer motion (libinput mice/trackpads).
@@ -405,7 +360,7 @@ impl DriftWm {
             let os = crate::state::output_state(&target_output);
             (os.camera, os.zoom)
         };
-        let canvas_pos =
+        let mut canvas_pos =
             driftwm::canvas::screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
 
         let prev_focused_output = self.focused_output.clone();
@@ -417,7 +372,7 @@ impl DriftWm {
         // so zwp_relative_pointer clients agree with wl_pointer about the target
         // surface — otherwise relative motion lands on a window underneath a
         // layer surface while wl_pointer.motion lands on the layer.
-        let under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
 
         // Reject a confined move that would leave the surface or its region:
         // forward only the relative delta (the app still tracks motion) and hold
@@ -467,6 +422,12 @@ impl DriftWm {
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.
         self.maybe_promote_pick(canvas_pos);
+        if self.maybe_promote_held_press(canvas_pos) {
+            // The promotion may have left fullscreen, moving the camera under
+            // this motion.
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        }
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
         pointer.relative_motion(
             self,
@@ -493,9 +454,7 @@ impl DriftWm {
     /// it. (A per-motion latch goes stale the instant the cursor stops, so a
     /// resting cursor would keep whatever speed the last motion event sampled,
     /// while a continuously-pushed one stays at full speed: pushing felt
-    /// faster.) The speed is constant within the zone, not ramped by depth, so
-    /// pushing deeper never speeds it up either — a steady glide, like a game's
-    /// screen-edge scroll.
+    /// faster.)
     ///
     /// Only the output the cursor is on is ever armed; every other output is
     /// disarmed, so a monitor the cursor leaves stops panning immediately
@@ -580,6 +539,7 @@ impl DriftWm {
             screen_pos,
             usable,
             self.config.edge_pan_cursor_zone,
+            self.config.edge_pan_min,
             self.config.edge_pan_max,
         );
         self.update_edge_pan_request(&output, velocity, screen_pos);

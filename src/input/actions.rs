@@ -1,6 +1,7 @@
 use smithay::{
     desktop::Window,
     input::keyboard::Layout,
+    reexports::wayland_server::Resource,
     utils::{Logical, Point, Size},
     wayland::seat::WaylandFocus,
 };
@@ -229,7 +230,7 @@ impl DriftWm {
                 _ => self.suspend_focused_window(suspend_restore_rect),
             },
             Action::NudgeWindow(dir) => {
-                if let Some(element) = self.focused_element().filter(|e| self.is_canvas_window(e))
+                if let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e))
                     && let Some(loc) = self.stage.position_of(&element)
                 {
                     let step = self.canvas_step(&element, self.config.nudge_step);
@@ -435,13 +436,13 @@ impl DriftWm {
                     return;
                 };
                 let (rx, ry) = (x.round() as i32, y.round() as i32);
-                match self.focused_element().filter(|e| !e.is_widget()) {
+                match self.focused_element().filter(|e| !e.widget_is_immovable()) {
                     Some(StageWindow::Client(window)) => {
                         // Pinned/fullscreen windows live in screen space — no
                         // canvas position to move (same rule as `msg move`).
                         // Early return here (not a match guard), so the log
                         // still fires before bailing.
-                        if !self.is_canvas_window(&window) {
+                        if !self.is_movable_window(&window) {
                             tracing::info!(
                                 "cannot move a pinned or fullscreen window to a bookmark"
                             );
@@ -450,7 +451,12 @@ impl DriftWm {
                         // The prelude may have just exited fullscreen on this
                         // window, and a fit or fill exit can be settling too; the
                         // shared placement re-aims what that exit still owes.
-                        self.map_window_to_rule_point(&window, rx, ry, true);
+                        // Widgets never activate.
+                        self.map_window_to_rule_point(&window, rx, ry, !window.is_widget());
+                        // Restack for the blur geometry generation, as in `cmd_move`.
+                        if window.is_widget() {
+                            self.enforce_below_windows();
+                        }
                         // The new canvas position is durable — persist the move
                         // on the session-store debounce, like the stand-in arm.
                         self.session_store_mark_dirty();
@@ -722,6 +728,11 @@ impl DriftWm {
             Action::TogglePinToScreen => {
                 self.toggle_pin_to_screen();
             }
+            Action::ToggleDecoration(mode) => {
+                if let Some(window) = self.decoration_toggle_target() {
+                    self.toggle_window_decoration(&window, mode.clone());
+                }
+            }
             Action::ReloadConfig => {
                 self.reload_config();
             }
@@ -783,6 +794,32 @@ impl DriftWm {
             // has no one to tell.
             let _ = self.pin_window(&window);
         }
+    }
+
+    /// The focused window, unless its frame is not ours to change: fit, fill
+    /// and fullscreen windows (or ones queued for it) were sized against the
+    /// current chrome, a widget's chrome is its rule's, a window still placing
+    /// or settling an exit would lose the switch or be re-measured, and a drag
+    /// re-places its cluster from the start on every motion, undoing the
+    /// neighbours' follow.
+    fn decoration_toggle_target(&self) -> Option<Window> {
+        if self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {
+            return None;
+        }
+        self.focused_window().filter(|w| {
+            let Some(s) = w.wl_surface() else {
+                return false;
+            };
+            !w.is_widget()
+                && !self.is_window_fullscreen(w)
+                && !self.stage.is_fit(w)
+                && !self.stage.is_fill(w)
+                && !self.pending_fit.contains(&*s)
+                && !self.pending_fullscreen.contains_key(&*s)
+                && !self.queues_geometry_request(&s)
+                && !self.pending_recenter.contains_key(&s.id())
+                && !crate::state::owes_a_configured_size(w)
+        })
     }
 
     /// Override `[input.trackpad]`'s send-events mode for the rest of the

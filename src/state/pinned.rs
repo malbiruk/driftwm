@@ -82,8 +82,8 @@ impl DriftWm {
 
     /// Return a pinned `window` to the canvas at the point its pin site maps to
     /// under the current camera, so nothing moves on screen. The re-map raises
-    /// it; `activate` says whether it also takes the activated hint. No-op when
-    /// the window isn't pinned.
+    /// it, a widget no further than the windows; `activate` says whether it
+    /// also takes the activated hint. No-op when the window isn't pinned.
     pub(crate) fn unpin_window(&mut self, window: &Window, activate: bool) {
         // Read rather than take: the pre-unpin rect below is the pinned picture.
         let Some(site) = self.stage.pin_of(window).cloned() else {
@@ -119,12 +119,26 @@ impl DriftWm {
             .0
             .to_i32_round();
             self.map_window(window.clone(), canvas, activate);
-            // Converting the pre-unpin screen rect back through the same camera
-            // reproduces it exactly on the first frame; the chase then runs it
-            // out to the canvas rect the camera magnifies by `1/z`. Inside the
-            // output guard on purpose: without an output there is no camera to
-            // convert with, and the window was never re-mapped.
-            if let Some(screen) = pre_unpin {
+            // A zero-travel entry stays live and would chase the next move
+            // (`msg move` right after `msg pin off`) into a slide; sub-pixel
+            // gaps are rounding, not travel. Inside the output guard because
+            // without an output there is no camera to convert with.
+            let landed = self.window_screen_rect_on(window, &output);
+            if let Some(screen) = pre_unpin
+                && landed.is_none_or(|landed| {
+                    let edges = |r: Rectangle<f64, Logical>| {
+                        [r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h]
+                    };
+                    edges(screen)
+                        .into_iter()
+                        .zip(edges(landed))
+                        .any(|(a, b)| (a - b).abs() >= 1.0)
+                })
+            {
+                // Converting the pre-unpin screen rect back through the same
+                // camera reproduces it exactly on the first frame; the chase
+                // then runs it out to the canvas rect the camera magnifies by
+                // `1/z`.
                 let seed = Rectangle::new(
                     Point::from((
                         camera.x + screen.loc.x / zoom,

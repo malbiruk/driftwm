@@ -97,7 +97,9 @@ impl DriftWm {
         let Some(wl_surface) = window.wl_surface() else {
             return;
         };
-        if self.is_pinned(window) || config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if self.is_pinned(window)
+            || config::applied_rule(&wl_surface).is_some_and(|r| r.is_widget())
+        {
             return;
         }
 
@@ -333,7 +335,9 @@ impl DriftWm {
         let Some(wl_surface) = window.wl_surface() else {
             return;
         };
-        if self.is_pinned(window) || config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if self.is_pinned(window)
+            || config::applied_rule(&wl_surface).is_some_and(|r| r.is_widget())
+        {
             return;
         }
         let Some(old_loc) = self.stage.position_of(window) else {
@@ -406,7 +410,7 @@ impl DriftWm {
     /// Move `window`'s snap cluster, found around `from`, so it sits around `to`
     /// instead, the members' slide waiting on `waits_for`'s resize.
     /// Returns whether any cluster member moved.
-    fn shift_fit_cluster(
+    pub(super) fn shift_fit_cluster(
         &mut self,
         window: &Window,
         from: driftwm::layout::snap::SnapRect,

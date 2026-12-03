@@ -239,7 +239,7 @@ impl DriftWm {
         // Widget side-effects fire only on first apply.
         if let Some(ref applied) = applied
             && !already_applied
-            && applied.widget
+            && applied.is_widget()
         {
             self.enforce_below_windows();
             self.stage.drop_from_focus_history(window);
@@ -364,8 +364,8 @@ impl DriftWm {
     }
 
     /// Resolve `window`'s rules and store a match on its `root` surface. Also
-    /// reports whether the surface already carried a stored rule — from an
-    /// earlier pass, or from `msg opacity` before placement.
+    /// reports whether the surface already carried a stored rule from an
+    /// earlier pass.
     fn resolve_and_store_rule(
         &self,
         window: &Window,
@@ -391,38 +391,6 @@ impl DriftWm {
             });
         }
         (applied, already_applied)
-    }
-
-    /// The decoration mode a mapping window resolves to:
-    ///   1. Explicit window rule wins.
-    ///   2. Otherwise honor xdg-decoration negotiation.
-    ///   3. If client never bound xdg-decoration, default_mode.
-    fn mapping_decoration_mode(
-        &self,
-        window: &Window,
-        rule: Option<&AppliedWindowRule>,
-    ) -> DecorationMode {
-        if let Some(m) = rule.and_then(|r| r.decoration.as_ref()) {
-            m.clone()
-        } else if let Some(toplevel) = window.toplevel() {
-            use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-            let negotiated = toplevel.with_pending_state(|s| s.decoration_mode);
-            let default = &self.config.decorations.default_mode;
-            let default_wire = decoration_mode_to_wire(default);
-            // Client accepted what we advertised: keep full
-            // DecorationMode (Minimal / None both map to
-            // ServerSide on the wire and would otherwise be
-            // lost in a round-trip).
-            match negotiated {
-                None => default.clone(),
-                Some(w) if w == default_wire => default.clone(),
-                Some(Mode::ServerSide) => DecorationMode::Server,
-                Some(Mode::ClientSide) => DecorationMode::Client,
-                _ => default.clone(),
-            }
-        } else {
-            self.config.decorations.default_mode.clone()
-        }
     }
 
     /// Map `window` pinned to `output`'s screen space, its frame centered on
@@ -567,7 +535,8 @@ fn send_map_configure(
     // pos/size) and `None` mode (truly bare); otherwise
     // Tiled tells GTK et al. to drop their own shadow /
     // rounded corners since we draw uniform chrome.
-    let skip_tiled = rule.is_some_and(|r| r.widget) || matches!(effective, DecorationMode::None);
+    let skip_tiled =
+        rule.is_some_and(|r| r.is_widget()) || matches!(effective, DecorationMode::None);
     if skip_tiled {
         unset_tiled_states(toplevel);
     } else {
@@ -598,5 +567,5 @@ fn send_map_configure(
 /// fullscreen or maximize, and an adopt into a focused stand-in's slot, take
 /// the focus regardless.
 pub(super) fn may_focus_on_map(rule: Option<&AppliedWindowRule>) -> bool {
-    rule.is_none_or(|r| !r.widget && r.focus_on_open != Some(false))
+    rule.is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false))
 }

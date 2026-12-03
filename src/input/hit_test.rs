@@ -252,33 +252,39 @@ impl DriftWm {
     /// affordance, and the scroll fallback so the three agree on exactly what a
     /// click below the threshold hits and where the affordance appears. Pinned,
     /// fullscreen and widget windows are excluded (the walk skips pins and
-    /// off-output fullscreen; `is_canvas_window` rejects the rest).
+    /// off-output fullscreen; `is_canvas_window` rejects the rest, including
+    /// the movable widget `draggable_element_under` offers to gestures), so a
+    /// widget stays interactive below the threshold.
     pub(crate) fn pick_target_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<PickTarget> {
-        match self.draggable_element_under(canvas_pos)? {
+        match self
+            .draggable_element_under(canvas_pos)
+            .filter(|e| self.is_canvas_window(e))?
+        {
             StageWindow::Suspended(s) => Some(PickTarget::Suspended(s.id)),
             StageWindow::Client(w) => Some(PickTarget::Client(w)),
         }
     }
 
     /// The stage element a move or resize gesture at `canvas_pos` may drag — a
-    /// client window or a suspended stand-in. Shared by the trackpad and touch
-    /// paths of both. Screen-pinned windows are *not* resolved here; they
-    /// hit-test in screen space and each caller checks `pinned_owner_under`
-    /// first.
+    /// client window, a `widget = "movable"` one included, or a suspended
+    /// stand-in. Shared by the trackpad and touch paths of both. Screen-pinned
+    /// windows are *not* resolved here; they hit-test in screen space and each
+    /// caller checks `pinned_owner_under` first.
     ///
     /// Pinned is a *skip* inside the walk — a pinned window's stale canvas rect
-    /// never masks what is really rendered beneath it. Widget and fullscreen are
-    /// *stops* via the canvas gate: either one on top makes the gesture find
-    /// nothing rather than reaching through to the window underneath.
+    /// never masks what is really rendered beneath it. An immovable widget
+    /// (`widget = true`, not `"movable"`) and fullscreen are *stops* via
+    /// the movable-window gate: either one on top makes the gesture find nothing
+    /// rather than reaching through to the window underneath.
     pub(crate) fn draggable_element_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<StageWindow> {
         let (element, _) = self.topmost_under(canvas_pos, |_, _| true)?;
-        self.is_canvas_window(&element).then_some(element)
+        self.is_movable_window(&element).then_some(element)
     }
 
     /// The screen-pinned window whose content — popups and subsurfaces
@@ -374,7 +380,7 @@ impl DriftWm {
             }
             let rule = driftwm::config::applied_rule(&wl_surface);
             if let Some(want_widget) = widget_filter {
-                let is_widget = rule.as_ref().is_some_and(|r| r.widget);
+                let is_widget = rule.as_ref().is_some_and(|r| r.is_widget());
                 if is_widget != want_widget {
                     continue;
                 }
@@ -418,9 +424,9 @@ impl DriftWm {
                 // rect. Catches Zed-class clients that drop their own edge handles
                 // on seeing our Tiled hint. Clients that kept their handles
                 // (Brave, Nautilus) own the inside; we own the outside — no overlap.
-                let is_widget = rule.as_ref().is_some_and(|r| r.widget);
+                let immovable = rule.as_ref().is_some_and(|r| r.widget_is_immovable());
                 let is_fullscreen = self.is_window_fullscreen(window);
-                if !is_widget
+                if !immovable
                     && !is_fullscreen
                     && crate::decorations::resize_edge_at(pos, loc, size, 0, border_width).is_some()
                 {
@@ -514,9 +520,9 @@ impl DriftWm {
                     return None;
                 }
             } else {
-                let is_widget =
-                    driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget);
-                if !is_widget
+                let immovable = driftwm::config::applied_rule(&wl_surface)
+                    .is_some_and(|r| r.widget_is_immovable());
+                if !immovable
                     && crate::decorations::resize_edge_at(
                         screen_pos,
                         p.screen_pos,
@@ -599,10 +605,10 @@ impl DriftWm {
                     return PinnedChrome::Hit(window.clone(), DecorationHit::ResizeBorder(edge));
                 }
             } else {
-                let is_widget =
-                    driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget);
+                let immovable = driftwm::config::applied_rule(&wl_surface)
+                    .is_some_and(|r| r.widget_is_immovable());
                 if self.config.resize_on_border
-                    && !is_widget
+                    && !immovable
                     && let Some(edge) =
                         crate::decorations::resize_edge_at(screen_pos, loc, size, 0, border_width)
                 {
@@ -774,7 +780,7 @@ impl DriftWm {
         // point actually in the margin — the walks that call this visit every
         // window on every pointer motion.
         let edge = crate::decorations::resize_edge_at(pos, loc, size, 0, border_width)?;
-        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget)
+        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget_is_immovable())
             || self.is_window_fullscreen(window)
         {
             return None;
@@ -872,15 +878,18 @@ impl DriftWm {
         if crate::decorations::title_bar_contains(pos, loc, size.w, bar) {
             return Some(DecorationHit::TitleBar);
         }
-        // Body: the content rect below the title bar. A centered label sub-rect
-        // relaunches; the rest focuses + raises.
+        // Body: the content rect below the title bar. The centered label and the
+        // relaunch line under it relaunch; the rest focuses + raises.
         let in_body = pos.x >= loc.x as f64
             && pos.x < (loc.x + size.w) as f64
             && pos.y >= loc.y as f64
             && pos.y < (loc.y + size.h) as f64;
         if in_body {
-            let label = s.chrome.borrow().label_rect;
-            if let Some(r) = label {
+            let chrome = s.chrome.borrow();
+            for r in [chrome.label_rect, chrome.relaunch_line_rect]
+                .into_iter()
+                .flatten()
+            {
                 let lx = (loc.x + r.loc.x) as f64;
                 let ly = (loc.y + r.loc.y) as f64;
                 if pos.x >= lx

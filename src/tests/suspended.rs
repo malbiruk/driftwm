@@ -615,12 +615,11 @@ fn hover_onto_suspended_deactivates_the_previous_window() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A widget's own SSD chrome can only ever be topmost over a stand-in —
-/// `enforce_stacking` keeps every widget below every ordinary window, so a
-/// normal window can never sit under a widget's title bar in the first place.
-/// The widget's chrome must still win the walk here and `hover_focus_window`
-/// bails on the widget gate, so the point must not fall through to the
-/// stand-in underneath: no focus intent at all, not even the stand-in's.
+/// A widget's own SSD chrome topmost over a stand-in, a stacking the stage
+/// never produces. The widget's chrome must still win the walk here and
+/// `hover_focus_window` bails on the widget gate, so the point must not fall
+/// through to the stand-in underneath: no focus intent at all, not even the
+/// stand-in's.
 #[test]
 fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
     let mut f = Fixture::with_config(
@@ -657,13 +656,14 @@ fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
     let id = f.add_client();
     map_window(&mut f, id, "widget", (400, 300));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
-    // Mapping a widget re-raises every non-widget (including a stand-in)
-    // above it via `enforce_stacking`; re-place it to get back on top.
     f.state().map_window(
         StageWindow::Client(widget.clone()),
         Point::from((0, 25)),
         false,
     );
+    // The stage keeps every widget below every non-widget, a stand-in
+    // included; raised by hand to put its title bar over the stand-in.
+    f.state().stage.raise(&widget);
     give_ssd(&mut f, &widget);
     assert!(f.state().window_focus.is_none());
 

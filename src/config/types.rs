@@ -9,6 +9,20 @@ use smithay::utils::Transform;
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
+pub const BTN_SIDE: u32 = 0x113;
+pub const BTN_EXTRA: u32 = 0x114;
+pub const BTN_FORWARD: u32 = 0x115;
+pub const BTN_BACK: u32 = 0x116;
+
+/// Every mouse button a binding can name, by its config spelling. The parser
+/// and the bindings listing both read it, so the two cannot disagree.
+pub const MOUSE_BUTTONS: &[(&str, u32)] = &[
+    ("left", BTN_LEFT),
+    ("right", BTN_RIGHT),
+    ("middle", BTN_MIDDLE),
+    ("back", BTN_SIDE),
+    ("forward", BTN_EXTRA),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Direction {
@@ -81,6 +95,7 @@ pub enum Action {
     SendCursorToOutput(Direction),
     FocusCenter,
     TogglePinToScreen,
+    ToggleDecoration(DecorationMode),
     SwitchLayout(LayoutSwitch),
     ReloadConfig,
     ToggleCursorPan,
@@ -129,6 +144,7 @@ impl Action {
                 | Action::ToggleCursorPan
                 | Action::SetTrackpad(_)
                 | Action::SendToOutput(_)
+                | Action::ToggleDecoration(_)
         )
     }
 
@@ -304,6 +320,16 @@ impl MouseTrigger {
     pub fn for_wheel_step(up: bool) -> Self {
         if up { Self::WheelUp } else { Self::WheelDown }
     }
+
+    /// The trigger a button code presses. Mice report back and forward under
+    /// either of two codes, and `back` / `forward` each name both.
+    pub fn for_button(code: u32) -> Self {
+        Self::Button(match code {
+            BTN_BACK => BTN_SIDE,
+            BTN_FORWARD => BTN_EXTRA,
+            other => other,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -331,6 +357,22 @@ pub enum MouseAction {
     CenterNearest,
     FocusNearest,
     Action(Action),
+}
+
+impl MouseAction {
+    /// Whether the button follows the pointer from press to release.
+    pub fn is_drag(&self) -> bool {
+        matches!(
+            self,
+            Self::MoveWindow
+                | Self::MoveSnappedWindows
+                | Self::ResizeWindow
+                | Self::ResizeWindowSnapped
+                | Self::PanViewport
+                | Self::CenterNearest
+                | Self::FocusNearest
+        )
+    }
 }
 
 // ── Gesture types ────────────────────────────────────────────────────
@@ -469,6 +511,9 @@ pub struct TrackpadSettings {
     pub click_method: Option<String>,
     pub disable_while_typing: bool,
     pub send_events: SendEvents,
+    /// Damp the delta burst a trackpad emits as contact breaks. Off by
+    /// default; only pads that report the burst need it.
+    pub scroll_liftoff_damping: bool,
 }
 
 impl Default for TrackpadSettings {
@@ -481,6 +526,7 @@ impl Default for TrackpadSettings {
             accel_profile: AccelProfile::Adaptive,
             click_method: None,
             disable_while_typing: true,
+            scroll_liftoff_damping: false,
             send_events: SendEvents::Enabled,
         }
     }
@@ -489,10 +535,13 @@ impl Default for TrackpadSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TouchSettings {
     pub enable: bool,
-    /// Pin touch input to the output with this connector name. `None` =
-    /// auto-detect the touchscreen's output. Only needed to disambiguate
-    /// multiple identically-sized touchscreens.
+    /// Pin every touchscreen that no [`Self::devices`] entry matches to the
+    /// output with this connector name. `None` = auto-detect each
+    /// touchscreen's output.
     pub map_to_output: Option<String>,
+    /// Per-device overrides (`[[input.touch.devices]]`), first match wins.
+    /// A matched device never consults [`Self::map_to_output`].
+    pub devices: Vec<TouchDeviceMapping>,
 }
 
 impl Default for TouchSettings {
@@ -500,8 +549,29 @@ impl Default for TouchSettings {
         Self {
             enable: true,
             map_to_output: None,
+            devices: Vec::new(),
         }
     }
+}
+
+impl TouchSettings {
+    /// The first per-device entry whose `name` pattern matches `device_name`.
+    pub fn device_mapping_for(&self, device_name: &str) -> Option<&TouchDeviceMapping> {
+        self.devices.iter().find(|d| d.name.matches(device_name))
+    }
+}
+
+/// One `[[input.touch.devices]]` entry: pin one touchscreen to an output
+/// without pinning every touchscreen to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TouchDeviceMapping {
+    /// Input device name, window-rule pattern syntax: a glob (`*` wildcards)
+    /// or a `/regex/`, case-sensitive.
+    pub name: Pattern,
+    /// Connector name this device pins to; `None` = auto-detect. The `"none"`
+    /// config value normalizes to `None`, so an entry can opt a device out of
+    /// the global `map_to_output`.
+    pub map_to_output: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -811,6 +881,16 @@ impl PassList<MouseBinding> {
     }
 }
 
+/// What a `widget` window rule makes of a window. Ordered so that merging rules
+/// keeps the greater: `Movable` beats `Fixed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WidgetKind {
+    /// `widget = true`: no drag, gesture, resize border or nudge reaches it.
+    Fixed,
+    /// `widget = "movable"`: takes hand moves and resizes like a normal window.
+    Movable,
+}
+
 /// Parsed window rule from config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {
@@ -827,10 +907,11 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
-    /// Widget windows are immovable by hand (only `driftwm msg move`
-    /// repositions them), excluded from navigation/alt-tab, and always
-    /// stacked below normal windows.
-    pub widget: bool,
+    /// `Some` makes the window a widget: excluded from navigation/alt-tab,
+    /// always stacked below normal windows, and repositioned by
+    /// `driftwm msg move` whatever its kind. The kind says whether it also
+    /// takes hand moves and resizes.
+    pub widget: Option<WidgetKind>,
     /// Pin the window to one output's screen space (ignores pan/zoom, renders
     /// above normal windows). When set, `position` is output-relative
     /// (center, Y-up). Combine with `widget = true` to make it immovable.
@@ -901,7 +982,7 @@ impl WindowRule {
 pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
     pub focus_on_open: Option<bool>,
-    pub widget: bool,
+    pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
     pub suspend_on_close: Option<bool>,
     pub restore_windows: Option<bool>,
@@ -922,18 +1003,30 @@ pub struct AppliedWindowRule {
     pub shadow: Option<bool>,
     pub output: Option<String>,
     pub layer_order: Option<i32>,
+    /// Runtime only: set while `toggle-decoration` has the window away from the
+    /// mode it opened with.
+    pub opened_decoration: Option<OpenedDecoration>,
+}
+
+/// What a window had before `toggle-decoration` first switched it, so
+/// switching back can restore it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedDecoration {
+    /// The mode it was shown in.
+    pub mode: DecorationMode,
+    /// Its own `decoration` value; `None` when no rule set one.
+    pub rule: Option<DecorationMode>,
 }
 
 impl AppliedWindowRule {
     /// Overlay `rule`'s effects on top of `self`.
-    /// Boolean flags (widget, blur) are sticky-on.
+    /// Boolean flags (widget, blur) are sticky-on; a movable widget beats a
+    /// fixed one whatever the rule order.
     /// `pass_keys` / `pass_mouse`: `All` is sticky-on; `Only` lists are unioned
     /// (see `PassList::merge_from`).
     /// Scalar fields (decoration, opacity, position, size) use last-wins.
     pub fn merge_from(&mut self, rule: &WindowRule) {
-        if rule.widget {
-            self.widget = true;
-        }
+        self.widget = self.widget.max(rule.widget);
         if rule.pinned_to_screen {
             self.pinned_to_screen = true;
         }
@@ -991,6 +1084,20 @@ impl AppliedWindowRule {
             self.layer_order = Some(lo);
         }
     }
+
+    /// True for either kind of widget.
+    pub fn is_widget(&self) -> bool {
+        self.widget.is_some()
+    }
+
+    /// True for a widget the user may not reposition or resize by hand — drags,
+    /// gestures, resize borders and keyboard nudges all decline it. A
+    /// `widget = "movable"` rule lifts that immunity while leaving every
+    /// other widget property (below-window stacking, no alt-tab, no navigation)
+    /// in place; a non-widget is never locked.
+    pub fn widget_is_immovable(&self) -> bool {
+        self.widget == Some(WidgetKind::Fixed)
+    }
 }
 
 impl From<&WindowRule> for AppliedWindowRule {
@@ -1017,6 +1124,7 @@ impl From<&WindowRule> for AppliedWindowRule {
             shadow: rule.shadow,
             output: rule.output.clone(),
             layer_order: rule.layer_order,
+            opened_decoration: None,
         }
     }
 }
@@ -1191,7 +1299,7 @@ pub fn effective_opacity(
     if let Some(pinned) = applied.and_then(|r| r.opacity) {
         return pinned;
     }
-    if is_fullscreen || applied.is_some_and(|r| r.widget) {
+    if is_fullscreen || applied.is_some_and(|r| r.is_widget()) {
         return 1.0;
     }
     if is_focused {
@@ -1281,6 +1389,8 @@ pub struct OutputConfig {
     /// `None` inherits the top-level `focus_placement`; `Some(Center)` means
     /// this monitor centers despite a non-center global.
     pub focus_placement: Option<FocusPlacement>,
+    /// `None` inherits `[snap] outer_gap`.
+    pub outer_gap: Option<f64>,
 }
 
 /// Which corner of the screen to bind a hot-corner action to.
@@ -1423,6 +1533,7 @@ mod tests {
         assert!(Action::ToggleCursorPan.runs_during_fullscreen());
         assert!(Action::SetTrackpad(TrackpadState::Toggle).runs_during_fullscreen());
         assert!(Action::SendToOutput(Direction::Right).runs_during_fullscreen());
+        assert!(Action::ToggleDecoration(DecorationMode::None).runs_during_fullscreen());
         assert!(!Action::CloseWindow.runs_during_fullscreen());
         assert!(!Action::ZoomIn.runs_during_fullscreen());
         assert!(!Action::CenterNearest(Direction::Up).runs_during_fullscreen());
@@ -1434,6 +1545,7 @@ mod tests {
         // ends it via its own handler despite being allowlisted
         assert!(Action::ToggleFullscreen.ends_fullscreen());
         assert!(!Action::Spawn("foo".into()).ends_fullscreen());
+        assert!(!Action::ToggleDecoration(DecorationMode::Minimal).ends_fullscreen());
         assert!(Action::CloseWindow.ends_fullscreen());
     }
 

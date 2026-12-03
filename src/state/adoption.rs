@@ -13,7 +13,7 @@ use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
 use crate::state::map_pending::may_focus_on_map;
-use crate::state::{DriftWm, StageWindow, SuspendedId};
+use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// Which path stashed a deferred adopt, which decides how much of the carve-out
@@ -112,6 +112,13 @@ impl DriftWm {
             tracing::debug!(
                 "relaunch adopt of {sid:?} skipped: window is fullscreen/pinned/widget/dialog; dismissing stand-in"
             );
+            // The window still answers this stand-in's relaunch, so it inherits
+            // the command as an adopting window would.
+            if let Some(s) = self.find_suspended(sid)
+                && RelaunchCommand::get(window).is_none()
+            {
+                RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+            }
             self.dismiss_suspended(sid);
             return;
         }
@@ -600,6 +607,12 @@ impl DriftWm {
             .remove(&DecorationKey::Suspended(sid));
 
         self.cancel_pending_relaunch(sid);
+
+        // The adopting window inherits the stand-in's command unless the app has
+        // already set its own.
+        if RelaunchCommand::get(window).is_none() {
+            RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+        }
 
         if refocus {
             let serial = SERIAL_COUNTER.next_serial();

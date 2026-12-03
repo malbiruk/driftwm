@@ -8,7 +8,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use super::protocol::{
-    Event, Reply, Request, Response, ScreenshotTarget, StateInfo, WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, Event, Reply, Request, Response, ScreenshotTarget, StateInfo,
+    WindowSelector, socket_path,
 };
 
 /// `driftwm msg <...>` subcommands. Variants with optional positionals read when
@@ -23,6 +24,15 @@ pub enum Msg {
     ///
     /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"windows":[..],"outputs":[..]}}}`.
     State,
+    /// List the effective bindings: built-in defaults merged with the config.
+    ///
+    /// Prints keyboard, tap, mouse, gesture and touch bindings in config syntax;
+    /// mouse, gesture and touch bindings limited to one context are tagged
+    /// `[on-window]` or `[on-canvas]`. Reflects the config as currently loaded,
+    /// including hot reloads.
+    ///
+    /// `--json` reply: `{"Ok":{"Bindings":{"mod_key":"super","keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[..],"mouse":[..],"gestures":[..],"touch":[..]}}}`.
+    Bindings,
     /// Stream state snapshots as they change (one JSON line per event with --json).
     ///
     /// The server acks, pushes the current state immediately, then pushes a
@@ -50,9 +60,10 @@ pub enum Msg {
     /// Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up).
     ///
     /// Pinned and fullscreen windows live in screen space, not on the canvas, so
-    /// `move` refuses to reposition them. A widget has a canvas position and
-    /// can be moved only this way, since it ignores drags and nudges — but the
-    /// new position lasts only until the compositor exits.
+    /// `move` refuses to reposition them. A widget has a canvas position and can
+    /// be moved this way — a `widget = true` one only this way, since it ignores
+    /// drags and nudges — but the new position lasts only until the compositor
+    /// exits.
     ///
     /// `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
     #[command(allow_negative_numbers = true)]
@@ -69,8 +80,8 @@ pub enum Msg {
     /// bar and border. A request is clamped to the client's declared limits —
     /// which describe the content inside that frame — and the reply echoes what
     /// was configured, not what the client went on to commit. Refused for pinned,
-    /// fullscreen and widget windows, and while the window is under an
-    /// interactive move or resize.
+    /// fullscreen and `widget = true` windows (`widget = "movable"` takes it),
+    /// and while the window is under an interactive move or resize.
     ///
     /// `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
     Resize {
@@ -148,6 +159,43 @@ pub enum Msg {
         #[arg(long, conflicts_with = "app_id")]
         id: Option<u64>,
     },
+    /// Get, set, or clear the command a window relaunches with.
+    ///
+    /// A suspended window normally relaunches from its `.desktop` entry, which
+    /// reopens the bare app. With a relaunch command set, the stand-in (and the
+    /// saved session) relaunch with that argv instead — e.g. a terminal running
+    /// a specific program. Give the command after `--`; with none, prints the
+    /// current one (empty when unset). `--label` names the command; setting a
+    /// command again without one drops the old label.
+    ///
+    /// With neither `--id` nor `APP_ID`, the target is the window whose client
+    /// process is an ancestor of this command, so a script running inside the
+    /// window can set its own. Where that process owns several windows, or
+    /// none that can be suspended, the request is refused: pick one with
+    /// `--id`. X11 windows all report xwayland-satellite as their client, so
+    /// run from inside an X11 app the command can land on the window the app
+    /// was started from: pass `--id` there. The command is stored in the
+    /// session file and run as you.
+    ///
+    /// `--json` reply:
+    /// `{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}`
+    /// (get; `label` is `null` when unset), `{"Ok":{"RelaunchCommand":null}}`
+    /// (no command set), or `{"Ok":"Ok"}` (set/clear).
+    RelaunchCommand {
+        app_id: Option<String>,
+        /// Target this window id.
+        #[arg(long, conflicts_with = "app_id")]
+        id: Option<u64>,
+        /// Remove the relaunch command and its label.
+        #[arg(long, conflicts_with = "command")]
+        clear: bool,
+        /// Name the command; kept and reported with it.
+        #[arg(long, requires = "command", conflicts_with = "clear")]
+        label: Option<String>,
+        /// The relaunch command and its arguments.
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
     /// Get the camera position, or pan the viewport to `<x> <y>` (canvas point, Y-up).
     ///
     /// Panning is animated, and takes both coordinates or neither.
@@ -201,7 +249,11 @@ pub enum Msg {
     /// Print the pointer position in the global output layout (logical pixels,
     /// Y-down, the space slurp prints) and the output it is on.
     ///
-    /// `--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1"}}}`.
+    /// `--json` also carries `canvas`, the pointer's point on the canvas in the
+    /// Y-up convention `move` and `camera` take (`move` wants whole numbers).
+    /// It is left out while the session is locked.
+    ///
+    /// `--json` reply: `{"Ok":{"Cursor":{"x":2600.5,"y":12.0,"output":"DP-1","canvas":{"x":-40.5,"y":310.0}}}}`.
     Cursor,
     /// Run a config action, e.g. `action close-window`, `action switch-layout next`.
     ///
@@ -360,15 +412,15 @@ pub fn run(msg: &Msg, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     if matches!(msg, Msg::Subscribe) {
         if json && reply.is_err() {
             // Same error surface as every other --json command.
-            println!("{}", serde_json::to_string_pretty(&reply)?);
+            print_json(&mut std::io::stdout(), &reply)?;
             std::process::exit(1);
         }
         reply?;
-        return stream_events(reader, json);
+        return stream_events(reader, &mut std::io::stdout(), json);
     }
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&reply)?);
+        print_json(&mut std::io::stdout(), &reply)?;
         // Exit non-zero on a command error too, so scripts can branch on it.
         if reply.is_err() {
             std::process::exit(1);
@@ -377,10 +429,7 @@ pub fn run(msg: &Msg, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match reply {
-        Ok(response) => {
-            print_response(response);
-            Ok(())
-        }
+        Ok(response) => Ok(print_response(&mut std::io::stdout(), response)?),
         Err(e) => Err(e.into()),
     }
 }
@@ -395,6 +444,31 @@ fn window_selector(app_id: &Option<String>, id: Option<u64>) -> Option<WindowSel
     }
 }
 
+/// This process's ancestors, nearest first, read from `/proc`. Stops at the
+/// first unreadable link, so a partial chain still identifies the window.
+fn ancestor_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
+    let mut pid = std::process::id();
+    while pid > 1 {
+        let Some(parent) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                // The comm field may contain spaces and parens; ppid follows the last `)`.
+                let after = stat.rsplit_once(')')?.1;
+                after.split_whitespace().nth(1)?.parse::<u32>().ok()
+            })
+        else {
+            break;
+        };
+        if parent <= 1 {
+            break;
+        }
+        pids.push(parent);
+        pid = parent;
+    }
+    pids
+}
+
 fn to_request(msg: &Msg) -> Result<Request, String> {
     Ok(match msg {
         Msg::Camera { x, y } => match (x, y) {
@@ -406,6 +480,7 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
         Msg::Layout { short } => Request::Layout { short: *short },
         Msg::Cursor => Request::Cursor,
         Msg::State => Request::State,
+        Msg::Bindings => Request::Bindings,
         Msg::DebugCounters => Request::DebugCounters,
         Msg::Subscribe => Request::Subscribe,
         Msg::Focus { app_id, id } => Request::Focus(window_selector(app_id, *id)),
@@ -455,6 +530,26 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
         Msg::Suspend { app_id, id } => Request::Suspend(window_selector(app_id, *id)),
         Msg::Relaunch { app_id, id } => Request::Relaunch(window_selector(app_id, *id)),
         Msg::Action { spec } => Request::Action(spec.join(" ")),
+        Msg::RelaunchCommand {
+            app_id,
+            id,
+            clear,
+            label,
+            command,
+        } => {
+            let window = window_selector(app_id, *id);
+            Request::RelaunchCommand {
+                pids: if window.is_none() {
+                    ancestor_pids()
+                } else {
+                    Vec::new()
+                },
+                window,
+                command: (!command.is_empty()).then(|| command.clone()),
+                label: label.clone(),
+                clear: *clear,
+            }
+        }
         Msg::Bookmark { name, x, y, delete } => {
             // serde_json serializes non-finite floats as null, which the server
             // would read back as a get instead of a set — refuse them here.
@@ -593,7 +688,8 @@ impl Drop for StdoutCapture {
 /// each one (raw JSON with `--json`, else the human-readable block). Flushes
 /// per event so a downstream pipe (jq, a script) sees each snapshot promptly.
 fn stream_events(
-    mut reader: BufReader<UnixStream>,
+    mut reader: impl BufRead,
+    out: &mut impl Write,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut line = String::new();
@@ -607,52 +703,93 @@ fn stream_events(
             continue;
         }
         if json {
-            println!("{trimmed}");
+            writeln!(out, "{trimmed}")?;
         } else {
             let Event::State(info) = serde_json::from_str::<Event>(trimmed)?;
-            print_state(&info);
-            println!();
+            print_state(out, &info)?;
+            writeln!(out)?;
         }
-        std::io::stdout().flush()?;
+        out.flush()?;
     }
 }
 
-fn print_response(response: Response) {
+fn print_json(out: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
+    writeln!(out, "{}", serde_json::to_string_pretty(reply)?)
+}
+
+fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<()> {
     match response {
-        Response::Camera { x, y } => println!("{x} {y}"),
-        Response::Zoom(zoom) => println!("{zoom}"),
-        Response::Layout(layout) => println!("{layout}"),
-        Response::Cursor { x, y, output } => println!("{x} {y} {output}"),
+        Response::Camera { x, y } => writeln!(out, "{x} {y}"),
+        Response::Zoom(zoom) => writeln!(out, "{zoom}"),
+        Response::Layout(layout) => writeln!(out, "{layout}"),
+        // Scripts split this line on spaces; the canvas point is `--json` only.
+        Response::Cursor { x, y, output, .. } => writeln!(out, "{x} {y} {output}"),
         Response::Focused(Some(w)) => {
-            println!("#{} {}", w.id, w.app_id.as_deref().unwrap_or("(no app_id)"))
+            writeln!(
+                out,
+                "#{} {}",
+                w.id,
+                w.app_id.as_deref().unwrap_or("(no app_id)")
+            )
         }
-        Response::Focused(None) => println!("(none)"),
-        Response::Position { x, y } => println!("{x} {y}"),
-        Response::Size { width, height } => println!("{width} {height}"),
-        Response::Opacity(value) => println!("{value}"),
-        Response::Pin(value) => println!("{value}"),
-        Response::Bookmark { x, y } => println!("{x} {y}"),
+        Response::Focused(None) => writeln!(out, "(none)"),
+        Response::Position { x, y } => writeln!(out, "{x} {y}"),
+        Response::Size { width, height } => writeln!(out, "{width} {height}"),
+        Response::Opacity(value) => writeln!(out, "{value}"),
+        Response::Pin(value) => writeln!(out, "{value}"),
+        Response::RelaunchCommand(Some(info)) => writeln!(out, "{}", info.command.join(" ")),
+        Response::RelaunchCommand(None) => writeln!(out),
+        Response::Bookmark { x, y } => writeln!(out, "{x} {y}"),
         Response::Bookmarks(bookmarks) => {
             for (name, [x, y]) in bookmarks {
-                println!("{name}: [{x}, {y}]");
+                writeln!(out, "{name}: [{x}, {y}]")?;
             }
+            Ok(())
         }
-        Response::Screenshot { path, .. } => println!("{path}"),
-        Response::Ok => println!("ok"),
-        Response::State(info) => print_state(&info),
+        Response::Screenshot { path, .. } => writeln!(out, "{path}"),
+        Response::Ok => writeln!(out, "ok"),
+        Response::State(info) => print_state(out, &info),
+        Response::Bindings(info) => print_bindings(out, &info),
         Response::DebugCounters(counters) => {
             for (key, value) in counters {
-                println!("{key}: {value}");
+                writeln!(out, "{key}: {value}")?;
             }
+            Ok(())
         }
     }
 }
 
-fn print_state(info: &StateInfo) {
-    println!("camera {} {}", info.camera.0, info.camera.1);
-    println!("zoom {}", info.zoom);
-    println!("layout {} ({})", info.layout, info.layout_short);
-    println!("windows {}", info.windows.len());
+fn print_bindings(out: &mut impl Write, info: &BindingsInfo) -> std::io::Result<()> {
+    writeln!(out, "mod {}", info.mod_key)?;
+    let sections = [
+        ("keys", &info.keys),
+        ("taps", &info.taps),
+        ("mouse", &info.mouse),
+        ("gestures", &info.gestures),
+        ("touch", &info.touch),
+    ];
+    for (name, bindings) in sections {
+        writeln!(out, "{name}")?;
+        for BindingInfo {
+            trigger,
+            context,
+            action,
+        } in bindings
+        {
+            match context {
+                Some(context) => writeln!(out, "  {trigger} [{context}] = {action}")?,
+                None => writeln!(out, "  {trigger} = {action}")?,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
+    writeln!(out, "camera {} {}", info.camera.0, info.camera.1)?;
+    writeln!(out, "zoom {}", info.zoom)?;
+    writeln!(out, "layout {} ({})", info.layout, info.layout_short)?;
+    writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
         let mark = if w.is_focused { "*" } else { " " };
         let title = if w.title.is_empty() {
@@ -660,57 +797,69 @@ fn print_state(info: &StateInfo) {
         } else {
             format!("  \"{}\"", w.title)
         };
-        println!(
+        writeln!(
+            out,
             "  {mark} #{} {} [{}, {}] {}x{}{}",
             w.id, w.app_id, w.position[0], w.position[1], w.size[0], w.size[1], title
-        );
+        )?;
     }
-    println!("fullscreen {}", info.fullscreen.len());
+    writeln!(out, "fullscreen {}", info.fullscreen.len())?;
     for f in &info.fullscreen {
         let title = if f.title.is_empty() {
             String::new()
         } else {
             format!("  \"{}\"", f.title)
         };
-        println!("  {} #{} {}{}", f.output, f.id, f.app_id, title);
+        writeln!(out, "  {} #{} {}{}", f.output, f.id, f.app_id, title)?;
     }
-    println!("pinned {}", info.pinned.len());
+    writeln!(out, "pinned {}", info.pinned.len())?;
     for p in &info.pinned {
         let title = if p.title.is_empty() {
             String::new()
         } else {
             format!("  \"{}\"", p.title)
         };
-        println!(
+        writeln!(
+            out,
             "  {} #{} {} [{}, {}] {}x{}{}",
             p.output, p.id, p.app_id, p.position[0], p.position[1], p.size[0], p.size[1], title
-        );
+        )?;
     }
-    println!("layers {}", info.layers.len());
+    writeln!(out, "layers {}", info.layers.len())?;
     for ns in &info.layers {
-        println!("    {ns}");
+        writeln!(out, "    {ns}")?;
     }
-    println!("canvas-layers {}", info.canvas_layers.len());
+    writeln!(out, "canvas-layers {}", info.canvas_layers.len())?;
     for c in &info.canvas_layers {
-        println!(
+        writeln!(
+            out,
             "    {} [{}, {}] {}x{}",
             c.app_id, c.position[0], c.position[1], c.size[0], c.size[1]
-        );
+        )?;
     }
-    println!("outputs {}", info.outputs.len());
+    writeln!(out, "outputs {}", info.outputs.len())?;
     for o in &info.outputs {
         let mark = if o.active { "*" } else { " " };
-        println!(
+        writeln!(
+            out,
             "  {mark} {} camera {} {} zoom {} {}x{}",
             o.name, o.camera.0, o.camera.1, o.zoom, o.size[0], o.size[1]
-        );
+        )?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::protocol::{Request, ScreenshotTarget, WindowSelector};
-    use super::{Msg, ShotTarget, StdoutCapture, parse_region, to_request};
+    use super::super::protocol::{
+        BindingInfo, BindingsInfo, CanvasLayerInfo, CanvasPoint, OutputFullscreen, OutputInfo,
+        OutputPinned, RelaunchCommandInfo, Request, Response, ScreenshotTarget, StateInfo,
+        WindowInfo, WindowMode, WindowSelector,
+    };
+    use super::{
+        Msg, ShotTarget, StdoutCapture, parse_region, print_json, print_response, stream_events,
+        to_request,
+    };
 
     #[test]
     fn a_stdout_capture_file_is_private_and_goes_with_its_guard() {
@@ -821,6 +970,42 @@ mod tests {
             .unwrap(),
             Request::Relaunch(Some(WindowSelector::AppId("chrome".into())))
         );
+    }
+
+    /// A `driftwm msg` command line, parsed the way `main` parses it.
+    fn parse_msg(line: &str) -> Result<Msg, clap::Error> {
+        use clap::Parser;
+        match crate::Cli::try_parse_from(line.split_whitespace())?.command {
+            Some(crate::Sub::Msg { msg, .. }) => Ok(msg),
+            None => panic!("`{line}` is not a msg command"),
+        }
+    }
+
+    #[test]
+    fn relaunch_command_maps_the_label_with_the_command() {
+        let msg =
+            parse_msg("driftwm msg relaunch-command --id 5 --label notes -- kitty nvim notes.md")
+                .unwrap();
+        assert_eq!(
+            to_request(&msg).unwrap(),
+            Request::RelaunchCommand {
+                window: Some(WindowSelector::Id(5)),
+                pids: vec![],
+                command: Some(tokens("kitty nvim notes.md")),
+                label: Some("notes".into()),
+                clear: false,
+            }
+        );
+    }
+
+    #[test]
+    fn relaunch_command_refuses_a_label_without_a_command() {
+        for line in [
+            "driftwm msg relaunch-command --id 5 --label notes",
+            "driftwm msg relaunch-command --id 5 --label notes --clear",
+        ] {
+            assert!(parse_msg(line).is_err(), "`{line}` is refused");
+        }
     }
 
     #[test]
@@ -1140,5 +1325,185 @@ mod tests {
     #[test]
     fn region_non_integer_errors() {
         assert!(parse_region(&tokens("a b c d")).is_err());
+    }
+
+    fn plain_text(response: Response) -> String {
+        let mut out = Vec::new();
+        print_response(&mut out, response).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn window(id: u64, app_id: &str, title: &str, is_focused: bool) -> WindowInfo {
+        WindowInfo {
+            id,
+            app_id: app_id.into(),
+            title: title.into(),
+            position: [10, -20],
+            size: [640, 480],
+            is_focused,
+            is_widget: false,
+            suspended: false,
+            mode: WindowMode::Normal,
+            pid: None,
+        }
+    }
+
+    #[test]
+    fn state_plain_text() {
+        let state = StateInfo {
+            camera: (-960.5, 300.0),
+            zoom: 0.5,
+            layout: "English (US)".into(),
+            layout_short: "us".into(),
+            windows: vec![window(1, "foot", "~", true), window(4, "mpv", "", false)],
+            fullscreen: vec![OutputFullscreen {
+                id: 2,
+                output: "DP-1".into(),
+                app_id: "mpv".into(),
+                title: "video".into(),
+                pid: None,
+            }],
+            pinned: vec![OutputPinned {
+                id: 3,
+                output: "HDMI-A-1".into(),
+                app_id: "pavucontrol".into(),
+                title: String::new(),
+                position: [20, 40],
+                size: [320, 240],
+                pid: None,
+            }],
+            layers: vec!["waybar".into()],
+            canvas_layers: vec![CanvasLayerInfo {
+                app_id: "drift-clock".into(),
+                position: [0, 200],
+                size: [311, 136],
+            }],
+            outputs: vec![
+                OutputInfo {
+                    name: "DP-1".into(),
+                    camera: (-960.0, -600.0),
+                    zoom: 1.0,
+                    size: [1920, 1200],
+                    active: true,
+                    active_bookmark: None,
+                },
+                OutputInfo {
+                    name: "HDMI-A-1".into(),
+                    camera: (100.5, 0.0),
+                    zoom: 0.25,
+                    size: [1280, 720],
+                    active: false,
+                    active_bookmark: None,
+                },
+            ],
+            active_bookmark: None,
+        };
+        assert_eq!(
+            plain_text(Response::State(Box::new(state))),
+            "camera -960.5 300\n\
+             zoom 0.5\n\
+             layout English (US) (us)\n\
+             windows 2\n  \
+             * #1 foot [10, -20] 640x480  \"~\"\n    \
+             #4 mpv [10, -20] 640x480\n\
+             fullscreen 1\n  \
+             DP-1 #2 mpv  \"video\"\n\
+             pinned 1\n  \
+             HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n\
+             layers 1\n    \
+             waybar\n\
+             canvas-layers 1\n    \
+             drift-clock [0, 200] 311x136\n\
+             outputs 2\n  \
+             * DP-1 camera -960 -600 zoom 1 1920x1200\n    \
+             HDMI-A-1 camera 100.5 0 zoom 0.25 1280x720\n"
+        );
+    }
+
+    #[test]
+    fn bindings_plain_text() {
+        let binding = |trigger: &str, context: Option<&str>, action: &str| BindingInfo {
+            trigger: trigger.into(),
+            context: context.map(Into::into),
+            action: action.into(),
+        };
+        let bindings = BindingsInfo {
+            mod_key: "super".into(),
+            keys: vec![binding("super+Return", None, "exec-terminal")],
+            taps: vec![],
+            mouse: vec![binding("super+left", Some("on-window"), "move-window")],
+            gestures: vec![binding("3-finger-swipe", None, "pan-viewport")],
+            touch: vec![binding("1-finger-swipe", Some("on-canvas"), "pan-viewport")],
+        };
+        assert_eq!(
+            plain_text(Response::Bindings(bindings)),
+            "mod super\n\
+             keys\n  \
+             super+Return = exec-terminal\n\
+             taps\n\
+             mouse\n  \
+             super+left [on-window] = move-window\n\
+             gestures\n  \
+             3-finger-swipe = pan-viewport\n\
+             touch\n  \
+             1-finger-swipe [on-canvas] = pan-viewport\n"
+        );
+    }
+
+    #[test]
+    fn relaunch_command_plain_text_is_the_command_alone() {
+        let labelled = RelaunchCommandInfo {
+            command: tokens("kitty nvim notes.md"),
+            label: Some("notes".into()),
+        };
+        assert_eq!(
+            plain_text(Response::RelaunchCommand(Some(labelled))),
+            "kitty nvim notes.md\n"
+        );
+        assert_eq!(plain_text(Response::RelaunchCommand(None)), "\n");
+    }
+
+    #[test]
+    fn cursor_plain_text_leaves_the_canvas_point_out() {
+        let cursor = Response::Cursor {
+            x: 2600.5,
+            y: 12.0,
+            output: "DP-1".into(),
+            canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
+        };
+        assert_eq!(plain_text(cursor), "2600.5 12 DP-1\n");
+    }
+
+    #[test]
+    fn json_reply_is_pretty_with_a_trailing_newline() {
+        let mut out = Vec::new();
+        print_json(&mut out, &Ok(Response::Zoom(0.5))).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\n  \"Ok\": {\n    \"Zoom\": 0.5\n  }\n}\n"
+        );
+    }
+
+    struct ClosedPipe;
+
+    impl std::io::Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_is_an_error_not_a_panic() {
+        let err = print_json(&mut ClosedPipe, &Ok(Response::Ok)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+
+        let event = b"{\"State\":{}}\n";
+        let err = stream_events(&event[..], &mut ClosedPipe, true).unwrap_err();
+        let err = err.downcast::<std::io::Error>().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }

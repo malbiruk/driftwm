@@ -124,7 +124,9 @@ fn right_edges_on_screen(f: &mut Fixture, window: &Window) -> (f64, f64) {
         .unwrap();
     let (camera, zoom) = (f.state().camera(), f.state().zoom());
     let usable = f.state().get_usable_area();
-    let riding = (usable.loc.x + usable.size.w) as f64 - f.state().config.snap_outer_gap * zoom;
+    let output = f.state().active_output().unwrap();
+    let riding = (usable.loc.x + usable.size.w) as f64
+        - f.state().config.outer_gap_on(&output.name()) * zoom;
     ((rect.x_high - camera.x) * zoom, riding)
 }
 

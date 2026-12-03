@@ -1721,3 +1721,72 @@ fn a_camera_flight_on_an_inactive_output_advances_without_moving_the_pointer() {
         "only the active output's steps warp the pointer"
     );
 }
+
+/// Camera x travelled by one edge-pan tick after the bare cursor (no grab)
+/// moves to `(x, 500)`, with a 200 px cursor zone.
+fn cursor_edge_pan_tick_at(x: f64) -> f64 {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [navigation.edge_pan]
+        cursor_pan = true
+        cursor_zone = 200.0
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    motion(&mut f, Point::from((x, 500.0)));
+    f.state().refresh_cursor_edge_pan();
+    let before = f.state().camera().x;
+    f.state().tick_viewports(TICK);
+    f.state().camera().x - before
+}
+
+/// The bare cursor eases into the pan: just inside the zone it moves the camera
+/// less than it does pressed against the edge.
+#[test]
+fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
+    let shallow = cursor_edge_pan_tick_at(190.0).abs();
+    let at_edge = cursor_edge_pan_tick_at(0.0).abs();
+    assert!(shallow > 0.0, "precondition: the cursor zone pans");
+    assert!(shallow < at_edge, "{shallow} should be below {at_edge}");
+    // Depth 0.05 of the zone at the default min 4 / max 10: 0.05 * (4 + 6 * 0.05^2).
+    assert!(
+        (shallow - 0.20075).abs() < 1e-9,
+        "shallow tick moved {shallow}"
+    );
+}
+
+/// A window drag held at x = 50 in the default 100 px zone pans at the drag's
+/// ramp: halfway in, 0.375 * 4 + 0.125 * 10 = 2.75 px per tick, leftwards.
+#[test]
+fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_tick() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    origin_view(&mut f);
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+    assert!(
+        f.state()
+            .try_start_gesture_move(Point::from((600.0, 450.0)), false)
+    );
+    motion(&mut f, Point::from((50.0, 500.0)));
+
+    let before = f.state().camera();
+    f.state().tick_viewports(TICK);
+    let after = f.state().camera();
+    end_grab(&mut f);
+
+    assert!(
+        approx(
+            Point::from((after.x - before.x, after.y - before.y)),
+            Point::from((-2.75, 0.0)),
+            1e-9
+        ),
+        "camera moved by ({}, {})",
+        after.x - before.x,
+        after.y - before.y
+    );
+}

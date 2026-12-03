@@ -64,7 +64,7 @@ fn center_window_left_placement_pins_the_left_edge_at_the_gap() {
         outer_gap = 12.0
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -74,7 +74,7 @@ fn center_window_left_placement_pins_the_left_edge_at_the_gap() {
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     center_window_and_settle(&mut f, &window);
 
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -99,7 +99,7 @@ fn center_window_top_placement_pins_the_top_edge_at_the_gap() {
         outer_gap = 12.0
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -109,7 +109,7 @@ fn center_window_top_placement_pins_the_top_edge_at_the_gap() {
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     center_window_and_settle(&mut f, &window);
 
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -134,7 +134,7 @@ fn center_window_top_left_placement_pins_both_edges_at_the_gap() {
         outer_gap = 12.0
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -144,7 +144,7 @@ fn center_window_top_left_placement_pins_both_edges_at_the_gap() {
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     center_window_and_settle(&mut f, &window);
 
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -212,7 +212,7 @@ fn center_window_left_placement_with_a_border_pulls_the_frame_edge_in_by_the_bor
         border_width = 4
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -222,7 +222,7 @@ fn center_window_left_placement_with_a_border_pulls_the_frame_edge_in_by_the_bor
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     center_window_and_settle(&mut f, &window);
 
-    let outer_gap = f.state().config.snap_outer_gap;
+    let outer_gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -248,7 +248,7 @@ fn a_too_wide_frame_centers_on_x_but_still_places_on_y() {
         outer_gap = 12.0
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -260,7 +260,7 @@ fn a_too_wide_frame_centers_on_x_but_still_places_on_y() {
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     center_window_and_settle(&mut f, &window);
 
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -291,7 +291,7 @@ fn keep_zoom_navigation_settles_at_the_placed_spot() {
         outer_gap = 12.0
         "#,
     ));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -306,7 +306,7 @@ fn keep_zoom_navigation_settles_at_the_placed_spot() {
         (f.state().zoom() - 0.7).abs() < 1e-9,
         "Keep leaves the outgoing zoom alone"
     );
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -322,7 +322,7 @@ fn keep_zoom_navigation_settles_at_the_placed_spot() {
 #[test]
 fn reset_zoom_navigation_settles_at_the_placed_spot() {
     let mut f = Fixture::with_config(config(r#"focus_placement = "left""#));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -337,7 +337,7 @@ fn reset_zoom_navigation_settles_at_the_placed_spot() {
         (f.state().zoom() - 1.0).abs() < 1e-9,
         "Reset animates zoom to 1.0"
     );
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem = StageWindow::Client(window.clone());
@@ -400,7 +400,7 @@ fn center_window_on_a_filled_window_restores_its_view_ignoring_focus_placement()
 #[test]
 fn a_suspended_stand_in_matches_a_clients_frame_edge_but_not_its_center() {
     let mut f = Fixture::with_config(config(r#"focus_placement = "top""#));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -410,7 +410,7 @@ fn a_suspended_stand_in_matches_a_clients_frame_edge_but_not_its_center() {
     center_window_and_settle(&mut f, &window);
 
     let usable = f.state().get_usable_area();
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let client_elem = StageWindow::Client(window.clone());
     let (_, client_y_low, _, client_y_high) = screen_edges(&mut f, &client_elem);
@@ -491,7 +491,7 @@ fn an_output_override_places_a_window_differently_than_the_global_default() {
     let elem_b = StageWindow::Client(window_b.clone());
     let (_, _, bx_high, _) = screen_edges(&mut f, &elem_b);
     let usable2 = f.state().usable_area_on(&out2);
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&out2.name());
     let zoom_b = f.state().zoom();
     let expected = usable2.loc.x as f64 + usable2.size.w as f64 - gap * zoom_b;
     assert!(
@@ -505,7 +505,7 @@ fn an_output_override_places_a_window_differently_than_the_global_default() {
 #[test]
 fn center_nearest_inherits_focus_placement() {
     let mut f = Fixture::with_config(config(r#"focus_placement = "left""#));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -527,7 +527,7 @@ fn center_nearest_inherits_focus_placement() {
         .execute_action(&Action::CenterNearest(Direction::Right));
     settle(&mut f);
 
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     let zoom = f.state().zoom();
     let usable = f.state().get_usable_area();
     let elem_a = StageWindow::Client(a.clone());
@@ -607,7 +607,7 @@ fn fit_window_ignores_focus_placement_and_still_fills_the_viewport() {
 #[test]
 fn a_newly_mapped_window_seeds_under_the_placement_point() {
     let mut f = Fixture::with_config(config(r#"focus_placement = "left""#));
-    f.add_output(1, (1920, 1080));
+    let output = f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     let id = f.add_client();
 
@@ -631,7 +631,7 @@ fn a_newly_mapped_window_seeds_under_the_placement_point() {
     let elem = StageWindow::Client(window);
     let rect = f.state().visual_frame_rect(&elem).unwrap();
     let usable = f.state().get_usable_area();
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&output.name());
     // Canvas coords, at the zoom-1.0 camera the window spawned into.
     let expected = camera_before.x + usable.loc.x as f64 + gap;
     assert!(
@@ -698,7 +698,7 @@ fn send_to_output_lands_on_the_targets_placement_point() {
     let elem = StageWindow::Client(window.clone());
     let rect = f.state().visual_frame_rect(&elem).unwrap();
     let usable2 = f.state().usable_area_on(&out2);
-    let gap = f.state().config.snap_outer_gap;
+    let gap = f.state().config.outer_gap_on(&out2.name());
     let (cam2, zoom2) = {
         let os = crate::state::output_state(&out2);
         (os.camera, os.zoom)

@@ -309,6 +309,133 @@ fn toml_touch_timings_reject_negatives_with_a_warning() {
     );
 }
 
+// ── [[input.touch.devices]] per-device output overrides ─────────────────
+
+/// Each device entry resolves into a pattern + connector name, and a device
+/// that two entries match takes the earlier entry's output.
+#[test]
+fn toml_touch_device_entries_parse_and_first_match_wins() {
+    let toml = r#"
+        [[input.touch.devices]]
+        name = "ELAN*Touchscreen"
+        map_to_output = "DP-2"
+
+        [[input.touch.devices]]
+        name = "/^(ELAN|Wacom)/"
+        map_to_output = "HDMI-A-1"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert!(
+        warnings.is_empty(),
+        "valid device entries must not warn, got {warnings:?}"
+    );
+    assert_eq!(config.touch.devices.len(), 2);
+
+    let elan_name = "ELAN1234:00 04F3:2E2E Touchscreen";
+    assert!(
+        config.touch.devices[1].name.matches(elan_name),
+        "the second entry must match the ELAN panel too, or order can't decide anything"
+    );
+    let elan = config
+        .touch
+        .device_mapping_for(elan_name)
+        .expect("glob must match the real device name");
+    assert_eq!(
+        elan.map_to_output.as_deref(),
+        Some("DP-2"),
+        "a device both entries match must take the first entry's output"
+    );
+
+    let wacom = config
+        .touch
+        .device_mapping_for("Wacom HID 2.4in Pen touchscreen")
+        .expect("regex must match");
+    assert_eq!(wacom.map_to_output.as_deref(), Some("HDMI-A-1"));
+
+    assert!(
+        config.touch.device_mapping_for("Logitech K400").is_none(),
+        "an unrelated device matches no entry"
+    );
+}
+
+/// An entry with `map_to_output = "none"` opts that device out of the global
+/// pin while the global keeps answering for every other touchscreen.
+#[test]
+fn toml_touch_device_none_normalizes_to_auto_detect() {
+    let toml = r#"
+        [input.touch]
+        map_to_output = "DP-1"
+
+        [[input.touch.devices]]
+        name = "external panel"
+        map_to_output = "none"
+
+        [[input.touch.devices]]
+        name = "laptop panel*"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert!(warnings.is_empty(), "got {warnings:?}");
+    assert_eq!(config.touch.map_to_output.as_deref(), Some("DP-1"));
+
+    // A glob without `*` is an exact match, like window rules.
+    let matched = config
+        .touch
+        .device_mapping_for("external panel")
+        .expect("exact name must match");
+    assert!(
+        matched.map_to_output.is_none(),
+        "\"none\" must normalize to auto-detect, same sentinel as the scalar"
+    );
+    let other = config
+        .touch
+        .device_mapping_for("laptop panel touchscreen")
+        .expect("wildcard suffix must match");
+    assert_eq!(
+        other.map_to_output.as_deref(),
+        None,
+        "an omitted map_to_output is also auto-detect for the matched device"
+    );
+}
+
+/// A nameless entry can never match anything; keeping it would silently do
+/// nothing, so it is dropped with a warning instead — like a window rule with
+/// no criteria.
+#[test]
+fn toml_touch_device_entry_without_name_warns_and_is_dropped() {
+    let toml = r#"
+        [[input.touch.devices]]
+        map_to_output = "DP-2"
+
+        [[input.touch.devices]]
+        name = ""
+        map_to_output = "DP-3"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert!(
+        config.touch.devices.is_empty(),
+        "the nameless entries must be dropped"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("input.touch.devices")),
+        "a missing or empty name should warn, got {warnings:?}"
+    );
+}
+
+/// A typoed field inside a device entry must fail loudly (deny_unknown_fields),
+/// like every other config table.
+#[test]
+fn toml_touch_device_entry_rejects_unknown_fields() {
+    let toml = r#"
+        [[input.touch.devices]]
+        name = "panel"
+        output = "DP-2"
+    "#;
+    assert!(
+        Config::from_toml_collect(toml).is_err(),
+        "a misspelled field in a device entry must be a parse error"
+    );
+}
+
 // ── [bindings] disable_defaults ──────────────────────────────────────────
 
 #[test]
@@ -618,7 +745,7 @@ fn toml_outer_gap_omitted_defaults_to_12_not_gap() {
         gap = 20.0
     "#;
     let config = Config::from_toml(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 12.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
 }
 
 #[test]
@@ -629,7 +756,7 @@ fn toml_outer_gap_explicit_value_overrides_gap() {
         outer_gap = 3.0
     "#;
     let config = Config::from_toml(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 3.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 3.0);
 }
 
 #[test]
@@ -639,7 +766,7 @@ fn toml_outer_gap_negative_clamps_to_zero_with_warning() {
         outer_gap = -5.0
     "#;
     let (config, warnings) = Config::from_toml_collect(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 0.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 0.0);
     assert!(
         warnings.iter().any(|w| w.contains("snap.outer_gap")),
         "expected a snap.outer_gap warning, got {warnings:?}"

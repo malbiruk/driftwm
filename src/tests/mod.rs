@@ -10,6 +10,7 @@
 //! all clients and asserts `debug_counters` return to the construction-time
 //! baseline (opt out with `Fixture::skip_baseline_check`).
 
+mod back_pan;
 mod capture_client;
 mod client;
 mod fixture;
@@ -23,6 +24,7 @@ mod auto_navigate_click;
 mod auto_placement;
 mod blur_pixels;
 mod bookmarks;
+mod button_actions;
 mod camera_animation;
 mod camera_zoom_ipc;
 mod capture_pixels;
@@ -50,6 +52,7 @@ mod hotplug;
 mod hover_focus;
 mod input_dispatch;
 mod interact_min;
+mod ipc_bindings;
 mod ipc_bounds;
 mod ipc_cursor;
 mod ipc_focus;
@@ -57,6 +60,7 @@ mod ipc_socket;
 mod layer_bindings;
 mod layer_destroy_focus;
 mod layer_frame_gating;
+mod layer_hide_focus;
 mod layer_popup_focus;
 mod layer_resize;
 mod opacity;
@@ -64,6 +68,7 @@ mod outer_gap;
 mod pass_mouse;
 mod pin_ipc;
 mod pinned_phantom;
+mod pinned_scroll;
 mod pointer_constraints;
 mod pointer_motion_dedup;
 mod pointer_pull;
@@ -71,11 +76,13 @@ mod popups;
 mod pull_cost;
 mod real_clients;
 mod relaunch;
+mod relaunch_line;
 mod render_pixels;
 mod resize_actions;
 mod resize_ipc;
 mod resize_parity;
 mod screenshot_write;
+mod scroll_liftoff;
 mod send_to_output;
 mod session_lock;
 mod session_restore;
@@ -87,15 +94,20 @@ mod step_units;
 mod suspend_flows;
 mod suspended;
 mod tablet;
+mod toggle_decoration;
+mod touch_output;
 mod trackpad_send_events;
 mod translucent_fullscreen;
 mod virtual_keyboard;
+mod widget_snap;
+mod widget_stacking;
 mod window_animation;
 mod window_mode;
 mod window_opening;
 mod window_pid;
 mod window_rules;
 mod zoom_to_fit;
+mod zoomed_damage;
 
 use fixture::Fixture;
 
@@ -246,6 +258,40 @@ fn map_window_with_limits(
 
 fn window_position(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
     f.state().stage.position_of(window).expect("staged")
+}
+
+/// `widget` stacks below `window`, and where the two overlap the hit-test finds
+/// `window`: a widget paints beneath the windows, so it must not take their
+/// input either. `when` names the step in the failure message.
+fn assert_widget_below(f: &mut Fixture, widget: &Window, window: &Window, when: &str) {
+    let z = |f: &mut Fixture, w: &Window| {
+        f.state()
+            .stage
+            .windows()
+            .position(|e| e == w)
+            .expect("staged")
+    };
+    assert!(
+        z(f, widget) < z(f, window),
+        "{when}: the widget stacks below the window"
+    );
+
+    let rect = |f: &mut Fixture, w: &Window| {
+        smithay::utils::Rectangle::new(window_position(f, w), w.geometry().size)
+    };
+    let overlap = rect(f, widget)
+        .intersection(rect(f, window))
+        .unwrap_or_else(|| panic!("{when}: test setup bug: the widget must overlap the window"));
+    let probe = Point::from((
+        overlap.loc.x + overlap.size.w / 2,
+        overlap.loc.y + overlap.size.h / 2,
+    ))
+    .to_f64();
+    assert_eq!(
+        f.state().topmost_client_under(probe).as_ref(),
+        Some(window),
+        "{when}: the overlap belongs to the window"
+    );
 }
 
 fn configure_count(

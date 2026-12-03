@@ -16,7 +16,7 @@ use driftwm::desktop_entry::{AppIdentity, DesktopEntryCache};
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
-use crate::state::{DriftWm, StageWindow, SuspendedId, SuspendedWindow};
+use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// A close whose `toplevel_destroyed` should convert into a suspended window,
@@ -482,6 +482,7 @@ impl DriftWm {
             driftwm::session::Origin::Explicit,
             conv.csd,
         ));
+        *suspended.relaunch_command.borrow_mut() = RelaunchCommand::get(window);
         let new_element = StageWindow::Suspended(suspended);
 
         // Cleanup checklist: drop the dead client from focus history, clear the
