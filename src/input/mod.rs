@@ -1858,23 +1858,28 @@ impl DriftWm {
     /// `decoration_hit_for` reports. Shared by `try_pick_button`, the hover
     /// affordance, and the scroll fallback so the three agree on exactly what a
     /// click below the threshold hits and where the affordance appears. Pinned,
-    /// fullscreen and immovable-widget windows are excluded (the walk skips pins
-    /// and off-output fullscreen; `is_movable_window` rejects the rest).
+    /// fullscreen and widget windows are excluded (the walk skips pins and
+    /// off-output fullscreen; `is_canvas_window` rejects the rest, including
+    /// the movable widget `draggable_element_under` offers to gestures), so a
+    /// widget stays interactive below the threshold.
     pub(crate) fn pick_target_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<PickTarget> {
-        match self.draggable_element_under(canvas_pos)? {
+        match self
+            .draggable_element_under(canvas_pos)
+            .filter(|e| self.is_canvas_window(e))?
+        {
             StageWindow::Suspended(s) => Some(PickTarget::Suspended(s.id)),
             StageWindow::Client(w) => Some(PickTarget::Client(w)),
         }
     }
 
     /// The stage element a move or resize gesture at `canvas_pos` may drag — a
-    /// client window or a suspended stand-in. Shared by the trackpad and touch
-    /// paths of both. Screen-pinned windows are *not* resolved here; they
-    /// hit-test in screen space and each caller checks `pinned_owner_under`
-    /// first.
+    /// client window, a `widget = "movable"` one included, or a suspended
+    /// stand-in. Shared by the trackpad and touch paths of both. Screen-pinned
+    /// windows are *not* resolved here; they hit-test in screen space and each
+    /// caller checks `pinned_owner_under` first.
     ///
     /// Pinned is a *skip* inside the walk — a pinned window's stale canvas rect
     /// never masks what is really rendered beneath it. An immovable widget
