@@ -1426,6 +1426,53 @@ fn mouse_none_leaves_the_same_key_in_other_contexts() {
 }
 
 #[test]
+fn key_unparsable_action_warns_with_exact_text() {
+    let toml_str = r#"
+        [keybindings]
+        "mod+y" = "bogus"
+    "#;
+    let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    let e = parse_action("bogus").unwrap_err();
+    assert_eq!(
+        warnings,
+        [format!(
+            "config: invalid key binding 'mod+y' = 'bogus': {e}"
+        )]
+    );
+}
+
+#[test]
+fn tap_unparsable_action_warns_with_exact_text() {
+    let toml_str = r#"
+        [keybindings]
+        "alt+shift" = "bogus"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    let e = parse_action("bogus").unwrap_err();
+    assert_eq!(
+        warnings,
+        [format!(
+            "config: invalid tap binding 'alt+shift' = 'bogus': {e}"
+        )]
+    );
+    assert!(config.tap_bindings.is_empty());
+}
+
+#[test]
+fn key_unparsable_combo_warns_with_exact_text() {
+    let toml_str = r#"
+        [keybindings]
+        "mod+nosuchkey" = "center-window"
+    "#;
+    let (_, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    let e = parse::parse_key_combo("mod+nosuchkey", ModKey::Super).unwrap_err();
+    assert_eq!(
+        warnings,
+        [format!("config: invalid key binding 'mod+nosuchkey': {e}")]
+    );
+}
+
+#[test]
 fn mouse_unparsable_key_warns_with_exact_text() {
     let toml_str = r#"
         [mouse.on-window]
@@ -1449,7 +1496,9 @@ fn mouse_unparsable_action_warns_with_exact_text() {
     let e = parse_mouse_action("bogus").unwrap_err();
     assert_eq!(
         warnings,
-        [format!("config: invalid mouse action 'bogus': {e}")]
+        [format!(
+            "config: invalid mouse binding 'ctrl+left' = 'bogus': {e}"
+        )]
     );
     assert_eq!(config.mouse.on_window.get(&mouse_key("ctrl+left")), None);
 }

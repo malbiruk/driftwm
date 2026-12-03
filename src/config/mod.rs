@@ -629,7 +629,7 @@ impl Config {
                                         tap_bindings.insert(mods, action);
                                     }
                                     Err(e) => warn_and_collect!(
-                                        "config: invalid action '{action_str}': {e}"
+                                        "config: invalid tap binding '{key_str}' = '{action_str}': {e}"
                                     ),
                                 }
                             }
@@ -649,12 +649,14 @@ impl Config {
                                     bindings.insert(combo, action);
                                 }
                                 Err(e) => {
-                                    warn_and_collect!("config: invalid action '{action_str}': {e}");
+                                    warn_and_collect!(
+                                        "config: invalid key binding '{key_str}' = '{action_str}': {e}"
+                                    );
                                 }
                             }
                         }
                     }
-                    Err(e) => warn_and_collect!("config: invalid key combo '{key_str}': {e}"),
+                    Err(e) => warn_and_collect!("config: invalid key binding '{key_str}': {e}"),
                 }
             }
         }
@@ -692,9 +694,9 @@ impl Config {
                 parse_mouse_binding(key, mod_key)
                     .map_err(|e| format!("config: invalid mouse binding '{key}': {e}"))
             },
-            |_, _, action| {
+            |_, key, action| {
                 parse_mouse_action(action)
-                    .map_err(|e| format!("config: invalid mouse action '{action}': {e}"))
+                    .map_err(|e| format!("config: invalid mouse binding '{key}' = '{action}': {e}"))
             },
             &mut errors,
         );
