@@ -299,8 +299,14 @@ impl XdgShellHandler for DriftWm {
                 true,
             );
             // A decoration toggle ends with the window: the stand-in takes the
-            // frame it opened with, and its neighbours follow back.
-            if let Some(undo) = self.decoration_undo_plan(window, conv.rect) {
+            // frame it opened with, and its neighbours follow back. Only a
+            // window with a frame on the canvas can carry the follow out; one
+            // without (a pin closing itself) is captured as worn.
+            if self
+                .snap_rect_for(&StageWindow::Client(window.clone()))
+                .is_some()
+                && let Some(undo) = self.decoration_undo_plan(window, conv.rect)
+            {
                 self.shift_fit_cluster(window, undo.worn, undo.opened, None);
                 conv.csd = undo.csd;
             }

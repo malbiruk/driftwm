@@ -969,11 +969,12 @@ fn a_negotiated_bar_unmapped_before_it_closes_comes_back_on_the_stand_in() {
     );
 }
 
+const RESTORE_WINDOWS: &str = "[session]\nrestore_windows = true\n";
+
 /// The session file, written while the toggle is live.
-fn saved_session(toggled: bool) -> Vec<SessionEntry> {
+fn saved_session(mut s: Stacked) -> Vec<SessionEntry> {
     let (cache, dir) = (TempDir::new(), TempDir::new());
     let path = dir.path().join("session.json");
-    let mut s = n_docked_above_p("[session]\nrestore_windows = true\n", toggled);
     inject_cache(&mut s.f, &cache, &["p", "n"]);
     s.f.state().session_store.path = Some(path.clone());
     s.f.state().session_store_write_now();
@@ -982,9 +983,33 @@ fn saved_session(toggled: bool) -> Vec<SessionEntry> {
 
 #[test]
 fn the_session_file_saves_a_toggled_window_as_it_opened() {
-    let saved = saved_session(true);
+    let saved = saved_session(n_docked_above_p(RESTORE_WINDOWS, true));
     assert_eq!(saved.len(), 2, "precondition: both windows saved");
-    assert_eq!(saved, saved_session(false));
+    assert_eq!(
+        saved,
+        saved_session(n_docked_above_p(RESTORE_WINDOWS, false))
+    );
+}
+
+/// A fullscreen window has no frame on the canvas, yet the neighbour that
+/// followed its toggle still has to be saved where the way back puts it.
+#[test]
+fn the_session_file_saves_a_toggled_window_gone_fullscreen_as_it_opened() {
+    let fullscreen = |toggled: bool| {
+        let mut s = n_docked_above_p(RESTORE_WINDOWS, toggled);
+        let output = s.f.state().active_output();
+        s.f.state().enter_fullscreen(&s.p, output);
+        s.f.double_roundtrip(s.id);
+        adopt_last_configure(&mut s.f, s.id, &s.p_surface);
+        assert!(
+            s.f.state().is_window_fullscreen(&s.p),
+            "precondition: fullscreen"
+        );
+        saved_session(s)
+    };
+    let saved = fullscreen(true);
+    assert_eq!(saved.len(), 2, "precondition: both windows saved");
+    assert_eq!(saved, fullscreen(false));
 }
 
 /// Undoing the toggle would push the fit neighbour off its fit, so the
@@ -1024,4 +1049,19 @@ fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
         .find_map(|w| w.suspended().map(|s| s.id))
         .expect("a stand-in took the window's place");
     f.state().dismiss_suspended(stand_in);
+}
+
+/// A pin closing itself has no frame on the canvas for its neighbours to
+/// follow back to, so its stand-in takes the frame it wore and nothing moves.
+#[test]
+fn a_pin_closing_into_a_stand_in_is_captured_as_worn() {
+    let mut s = n_docked_above_p(SUSPEND_ON_CLOSE, true);
+    s.f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(s.f.state().is_pinned(&s.p), "precondition: pinned");
+    let neighbour = s.f.state().stage.position_of(&s.n);
+
+    let converted = converted(s, |s| client_close(&mut s.f, s.id, &s.p_surface));
+
+    assert!(converted.csd, "the stand-in has the barless origin worn");
+    assert_eq!(converted.neighbour, neighbour);
 }

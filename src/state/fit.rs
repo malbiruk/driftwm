@@ -348,6 +348,9 @@ impl DriftWm {
     /// elements that would stay put are left out. Mirrors the two passes of
     /// [`Self::shift_cluster_around_primary`], the second over the rects the
     /// first leaves behind.
+    ///
+    /// A window with no frame of its own on the canvas (fullscreen, pinned) is
+    /// planned as sitting at `from`, where the real shift moves nothing for it.
     #[allow(clippy::mutable_key_type)]
     pub(super) fn cluster_shift_plan(
         &self,
@@ -364,6 +367,9 @@ impl DriftWm {
         let primary = StageWindow::Client(window.clone());
         let gap = self.config.snap_gap;
         let mut rects = self.snap_rects_with_primary(&primary, from);
+        if !rects.iter().any(|(w, _)| *w == primary) {
+            rects.push((primary.clone(), from));
+        }
         for (edge, width_delta, height_delta) in [
             (ResizeEdge::BottomRight, dx_right, dy_bottom),
             (ResizeEdge::TopLeft, -dx_left, -dy_top),
