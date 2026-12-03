@@ -47,7 +47,7 @@ fn origin_view(f: &mut Fixture) {
 }
 
 /// Seat a desktop-entry cache with a launchable `{stem}.desktop` per stem.
-fn inject_cache(f: &mut Fixture, tmp: &TempDir, stems: &[&str]) {
+pub(super) fn inject_cache(f: &mut Fixture, tmp: &TempDir, stems: &[&str]) {
     for stem in stems {
         let contents = format!("[Desktop Entry]\nType=Application\nName={stem}\nExec={stem}\n");
         std::fs::write(tmp.path().join(format!("{stem}.desktop")), contents).unwrap();
@@ -69,7 +69,7 @@ fn insert_suspended(
 
 /// First half of a client toplevel's map: create + set app_id + commit (no
 /// buffer). The window is in `pending_center` at zero size.
-fn begin_window(f: &mut Fixture, cid: ClientId, app_id: &str) -> ClientSurface {
+pub(super) fn begin_window(f: &mut Fixture, cid: ClientId, app_id: &str) -> ClientSurface {
     let window = f.client(cid).create_window();
     let surface = window.surface.clone();
     window.set_app_id(app_id);
@@ -80,7 +80,12 @@ fn begin_window(f: &mut Fixture, cid: ClientId, app_id: &str) -> ClientSurface {
 
 /// Second half: attach a buffer at `size`, ack, commit, settle. This is the
 /// first *sized* commit — placement (or adoption) runs here.
-fn finish_window(f: &mut Fixture, cid: ClientId, surface: &ClientSurface, size: (u16, u16)) {
+pub(super) fn finish_window(
+    f: &mut Fixture,
+    cid: ClientId,
+    surface: &ClientSurface,
+    size: (u16, u16),
+) {
     let window = f.client(cid).window(surface);
     window.set_size(size.0, size.1);
     window.attach_new_buffer();
@@ -89,7 +94,12 @@ fn finish_window(f: &mut Fixture, cid: ClientId, surface: &ClientSurface, size: 
 }
 
 /// Present `token` as `surface`'s activation token and drive the request.
-fn present_token(f: &mut Fixture, cid: ClientId, surface: &ClientSurface, token: String) {
+pub(super) fn present_token(
+    f: &mut Fixture,
+    cid: ClientId,
+    surface: &ClientSurface,
+    token: String,
+) {
     f.client(cid).state.activation_token = Some(token);
     f.client(cid).activate(surface);
     f.roundtrip(cid);
@@ -105,7 +115,7 @@ fn settle_resize(f: &mut Fixture, cid: ClientId, surface: &ClientSurface, size: 
     f.double_roundtrip(cid);
 }
 
-fn client_close(f: &mut Fixture, cid: ClientId, surface: &ClientSurface) {
+pub(super) fn client_close(f: &mut Fixture, cid: ClientId, surface: &ClientSurface) {
     f.client(cid).window(surface).destroy();
     f.roundtrip(cid);
     f.dispatch();

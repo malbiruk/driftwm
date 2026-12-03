@@ -1,6 +1,6 @@
 use driftwm::config::{
     Action, BTN_RIGHT, BackgroundKind, BindingContext, Config, ContinuousAction,
-    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, ThresholdAction,
+    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, RestoreWindows, ThresholdAction,
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
@@ -890,6 +890,56 @@ fn toml_resize_on_border_can_be_disabled() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     assert!(!config.resize_on_border);
+}
+
+/// `[session] restore_windows` from `toml`, and the warnings the load raised.
+fn session_restore_windows(toml: &str) -> (RestoreWindows, Vec<String>) {
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    (config.session.restore_windows, warnings)
+}
+
+/// The bool forms keep their meaning, without a warning.
+#[test]
+fn toml_session_restore_windows_bools_parse_warning_free() {
+    assert_eq!(
+        session_restore_windows("[session]\nrestore_windows = true\n"),
+        (RestoreWindows::StandIn, vec![])
+    );
+    assert_eq!(
+        session_restore_windows("[session]\nrestore_windows = false\n"),
+        (RestoreWindows::Off, vec![])
+    );
+}
+
+/// `"relaunch"` names the mode that relaunches restored windows at session start.
+#[test]
+fn toml_session_restore_windows_named_relaunch_parses_to_relaunch() {
+    assert_eq!(
+        session_restore_windows("[session]\nrestore_windows = \"relaunch\"\n"),
+        (RestoreWindows::Relaunch, vec![])
+    );
+}
+
+/// A misspelled mode warns once and keeps the default, so a typo never costs
+/// the restored windows.
+#[test]
+fn toml_session_restore_windows_unknown_name_warns_and_keeps_stand_ins() {
+    let (mode, warnings) = session_restore_windows("[session]\nrestore_windows = \"launch\"\n");
+    assert_eq!(mode, RestoreWindows::StandIn);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("restore_windows") && warnings[0].contains("launch"),
+        "the warning must name the field and the value: {warnings:?}"
+    );
+}
+
+/// Leaving the key out keeps restored windows as dormant stand-ins.
+#[test]
+fn toml_session_restore_windows_defaults_to_stand_ins() {
+    assert_eq!(
+        session_restore_windows(""),
+        (RestoreWindows::StandIn, vec![])
+    );
 }
 
 #[test]

@@ -788,6 +788,52 @@ fn restore_windows_defaults_to_none() {
     );
 }
 
+/// The `restore_windows` a rule with `value` (a TOML value) resolves to, its
+/// `blur` (set beside it), and the warnings the load raised.
+fn restore_windows_rule(value: &str) -> (Option<RestoreWindows>, bool, Vec<String>) {
+    let toml =
+        format!("[[window_rules]]\napp_id = \"app\"\nrestore_windows = {value}\nblur = true\n");
+    let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
+    let rule = config.resolve_window_rules("app", "").unwrap();
+    (rule.restore_windows, rule.blur, warnings)
+}
+
+/// The bool forms keep their meaning, without a warning.
+#[test]
+fn restore_windows_rule_bools_parse_warning_free() {
+    assert_eq!(
+        restore_windows_rule("true"),
+        (Some(RestoreWindows::StandIn), true, vec![])
+    );
+    assert_eq!(
+        restore_windows_rule("false"),
+        (Some(RestoreWindows::Off), true, vec![])
+    );
+}
+
+/// `"relaunch"` names the mode that relaunches the app's windows at start.
+#[test]
+fn restore_windows_rule_named_relaunch_parses_to_relaunch() {
+    assert_eq!(
+        restore_windows_rule(r#""relaunch""#),
+        (Some(RestoreWindows::Relaunch), true, vec![])
+    );
+}
+
+/// A misspelled mode warns once and inherits `[session]`, and costs the rule
+/// nothing else.
+#[test]
+fn restore_windows_rule_with_an_unknown_name_warns_and_inherits() {
+    let (mode, blur, warnings) = restore_windows_rule(r#""launch""#);
+    assert_eq!(mode, None);
+    assert!(blur, "the rest of the rule still loads");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("restore_windows") && warnings[0].contains("launch"),
+        "the warning must name the field and the value: {warnings:?}"
+    );
+}
+
 #[test]
 fn output_parses_from_toml() {
     let toml = r#"
