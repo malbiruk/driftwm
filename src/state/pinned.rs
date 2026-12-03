@@ -119,24 +119,27 @@ impl DriftWm {
             .0
             .to_i32_round();
             self.map_window(window.clone(), canvas, activate);
-            // Converting the pre-unpin screen rect back through the same camera
-            // reproduces it exactly on the first frame; the chase then runs it
-            // out to the canvas rect the camera magnifies by `1/z`. Inside the
-            // output guard on purpose: without an output there is no camera to
-            // convert with, and the window was never re-mapped.
             // A zero-travel entry would still be live, and the next move (a
             // `msg move` right after `msg pin off`) would be chased by it and
-            // slide. Sub-pixel gaps are the canvas loc rounding under a
-            // fractional camera, not travel.
+            // slide. Sub-pixel gaps are rounding, not travel. Inside the
+            // output guard on purpose: without an output there is no camera to
+            // convert with, and the window was never re-mapped.
             let landed = self.window_screen_rect_on(window, &output);
             if let Some(screen) = pre_unpin
                 && landed.is_none_or(|landed| {
-                    (screen.loc.x - landed.loc.x).abs() >= 1.0
-                        || (screen.loc.y - landed.loc.y).abs() >= 1.0
-                        || (screen.size.w - landed.size.w).abs() >= 1.0
-                        || (screen.size.h - landed.size.h).abs() >= 1.0
+                    let edges = |r: Rectangle<f64, Logical>| {
+                        [r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h]
+                    };
+                    edges(screen)
+                        .into_iter()
+                        .zip(edges(landed))
+                        .any(|(a, b)| (a - b).abs() >= 1.0)
                 })
             {
+                // Converting the pre-unpin screen rect back through the same
+                // camera reproduces it exactly on the first frame; the chase
+                // then runs it out to the canvas rect the camera magnifies by
+                // `1/z`.
                 let seed = Rectangle::new(
                     Point::from((
                         camera.x + screen.loc.x / zoom,

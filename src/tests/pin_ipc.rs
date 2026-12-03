@@ -144,13 +144,20 @@ fn set_off_returns_to_canvas_with_no_visual_jump() {
 
 #[test]
 fn unpin_at_zoom_one_under_a_fractional_camera_leaves_the_next_move_unchased() {
-    let (mut f, output, _client, window, eid) = setup(1.0);
+    let (mut f, _output, _client, window, eid) = setup(1.0);
     f.state()
         .with_output_state(|os| os.camera = Point::from((0.3, 0.7)));
     f.state().update_output_from_camera();
     tick_until_settled(&mut f);
     assert_eq!(pin(&mut f, None, Some(true)), Ok(Response::Pin(true)));
     tick_until_settled(&mut f);
+
+    let camera = f.state().camera();
+    assert!(
+        camera.x.fract() != 0.0 && camera.y.fract() != 0.0,
+        "setup: the camera is fractional on both axes"
+    );
+    let before_move = f.state().stage.position_of(&window).unwrap();
 
     assert_eq!(pin(&mut f, None, Some(false)), Ok(Response::Pin(false)));
     let moved = dispatch(
@@ -167,13 +174,14 @@ fn unpin_at_zoom_one_under_a_fractional_camera_leaves_the_next_move_unchased() {
         None,
         "nothing moved on screen at unpin, so no entry is left to chase the move"
     );
-    let (camera, zoom) = (f.state().camera(), f.state().zoom());
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
-    let on_screen = f.state().window_screen_rect_on(&window, &output).unwrap();
+    let size = window.geometry().size;
+    let chrome = f.state().element_chrome(&window);
+    let after_move = f.state().stage.position_of(&window).unwrap();
+    assert_ne!(after_move, before_move, "the move took effect");
     assert_eq!(
-        on_screen.loc,
-        Point::from(((loc.x - camera.x) * zoom, (loc.y - camera.y) * zoom)),
-        "the window is already at the move's destination"
+        after_move,
+        driftwm::canvas::rule_to_content(900, 700, size, chrome),
+        "the window sits at the move's destination"
     );
 }
 
