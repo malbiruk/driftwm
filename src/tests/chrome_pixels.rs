@@ -639,6 +639,41 @@ fn a_stand_in_bodys_bottom_corners_are_cut() {
     );
 }
 
+/// `default_mode = "none"` draws a square bar and no ring, so the body's
+/// bottom corners must be square too or the canvas shows through them.
+fn square_mode_toml(default_mode: &str) -> String {
+    stand_in_toml(NO_BACKGROUND, "#2a3f5f", STYLED_RADIUS, false).replace(
+        "default_mode = \"client\"",
+        &format!("default_mode = \"{default_mode}\""),
+    )
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_bodys_bottom_corners_are_square_under_default_mode_none() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&square_mode_toml("none")) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, x1, y1) = body_bounds();
+    assert_eq!(px(&frame, x0, y1), opaque(BAR_RGB), "bottom-left");
+    assert_eq!(px(&frame, x1, y1), opaque(BAR_RGB), "bottom-right");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_bodys_bottom_corners_stay_rounded_under_the_default_mode() {
+    let _gl = gl::lock();
+    let Some(mut scene) = look_scene(&square_mode_toml("client")) else {
+        return;
+    };
+    let frame = scene.frame();
+    let (x0, _, x1, y1) = body_bounds();
+    assert_ne!(px(&frame, x0, y1), opaque(BAR_RGB), "bottom-left");
+    assert_ne!(px(&frame, x1, y1), opaque(BAR_RGB), "bottom-right");
+}
+
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_bodys_bottom_edge_is_filled_between_its_corners() {

@@ -279,16 +279,16 @@ pub(super) fn push_suspended_element(
         }
     }
 
-    // The bar always covers the top corners, so only the bottom pair rounds.
+    // The bar always covers the top corners, so only the bottom pair rounds, and
+    // to the stand-in's own radius: square where its bar and frame are square.
     if let Some(shader) = render.fill_shader.as_ref() {
-        let r = config.corner_radius as f32;
         push_fill(
             target,
             &mut s.chrome.borrow_mut().body,
             shader,
             render_loc,
             size,
-            [0.0, 0.0, r, r],
+            stand_in.content_clip().unwrap_or_default(),
             config.bg_color,
             alpha as f64,
             scale,
