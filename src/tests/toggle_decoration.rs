@@ -805,8 +805,18 @@ struct Stacked {
 
 fn n_docked_above_p(extra: &str, toggled: bool) -> Stacked {
     let (mut f, id) = fixture(&format!("{extra}{}", rule("p", &DecorationMode::Server)));
-    let gap = f.state().config.snap_gap;
     let p_surface = map_window(&mut f, id, "p", (400, 300));
+    n_docked_above(f, id, p_surface, toggled)
+}
+
+/// [`n_docked_above_p`] for a `"p"` already mapped with our bar.
+fn n_docked_above(
+    mut f: Fixture,
+    id: ClientId,
+    p_surface: ClientSurface,
+    toggled: bool,
+) -> Stacked {
+    let gap = f.state().config.snap_gap;
     let p = window_by_app_id(&mut f, "p").unwrap();
     let a = frame(&mut f, &p);
     let n_surface = map_window(&mut f, id, "n", (400, 200));
@@ -870,10 +880,9 @@ struct Converted {
     neighbour: Option<Point<i32, Logical>>,
 }
 
-/// `"p"`, toggled or not, closes through `close` into a stand-in.
-fn converted(extra: &str, toggled: bool, close: impl FnOnce(&mut Stacked)) -> Converted {
+/// `"p"` closes through `close` into a stand-in.
+fn converted(mut s: Stacked, close: impl FnOnce(&mut Stacked)) -> Converted {
     let tmp = TempDir::new();
-    let mut s = n_docked_above_p(extra, toggled);
     inject_cache(&mut s.f, &tmp, &["p"]);
     close(&mut s);
     let f = &mut s.f;
@@ -906,15 +915,18 @@ fn a_suspended_window_leaves_the_stand_in_it_opened_as() {
         s.f.state().execute_action(&Action::SuspendWindow);
         client_close(&mut s.f, s.id, &s.p_surface);
     };
-    assert_eq!(converted("", true, suspend), converted("", false, suspend));
+    assert_eq!(
+        converted(n_docked_above_p("", true), suspend),
+        converted(n_docked_above_p("", false), suspend)
+    );
 }
 
 #[test]
 fn a_window_closing_into_a_stand_in_leaves_the_one_it_opened_as() {
     let close = |s: &mut Stacked| client_close(&mut s.f, s.id, &s.p_surface);
     assert_eq!(
-        converted(SUSPEND_ON_CLOSE, true, close),
-        converted(SUSPEND_ON_CLOSE, false, close)
+        converted(n_docked_above_p(SUSPEND_ON_CLOSE, true), close),
+        converted(n_docked_above_p(SUSPEND_ON_CLOSE, false), close)
     );
 }
 
@@ -922,13 +934,38 @@ fn a_window_closing_into_a_stand_in_leaves_the_one_it_opened_as() {
 /// destroy, so what it opened as is read from the stored rule.
 #[test]
 fn a_window_unmapped_before_it_closes_leaves_the_stand_in_it_opened_as() {
-    let close = |s: &mut Stacked| {
-        client_unmap(&mut s.f, s.id, &s.p_surface);
-        client_close(&mut s.f, s.id, &s.p_surface);
-    };
     assert_eq!(
-        converted(SUSPEND_ON_CLOSE, true, close),
-        converted(SUSPEND_ON_CLOSE, false, close)
+        converted(n_docked_above_p(SUSPEND_ON_CLOSE, true), unmap_then_close),
+        converted(n_docked_above_p(SUSPEND_ON_CLOSE, false), unmap_then_close)
+    );
+}
+
+fn unmap_then_close(s: &mut Stacked) {
+    client_unmap(&mut s.f, s.id, &s.p_surface);
+    client_close(&mut s.f, s.id, &s.p_surface);
+}
+
+/// [`n_docked_above_p`] for a `"p"` with no `decoration` rule that wears our
+/// bar because its app asked for one, under `suspend_on_close`.
+fn n_docked_above_negotiated_p(toggled: bool) -> Stacked {
+    let (mut f, id) = fixture(&format!("default_mode = \"client\"\n{SUSPEND_ON_CLOSE}"));
+    let p_surface = map_window(&mut f, id, "p", (400, 300));
+    let toplevel = window_by_app_id(&mut f, "p")
+        .unwrap()
+        .toplevel()
+        .unwrap()
+        .clone();
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel, Mode::ServerSide);
+    n_docked_above(f, id, p_surface, toggled)
+}
+
+/// The unmap wipes the decoration mode the app asked for; that is not the app
+/// giving up our bar.
+#[test]
+fn a_negotiated_bar_unmapped_before_it_closes_comes_back_on_the_stand_in() {
+    assert_eq!(
+        converted(n_docked_above_negotiated_p(true), unmap_then_close),
+        converted(n_docked_above_negotiated_p(false), unmap_then_close)
     );
 }
 

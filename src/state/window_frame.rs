@@ -171,14 +171,19 @@ impl DriftWm {
     }
 
     /// Whether going back to the mode `window` opened with shows our bar: the
-    /// bar it opened with, unless the app has since started drawing its own.
+    /// bar it opened with, unless the app has since asked to draw its own and
+    /// the decoration handler would take ours away for that, as it does for a
+    /// window with no `decoration` rule. A wire mode the app never set, or one
+    /// an unmap has wiped, keeps the bar.
     fn opened_shows_bar(&self, window: &Window, opened: &OpenedDecoration) -> bool {
-        opened.mode == DecorationMode::Server
-            && opened
-                .rule
-                .clone()
-                .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
-                != DecorationMode::Client
+        use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+
+        let bar_given_up = opened.rule.is_none()
+            && self.config.decorations.default_mode != DecorationMode::Server
+            && window.toplevel().is_some_and(|t| {
+                t.with_pending_state(|s| s.decoration_mode) == Some(Mode::ClientSide)
+            });
+        opened.mode == DecorationMode::Server && !bar_given_up
     }
 
     /// How to capture `window`, content at `content`, for something that
