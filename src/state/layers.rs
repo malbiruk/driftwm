@@ -53,6 +53,13 @@ fn anchored_shift(slack: i32, near: bool, far: bool) -> i32 {
     }
 }
 
+/// Whether `layer` has a buffer. smithay sets the committed `last_acked` on
+/// every commit that leaves the surface with a buffer and clears it on every
+/// commit that leaves it without one, so it tracks the buffer exactly.
+pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
+    layer.cached_state().last_acked.is_some()
+}
+
 /// A layer surface pinned to a canvas position instead of being anchored
 /// via LayerMap. Created when a layer's namespace matches a rule with `position`.
 pub struct CanvasLayer {
@@ -182,24 +189,35 @@ impl DriftWm {
         indices.into_iter().map(|(_, idx)| idx).collect()
     }
 
+    /// The layer surface, canvas or screen-space, whose root is `surface`.
+    pub(crate) fn find_layer(&self, surface: &WlSurface) -> Option<smithay::desktop::LayerSurface> {
+        if let Some(cl) = self
+            .canvas_layers
+            .iter()
+            .find(|cl| cl.surface.wl_surface() == surface)
+        {
+            return Some(cl.surface.clone());
+        }
+        self.space.outputs().find_map(|output| {
+            smithay::desktop::layer_map_for_output(output)
+                .layers()
+                .find(|l| l.wl_surface() == surface)
+                .cloned()
+        })
+    }
+
+    /// The keyboard interactivity `surface` asks for, `None` if it is no
+    /// layer. An unmapped layer asks for no keyboard.
     pub(crate) fn layer_interactivity(
         &self,
         surface: &WlSurface,
     ) -> Option<smithay::wayland::shell::wlr_layer::KeyboardInteractivity> {
-        for cl in &self.canvas_layers {
-            if cl.surface.wl_surface() == surface {
-                return Some(cl.surface.cached_state().keyboard_interactivity);
-            }
-        }
-        for output in self.space.outputs() {
-            let map = smithay::desktop::layer_map_for_output(output);
-            for l in map.layers() {
-                if l.wl_surface() == surface {
-                    return Some(l.cached_state().keyboard_interactivity);
-                }
-            }
-        }
-        None
+        let layer = self.find_layer(surface)?;
+        Some(if layer_is_mapped(&layer) {
+            layer.cached_state().keyboard_interactivity
+        } else {
+            smithay::wayland::shell::wlr_layer::KeyboardInteractivity::None
+        })
     }
 
     /// Whether `surface` is a screen-space layer that a fullscreen window

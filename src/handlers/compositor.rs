@@ -1133,6 +1133,13 @@ impl DriftWm {
             &self.canvas_layers[idx].output,
         );
 
+        // A hidden layer drops the click that granted it on-demand focus, so it
+        // shows again as it first mapped: waiting for a click.
+        if !crate::state::layer_is_mapped(&self.canvas_layers[idx].surface)
+            && self.on_demand_layer.as_ref() == Some(&root)
+        {
+            self.on_demand_layer = None;
+        }
         self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
 
         self.popups.commit(surface);
@@ -1183,14 +1190,19 @@ impl DriftWm {
         if let Some(desktop_layer) = &desktop_layer {
             crate::handlers::layer_shell::send_layer_preferred_scale(desktop_layer, &output);
         }
-        let layer_surface = desktop_layer.map(|l| l.layer_surface().clone());
 
         // Drop the map guard before set_focus reenters SeatHandler.
         drop(map);
 
-        if let Some(layer_surface) = layer_surface {
+        if let Some(desktop_layer) = desktop_layer {
+            // As in the canvas-layer path: a hide drops the on-demand claim.
+            if !crate::state::layer_is_mapped(&desktop_layer)
+                && self.on_demand_layer.as_ref() == Some(desktop_layer.wl_surface())
+            {
+                self.on_demand_layer = None;
+            }
             if !initial_configure_sent {
-                layer_surface.send_configure();
+                desktop_layer.layer_surface().send_configure();
             }
             self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
         }

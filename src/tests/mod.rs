@@ -59,6 +59,7 @@ mod ipc_socket;
 mod layer_bindings;
 mod layer_destroy_focus;
 mod layer_frame_gating;
+mod layer_hide_focus;
 mod layer_popup_focus;
 mod layer_resize;
 mod opacity;

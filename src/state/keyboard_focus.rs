@@ -12,7 +12,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::window_ext::WindowExt;
 
-use super::{DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId};
+use super::{DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId, layer_is_mapped};
 
 impl DriftWm {
     /// Innermost modal descendant for focus redirect. Chases modal chains
@@ -281,6 +281,7 @@ impl DriftWm {
             let cl = &self.canvas_layers[idx];
             let s = cl.surface.wl_surface();
             if s.alive()
+                && layer_is_mapped(&cl.surface)
                 && cl.surface.cached_state().keyboard_interactivity
                     == KeyboardInteractivity::Exclusive
             {
@@ -296,6 +297,7 @@ impl DriftWm {
                     // so a sibling that is already dead can still be mapped here.
                     if surface.alive()
                         && s.alive()
+                        && layer_is_mapped(&surface)
                         && surface.cached_state().keyboard_interactivity
                             == KeyboardInteractivity::Exclusive
                     {
