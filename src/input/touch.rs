@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -100,11 +100,13 @@ pub struct TouchState {
     /// Set by an active touch move grab while the finger sits in an edge zone.
     /// Cleared when the grab ends or the finger leaves the zone.
     pub edge_pan: Option<TouchEdgePan>,
-    /// Output the live touch interaction maps to, resolved once at touch-down
-    /// and reused for the rest of the sequence. Motion reads this instead of
-    /// re-resolving per event, so it can't diverge from the grab's output on a
-    /// mid-gesture hotplug or `map_to_output` reload (and avoids per-event work).
-    pub output: Option<Output>,
+    /// Output each touchscreen's touches map to, keyed by `Device::id()` and
+    /// resolved at each of that device's touch-downs. Motion reads this instead
+    /// of re-resolving per event, so a hotplug or `map_to_output` reload while a
+    /// finger moves can't pull it off the grab's output (and avoids per-event
+    /// work). Per device so a finger landing on a second touchscreen can't
+    /// re-route the first one's motion.
+    pub outputs: HashMap<String, Output>,
     /// Withheld events of the live sequence; lives here rather than in the
     /// gesture grab so the deadline timer can reach it.
     pub holdback: Option<HoldbackBuffer>,
@@ -138,7 +140,7 @@ impl TouchState {
             pending_close: None,
             pending_center_timer: None,
             edge_pan: None,
-            output: None,
+            outputs: HashMap::new(),
             holdback: None,
             replaying_holdback: false,
             lock_slots: HashSet::new(),
@@ -517,8 +519,10 @@ impl DriftWm {
             return;
         };
         // Touch acts on its own output and hides the pointer. Cache the output
-        // for the rest of the sequence so motion reuses it (see `TouchState`).
-        self.touch_state.output = Some(output.clone());
+        // per device for the rest of the sequence (see `TouchState`).
+        self.touch_state
+            .outputs
+            .insert(event.device().id(), output.clone());
         self.focused_output = Some(output.clone());
         self.cursor.hidden_by_touch = true;
 
@@ -860,9 +864,9 @@ impl DriftWm {
         if !self.config.touch.enable {
             return;
         }
-        // Reuse the output resolved at touch-down; the down always precedes its
-        // motion, so this is set for any live sequence.
-        let Some(output) = self.touch_state.output.clone() else {
+        // Reuse the output resolved at this device's touch-down; the down always
+        // precedes its motion, so this is set for any live sequence.
+        let Some(output) = self.touch_state.outputs.get(&event.device().id()).cloned() else {
             return;
         };
         let Some(output_geo) = self.space.output_geometry(&output) else {

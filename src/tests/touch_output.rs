@@ -6,10 +6,15 @@
 //! physical-size heuristics need no coverage here because a matched entry
 //! claims the device before any of them run.
 
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size};
 
-use super::input_backend::touch_down;
+use super::input_backend::{
+    FakeDevice, touch_down, touch_down_screen_from, touch_motion_screen_from, touch_up,
+};
 use super::{Fixture, config};
+use crate::state::StageWindow;
+
+const STAND_IN_AT: Point<i32, Logical> = Point::new(400, 300);
 
 #[test]
 fn a_device_entry_pins_touch_to_its_output() {
@@ -98,4 +103,61 @@ fn an_unmatched_device_still_gets_the_global_pin() {
         "a touchscreen no entry matches must fall through to the global pin"
     );
     assert_ne!(*out1.name(), *out2.name(), "or this scenario tests nothing");
+}
+
+/// A finger's motion keeps mapping through its own touchscreen's output after
+/// a finger lands on another touchscreen. A cache shared by every device would
+/// map the drag through the other screen's camera, so the stand-in would land
+/// wherever that camera looks. Starting on the title bar drives the real
+/// `on_touch_down` decoration walk.
+#[test]
+fn a_touch_down_on_another_touchscreen_does_not_reroute_a_drag() {
+    let mut f = Fixture::with_config(config(
+        r#"
+            [[input.touch.devices]]
+            name = "left-panel"
+            map_to_output = "HEADLESS-1"
+
+            [[input.touch.devices]]
+            name = "right-panel"
+            map_to_output = "HEADLESS-2"
+            "#,
+    ));
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, STAND_IN_AT, Size::from((400, 300)), "s", "S");
+    // After the insert, so nothing re-centres out1 before the first touch.
+    for (out, camera) in [(&out1, (0.0, 0.0)), (&out2, (10000.0, 10000.0))] {
+        let mut os = crate::state::output_state(out);
+        os.camera = Point::from(camera);
+        os.zoom = 1.0;
+    }
+    let left = FakeDevice::touchscreen_named("left-panel");
+    let right = FakeDevice::touchscreen_named("right-panel");
+    let pt = |x, y| Point::<f64, Logical>::from((x, y));
+
+    // The bar band sits directly above the stand-in's content rect.
+    touch_down_screen_from(&mut f, &left, pt(450.0, 296.0), 0, 1000);
+    assert!(
+        f.state().seat.get_touch().unwrap().is_grabbed(),
+        "the bar touch must start a grab, or this scenario tests nothing"
+    );
+    // A slot of its own: smithay passes on libinput's per-device slot, so two
+    // real panels' first fingers would both arrive as slot 0. Not modelled here.
+    touch_down_screen_from(&mut f, &right, pt(500.0, 500.0), 1, 1010);
+    touch_motion_screen_from(&mut f, &left, pt(570.0, 356.0), 0, 1020);
+
+    let s = f.state().find_suspended(sid).unwrap();
+    assert_eq!(
+        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        Some(STAND_IN_AT + Point::from((120, 60))),
+        "a finger landing on the other touchscreen must not re-route this \
+         drag through that screen's output"
+    );
+
+    touch_up(&mut f, 0);
+    touch_up(&mut f, 1);
+    f.state().dismiss_suspended(sid);
 }

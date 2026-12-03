@@ -77,7 +77,13 @@ impl FakeDevice {
     }
 
     pub fn touchscreen() -> Self {
-        Self::new("fake-touchscreen", &[DeviceCapability::Touch])
+        Self::touchscreen_named("fake-touchscreen")
+    }
+
+    /// A touchscreen under a chosen name: device-name routing
+    /// (`[[input.touch.devices]]`) needs touchscreens that differ by name.
+    pub fn touchscreen_named(name: &str) -> Self {
+        Self::new(name, &[DeviceCapability::Touch])
     }
 
     pub fn keyboard() -> Self {
@@ -856,11 +862,22 @@ pub fn touch_motion(f: &mut Fixture, at: Point<f64, Logical>, slot: u32) {
 /// multi-event drag at many times real speed, and the velocity the drag
 /// banks comes back as a coast of thousands of pixels.
 pub fn touch_down_screen_at(f: &mut Fixture, at: Point<f64, Logical>, slot: u32, time_ms: u32) {
+    touch_down_screen_from(f, &FakeDevice::touchscreen(), at, slot, time_ms);
+}
+
+/// [`touch_down_screen_at`] from a chosen touchscreen.
+pub fn touch_down_screen_from(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    at: Point<f64, Logical>,
+    slot: u32,
+    time_ms: u32,
+) {
     assert_on_viewport(f, at);
     f.state()
         .process_input_event::<FakeInput>(InputEvent::TouchDown {
             event: FakeTouchDownEvent {
-                device: FakeDevice::touchscreen(),
+                device: device.clone(),
                 screen: at,
                 slot: TouchSlot::from(Some(slot)),
                 time: time_ms,
@@ -871,11 +888,22 @@ pub fn touch_down_screen_at(f: &mut Fixture, at: Point<f64, Logical>, slot: u32,
 /// Move the finger holding `slot` to the raw screen position `at`, with the
 /// timestamp pinned (see [`touch_down_screen_at`]).
 pub fn touch_motion_screen_at(f: &mut Fixture, at: Point<f64, Logical>, slot: u32, time_ms: u32) {
+    touch_motion_screen_from(f, &FakeDevice::touchscreen(), at, slot, time_ms);
+}
+
+/// [`touch_motion_screen_at`] from a chosen touchscreen.
+pub fn touch_motion_screen_from(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    at: Point<f64, Logical>,
+    slot: u32,
+    time_ms: u32,
+) {
     assert_on_viewport(f, at);
     f.state()
         .process_input_event::<FakeInput>(InputEvent::TouchMotion {
             event: FakeTouchMotionEvent {
-                device: FakeDevice::touchscreen(),
+                device: device.clone(),
                 screen: at,
                 slot: TouchSlot::from(Some(slot)),
                 time: time_ms,
