@@ -213,7 +213,8 @@ driftwm msg relaunch-command --label notes -- kitty nvim notes.md
 ```
 
 The label belongs to the command it was set with: setting a command again
-without `--label` drops it, and `--clear` removes both. The plain output prints
+without `--label` drops it, and `--clear` removes both. Spaces around a label
+are dropped, and a label of only spaces is no label. The plain output prints
 the command alone; `--json` reports both, as
 `{"command":["kitty","nvim","notes.md"],"label":"notes"}`, with `label` `null`
 when unset.

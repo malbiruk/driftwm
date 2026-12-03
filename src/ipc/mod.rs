@@ -1109,8 +1109,8 @@ fn cmd_relaunch_command(
     clear: bool,
     state: &mut DriftWm,
 ) -> Reply {
-    // An empty label is no label, so `{"label":"","clear":true}` still clears.
-    let label = label.filter(|label| !label.is_empty());
+    // A blank label is no label, so `{"label":"","clear":true}` still clears.
+    let label = label.filter(|label| !label.trim().is_empty());
     if label.is_some() && command.is_none() {
         return Err("a label needs a command".to_string());
     }

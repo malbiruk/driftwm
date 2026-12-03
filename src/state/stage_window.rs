@@ -93,12 +93,15 @@ struct WindowRelaunchCommand(RefCell<Option<RelaunchCommand>>);
 impl RelaunchCommand {
     /// `None` when `argv` has no program to spawn: a raw socket client or a
     /// hand-edited session file can hand over an empty list or an empty first
-    /// word. An empty label is no label.
+    /// word. The label is trimmed, since the stand-in draws it, and one left
+    /// empty is no label.
     pub fn new(argv: Vec<String>, label: Option<String>) -> Option<Self> {
         let runnable = argv.first().is_some_and(|program| !program.is_empty());
         runnable.then(|| Self {
             argv,
-            label: label.filter(|label| !label.is_empty()),
+            label: label
+                .map(|label| label.trim().to_owned())
+                .filter(|label| !label.is_empty()),
         })
     }
 

@@ -4490,3 +4490,27 @@ fn an_empty_label_is_stored_as_none() {
         assert_eq!(relaunch_command_of(f, id), Some(info(&["kitty"], None)));
     });
 }
+
+/// The stand-in draws the label, so the spaces around it go when it is set, and
+/// a label of only spaces is no label: it still clears, as an empty one does.
+#[test]
+fn a_label_is_trimmed_and_one_of_only_spaces_is_none() {
+    on_a_live_window_and_a_stand_in(|f, id| {
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some("  notes \t"), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(
+            relaunch_command_of(f, id),
+            Some(info(&["kitty"], Some("notes")))
+        );
+
+        let reply = relaunch_command_by_id(f, id, Some(&["kitty"]), Some("   "), false);
+        assert_eq!(reply, Ok(Response::Ok));
+        assert_eq!(relaunch_command_of(f, id), Some(info(&["kitty"], None)));
+
+        assert_eq!(
+            relaunch_command_by_id(f, id, None, Some("   "), true),
+            Ok(Response::Ok)
+        );
+        assert_eq!(relaunch_command_of(f, id), None);
+    });
+}
