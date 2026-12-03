@@ -951,7 +951,7 @@ A maximize from the window (its maximize button or a title-bar double-click), th
 
 Mouse bindings: "Modifier+...+Trigger" = "action", merged with the defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere as the fallback. Triggers: left, right, middle, back, forward, trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
 
-A drag action on a button with no modifier, over a window or a layer surface, starts once the pointer moves a few pixels; a click without a drag goes to the app. Over a fullscreen window such a press always goes to the app. "back" = "pan-viewport" pans on a Back drag and leaves the Back click alone.
+A drag action on a button with no modifier, over a window or a layer surface, starts once the pointer moves a few pixels; a click without a drag does what the button does unbound, so a click on a window reaches the app, and "back" = "pan-viewport" pans on a Back drag and leaves the Back click alone. Over a fullscreen window such a press always goes to the app.
 
 Mouse actions:
 
