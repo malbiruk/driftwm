@@ -512,7 +512,7 @@ canvas px between windows: snapping, auto placement, fill-window, and which wind
 
 Default: `12.0`
 
-canvas px from the usable area's edge, for fill-window, focus_placement, focus-nearest and resize-to-snap (fit-window is edge to edge)
+canvas px from the usable area's edge, for fill-window, focus_placement, focus-nearest and resize-to-snap (fit-window is edge to edge). Overridable per monitor (see Outputs).
 
 ### `distance`
 
@@ -1260,7 +1260,7 @@ Default: `0.5`
 
 ## Outputs
 
-Per-monitor settings, matched by connector name (see `wlr-randr` or the startup log). An output with no entry gets scale 1.0. On the winit backend only `position` and `focus_placement` apply.
+Per-monitor settings, matched by connector name (see `wlr-randr` or the startup log). An output with no entry gets scale 1.0. On the winit backend only `position`, `focus_placement` and `outer_gap` apply.
 
 `name = "*"` matches every output without its own entry; its `position` is ignored (always "auto"). An exact entry replaces it wholesale: fields don't merge.
 
@@ -1274,6 +1274,7 @@ Supported fields:
 - `position` — "auto" (left to right) or [x, y] in layout coords.
 - `mode` — see above (default: preferred).
 - `focus_placement` — overrides the top-level focus_placement on this monitor.
+- `outer_gap` — overrides [snap] outer_gap on this monitor.
 - `hot_corners` — corner actions for this monitor (see below).
 
 Hot corners run any [keybindings] action when the cursor enters a corner of this output, and re-arm once it leaves. "none" leaves a corner unbound.
@@ -1287,6 +1288,7 @@ scale = 1.5              # fractional scale (default: 1.0)
 transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
 position = "auto"        # "auto" (left-to-right) or [x, y] in layout coords
 mode = "preferred"       # "preferred", "max", "1920x1080", or "2560x1440@144"
+outer_gap = 6.0          # a tighter margin on the small laptop screen
 
 [[outputs]]
 name = "HDMI-A-1"

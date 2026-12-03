@@ -161,7 +161,7 @@ impl DriftWm {
         // viewport's far edge is no bound for a window screens away.
         let fence = self
             .usable_canvas_bounds(&output)
-            .inset(self.config.outer_frame_inset(bw));
+            .inset(self.config.outer_frame_inset(&output.name(), bw));
         if !frame.overlaps(&fence) {
             return;
         }

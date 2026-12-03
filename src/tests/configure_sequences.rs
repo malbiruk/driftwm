@@ -20,17 +20,13 @@ use super::{
 /// Pins fill's inset at 12, so the sizes these tests expect configured don't
 /// track the default.
 fn config_outer_gap() -> Config {
-    let mut config = Config::default();
-    config.snap_outer_gap = 12.0;
-    config
+    Config::from_toml("[snap]\nouter_gap = 12.0\n").unwrap()
 }
 
 /// No inset at all, so a lone window's fill rect is the fit rect: the
 /// usable area edge to edge.
 fn config_no_outer_gap() -> Config {
-    let mut config = Config::default();
-    config.snap_outer_gap = 0.0;
-    config
+    Config::from_toml("[snap]\nouter_gap = 0.0\n").unwrap()
 }
 
 /// Map one toplevel with a buffer at `size`, settle, and drain the configure
@@ -1768,12 +1764,11 @@ fn fill_at_zoom_and_pan_uses_canvas_space_usable_area() {
 }
 
 fn config_ssd() -> Config {
-    let mut config = Config::default();
-    config.decorations.default_mode = DecorationMode::Server;
-    config.decorations.border_width = 5;
     // A non-zero outer gap is what makes the border's own contribution to the
     // inset legible below; at 0 the two are indistinguishable.
-    config.snap_outer_gap = 12.0;
+    let mut config = Config::from_toml("[snap]\nouter_gap = 12.0\n").unwrap();
+    config.decorations.default_mode = DecorationMode::Server;
+    config.decorations.border_width = 5;
     config
 }
 

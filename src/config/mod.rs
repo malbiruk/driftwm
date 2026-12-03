@@ -234,7 +234,9 @@ pub struct Config {
     pub snap_gap: f64,
     /// Inset from the usable area's edge to a window's title bar / content edge
     /// under fill, parking, focus-nearest's reveal and resize-to-snap's stop.
-    pub snap_outer_gap: f64,
+    /// The `[snap]` value [`Self::outer_gap_on`] falls back to; private so
+    /// nothing reads the margin without naming its output.
+    snap_outer_gap: f64,
     pub snap_distance: f64,
     pub snap_break_force: f64,
     pub snap_corners: bool,
@@ -305,12 +307,20 @@ pub struct Config {
 }
 
 impl Config {
+    /// The `outer_gap` in effect on the output named `connector_name`: its
+    /// `[[outputs]]` override when it carries one, else `[snap] outer_gap`.
+    pub fn outer_gap_on(&self, connector_name: &str) -> f64 {
+        self.output_config(connector_name)
+            .and_then(|c| c.outer_gap)
+            .unwrap_or(self.snap_outer_gap)
+    }
+
     /// Inset from the usable area to a window's visual frame, in canvas px.
     /// `outer_gap` measures to the title bar / content edge and the border lies
     /// outside it, so the frame sits one border closer — outside the usable
     /// area at 0.
-    pub fn outer_frame_inset(&self, border_width: i32) -> f64 {
-        self.snap_outer_gap - border_width as f64
+    pub fn outer_frame_inset(&self, connector_name: &str, border_width: i32) -> f64 {
+        self.outer_gap_on(connector_name) - border_width as f64
     }
 
     pub fn lookup(&self, modifiers: &ModifiersState, sym: Keysym) -> Option<&Action> {
@@ -1626,7 +1636,7 @@ mod tests {
     #[test]
     fn outer_frame_inset_goes_negative_at_zero_outer_gap_with_a_border() {
         let (config, _) = Config::from_toml_collect("[snap]\nouter_gap = 0.0\n").unwrap();
-        assert_eq!(config.outer_frame_inset(4), -4.0);
+        assert_eq!(config.outer_frame_inset("eDP-1", 4), -4.0);
     }
 
     #[test]
@@ -2048,6 +2058,108 @@ mod tests {
                 .any(|w| w.contains("focus_placement") && w.contains("diagonal")),
             "got: {warnings:?}"
         );
+    }
+
+    #[test]
+    fn output_outer_gap_overrides_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            outer_gap = 40.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 40.0);
+    }
+
+    #[test]
+    fn output_outer_gap_absent_inherits_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            scale = 2.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+    }
+
+    #[test]
+    fn output_without_an_entry_uses_snap_outer_gap() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "eDP-1"
+            outer_gap = 40.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("HDMI-A-1"), 12.0);
+    }
+
+    #[test]
+    fn wildcard_output_outer_gap_applies_to_an_output_without_its_own_entry() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "*"
+            outer_gap = 30.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("HDMI-A-1"), 30.0);
+    }
+
+    #[test]
+    fn exact_output_entry_without_outer_gap_does_not_take_the_wildcards() {
+        let toml_str = r#"
+            [snap]
+            outer_gap = 12.0
+
+            [[outputs]]
+            name = "*"
+            outer_gap = 30.0
+
+            [[outputs]]
+            name = "eDP-1"
+            scale = 2.0
+        "#;
+        let config = Config::from_toml(toml_str).unwrap();
+        assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
+    }
+
+    #[test]
+    fn invalid_output_outer_gap_keeps_other_fields_and_warns() {
+        for value in ["-5.0", "nan", "-inf"] {
+            let toml_str = format!(
+                r#"
+                [snap]
+                outer_gap = 12.0
+
+                [[outputs]]
+                name = "eDP-1"
+                scale = 2.0
+                mode = "1920x1080"
+                outer_gap = {value}
+                "#
+            );
+            let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+            assert_eq!(config.output_configs.len(), 1, "{value}");
+            let oc = &config.output_configs[0];
+            assert_eq!(oc.scale, Some(2.0), "{value}");
+            assert_eq!(oc.mode, OutputMode::Size(1920, 1080), "{value}");
+            assert_eq!(config.outer_gap_on("eDP-1"), 12.0, "{value}");
+            assert!(
+                warnings.iter().any(|w| w.contains("outer_gap")),
+                "{value}: got {warnings:?}"
+            );
+        }
     }
 
     #[test]

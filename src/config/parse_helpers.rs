@@ -701,6 +701,23 @@ pub(super) fn parse_output_rule(
         parsed
     });
 
+    // Warn-and-inherit too, not the clamp to 0 `[snap] outer_gap` takes: an
+    // entry has the `[snap]` value to fall back on.
+    let outer_gap = r.outer_gap.filter(|&gap| {
+        let valid = gap >= 0.0;
+        if !valid {
+            collect_warn(
+                errors,
+                format!(
+                    "config: [[outputs]] outer_gap {gap} for '{}' must be 0 or \
+                     more, using [snap] outer_gap",
+                    r.name
+                ),
+            );
+        }
+        valid
+    });
+
     Ok(OutputConfig {
         name: r.name,
         scale,
@@ -709,6 +726,7 @@ pub(super) fn parse_output_rule(
         mode,
         hot_corners,
         focus_placement,
+        outer_gap,
     })
 }
 

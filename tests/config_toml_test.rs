@@ -745,7 +745,7 @@ fn toml_outer_gap_omitted_defaults_to_12_not_gap() {
         gap = 20.0
     "#;
     let config = Config::from_toml(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 12.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 12.0);
 }
 
 #[test]
@@ -756,7 +756,7 @@ fn toml_outer_gap_explicit_value_overrides_gap() {
         outer_gap = 3.0
     "#;
     let config = Config::from_toml(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 3.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 3.0);
 }
 
 #[test]
@@ -766,7 +766,7 @@ fn toml_outer_gap_negative_clamps_to_zero_with_warning() {
         outer_gap = -5.0
     "#;
     let (config, warnings) = Config::from_toml_collect(toml).unwrap();
-    assert_eq!(config.snap_outer_gap, 0.0);
+    assert_eq!(config.outer_gap_on("eDP-1"), 0.0);
     assert!(
         warnings.iter().any(|w| w.contains("snap.outer_gap")),
         "expected a snap.outer_gap warning, got {warnings:?}"
