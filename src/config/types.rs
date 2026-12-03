@@ -309,10 +309,8 @@ impl MouseTrigger {
         if up { Self::WheelUp } else { Self::WheelDown }
     }
 
-    /// The button trigger an event's button code presses, shared by the
-    /// binding lookup and the `pass_mouse` claim for the same reason. Mice
-    /// report their back and forward buttons under either of two codes, and
-    /// `back` / `forward` each name both.
+    /// The trigger a button code presses. Mice report back and forward under
+    /// either of two codes, and `back` / `forward` each name both.
     pub fn for_button(code: u32) -> Self {
         Self::Button(match code {
             BTN_BACK => BTN_SIDE,
@@ -350,8 +348,7 @@ pub enum MouseAction {
 }
 
 impl MouseAction {
-    /// Whether a button bound to this follows the pointer from press to
-    /// release, rather than running once on the press.
+    /// Whether the button follows the pointer from press to release.
     pub fn is_drag(&self) -> bool {
         matches!(
             self,

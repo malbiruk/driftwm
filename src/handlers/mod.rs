@@ -1335,8 +1335,7 @@ impl SessionLockHandler for DriftWm {
         if let Some(pending) = self.pending_middle_click.take() {
             self.loop_handle.remove(pending.timer_token);
         }
-        // Its client never saw the press, so the release that follows the
-        // unlock must not reach it either.
+        // The client never saw the press, so its release must not reach it.
         if let Some(held) = self.held_back_press.take()
             && self.held_buttons.contains(&held.button)
         {

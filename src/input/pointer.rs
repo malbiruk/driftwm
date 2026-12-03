@@ -757,12 +757,10 @@ impl DriftWm {
         // client that never saw the press), and a pick-mode release resolves
         // the pick. Resolve *before* the forward below, because that forward tears
         // down any active grab and resolve's is_grabbed() guard must still see a
-        // gesture/edge-pan grab. A grab this button started (a binding's, a
-        // promoted pick's) must still receive the release to end, so it alone
-        // gets it: any other grab (another button's click, a popup, a gesture)
-        // would hand it to a client that never saw the press, or end on it. A
-        // held-back press that was never sent owns no grab, so its release
-        // goes nowhere, grab or not.
+        // gesture/edge-pan grab. Only a grab this button started must still
+        // receive the release to end; any other grab would hand it to a client
+        // that never saw the press, or end on it. A dropped held-back press
+        // owns no grab, so its release goes nowhere.
         let released = button_state == ButtonState::Released;
         let own_grab = pointer
             .grab_start_data()
@@ -1688,8 +1686,9 @@ impl DriftWm {
     /// clear, no `ResizeState`, no `Resizing` on the toplevel, no grab cursor —
     /// so a caller that raised or focused for this resize can hold that back
     /// instead of stranding a half-started resize. The gesture arms do exactly
-    /// that; the pointer callers here raise first and ignore the result, since
-    /// their own pickers already rule every bail out.
+    /// that; the press-time pointer callers raise first and ignore the result,
+    /// since their own pickers already rule every bail out. A held-press
+    /// promotion returns it as its own.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_compositor_resize_with_edge(
         &mut self,

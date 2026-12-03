@@ -987,8 +987,7 @@ impl DriftWm {
         self.seat.tablet_seat().get_tool(self.pointer_pen.as_ref()?)
     }
 
-    /// Whether the pointer sits where the pen's tool is, so that a press there
-    /// lands on the client the tool's `down` went to.
+    /// Whether the pointer sits where the pen's tool is.
     pub(crate) fn pointer_at_pen(&self) -> bool {
         self.pointer_pen_tool()
             .and_then(|tool| tool.current_location())

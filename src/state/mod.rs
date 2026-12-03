@@ -1244,13 +1244,11 @@ pub struct DriftWm {
     /// A bare drag binding's press waiting to become a drag or a click.
     pub held_back_press: Option<HeldBackPress>,
 
-    /// Set only while a held-back press replays as a click: every binding
-    /// lookup on the press path then answers none.
+    /// Set while a held-back press replays as a click: binding lookups answer none.
     pub replaying_press: bool,
 
-    /// Buttons whose held-back press was dropped while the button was down.
-    /// The press never reached smithay, so the release goes nowhere, even
-    /// through a grab. Drained in `track_held_button`.
+    /// Buttons whose held-back press was dropped while down: the press never
+    /// reached smithay, so the release goes nowhere, even through a grab.
     pub unsent_buttons: HashSet<u32>,
 
     /// Timer for the deferred click-navigate pan. The pan waits out the
