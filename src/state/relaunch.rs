@@ -15,7 +15,8 @@ use crate::state::{DriftWm, SuspendedId};
 
 /// How long the identity fallback (Signal B) keeps matching a token-less new
 /// window to a pending relaunch. Kept tight — token-ignoring clients map
-/// quickly, and a short window shrinks the same-app capture hazard.
+/// quickly, and a short window shrinks the same-app capture hazard. Start-up
+/// relaunches may outlast it, see [`DriftWm::relaunch_at_startup`].
 const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
 
 /// How long a pending relaunch lives before it is garbage-collected: the token
@@ -49,6 +50,20 @@ impl DriftWm {
     /// relaunch` can report it); an already-in-flight relaunch is a `true`
     /// no-op.
     pub fn relaunch_suspended(&mut self, id: SuspendedId) -> bool {
+        self.begin_relaunch(id, FALLBACK_WINDOW)
+    }
+
+    /// Relaunch for the session-start queue. A slow app may map its window
+    /// without its token late into the launch, so the app-id fallback lasts the
+    /// whole pending time while this is its app's only relaunch in flight (the
+    /// queue keeps one per app, so the only window it can take by mistake is
+    /// one the user opens meanwhile). Beside a hand relaunch of the same app it
+    /// would take that one's window, so it gets [`FALLBACK_WINDOW`] instead.
+    pub(crate) fn relaunch_at_startup(&mut self, id: SuspendedId) -> bool {
+        self.begin_relaunch(id, RELAUNCH_TTL)
+    }
+
+    fn begin_relaunch(&mut self, id: SuspendedId, fallback: Duration) -> bool {
         let Some(s) = self.find_suspended(id) else {
             return true;
         };
@@ -95,10 +110,15 @@ impl DriftWm {
             PendingRelaunch {
                 token: token.clone(),
                 spawned_at: now,
-                fallback_deadline: now + FALLBACK_WINDOW,
+                fallback_deadline: now + fallback,
                 deadline: now + RELAUNCH_TTL,
             },
         );
+        // A stand-in gets one launch whoever starts it, so a hand relaunch takes
+        // it off the start-up queue.
+        self.session_store
+            .startup_relaunches
+            .retain(|&queued| queued != id);
 
         let (command, env) =
             relaunch_command_and_env(&argv, token.as_str(), &self.config.child_env);
@@ -119,6 +139,7 @@ impl DriftWm {
     pub(super) fn cancel_pending_relaunch(&mut self, id: SuspendedId) {
         if let Some(pending) = self.pending_relaunches.remove(&id) {
             self.xdg_activation_state.remove_token(&pending.token);
+            self.advance_startup_relaunches();
         }
     }
 
@@ -144,13 +165,14 @@ impl DriftWm {
         }
         // A reverted label needs a redraw.
         self.mark_all_dirty();
+        self.advance_startup_relaunches();
     }
 
     /// The suspended window a freshly-mapped relaunched `window` should adopt,
     /// resolving both match signals. Signal A: `stashed`, the activation-token
     /// stash for this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
-    /// oldest pending relaunch of the same app whose 5s fallback window is still
+    /// oldest pending relaunch of the same app whose fallback window is still
     /// open.
     pub(crate) fn adoption_target(
         &self,
@@ -170,19 +192,28 @@ impl DriftWm {
             return None;
         }
         let now = Instant::now();
-        let mut candidates: Vec<(SuspendedId, Instant)> = self
+        let mut same_app: Vec<(SuspendedId, &PendingRelaunch)> = self
             .pending_relaunches
             .iter()
-            .filter(|(_, p)| now < p.fallback_deadline)
-            .map(|(&sid, p)| (sid, p.spawned_at))
+            .filter(|(sid, _)| {
+                self.find_suspended(**sid)
+                    .is_some_and(|s| s.identity.app_id == app_id)
+            })
+            .map(|(&sid, p)| (sid, p))
             .collect();
-        candidates.retain(|(sid, _)| {
-            self.find_suspended(*sid)
-                .is_some_and(|s| s.identity.app_id == app_id)
+        // See `relaunch_at_startup`: the long fallback needs the app's sole relaunch.
+        let shared = same_app.len() > 1;
+        same_app.retain(|(_, p)| {
+            let end = if shared {
+                p.fallback_deadline.min(p.spawned_at + FALLBACK_WINDOW)
+            } else {
+                p.fallback_deadline
+            };
+            now < end
         });
         // FIFO: earliest spawn wins; ties broken by id for determinism.
-        candidates.sort_by_key(|(sid, spawned)| (*spawned, *sid));
-        candidates.first().map(|(sid, _)| *sid)
+        same_app.sort_by_key(|(sid, p)| (p.spawned_at, *sid));
+        same_app.first().map(|(sid, _)| *sid)
     }
 
     #[cfg(not(test))]
@@ -259,6 +290,16 @@ impl DriftWm {
     pub fn expire_relaunch_fallback_for_test(&mut self, id: SuspendedId) {
         if let Some(p) = self.pending_relaunches.get_mut(&id) {
             p.fallback_deadline = Instant::now() - Duration::from_secs(1);
+        }
+    }
+
+    /// Move a pending relaunch's clocks back by `by`, as if it had started
+    /// that much earlier.
+    pub fn age_pending_relaunch_for_test(&mut self, id: SuspendedId, by: Duration) {
+        if let Some(p) = self.pending_relaunches.get_mut(&id) {
+            p.spawned_at -= by;
+            p.fallback_deadline -= by;
+            p.deadline -= by;
         }
     }
 

@@ -75,7 +75,11 @@ Suspend instead of close when the app closes a window (title bar ×, in-app quit
 
 Default: `true`
 
-Bring windows still open at logout back as suspended windows on the next launch (they need a .desktop entry; nothing auto-launches). Per window: the `restore_windows` rule.
+Bring windows still open at logout back on the next launch (they need a .desktop entry). Per window: the `restore_windows` rule.
+
+- `true` — as suspended windows you relaunch when you want them
+- `"relaunch"` — as suspended windows that relaunch at session start
+- `false` — not at all
 
 ### `restore_camera`
 
@@ -806,7 +810,7 @@ Actions:
 - `fit-window-snapped` — fit-window, moving its snap cluster along
 - `fill-window` — grow the focused window into the free space around it; again to restore
 - `toggle-pin-to-screen` — pin the focused window to the screen, ignoring pan and zoom
-- `toggle-decoration <mode>` — switch the focused window to server, minimal or none (the decoration rule's modes); again to return to the mode it opened with. Windows in client mode, and fit, fill, fullscreen or widget windows, are left alone
+- `toggle-decoration <mode>` — switch the focused window to server, minimal or none (the decoration rule's modes); again to return to the mode it opened with. Windows in client mode, and fit, fill, fullscreen, pinned or widget windows, are left alone
 - `reload-config` — hot-reload the config file
 - `toggle-cursor-pan` — toggle bare-cursor edge-pan (see [navigation.edge_pan])
 - `set-trackpad on|off|toggle` — turn every trackpad on or off for this session
@@ -1325,7 +1329,10 @@ Supported fields:
   - widget = false / omit — a normal window (default)
 - `pinned_to_screen` — true: lock the window to the screen, ignoring pan and zoom; `position` becomes output-relative. Toggle with toggle-pin-to-screen (Mod+T). (default: false)
 - `suspend_on_close` — override [session].suspend_on_close for matched windows (default: inherit).
-- `restore_windows` — override [session].restore_windows for matched windows. Match on app_id: a title-only rule governs saving only. (default: inherit)
+- `restore_windows` — override [session].restore_windows for matched windows (default: inherit). Match on app_id: a title-only rule governs saving only.
+  - restore_windows = true — back as suspended windows
+  - restore_windows = "relaunch" — back, and relaunched at session start
+  - restore_windows = false — left out of the save
 - `preserve_aspect_ratio` — true: keep the aspect ratio while resizing by hand (default: false).
 - `decoration` — overrides [decorations] default_mode (toggle-decoration switches a live window between server, minimal and none):
   - "client"  — the app's own title bar

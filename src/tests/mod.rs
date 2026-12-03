@@ -81,6 +81,7 @@ mod render_pixels;
 mod resize_actions;
 mod resize_ipc;
 mod resize_parity;
+mod restore_relaunch;
 mod screenshot_write;
 mod scroll_liftoff;
 mod send_to_output;
@@ -137,6 +138,18 @@ fn settle(f: &mut Fixture) {
         f.state().tick_viewports(TICK);
     }
     panic!("viewport animation did not converge within {MAX_TICKS} ticks");
+}
+
+/// Park the viewport at `camera`/`zoom` with nothing in flight; mapping arms a
+/// navigation that would otherwise make a later settle land elsewhere.
+fn park_view(f: &mut Fixture, camera: Point<f64, Logical>, zoom: f64) {
+    f.state().with_output_state(|os| {
+        os.camera = camera;
+        os.camera_target = None;
+        os.zoom = zoom;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+    });
 }
 
 fn config(toml: &str) -> Config {
@@ -627,6 +640,90 @@ fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
         .toplevel()
         .expect("toplevel")
         .with_pending_state(|s| s.states.set(xdg_toplevel::State::Maximized));
+}
+
+/// A rect's edges, left/top/right/bottom, compared by bits: plain `==` takes
+/// `-0.0` for `0.0`, and a zero-length translate can flip one, so only the bits
+/// show an unmoved record came back untouched.
+#[derive(Clone, Copy, Debug)]
+struct Edges([f64; 4]);
+
+impl PartialEq for Edges {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.map(f64::to_bits) == other.0.map(f64::to_bits)
+    }
+}
+
+impl Edges {
+    fn of(r: &driftwm::layout::snap::SnapRect) -> Self {
+        Self([r.x_low, r.y_low, r.x_high, r.y_high])
+    }
+
+    fn moved_by(self, d: Point<i32, Logical>) -> Self {
+        let [left, top, right, bottom] = self.0;
+        let (dx, dy) = (f64::from(d.x), f64::from(d.y));
+        Self([left + dx, top + dy, right + dx, bottom + dy])
+    }
+}
+
+/// `window`'s fill record as plain data: `FillSaved` is neither `Clone` nor
+/// `PartialEq`.
+#[derive(Debug, PartialEq)]
+struct FillRecord {
+    pre_fill_position: Point<i32, Logical>,
+    pre_fill_size: smithay::utils::Size<i32, Logical>,
+    viewport_bounds: Edges,
+    viewport_output: String,
+    filled_at: Point<i32, Logical>,
+}
+
+impl FillRecord {
+    fn of(f: &mut Fixture, window: &Window) -> Option<Self> {
+        let saved = f.state().stage.fill_saved(window)?;
+        Some(Self {
+            pre_fill_position: saved.pre_fill_position,
+            pre_fill_size: saved.pre_fill_size,
+            viewport_bounds: Edges::of(&saved.viewport_bounds),
+            viewport_output: saved.viewport_output.clone(),
+            filled_at: saved.filled_at,
+        })
+    }
+
+    /// The record after a neighbour pushes the window by `d`: the size and
+    /// output stay.
+    fn moved_by(&self, d: Point<i32, Logical>) -> Self {
+        Self {
+            pre_fill_position: self.pre_fill_position + d,
+            pre_fill_size: self.pre_fill_size,
+            viewport_bounds: self.viewport_bounds.moved_by(d),
+            viewport_output: self.viewport_output.clone(),
+            filled_at: self.filled_at + d,
+        }
+    }
+}
+
+/// `window`'s fit push as plain data, for the same reason as [`FillRecord`].
+#[derive(Debug, PartialEq)]
+struct FitPushRecord {
+    fitted: Edges,
+    home: Edges,
+}
+
+impl FitPushRecord {
+    fn of(f: &mut Fixture, window: &Window) -> Option<Self> {
+        let push = f.state().stage.fit_push(window)?;
+        Some(Self {
+            fitted: Edges::of(&push.fitted),
+            home: Edges::of(&push.home),
+        })
+    }
+
+    fn moved_by(&self, d: Point<i32, Logical>) -> Self {
+        Self {
+            fitted: self.fitted.moved_by(d),
+            home: self.home.moved_by(d),
+        }
+    }
 }
 
 /// Assert the whole invariant a resize entry point establishes: fit and fill

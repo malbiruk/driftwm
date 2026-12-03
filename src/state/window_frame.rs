@@ -9,14 +9,25 @@
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::Chrome;
 use driftwm::config::{AppliedWindowRule, DecorationMode, OpenedDecoration};
+use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::{WindowExt, decoration_mode_to_wire};
 
+use crate::grabs::ResizeState;
+
 use super::{DriftWm, StageWindow};
+
+/// See [`DriftWm::decoration_undo_plan`].
+pub(crate) struct DecorationUndo {
+    pub worn: SnapRect,
+    pub opened: SnapRect,
+    /// Whether the window opened without our bar.
+    pub csd: bool,
+}
 
 /// Mutate the window's stored rule in place, creating it if the window has none.
 fn update_applied_rule(
@@ -56,7 +67,10 @@ impl DriftWm {
     /// already shown in `mode`. All three modes are `ServerSide` on the wire, so
     /// the client is not told. Content keeps its canvas position and size, so a
     /// snapped cluster follows the frame. The switch lives in the stored rule
-    /// until the window closes; the session file saves only the frame worn.
+    /// until the window closes. What outlives the window records it switched
+    /// back, or as worn where [`Self::decoration_undo_plan`] refuses the way
+    /// back; a stand-in also takes it as worn when it closes pinned or under a
+    /// move or resize grab.
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
@@ -84,15 +98,8 @@ impl DriftWm {
             return;
         }
         let back_to_opened = new == opened.mode;
-        // Going back restores the bar it opened with unless the app has since
-        // started drawing its own.
         let shows_bar = if back_to_opened {
-            opened.mode == DecorationMode::Server
-                && opened
-                    .rule
-                    .clone()
-                    .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
-                    != DecorationMode::Client
+            self.opened_shows_bar(window, &opened)
         } else {
             new == DecorationMode::Server
         };
@@ -112,16 +119,23 @@ impl DriftWm {
             return;
         }
 
+        let rule = if back_to_opened {
+            opened.rule.clone()
+        } else {
+            Some(new)
+        };
         let element = StageWindow::Client(window.clone());
-        let old_rect = self.snap_rect_for(&element);
+        let frames = self
+            .snap_rect_for(&element)
+            .zip(self.stage.position_of(window))
+            .map(|(old_rect, loc)| {
+                let content = Rectangle::new(loc, window.geometry().size);
+                let new_rect = self.frame_with(content, shows_bar, applied.as_ref(), rule.as_ref());
+                (old_rect, new_rect)
+            });
         update_applied_rule(&surface, |r| {
-            if back_to_opened {
-                r.decoration = opened.rule;
-                r.opened_decoration = None;
-            } else {
-                r.decoration = Some(new);
-                r.opened_decoration = Some(opened);
-            }
+            r.decoration = rule;
+            r.opened_decoration = if back_to_opened { None } else { Some(opened) };
         });
 
         let key = crate::decorations::DecorationKey::Surface(surface.id());
@@ -136,14 +150,110 @@ impl DriftWm {
         self.render.border_cache.remove(&key);
         self.render.shadow_cache.remove(&key);
 
-        if let Some(old_rect) = old_rect
-            && let Some(new_rect) = self.snap_rect_for(&element)
-        {
+        if let Some((old_rect, new_rect)) = frames {
             self.shift_fit_cluster(window, old_rect, new_rect, None);
         }
         self.refresh_stable_snap_rect(&element);
         self.session_store_mark_dirty();
         self.mark_all_dirty();
+    }
+
+    /// Whether a move or resize grab is live. One re-places its cluster from
+    /// where it started on every motion, so a frame change made under it has
+    /// its neighbours' follow undone by the next motion.
+    ///
+    /// Read from the grabs' own records, never a seat handle: touch bindings
+    /// run inside smithay's touch grab callbacks, which hold the handle's lock.
+    /// A client resize counts only while `Resizing`: after the release its
+    /// settle moves the window alone, and can wait on the client indefinitely.
+    pub(crate) fn move_or_resize_grab_is_live(&self) -> bool {
+        !self.interactive_move.is_empty()
+            || self.stage.windows().any(|w| {
+                w.wl_surface().is_some_and(|s| {
+                    smithay::wayland::compositor::with_states(&s, |states| {
+                        states
+                            .data_map
+                            .get::<std::cell::RefCell<ResizeState>>()
+                            .is_some_and(|r| matches!(*r.borrow(), ResizeState::Resizing { .. }))
+                    })
+                })
+            })
+    }
+
+    /// Whether going back to the mode `window` opened with shows our bar: the
+    /// bar it opened with, unless the app has since asked to draw its own and
+    /// the decoration handler would take ours away for that, as it does for a
+    /// window with no `decoration` rule. A wire mode the app never set, or one
+    /// an unmap has wiped, keeps the bar.
+    fn opened_shows_bar(&self, window: &Window, opened: &OpenedDecoration) -> bool {
+        use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+
+        let bar_given_up = opened.rule.is_none()
+            && self.config.decorations.default_mode != DecorationMode::Server
+            && window.toplevel().is_some_and(|t| {
+                t.with_pending_state(|s| s.decoration_mode) == Some(Mode::ClientSide)
+            });
+        opened.mode == DecorationMode::Server && !bar_given_up
+    }
+
+    /// How to capture `window`, content at `content`, for something that
+    /// outlives it (a stand-in, the session file) as if its decoration toggle
+    /// had been undone first: the frame it wears, the frame it opened with, and
+    /// whether that one has our bar. Its neighbours follow from the one frame to
+    /// the other, through [`Self::shift_fit_cluster`] or, with nothing moved,
+    /// [`Self::cluster_shift_plan`]. `None` captures it as worn: it carries no
+    /// toggle, or the way back would be refused: it is fit or filled.
+    ///
+    /// The worn frame is read from the stored rule, never the decorations map,
+    /// which a client tearing down may already have changed.
+    pub(crate) fn decoration_undo_plan(
+        &self,
+        window: &Window,
+        content: Rectangle<i32, Logical>,
+    ) -> Option<DecorationUndo> {
+        let surface = window.wl_surface()?;
+        let applied = driftwm::config::applied_rule(&surface)?;
+        let opened = applied.opened_decoration.as_ref()?;
+        if self.stage.is_fit(window) || self.stage.is_fill(window) {
+            return None;
+        }
+        let worn = self.frame_with(
+            content,
+            applied.decoration == Some(DecorationMode::Server),
+            Some(&applied),
+            applied.decoration.as_ref(),
+        );
+        let opened_bar = self.opened_shows_bar(window, opened);
+        let opened_frame =
+            self.frame_with(content, opened_bar, Some(&applied), opened.rule.as_ref());
+        Some(DecorationUndo {
+            worn,
+            opened: opened_frame,
+            csd: !opened_bar,
+        })
+    }
+
+    /// The frame around `content`: our bar if `shows_bar`, and the border the
+    /// window's rule `applied` gives with its `decoration` set to `decoration`.
+    fn frame_with(
+        &self,
+        content: Rectangle<i32, Logical>,
+        shows_bar: bool,
+        applied: Option<&AppliedWindowRule>,
+        decoration: Option<&DecorationMode>,
+    ) -> SnapRect {
+        let bar = if shows_bar {
+            self.config.decorations.title_bar_height
+        } else {
+            0
+        };
+        let mode = driftwm::config::effective_decoration_mode(
+            decoration,
+            &self.config.decorations.default_mode,
+        );
+        let border =
+            driftwm::config::effective_border_width(applied, mode, &self.config.decorations);
+        super::fit::snap_rect_at(content.loc, content.size, bar, border)
     }
 
     /// The decoration mode `window` is shown in. The bar on screen decides

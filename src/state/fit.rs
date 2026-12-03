@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use smithay::{
     desktop::Window,
     reexports::wayland_server::Resource,
@@ -34,6 +36,21 @@ pub(super) fn snap_rect_at(
         y_low: loc.y as f64 - bar as f64 - bw,
         y_high: loc.y as f64 + size.h as f64 + bw,
     }
+}
+
+/// How far each edge moves from `from` to `to` — left, top, right, bottom — or
+/// `None` when none does.
+fn edge_deltas(
+    from: driftwm::layout::snap::SnapRect,
+    to: driftwm::layout::snap::SnapRect,
+) -> Option<(i32, i32, i32, i32)> {
+    let deltas = (
+        (to.x_low - from.x_low) as i32,
+        (to.y_low - from.y_low) as i32,
+        (to.x_high - from.x_high) as i32,
+        (to.y_high - from.y_high) as i32,
+    );
+    (deltas != (0, 0, 0, 0)).then_some(deltas)
 }
 
 /// Fit geometry for a primary window: the canvas position, size, camera
@@ -273,14 +290,9 @@ impl DriftWm {
     ) {
         use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
-        let dx_right = (new_rect.x_high - old_rect.x_high) as i32;
-        let dx_left = (new_rect.x_low - old_rect.x_low) as i32;
-        let dy_bottom = (new_rect.y_high - old_rect.y_high) as i32;
-        let dy_top = (new_rect.y_low - old_rect.y_low) as i32;
-
-        if dx_right == 0 && dx_left == 0 && dy_bottom == 0 && dy_top == 0 {
+        let Some((dx_left, dy_top, dx_right, dy_bottom)) = edge_deltas(old_rect, new_rect) else {
             return;
-        }
+        };
 
         let primary = StageWindow::Client(primary.clone());
 
@@ -306,6 +318,7 @@ impl DriftWm {
         );
         br.apply_member_shifts(
             &mut self.stage,
+            &mut self.pending_recenter,
             &primary,
             old_size,
             old_size.w + dx_right,
@@ -323,12 +336,80 @@ impl DriftWm {
         );
         tl.apply_member_shifts(
             &mut self.stage,
+            &mut self.pending_recenter,
             &primary,
             old_size,
             old_size.w - dx_left,
             old_size.h - dy_top,
             gap,
         );
+    }
+
+    /// The translation each element would get from
+    /// [`Self::shift_fit_cluster`]`(window, from, to, _)` run over `layout`
+    /// instead of the stage; elements that would stay put are left out. Mirrors
+    /// the two passes of [`Self::shift_cluster_around_primary`], the second over
+    /// the rects the first leaves behind, and leaves `layout` as the shift would:
+    /// the members moved, and `window` at `to`.
+    ///
+    /// A window absent from `layout` (fullscreen, pinned: no canvas frame) is
+    /// planned as sitting at `from`, where the real shift moves nothing for it,
+    /// and is left out of `layout` again, so the plans after it cluster without
+    /// it as they do without any other frameless window.
+    #[allow(clippy::mutable_key_type)]
+    pub(super) fn cluster_shift_plan(
+        &self,
+        window: &Window,
+        from: driftwm::layout::snap::SnapRect,
+        to: driftwm::layout::snap::SnapRect,
+        layout: &mut Vec<(StageWindow, driftwm::layout::snap::SnapRect)>,
+    ) -> HashMap<StageWindow, Point<i32, Logical>> {
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
+
+        let primary = StageWindow::Client(window.clone());
+        let framed = match layout.iter_mut().find(|(w, _)| *w == primary) {
+            Some((_, r)) => {
+                *r = from;
+                true
+            }
+            None => {
+                layout.push((primary.clone(), from));
+                false
+            }
+        };
+        let mut plan: HashMap<StageWindow, Point<i32, Logical>> = HashMap::new();
+        if let Some((dx_left, dy_top, dx_right, dy_bottom)) = edge_deltas(from, to) {
+            let gap = self.config.snap_gap;
+            for (edge, width_delta, height_delta) in [
+                (ResizeEdge::BottomRight, dx_right, dy_bottom),
+                (ResizeEdge::TopLeft, -dx_left, -dy_top),
+            ] {
+                let mut snapshot =
+                    self.cluster_snapshot_for_resize_with_rects(&primary, edge, layout);
+                let shifts = snapshot.compute_shifts(&self.stage, width_delta, height_delta, gap);
+                for (i, (dx, dy)) in shifts {
+                    let Some(member) = snapshot.members[i].window.resolve(&self.stage) else {
+                        continue;
+                    };
+                    if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == member) {
+                        r.x_low += dx as f64;
+                        r.x_high += dx as f64;
+                        r.y_low += dy as f64;
+                        r.y_high += dy as f64;
+                    }
+                    *plan.entry(member).or_default() += Point::from((dx, dy));
+                }
+            }
+        }
+        if framed {
+            if let Some((_, r)) = layout.iter_mut().find(|(w, _)| *w == primary) {
+                *r = to;
+            }
+        } else {
+            layout.retain(|(w, _)| *w != primary);
+        }
+        plan.retain(|_, shift| *shift != Point::default());
+        plan
     }
 
     pub fn fit_window_snapped(&mut self, window: &Window) {
@@ -410,7 +491,7 @@ impl DriftWm {
     /// Move `window`'s snap cluster, found around `from`, so it sits around `to`
     /// instead, the members' slide waiting on `waits_for`'s resize.
     /// Returns whether any cluster member moved.
-    pub(super) fn shift_fit_cluster(
+    pub(crate) fn shift_fit_cluster(
         &mut self,
         window: &Window,
         from: driftwm::layout::snap::SnapRect,

@@ -287,7 +287,7 @@ impl XdgShellHandler for DriftWm {
         // focus-follow / unmap path below and before `cleanup_surface_state`,
         // which the conversion relies on to purge the surface-keyed state.
         if let Some(window) = &window
-            && let Some(conv) =
+            && let Some(mut conv) =
                 self.resolve_suspend_conversion(&wl_surface, window, fullscreen_restore_rect)
         {
             // Crossfade the dying window over the stand-in that takes its rect
@@ -299,6 +299,25 @@ impl XdgShellHandler for DriftWm {
                 fullscreen_centre,
                 true,
             );
+            // A toggle ends with the window: the stand-in takes the opened frame
+            // and neighbours follow back. A window with no canvas frame (a pin
+            // closing itself) can't carry the follow out, nor can one closing
+            // under a move or resize grab, so either is captured as worn.
+            if !self.move_or_resize_grab_is_live()
+                && self
+                    .snap_rect_for(&StageWindow::Client(window.clone()))
+                    .is_some()
+                && let Some(undo) = self.decoration_undo_plan(window, conv.rect)
+            {
+                // The follow re-maps what it moves, which raises it; a close
+                // leaves the stack as it was.
+                let stack: Vec<StageWindow> = self.stage.windows().cloned().collect();
+                self.shift_fit_cluster(window, undo.worn, undo.opened, None);
+                for element in &stack {
+                    self.stage.raise(element);
+                }
+                conv.csd = undo.csd;
+            }
             self.convert_to_suspended(window, &wl_surface, conv);
             self.cleanup_surface_state(&wl_surface);
             return;

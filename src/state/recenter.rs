@@ -5,7 +5,8 @@
 //! differently-sized commit lands the window on its pre-exit visual center.
 //! Anything that establishes a new placement in the meantime has to discard
 //! that promise, or it fires later and undoes the placement — unless the new
-//! placement is itself expressed as a center, which can be re-aimed instead.
+//! placement is itself expressed as a center, which can be re-aimed instead,
+//! or is a neighbour's push, which carries it along.
 
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;

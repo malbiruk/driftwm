@@ -35,9 +35,9 @@ use crate::grabs::ResizeState;
 use crate::state::{ClusterResizeSnapshot, FocusTarget, StageWindow};
 
 use super::{
-    Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized, fit_and_frame,
-    install_client_resize_grab, map_window, seed_fit_and_fill, server_surface, to_canvas,
-    window_by_app_id,
+    FillRecord, Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized,
+    fit_and_frame, install_client_resize_grab, map_window, park_view, seed_fit_and_fill,
+    server_surface, tick_until_settled, to_canvas, window_by_app_id, window_position,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -780,6 +780,101 @@ fn client_dead_mid_resize_stops_cascade_and_cleans_up() {
     );
 
     f.state().dismiss_suspended(nid);
+}
+
+/// `"p"` at (400, 300) with `"n"` docked to its right and filled, and a grab on
+/// `"p"`'s right edge at x = 800 that carries `"n"` along. The origin view, so
+/// the drag's canvas points are its screen points. Returns the client, `"p"`'s
+/// and `"n"`'s surfaces, and `"n"`.
+fn drag_beside_a_filled_neighbour(
+    f: &mut Fixture,
+) -> (
+    super::client::ClientId,
+    WlClientSurface,
+    WlClientSurface,
+    Window,
+) {
+    let out = f.add_output(1, (1920, 1080));
+    let gap = f.state().config.snap_gap as i32;
+    let id = f.add_client();
+    let p_surface = map_window(f, id, "p", (400, 300));
+    let p = window_by_app_id(f, "p").unwrap();
+    f.state().map_window(
+        StageWindow::Client(p.clone()),
+        Point::from((400, 300)),
+        true,
+    );
+    let n_surface = map_window(f, id, "n", (300, 300));
+    let n = window_by_app_id(f, "n").unwrap();
+    f.state().map_window(
+        StageWindow::Client(n.clone()),
+        Point::from((800 + gap, 300)),
+        true,
+    );
+    park_view(f, pt(0.0, 0.0), 1.0);
+    f.state().fill_window(&n);
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, &n_surface);
+    tick_until_settled(f);
+    assert!(f.state().stage.is_fill(&n), "precondition: filled");
+
+    let edge = xdg_toplevel::ResizeEdge::Right;
+    let cluster = f
+        .state()
+        .cluster_snapshot_for_resize(&StageWindow::Client(p.clone()), edge);
+    install_client_resize_grab(f, &p, edge, pt(800.0, 450.0), out, cluster);
+    (id, p_surface, n_surface, n)
+}
+
+/// Drag the edge from 800 out to 900, back to 880 and out to 920, release, and
+/// let `"p"` take the width it ends on. Returns how far that moved `"n"`.
+fn waver_out_to_920(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    p_surface: &WlClientSurface,
+    n: &Window,
+) -> Point<i32, Logical> {
+    let start = window_position(f, n);
+    for x in [850.0, 900.0, 880.0, 920.0] {
+        motion(f, pt(x, 450.0));
+    }
+    release(f);
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, p_surface);
+    let moved = window_position(f, n) - start;
+    assert_eq!(moved, Point::from((120, 0)), "precondition: n followed");
+    moved
+}
+
+/// The grab re-places a pushed neighbour from where the drag started on every
+/// motion, so the fill record follows each motion's own step; following the
+/// distance from the start would run ahead of a drag that wavers.
+#[test]
+fn a_filled_neighbour_pushed_by_a_wavering_drag_stays_filled_where_it_landed() {
+    let mut f = Fixture::new();
+    let (id, p_surface, _, n) = drag_beside_a_filled_neighbour(&mut f);
+    let filled = FillRecord::of(&mut f, &n).unwrap();
+
+    let moved = waver_out_to_920(&mut f, id, &p_surface, &n);
+
+    assert_eq!(FillRecord::of(&mut f, &n), Some(filled.moved_by(moved)));
+}
+
+#[test]
+fn a_filled_neighbour_pushed_by_a_wavering_drag_unfills_where_the_push_left_it() {
+    let mut f = Fixture::new();
+    let (id, p_surface, n_surface, n) = drag_beside_a_filled_neighbour(&mut f);
+    let filled = FillRecord::of(&mut f, &n).unwrap();
+    let moved = waver_out_to_920(&mut f, id, &p_surface, &n);
+
+    f.state().toggle_fill_window(&n);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &n_surface);
+
+    assert_eq!(
+        (window_position(&mut f, &n), n.geometry().size),
+        (filled.pre_fill_position + moved, filled.pre_fill_size)
+    );
 }
 
 /// Map a client at (400, 300), fit it, and frame the viewport on it. Returns

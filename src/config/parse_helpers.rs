@@ -11,12 +11,13 @@ use smithay::utils::Transform;
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
     BackendFileConfig, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
-    OutputOutlineConfig, OutputRuleFile, PassListFile, WidgetFile, WindowRuleFile,
+    OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile, WidgetFile,
+    WindowRuleFile,
 };
 use super::types::{
     BackendConfig, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement, FontWeight,
     HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings, OutputPosition, PassList,
-    Pattern, TitleAlign, WidgetKind, WindowRule,
+    Pattern, RestoreWindows, TitleAlign, WidgetKind, WindowRule,
 };
 
 /// How actionable a config warning is. The error bar has room for one message,
@@ -438,6 +439,20 @@ pub(super) fn parse_window_rule(
             }
         },
     };
+    let restore_windows = r
+        .restore_windows
+        .and_then(|raw| match parse_restore_windows(raw) {
+            Ok(mode) => Some(mode),
+            Err(other) => {
+                collect_warn(
+                    errors,
+                    format!(
+                        "config: unknown restore_windows '{other}' in a window rule, ignoring it"
+                    ),
+                );
+                None
+            }
+        });
     let pass_keys = parse_pass_list(r.pass_keys, "pass_keys", "key", errors, |s| {
         parse_key_combo(s, mod_key).map(|mut c| {
             c.normalize();
@@ -499,7 +514,7 @@ pub(super) fn parse_window_rule(
         widget,
         pinned_to_screen: r.pinned_to_screen,
         suspend_on_close: r.suspend_on_close,
-        restore_windows: r.restore_windows,
+        restore_windows,
         preserve_aspect_ratio: r.preserve_aspect_ratio,
         decoration,
         blur: r.blur.unwrap_or(false),
@@ -514,6 +529,17 @@ pub(super) fn parse_window_rule(
         output: r.output,
         layer_order: r.layer_order,
     })
+}
+
+/// The mode a `restore_windows` value names, or the unknown name back for the
+/// caller to warn about.
+pub(super) fn parse_restore_windows(raw: RestoreWindowsFile) -> Result<RestoreWindows, String> {
+    match raw {
+        RestoreWindowsFile::Bool(false) => Ok(RestoreWindows::Off),
+        RestoreWindowsFile::Bool(true) => Ok(RestoreWindows::StandIn),
+        RestoreWindowsFile::Name(name) if name == "relaunch" => Ok(RestoreWindows::Relaunch),
+        RestoreWindowsFile::Name(name) => Err(name),
+    }
 }
 
 pub(super) fn parse_effects_config(raw: EffectsFileConfig, errors: &mut Warnings) -> EffectsConfig {

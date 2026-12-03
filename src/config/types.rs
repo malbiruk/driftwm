@@ -891,6 +891,24 @@ pub enum WidgetKind {
     Movable,
 }
 
+/// What `restore_windows` does with the windows still open at the last save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreWindows {
+    /// `false`: left out of the save, so they don't come back.
+    Off,
+    /// `true`: back as dormant stand-ins.
+    StandIn,
+    /// `"relaunch"`: back as stand-ins that relaunch at session start.
+    Relaunch,
+}
+
+impl RestoreWindows {
+    /// Whether open windows are saved and come back at all.
+    pub fn restores(self) -> bool {
+        self != RestoreWindows::Off
+    }
+}
+
 /// Parsed window rule from config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {
@@ -921,8 +939,9 @@ pub struct WindowRule {
     pub suspend_on_close: Option<bool>,
     /// Override the global `restore_windows` for matched windows. `None`
     /// inherits the global setting. Independent of `suspend_on_close`; an
-    /// explicitly suspended stand-in always comes back regardless of this.
-    pub restore_windows: Option<bool>,
+    /// explicitly suspended stand-in always comes back, and never relaunches
+    /// by itself, regardless of this.
+    pub restore_windows: Option<RestoreWindows>,
     /// Preserve the window's aspect ratio during interactive resizes. The
     /// locked ratio is snapshotted from the window's size at each resize start.
     pub preserve_aspect_ratio: bool,
@@ -985,7 +1004,7 @@ pub struct AppliedWindowRule {
     pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
     pub suspend_on_close: Option<bool>,
-    pub restore_windows: Option<bool>,
+    pub restore_windows: Option<RestoreWindows>,
     pub preserve_aspect_ratio: bool,
     pub decoration: Option<DecorationMode>,
     pub blur: bool,

@@ -197,8 +197,9 @@ pub(super) struct SessionFileConfig {
     /// destroying them. Per-window overridable via a `suspend_on_close` rule.
     pub suspend_on_close: Option<bool>,
     /// Save eligible windows to the durable session and bring them back as
-    /// suspended windows on the next launch.
-    pub restore_windows: Option<bool>,
+    /// suspended windows on the next launch; `"relaunch"` also relaunches them
+    /// at session start.
+    pub restore_windows: Option<RestoreWindowsFile>,
     /// Seed each output's camera and zoom from the durable session on the next
     /// launch. On by default; off starts every output at its centered camera.
     pub restore_camera: Option<bool>,
@@ -319,6 +320,20 @@ pub(super) enum WidgetFile {
     Name(String),
 }
 
+/// A `restore_windows` value, in `[session]` or a window rule: a bool, or the
+/// name of a restore mode.
+///
+/// ```toml
+/// restore_windows = true         # back as dormant stand-ins
+/// restore_windows = "relaunch"   # back as stand-ins that relaunch at start
+/// ```
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum RestoreWindowsFile {
+    Bool(bool),
+    Name(String),
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WindowRuleFile {
@@ -341,10 +356,10 @@ pub(super) struct WindowRuleFile {
     /// suspend). `None` inherits the global setting.
     pub suspend_on_close: Option<bool>,
     /// Override the global `restore_windows` for matched windows, so an app can
-    /// be kept out of (or opted into) the durable save. Independent of
-    /// `suspend_on_close`, which only governs closes. `None` inherits the global
-    /// setting.
-    pub restore_windows: Option<bool>,
+    /// be kept out of (or opted into) the durable save, or relaunched at
+    /// session start. Independent of `suspend_on_close`, which only governs
+    /// closes. `None` inherits the global setting.
+    pub restore_windows: Option<RestoreWindowsFile>,
     /// Keep the window's aspect ratio during interactive resizes; the ratio is
     /// taken at the start of each resize.
     #[serde(default)]
