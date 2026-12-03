@@ -14,6 +14,16 @@ pub const BTN_EXTRA: u32 = 0x114;
 pub const BTN_FORWARD: u32 = 0x115;
 pub const BTN_BACK: u32 = 0x116;
 
+/// Every mouse button a binding can name, by its config spelling. The parser
+/// and the bindings listing both read it, so the two cannot disagree.
+pub const MOUSE_BUTTONS: &[(&str, u32)] = &[
+    ("left", BTN_LEFT),
+    ("right", BTN_RIGHT),
+    ("middle", BTN_MIDDLE),
+    ("back", BTN_SIDE),
+    ("forward", BTN_EXTRA),
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Direction {
     Up,

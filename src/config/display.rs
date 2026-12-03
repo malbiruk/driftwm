@@ -140,10 +140,11 @@ impl fmt::Display for KeyCombo {
 impl fmt::Display for MouseTrigger {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MouseTrigger::Button(BTN_LEFT) => f.write_str("left"),
-            MouseTrigger::Button(BTN_RIGHT) => f.write_str("right"),
-            MouseTrigger::Button(BTN_MIDDLE) => f.write_str("middle"),
-            MouseTrigger::Button(code) => write!(f, "button-{code:#x}"),
+            MouseTrigger::Button(code) => match MOUSE_BUTTONS.iter().find(|&&(_, c)| c == *code) {
+                Some((name, _)) => f.write_str(name),
+                // Unreachable from a config: parser and defaults only use table codes.
+                None => write!(f, "button-{code:#x}"),
+            },
             MouseTrigger::TrackpadScroll => f.write_str("trackpad-scroll"),
             MouseTrigger::WheelScroll => f.write_str("wheel-scroll"),
             MouseTrigger::WheelUp => f.write_str("wheel-up"),

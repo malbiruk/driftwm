@@ -75,16 +75,14 @@ pub fn parse_mouse_binding(s: &str, mod_key: ModKey) -> Result<MouseBinding, Str
     let mods = parse_modifiers(modifier_parts, mod_key)?;
 
     let trigger = match trigger_name.to_lowercase().as_str() {
-        "left" => MouseTrigger::Button(BTN_LEFT),
-        "right" => MouseTrigger::Button(BTN_RIGHT),
-        "middle" => MouseTrigger::Button(BTN_MIDDLE),
-        "back" => MouseTrigger::Button(BTN_SIDE),
-        "forward" => MouseTrigger::Button(BTN_EXTRA),
         "trackpad-scroll" => MouseTrigger::TrackpadScroll,
         "wheel-scroll" => MouseTrigger::WheelScroll,
         "wheel-up" => MouseTrigger::WheelUp,
         "wheel-down" => MouseTrigger::WheelDown,
-        other => return Err(format!("unknown mouse trigger: {other}")),
+        other => match MOUSE_BUTTONS.iter().find(|&&(name, _)| name == other) {
+            Some(&(_, code)) => MouseTrigger::Button(code),
+            None => return Err(format!("unknown mouse trigger: {other}")),
+        },
     };
 
     Ok(MouseBinding {

@@ -1,11 +1,11 @@
 //! The IPC `bindings` verb: the effective key, tap, mouse, gesture and touch
 //! bindings, in config syntax, after defaults and the user's config are merged.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use driftwm::config::{ACTION_NAMES, Config, ContextBindings};
+use driftwm::config::{ACTION_NAMES, Config, ContextBindings, MOUSE_BUTTONS};
 
 use super::{Fixture, config};
 use crate::ipc::dispatch;
@@ -318,6 +318,36 @@ mod_key = "alt"
 "3-finger-tap" = "focus-center"
 "#,
     );
+}
+
+#[test]
+fn every_mouse_button_is_listed_by_name_and_loads_back() {
+    let trigger = |name: &str| format!("ctrl+{name}");
+    let lines: String = MOUSE_BUTTONS
+        .iter()
+        .map(|&(name, _)| format!("\"{}\" = \"move-window\"\n", trigger(name)))
+        .collect();
+
+    let listed = assert_listing_loads_back(&format!("[mouse.anywhere]\n{lines}"));
+    for &(name, _) in MOUSE_BUTTONS {
+        assert_eq!(
+            action_of(&listed.mouse, &trigger(name)),
+            Some("move-window"),
+            "{name} is not listed by its name in {:?}",
+            listed.mouse
+        );
+    }
+}
+
+/// The listing looks a button's name up by its code, the parser its code by
+/// name, so either kind of duplicate would make one of them pick the wrong row.
+#[test]
+fn mouse_button_names_and_codes_are_unique() {
+    let names: HashSet<_> = MOUSE_BUTTONS.iter().map(|&(name, _)| name).collect();
+    let codes: HashSet<_> = MOUSE_BUTTONS.iter().map(|&(_, code)| code).collect();
+
+    assert_eq!(names.len(), MOUSE_BUTTONS.len(), "{MOUSE_BUTTONS:?}");
+    assert_eq!(codes.len(), MOUSE_BUTTONS.len(), "{MOUSE_BUTTONS:?}");
 }
 
 #[test]
