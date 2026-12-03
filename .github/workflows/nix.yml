@@ -3,7 +3,17 @@ name: Nix
 on:
   push:
     branches: [main]
+  # Only what can break the Nix build or the session boot on its own; main
+  # still gets a run after every merge.
   pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - Cargo.toml
+      - Cargo.lock
+      - resources/**
+      - .github/workflows/nix.yml
   workflow_dispatch:
 
 concurrency:
