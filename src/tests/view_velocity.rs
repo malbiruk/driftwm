@@ -1,16 +1,12 @@
-//! `u_camera_velocity` and `u_zoom_velocity`: how fast each output's view moves,
-//! sampled once per frame that output composes and handed to its background
-//! shader.
+//! `u_camera_velocity` and `u_zoom_velocity`: each output's view speed, sampled
+//! once per composed frame and handed to its background shader.
 //!
-//! Frames are driven the way a backend draws them — the background prepared at
-//! the frame's instant, the frame composed, the view it drew recorded — at
-//! synthetic instants, so every time step is exact. Where it matters whether a
-//! frame is drawn at all, udev's loop is modelled: a viewport tick, then a frame
-//! only if the output was marked for a redraw or still reports an animation.
+//! Frames are driven the way a backend draws them, at synthetic instants so
+//! every time step is exact; udev's loop (viewport tick, then a frame only if
+//! marked for redraw or still animating) is modelled where that matters.
 //!
-//! The pixel scenarios are `#[ignore]`d out of the default lane (they need
-//! Mesa's surfaceless EGL, self-skipping when that is missing) and take
-//! [`gl::lock`] first.
+//! The pixel scenarios are `#[ignore]`d (they need Mesa's surfaceless EGL) and
+//! take [`gl::lock`] first.
 
 use std::time::{Duration, Instant};
 

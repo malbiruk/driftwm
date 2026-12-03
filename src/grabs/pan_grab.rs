@@ -143,10 +143,9 @@ impl PointerGrab<DriftWm> for PanGrab {
         }
     }
 
-    /// The release has already cleared the flag and launched its fling. Any
-    /// other end — another grab taking over, an unplug — finds it still set,
-    /// and a set flag holds every later fling on this output back for good.
-    /// A pan cut off that way stops where it is rather than coasting on.
+    /// A release has already cleared the flag and launched its fling. Any other
+    /// end (another grab taking over, an unplug) finds it set, which would hold
+    /// every later fling on this output back, so the pan stops where it is.
     fn unset(&mut self, _data: &mut DriftWm) {
         let mut os = output_state(&self.output);
         if os.panning {

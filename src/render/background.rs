@@ -190,9 +190,8 @@ impl BackgroundElement {
 /// Update the cached background element for the current camera/zoom.
 /// Returns (camera_moved, zoom_changed, animated) for the caller's damage
 /// logic. `animated` reports whether this call advanced the animation or
-/// pushed a new view velocity — what the shader draws changed whether or not
-/// the view did. Callers can't re-check `background_animation_due` afterwards
-/// because the stamp below has already consumed the tick.
+/// pushed a new view velocity. Callers can't re-check `background_animation_due`
+/// afterwards: the stamp below has already consumed the tick.
 ///
 /// Reads `output`'s view velocity but never samples it: this also runs for a
 /// re-created element mid-frame, which must not count as a frame of its own.

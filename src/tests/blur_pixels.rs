@@ -256,10 +256,9 @@ fn frost_glow(img: &RgbaImage) -> u8 {
     img.get_pixel((x0 + x1) / 2, (y0 + y1) / 2)[2]
 }
 
-/// The view stops a few frames before a velocity background draws its reading
-/// back at zero, and the frost has to follow the background there: at
-/// `animate_blur_fps = 0` nothing else ever redraws it, so the window would keep
-/// the glow of the last pan over a background long gone dark.
+/// The frost follows a velocity background's settle to zero: at
+/// `animate_blur_fps = 0` nothing else redraws it, so it would keep the last
+/// pan's glow.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn the_frost_over_a_velocity_background_settles_with_the_view() {

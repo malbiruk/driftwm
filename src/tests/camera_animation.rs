@@ -351,10 +351,8 @@ fn tick_flight_asserting_each_move_redraws(f: &mut Fixture, output: &smithay::ou
     panic!("the flight did not land within {MAX_TICKS} ticks");
 }
 
-/// `zoom-reset` ends on a tick that snaps the last sliver of zoom and clears the
-/// flight in the same step. That snap still has to reach the screen, or the
-/// output rests a hair short of zoom 1, with soft text, until something else
-/// wakes it.
+/// `zoom-reset` snaps the last sliver of zoom and clears the flight in one tick;
+/// that snap must still be drawn, or the output rests a hair short of zoom 1.
 #[test]
 fn the_tick_that_lands_a_zoom_reset_still_redraws_the_output() {
     let mut f = Fixture::new();
