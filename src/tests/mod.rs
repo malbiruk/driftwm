@@ -94,6 +94,7 @@ mod trackpad_send_events;
 mod translucent_fullscreen;
 mod virtual_keyboard;
 mod widget_snap;
+mod widget_stacking;
 mod window_animation;
 mod window_mode;
 mod window_opening;
@@ -259,6 +260,40 @@ fn map_window_with_limits(
 
 fn window_position(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
     f.state().stage.position_of(window).expect("staged")
+}
+
+/// `widget` stacks below `window`, and where the two overlap the hit-test finds
+/// `window`: a widget paints beneath the windows, so it must not take their
+/// input either. `when` names the step in the failure message.
+fn assert_widget_below(f: &mut Fixture, widget: &Window, window: &Window, when: &str) {
+    let z = |f: &mut Fixture, w: &Window| {
+        f.state()
+            .stage
+            .windows()
+            .position(|e| e == w)
+            .expect("staged")
+    };
+    assert!(
+        z(f, widget) < z(f, window),
+        "{when}: the widget stacks below the window"
+    );
+
+    let rect = |f: &mut Fixture, w: &Window| {
+        smithay::utils::Rectangle::new(window_position(f, w), w.geometry().size)
+    };
+    let overlap = rect(f, widget)
+        .intersection(rect(f, window))
+        .unwrap_or_else(|| panic!("{when}: test setup bug: the widget must overlap the window"));
+    let probe = Point::from((
+        overlap.loc.x + overlap.size.w / 2,
+        overlap.loc.y + overlap.size.h / 2,
+    ))
+    .to_f64();
+    assert_eq!(
+        f.state().topmost_client_under(probe).as_ref(),
+        Some(window),
+        "{when}: the overlap belongs to the window"
+    );
 }
 
 fn configure_count(

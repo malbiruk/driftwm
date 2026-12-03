@@ -490,13 +490,14 @@ widget = true
     f.state()
         .map_window(StageWindow::Client(client.clone()), INITIAL, true);
 
-    // Mapped last over the same rect, so the widget is the topmost element at
-    // the grab point.
     let idw = f.add_client();
     map_window(&mut f, idw, "w", (400, 300));
     let widget = window_by_app_id(&mut f, "w").unwrap();
     f.state()
         .map_window(StageWindow::Client(widget.clone()), INITIAL, true);
+    // The stage never stacks a widget above a window; raised by hand to give
+    // the occlusion guard something to stop at.
+    f.state().stage.raise(&widget);
     assert_eq!(
         f.state().stage.windows().next_back(),
         Some(&StageWindow::Client(widget)),

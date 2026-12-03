@@ -82,8 +82,8 @@ impl DriftWm {
 
     /// Return a pinned `window` to the canvas at the point its pin site maps to
     /// under the current camera, so nothing moves on screen. The re-map raises
-    /// it; `activate` says whether it also takes the activated hint. No-op when
-    /// the window isn't pinned.
+    /// it, a widget no further than the windows; `activate` says whether it
+    /// also takes the activated hint. No-op when the window isn't pinned.
     pub(crate) fn unpin_window(&mut self, window: &Window, activate: bool) {
         // Read rather than take: the pre-unpin rect below is the pinned picture.
         let Some(site) = self.stage.pin_of(window).cloned() else {

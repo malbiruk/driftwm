@@ -102,10 +102,7 @@ impl DriftWm {
     ) {
         self.stage.clear_fill(element);
         self.drop_owed_recenter(element);
-        // The element-generic move, which holds a widget in its slot (a raise
-        // would put it ahead of the windows it paints beneath, and the input
-        // hit-tests read raw stage order).
-        self.move_element_in_place(element, to);
+        self.map_window(element.clone(), to, false);
         self.animate_element_move_from(element, from, None);
         self.session_store_mark_dirty();
     }

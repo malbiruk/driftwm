@@ -18,7 +18,10 @@ use driftwm::config::Action;
 use driftwm::window_ext::WindowExt;
 
 use super::input_backend::{touch_down, touch_motion, touch_up};
-use super::{Fixture, config, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, adopt_last_configure, assert_widget_below, config, end_grab, map_window, motion,
+    settle, window_by_app_id,
+};
 
 fn mv(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i32, i32)>) -> Reply {
     dispatch(Request::Move { window, to }, f.state())
@@ -438,7 +441,8 @@ fn move_to_bookmark_and_msg_move_agree_for_a_stand_in() {
 
 /// A `widget = true` widget cannot be moved by hand (no titlebar drag, gesture,
 /// or nudge) and `msg resize` refuses it, but `msg move --id <ID> <X> <Y>`
-/// still repositions it.
+/// still repositions it. Before and after, it stays beneath the window it
+/// overlaps.
 #[test]
 fn an_immovable_widget_is_moved_by_ipc_but_not_by_hand() {
     let mut f = Fixture::with_config(config(
@@ -446,6 +450,7 @@ fn an_immovable_widget_is_moved_by_ipc_but_not_by_hand() {
 [[window_rules]]
 app_id = "widget"
 widget = true
+position = [550, -225]
 
 [[window_rules]]
 app_id = "normal"
@@ -455,33 +460,30 @@ app_id = "normal"
     origin_view(&mut f);
     let id = f.add_client();
 
-    map_window(&mut f, id, "widget", (200, 100));
-    let widget = window_by_app_id(&mut f, "widget").unwrap();
-    let widget_element = StageWindow::Client(widget.clone());
-
     map_window(&mut f, id, "normal", (400, 300));
     let normal = window_by_app_id(&mut f, "normal").unwrap();
-    let normal_element = StageWindow::Client(normal.clone());
-    // Park it clear of the widget, so every pick below answers for the widget
-    // and not for a neighbour under the same point.
-    f.state()
-        .map_window(normal_element.clone(), Point::from((3000, 3000)), false);
+    f.state().map_window(
+        StageWindow::Client(normal.clone()),
+        Point::from((500, 250)),
+        false,
+    );
+
+    map_window(&mut f, id, "widget", (200, 100));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    assert_widget_below(&mut f, &widget, &normal, "before the move");
 
     let widget_id = f.state().stage.id_of(&widget).unwrap().0;
     let placed = f.state().stage.position_of(&widget).unwrap();
 
-    // Manual moves decline the widget.
-    let size = widget.geometry().size;
-    let center = Point::from((
-        placed.x as f64 + size.w as f64 / 2.0,
-        placed.y as f64 + size.h as f64 / 2.0,
-    ));
+    // Manual moves decline the widget. Aimed clear of the window, so the picks
+    // answer for the widget and not for the window over it.
+    let clear = Point::from((placed.x as f64 + 10.0, placed.y as f64 + 10.0));
     assert!(
-        f.state().draggable_element_under(center).is_none(),
+        f.state().draggable_element_under(clear).is_none(),
         "draggable_element_under declines widgets"
     );
     assert!(
-        !f.state().try_start_gesture_move(center, false),
+        !f.state().try_start_gesture_move(clear, false),
         "gesture move declines widgets"
     );
 
@@ -508,6 +510,7 @@ app_id = "normal"
         Some(Point::from((400, 200))),
         "the move landed the widget on the requested point"
     );
+    assert_widget_below(&mut f, &widget, &normal, "after the move");
 
     // `msg resize` still refuses it; reading its size still answers.
     let resized = resize(
@@ -523,24 +526,11 @@ app_id = "normal"
         resize(&mut f, Some(WindowSelector::Id(widget_id)), None).is_ok(),
         "`msg resize` still reads its size"
     );
-
-    // Widgets must remain below normal windows in stacking.
-    let entries: Vec<_> = f
-        .state()
-        .stage
-        .entries()
-        .map(|e| e.window.clone())
-        .collect();
-    assert!(
-        entries.iter().position(|w| w == &widget_element).unwrap()
-            < entries.iter().position(|w| w == &normal_element).unwrap(),
-        "widget must remain stacked below normal windows"
-    );
 }
 
 /// `widget = "movable"` hands a widget's geometry back without changing what
-/// it is: drags and `msg resize` reach it, while it stays stacked below normal
-/// windows and out of the focus chain.
+/// it is: drags and `msg resize` reach it, while it stays stacked below the
+/// window it overlaps and out of the focus chain.
 #[test]
 fn a_movable_widget_takes_geometry_back_but_keeps_its_class() {
     let mut f = Fixture::with_config(config(
@@ -548,6 +538,7 @@ fn a_movable_widget_takes_geometry_back_but_keeps_its_class() {
 [[window_rules]]
 app_id = "widget"
 widget = "movable"
+position = [400, -250]
 
 [[window_rules]]
 app_id = "normal"
@@ -561,15 +552,13 @@ app_id = "normal"
     let normal = window_by_app_id(&mut f, "normal").unwrap();
     f.state().map_window(
         StageWindow::Client(normal.clone()),
-        Point::from((3000, 3000)),
+        Point::from((400, 250)),
         false,
     );
 
-    map_window(&mut f, id, "widget", (200, 100));
+    let wsurface = map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
     let widget_element = StageWindow::Client(widget.clone());
-    f.state()
-        .map_window(widget_element.clone(), Point::from((0, 0)), true);
     let widget_id = f.state().stage.id_of(&widget).unwrap().0;
 
     // The widget still *is* a widget: focusable, never in the switcher.
@@ -593,6 +582,9 @@ app_id = "normal"
         }),
         "a movable widget has a canvas size to set"
     );
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &wsurface);
+    assert_widget_below(&mut f, &widget, &normal, "after `msg resize`");
     assert_eq!(
         mv(
             &mut f,
@@ -607,42 +599,29 @@ app_id = "normal"
         Ok(Response::Position { x: 500, y: -250 }),
         "and reads back the point it was given"
     );
+    assert_widget_below(&mut f, &widget, &normal, "after `msg move`");
 
-    // And so do the pickers the plain widget stopped. Grab the live rect: the
-    // resize and move above relocated it, and its client has not committed.
+    // And so do the pickers the plain widget stopped, aimed clear of the
+    // window so they answer for the widget.
     let loc = f.state().stage.position_of(&widget_element).unwrap();
-    let size = widget.geometry().size;
-    let center = Point::from((
-        loc.x as f64 + size.w as f64 / 2.0,
-        loc.y as f64 + size.h as f64 / 2.0,
-    ));
-    assert!(
-        f.state().draggable_element_under(center).is_some(),
+    let clear = Point::from((loc.x as f64 + 10.0, loc.y as f64 + 10.0));
+    assert_eq!(
+        f.state().draggable_element_under(clear),
+        Some(widget_element.clone()),
         "draggable_element_under offers the movable widget"
     );
     assert!(
-        f.state().try_start_gesture_move(center, false),
+        f.state().try_start_gesture_move(clear, false),
         "gesture move accepts it"
     );
-    let pointer = f.state().seat.get_pointer().unwrap();
-    let serial = SERIAL_COUNTER.next_serial();
-    pointer.unset_grab(f.state(), serial, 0);
-
-    // Stacking survived the resize's raise, the move's, and the move grab's.
-    let entries: Vec<_> = f
-        .state()
-        .stage
-        .entries()
-        .map(|e| e.window.clone())
-        .collect();
-    assert!(
-        entries.iter().position(|w| *w == widget_element).unwrap()
-            < entries
-                .iter()
-                .position(|w| *w == StageWindow::Client(normal.clone()))
-                .unwrap(),
-        "the widget stayed below the normal window"
+    motion(&mut f, clear + Point::from((20.0, 10.0)));
+    end_grab(&mut f);
+    assert_eq!(
+        f.state().stage.position_of(&widget_element),
+        Some(loc + Point::from((20, 10))),
+        "the drag moved the widget"
     );
+    assert_widget_below(&mut f, &widget, &normal, "after the drag");
 }
 
 /// Mid-height of a window's right-hand resize band: four pixels outside its

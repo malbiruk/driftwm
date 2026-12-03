@@ -286,10 +286,8 @@ impl DriftWm {
             StageWindow::Suspended(s) => s.size.set(size),
         }
 
-        // `map_window` doubles as this resize's z-raise, which a widget must not
-        // take — `move_element_in_place` holds it in its slot.
         if raise {
-            self.move_element_in_place(element, loc);
+            self.map_window(element.clone(), loc, false);
         } else {
             self.stage.set_position(element, loc);
         }

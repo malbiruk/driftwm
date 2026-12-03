@@ -451,9 +451,8 @@ impl DriftWm {
                         // window, and a fit or fill exit can be settling too; the
                         // shared placement re-aims what that exit still owes.
                         self.map_window_to_rule_point(&window, rx, ry, true);
-                        // The placement above raises; a widget must keep its
-                        // slot below the windows it paints beneath (the same
-                        // repair `msg move` makes).
+                        // As after `msg move`: the restack is kept for the blur
+                        // geometry generation it bumps.
                         if window.is_widget() {
                             self.enforce_below_windows();
                         }

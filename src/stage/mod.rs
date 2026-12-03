@@ -169,14 +169,26 @@ impl<W: StageElement> Stage<W> {
         self.entries.iter_mut().find(|e| &e.window == window)
     }
 
-    /// Insert `window` at the top of the z-order (or move it there) and set
-    /// its position. Mirrors `Space::map_element`, which always raises.
+    /// Insert `window` at the top of the z-order and set its position. A
+    /// re-map moves and raises it again, a widget only past the widgets
+    /// directly above it: widgets paint below the windows and the input
+    /// hit-tests walk this order, so one raised past a window would take that
+    /// window's input. A first map lands on top, since the window rule that
+    /// makes a widget is not resolved yet.
     pub fn map(&mut self, window: impl Into<W>, position: Point<i32, Logical>) {
         let window = window.into();
         if let Some(idx) = self.entries.iter().position(|e| e.window == window) {
             let mut entry = self.entries.remove(idx);
             entry.position = position;
-            self.entries.push(entry);
+            let slot = if entry.window.is_widget() {
+                self.entries[idx..]
+                    .iter()
+                    .position(|e| !e.window.is_widget())
+                    .map_or(self.entries.len(), |above| idx + above)
+            } else {
+                self.entries.len()
+            };
+            self.entries.insert(slot, entry);
         } else {
             let id = ElementId(self.next_id);
             self.next_id += 1;

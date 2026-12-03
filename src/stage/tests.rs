@@ -36,6 +36,29 @@ fn map_inserts_on_top_and_remap_raises() {
 }
 
 #[test]
+fn remapping_a_widget_raises_it_among_the_widgets_only() {
+    let (mut stage, windows) = stage_with(4);
+    windows[0].set_widget(true);
+    windows[1].set_widget(true);
+
+    stage.map(windows[0].clone(), Point::from((50, 50)));
+    assert_eq!(
+        z_labels(&stage),
+        vec![1, 0, 2, 3],
+        "past the widget above it, and no further than the first window"
+    );
+    assert_eq!(stage.position_of(&windows[0]), Some(Point::from((50, 50))));
+
+    stage.map(windows[2].clone(), Point::from((60, 60)));
+    assert_eq!(
+        z_labels(&stage),
+        vec![1, 0, 3, 2],
+        "a window still rises to the top"
+    );
+    stage.verify_invariants();
+}
+
+#[test]
 fn entries_mirror_windows_with_position_and_pin() {
     let (mut stage, windows) = stage_with(4);
     // Z-order that differs from creation order, so a reordering accessor can't
@@ -1626,8 +1649,9 @@ mod harness {
                 }
                 Op::TogglePin { idx, output } => {
                     // Mirrors toggle_pin_to_screen: unpin remaps at the
-                    // derived canvas spot (raising); pin drops the window from
-                    // the MRU history first.
+                    // derived canvas spot (raising, a widget only among the
+                    // widgets); pin drops the window from the MRU history
+                    // first.
                     let Some(w) = self.pick(*idx) else { return };
                     if !self.stage.contains(&w) || w.is_suspended() || self.stage.is_fullscreen(&w)
                     {
