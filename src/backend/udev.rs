@@ -1471,7 +1471,6 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
             }
         }
         if surfaces.is_empty()
-            && !data.config.backend.keep_secondary_gpu_awake
             && let Some(released) = gfx.as_ref().map(|g| g.render_node)
             && let Some(Backend::Udev(udev)) = data.backend.as_mut()
             && released != udev.primary_render_node
