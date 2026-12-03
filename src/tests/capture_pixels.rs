@@ -436,7 +436,7 @@ fn an_ext_capture_into_a_buffer_that_does_not_fit_fails_on_constraints() {
 }
 
 const DOT: u16 = 40;
-const DOT_RGBA: [u8; 4] = [250, 20, 200, 255];
+const DOT_BGRA: [u8; 4] = [250, 20, 200, 255];
 
 /// A fresh one-shot render of the scene as RGB, row by row: no damage history
 /// to get wrong, so it is what any capture of the same frame must equal.
@@ -475,7 +475,7 @@ fn persistent_shm_captures_stay_whole_across_incremental_frames() {
 
     let gradient = window_by_app_id(&mut f, "gradient").expect("the gradient window is mapped");
     let origin = f.state().stage.position_of(&gradient).unwrap();
-    let dot_pixels = DOT_RGBA.repeat(usize::from(DOT) * usize::from(DOT));
+    let dot_pixels = DOT_BGRA.repeat(usize::from(DOT) * usize::from(DOT));
     map_window_shm(
         &mut f,
         client,
