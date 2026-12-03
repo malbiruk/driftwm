@@ -5,8 +5,8 @@
 //! window opened that way.
 
 use driftwm::config::{
-    Action, DecorationMode, applied_rule, effective_corner_radius, effective_decoration_mode,
-    effective_shadow_enabled,
+    Action, BTN_LEFT, DecorationMode, applied_rule, effective_corner_radius,
+    effective_decoration_mode, effective_shadow_enabled,
 };
 use driftwm::layout::snap::SnapRect;
 use smithay::desktop::Window;
@@ -21,6 +21,7 @@ use crate::ipc::protocol::{Request, Response};
 use crate::state::{DriftWm, StageWindow};
 
 use super::client::ClientId;
+use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::{
     Fixture, adopt_last_configure, config, map_window, server_surface, settle, tick_until_settled,
     window_by_app_id,
@@ -29,6 +30,10 @@ use super::{
 /// Every mode draws something different under this config: `none` drops the
 /// border, corner clip and shadow that `minimal` keeps, and `server` adds the bar.
 const BORDERED: &str = "[decorations]\nborder_width = 4\ncorner_radius = 12\n";
+
+/// evdev codes, the space `key_press` reports in.
+const KEY_LEFTSHIFT: u32 = 42;
+const KEY_LEFTALT: u32 = 56;
 
 const MODES: [DecorationMode; 3] = [
     DecorationMode::Server,
@@ -126,11 +131,24 @@ fn toggle(f: &mut Fixture, mode: &DecorationMode) {
 fn focus(f: &mut Fixture, window: &Window) {
     f.state()
         .raise_and_focus(window, SERIAL_COUNTER.next_serial());
+    assert_focused(f, window);
+}
+
+/// Focus picks the toggle's target, so a "nothing changed" check must not pass
+/// because focus sat elsewhere.
+fn assert_focused(f: &mut Fixture, window: &Window) {
     assert_eq!(
         f.state().focused_window().as_ref(),
         Some(window),
         "precondition: the action's target holds focus"
     );
+}
+
+fn reload_with_default_mode(f: &mut Fixture, default_mode: &str) {
+    f.state()
+        .reload_config_from_contents(&format!("{BORDERED}default_mode = \"{default_mode}\"\n"));
+    // Only the udev render loop drains the mode intent a reload queues.
+    f.state().pending_mode_changes.clear();
 }
 
 /// Every comparison below leans on this: were two modes to look alike, a toggle
@@ -264,6 +282,7 @@ fn finish_exit(f: &mut Fixture, id: ClientId, surface: &ClientSurface) {
 #[test]
 fn a_fullscreen_window_stays_fullscreen_and_keeps_its_bar() {
     let (mut f, id, surface, window, before) = fullscreen_server_window();
+    assert_focused(&mut f, &window);
 
     toggle(&mut f, &DecorationMode::Minimal);
     assert!(f.state().is_window_fullscreen(&window), "still fullscreen");
@@ -273,12 +292,13 @@ fn a_fullscreen_window_stays_fullscreen_and_keeps_its_bar() {
     assert_eq!(look(&mut f, &window), before);
 }
 
-/// Until the client takes its restore size, the exit owes a recenter measured
-/// against the bar, which a bar switched in between would throw off.
+/// A toggle between the exit and the client taking its restore size is
+/// refused: the window settles with the bar it went in with.
 #[test]
 fn a_window_still_settling_out_of_fullscreen_is_left_alone() {
     let (mut f, id, surface, window, before) = fullscreen_server_window();
     f.state().exit_fullscreen();
+    assert_focused(&mut f, &window);
 
     toggle(&mut f, &DecorationMode::Minimal);
 
@@ -303,6 +323,7 @@ fn fit_and_filled_windows_are_left_alone() {
             f.state().stage.is_fit(&window) || f.state().stage.is_fill(&window),
             "precondition: {action} took"
         );
+        assert_focused(&mut f, &window);
         let before = look(&mut f, &window);
 
         toggle(&mut f, &DecorationMode::Minimal);
@@ -383,6 +404,46 @@ fn a_negotiated_bar_does_not_come_back_over_the_apps_own() {
 
     assert_eq!(f.state().window_ssd_bar(&window), 0);
     assert_eq!(look(&mut f, &window), reference(&DecorationMode::Client));
+}
+
+/// A no-rule window under `default_mode` whose app asked for our bar after
+/// mapping, and how it looks then.
+fn negotiated_server_side_under(default_mode: &str) -> (Fixture, Window, Look) {
+    let (mut f, _, window) = window_under(&format!("default_mode = \"{default_mode}\"\n"));
+    let toplevel = window.toplevel().unwrap().clone();
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel, Mode::ServerSide);
+    let opened = look(&mut f, &window);
+    (f, window, opened)
+}
+
+/// `minimal` draws no bar for the app that asked for one; `client` would.
+/// Going back after a reload to `client` restores what the window opened with.
+#[test]
+fn a_window_that_opened_without_a_bar_goes_back_without_one_after_a_reload() {
+    let (mut f, window, opened) = negotiated_server_side_under("minimal");
+    assert_eq!(opened.bar, 0, "precondition: minimal drew no bar");
+
+    toggle(&mut f, &DecorationMode::None);
+    assert_ne!(look(&mut f, &window), opened, "precondition: switched");
+    reload_with_default_mode(&mut f, "client");
+    toggle(&mut f, &DecorationMode::None);
+
+    assert_eq!(look(&mut f, &window), opened);
+}
+
+/// The reverse: a bar the app negotiated under `client` comes back after a
+/// reload to `minimal`, which would not draw one.
+#[test]
+fn a_window_that_opened_with_a_bar_gets_it_back_after_a_reload() {
+    let (mut f, window, opened) = negotiated_server_side_under("client");
+    assert!(opened.bar > 0, "precondition: the app got our bar");
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    assert_ne!(look(&mut f, &window), opened, "precondition: switched");
+    reload_with_default_mode(&mut f, "minimal");
+    toggle(&mut f, &DecorationMode::Minimal);
+
+    assert_eq!(look(&mut f, &window), opened);
 }
 
 /// The snap rect is cached at settle events. A frame that changes without the
@@ -507,8 +568,8 @@ fn assert_neighbour_follows(
     }
 }
 
-#[test]
-fn a_neighbour_to_the_right_follows_the_border() {
+/// A `minimal` window `"primary"` with `"neighbour"` docked to its right.
+fn neighbour_to_the_right() -> (Fixture, Window, Window) {
     let (mut f, id) = fixture(&rule("primary", &DecorationMode::Minimal));
     let gap = f.state().config.snap_gap;
     let primary = map_frame_at(&mut f, id, "primary", (400, 300), |_| (900.0, 300.0));
@@ -518,8 +579,57 @@ fn a_neighbour_to_the_right_follows_the_border() {
     });
     settle(&mut f);
     tick_until_settled(&mut f);
+    (f, primary, neighbour)
+}
+
+#[test]
+fn a_neighbour_to_the_right_follows_the_border() {
+    let (mut f, primary, neighbour) = neighbour_to_the_right();
 
     assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::None);
+}
+
+/// A drag re-places the cluster from where it started on every motion, which
+/// would undo the neighbour's follow, so the toggle waits for the release.
+#[test]
+fn a_toggle_during_a_drag_does_nothing_and_works_after_the_release() {
+    let (mut f, primary, neighbour) = neighbour_to_the_right();
+    let state = |f: &mut Fixture| {
+        (
+            look(f, &primary),
+            f.state().stage.position_of(&primary),
+            f.state().stage.position_of(&neighbour),
+        )
+    };
+    focus(&mut f, &primary);
+    // Bring the pair on screen for the pointer to reach.
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+    let loc = f.state().stage.position_of(&primary).unwrap();
+    let on_primary = Point::from((f64::from(loc.x + 200), f64::from(loc.y + 150)));
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, on_primary);
+    // The default `move-snapped-windows` binding grabs on the press.
+    key_press(&mut f, KEY_LEFTALT);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    press(&mut f, &mouse, BTN_LEFT);
+    assert!(
+        f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "precondition: dragging"
+    );
+    assert_focused(&mut f, &primary);
+    let before = state(&mut f);
+
+    toggle(&mut f, &DecorationMode::None);
+    assert_eq!(state(&mut f), before, "during the drag");
+
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTALT);
+    toggle(&mut f, &DecorationMode::None);
+    tick_until_settled(&mut f);
+    assert_eq!(look(&mut f, &primary), reference(&DecorationMode::None));
+    assert_docked(&mut f, &primary, &neighbour, "after the release");
 }
 
 /// The bar grows the frame upward, into a neighbour above.

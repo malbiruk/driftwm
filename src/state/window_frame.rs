@@ -57,7 +57,8 @@ impl DriftWm {
     /// `ServerSide` on the wire, so the client is not told. The content keeps its
     /// canvas position and size while the frame around it changes, so a snapped
     /// window's cluster follows the frame. The switch is written into the stored
-    /// rule: it lasts until the window closes and is never saved with the session.
+    /// rule: it lasts until the window closes, and the session file never holds
+    /// the mode, only the frame the window wears.
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
@@ -85,16 +86,16 @@ impl DriftWm {
             return;
         }
         let back_to_opened = new == opened.mode;
-        // Going back restores the window's own rule value, so the bar follows
-        // that rule and the client's negotiation as they stand now, as if it had
-        // never been switched: a bar the app asked for is not put back over the
-        // title bar it has since started drawing itself.
+        // Going back restores the window's own rule value and the bar it opened
+        // with, unless the app has since started drawing its own title bar:
+        // ours would then sit over it.
         let shows_bar = if back_to_opened {
-            opened
-                .rule
-                .clone()
-                .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
-                == DecorationMode::Server
+            opened.mode == DecorationMode::Server
+                && opened
+                    .rule
+                    .clone()
+                    .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
+                    != DecorationMode::Client
         } else {
             new == DecorationMode::Server
         };

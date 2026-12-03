@@ -77,9 +77,7 @@ pub enum Action {
     CenterWindow,
     CenterNearest(Direction),
     FocusNearest(Direction),
-    CycleWindows {
-        backward: bool,
-    },
+    CycleWindows { backward: bool },
     HomeToggle,
     GoToBookmark(String),
     SetBookmark(String),
@@ -97,7 +95,6 @@ pub enum Action {
     SendCursorToOutput(Direction),
     FocusCenter,
     TogglePinToScreen,
-    /// Never `Client`: the parser refuses it.
     ToggleDecoration(DecorationMode),
     SwitchLayout(LayoutSwitch),
     ReloadConfig,
@@ -1012,7 +1009,7 @@ pub struct AppliedWindowRule {
 }
 
 /// What a window had before `toggle-decoration` first switched it, so
-/// switching back restores exactly that.
+/// switching back can restore it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedDecoration {
     /// The mode it was shown in.

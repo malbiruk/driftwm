@@ -802,8 +802,13 @@ impl DriftWm {
     /// would redo that; a widget's chrome is its rule's. A window not placed yet
     /// would have the switch dropped when its placement rewrites the stored
     /// rule, and one still settling an exit would be moved again by the owed
-    /// recenter, measured against the new bar.
+    /// recenter, measured against the new bar. A drag in progress re-places a
+    /// cluster from where it started on every motion, which would undo the
+    /// neighbours' follow.
     fn decoration_toggle_target(&self) -> Option<Window> {
+        if self.seat.get_pointer().is_some_and(|p| p.is_grabbed()) {
+            return None;
+        }
         self.focused_window().filter(|w| {
             let Some(s) = w.wl_surface() else {
                 return false;
