@@ -134,13 +134,6 @@ impl DriftWm {
                 let new_rect = self.frame_with(content, shows_bar, applied.as_ref(), rule.as_ref());
                 (old_rect, new_rect)
             });
-        // A fit or filled neighbour was sized for where it sits, so a follow
-        // that would move one refuses the switch.
-        if let Some((old_rect, new_rect)) = frames
-            && self.moves_fit_or_fill(&self.cluster_shift_plan(window, old_rect, new_rect))
-        {
-            return;
-        }
         update_applied_rule(&surface, |r| {
             r.decoration = rule;
             r.opened_decoration = if back_to_opened { None } else { Some(opened) };
@@ -185,8 +178,8 @@ impl DriftWm {
     /// How to capture `window`, content at `content`, for something that
     /// outlives it (a stand-in, the session file) as if its decoration toggle
     /// had been undone first, neighbours included. `None` captures it as worn:
-    /// it carries no toggle, or the way back would be refused — it is fit or
-    /// filled, or a fit or filled neighbour would have to move.
+    /// it carries no toggle, or the way back would be refused: it is fit or
+    /// filled.
     ///
     /// The worn frame is read from the stored rule, never the decorations map,
     /// which a client tearing down may already have changed.
@@ -212,22 +205,12 @@ impl DriftWm {
         let opened_frame =
             self.frame_with(content, opened_bar, Some(&applied), opened.rule.as_ref());
         let moves = self.cluster_shift_plan(window, worn, opened_frame);
-        if self.moves_fit_or_fill(&moves) {
-            return None;
-        }
         Some(DecorationUndo {
             worn,
             opened: opened_frame,
             csd: !opened_bar,
             moves,
         })
-    }
-
-    #[allow(clippy::mutable_key_type)]
-    fn moves_fit_or_fill(&self, moves: &HashMap<StageWindow, Point<i32, Logical>>) -> bool {
-        moves
-            .keys()
-            .any(|w| self.stage.is_fit(w) || self.stage.is_fill(w))
     }
 
     /// The frame around `content`: our bar if `shows_bar`, and the border the

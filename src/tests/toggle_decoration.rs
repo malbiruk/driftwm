@@ -686,40 +686,7 @@ fn p_docked_below_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
     (f, id, w_surface, w, p)
 }
 
-/// A bar on `"p"` pushes `"w"` above it up, unless `"w"` is fit or filled:
-/// those were sized for where they sit, so the switch is refused whole.
-#[test]
-fn a_toggle_that_would_move_a_fit_or_filled_neighbour_changes_nothing() {
-    for action in [Action::FitWindowSnapped, Action::FillWindow] {
-        let (mut f, id, w_surface, w, p) = p_docked_below_w();
-        f.state().execute_action(&action);
-        f.double_roundtrip(id);
-        adopt_last_configure(&mut f, id, &w_surface);
-        settle(&mut f);
-        tick_until_settled(&mut f);
-        let held = |f: &mut Fixture| f.state().stage.is_fit(&w) || f.state().stage.is_fill(&w);
-        assert!(held(&mut f), "precondition: {action} took");
-        assert_docked(
-            &mut f,
-            &w,
-            &p,
-            &format!("precondition: {action} kept the pair"),
-        );
-        focus(&mut f, &p);
-        let before = (look(&mut f, &p), f.state().stage.position_of(&w));
-
-        toggle(&mut f, &DecorationMode::Server);
-
-        assert_eq!(
-            (look(&mut f, &p), f.state().stage.position_of(&w)),
-            before,
-            "{action}"
-        );
-        assert!(held(&mut f), "{action}: still held");
-    }
-}
-
-/// The same pair with nothing fit or filled: the switch goes through.
+/// A bar on `"p"` pushes `"w"` above it up.
 #[test]
 fn a_neighbour_above_follows_a_bar_the_window_gains() {
     let (mut f, _, _, w, p) = p_docked_below_w();
@@ -799,7 +766,6 @@ struct Stacked {
     f: Fixture,
     id: ClientId,
     p_surface: ClientSurface,
-    n_surface: ClientSurface,
     p: Window,
     n: Window,
 }
@@ -820,7 +786,7 @@ fn n_docked_above(
     let gap = f.state().config.snap_gap;
     let p = window_by_app_id(&mut f, "p").unwrap();
     let a = frame(&mut f, &p);
-    let n_surface = map_window(&mut f, id, "n", (400, 200));
+    map_window(&mut f, id, "n", (400, 200));
     let n = window_by_app_id(&mut f, "n").unwrap();
     place_frame_at(&mut f, &n, |own| {
         (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
@@ -844,7 +810,6 @@ fn n_docked_above(
         f,
         id,
         p_surface,
-        n_surface,
         p,
         n,
     }
@@ -1049,56 +1014,6 @@ fn the_session_file_saves_a_toggled_window_gone_fullscreen_as_it_opened() {
     let saved = fullscreen(true);
     assert_eq!(saved.len(), 2, "precondition: both windows saved");
     assert_eq!(saved, fullscreen(false));
-}
-
-/// Undoing the toggle would push the fit neighbour off its fit, so nothing of
-/// it is done: the stand-in takes the frame worn and the neighbour stays put.
-#[test]
-fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
-    let tmp = TempDir::new();
-    let Stacked {
-        mut f,
-        id,
-        p_surface,
-        n_surface,
-        p,
-        n,
-    } = n_docked_above_p("", true);
-    inject_cache(&mut f, &tmp, &["p"]);
-    focus(&mut f, &n);
-    f.state().execute_action(&Action::FitWindowSnapped);
-    f.double_roundtrip(id);
-    adopt_last_configure(&mut f, id, &n_surface);
-    settle(&mut f);
-    tick_until_settled(&mut f);
-    assert!(f.state().stage.is_fit(&n), "precondition: fit");
-    assert_docked(&mut f, &n, &p, "precondition: the fit kept the pair");
-    focus(&mut f, &p);
-    let before = f.state().stage.position_of(&n);
-    let worn = frame(&mut f, &p);
-
-    f.state().execute_action(&Action::SuspendWindow);
-    client_close(&mut f, id, &p_surface);
-
-    assert_eq!(f.state().stage.position_of(&n), before);
-    assert!(f.state().stage.is_fit(&n), "still fit");
-    let stand_in = f
-        .state()
-        .stage
-        .windows()
-        .find_map(|w| w.suspended().cloned())
-        .expect("a stand-in took the window's place");
-    assert!(stand_in.csd, "the stand-in has the barless origin worn");
-    let stand_in_frame = f
-        .state()
-        .visual_frame_rect(&StageWindow::Suspended(stand_in.clone()))
-        .unwrap();
-    assert_eq!(
-        edges(&stand_in_frame),
-        edges(&worn),
-        "the stand-in fills the frame worn"
-    );
-    f.state().dismiss_suspended(stand_in.id);
 }
 
 /// A pin closing itself has no frame on the canvas for its neighbours to
