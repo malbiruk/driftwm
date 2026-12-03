@@ -7,6 +7,9 @@
 //! A shell can also switch its bar from `None` to `OnDemand` only as it opens a
 //! menu on it, after the click that would have granted on-demand focus. The
 //! popup grab grants that focus instead, or the menu closes as it opens.
+//!
+//! A bar nobody can see, behind a fullscreen window or with no buffer, may not
+//! grab at all: its menu is dismissed and the seat is left alone.
 
 use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 use smithay::utils::Point;
@@ -440,6 +443,49 @@ fn open_grabbed_layer_popup(
     popup_surface
 }
 
+/// Open a popup on `bar`, grabbing with `serial` before its initial commit,
+/// and stop before its first buffer. The grab is answered inside that initial
+/// commit, which recomputes no focus, so a grab wrongly accepted there stays
+/// live until a later commit. Returns the popup's client surface.
+fn request_layer_popup_grab(
+    f: &mut Fixture,
+    id: ClientId,
+    bar: &wayland_client::protocol::wl_surface::WlSurface,
+    serial: u32,
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    let popup = f.client(id).create_layer_popup(bar);
+    let popup_surface = popup.surface.clone();
+    popup.grab(serial);
+    popup.commit();
+    f.double_roundtrip(id);
+    popup_surface
+}
+
+/// The grab on `popup` was refused: its menu is dismissed and neither the
+/// pointer nor the keyboard is left grabbed.
+fn assert_popup_grab_refused(
+    f: &mut Fixture,
+    id: ClientId,
+    popup: &wayland_client::protocol::wl_surface::WlSurface,
+) {
+    assert!(
+        f.client(id).popup(popup).popup_done,
+        "the refused grab must dismiss the menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "the refused grab must leave no popup grab behind"
+    );
+    assert!(
+        !f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "the refused grab must leave the pointer ungrabbed"
+    );
+    assert!(
+        !f.state().seat.get_keyboard().unwrap().is_grabbed(),
+        "the refused grab must leave the keyboard ungrabbed"
+    );
+}
+
 /// Map an 800×600 window and make it fullscreen on the active output. Returns
 /// its server-side surface.
 fn fullscreen_game(
@@ -587,8 +633,9 @@ fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
     release(&mut f, &device, BTN_LEFT);
 }
 
-/// A fullscreen window hides the bar, so the bar's menu must not take the
-/// keyboard from it, even with the pointer parked where the bar would be.
+/// A fullscreen window hides the bar, so the bar may not grab for its menu,
+/// which would take the keyboard from that window at the next key press, even
+/// with the pointer parked where the bar would be.
 #[test]
 fn a_bar_hidden_behind_a_fullscreen_window_does_not_take_the_keyboard_for_its_popup() {
     let mut f = Fixture::new();
@@ -617,7 +664,7 @@ fn a_bar_hidden_behind_a_fullscreen_window_does_not_take_the_keyboard_for_its_po
         &bar,
         zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
     );
-    let popup = open_grabbed_layer_popup(&mut f, bid, &bar, 1);
+    let popup = request_layer_popup_grab(&mut f, bid, &bar, 1);
 
     assert_eq!(
         keyboard_focus(&mut f),
@@ -628,21 +675,78 @@ fn a_bar_hidden_behind_a_fullscreen_window_does_not_take_the_keyboard_for_its_po
         f.state().on_demand_layer.is_none(),
         "a hidden bar must not be recorded as the on-demand layer"
     );
+    assert_popup_grab_refused(&mut f, bid, &popup);
+}
+
+/// A hidden bar that stays at `None` would take a pointer-only grab, which
+/// nothing ends before the next click: the fullscreen window would lose the
+/// pointer to a menu nobody can see.
+#[test]
+fn a_bar_hidden_behind_a_fullscreen_window_does_not_take_the_pointer_for_its_popup() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+    let device = FakeDevice::mouse();
+
+    let bar = map_bar(&mut f, bid);
+    let game = fullscreen_game(&mut f, wid);
     assert!(
-        f.client(bid).popup(&popup).popup_done,
-        "with the keyboard away from its root, the hidden bar's menu closes"
+        f.state().is_output_fullscreen(&output),
+        "test setup bug: the output must show the fullscreen window"
     );
-    assert!(
-        f.state().popup_grab.is_none(),
-        "the hidden bar's menu must leave no popup grab behind"
+    pointer_to_screen(&mut f, &device, Point::from((900.0, 8.0)));
+    f.double_roundtrip(wid);
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(game.clone()),
+        "test setup bug: the fullscreen window must hold the pointer"
     );
-    assert!(
-        !f.state().seat.get_pointer().unwrap().is_grabbed(),
-        "the hidden bar's menu must leave the pointer ungrabbed"
+
+    let popup = request_layer_popup_grab(&mut f, bid, &bar, 1);
+
+    assert_popup_grab_refused(&mut f, bid, &popup);
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(game.clone()),
+        "the fullscreen window must keep the pointer"
     );
-    assert!(
-        !f.state().seat.get_keyboard().unwrap().is_grabbed(),
-        "the hidden bar's menu must leave the keyboard ungrabbed"
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "the fullscreen window must keep the keyboard"
+    );
+}
+
+/// A bar hidden by a null buffer may not grab for a menu either.
+#[test]
+fn a_bar_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+
+    map_window(&mut f, wid, "app", (400, 300));
+    let app = server_surface(&window_by_app_id(&mut f, "app").unwrap());
+    let bar = map_bar(&mut f, bid);
+    set_interactivity(
+        &mut f,
+        bid,
+        &bar,
+        zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
+    );
+    let layer = f.client(bid).layer(&bar);
+    layer.attach_null();
+    layer.commit();
+    f.double_roundtrip(bid);
+
+    let popup = request_layer_popup_grab(&mut f, bid, &bar, 1);
+
+    assert_popup_grab_refused(&mut f, bid, &popup);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(app),
+        "the window must keep the keyboard"
     );
 }
 

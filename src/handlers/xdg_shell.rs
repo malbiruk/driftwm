@@ -105,9 +105,15 @@ impl XdgShellHandler for DriftWm {
         };
 
         // Reject grabs whose root isn't the focused surface — xdg-shell requires
-        // popup grabs to follow user input on the focused window. A misbehaving
-        // (or hostile) client otherwise steals keyboard focus from a hidden window.
+        // popup grabs to follow user input on the focused window — or is a
+        // layer nobody can see. A misbehaving (or hostile) client otherwise
+        // steals input through a hidden window or layer.
         if !self.popup_grab_allowed(&root) {
+            // A layer's popup joins its root's popup tree on its first commit,
+            // and a grab sent before that commit is answered inside it. Track
+            // it first, or the dismiss finds nothing and no `popup_done` goes
+            // out.
+            self.popups.commit(kind.wl_surface());
             let _ = smithay::desktop::PopupManager::dismiss_popup(&root, &kind);
             return;
         }
@@ -147,12 +153,8 @@ impl XdgShellHandler for DriftWm {
         // on-demand focus. Grant it here, or the next focus recompute finds
         // the keyboard away from the grab root and tears the grab down,
         // closing the menu. Only once the grab is accepted, and before the
-        // keyboard grab is set, which would ignore the focus change. A layer
-        // hidden behind a fullscreen window is left out: it may not take the
-        // keyboard from that window.
-        if self.layer_interactivity(&root) == Some(KeyboardInteractivity::OnDemand)
-            && !self.layer_hidden_by_fullscreen(&root)
-        {
+        // keyboard grab is set, which would ignore the focus change.
+        if self.layer_interactivity(&root) == Some(KeyboardInteractivity::OnDemand) {
             self.focus_layer_if_on_demand(
                 Some(root.clone()),
                 smithay::utils::SERIAL_COUNTER.next_serial(),
@@ -691,8 +693,11 @@ impl DriftWm {
     ///   - When the session is locked, only the active lock surface(s) may grab.
     ///   - When `root` is a regular xdg-toplevel, it must currently hold keyboard
     ///     focus. Otherwise a hidden / unfocused client could steal input.
-    ///   - Layer-shell and canvas-layer parents always pass — they grab as part
-    ///     of normal panel/menu behavior and aren't governed by window focus.
+    ///   - Layer-shell and canvas-layer parents pass while they can be seen —
+    ///     they grab as part of normal panel/menu behavior and aren't governed
+    ///     by window focus. One with no buffer, or behind a fullscreen window,
+    ///     would take input for a menu nobody can see.
+    ///   - Any other root passes.
     pub(crate) fn popup_grab_allowed(
         &self,
         root: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -709,7 +714,9 @@ impl DriftWm {
             .windows()
             .any(|w| w.wl_surface().as_deref() == Some(root));
         if !is_window {
-            return true;
+            return self.find_layer(root).is_none_or(|layer| {
+                crate::state::layer_is_mapped(&layer) && !self.layer_hidden_by_fullscreen(root)
+            });
         }
 
         let keyboard = self.seat.get_keyboard().unwrap();
