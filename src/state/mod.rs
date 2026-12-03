@@ -611,7 +611,7 @@ pub struct OutputState {
     /// backend's Y-flip compensation — not a rotation of the panel, so absolute
     /// input positions map as if it were `Normal`.
     pub render_only_transform: bool,
-    /// How fast the view moved between this output's composed frames — what
+    /// How fast the view moves, measured from this output's composed frames — what
     /// background shaders read as `u_camera_velocity` / `u_zoom_velocity`.
     pub view_velocity: ViewVelocity,
 }

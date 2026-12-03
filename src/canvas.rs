@@ -787,9 +787,8 @@ const VIEW_PAUSE_FLOOR: Duration = Duration::from_millis(50);
 /// Averaged, it reads the same at any refresh rate and any input rate.
 ///
 /// A move from rest is averaged from where it started — the last frame drawn
-/// at rest, or one refresh before the move when that frame is older than the
-/// window — so it reads from its first frame instead of creeping up over a
-/// whole window. Once the view stops, the reading falls as the move leaves the
+/// at rest, or one refresh before the move when that frame is older — so it
+/// reads from its first frame instead of creeping up over a whole window. Once the view stops, the reading falls as the move leaves the
 /// window and is exactly zero when it has.
 #[derive(Clone, Debug, Default)]
 pub struct ViewVelocity {
@@ -842,11 +841,13 @@ impl ViewVelocity {
                 self.rest_at(sample);
                 return;
             }
-            // After a pause at rest the gap is idle time, not the time the move
-            // took, so the move gets one refresh. Mid-motion a gap is the time
-            // the move took, however long a stall stretched it.
+            // A move from rest asks for the next frame, so it began at most a
+            // refresh ago: a longer gap since the last rest frame is idle time,
+            // and counting it would hold the reading low for a whole window.
+            // Mid-motion a gap is the time the move took, however long a stall
+            // stretched it.
             let gap = now.saturating_duration_since(last.at);
-            if gap.is_zero() || gap > window {
+            if gap.is_zero() || gap > refresh {
                 let Some(moved_from) = now.checked_sub(refresh) else {
                     // Only within a refresh of the clock's start.
                     self.rest_at(sample);
@@ -1762,29 +1763,37 @@ mod tests {
     }
 
     #[test]
-    fn view_velocity_reads_a_move_after_a_long_rest_from_its_first_frame() {
-        // The pause before the move is idle time: a window reaching back into
-        // it would read a fraction of the speed until it filled.
+    fn view_velocity_reads_a_move_after_a_rest_from_its_first_frame() {
+        // The pause before the move is idle time, whether it is shorter than
+        // the window or longer: a window reaching back into it would read a
+        // fraction of the speed until it filled.
         for rate in [60.0, 144.0] {
             let refresh = every(rate);
-            let start = Instant::now();
-            let mut v = ViewVelocity::default();
-            v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
-            let moved = start + Duration::from_secs(2);
-            for frame in 1..20 {
-                let t = (refresh * frame).as_secs_f64();
-                v.sample(
-                    cam(600.0 * t, 0.0),
-                    1.0,
-                    false,
-                    moved + refresh * frame,
-                    refresh,
-                );
-                let camera = v.camera_velocity();
-                assert!(
-                    (camera.x - 600.0).abs() < 1e-6,
-                    "{rate} Hz, moving frame {frame}: {camera:?}"
-                );
+            for rest in [
+                refresh * 2,
+                refresh * 3,
+                Duration::from_millis(45),
+                Duration::from_secs(2),
+            ] {
+                let start = Instant::now();
+                let mut v = ViewVelocity::default();
+                v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+                let first = start + rest;
+                for frame in 0..20 {
+                    let t = (refresh * (frame + 1)).as_secs_f64();
+                    v.sample(
+                        cam(600.0 * t, 0.0),
+                        1.0,
+                        false,
+                        first + refresh * frame,
+                        refresh,
+                    );
+                    let camera = v.camera_velocity();
+                    assert!(
+                        (camera.x - 600.0).abs() < 1e-6,
+                        "{rate} Hz after {rest:?} at rest, moving frame {frame}: {camera:?}"
+                    );
+                }
             }
         }
     }
