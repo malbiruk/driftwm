@@ -153,15 +153,16 @@ use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 /// alternative (dropping the new window in the middle of an unrelated region).
 const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 
-/// Per-output capture state. The damage tracker and texture back the SHM path's
-/// persistent texture; a wlr dmabuf capture keeps only its rate-cap stamp here.
+/// Capture state per output and protocol, or per captured toplevel. The damage
+/// tracker and texture back the SHM path's persistent texture; a wlr dmabuf
+/// capture only stamps the rate cap and the idle clock here.
 pub struct CaptureOutputState {
     pub damage_tracker: OutputDamageTracker,
     pub offscreen_texture: Option<(GlesTexture, Size<i32, Physical>)>,
     pub age: usize,
     /// Reset age when cursor inclusion changes between frames.
     pub last_paint_cursors: bool,
-    /// [`monotonic_now`] when this state was last rendered into; idle
+    /// [`monotonic_now`] when a capture last used this state; idle
     /// entries are evicted so a finished capture's texture doesn't linger
     /// until output disconnect.
     pub last_used: std::time::Duration,

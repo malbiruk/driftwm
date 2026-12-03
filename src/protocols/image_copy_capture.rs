@@ -494,7 +494,7 @@ where
                     );
                 }
                 // Buffer damage is not needed: every frame writes the whole buffer
-                // (dmabuf: a full render; SHM: the whole persistent texture is copied out).
+                // (dmabuf: a full render; SHM: the whole texture is copied out).
             }
             ext_image_copy_capture_frame_v1::Request::Capture => {
                 let mut fd = data.lock().unwrap();
