@@ -46,8 +46,9 @@ Media controls follow the playing player. Tested with Quickshell 0.2.1 (git
 - `config.toml` — the compositor config (installed)
 - `quickshell/` — the home dashboard (installed)
 - `scripts/` — spotlight (open windows, suspended windows, and apps in one
-  fuzzel search), the low-battery alert, and `driftwm-decal` for pinning
-  transparent images to the canvas (installed)
+  fuzzel search), the low-battery alert, `driftwm-decal` for pinning
+  transparent images to the canvas, and `driftwm-summon` for a drop-down
+  terminal on one key (installed)
 - `wallpapers/` — GLSL shader wallpapers (installed; point `[background]` at
   one to use it)
 - `fuzzel/` — minimal launcher theme (swaync's gray, no icons), frosted via blur

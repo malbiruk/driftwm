@@ -443,6 +443,29 @@ pinned_to_screen = true
 focus_on_open    = false
 ```
 
+### Drop-down terminal on one key
+
+```toml
+[keybindings]
+"mod+grave" = "spawn driftwm-summon dropdown-term foot --app-id dropdown-term"
+
+[[window_rules]]
+app_id           = "dropdown-term"
+pinned_to_screen = true
+position         = [0, 150]
+size             = [1000, 400]
+```
+
+[`extras/scripts/driftwm-summon`](../extras/scripts/driftwm-summon) (deps:
+python3) toggles one window between the screen and a home point on the canvas.
+The first press starts the terminal, which the rule opens pinned; the next
+unpins it and parks it at its home; the next brings it back to the same spot
+on screen, at the same size. Nothing is hidden: while it is away the window
+sits at its home like any other. `--home X Y` sets that point (default `0 0`).
+
+The script is a few `driftwm msg` calls (`state`, `move`, `pin`, `focus`), so
+it doubles as a starting point for other bring-it-here tools.
+
 ### Suppress a stray window titled "winit window"
 
 Some iced/libcosmic apps (cosmic-term, etc.) open small utility windows that
