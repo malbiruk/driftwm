@@ -482,6 +482,17 @@ impl DriftWm {
             self.session_store.restore_focus = None;
         }
         let pending_focus = self.session_store.restore_focus;
+        // Resolved once per write: each resolution stats every application dir.
+        let saved_live: Vec<Option<(Window, AppIdentity)>> = windows
+            .iter()
+            .map(|w| {
+                if include_live {
+                    self.saved_live_window(w)
+                } else {
+                    None
+                }
+            })
+            .collect();
         // A toggle ends with the window: save the opened frame and the
         // neighbours where they would sit around it.
         #[allow(clippy::mutable_key_type)]
@@ -494,18 +505,18 @@ impl DriftWm {
             // would: a neighbour one undo moves may no longer be docked to the
             // next.
             let mut layout = self.all_windows_with_snap_rects();
-            for window in &windows {
-                let Some((client, _)) = self.saved_live_window(window) else {
+            for (window, saved) in windows.iter().zip(&saved_live) {
+                let Some((client, _)) = saved else {
                     continue;
                 };
-                let (loc, size) = self.live_window_rect(&client);
+                let (loc, size) = self.live_window_rect(client);
                 let loc = loc + offsets.get(window).copied().unwrap_or_default();
-                let Some(undo) = self.decoration_undo_plan(&client, Rectangle::new(loc, size))
+                let Some(undo) = self.decoration_undo_plan(client, Rectangle::new(loc, size))
                 else {
                     continue;
                 };
                 for (element, shift) in
-                    self.cluster_shift_plan(&client, undo.worn, undo.opened, &mut layout)
+                    self.cluster_shift_plan(client, undo.worn, undo.opened, &mut layout)
                 {
                     *offsets.entry(element).or_default() += shift;
                 }
@@ -518,7 +529,7 @@ impl DriftWm {
         // against the apps that actually came back.
         let mut tail: Vec<SessionEntry> = Vec::new();
         let mut live_counts: HashMap<String, usize> = HashMap::new();
-        for window in &windows {
+        for (window, saved) in windows.iter().zip(saved_live) {
             let has_focus = focused.as_ref() == Some(window);
             if let Some(s) = window.suspended() {
                 let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
@@ -527,14 +538,14 @@ impl DriftWm {
                 // the two sources can never flag two entries.
                 entry.focused = has_focus || pending_focus == Some(s.id);
                 tail.push(entry);
-            } else if include_live
-                && let Some(mut entry) = self.live_window_entry(
-                    window,
+            } else if let Some((client, identity)) = saved {
+                let mut entry = self.live_window_entry(
+                    &client,
+                    identity,
                     &mut next_live_id,
                     offset(window),
                     opened_csd.get(window).copied(),
-                )
-            {
+                );
                 entry.focused = has_focus;
                 *live_counts.entry(entry.app_id.clone()).or_default() += 1;
                 tail.push(entry);
@@ -625,33 +636,33 @@ impl DriftWm {
         Some((client, identity))
     }
 
-    /// The `Quit` record for one live client window, if
-    /// [`Self::saved_live_window`] saves it. `offset` moves the recorded rect
-    /// and `csd` overrides the origin read from the decorations map, for a
-    /// decoration toggle undone for the save.
+    /// The `Quit` record for a live client window [`Self::saved_live_window`]
+    /// saves as `identity`. `offset` moves the recorded rect and `csd`
+    /// overrides the origin read from the decorations map, for a decoration
+    /// toggle undone for the save.
     fn live_window_entry(
-        &mut self,
-        window: &StageWindow,
+        &self,
+        client: &Window,
+        identity: AppIdentity,
         next_id: &mut u64,
         offset: Point<i32, Logical>,
         csd: Option<bool>,
-    ) -> Option<SessionEntry> {
-        let (client, identity) = self.saved_live_window(window)?;
+    ) -> SessionEntry {
         // A CSD window restores to a stand-in whose body is shrunk under the
         // bar, so persist that shrunken body — the same rect a live suspend
         // leaves, so restore + adopt reproduce the original footprint.
         let csd =
             csd.unwrap_or_else(|| client.wl_surface().is_none_or(|s| self.surface_is_csd(&s)));
-        let (loc, size) = self.live_window_rect(&client);
+        let (loc, size) = self.live_window_rect(client);
         let body = self.standin_body_rect(Rectangle::new(loc + offset, size), csd);
         // Recorded as the frame the stand-in will wear, like a live suspend's.
         let chrome = self.suspended_chrome();
         let frame = chrome.frame_size(body.size);
         let (x, y) = content_to_rule(body.loc, body.size, chrome);
-        let (relaunch_command, relaunch_label) = relaunch_fields(RelaunchCommand::get(&client));
+        let (relaunch_command, relaunch_label) = relaunch_fields(RelaunchCommand::get(client));
         let id = *next_id;
         *next_id += 1;
-        Some(SessionEntry {
+        SessionEntry {
             id,
             app_id: identity.app_id,
             desktop_id: identity.desktop_id,
@@ -663,7 +674,7 @@ impl DriftWm {
             focused: false,
             relaunch_command,
             relaunch_label,
-        })
+        }
     }
 
     /// The canvas rect a live window restores to. Fullscreen and pinned windows
