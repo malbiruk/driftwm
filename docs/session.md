@@ -168,16 +168,21 @@ stand-in and is tried again at the next start.
 
 Windows of one app start one after another; different apps start together. A
 window that answers its relaunch takes its stand-in's place without moving the
-view, and one that matches no stand-in opens like any new window. An app that
-ignores the activation token and takes longer than 5 seconds to open its window
-is matched to none: its window opens as a new one and the stand-in stays, so at
-the next start both come back. Give such an app a rule with
-`restore_windows = true` as well.
+view, and one that matches no stand-in opens like any new window.
 
-Each window gets one launch, so an app that reopens its own windows (a browser
-set to restore its last session) ends up with extra ones: give that app a rule
-with `restore_windows = true`. An app also listed in `autostart` opens twice, so
-pick one of the two.
+Some apps don't suit it; give each one a rule with `restore_windows = true`:
+
+- An app that reopens its own windows (a browser set to restore its last
+  session) ends up with extra ones, since each window gets its own launch.
+- An app that ignores the activation token and takes longer than 5 seconds to
+  open its window matches no stand-in: the window opens as a new one, the
+  stand-in stays, and the app's next window waits 30 seconds for that launch to
+  time out. At the next start both relaunch, so the windows multiply.
+- An app that answers a launch by handing the token to a window it already has
+  moves that window from stand-in to stand-in, and one window comes back where
+  there were several.
+
+An app also listed in `autostart` opens twice, so pick one of the two.
 
 The rule works both ways here too: `"relaunch"` for the session with a `true`
 rule for the apps that should wait, or `true` for the session with a

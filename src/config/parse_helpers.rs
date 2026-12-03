@@ -447,7 +447,7 @@ pub(super) fn parse_window_rule(
                 collect_warn(
                     errors,
                     format!(
-                        "config: unknown restore_windows '{other}', inheriting [session] restore_windows"
+                        "config: unknown restore_windows '{other}' in a window rule, ignoring it"
                     ),
                 );
                 None
