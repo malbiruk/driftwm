@@ -307,7 +307,9 @@ fn render_to_offscreen<E: RenderElement<GlesRenderer>>(
                 cs.damage_tracker
                     .render_output(renderer, &mut target, cs.age, elements, clear)?;
         }
-        cs.age += 1;
+        // The texture is the same buffer every frame, so after a render it is exactly
+        // one frame old; a growing age makes smithay keep and walk every frame's damage.
+        cs.age = 1;
 
         let target = renderer.bind(tex)?;
         let mapping =
