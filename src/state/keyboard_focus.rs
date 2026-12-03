@@ -363,6 +363,24 @@ impl DriftWm {
         }
     }
 
+    /// Once `layer` is hidden, drop what it held while shown. The click that
+    /// granted it on-demand focus goes, so shown again it waits for a new one
+    /// as on its first map. Its menu's grab goes too: a pointer-only grab ends
+    /// on no focus recompute, and would keep every other client from the
+    /// pointer until the next click.
+    pub(crate) fn drop_hidden_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
+        if layer_is_mapped(layer) {
+            return;
+        }
+        let surface = layer.wl_surface();
+        if self.on_demand_layer.as_ref() == Some(surface) {
+            self.on_demand_layer = None;
+        }
+        if self.popup_grab.as_ref().is_some_and(|g| &g.root == surface) {
+            self.tear_down_popup_grab();
+        }
+    }
+
     /// Single point where keyboard focus is applied.
     pub fn set_keyboard_focus(
         &mut self,

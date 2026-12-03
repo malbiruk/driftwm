@@ -60,6 +60,17 @@ pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     layer.cached_state().last_acked.is_some()
 }
 
+/// Whether `surface`'s layer role has yet to be sent its initial configure. A
+/// surface with no layer role, such as a layer's popup, owes none.
+pub(crate) fn layer_owes_initial_configure(surface: &WlSurface) -> bool {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::shell::wlr_layer::LayerSurfaceData>()
+            .is_some_and(|data| !data.lock().unwrap().initial_configure_sent)
+    })
+}
+
 /// Whether `layer` holds the state smithay resets a layer to when a commit
 /// removes its buffer: zero size, no anchors. No client commit can produce it
 /// (a zero size needs both anchors of its axis, and smithay rejects the rest),

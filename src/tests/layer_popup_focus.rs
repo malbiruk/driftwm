@@ -354,6 +354,59 @@ fn tray_popup_after_bar_flip_to_on_demand_stays_open() {
     f.double_roundtrip(id);
 }
 
+/// A bar left at `None` holds its tray menu with a pointer-only grab, which no
+/// focus recompute ends. Hiding the bar must end it, or a menu nobody can see
+/// keeps every other client from the pointer until the next click.
+#[test]
+fn hiding_a_bar_ends_its_tray_menus_pointer_grab() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+    let device = FakeDevice::mouse();
+
+    map_window(&mut f, wid, "app", (400, 300));
+    let app = server_surface(&window_by_app_id(&mut f, "app").unwrap());
+    let bar = map_bar(&mut f, bid);
+    pointer_to_screen(&mut f, &device, Point::from((900.0, 8.0)));
+    press(&mut f, &device, BTN_RIGHT);
+    release(&mut f, &device, BTN_RIGHT);
+    f.double_roundtrip(bid);
+    let popup = open_grabbed_layer_popup(&mut f, bid, &bar, 1);
+    assert!(
+        f.state().popup_grab.is_some() && f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "test setup bug: the tray menu must hold the pointer"
+    );
+    assert!(
+        !f.state().seat.get_keyboard().unwrap().is_grabbed(),
+        "test setup bug: a bar at None grabs the pointer only"
+    );
+
+    let layer = f.client(bid).layer(&bar);
+    layer.attach_null();
+    layer.commit();
+    f.double_roundtrip(bid);
+
+    assert!(
+        f.client(bid).popup(&popup).popup_done,
+        "hiding the bar must dismiss its menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "hiding the bar must leave no popup grab behind"
+    );
+    assert!(
+        !f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "hiding the bar must release the pointer"
+    );
+    pointer_to_screen(&mut f, &device, Point::from((960.0, 540.0)));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(app),
+        "the pointer must reach the window again"
+    );
+}
+
 /// A bar flipped to `OnDemand` must hold on-demand keyboard focus after a
 /// click on it.
 #[test]

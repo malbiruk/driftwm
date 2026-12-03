@@ -11,7 +11,7 @@ use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::layer_map_for_output;
 use smithay::utils::{Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::session_lock::{LockSurfaceConfigure, LockSurfaceData, LockSurfaceState};
-use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState, LayerSurfaceData};
+use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState};
 use smithay::{
     reexports::{
         calloop::Interest,
@@ -1117,13 +1117,6 @@ impl DriftWm {
             let mut guard = states.cached_state.get::<LayerSurfaceCachedState>();
             guard.current().size
         });
-        let initial_configure_sent = with_states(&root, |states| {
-            states
-                .data_map
-                .get::<LayerSurfaceData>()
-                .map(|data| data.lock().unwrap().initial_configure_sent)
-                .unwrap_or(true)
-        });
         let output_size = crate::state::output_logical_size(&self.canvas_layers[idx].output);
         let fill = |requested: i32, output: i32| if requested > 0 { requested } else { output };
         let size = smithay::utils::Size::from((
@@ -1131,7 +1124,8 @@ impl DriftWm {
             fill(requested.h, output_size.h),
         ));
         if !crate::state::layer_role_just_reset(&self.canvas_layers[idx].surface)
-            && (!initial_configure_sent || self.canvas_layers[idx].configured_size != Some(size))
+            && (crate::state::layer_owes_initial_configure(&root)
+                || self.canvas_layers[idx].configured_size != Some(size))
         {
             let layer = self.canvas_layers[idx].surface.layer_surface();
             layer.with_pending_state(|state| state.size = Some(size));
@@ -1144,13 +1138,8 @@ impl DriftWm {
             &self.canvas_layers[idx].output,
         );
 
-        // A hidden layer drops the click that granted it on-demand focus, so it
-        // shows again as it first mapped: waiting for a click.
-        if !crate::state::layer_is_mapped(&self.canvas_layers[idx].surface)
-            && self.on_demand_layer.as_ref() == Some(&root)
-        {
-            self.on_demand_layer = None;
-        }
+        let layer = self.canvas_layers[idx].surface.clone();
+        self.drop_hidden_layer_claims(&layer);
         self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
 
         self.popups.commit(surface);
@@ -1187,14 +1176,6 @@ impl DriftWm {
         let mut map = layer_map_for_output(&output);
         map.arrange();
 
-        let initial_configure_sent = with_states(&root, |states| {
-            states
-                .data_map
-                .get::<LayerSurfaceData>()
-                .map(|data| data.lock().unwrap().initial_configure_sent)
-                .unwrap_or(true)
-        });
-
         let desktop_layer = map
             .layer_for_surface(&root, smithay::desktop::WindowSurfaceType::ALL)
             .cloned();
@@ -1206,13 +1187,10 @@ impl DriftWm {
         drop(map);
 
         if let Some(desktop_layer) = desktop_layer {
-            // As in the canvas-layer path: a hide drops the on-demand claim.
-            if !crate::state::layer_is_mapped(&desktop_layer)
-                && self.on_demand_layer.as_ref() == Some(desktop_layer.wl_surface())
+            self.drop_hidden_layer_claims(&desktop_layer);
+            if crate::state::layer_owes_initial_configure(&root)
+                && !crate::state::layer_role_just_reset(&desktop_layer)
             {
-                self.on_demand_layer = None;
-            }
-            if !initial_configure_sent && !crate::state::layer_role_just_reset(&desktop_layer) {
                 desktop_layer.layer_surface().send_configure();
             }
             self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
