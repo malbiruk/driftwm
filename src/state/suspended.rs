@@ -63,8 +63,9 @@ const MARK_TTL: Duration = Duration::from_secs(10);
 /// How long the identity fallback (Signal B) keeps matching a token-less new
 /// window to a relaunch the user started. Kept tight — token-ignoring clients
 /// map quickly, and a short window shrinks the same-app capture hazard. A
-/// start-up relaunch keeps the fallback until its relaunch ends, see
-/// [`DriftWm::relaunch_at_startup`].
+/// start-up relaunch keeps the fallback for its whole launch while it is its
+/// app's only relaunch in flight, see [`DriftWm::relaunch_at_startup`]; beside
+/// a hand relaunch of the same app it gets this span.
 const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
 
 /// How long a pending relaunch lives before it is garbage-collected: the token
@@ -198,9 +199,10 @@ impl DriftWm {
     }
 
     /// Relaunch for the session-start queue. The fallback lasts the whole
-    /// pending time: the queue keeps one relaunch per app in flight, so the
-    /// only window it can take by mistake is one of the same app the user opens
-    /// while it is still starting.
+    /// pending time while this is its app's only relaunch in flight: the queue
+    /// keeps one per app, so the only window it can take by mistake is one of
+    /// the same app the user opens while it is still starting. Beside a hand
+    /// relaunch of the same app it gets a click's span.
     pub(crate) fn relaunch_at_startup(&mut self, id: SuspendedId) -> bool {
         self.begin_relaunch(id, RELAUNCH_TTL)
     }
@@ -315,7 +317,8 @@ impl DriftWm {
     /// this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
     /// oldest pending relaunch of the same app whose fallback window is still
-    /// open. Consumes the Signal-A stash.
+    /// open (a start-up relaunch's long one only while it is the app's sole
+    /// relaunch). Consumes the Signal-A stash.
     pub(crate) fn adoption_target(
         &mut self,
         root: &WlSurface,
@@ -334,19 +337,30 @@ impl DriftWm {
             return None;
         }
         let now = Instant::now();
-        let mut candidates: Vec<(SuspendedId, Instant)> = self
+        let mut same_app: Vec<(SuspendedId, &PendingRelaunch)> = self
             .pending_relaunches
             .iter()
-            .filter(|(_, p)| now < p.fallback_deadline)
-            .map(|(&sid, p)| (sid, p.spawned_at))
+            .filter(|(sid, _)| {
+                self.find_suspended(**sid)
+                    .is_some_and(|s| s.identity.app_id == app_id)
+            })
+            .map(|(&sid, p)| (sid, p))
             .collect();
-        candidates.retain(|(sid, _)| {
-            self.find_suspended(*sid)
-                .is_some_and(|s| s.identity.app_id == app_id)
+        // A start-up relaunch's long fallback is safe only while nothing else of
+        // the app is starting; beside another relaunch it would take that one's
+        // window for its whole launch, so it gets a click's span.
+        let shared = same_app.len() > 1;
+        same_app.retain(|(_, p)| {
+            let end = if shared {
+                p.fallback_deadline.min(p.spawned_at + FALLBACK_WINDOW)
+            } else {
+                p.fallback_deadline
+            };
+            now < end
         });
         // FIFO: earliest spawn wins; ties broken by id for determinism.
-        candidates.sort_by_key(|(sid, spawned)| (*spawned, *sid));
-        candidates.first().map(|(sid, _)| *sid)
+        same_app.sort_by_key(|(sid, p)| (p.spawned_at, *sid));
+        same_app.first().map(|(sid, _)| *sid)
     }
 
     /// An element mid-interactive-move or -resize is being driven by a live

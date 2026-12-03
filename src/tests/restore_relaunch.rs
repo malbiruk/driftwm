@@ -1002,3 +1002,152 @@ fn a_dialog_opened_during_a_slow_start_up_relaunch_takes_its_slot() {
     client_close(&mut f, cid, &dialog_surface);
     client_close(&mut f, cid, &parent);
 }
+
+/// A stand-in relaunched by hand while its app's start-up relaunch is still
+/// pending keeps its own window: beside another launch of the app, the start-up
+/// one's long match by app id steps aside, so a window that shows its token
+/// only after its first frame lands in its own slot rather than passing through
+/// the other's and leaving it empty. Once the hand relaunch ends, the long match
+/// is back.
+#[test]
+fn a_hand_relaunch_beside_a_start_up_one_of_its_app_keeps_its_own_window() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![
+            SessionEntry {
+                position: [-500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+            SessionEntry {
+                position: [500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+        ],
+    );
+    let [(a, a_slot, a_pos), (b, b_slot, b_pos)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    assert_eq!(launching(&mut f), [a], "precondition: b waits in the queue");
+    f.state().age_pending_relaunch_for_test(a, SLOW_START);
+    assert!(f.state().relaunch_suspended(b));
+    let b_token = f.state().pending_relaunch_token_for_test(b).unwrap();
+    let b_client = f.add_client();
+    let b_surface = map_window(&mut f, b_client, "alpha", (300, 200));
+    present_token(&mut f, b_client, &b_surface, b_token);
+
+    assert_eq!(
+        client_at(&mut f, b_slot),
+        Some(b_pos),
+        "the window took its own stand-in's slot"
+    );
+    assert_eq!(
+        slots(&mut f),
+        [(a, a_slot, a_pos)],
+        "the start-up relaunch's stand-in still holds its slot"
+    );
+    assert_eq!(launching(&mut f), [a], "and still waits for its launch");
+
+    let a_client = f.add_client();
+    let a_surface = map_window(&mut f, a_client, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, a_slot),
+        Some(a_pos),
+        "alone again, the start-up relaunch takes a slow window by app id"
+    );
+
+    client_close(&mut f, b_client, &b_surface);
+    client_close(&mut f, a_client, &a_surface);
+}
+
+/// A window of the app the user opens while its start-up relaunch is starting
+/// takes that stand-in's slot, and the app's own windows each land one slot
+/// further along: a launch's token dies with it, so the first real window is
+/// matched by app id to the next launch, and the last opens as a new window.
+#[test]
+fn a_window_opened_by_hand_during_a_start_up_relaunch_shifts_the_app_one_slot_along() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![
+            SessionEntry {
+                position: [-500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+            SessionEntry {
+                position: [500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+        ],
+    );
+    let [(a, a_slot, a_pos), (b, b_slot, b_pos)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    let a_token = f.state().pending_relaunch_token_for_test(a).unwrap();
+    let user_client = f.add_client();
+    let user_surface = map_window(&mut f, user_client, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, a_slot),
+        Some(a_pos),
+        "the window the user opened took the first slot"
+    );
+    let user_window = client_in(&mut f, a_slot).unwrap();
+    assert_eq!(
+        launching(&mut f),
+        [b],
+        "precondition: the next launch began"
+    );
+    let b_token = f.state().pending_relaunch_token_for_test(b).unwrap();
+
+    let a_client = f.add_client();
+    let a_surface = begin_window(&mut f, a_client, "alpha");
+    present_token(&mut f, a_client, &a_surface, a_token);
+    finish_window(&mut f, a_client, &a_surface, (300, 200));
+    assert_eq!(
+        client_at(&mut f, b_slot),
+        Some(b_pos),
+        "the first relaunched window took the next slot"
+    );
+    let a_window = client_in(&mut f, b_slot).unwrap();
+
+    let b_client = f.add_client();
+    let b_surface = begin_window(&mut f, b_client, "alpha");
+    present_token(&mut f, b_client, &b_surface, b_token);
+    finish_window(&mut f, b_client, &b_surface, (300, 200));
+
+    assert_eq!(
+        (client_in(&mut f, a_slot), client_in(&mut f, b_slot)),
+        (Some(user_window), Some(a_window)),
+        "the last relaunched window left both slots to the windows already in them"
+    );
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(
+        f.state()
+            .stage
+            .windows()
+            .filter(|w| w.client().is_some())
+            .count(),
+        3,
+        "the last relaunched window opened as a new one"
+    );
+
+    client_close(&mut f, b_client, &b_surface);
+    client_close(&mut f, a_client, &a_surface);
+    client_close(&mut f, user_client, &user_surface);
+}

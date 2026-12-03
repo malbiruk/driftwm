@@ -173,16 +173,16 @@ view, and one that matches no stand-in opens like any new window.
 A slow app still lands each window in its own slot, even one that ignores the
 activation token: until a launch is answered, the next window of that app to
 open takes its stand-in. So a window of the same app that you open yourself
-while its relaunch is still starting takes the slot instead, and the relaunched
-window opens as a new one.
+while its relaunch is still starting takes the slot instead, and the app's own
+windows each land one slot further along, the last one as a new window.
 
 Some apps don't suit it; give each one a rule with `restore_windows = true`:
 
 - An app that reopens its own windows (a browser set to restore its last
   session) ends up with extra ones, since each window gets its own launch.
-- An app that takes longer than 30 seconds to open its window: the launch has
-  given up by then, so the window opens as a new one, the stand-in stays, and at
-  the next start both relaunch.
+- An app that takes longer than 30 seconds to open a window: its launch has
+  given up by then, so its stand-in stays too, and the next start relaunches
+  both.
 - An app that answers a launch by handing the token to a window it already has
   moves that window from stand-in to stand-in, and one window comes back where
   there were several.
@@ -277,7 +277,7 @@ the app set its own command by then). That is usually the window that takes
 the stand-in's slot. When the app answers with a window that is already
 fullscreen, pinned, a widget or a dialog, the stand-in is dismissed instead and
 that window gets them. The activation token is
-still passed in the environment, and the 5-second `app_id` fallback still
+still passed in the environment, and the `app_id` fallback still
 matches the new window for apps that ignore it. The window must still resolve to
 a `.desktop` entry to become a stand-in at all. A session file entry whose
 command is empty (a hand edit) still restores its window, which then relaunches
