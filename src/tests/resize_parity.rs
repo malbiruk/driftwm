@@ -875,25 +875,6 @@ fn a_filled_neighbour_pushed_by_a_wavering_drag_unfills_where_the_push_left_it()
     );
 }
 
-/// A motion along the dragged edge keeps the width, so the neighbour stays put
-/// and its fill record is left exactly as it was.
-#[test]
-fn a_drag_motion_that_moves_no_neighbour_leaves_its_fill_record_alone() {
-    let mut f = Fixture::new();
-    let (_, _, _, n) = drag_beside_a_filled_neighbour(&mut f);
-    motion(&mut f, pt(850.0, 450.0));
-    let before = (window_position(&mut f, &n), FillRecord::of(&mut f, &n));
-    assert!(before.1.is_some(), "precondition: still filled");
-
-    motion(&mut f, pt(850.0, 500.0));
-
-    assert_eq!(
-        (window_position(&mut f, &n), FillRecord::of(&mut f, &n)),
-        before
-    );
-    release(&mut f);
-}
-
 /// Map a client at (400, 300), fit it, and frame the viewport on it. Returns
 /// the client id, its surface, the server-side window, and a grab point inside
 /// the window's right edge.

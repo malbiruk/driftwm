@@ -1446,8 +1446,15 @@ fn the_session_file_saves_a_toggled_window_beside_a_filled_neighbour_as_it_opene
         assert!(s.f.state().stage.is_fill(&s.n), "precondition: n filled");
         assert_docked(&mut s.f, &s.p, &s.n, "precondition: the fill kept the pair");
         if toggled {
+            let before = window_position(&mut s.f, &s.n);
             toggle(&mut s.f, &DecorationMode::Minimal);
             tick_until_settled(&mut s.f);
+            assert_eq!(
+                look(&mut s.f, &s.p),
+                reference(&DecorationMode::Minimal),
+                "p toggled"
+            );
+            assert_ne!(window_position(&mut s.f, &s.n), before, "n followed");
             assert!(s.f.state().stage.is_fill(&s.n), "n stays filled");
             assert_docked(&mut s.f, &s.p, &s.n, "after the toggle");
         }
