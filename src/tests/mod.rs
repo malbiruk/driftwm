@@ -145,9 +145,8 @@ fn settle(f: &mut Fixture) {
     panic!("viewport animation did not converge within {MAX_TICKS} ticks");
 }
 
-/// Park the viewport at `camera`/`zoom` with nothing in flight. Mapping a
-/// window arms a navigation, so any test that later runs an animation to a
-/// standstill has to disarm that first or it settles somewhere else.
+/// Park the viewport at `camera`/`zoom` with nothing in flight; mapping arms a
+/// navigation that would otherwise make a later settle land elsewhere.
 fn park_view(f: &mut Fixture, camera: Point<f64, Logical>, zoom: f64) {
     f.state().with_output_state(|os| {
         os.camera = camera;
@@ -649,8 +648,8 @@ fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
 }
 
 /// A rect's edges, left/top/right/bottom, compared by bits: plain `==` takes
-/// `-0.0` for `0.0`, and a zero-length translate is exactly what can flip one,
-/// so only the bits show a record nothing moved came back untouched.
+/// `-0.0` for `0.0`, and a zero-length translate can flip one, so only the bits
+/// show an unmoved record came back untouched.
 #[derive(Clone, Copy, Debug)]
 struct Edges([f64; 4]);
 
@@ -695,8 +694,7 @@ impl FillRecord {
         })
     }
 
-    /// The record once a neighbour has pushed the window by `d`: where it was
-    /// filled from and into moves with it, the size it unfills to and the
+    /// The record after a neighbour pushes the window by `d`: the size and
     /// output stay.
     fn moved_by(&self, d: Point<i32, Logical>) -> Self {
         Self {

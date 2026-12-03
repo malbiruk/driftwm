@@ -290,10 +290,10 @@ impl DriftWm {
 
         // The stored framing describes the window where the fill left it. Every
         // ordinary move clears fill outright and a neighbour's push carries
-        // `filled_at` along, but a couple of paths (the
-        // fullscreen restore floor, the `pending_recenter` settle) relocate a
-        // still-filled window — restoring that camera would then aim at canvas
-        // the window has vacated. Position only: a client that resizes itself
+        // `filled_at` along, but a couple of paths (the fullscreen restore
+        // floor, the `pending_recenter` settle) relocate a still-filled window —
+        // restoring that camera would then aim at canvas the window has
+        // vacated. Position only: a client that resizes itself
         // keeps its fill view, since the restored camera still frames the same
         // canvas region.
         if self.stage.position_of(window) != Some(saved.filled_at) {

@@ -64,10 +64,10 @@ pub struct PinnedSite {
 }
 
 /// The frame rects a snapped fit pushed its cluster between, `home` being the
-/// pre-fit one. A neighbour's push carries both along
-/// (`Stage::translate_fit_and_fill`). Kept so a close can put the cluster back after the window's own
+/// pre-fit one. Kept so a close can put the cluster back after the window's own
 /// geometry has stopped describing the fit — a disconnect drops its title bar
-/// first, a fullscreen parks it elsewhere.
+/// first, a fullscreen parks it elsewhere. A neighbour's push carries both
+/// rects along.
 #[derive(Clone, Copy, Debug)]
 pub struct FitPush {
     pub fitted: SnapRect,
@@ -76,8 +76,7 @@ pub struct FitPush {
 
 /// What a filled window has to be handed back: the pre-fill rect an unfill
 /// restores, plus the viewport the fill grew inside so `center-window` can
-/// return to it. A neighbour's push moves the whole record with the window
-/// (`Stage::translate_fit_and_fill`), so its rects stay relative to it.
+/// return to it. A neighbour's push carries the whole record along.
 ///
 /// That viewport rect is a canvas-space snapshot, not live camera state, and its
 /// lifetime is exactly fill membership's — which is why it lives here rather
@@ -642,9 +641,8 @@ impl<W: StageElement> Stage<W> {
         }
     }
 
-    /// Move `window`'s fit push and fill records by `by`, for a window a
-    /// neighbour's frame pushed: the push moves it whole, so what it was fit or
-    /// filled into moves with it. The pre-fill size and the output stay.
+    /// Move `window`'s fit push and fill records by `by` when a neighbour's
+    /// frame pushes it. The pre-fill size and the output stay.
     pub fn translate_fit_and_fill<Q>(&mut self, window: &Q, by: Point<i32, Logical>)
     where
         W: PartialEq<Q>,

@@ -182,9 +182,8 @@ impl ClusterResizeSnapshot {
             if old_pos != Some(new_pos) {
                 moved.push(element.clone());
             }
-            // A push moves the member whole, so its fit and fill records move
-            // with it. Measured from where this call found it: a drag re-maps
-            // from `initial_pos` every tick.
+            // Delta from the position found here, not `initial_pos`: a drag
+            // re-maps from `initial_pos` every tick.
             if let Some(old) = old_pos
                 && old != new_pos
             {
