@@ -29,7 +29,9 @@ const RELEASED: u32 = 0;
 
 /// evdev codes, the space `key_press` reports in. Super is the default
 /// `mod_key`.
+const KEY_LEFTCTRL: u32 = 29;
 const KEY_LEFTALT: u32 = 56;
+const KEY_F1: u32 = 59;
 const KEY_LEFTMETA: u32 = 125;
 
 const BACK_PANS: &str = r#"
@@ -1031,6 +1033,45 @@ fn a_dropped_back_press_sends_no_release_through_another_buttons_click() {
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
     release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+
+    assert_eq!(
+        client_buttons(&mut f, neighbour_id),
+        vec![(BTN_LEFT, PRESSED), (BTN_LEFT, RELEASED)]
+    );
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Ctrl+Alt+F1, which xkb turns into XF86Switch_VT_1. No release follows for
+/// any of the three.
+fn switch_vt(f: &mut Fixture) {
+    key_press(f, KEY_LEFTCTRL);
+    key_press(f, KEY_LEFTALT);
+    key_press(f, KEY_F1);
+}
+
+/// The releases of buttons still down at a VT switch arrive after the switch
+/// reset held input, and a held-back press's release still has to go nowhere.
+#[test]
+fn a_back_press_held_across_a_vt_switch_sends_no_release() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    switch_vt(&mut f);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Likewise for a held-back press already dropped before the switch.
+#[test]
+fn a_dropped_back_press_sends_no_release_after_a_vt_switch() {
+    let (mut f, id, neighbour_id) = two_outputs();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    cross_to_neighbour(&mut f, neighbour_id);
+    click(&mut f, BTN_LEFT);
+    switch_vt(&mut f);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
 
     assert_eq!(
         client_buttons(&mut f, neighbour_id),

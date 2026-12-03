@@ -22,8 +22,13 @@ impl DriftWm {
     pub(crate) fn reset_held_input_state(&mut self) {
         self.suppressed_keys.clear();
         self.held_buttons.clear();
-        self.held_back_press = None;
-        self.unsent_buttons.clear();
+        // The release of a button still down may yet arrive (libinput posts
+        // one per pressed button as it suspends, after this), and a held-back
+        // press's must go nowhere. An entry whose release never comes is
+        // cleared by the button's next press.
+        if let Some(held) = self.held_back_press.take() {
+            self.unsent_buttons.insert(held.button);
+        }
         self.held_action = None;
         self.stage.cancel_cycle();
         self.tap.reset();
