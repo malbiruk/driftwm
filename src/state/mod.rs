@@ -154,8 +154,7 @@ use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 
 /// Per-output capture state. The damage tracker and texture back the SHM path's
-/// persistent texture; the entry also carries the rate cap and idle bookkeeping
-/// for every capture of that output/protocol (dmabuf included).
+/// persistent texture; a wlr dmabuf capture keeps only its rate-cap stamp here.
 pub struct CaptureOutputState {
     pub damage_tracker: OutputDamageTracker,
     pub offscreen_texture: Option<(GlesTexture, Size<i32, Physical>)>,
