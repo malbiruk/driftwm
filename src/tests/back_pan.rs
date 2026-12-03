@@ -8,8 +8,8 @@ use super::input_backend::{
     press, release,
 };
 use super::{
-    Fixture, config, end_grab, give_ssd, keyboard_focus, map_top_layer, map_window, server_surface,
-    window_by_app_id,
+    Fixture, adopt_last_configure, config, end_grab, give_ssd, keyboard_focus, map_top_layer,
+    map_window, server_surface, window_by_app_id,
 };
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
 use crate::state::{DriftWm, FocusTarget, StageWindow};
@@ -321,6 +321,35 @@ fn a_bare_move_drag_moves_the_window_the_whole_distance() {
 
     assert_eq!(window_pos(&mut f, &window), Point::from((23, 0)));
     assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// The resize drags the edge the press landed on, even when the camera moves
+/// during the hold and carries the press point into another cell of the
+/// window.
+#[test]
+fn a_held_resize_drags_the_edge_it_was_pressed_on_after_the_camera_moves() {
+    let (mut f, id, window) = browser("[mouse.on-window]\n\"middle\" = \"resize-window\"\n", 1.0);
+    let surface = f.client(id).state.windows[0].surface.clone();
+    pointer_to(&mut f, &FakeDevice::mouse(), Point::from((10.0, 10.0)));
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    // Through this camera the press point lands in the window's middle cell.
+    f.state()
+        .with_output_state(|os| os.camera = Point::from((150.0, 120.0)));
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((30.0, 10.0)));
+    assert!(
+        grab_is::<ResizeGrab>(&mut f),
+        "precondition: the drag resizes"
+    );
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert_eq!(
+        (window_pos(&mut f, &window), window.geometry().size),
+        (Point::from((20, 0)), Size::from((380, 300))),
+        "the left edge followed the pointer; the right one stayed"
+    );
 }
 
 /// Every drag action, bound bare over a window, leaves the click to the app.

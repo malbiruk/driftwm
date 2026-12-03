@@ -77,6 +77,7 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{LoopHandle, LoopSignal},
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason},
@@ -214,10 +215,20 @@ pub struct PendingPick {
 
 /// What a bare drag binding starts, resolved at its press.
 pub enum BindingDrag {
-    Move { window: Window, cluster: bool },
-    Resize { window: Window, cluster: bool },
+    Move {
+        window: Window,
+        cluster: bool,
+    },
+    /// `edge: None` infers it from where the grab starts.
+    Resize {
+        window: Window,
+        cluster: bool,
+        edge: Option<xdg_toplevel::ResizeEdge>,
+    },
     PinnedMove(Window),
-    Pan { from_empty_canvas: bool },
+    Pan {
+        from_empty_canvas: bool,
+    },
     Navigate(fn(Direction) -> Action),
 }
 

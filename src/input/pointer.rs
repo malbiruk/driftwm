@@ -662,6 +662,7 @@ impl DriftWm {
                             let drag = BindingDrag::Resize {
                                 window,
                                 cluster: want_cluster,
+                                edge: None,
                             };
                             self.start_or_hold_binding_drag(
                                 &pointer, drag, pos, button, serial, hold, origin,
@@ -1142,7 +1143,7 @@ impl DriftWm {
     fn start_or_hold_binding_drag(
         &mut self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
-        drag: BindingDrag,
+        mut drag: BindingDrag,
         pos: Point<f64, smithay::utils::Logical>,
         button: u32,
         serial: Serial,
@@ -1150,6 +1151,12 @@ impl DriftWm {
         origin: PressOrigin,
     ) {
         if hold && let Some(output) = self.active_output() {
+            // The edge is the one pressed on: the grab starts from the press
+            // point as the camera shows it at promotion, which a flight during
+            // the hold can carry into another cell of the window.
+            if let BindingDrag::Resize { window, edge, .. } = &mut drag {
+                *edge = self.resize_edge_at(window, pos);
+            }
             self.held_back_press = Some(HeldBackPress {
                 button,
                 screen_pos: canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0,
@@ -1219,9 +1226,15 @@ impl DriftWm {
                 pointer.set_grab(self, grab, serial, Focus::Clear);
                 true
             }
-            BindingDrag::Resize { window, cluster } => {
+            BindingDrag::Resize {
+                window,
+                cluster,
+                edge,
+            } => {
                 self.raise_and_focus(&window, serial);
-                self.start_compositor_resize(pointer, &window, pos, button, serial, cluster)
+                self.start_compositor_resize_with_edge(
+                    pointer, &window, pos, button, serial, edge, cluster,
+                )
             }
             BindingDrag::PinnedMove(window) => {
                 self.raise_and_focus(&window, serial);
@@ -1557,6 +1570,7 @@ impl DriftWm {
                     let drag = BindingDrag::Resize {
                         window,
                         cluster: false,
+                        edge: None,
                     };
                     let hold = !modifier_binding;
                     self.start_or_hold_binding_drag(
@@ -1650,26 +1664,7 @@ impl DriftWm {
     /// neighbors are translated along with the resize (opt-in). `false` keeps
     /// resize strictly single-window — the grab still runs the cluster code
     /// path, but over an empty snapshot that short-circuits to no-op.
-    pub(super) fn start_compositor_resize(
-        &mut self,
-        pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
-        window: &smithay::desktop::Window,
-        pos: Point<f64, smithay::utils::Logical>,
-        button: u32,
-        serial: smithay::utils::Serial,
-        want_cluster: bool,
-    ) -> bool {
-        self.start_compositor_resize_with_edge(
-            pointer,
-            window,
-            pos,
-            button,
-            serial,
-            None,
-            want_cluster,
-        )
-    }
-
+    ///
     /// Returns `true` when the grab was installed. Every bail comes before the
     /// first side effect, so `false` means nothing was touched — no fit/fill
     /// clear, no `ResizeState`, no `Resizing` on the toplevel, no grab cursor —
@@ -1709,23 +1704,9 @@ impl DriftWm {
             return false;
         };
 
-        let edges = explicit_edge.unwrap_or_else(|| {
-            // Pinned windows live in screen space — infer the edge against their
-            // screen rect, since the canvas-space inference is wrong at zoom != 1.
-            if let Some((sp, output)) = self.stage.pin_of(window).and_then(|site| {
-                self.output_by_name(&site.output)
-                    .map(|o| (site.screen_pos, o))
-            }) {
-                let (camera, zoom) = {
-                    let os = crate::state::output_state(&output);
-                    (os.camera, os.zoom)
-                };
-                let screen_pos = canvas_to_screen(CanvasPos(pos), camera, zoom).0;
-                edges_from_position(screen_pos, sp, initial_window_size)
-            } else {
-                edges_from_position(pos, initial_window_location, initial_window_size)
-            }
-        });
+        let Some(edges) = explicit_edge.or_else(|| self.resize_edge_at(window, pos)) else {
+            return false;
+        };
 
         self.begin_client_resize(
             window,
@@ -1778,6 +1759,31 @@ impl DriftWm {
         };
         pointer.set_grab(self, grab, serial, Focus::Clear);
         true
+    }
+
+    /// The edge a resize from canvas `pos` drags: the cell of the window's
+    /// 3×3 grid the point falls in. `None` when the window is not staged.
+    fn resize_edge_at(
+        &self,
+        window: &smithay::desktop::Window,
+        pos: Point<f64, smithay::utils::Logical>,
+    ) -> Option<xdg_toplevel::ResizeEdge> {
+        let size = window.geometry().size;
+        // Pinned windows live in screen space — infer the edge against their
+        // screen rect, since the canvas-space inference is wrong at zoom != 1.
+        if let Some((sp, output)) = self.stage.pin_of(window).and_then(|site| {
+            self.output_by_name(&site.output)
+                .map(|o| (site.screen_pos, o))
+        }) {
+            let (camera, zoom) = {
+                let os = crate::state::output_state(&output);
+                (os.camera, os.zoom)
+            };
+            let screen_pos = canvas_to_screen(CanvasPos(pos), camera, zoom).0;
+            return Some(edges_from_position(screen_pos, sp, size));
+        }
+        let location = self.stage.position_of(window)?;
+        Some(edges_from_position(pos, location, size))
     }
 
     pub(super) fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
