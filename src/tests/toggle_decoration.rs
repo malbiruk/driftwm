@@ -1314,7 +1314,7 @@ fn saved_session(mut s: Stacked) -> Vec<SessionEntry> {
     session_file(&mut s.f)
 }
 
-/// The session file, written now.
+/// The session file as saved from the fixture's current state.
 fn session_file(f: &mut Fixture) -> Vec<SessionEntry> {
     let dir = TempDir::new();
     let path = dir.path().join("session.json");
