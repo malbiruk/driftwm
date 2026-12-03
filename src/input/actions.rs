@@ -450,7 +450,8 @@ impl DriftWm {
                         // The prelude may have just exited fullscreen on this
                         // window, and a fit or fill exit can be settling too; the
                         // shared placement re-aims what that exit still owes.
-                        self.map_window_to_rule_point(&window, rx, ry, true);
+                        // Widgets never activate.
+                        self.map_window_to_rule_point(&window, rx, ry, !window.is_widget());
                         // As after `msg move`: the restack is kept for the blur
                         // geometry generation it bumps.
                         if window.is_widget() {
