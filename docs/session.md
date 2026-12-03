@@ -172,9 +172,9 @@ view, and one that matches no stand-in opens like any new window.
 
 A slow app still lands each window in its own slot, even one that ignores the
 activation token: until a launch is answered, the next window of that app to
-open takes its stand-in. Dialogs are passed over: one the app shows while
-another of its windows is still starting opens over its parent and leaves the
-slot to that window. A window of the same app that you open yourself while its
+open takes its stand-in. Dialogs (a window with a parent) and modal windows
+are passed over, so one the app shows while another of its windows is still
+starting leaves the slot to that window. A window of the same app that you open yourself while its
 relaunch is still starting takes the slot instead, and the app's own windows
 each land one slot further along, the last one as a new window.
 

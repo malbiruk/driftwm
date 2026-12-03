@@ -98,11 +98,11 @@ impl DriftWm {
         // A window already fullscreen or pinned is where policy put it; adopting
         // would rip it out of that membership, so drop the stand-in instead and
         // leave the window alone. A rule-placed widget, and a dialog/modal owned
-        // by another window, are the same call — but they are decided by window
-        // rules and the xdg parent link, both of which the first-commit path
-        // resolves *after* it has already picked the adopt (every suspend path
-        // excludes dialogs, so no stand-in ever stands for one). An adopt
-        // stashed there beat them once and must not lose to them at the flush.
+        // by another window, are the same call — but the first-commit path picks
+        // an adopt by token before window rules resolve, and whatever the xdg
+        // parent link says (every suspend path excludes dialogs, so no stand-in
+        // ever stands for one). An adopt stashed there beat them once and must
+        // not lose to them at the flush.
         let beats_rules = origin == AdoptOrigin::FirstCommit;
         if self.is_window_fullscreen(window)
             || self.is_pinned(window)
