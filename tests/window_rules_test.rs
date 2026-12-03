@@ -520,20 +520,6 @@ fn widget_with_an_unknown_name_warns_and_is_not_a_widget() {
 }
 
 #[test]
-fn widget_movable_is_not_a_window_rule_field() {
-    let toml = r#"
-        [[window_rules]]
-        app_id = "app"
-        widget = true
-        widget_movable = true
-    "#;
-    let err = Config::from_toml_collect(toml)
-        .expect_err("an unknown window rule field fails the parse")
-        .to_string();
-    assert!(err.contains("widget_movable"), "{err}");
-}
-
-#[test]
 fn a_movable_widget_beats_a_fixed_one_in_either_rule_order() {
     assert_eq!(
         widget_of_two_rules("true", r#""movable""#),

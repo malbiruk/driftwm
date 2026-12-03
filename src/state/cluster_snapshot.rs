@@ -144,9 +144,10 @@ impl ClusterResizeSnapshot {
     }
 
     /// Compute shifts, reposition every affected cluster member, and re-map
-    /// the primary to the top of the z-order so it stays on top of its own
-    /// cluster. Writes go through the stage (the map_window contract, inlined
-    /// here because the grab owns this snapshot, not `DriftWm`).
+    /// the primary so it stays on top of its own cluster: to the top of the
+    /// z-order, or of the widgets for a widget. Writes go through the stage
+    /// (the map_window contract, inlined here because the grab owns this
+    /// snapshot, not `DriftWm`).
     ///
     /// Returns the members whose *live* position actually changed this call
     /// (compared before each re-map, excluding the primary's z-raise re-map) —
