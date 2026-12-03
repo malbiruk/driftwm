@@ -542,9 +542,16 @@ fn two_outputs() -> TwoOutputs {
 
 /// A popup grab refused for clobbering an unrelated live grab moves no focus:
 /// a bar switched to `OnDemand` must not take the keyboard for a menu that
-/// never opened.
-#[test]
-fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
+/// never opened, and the menu is dismissed. `open` opens it in one of the two
+/// orders a grab can arrive in.
+fn assert_a_clobbering_popup_grab_is_refused(
+    open: fn(
+        &mut Fixture,
+        ClientId,
+        &wayland_client::protocol::wl_surface::WlSurface,
+        u32,
+    ) -> wayland_client::protocol::wl_surface::WlSurface,
+) {
     // Far from the serial counter, which every test in the process advances.
     let earlier_grab_serial = u32::MAX - 1;
     let refused_grab_serial = u32::MAX;
@@ -615,10 +622,10 @@ fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
         "test setup bug: the held press must be a live pointer grab"
     );
 
-    let popup = open_grabbed_layer_popup(&mut f, bid, &bar, refused_grab_serial);
+    let popup = open(&mut f, bid, &bar, refused_grab_serial);
     assert!(
         f.client(bid).popup(&popup).popup_done,
-        "test setup bug: the bar's grab must be refused"
+        "the refused grab must dismiss the bar's menu"
     );
     assert_eq!(
         keyboard_focus(&mut f),
@@ -631,6 +638,18 @@ fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
     );
 
     release(&mut f, &device, BTN_LEFT);
+}
+
+#[test]
+fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
+    assert_a_clobbering_popup_grab_is_refused(open_grabbed_layer_popup);
+}
+
+/// Refused inside the menu's initial commit, before the menu is in its bar's
+/// popup tree.
+#[test]
+fn a_popup_grab_refused_on_its_initial_commit_still_dismisses_the_menu() {
+    assert_a_clobbering_popup_grab_is_refused(request_layer_popup_grab);
 }
 
 /// A fullscreen window hides the bar, so the bar may not grab for its menu,

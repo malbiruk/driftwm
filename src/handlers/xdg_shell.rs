@@ -109,15 +109,12 @@ impl XdgShellHandler for DriftWm {
         // layer nobody can see. A misbehaving (or hostile) client otherwise
         // steals input through a hidden window or layer.
         if !self.popup_grab_allowed(&root) {
-            // A layer's popup joins its root's popup tree on its first commit,
-            // and a grab sent before that commit is answered inside it. Track
-            // it first, or the dismiss finds nothing and no `popup_done` goes
-            // out.
-            self.popups.commit(kind.wl_surface());
+            self.track_popup_for_dismissal(kind.wl_surface());
             let _ = smithay::desktop::PopupManager::dismiss_popup(&root, &kind);
             return;
         }
 
+        let popup_surface = kind.wl_surface().clone();
         let root_focus = FocusTarget(root.clone());
         let Ok(mut grab) = self.popups.grab_popup(root_focus, kind, &self.seat, serial) else {
             return;
@@ -144,6 +141,7 @@ impl XdgShellHandler for DriftWm {
             && !(pointer.has_grab(serial)
                 || grab.previous_serial().is_none_or(|s| pointer.has_grab(s)));
         if keyboard_mismatch || pointer_mismatch {
+            self.track_popup_for_dismissal(&popup_surface);
             grab.ungrab(PopupUngrabStrategy::All);
             return;
         }
@@ -687,6 +685,17 @@ fn check_touch_grab(
 }
 
 impl DriftWm {
+    /// Make `popup` findable by a dismissal of its grab. A layer's popup joins
+    /// its root's popup tree on its first commit, and a grab sent before that
+    /// commit is answered inside it: until then a dismissal finds nothing, and
+    /// no `popup_done` goes out.
+    fn track_popup_for_dismissal(
+        &mut self,
+        popup: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) {
+        self.popups.commit(popup);
+    }
+
     /// Decide whether a popup grab on `root` should be honored.
     ///
     /// Rules:
