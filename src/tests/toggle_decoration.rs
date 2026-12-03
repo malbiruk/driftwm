@@ -1231,6 +1231,58 @@ fn a_pin_closing_into_a_stand_in_is_captured_as_worn() {
     assert_eq!(converted.neighbour, neighbour);
 }
 
+/// A fit or filled window has no opened frame to go back to: its stand-in takes
+/// the one it wears and the neighbour stays put.
+#[test]
+fn a_fit_or_filled_toggled_window_closing_into_a_stand_in_is_captured_as_worn() {
+    for action in [
+        Action::FitWindowSnapped,
+        Action::FitWindow,
+        Action::FillWindow,
+    ] {
+        let mut s = n_docked_above_p(SUSPEND_ON_CLOSE, true);
+        act_and_settle(&mut s.f, s.id, &s.p_surface, &action);
+        assert!(
+            s.f.state().stage.is_fit(&s.p) || s.f.state().stage.is_fill(&s.p),
+            "precondition: {action} took"
+        );
+        let mut before_close = None;
+
+        let converted = converted(s, |s| {
+            before_close = s.f.state().stage.position_of(&s.n);
+            client_close(&mut s.f, s.id, &s.p_surface);
+        });
+
+        assert!(converted.csd, "{action}: the stand-in has the worn origin");
+        assert_eq!(converted.neighbour, before_close, "{action}");
+    }
+}
+
+/// A neighbour's fill is carried along by the toggle's push and the way back
+/// moves it by the same offset, so the session saves it as the untoggled
+/// scenario does.
+#[test]
+fn the_session_file_saves_a_toggled_window_beside_a_filled_neighbour_as_it_opened() {
+    let filled_n = |toggled: bool| {
+        let mut s = n_docked_above_p(RESTORE_WINDOWS, false);
+        focus(&mut s.f, &s.n);
+        act_and_settle(&mut s.f, s.id, &s.n_surface, &Action::FillWindow);
+        focus(&mut s.f, &s.p);
+        assert!(s.f.state().stage.is_fill(&s.n), "precondition: n filled");
+        assert_docked(&mut s.f, &s.p, &s.n, "precondition: the fill kept the pair");
+        if toggled {
+            toggle(&mut s.f, &DecorationMode::Minimal);
+            tick_until_settled(&mut s.f);
+            assert!(s.f.state().stage.is_fill(&s.n), "n stays filled");
+            assert_docked(&mut s.f, &s.p, &s.n, "after the toggle");
+        }
+        saved_session(s)
+    };
+    let saved = filled_n(true);
+    assert_eq!(saved.len(), 2, "precondition: both windows saved");
+    assert_eq!(saved, filled_n(false));
+}
+
 /// The session leaves a `restore_windows = false` window out, so nothing of its
 /// toggle is undone there: the neighbour is saved where it sits.
 #[test]

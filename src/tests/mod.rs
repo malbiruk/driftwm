@@ -648,8 +648,9 @@ fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
         .with_pending_state(|s| s.states.set(xdg_toplevel::State::Maximized));
 }
 
-/// A rect's edges, left/top/right/bottom, equal only bit for bit: a record
-/// nothing moved has to come back untouched, not merely close.
+/// A rect's edges, left/top/right/bottom, compared by bits: plain `==` takes
+/// `-0.0` for `0.0`, and a zero-length translate is exactly what can flip one,
+/// so only the bits show a record nothing moved came back untouched.
 #[derive(Clone, Copy, Debug)]
 struct Edges([f64; 4]);
 
