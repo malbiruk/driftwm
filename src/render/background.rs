@@ -863,10 +863,16 @@ fn init_default_shader_bg(
 
 /// True if `src` declares `uniform <type> <name>` (with optional precision
 /// qualifier). Drives the per-uniform damage gating in `update_background_element`.
+///
+/// The whole name, at every occurrence: `u_camera` is a prefix of
+/// `u_camera_velocity`, and a shader may declare the longer one first.
 fn references_uniform(src: &str, type_: &str, name: &str) -> bool {
-    ["", "lowp ", "mediump ", "highp "]
-        .iter()
-        .any(|prec| src.contains(&format!("uniform {prec}{type_} {name}")))
+    let continues_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    ["", "lowp ", "mediump ", "highp "].iter().any(|prec| {
+        let decl = format!("uniform {prec}{type_} {name}");
+        src.match_indices(&decl)
+            .any(|(at, _)| !src[at + decl.len()..].starts_with(continues_name))
+    })
 }
 
 #[cfg(test)]
@@ -902,6 +908,32 @@ mod tests {
         assert!(src.size.h < 1000.0);
         assert_eq!(src.loc.x, 0.0);
         assert!((src.loc.y - (1000.0 - src.size.h) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_uniform_matches_by_its_whole_name() {
+        let velocity_only = "uniform vec2 u_camera_velocity;\nuniform float u_zoom_velocity;\n";
+        assert!(!references_uniform(velocity_only, "vec2", "u_camera"));
+        assert!(!references_uniform(velocity_only, "float", "u_zoom"));
+        assert!(references_uniform(
+            velocity_only,
+            "vec2",
+            "u_camera_velocity"
+        ));
+        assert!(references_uniform(
+            velocity_only,
+            "float",
+            "u_zoom_velocity"
+        ));
+
+        let velocity_first = "uniform vec2 u_camera_velocity;\nuniform vec2 u_camera;\n";
+        assert!(references_uniform(velocity_first, "vec2", "u_camera"));
+
+        assert!(references_uniform(
+            "uniform float u_zoom",
+            "float",
+            "u_zoom"
+        ));
     }
 
     #[test]
