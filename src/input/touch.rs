@@ -158,10 +158,11 @@ impl DriftWm {
     ///
     /// A matched entry whose `map_to_output` is unset (or `"none"`, or names an
     /// output that isn't connected) skips the global override and runs the
-    /// auto-detect chain. The chain's last steps are best-effort guesses: a
-    /// device that reports no output tag and no physical size on a multi-output
-    /// system falls back to the internal panel even if it's an external
-    /// touchscreen. Pin such a device with an entry or the global override.
+    /// auto-detect chain, which is how an entry opts one touchscreen out of a
+    /// global pin. The chain's last steps are best-effort guesses: a device
+    /// that reports no output tag and no physical size on a multi-output system
+    /// falls back to the internal panel even if it's an external touchscreen.
+    /// Pin such a device with an entry or the global override.
     pub(crate) fn touch_output_for_device<I: InputBackend>(
         &self,
         device: &I::Device,
@@ -171,11 +172,6 @@ impl DriftWm {
     {
         let libinput_device = as_libinput_device::<I>(device);
 
-        // A `[[input.touch.devices]]` entry claims its device outright: pin to
-        // the entry's output when it exists, else run the auto-detect chain
-        // below — the global `map_to_output` no longer applies to a matched
-        // device, so an entry with `map_to_output = "none"` can opt one
-        // touchscreen out of a global pin.
         if let Some(entry) = self.config.touch.device_mapping_for(&device.name()) {
             if let Some(name) = entry.map_to_output.as_deref()
                 && let Some(o) = self.output_by_name(name)

@@ -493,9 +493,9 @@ impl Default for TrackpadSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TouchSettings {
     pub enable: bool,
-    /// Pin touch input to the output with this connector name. `None` =
-    /// auto-detect the touchscreen's output. Only needed to disambiguate
-    /// multiple identically-sized touchscreens.
+    /// Pin every touchscreen that no [`Self::devices`] entry matches to the
+    /// output with this connector name. `None` = auto-detect each
+    /// touchscreen's output.
     pub map_to_output: Option<String>,
     /// Per-device overrides (`[[input.touch.devices]]`), first match wins.
     /// A matched device never consults [`Self::map_to_output`].
