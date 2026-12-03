@@ -6,8 +6,6 @@
 //! navigation, fit, fill, and the fullscreen-exit settle so the formula cannot
 //! drift between them.
 
-use std::collections::HashMap;
-
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -27,8 +25,6 @@ pub(crate) struct DecorationUndo {
     pub opened: SnapRect,
     /// Whether the window opened without our bar.
     pub csd: bool,
-    /// Where switching back would move each neighbour that moves.
-    pub moves: HashMap<StageWindow, Point<i32, Logical>>,
 }
 
 /// Mutate the window's stored rule in place, creating it if the window has none.
@@ -177,13 +173,14 @@ impl DriftWm {
 
     /// How to capture `window`, content at `content`, for something that
     /// outlives it (a stand-in, the session file) as if its decoration toggle
-    /// had been undone first, neighbours included. `None` captures it as worn:
-    /// it carries no toggle, or the way back would be refused: it is fit or
-    /// filled.
+    /// had been undone first: the frame it wears, the frame it opened with, and
+    /// whether that one has our bar. Its neighbours follow from the one frame to
+    /// the other, through [`Self::shift_fit_cluster`] or, with nothing moved,
+    /// [`Self::cluster_shift_plan`]. `None` captures it as worn: it carries no
+    /// toggle, or the way back would be refused: it is fit or filled.
     ///
     /// The worn frame is read from the stored rule, never the decorations map,
     /// which a client tearing down may already have changed.
-    #[allow(clippy::mutable_key_type)]
     pub(crate) fn decoration_undo_plan(
         &self,
         window: &Window,
@@ -204,12 +201,10 @@ impl DriftWm {
         let opened_bar = self.opened_shows_bar(window, opened);
         let opened_frame =
             self.frame_with(content, opened_bar, Some(&applied), opened.rule.as_ref());
-        let moves = self.cluster_shift_plan(window, worn, opened_frame);
         Some(DecorationUndo {
             worn,
             opened: opened_frame,
             csd: !opened_bar,
-            moves,
         })
     }
 

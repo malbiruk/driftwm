@@ -489,16 +489,24 @@ impl DriftWm {
         #[allow(clippy::mutable_key_type)]
         let mut opened_csd: HashMap<StageWindow, bool> = HashMap::new();
         if include_live {
+            // One at a time from the bottom of the stack, each against the
+            // layout the earlier ones left, as closing the windows in turn
+            // would: a neighbour one undo moves may no longer be docked to the
+            // next.
+            let mut layout = self.all_windows_with_snap_rects();
             for window in &windows {
                 let Some((client, _)) = self.saved_live_window(window) else {
                     continue;
                 };
                 let (loc, size) = self.live_window_rect(&client);
+                let loc = loc + offsets.get(window).copied().unwrap_or_default();
                 let Some(undo) = self.decoration_undo_plan(&client, Rectangle::new(loc, size))
                 else {
                     continue;
                 };
-                for (element, shift) in undo.moves {
+                for (element, shift) in
+                    self.cluster_shift_plan(&client, undo.worn, undo.opened, &mut layout)
+                {
                     *offsets.entry(element).or_default() += shift;
                 }
                 opened_csd.insert(window.clone(), undo.csd);

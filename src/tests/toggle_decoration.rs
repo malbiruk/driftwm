@@ -15,7 +15,7 @@ use driftwm::window_ext::WindowExt as _;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
@@ -1177,11 +1177,17 @@ const RESTORE_WINDOWS: &str = "[session]\nrestore_windows = true\n";
 
 /// The session file, written while the toggle is live.
 fn saved_session(mut s: Stacked) -> Vec<SessionEntry> {
-    let (cache, dir) = (TempDir::new(), TempDir::new());
-    let path = dir.path().join("session.json");
+    let cache = TempDir::new();
     inject_cache(&mut s.f, &cache, &["p", "n"]);
-    s.f.state().session_store.path = Some(path.clone());
-    s.f.state().session_store_write_now();
+    session_file(&mut s.f)
+}
+
+/// The session file, written now.
+fn session_file(f: &mut Fixture) -> Vec<SessionEntry> {
+    let dir = TempDir::new();
+    let path = dir.path().join("session.json");
+    f.state().session_store.path = Some(path.clone());
+    f.state().session_store_write_now();
     session::read(&path).entries
 }
 
@@ -1306,4 +1312,226 @@ fn a_toggled_window_left_out_of_the_session_leaves_its_neighbour_as_it_sits() {
     client_close(&mut s.f, s.id, &s.p_surface);
 
     assert_eq!(beside_p, saved_n(&mut s.f));
+}
+
+/// Where `"d"` sits against `"c"`, with `"x"` docked above.
+enum Trio {
+    /// `"d"` to `"c"`'s right, and `"x"` spanning both.
+    SideBySide,
+    /// `"d"` below `"c"`, and `"x"` above `"c"`.
+    Chain,
+}
+
+impl Trio {
+    /// The pairs docked to each other.
+    fn docked(&self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Trio::SideBySide => &[("x", "c"), ("x", "d"), ("c", "d")],
+            Trio::Chain => &[("x", "c"), ("c", "d")],
+        }
+    }
+}
+
+/// A [`Trio`] under `restore_windows`, with `"c"` and `"d"` opened in `opened`
+/// and then toggled to `to`, `"c"` first.
+struct Toggled {
+    f: Fixture,
+    id: ClientId,
+    c_surface: ClientSurface,
+    d_surface: ClientSurface,
+    /// Resolves the three app ids for as long as the scenario runs.
+    _cache: TempDir,
+}
+
+fn toggled_trio(trio: &Trio, opened: &DecorationMode, to: &DecorationMode) -> Toggled {
+    let (mut f, id) = fixture(&format!(
+        "{RESTORE_WINDOWS}{}{}",
+        rule("c", opened),
+        rule("d", opened)
+    ));
+    let gap = f.state().config.snap_gap;
+    let c_surface = map_window(&mut f, id, "c", (400, 300));
+    let c = window_by_app_id(&mut f, "c").unwrap();
+    place_frame_at(&mut f, &c, |_| (300.0, 400.0));
+    let a = frame(&mut f, &c);
+    let d_surface = map_window(&mut f, id, "d", (400, 300));
+    let d = window_by_app_id(&mut f, "d").unwrap();
+    place_frame_at(&mut f, &d, |_| match trio {
+        Trio::SideBySide => (a.x_high + gap, a.y_low),
+        Trio::Chain => (a.x_low, a.y_high + gap),
+    });
+    let span = match trio {
+        Trio::SideBySide => frame(&mut f, &d).x_high - a.x_low,
+        Trio::Chain => a.x_high - a.x_low,
+    };
+    // Every frame here wears the same border.
+    let width = span as i32 - 2 * f.state().element_chrome(&c).border;
+    map_frame_at(&mut f, id, "x", (width as u16, 200), |own| {
+        (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
+    });
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_trio_docked(&mut f, trio, "precondition");
+
+    for window in [&c, &d] {
+        focus(&mut f, window);
+        toggle(&mut f, to);
+        tick_until_settled(&mut f);
+    }
+    assert_trio_docked(&mut f, trio, "precondition: after the toggles");
+    let cache = TempDir::new();
+    inject_cache(&mut f, &cache, &["c", "d", "x"]);
+    Toggled {
+        f,
+        id,
+        c_surface,
+        d_surface,
+        _cache: cache,
+    }
+}
+
+fn assert_trio_docked(f: &mut Fixture, trio: &Trio, when: &str) {
+    for (one, other) in trio.docked() {
+        let one = window_by_app_id(f, one).unwrap();
+        let other = window_by_app_id(f, other).unwrap();
+        assert_docked(f, &one, &other, when);
+    }
+}
+
+/// The session file after `"c"` and then `"d"` close into stand-ins.
+fn session_after_closing_in_turn(mut s: Toggled) -> Vec<SessionEntry> {
+    s.f.state().config.session.suspend_on_close = true;
+    for surface in [&s.c_surface, &s.d_surface] {
+        client_close(&mut s.f, s.id, surface);
+    }
+    // Off again before the teardown closes `"x"` into a stand-in too.
+    s.f.state().config.session.suspend_on_close = false;
+    let saved = session_file(&mut s.f);
+    let stand_ins: Vec<_> =
+        s.f.state()
+            .stage
+            .windows()
+            .filter_map(|w| w.suspended().map(|s| s.id))
+            .collect();
+    assert_eq!(
+        stand_ins.len(),
+        2,
+        "precondition: both closed into stand-ins"
+    );
+    for stand_in in stand_ins {
+        s.f.state().dismiss_suspended(stand_in);
+    }
+    saved
+}
+
+/// The frame an entry records: `position` is its visual centre in rule space.
+fn saved_frame(entry: &SessionEntry) -> SnapRect {
+    let [x, y] = entry.position;
+    let [w, h] = entry.size;
+    let corner = driftwm::canvas::rule_to_internal(x, y, Size::from((w, h)));
+    SnapRect {
+        x_low: f64::from(corner.x),
+        y_low: f64::from(corner.y),
+        x_high: f64::from(corner.x + w),
+        y_high: f64::from(corner.y + h),
+    }
+}
+
+fn assert_saved_docked(entries: &[SessionEntry], trio: &Trio, gap: f64) {
+    let frame_of = |app_id: &str| {
+        entries
+            .iter()
+            .find(|e| e.app_id == app_id)
+            .map(saved_frame)
+            .unwrap_or_else(|| panic!("{app_id} saved, got {entries:?}"))
+    };
+    for (one, other) in trio.docked() {
+        let (a, b) = (frame_of(one), frame_of(other));
+        assert_eq!(
+            frame_gap(&a, &b),
+            gap,
+            "{one} and {other} saved a gap apart"
+        );
+        assert!(
+            (a.x_low < b.x_high && b.x_low < a.x_high)
+                || (a.y_low < b.y_high && b.y_low < a.y_high),
+            "{one} and {other} saved facing each other"
+        );
+    }
+}
+
+/// What the file says of each window, by app id.
+fn saved_layout(entries: &[SessionEntry]) -> Vec<(String, [i32; 2], [i32; 2], bool)> {
+    let mut layout: Vec<_> = entries
+        .iter()
+        .map(|e| (e.app_id.clone(), e.position, e.size, e.csd))
+        .collect();
+    layout.sort();
+    layout
+}
+
+/// The save undoes each toggle as closing the windows one at a time would:
+/// planned against the live layout alone, both undos push `"x"` back by a bar
+/// and the file lifts it clear of both.
+#[test]
+fn the_session_file_saves_two_toggled_windows_as_closing_them_in_turn_leaves() {
+    let toggled = || {
+        toggled_trio(
+            &Trio::SideBySide,
+            &DecorationMode::Server,
+            &DecorationMode::Minimal,
+        )
+    };
+    let mut s = toggled();
+    let gap = s.f.state().config.snap_gap;
+
+    let saved = session_file(&mut s.f);
+
+    assert_saved_docked(&saved, &Trio::SideBySide, gap);
+    assert_eq!(
+        saved_layout(&saved),
+        saved_layout(&session_after_closing_in_turn(toggled()))
+    );
+}
+
+#[test]
+fn the_session_file_saves_two_windows_toggled_to_a_bar_as_closing_them_in_turn_leaves() {
+    let toggled = || {
+        toggled_trio(
+            &Trio::SideBySide,
+            &DecorationMode::Minimal,
+            &DecorationMode::Server,
+        )
+    };
+    let mut s = toggled();
+    let gap = s.f.state().config.snap_gap;
+
+    let saved = session_file(&mut s.f);
+
+    assert_saved_docked(&saved, &Trio::SideBySide, gap);
+    assert_eq!(
+        saved_layout(&saved),
+        saved_layout(&session_after_closing_in_turn(toggled()))
+    );
+}
+
+#[test]
+fn the_session_file_saves_a_toggled_chain_as_closing_it_in_turn_leaves() {
+    let toggled = || {
+        toggled_trio(
+            &Trio::Chain,
+            &DecorationMode::Server,
+            &DecorationMode::Minimal,
+        )
+    };
+    let mut s = toggled();
+    let gap = s.f.state().config.snap_gap;
+
+    let saved = session_file(&mut s.f);
+
+    assert_saved_docked(&saved, &Trio::Chain, gap);
+    assert_eq!(
+        saved_layout(&saved),
+        saved_layout(&session_after_closing_in_turn(toggled()))
+    );
 }
