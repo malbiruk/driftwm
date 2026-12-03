@@ -14,14 +14,21 @@ use crate::input::DecoTarget;
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Reply, Request, Response, WindowSelector};
 use crate::state::{NavZoom, StageWindow};
-use driftwm::config::Action;
+use driftwm::config::{Action, BTN_LEFT};
 use driftwm::window_ext::WindowExt;
 
-use super::input_backend::{touch_down, touch_motion, touch_up};
-use super::{
-    Fixture, adopt_last_configure, assert_widget_below, config, end_grab, map_window, motion,
-    settle, window_by_app_id,
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_to, press, release, touch_down, touch_motion,
+    touch_up,
 };
+use super::{
+    Fixture, adopt_last_configure, assert_widget_below, config, end_grab, is_activated, map_window,
+    motion, settle, window_by_app_id,
+};
+
+/// The evdev code `key_press` reports Alt as; `alt+left` is the default
+/// `move-window` binding.
+const KEY_LEFTALT: u32 = 56;
 
 fn mv(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i32, i32)>) -> Reply {
     dispatch(Request::Move { window, to }, f.state())
@@ -747,5 +754,81 @@ decoration = "server"
         f.state().stage.position_of(&nailed),
         Some(nailed_at),
         "an immovable widget stays where its rule put it"
+    );
+}
+
+/// Grabbing a movable widget raises and focuses it, but a widget never takes
+/// the `Activated` hint: an alt+left drag and a finger on its title bar both
+/// leave the hint on the window that had it.
+#[test]
+fn dragging_a_movable_widget_leaves_the_activated_hint_where_it_was() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+decoration = "server"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    map_window(&mut f, id, "widget", (200, 100));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    let widget_at = Point::from((1000, 400));
+    f.state().map_window(
+        StageWindow::Client(normal.clone()),
+        Point::from((100, 400)),
+        false,
+    );
+    f.state()
+        .map_window(StageWindow::Client(widget.clone()), widget_at, false);
+    f.state().with_output_state(|os| {
+        os.zoom = 1.0;
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom_target = None;
+    });
+    assert!(
+        is_activated(&normal) && !is_activated(&widget),
+        "setup: the normal window holds the hint"
+    );
+
+    let mouse = FakeDevice::mouse();
+    key_press(&mut f, KEY_LEFTALT);
+    pointer_to(&mut f, &mouse, Point::from((1100.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, Point::from((1200.0, 500.0)));
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTALT);
+    let dragged = f.state().stage.position_of(&widget).unwrap();
+    assert_ne!(dragged, widget_at, "setup: alt+left dragged the widget");
+    assert!(
+        !is_activated(&widget),
+        "the alt+left drag left the widget unactivated"
+    );
+    assert!(
+        is_activated(&normal),
+        "the alt+left drag left the hint on the normal window"
+    );
+
+    let bar = Point::from((dragged.x as f64 + 40.0, dragged.y as f64 - 6.0));
+    touch_down(&mut f, bar, 0);
+    touch_motion(&mut f, Point::from((bar.x + 120.0, bar.y + 60.0)), 0);
+    touch_up(&mut f, 0);
+    assert_ne!(
+        f.state().stage.position_of(&widget),
+        Some(dragged),
+        "setup: the finger dragged the widget's title bar"
+    );
+    assert!(
+        !is_activated(&widget),
+        "the title-bar drag left the widget unactivated"
+    );
+    assert!(
+        is_activated(&normal),
+        "the title-bar drag left the hint on the normal window"
     );
 }

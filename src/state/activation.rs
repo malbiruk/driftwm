@@ -6,6 +6,8 @@
 //! early splits that batch — hence the `set_activated_exclusive` /
 //! `activate_riding_batch` pair over one shared implementation.
 
+use driftwm::window_ext::WindowExt;
+
 use super::{DriftWm, StageWindow};
 
 impl DriftWm {
@@ -38,11 +40,16 @@ impl DriftWm {
     /// — flushing a still-pending toplevel would force that configure out early,
     /// splitting the batched first-commit send. `flush_target` is false when a
     /// following send will carry the target's hint itself. Stand-ins never
-    /// activate (`set_activated` no-ops, no toplevel), so they stay quiet.
+    /// activate (`set_activated` no-ops, no toplevel), so they stay quiet. A
+    /// widget target changes no hint at all: widgets never activate, and
+    /// grabbing one by hand leaves the hint on the window that had it.
     fn activate_exclusive<Q>(&self, target: &Q, flush_target: bool)
     where
         StageWindow: PartialEq<Q>,
     {
+        if self.stage.windows().any(|w| w == target && w.is_widget()) {
+            return;
+        }
         for w in self.stage.windows() {
             if !w.set_activated(w == target) {
                 continue;
