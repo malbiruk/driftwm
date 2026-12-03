@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::output::Output;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::{DriftWm, output_logical_size, output_state};
 
@@ -18,6 +18,98 @@ use super::{DriftWm, output_logical_size, output_state};
 pub(crate) struct EdgePanDelay {
     pub(crate) edges: u8,
     pub(crate) entered_at: Instant,
+}
+
+/// The edge-pan curve window drags and the bare cursor share, for a screen
+/// position within `zone` px of an edge of `area`. The pan eases in from 0 at
+/// the zone's inner boundary to `speed_max` at the edge: each axis pushes away
+/// from its edge in proportion to its own depth into the zone, times a speed
+/// that rises quadratically from `speed_min` with the nearest edge's depth, and
+/// a diagonal is capped at that speed. `None` outside the zone, and for a zone
+/// of 0 or less.
+pub(crate) fn edge_pan_velocity(
+    screen_pos: Point<f64, Logical>,
+    area: Rectangle<f64, Logical>,
+    zone: f64,
+    speed_min: f64,
+    speed_max: f64,
+) -> Option<Point<f64, Logical>> {
+    // Every depth below divides by the zone: at 0 a position past the edge comes
+    // out NaN, and nothing between here and the camera filters it.
+    if zone <= 0.0 {
+        return None;
+    }
+
+    let dist_left = screen_pos.x - area.loc.x;
+    let dist_right = (area.loc.x + area.size.w) - screen_pos.x;
+    let dist_top = screen_pos.y - area.loc.y;
+    let dist_bottom = (area.loc.y + area.size.h) - screen_pos.y;
+    let min_dist = dist_left.min(dist_right).min(dist_top).min(dist_bottom);
+
+    if min_dist >= zone {
+        return None;
+    }
+
+    // Depth into the zone: 0.0 at boundary, 1.0 at the area's edge
+    let t = ((zone - min_dist) / zone).clamp(0.0, 1.0);
+    // Quadratic ramp — gentle start, fast finish
+    let speed = speed_min + (speed_max - speed_min) * t * t;
+
+    // Direction: push away from the nearest edge(s)
+    let mut vx = 0.0;
+    let mut vy = 0.0;
+    if dist_left < zone {
+        vx -= speed * ((zone - dist_left) / zone);
+    }
+    if dist_right < zone {
+        vx += speed * ((zone - dist_right) / zone);
+    }
+    if dist_top < zone {
+        vy -= speed * ((zone - dist_top) / zone);
+    }
+    if dist_bottom < zone {
+        vy += speed * ((zone - dist_bottom) / zone);
+    }
+
+    // Normalize diagonal so it doesn't go √2 faster
+    let len = (vx * vx + vy * vy).sqrt();
+    if len > speed {
+        vx = vx / len * speed;
+        vy = vy / len * speed;
+    }
+
+    Some(Point::from((vx, vy)))
+}
+
+/// Edge-pan velocity for the bare cursor: the window drag's ramp across `zone`
+/// px of the *usable* area (output minus layer-shell exclusive zones).
+/// Measuring from the usable area rather than the raw output keeps the zone
+/// reachable below a bar that reserves an exclusive zone — against the raw
+/// output, a bar taller than `zone` swallows that edge's zone entirely and
+/// panning toward it becomes impossible. `None` outside the usable area or the
+/// zone.
+pub(crate) fn cursor_edge_pan_velocity(
+    screen_pos: Point<f64, Logical>,
+    usable: Rectangle<i32, Logical>,
+    zone: f64,
+    speed_min: f64,
+    speed_max: f64,
+) -> Option<Point<f64, Logical>> {
+    let usable = usable.to_f64();
+    let usable_right = usable.loc.x + usable.size.w;
+    let usable_bottom = usable.loc.y + usable.size.h;
+
+    // Outside the usable area (e.g. over a bar's reserved space) the distances
+    // go negative, which would read as "even deeper in the zone" and pan.
+    if screen_pos.x < usable.loc.x
+        || screen_pos.x > usable_right
+        || screen_pos.y < usable.loc.y
+        || screen_pos.y > usable_bottom
+    {
+        return None;
+    }
+
+    edge_pan_velocity(screen_pos, usable, zone, speed_min, speed_max)
 }
 
 impl DriftWm {
@@ -187,6 +279,113 @@ impl DriftWm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MIN: f64 = 4.0;
+    const MAX: f64 = 10.0;
+    const ZONE: f64 = 100.0;
+
+    fn usable() -> Rectangle<i32, Logical> {
+        Rectangle::new((0, 0).into(), (1000, 800).into())
+    }
+
+    fn speed_at(x: f64, y: f64) -> Option<f64> {
+        let v = cursor_edge_pan_velocity(Point::from((x, y)), usable(), ZONE, MIN, MAX)?;
+        Some(v.x.hypot(v.y))
+    }
+
+    /// Closed form for a single edge at depth `t` into the zone.
+    fn single_edge(t: f64) -> f64 {
+        t * (MIN + (MAX - MIN) * t * t)
+    }
+
+    #[test]
+    fn cursor_pan_starts_from_nothing_at_the_zone_boundary() {
+        let speed = speed_at(ZONE - 0.01, 400.0).unwrap();
+        assert!(speed < 1e-3, "speed {speed}");
+    }
+
+    #[test]
+    fn cursor_pan_halfway_into_the_zone_follows_the_ramp() {
+        let speed = speed_at(ZONE / 2.0, 400.0).unwrap();
+        assert!((speed - single_edge(0.5)).abs() < 1e-9, "speed {speed}");
+    }
+
+    #[test]
+    fn cursor_pan_at_the_edge_is_speed_max() {
+        let speed = speed_at(0.0, 400.0).unwrap();
+        assert!((speed - MAX).abs() < 1e-9, "speed {speed}");
+    }
+
+    #[test]
+    fn cursor_pan_never_slows_as_the_cursor_goes_deeper() {
+        let mut previous = 0.0;
+        for step in 0..=100 {
+            let x = ZONE - ZONE * step as f64 / 100.0;
+            let speed = speed_at(x, 400.0).unwrap_or(0.0);
+            assert!(speed >= previous, "x {x}: {speed} < {previous}");
+            previous = speed;
+        }
+    }
+
+    #[test]
+    fn cursor_pan_in_the_corner_apex_equals_the_edge_apex() {
+        let speed = speed_at(0.0, 0.0).unwrap();
+        assert!((speed - MAX).abs() < 1e-9, "speed {speed}");
+    }
+
+    #[test]
+    fn cursor_pan_never_exceeds_speed_max_anywhere_in_the_zone() {
+        for xi in 0..=100 {
+            for yi in 0..=100 {
+                let (x, y) = (ZONE * xi as f64 / 100.0, ZONE * yi as f64 / 100.0);
+                if let Some(speed) = speed_at(x, y) {
+                    assert!(speed <= MAX + 1e-9, "({x}, {y}): {speed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_pan_measures_the_zone_from_a_top_bars_edge() {
+        let usable = Rectangle::new((0, 40).into(), (1000, 760).into());
+        // 50 px below the usable top: halfway into the zone.
+        let v =
+            cursor_edge_pan_velocity(Point::from((500.0, 90.0)), usable, ZONE, MIN, MAX).unwrap();
+        assert!((v.y + single_edge(0.5)).abs() < 1e-9, "velocity {v:?}");
+    }
+
+    #[test]
+    fn cursor_pan_measures_the_zone_from_a_left_bars_edge() {
+        let usable = Rectangle::new((60, 0).into(), (940, 800).into());
+        let v =
+            cursor_edge_pan_velocity(Point::from((110.0, 400.0)), usable, ZONE, MIN, MAX).unwrap();
+        assert!((v.x + single_edge(0.5)).abs() < 1e-9, "velocity {v:?}");
+    }
+
+    #[test]
+    fn cursor_over_a_bar_outside_the_usable_area_does_not_pan() {
+        let usable = Rectangle::new((0, 40).into(), (1000, 760).into());
+        let v = cursor_edge_pan_velocity(Point::from((500.0, 10.0)), usable, ZONE, MIN, MAX);
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn cursor_pan_with_a_zero_zone_never_pans() {
+        let v = cursor_edge_pan_velocity(Point::from((0.0, 400.0)), usable(), 0.0, MIN, MAX);
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn shared_pan_with_a_zero_zone_and_a_position_off_the_area_is_none_not_nan() {
+        let area = Rectangle::from_size((1000.0, 800.0).into());
+        let v = edge_pan_velocity(Point::from((-5.0, 400.0)), area, 0.0, MIN, MAX);
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn cursor_pan_stops_just_past_the_zone() {
+        assert_eq!(speed_at(ZONE + 0.01, 400.0), None);
+    }
 
     #[test]
     fn edge_pan_delay_only_covers_shared_vertical_segment() {

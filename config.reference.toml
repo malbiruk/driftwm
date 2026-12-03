@@ -205,10 +205,12 @@
 
 [navigation.edge_pan]
 # zone = 100.0                # activation zone width (px from viewport edge)
-# speed_min = 4.0             # px/frame at zone boundary
-# speed_max = 10.0            # px/frame at viewport edge
+# speed_min = 4.0             # px/frame: raises the speed inside the zone;
+                              # the pan starts from 0 at its inner boundary
+# speed_max = 10.0            # px/frame at the viewport edge (the usable
+                              # area's edge, for the bare cursor)
 # cursor_pan = false          # also pan when the bare cursor touches an edge
-# cursor_zone = 20.0          # bare-cursor zone (px); pans at speed_max
+# cursor_zone = 20.0          # bare-cursor zone (px), with a window drag's ramp
 # latency_ms = 120            # delay before panning at an edge shared with
                               # another monitor (0 = none)
 

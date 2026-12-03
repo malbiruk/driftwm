@@ -47,6 +47,7 @@ mod window_lifecycle;
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::{CursorFrames, CursorState};
 use edge_pan::EdgePanDelay;
+pub(crate) use edge_pan::{cursor_edge_pan_velocity, edge_pan_velocity};
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;

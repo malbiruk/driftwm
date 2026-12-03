@@ -38,7 +38,9 @@ use self::constraint::{
     ConstraintKind, activate_constraint, deactivate_constraint, find_constraint,
 };
 use crate::decorations::{DecorationHit, DecorationKey};
-use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
+use crate::state::{
+    DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow, cursor_edge_pan_velocity,
+};
 use driftwm::canvas::{
     CanvasPos, ScreenPos, clamp_to_output, screen_space_focus_loc, screen_to_canvas,
 };
@@ -117,65 +119,6 @@ pub(crate) type DispatchedMotion = (
     Option<(FocusTarget, Point<f64, Logical>)>,
     Point<f64, Logical>,
 );
-
-/// Constant-speed edge-pan velocity for the bare cursor: a steady glide
-/// whenever the cursor sits within `zone` px of an edge of the *usable* area
-/// (output minus layer-shell exclusive zones), directed away from the edge(s)
-/// it's near. Measuring from the usable area rather than the raw output keeps
-/// the pan zone reachable below a bar that reserves an exclusive zone — against
-/// the raw output, a bar taller than `zone` swallows that edge's zone entirely
-/// and panning toward it becomes impossible. Unlike the window-drag joystick
-/// curve, the magnitude does not ramp with depth — so the speed stays the same
-/// no matter how hard the cursor is pushed into the edge. Diagonals are
-/// normalized so a corner doesn't pan √2 faster. Returns `None` outside the
-/// zone.
-fn cursor_edge_pan_velocity(
-    screen_pos: Point<f64, Logical>,
-    usable: smithay::utils::Rectangle<i32, Logical>,
-    zone: f64,
-    speed: f64,
-) -> Option<Point<f64, Logical>> {
-    let usable_x = usable.loc.x as f64;
-    let usable_y = usable.loc.y as f64;
-    let usable_right = usable_x + usable.size.w as f64;
-    let usable_bottom = usable_y + usable.size.h as f64;
-
-    // Outside the usable area (e.g. over a bar's reserved space) the distances
-    // below go negative, which would read as "even deeper in the zone" and pan.
-    if screen_pos.x < usable_x
-        || screen_pos.x > usable_right
-        || screen_pos.y < usable_y
-        || screen_pos.y > usable_bottom
-    {
-        return None;
-    }
-
-    let dist_left = screen_pos.x - usable_x;
-    let dist_right = usable_right - screen_pos.x;
-    let dist_top = screen_pos.y - usable_y;
-    let dist_bottom = usable_bottom - screen_pos.y;
-
-    let mut vx: f64 = 0.0;
-    let mut vy: f64 = 0.0;
-    if dist_left < zone {
-        vx -= 1.0;
-    }
-    if dist_right < zone {
-        vx += 1.0;
-    }
-    if dist_top < zone {
-        vy -= 1.0;
-    }
-    if dist_bottom < zone {
-        vy += 1.0;
-    }
-
-    let len = (vx * vx + vy * vy).sqrt();
-    if len == 0.0 {
-        return None;
-    }
-    Some(Point::from((vx / len * speed, vy / len * speed)))
-}
 
 /// Map an absolute-position event into `output`-local screen space, honouring
 /// the output's rotation.
@@ -1609,9 +1552,7 @@ impl DriftWm {
     /// it. (A per-motion latch goes stale the instant the cursor stops, so a
     /// resting cursor would keep whatever speed the last motion event sampled,
     /// while a continuously-pushed one stays at full speed: pushing felt
-    /// faster.) The speed is constant within the zone, not ramped by depth, so
-    /// pushing deeper never speeds it up either — a steady glide, like a game's
-    /// screen-edge scroll.
+    /// faster.)
     ///
     /// Only the output the cursor is on is ever armed; every other output is
     /// disarmed, so a monitor the cursor leaves stops panning immediately
@@ -1696,6 +1637,7 @@ impl DriftWm {
             screen_pos,
             usable,
             self.config.edge_pan_cursor_zone,
+            self.config.edge_pan_min,
             self.config.edge_pan_max,
         );
         self.update_edge_pan_request(&output, velocity, screen_pos);
