@@ -410,7 +410,7 @@ impl DriftWm {
     /// Move `window`'s snap cluster, found around `from`, so it sits around `to`
     /// instead, the members' slide waiting on `waits_for`'s resize.
     /// Returns whether any cluster member moved.
-    fn shift_fit_cluster(
+    pub(super) fn shift_fit_cluster(
         &mut self,
         window: &Window,
         from: driftwm::layout::snap::SnapRect,

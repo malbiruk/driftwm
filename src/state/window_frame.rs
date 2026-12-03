@@ -13,7 +13,8 @@ use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::Chrome;
-use driftwm::window_ext::WindowExt;
+use driftwm::config::{AppliedWindowRule, DecorationMode, OpenedDecoration};
+use driftwm::window_ext::{WindowExt, decoration_mode_to_wire};
 
 use super::{DriftWm, StageWindow};
 
@@ -51,102 +52,111 @@ impl DriftWm {
             .map_or(0, |_| self.config.decorations.title_bar_height)
     }
 
-    /// Hide or show `window`'s driftwm title bar by flipping its decoration
-    /// between `server` and `minimal`: the bar goes, the border, corners and
-    /// shadow stay. Both are `ServerSide` on the wire, so the client is not told.
-    /// The content keeps its place; the bar is drawn above it.
-    ///
-    /// Left alone: a window that negotiated client-side decoration or draws no
-    /// chrome (`client` / `none`), so an app that negotiated its own header bar
-    /// never gets a second one. The override is written into the window's stored rule, so it is
-    /// not saved with the session and is gone when the window closes.
-    pub fn toggle_window_titlebar(&mut self, window: &Window) {
+    /// Switch `window` to `mode`, or back to the mode it opened with when it is
+    /// already shown in `mode`. All three modes the action takes are
+    /// `ServerSide` on the wire, so the client is not told. The content keeps its
+    /// canvas position and size while the frame around it changes, so a snapped
+    /// window's cluster follows the frame. The switch is written into the stored
+    /// rule: it lasts until the window closes and is never saved with the session.
+    pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
             return;
         };
-        if window
-            .toplevel()
-            .is_some_and(|t| t.with_pending_state(|s| s.decoration_mode) == Some(Mode::ClientSide))
+        let current = self.shown_decoration_mode(window, &surface);
+        if current == DecorationMode::Client || mode == DecorationMode::Client {
+            return;
+        }
+        let applied = driftwm::config::applied_rule(&surface);
+        let opened = applied
+            .as_ref()
+            .and_then(|r| r.opened_decoration.clone())
+            .unwrap_or_else(|| OpenedDecoration {
+                mode: current.clone(),
+                rule: applied.as_ref().and_then(|r| r.decoration.clone()),
+            });
+        let new = if current == mode {
+            opened.mode.clone()
+        } else {
+            mode
+        };
+        if new == current {
+            return;
+        }
+        let shows_bar = new == DecorationMode::Server;
+        // An app that asked to draw its own title bar would show two. One that
+        // opened with ours can always have it back.
+        if shows_bar
+            && opened.mode != DecorationMode::Server
+            && window.toplevel().is_some_and(|t| {
+                t.with_pending_state(|s| s.decoration_mode) == Some(Mode::ClientSide)
+            })
         {
             return;
         }
-        let key = crate::decorations::DecorationKey::Surface(surface.id());
-        let applied = driftwm::config::applied_rule(&surface);
-        let mode = driftwm::config::effective_decoration_mode(
-            applied.as_ref().and_then(|r| r.decoration.as_ref()),
-            &self.config.decorations.default_mode,
-        );
-        let has_bar = self.decorations.contains_key(&key);
-
-        let new_mode = match (has_bar, mode) {
-            (true, _) => driftwm::config::DecorationMode::Minimal,
-            (false, driftwm::config::DecorationMode::Minimal) => {
-                driftwm::config::DecorationMode::Server
-            }
-            _ => return,
-        };
-
         // A bar needs a sized window; bail before the rule write so the rule
         // and the decorations map cannot disagree.
         let width = window.geometry().size.w;
-        if !has_bar && width <= 0 {
+        if shows_bar && width <= 0 {
             return;
         }
-        update_applied_rule(&surface, |r| r.decoration = Some(new_mode));
 
-        if has_bar {
-            self.decorations.remove(&key);
-        } else {
+        let element = StageWindow::Client(window.clone());
+        let old_rect = self.snap_rect_for(&element);
+        let back_to_opened = new == opened.mode;
+        update_applied_rule(&surface, |r| {
+            if back_to_opened {
+                r.decoration = opened.rule;
+                r.opened_decoration = None;
+            } else {
+                r.decoration = Some(new);
+                r.opened_decoration = Some(opened);
+            }
+        });
+
+        let key = crate::decorations::DecorationKey::Surface(surface.id());
+        if shows_bar {
             self.decorations.insert(
-                key,
+                key.clone(),
                 crate::decorations::WindowDecoration::new(width, true, &self.config.decorations),
             );
+        } else {
+            self.decorations.remove(&key);
         }
-        self.chrome_changed(window, &surface);
-    }
-
-    /// Hide or show `window`'s border, drop shadow and corner clip together, so
-    /// it draws as the bare client surface; again to restore whatever its rule and
-    /// `[decorations]` say. The title bar is separate (`toggle-titlebar`).
-    ///
-    /// Applies to a `client`-decorated window too, since the compositor draws
-    /// those three around it as well. Left alone for `decoration = "none"`, which
-    /// already has none of them. The flag lives on the window's stored rule, so
-    /// it is not saved with the session and is gone when the window closes.
-    pub fn toggle_window_borders(&mut self, window: &Window) {
-        let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
-            return;
-        };
-        let applied = driftwm::config::applied_rule(&surface);
-        let mode = driftwm::config::effective_decoration_mode(
-            applied.as_ref().and_then(|r| r.decoration.as_ref()),
-            &self.config.decorations.default_mode,
-        );
-        if matches!(mode, driftwm::config::DecorationMode::None) {
-            return;
-        }
-        let hidden = applied.is_some_and(|r| r.borders_hidden);
-
-        update_applied_rule(&surface, |r| r.borders_hidden = !hidden);
-        self.chrome_changed(window, &surface);
-    }
-
-    /// Bookkeeping after a toggle changed what the frame is made of. The frame
-    /// size changed, so the cached snap rect is refreshed; neighbours in a snap
-    /// cluster are not re-snapped. A window without a bar has its corners clipped
-    /// by the compositor, so the opaque-region carve follows the new radius.
-    fn chrome_changed(&mut self, window: &Window, surface: &WlSurface) {
-        let key = crate::decorations::DecorationKey::Surface(surface.id());
-        // Drop the cached border/shadow elements; they are rebuilt on demand.
         self.render.border_cache.remove(&key);
         self.render.shadow_cache.remove(&key);
-        if !self.decorations.contains_key(&key) {
-            self.trim_opaque_corners(surface);
+
+        if let Some(old_rect) = old_rect
+            && let Some(new_rect) = self.snap_rect_for(&element)
+        {
+            self.shift_fit_cluster(window, old_rect, new_rect, None);
         }
-        self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
+        self.refresh_stable_snap_rect(&element);
+        // The session saves whether a window wears our bar.
+        self.session_store_mark_dirty();
         self.mark_all_dirty();
+    }
+
+    /// The decoration mode `window` is shown in. The bar on screen decides
+    /// `server` (see [`Self::element_chrome`]): a `decoration = "server"` window
+    /// whose app asks for client-side decoration after mapping keeps our bar,
+    /// and reading the wire mode instead would call it `client`. Without a bar,
+    /// the mode resolves as it did at mapping, the rule now carrying any earlier
+    /// switch.
+    fn shown_decoration_mode(&self, window: &Window, surface: &WlSurface) -> DecorationMode {
+        if self
+            .decorations
+            .contains_key(&crate::decorations::DecorationKey::Surface(surface.id()))
+        {
+            return DecorationMode::Server;
+        }
+        match self.mapping_decoration_mode(window, driftwm::config::applied_rule(surface).as_ref())
+        {
+            // No bar on screen: the frame is a minimal one, whatever it is called.
+            DecorationMode::Server => DecorationMode::Minimal,
+            m => m,
+        }
     }
 
     /// Border width for an element with no surface to resolve a per-rule
@@ -199,6 +209,37 @@ impl DriftWm {
             return Chrome::NONE;
         }
         self.element_chrome(w)
+    }
+
+    /// The mode a window resolves to: its rule, else its xdg-decoration
+    /// negotiation, else `[decorations] default_mode`. It reads the current wire
+    /// mode, so after mapping it reflects what the client has negotiated since.
+    pub(crate) fn mapping_decoration_mode(
+        &self,
+        window: &Window,
+        rule: Option<&AppliedWindowRule>,
+    ) -> DecorationMode {
+        if let Some(m) = rule.and_then(|r| r.decoration.as_ref()) {
+            m.clone()
+        } else if let Some(toplevel) = window.toplevel() {
+            use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+            let negotiated = toplevel.with_pending_state(|s| s.decoration_mode);
+            let default = &self.config.decorations.default_mode;
+            let default_wire = decoration_mode_to_wire(default);
+            // Client accepted what we advertised: keep full
+            // DecorationMode (Minimal / None both map to
+            // ServerSide on the wire and would otherwise be
+            // lost in a round-trip).
+            match negotiated {
+                None => default.clone(),
+                Some(w) if w == default_wire => default.clone(),
+                Some(Mode::ServerSide) => DecorationMode::Server,
+                Some(Mode::ClientSide) => DecorationMode::Client,
+                _ => default.clone(),
+            }
+        } else {
+            self.config.decorations.default_mode.clone()
+        }
     }
 
     /// The chrome a window is about to wear, for the commit that maps it: its

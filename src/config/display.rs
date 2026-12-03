@@ -43,6 +43,17 @@ impl fmt::Display for TrackpadState {
     }
 }
 
+impl fmt::Display for DecorationMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            DecorationMode::Client => "client",
+            DecorationMode::Server => "server",
+            DecorationMode::Minimal => "minimal",
+            DecorationMode::None => "none",
+        })
+    }
+}
+
 impl fmt::Display for Action {
     /// Exhaustive on purpose: a new `Action` variant fails to compile here until
     /// it is given its config spelling.
@@ -82,8 +93,7 @@ impl fmt::Display for Action {
             Action::SendCursorToOutput(d) => write!(f, "send-cursor-to-output {d}"),
             Action::FocusCenter => f.write_str("focus-center"),
             Action::TogglePinToScreen => f.write_str("toggle-pin-to-screen"),
-            Action::ToggleTitlebar => f.write_str("toggle-titlebar"),
-            Action::ToggleBorders => f.write_str("toggle-borders"),
+            Action::ToggleDecoration(mode) => write!(f, "toggle-decoration {mode}"),
             Action::SwitchLayout(target) => write!(f, "switch-layout {target}"),
             Action::ReloadConfig => f.write_str("reload-config"),
             Action::ToggleCursorPan => f.write_str("toggle-cursor-pan"),

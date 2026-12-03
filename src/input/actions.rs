@@ -1,6 +1,7 @@
 use smithay::{
     desktop::Window,
     input::keyboard::Layout,
+    reexports::wayland_server::Resource,
     utils::{Logical, Point, Size},
     wayland::seat::WaylandFocus,
 };
@@ -727,14 +728,9 @@ impl DriftWm {
             Action::TogglePinToScreen => {
                 self.toggle_pin_to_screen();
             }
-            Action::ToggleTitlebar => {
-                if let Some(window) = self.chrome_toggle_target() {
-                    self.toggle_window_titlebar(&window);
-                }
-            }
-            Action::ToggleBorders => {
-                if let Some(window) = self.chrome_toggle_target() {
-                    self.toggle_window_borders(&window);
+            Action::ToggleDecoration(mode) => {
+                if let Some(window) = self.decoration_toggle_target() {
+                    self.toggle_window_decoration(&window, mode.clone());
                 }
             }
             Action::ReloadConfig => {
@@ -800,20 +796,27 @@ impl DriftWm {
         }
     }
 
-    /// The window `toggle-titlebar` / `toggle-borders` act on: the focused one.
-    /// Fit, fill and widget windows are left alone: their geometry was computed
-    /// against the chrome they have now (or is rule-defined), and nothing here
-    /// would redo it.
-    fn chrome_toggle_target(&self) -> Option<smithay::desktop::Window> {
+    /// The window `toggle-decoration` acts on: the focused one, unless its
+    /// frame is not its own to change. A fit, fill or fullscreen window (or one
+    /// queued for it) was sized against the chrome it has now, and nothing here
+    /// would redo that; a widget's chrome is its rule's. A window not placed yet
+    /// would have the switch dropped when its placement rewrites the stored
+    /// rule, and one still settling an exit would be moved again by the owed
+    /// recenter, measured against the new bar.
+    fn decoration_toggle_target(&self) -> Option<Window> {
         self.focused_window().filter(|w| {
-            let pending = w.wl_surface().is_some_and(|s| {
-                self.pending_fit.contains(&*s) || self.pending_fullscreen.contains_key(&*s)
-            });
-            !pending
+            let Some(s) = w.wl_surface() else {
+                return false;
+            };
+            !w.is_widget()
                 && !self.is_window_fullscreen(w)
                 && !self.stage.is_fit(w)
                 && !self.stage.is_fill(w)
-                && !w.is_widget()
+                && !self.pending_fit.contains(&*s)
+                && !self.pending_fullscreen.contains_key(&*s)
+                && !self.queues_geometry_request(&s)
+                && !self.pending_recenter.contains_key(&s.id())
+                && !crate::state::owes_a_configured_size(w)
         })
     }
 

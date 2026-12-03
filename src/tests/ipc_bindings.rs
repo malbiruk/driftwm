@@ -363,6 +363,8 @@ fn every_action_spelling_is_listed_as_written_and_loads_back() {
         "switch-layout 2",
         "set-trackpad on",
         "set-trackpad off",
+        "toggle-decoration server",
+        "toggle-decoration none",
     ];
     let actions: Vec<&str> = ACTION_NAMES
         .iter()

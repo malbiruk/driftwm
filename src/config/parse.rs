@@ -216,8 +216,27 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             Ok(Action::SwitchLayout(target))
         }
         "toggle-pin-to-screen" => Ok(Action::TogglePinToScreen),
-        "toggle-titlebar" => Ok(Action::ToggleTitlebar),
-        "toggle-borders" => Ok(Action::ToggleBorders),
+        "toggle-decoration" => {
+            let mode = match arg {
+                None => {
+                    return Err("toggle-decoration requires server, minimal, or none".to_string());
+                }
+                Some(a) if a.eq_ignore_ascii_case("server") => DecorationMode::Server,
+                Some(a) if a.eq_ignore_ascii_case("minimal") => DecorationMode::Minimal,
+                Some(a) if a.eq_ignore_ascii_case("none") => DecorationMode::None,
+                Some(a) if a.eq_ignore_ascii_case("client") => {
+                    return Err("toggle-decoration: a window can't be switched to client, \
+                         because the app draws its own title bar; use server, minimal, or none"
+                        .to_string());
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "toggle-decoration: expected server, minimal, or none, got '{other}'"
+                    ));
+                }
+            };
+            Ok(Action::ToggleDecoration(mode))
+        }
         "reload-config" => Ok(Action::ReloadConfig),
         "toggle-cursor-pan" => Ok(Action::ToggleCursorPan),
         "set-trackpad" => {
@@ -273,11 +292,10 @@ pub const ACTION_NAMES: &[(&str, &str)] = &[
     ("spawn", "spawn foo"),
     ("suspend-window", "suspend-window"),
     ("switch-layout", "switch-layout next"),
-    ("toggle-borders", "toggle-borders"),
     ("toggle-cursor-pan", "toggle-cursor-pan"),
+    ("toggle-decoration", "toggle-decoration minimal"),
     ("toggle-fullscreen", "toggle-fullscreen"),
     ("toggle-pin-to-screen", "toggle-pin-to-screen"),
-    ("toggle-titlebar", "toggle-titlebar"),
     ("zoom-in", "zoom-in"),
     ("zoom-out", "zoom-out"),
     ("zoom-reset", "zoom-reset"),
@@ -666,8 +684,7 @@ mod tests {
             Action::SendCursorToOutput(_) => "send-cursor-to-output",
             Action::FocusCenter => "focus-center",
             Action::TogglePinToScreen => "toggle-pin-to-screen",
-            Action::ToggleTitlebar => "toggle-titlebar",
-            Action::ToggleBorders => "toggle-borders",
+            Action::ToggleDecoration(_) => "toggle-decoration",
             Action::SwitchLayout(_) => "switch-layout",
             Action::ReloadConfig => "reload-config",
             Action::ToggleCursorPan => "toggle-cursor-pan",
@@ -761,6 +778,39 @@ mod tests {
         );
         assert!(parse_action("set-trackpad maybe").is_err());
         assert!(parse_action("set-trackpad").is_err());
+    }
+
+    #[test]
+    fn toggle_decoration_takes_the_three_server_side_modes() {
+        assert_eq!(
+            parse_action("toggle-decoration server"),
+            Ok(Action::ToggleDecoration(DecorationMode::Server))
+        );
+        assert_eq!(
+            parse_action("toggle-decoration Minimal"),
+            Ok(Action::ToggleDecoration(DecorationMode::Minimal))
+        );
+        assert_eq!(
+            parse_action("toggle-decoration none"),
+            Ok(Action::ToggleDecoration(DecorationMode::None))
+        );
+    }
+
+    #[test]
+    fn toggle_decoration_refuses_client_and_a_missing_or_unknown_mode() {
+        let client = parse_action("toggle-decoration client").unwrap_err();
+        assert!(
+            client.contains("own title bar"),
+            "the refusal says why client is out: {client}"
+        );
+        assert_eq!(
+            parse_action("toggle-decoration"),
+            Err("toggle-decoration requires server, minimal, or none".into())
+        );
+        assert_eq!(
+            parse_action("toggle-decoration bare"),
+            Err("toggle-decoration: expected server, minimal, or none, got 'bare'".into())
+        );
     }
 
     #[test]
