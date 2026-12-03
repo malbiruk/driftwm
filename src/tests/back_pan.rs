@@ -1516,6 +1516,37 @@ fn a_move_drag_on_a_fullscreen_window_pinned_before_moves_the_pin() {
     assert_eq!(client_buttons(&mut f, under_id), Vec::new());
 }
 
+/// The fullscreen window a bare move pressed on closes during the hold, which
+/// restores the view. The drag must not take the window the restored canvas
+/// shows under the press point, which was never pressed on.
+#[test]
+fn a_fullscreen_window_closed_during_the_hold_starts_no_drag() {
+    let (mut f, id, window) = browser(MIDDLE_MOVES, 1.0);
+    let (under_id, under) = window_at(&mut f, "under", (0, 0));
+    hold_view(&mut f, 1.0);
+    let output = f.state().active_output().unwrap();
+    f.state().enter_fullscreen(&window, Some(output));
+    f.double_roundtrip(id);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), ON_FULLSCREEN.into());
+    f.client(id).state.pointer_buttons.clear();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    let surface = f.client(id).state.windows[0].surface.clone();
+    f.client(id).window(&surface).destroy();
+    f.double_roundtrip(id);
+    assert!(
+        !f.state().is_fullscreen(),
+        "precondition: the close restored the view"
+    );
+    nudge(&mut f, 20.0);
+    assert!(!grabbed(&mut f), "no drag starts for a closed window");
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+
+    assert_eq!(window_pos(&mut f, &under), Point::from((0, 0)));
+    assert_eq!(client_buttons(&mut f, under_id), Vec::new());
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
 /// A pan held from a fullscreen window is no press on empty canvas, so it
 /// never clears the keyboard focus. The output's edge can stop a drag past
 /// the slop inside the pan's own click distance, where such a press would.

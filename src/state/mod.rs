@@ -231,18 +231,24 @@ pub enum BindingDrag {
         from_empty_canvas: bool,
     },
     Navigate(fn(Direction) -> Action),
-    /// A drag pressed over a fullscreen window: its target is found at the
-    /// press point once the output has left fullscreen.
-    Unresolved(MouseAction),
+    /// A drag pressed over the fullscreen `window`: its target is found at the
+    /// press point once the output has left fullscreen. `window` is not that
+    /// target, only what the press was on: closed or suspended during the
+    /// hold, it takes the press with it.
+    Unresolved {
+        action: MouseAction,
+        window: Window,
+    },
 }
 
 impl BindingDrag {
     pub fn window(&self) -> Option<&Window> {
         match self {
-            Self::Move { window, .. } | Self::Resize { window, .. } | Self::PinnedMove(window) => {
-                Some(window)
-            }
-            Self::Pan { .. } | Self::Navigate(_) | Self::Unresolved(_) => None,
+            Self::Move { window, .. }
+            | Self::Resize { window, .. }
+            | Self::PinnedMove(window)
+            | Self::Unresolved { window, .. } => Some(window),
+            Self::Pan { .. } | Self::Navigate(_) => None,
         }
     }
 }

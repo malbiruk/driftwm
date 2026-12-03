@@ -410,8 +410,10 @@ impl DriftWm {
                         if action.is_drag() && config::Modifiers::from_state(&mods).is_empty() =>
                     {
                         // Over a layer, the layer branch below holds it.
-                        if !self.pointer_over_layer {
-                            let drag = BindingDrag::Unresolved(action);
+                        if !self.pointer_over_layer
+                            && let Some(window) = self.active_fullscreen_window()
+                        {
+                            let drag = BindingDrag::Unresolved { action, window };
                             self.start_or_hold_binding_drag(
                                 &pointer, drag, pos, button, serial, true, origin,
                             );
@@ -1270,7 +1272,7 @@ impl DriftWm {
             }
             // OnWindow, as the fullscreen press looked its binding up: a pan
             // from there is never from empty canvas.
-            BindingDrag::Unresolved(action) => {
+            BindingDrag::Unresolved { action, .. } => {
                 match self.binding_drag_at(&action, pos, BindingContext::OnWindow) {
                     Some(drag) => self.start_binding_drag(pointer, drag, pos, button, serial),
                     None => false,
