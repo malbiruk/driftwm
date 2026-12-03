@@ -298,10 +298,9 @@ impl XdgShellHandler for DriftWm {
                 fullscreen_centre,
                 true,
             );
-            // A decoration toggle ends with the window: the stand-in takes the
-            // frame it opened with, and its neighbours follow back. Only a
-            // window with a frame on the canvas can carry the follow out; one
-            // without (a pin closing itself) is captured as worn.
+            // A toggle ends with the window: the stand-in takes the opened frame
+            // and neighbours follow back. A window with no canvas frame (a pin
+            // closing itself) can't carry the follow out and is captured as worn.
             if self
                 .snap_rect_for(&StageWindow::Client(window.clone()))
                 .is_some()

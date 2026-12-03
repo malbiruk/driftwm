@@ -482,9 +482,8 @@ impl DriftWm {
             self.session_store.restore_focus = None;
         }
         let pending_focus = self.session_store.restore_focus;
-        // A decoration toggle ends with the window, so a live window is saved
-        // with the frame it opened with and its neighbours where they would sit
-        // around it.
+        // A toggle ends with the window: save the opened frame and the
+        // neighbours where they would sit around it.
         #[allow(clippy::mutable_key_type)]
         let mut offsets: HashMap<StageWindow, Point<i32, Logical>> = HashMap::new();
         #[allow(clippy::mutable_key_type)]

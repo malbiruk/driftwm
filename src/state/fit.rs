@@ -349,8 +349,8 @@ impl DriftWm {
     /// [`Self::shift_cluster_around_primary`], the second over the rects the
     /// first leaves behind.
     ///
-    /// A window with no frame of its own on the canvas (fullscreen, pinned) is
-    /// planned as sitting at `from`, where the real shift moves nothing for it.
+    /// A window with no canvas frame (fullscreen, pinned) is planned as sitting
+    /// at `from`, where the real shift moves nothing for it.
     #[allow(clippy::mutable_key_type)]
     pub(super) fn cluster_shift_plan(
         &self,
