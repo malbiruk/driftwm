@@ -1568,9 +1568,8 @@ impl Trio {
     }
 }
 
-/// A [`Trio`] under `restore_windows`, with `"c"` and `"d"` opened in `opened`
-/// and then toggled to `to`, `"c"` first.
-struct Toggled {
+/// A [`Trio`] under `restore_windows`.
+struct Docked {
     f: Fixture,
     id: ClientId,
     c_surface: ClientSurface,
@@ -1579,7 +1578,22 @@ struct Toggled {
     _cache: TempDir,
 }
 
-fn toggled_trio(trio: &Trio, opened: &DecorationMode, to: &DecorationMode) -> Toggled {
+/// A [`Trio`] with `"c"` and `"d"` opened in `opened`, then toggled to `to`,
+/// `"c"` first.
+fn toggled_trio(trio: &Trio, opened: &DecorationMode, to: &DecorationMode) -> Docked {
+    let mut s = opened_trio(trio, opened);
+    for app_id in ["c", "d"] {
+        let window = window_by_app_id(&mut s.f, app_id).unwrap();
+        focus(&mut s.f, &window);
+        toggle(&mut s.f, to);
+        tick_until_settled(&mut s.f);
+    }
+    assert_trio_docked(&mut s.f, trio, "precondition: after the toggles");
+    s
+}
+
+/// A [`Trio`] with `"c"` and `"d"` opened in `opened`.
+fn opened_trio(trio: &Trio, opened: &DecorationMode) -> Docked {
     let (mut f, id) = fixture(&format!(
         "{RESTORE_WINDOWS}{}{}",
         rule("c", opened),
@@ -1608,16 +1622,9 @@ fn toggled_trio(trio: &Trio, opened: &DecorationMode, to: &DecorationMode) -> To
     settle(&mut f);
     tick_until_settled(&mut f);
     assert_trio_docked(&mut f, trio, "precondition");
-
-    for window in [&c, &d] {
-        focus(&mut f, window);
-        toggle(&mut f, to);
-        tick_until_settled(&mut f);
-    }
-    assert_trio_docked(&mut f, trio, "precondition: after the toggles");
     let cache = TempDir::new();
     inject_cache(&mut f, &cache, &["c", "d", "x"]);
-    Toggled {
+    Docked {
         f,
         id,
         c_surface,
@@ -1635,7 +1642,7 @@ fn assert_trio_docked(f: &mut Fixture, trio: &Trio, when: &str) {
 }
 
 /// The session file after `"c"` and then `"d"` close into stand-ins.
-fn session_after_closing_in_turn(mut s: Toggled) -> Vec<SessionEntry> {
+fn session_after_closing_in_turn(mut s: Docked) -> Vec<SessionEntry> {
     s.f.state().config.session.suspend_on_close = true;
     for surface in [&s.c_surface, &s.d_surface] {
         client_close(&mut s.f, s.id, surface);
@@ -1673,16 +1680,19 @@ fn saved_frame(entry: &SessionEntry) -> SnapRect {
     }
 }
 
+fn saved_entry<'a>(entries: &'a [SessionEntry], app_id: &str) -> &'a SessionEntry {
+    entries
+        .iter()
+        .find(|e| e.app_id == app_id)
+        .unwrap_or_else(|| panic!("{app_id} saved, got {entries:?}"))
+}
+
 fn assert_saved_docked(entries: &[SessionEntry], trio: &Trio, gap: f64) {
-    let frame_of = |app_id: &str| {
-        entries
-            .iter()
-            .find(|e| e.app_id == app_id)
-            .map(saved_frame)
-            .unwrap_or_else(|| panic!("{app_id} saved, got {entries:?}"))
-    };
     for (one, other) in trio.docked() {
-        let (a, b) = (frame_of(one), frame_of(other));
+        let (a, b) = (
+            saved_frame(saved_entry(entries, one)),
+            saved_frame(saved_entry(entries, other)),
+        );
         assert_eq!(
             frame_gap(&a, &b),
             gap,
@@ -1706,6 +1716,33 @@ fn saved_layout(entries: &[SessionEntry]) -> Vec<(String, [i32; 2], [i32; 2], bo
     layout
 }
 
+/// The file undid the toggles of `s`, opened in `opened`: a save that undid
+/// nothing would still match a closing in turn that undid nothing. `"c"` and
+/// `"d"` are saved as the untoggled windows are, and `"x"` is not saved where it
+/// sits.
+fn assert_saved_undone(
+    s: &mut Docked,
+    saved: &[SessionEntry],
+    trio: &Trio,
+    opened: &DecorationMode,
+) {
+    let as_opened = session_file(&mut opened_trio(trio, opened).f);
+    for app_id in ["c", "d"] {
+        let (got, want) = (saved_entry(saved, app_id), saved_entry(&as_opened, app_id));
+        assert_eq!(
+            (got.csd, got.size),
+            (want.csd, want.size),
+            "{app_id} saved as it opened"
+        );
+    }
+    let x = window_by_app_id(&mut s.f, "x").unwrap();
+    assert_ne!(
+        edges(&saved_frame(saved_entry(saved, "x"))),
+        edges(&frame(&mut s.f, &x)),
+        "x saved where the undos put it"
+    );
+}
+
 /// The save undoes each toggle as closing the windows one at a time would:
 /// planned against the live layout alone, both undos push `"x"` back by a bar
 /// and the file lifts it clear of both.
@@ -1724,6 +1761,7 @@ fn the_session_file_saves_two_toggled_windows_as_closing_them_in_turn_leaves() {
     let saved = session_file(&mut s.f);
 
     assert_saved_docked(&saved, &Trio::SideBySide, gap);
+    assert_saved_undone(&mut s, &saved, &Trio::SideBySide, &DecorationMode::Server);
     assert_eq!(
         saved_layout(&saved),
         saved_layout(&session_after_closing_in_turn(toggled()))
@@ -1745,6 +1783,7 @@ fn the_session_file_saves_two_windows_toggled_to_a_bar_as_closing_them_in_turn_l
     let saved = session_file(&mut s.f);
 
     assert_saved_docked(&saved, &Trio::SideBySide, gap);
+    assert_saved_undone(&mut s, &saved, &Trio::SideBySide, &DecorationMode::Minimal);
     assert_eq!(
         saved_layout(&saved),
         saved_layout(&session_after_closing_in_turn(toggled()))
@@ -1766,6 +1805,7 @@ fn the_session_file_saves_a_toggled_chain_as_closing_it_in_turn_leaves() {
     let saved = session_file(&mut s.f);
 
     assert_saved_docked(&saved, &Trio::Chain, gap);
+    assert_saved_undone(&mut s, &saved, &Trio::Chain, &DecorationMode::Server);
     assert_eq!(
         saved_layout(&saved),
         saved_layout(&session_after_closing_in_turn(toggled()))
