@@ -631,6 +631,71 @@ fn a_toggle_during_a_drag_does_nothing_and_works_after_the_release() {
     assert_docked(&mut f, &primary, &neighbour, "after the release");
 }
 
+/// A `minimal` window `"p"` docked below a focused `"w"` centred on screen, and
+/// `"w"`'s client surface.
+fn p_docked_below_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
+    let (mut f, id) = fixture(&rule("p", &DecorationMode::Minimal));
+    let gap = f.state().config.snap_gap;
+    let w_surface = map_window(&mut f, id, "w", (400, 300));
+    let w = window_by_app_id(&mut f, "w").unwrap();
+    let a = frame(&mut f, &w);
+    let p = map_frame_at(&mut f, id, "p", (400, 200), |_| (a.x_low, a.y_high + gap));
+    focus(&mut f, &w);
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_docked(&mut f, &w, &p, "precondition");
+    (f, id, w_surface, w, p)
+}
+
+/// A bar on `"p"` pushes `"w"` above it up, unless `"w"` is fit or filled:
+/// those were sized for where they sit, so the switch is refused whole.
+#[test]
+fn a_toggle_that_would_move_a_fit_or_filled_neighbour_changes_nothing() {
+    for action in [Action::FitWindowSnapped, Action::FillWindow] {
+        let (mut f, id, w_surface, w, p) = p_docked_below_w();
+        f.state().execute_action(&action);
+        f.double_roundtrip(id);
+        adopt_last_configure(&mut f, id, &w_surface);
+        settle(&mut f);
+        tick_until_settled(&mut f);
+        let held = |f: &mut Fixture| f.state().stage.is_fit(&w) || f.state().stage.is_fill(&w);
+        assert!(held(&mut f), "precondition: {action} took");
+        assert_docked(
+            &mut f,
+            &w,
+            &p,
+            &format!("precondition: {action} kept the pair"),
+        );
+        focus(&mut f, &p);
+        let before = (look(&mut f, &p), f.state().stage.position_of(&w));
+
+        toggle(&mut f, &DecorationMode::Server);
+
+        assert_eq!(
+            (look(&mut f, &p), f.state().stage.position_of(&w)),
+            before,
+            "{action}"
+        );
+        assert!(held(&mut f), "{action}: still held");
+    }
+}
+
+/// The same pair with nothing fit or filled: the switch goes through.
+#[test]
+fn a_neighbour_above_follows_a_bar_the_window_gains() {
+    let (mut f, _, _, w, p) = p_docked_below_w();
+    focus(&mut f, &p);
+    let before = f.state().stage.position_of(&w);
+
+    toggle(&mut f, &DecorationMode::Server);
+    tick_until_settled(&mut f);
+
+    assert_eq!(look(&mut f, &p), reference(&DecorationMode::Server));
+    assert_ne!(f.state().stage.position_of(&w), before, "pushed up");
+    assert_docked(&mut f, &w, &p, "after");
+}
+
 /// The bar grows the frame upward, into a neighbour above.
 #[test]
 fn a_neighbour_above_follows_the_title_bar() {

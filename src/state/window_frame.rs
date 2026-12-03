@@ -6,6 +6,8 @@
 //! navigation, fit, fill, and the fullscreen-exit settle so the formula cannot
 //! drift between them.
 
+use std::collections::HashMap;
+
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -112,16 +114,35 @@ impl DriftWm {
             return;
         }
 
+        let rule = if back_to_opened {
+            opened.rule.clone()
+        } else {
+            Some(new)
+        };
         let element = StageWindow::Client(window.clone());
-        let old_rect = self.snap_rect_for(&element);
+        let frames = self
+            .snap_rect_for(&element)
+            .zip(self.stage.position_of(window))
+            .map(|(old_rect, loc)| {
+                let bar = if shows_bar {
+                    self.config.decorations.title_bar_height
+                } else {
+                    0
+                };
+                let border = self.border_width_for(applied.as_ref(), rule.as_ref());
+                let new_rect = super::fit::snap_rect_at(loc, window.geometry().size, bar, border);
+                (old_rect, new_rect)
+            });
+        // A fit or filled neighbour was sized for where it sits, so a follow
+        // that would move one refuses the switch.
+        if let Some((old_rect, new_rect)) = frames
+            && self.moves_fit_or_fill(&self.cluster_shift_plan(window, old_rect, new_rect))
+        {
+            return;
+        }
         update_applied_rule(&surface, |r| {
-            if back_to_opened {
-                r.decoration = opened.rule;
-                r.opened_decoration = None;
-            } else {
-                r.decoration = Some(new);
-                r.opened_decoration = Some(opened);
-            }
+            r.decoration = rule;
+            r.opened_decoration = if back_to_opened { None } else { Some(opened) };
         });
 
         let key = crate::decorations::DecorationKey::Surface(surface.id());
@@ -136,14 +157,33 @@ impl DriftWm {
         self.render.border_cache.remove(&key);
         self.render.shadow_cache.remove(&key);
 
-        if let Some(old_rect) = old_rect
-            && let Some(new_rect) = self.snap_rect_for(&element)
-        {
+        if let Some((old_rect, new_rect)) = frames {
             self.shift_fit_cluster(window, old_rect, new_rect, None);
         }
         self.refresh_stable_snap_rect(&element);
         self.session_store_mark_dirty();
         self.mark_all_dirty();
+    }
+
+    #[allow(clippy::mutable_key_type)]
+    fn moves_fit_or_fill(&self, moves: &HashMap<StageWindow, Point<i32, Logical>>) -> bool {
+        moves
+            .keys()
+            .any(|w| self.stage.is_fit(w) || self.stage.is_fill(w))
+    }
+
+    /// [`Self::window_border_width`] with the rule's `decoration` replaced by
+    /// `decoration`.
+    fn border_width_for(
+        &self,
+        applied: Option<&AppliedWindowRule>,
+        decoration: Option<&DecorationMode>,
+    ) -> i32 {
+        let mode = driftwm::config::effective_decoration_mode(
+            decoration,
+            &self.config.decorations.default_mode,
+        );
+        driftwm::config::effective_border_width(applied, mode, &self.config.decorations)
     }
 
     /// The decoration mode `window` is shown in. The bar on screen decides
