@@ -98,6 +98,7 @@ mod toggle_decoration;
 mod touch_output;
 mod trackpad_send_events;
 mod translucent_fullscreen;
+mod view_velocity;
 mod virtual_keyboard;
 mod widget_snap;
 mod widget_stacking;
