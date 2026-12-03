@@ -319,6 +319,71 @@ fn zoom_action_anchors_at_viewport_center() {
     );
 }
 
+/// Tick `output`'s viewport until its camera and zoom flights are over, asserting
+/// that every tick which moved the view left the output either marked for a
+/// redraw or still animating, which udev marks on its own after the tick.
+fn tick_flight_asserting_each_move_redraws(f: &mut Fixture, output: &smithay::output::Output) {
+    let view = || {
+        let os = output_state(output);
+        (os.camera, os.zoom)
+    };
+    for _ in 0..MAX_TICKS {
+        let in_flight = {
+            let os = output_state(output);
+            os.camera_target.is_some() || os.zoom_target.is_some()
+        };
+        if !in_flight {
+            return;
+        }
+        f.state().redraws_needed.clear();
+        let before = view();
+        f.state().tick_viewports(TICK);
+        if view() != before {
+            assert!(
+                f.state().redraws_needed.contains(output)
+                    || f.state().output_has_active_animations(output),
+                "a tick moved the view and left nothing to compose it: {before:?} -> {:?}",
+                view()
+            );
+        }
+    }
+    panic!("the flight did not land within {MAX_TICKS} ticks");
+}
+
+/// `zoom-reset` ends on a tick that snaps the last sliver of zoom and clears the
+/// flight in the same step. That snap still has to reach the screen, or the
+/// output rests a hair short of zoom 1, with soft text, until something else
+/// wakes it.
+#[test]
+fn the_tick_that_lands_a_zoom_reset_still_redraws_the_output() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    f.state().with_output_state(|os| os.zoom = 0.5);
+
+    f.state().execute_action(&Action::ZoomReset);
+    tick_flight_asserting_each_move_redraws(&mut f, &output);
+
+    assert_eq!(f.state().zoom(), 1.0, "the reset lands on zoom 1");
+}
+
+/// A camera-only flight ends the same way: the last half pixel is snapped and
+/// the target cleared in one tick, and that frame has to be composed too.
+#[test]
+fn the_tick_that_lands_a_pan_still_redraws_the_output() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Right));
+    let target = f
+        .state()
+        .camera_target()
+        .expect("a pan sets a camera target");
+    tick_flight_asserting_each_move_redraws(&mut f, &output);
+
+    assert_eq!(f.state().camera(), target, "the pan lands on its target");
+}
+
 /// Camera at the canvas origin, zoom 1, so canvas and screen coincide.
 fn origin_view(f: &mut Fixture) {
     f.state().with_output_state(|os| {

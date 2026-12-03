@@ -467,22 +467,34 @@ impl DriftWm {
         self.tick_viewports(dt);
     }
 
-    /// Advance every output's viewport by `dt`. Only the active output carries
-    /// the pointer. The zoom step runs before the camera step: an anchored zoom
-    /// derives the camera itself and drops `camera_target`, which a camera step
-    /// run first would already have lerped toward, stepping the frame twice.
+    /// Advance every output's viewport by `dt`, marking each output whose view
+    /// moved for a redraw. Only the active output carries the pointer. The zoom
+    /// step runs before the camera step: an anchored zoom derives the camera
+    /// itself and drops `camera_target`, which a camera step run first would
+    /// already have lerped toward, stepping the frame twice.
     pub(crate) fn tick_viewports(&mut self, dt: Duration) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let active = self.active_output();
+        let view_of = |output: &Output| {
+            let os = output_state(output);
+            (os.camera, os.zoom)
+        };
 
         for output in &outputs {
             let is_active = active.as_ref().is_some_and(|a| a == output);
+            let view_before = view_of(output);
 
             self.tick_scroll_momentum_on(output, is_active, dt);
             self.tick_edge_pan_on(output, is_active);
             self.disarm_view_flight_on_fullscreen(output);
             self.tick_zoom_animation_on(output, is_active, dt);
             self.tick_camera_animation_on(output, is_active, dt);
+
+            // The tick that lands a flight also clears it, so udev's
+            // still-animating check would leave that final snap undrawn.
+            if view_of(output) != view_before {
+                self.redraws_needed.insert(output.clone());
+            }
         }
 
         // Single camera sync after all outputs are ticked (avoids N×M redundancy)
