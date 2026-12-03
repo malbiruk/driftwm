@@ -401,10 +401,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // waitpid() during session setup.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
 
-    // Defer everything launched at startup so the event loop is running first —
-    // GTK apps (swaync) need Wayland event processing before they connect. By
-    // then the display and `DISPLAY` are in `child_env` and children are
-    // reaped, which the restored relaunches need as much as autostart does.
+    // Defer startup launches so the event loop is running first — GTK apps
+    // (swaync) need Wayland event processing before they connect. Restored
+    // relaunches also need `DISPLAY` in `child_env`, which is set by now.
     let autostart = data.autostart.clone();
     event_loop.handle().insert_source(
         smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_millis(

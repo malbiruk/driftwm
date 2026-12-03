@@ -98,7 +98,8 @@ pub struct SessionStore {
     /// to the next one instead of erasing it.
     pub(crate) restore_focus: Option<SuspendedId>,
     /// Restored stand-ins still to relaunch at session start, in materialize
-    /// order. Filled once by `load_session`; nothing adds to it afterwards.
+    /// order. Only `load_session` fills it, so a reload or a stand-in made
+    /// later never relaunches by itself.
     pub(crate) startup_relaunches: Vec<SuspendedId>,
     /// Set by [`DriftWm::start_restored_relaunches`]. Until then nothing
     /// launches: `load_session` runs before the display is in `child_env`.
@@ -282,17 +283,13 @@ impl DriftWm {
         self.advance_startup_relaunches();
     }
 
-    /// Launch every queued restored stand-in whose app has no relaunch in
-    /// flight; run again whenever a pending relaunch ends. Each stand-in gets
-    /// one launch, so one gone from the stage just leaves the queue, and
-    /// `relaunch_suspended` takes off one relaunched by hand.
+    /// Launch every queued stand-in whose app has no relaunch in flight; run
+    /// again whenever a pending relaunch ends.
     ///
-    /// One app relaunches one window at a time. With several relaunches of one
-    /// app pending, a window that shows its activation token only after its
-    /// first sized commit is first adopted by `app_id` into the oldest stand-in
-    /// and then moved by its token into its own, leaving a slot empty. A single
-    /// pending relaunch per app makes both the token and the `app_id` fallback
-    /// exact.
+    /// One app relaunches one window at a time: with several pending, a window
+    /// that shows its activation token only after its first sized commit is
+    /// adopted by `app_id` into the oldest stand-in, then moved by its token
+    /// into its own, leaving a slot empty.
     pub(crate) fn advance_startup_relaunches(&mut self) {
         if !self.session_store.startup_relaunches_begun {
             return;
@@ -311,8 +308,7 @@ impl DriftWm {
                 waiting.push(id);
                 continue;
             }
-            // `false` is an app with nothing to launch: it is logged, and the
-            // stand-in stays dormant.
+            // An app with nothing to launch is logged and stays dormant.
             self.relaunch_suspended(id);
         }
         self.session_store.startup_relaunches = waiting;
