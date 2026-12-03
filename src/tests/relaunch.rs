@@ -4514,3 +4514,60 @@ fn a_label_is_trimmed_and_one_of_only_spaces_is_none() {
         assert_eq!(relaunch_command_of(f, id), None);
     });
 }
+
+/// Answer a stand-in's relaunch with a window a pin rule keeps from adopting
+/// it, carrying `own` beforehand. Returns the command the window ends up with.
+fn command_after_a_relaunch_skips_the_adopt(
+    own: Option<RelaunchCommand>,
+) -> Option<RelaunchCommand> {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(
+        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n")
+            .unwrap(),
+    );
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (300, 200));
+    let pinned = window_by_app_id(&mut f, "myapp").unwrap();
+    RelaunchCommand::set(&pinned, own);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
+    *f.state()
+        .find_suspended(sid)
+        .unwrap()
+        .relaunch_command
+        .borrow_mut() = Some(relaunch_command(&["myapp", "--resume"], Some("notes")));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    present_token(&mut f, cid, &surface, token);
+
+    assert!(f.state().is_pinned(&pinned), "not adopted");
+    assert!(!suspended_present(&mut f), "the stand-in was dismissed");
+    let carried = RelaunchCommand::get(&pinned);
+    client_close(&mut f, cid, &surface);
+    carried
+}
+
+/// A window that answers a relaunch but can't take the stand-in's place still
+/// inherits its command and label, as an adopting window does: dismissing the
+/// stand-in must not lose them.
+#[test]
+fn a_window_that_cannot_adopt_still_inherits_the_relaunch_command() {
+    assert_eq!(
+        command_after_a_relaunch_skips_the_adopt(None),
+        Some(relaunch_command(&["myapp", "--resume"], Some("notes")))
+    );
+}
+
+/// As on an adopt, a command the app already set on the window wins.
+#[test]
+fn a_window_that_cannot_adopt_keeps_its_own_relaunch_command() {
+    let own = relaunch_command(&["myapp", "--own"], None);
+    assert_eq!(
+        command_after_a_relaunch_skips_the_adopt(Some(own.clone())),
+        Some(own)
+    );
+}

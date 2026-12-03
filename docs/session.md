@@ -225,8 +225,11 @@ line relaunches. A stand-in too short for two lines shows the name alone.
 
 The command and its label ride along everywhere the window does: they are saved
 in the session file for open windows, kept on the stand-in when the window is
-suspended or closed, and handed to the window that adopts the stand-in's slot on
-relaunch (unless the app set its own command by then). The activation token is
+suspended or closed, and handed to the window that answers the relaunch (unless
+the app set its own command by then). That is usually the window that takes
+the stand-in's slot. When the app answers with a window that is already
+fullscreen, pinned, a widget or a dialog, the stand-in is dismissed instead and
+that window gets them. The activation token is
 still passed in the environment, and the 5-second `app_id` fallback still
 matches the new window for apps that ignore it. The window must still resolve to
 a `.desktop` entry to become a stand-in at all. A session file entry whose

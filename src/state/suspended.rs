@@ -408,6 +408,13 @@ impl DriftWm {
             tracing::debug!(
                 "relaunch adopt of {sid:?} skipped: window is fullscreen/pinned/widget/dialog; dismissing stand-in"
             );
+            // The window still answers this stand-in's relaunch, so it inherits
+            // the command as an adopting window would.
+            if let Some(s) = self.find_suspended(sid)
+                && RelaunchCommand::get(window).is_none()
+            {
+                RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+            }
             self.dismiss_suspended(sid);
             return;
         }
