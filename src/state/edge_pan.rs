@@ -20,13 +20,9 @@ pub(crate) struct EdgePanDelay {
     pub(crate) entered_at: Instant,
 }
 
-/// The edge-pan curve window drags and the bare cursor share, for a screen
-/// position within `zone` px of an edge of `area`. The pan eases in from 0 at
-/// the zone's inner boundary to `speed_max` at the edge: each axis pushes away
-/// from its edge in proportion to its own depth into the zone, times a speed
-/// that rises quadratically from `speed_min` with the nearest edge's depth, and
-/// a diagonal is capped at that speed. `None` outside the zone, and for a zone
-/// of 0 or less or one that is not finite.
+/// The edge-pan curve window drags and the bare cursor share: eases in from 0
+/// at the zone's inner boundary to `speed_max` at the edge of `area`. `None`
+/// outside the zone, and for a zone that is not positive and finite.
 pub(crate) fn edge_pan_velocity(
     screen_pos: Point<f64, Logical>,
     area: Rectangle<f64, Logical>,
@@ -34,9 +30,8 @@ pub(crate) fn edge_pan_velocity(
     speed_min: f64,
     speed_max: f64,
 ) -> Option<Point<f64, Logical>> {
-    // Every depth below divides by the zone: at 0 a position past the edge comes
-    // out NaN, and under an infinite zone every position does (inf / inf).
-    // Nothing between here and the camera filters a NaN.
+    // Depths divide by the zone: 0 or infinite yields NaN, which nothing
+    // downstream filters.
     if zone <= 0.0 || !zone.is_finite() {
         return None;
     }
@@ -51,12 +46,9 @@ pub(crate) fn edge_pan_velocity(
         return None;
     }
 
-    // Depth into the zone: 0.0 at boundary, 1.0 at the area's edge
     let t = ((zone - min_dist) / zone).clamp(0.0, 1.0);
-    // Quadratic ramp — gentle start, fast finish
     let speed = speed_min + (speed_max - speed_min) * t * t;
 
-    // Direction: push away from the nearest edge(s)
     let mut vx = 0.0;
     let mut vy = 0.0;
     if dist_left < zone {
@@ -72,9 +64,8 @@ pub(crate) fn edge_pan_velocity(
         vy += speed * ((zone - dist_bottom) / zone);
     }
 
-    // Keeps a deep corner from exceeding `speed`. Below a depth of ~0.71 on both
-    // axes the two pushes stay under the cap, so a corner there still runs up to
-    // √2 faster than an edge at the same depth.
+    // Caps a deep corner at `speed`; below ~0.71 depth on both axes the pushes
+    // stay under the cap, so a shallow corner runs up to √2 faster than an edge.
     let len = (vx * vx + vy * vy).sqrt();
     if len > speed {
         vx = vx / len * speed;
@@ -85,12 +76,9 @@ pub(crate) fn edge_pan_velocity(
 }
 
 /// Edge-pan velocity for the bare cursor: the window drag's ramp across `zone`
-/// px of the *usable* area (output minus layer-shell exclusive zones).
-/// Measuring from the usable area rather than the raw output keeps the zone
-/// reachable below a bar that reserves an exclusive zone — against the raw
-/// output, a bar taller than `zone` swallows that edge's zone entirely and
-/// panning toward it becomes impossible. `None` outside the usable area or the
-/// zone.
+/// px of the *usable* area. Measuring from the usable area keeps the zone
+/// reachable below a bar whose exclusive zone is taller than `zone`. `None`
+/// outside the usable area or the zone.
 pub(crate) fn cursor_edge_pan_velocity(
     screen_pos: Point<f64, Logical>,
     usable: Rectangle<i32, Logical>,
@@ -102,8 +90,8 @@ pub(crate) fn cursor_edge_pan_velocity(
     let usable_right = usable.loc.x + usable.size.w;
     let usable_bottom = usable.loc.y + usable.size.h;
 
-    // Outside the usable area (e.g. over a bar's reserved space) the distances
-    // go negative, which would read as "even deeper in the zone" and pan.
+    // Over a bar's reserved space the distances go negative and would read as
+    // "even deeper in the zone".
     if screen_pos.x < usable.loc.x
         || screen_pos.x > usable_right
         || screen_pos.y < usable.loc.y
