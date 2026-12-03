@@ -200,6 +200,19 @@ fn toggling_to_the_mode_a_window_opened_with_changes_nothing() {
     }
 }
 
+/// A switch from one toggled mode to another keeps the mode the window opened
+/// with as the way back.
+#[test]
+fn a_window_switched_twice_goes_back_to_the_mode_it_opened_with() {
+    let (mut f, _, window) = opened_with(&DecorationMode::Server);
+
+    toggle(&mut f, &DecorationMode::Minimal);
+    toggle(&mut f, &DecorationMode::None);
+    toggle(&mut f, &DecorationMode::None);
+
+    assert_eq!(look(&mut f, &window), reference(&DecorationMode::Server));
+}
+
 /// The app draws its own title bar; nothing the action switches to fits it.
 #[test]
 fn a_client_decorated_window_is_left_alone() {
@@ -734,6 +747,49 @@ fn a_neighbour_above_follows_the_title_bar() {
     tick_until_settled(&mut f);
 
     assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::Minimal);
+}
+
+/// The border moves the left and bottom edges too.
+#[test]
+fn neighbours_to_the_left_and_below_follow_the_border() {
+    let (mut f, id) = fixture(&rule("primary", &DecorationMode::Minimal));
+    let gap = f.state().config.snap_gap;
+    let primary = map_frame_at(&mut f, id, "primary", (400, 300), |_| (900.0, 300.0));
+    let a = frame(&mut f, &primary);
+    let left = map_frame_at(&mut f, id, "left", (300, 300), |own| {
+        (a.x_low - gap - (own.x_high - own.x_low), a.y_low)
+    });
+    let below = map_frame_at(&mut f, id, "below", (400, 200), |_| {
+        (a.x_low, a.y_high + gap)
+    });
+    settle(&mut f);
+    tick_until_settled(&mut f);
+
+    for neighbour in [&left, &below] {
+        assert_neighbour_follows(&mut f, &primary, neighbour, DecorationMode::None);
+    }
+}
+
+/// The follow carries the whole chain, not only the window touching the frame.
+#[test]
+fn a_neighbour_of_a_neighbour_follows_the_border() {
+    let (mut f, primary, near) = neighbour_to_the_right();
+    let id = f.add_client();
+    let gap = f.state().config.snap_gap;
+    let b = frame(&mut f, &near);
+    let far = map_frame_at(&mut f, id, "far", (300, 300), |_| (b.x_high + gap, b.y_low));
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_docked(&mut f, &near, &far, "precondition");
+    focus(&mut f, &primary);
+
+    for step in ["switched", "back"] {
+        toggle(&mut f, &DecorationMode::None);
+        tick_until_settled(&mut f);
+
+        assert_docked(&mut f, &primary, &near, step);
+        assert_docked(&mut f, &near, &far, step);
+    }
 }
 
 /// A focused `server` window `"p"` with `"n"` docked above it, under `extra`.
