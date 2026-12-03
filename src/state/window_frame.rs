@@ -84,11 +84,23 @@ impl DriftWm {
         if new == current {
             return;
         }
-        let shows_bar = new == DecorationMode::Server;
-        // An app that asked to draw its own title bar would show two. One that
-        // opened with ours can always have it back.
+        let back_to_opened = new == opened.mode;
+        // Going back restores the window's own rule value, so the bar follows
+        // that rule and the client's negotiation as they stand now, as if it had
+        // never been switched: a bar the app asked for is not put back over the
+        // title bar it has since started drawing itself.
+        let shows_bar = if back_to_opened {
+            opened
+                .rule
+                .clone()
+                .unwrap_or_else(|| self.mapping_decoration_mode(window, None))
+                == DecorationMode::Server
+        } else {
+            new == DecorationMode::Server
+        };
+        // An app that asked to draw its own title bar would show two.
         if shows_bar
-            && opened.mode != DecorationMode::Server
+            && !back_to_opened
             && window.toplevel().is_some_and(|t| {
                 t.with_pending_state(|s| s.decoration_mode) == Some(Mode::ClientSide)
             })
@@ -104,7 +116,6 @@ impl DriftWm {
 
         let element = StageWindow::Client(window.clone());
         let old_rect = self.snap_rect_for(&element);
-        let back_to_opened = new == opened.mode;
         update_applied_rule(&surface, |r| {
             if back_to_opened {
                 r.decoration = opened.rule;

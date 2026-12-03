@@ -363,6 +363,28 @@ fn a_minimal_window_whose_app_draws_its_own_bar_gets_no_second_one() {
     assert_eq!(f.state().window_ssd_bar(&window), 0);
 }
 
+/// Our bar came from the app asking for it, not from a rule. Once the app has
+/// switched to drawing its own, toggling back must not put ours over it.
+#[test]
+fn a_negotiated_bar_does_not_come_back_over_the_apps_own() {
+    let (mut f, _, window) = window_under("");
+    let toplevel = window.toplevel().unwrap().clone();
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel.clone(), Mode::ServerSide);
+    let bar = f.state().config.decorations.title_bar_height;
+    assert_eq!(
+        f.state().window_ssd_bar(&window),
+        bar,
+        "precondition: the app asked for ours"
+    );
+
+    toggle(&mut f, &DecorationMode::None);
+    <DriftWm as XdgDecorationHandler>::request_mode(f.state(), toplevel, Mode::ClientSide);
+    toggle(&mut f, &DecorationMode::None);
+
+    assert_eq!(f.state().window_ssd_bar(&window), 0);
+    assert_eq!(look(&mut f, &window), reference(&DecorationMode::Client));
+}
+
 /// The snap rect is cached at settle events. A frame that changes without the
 /// cache following would read as a resize on the next commit.
 #[test]
