@@ -436,7 +436,7 @@ fn move_to_bookmark_and_msg_move_agree_for_a_stand_in() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A widget without `widget_movable` is nailed to the geometry its rule gives
+/// A `widget = true` widget is nailed to the geometry its rule gives
 /// it: no titlebar drag, gesture or nudge, and neither `msg move` nor
 /// `msg resize` writes it either. Reading both still answers.
 #[test]
@@ -535,7 +535,7 @@ app_id = "normal"
     );
 }
 
-/// `widget_movable = true` hands a widget's geometry back without changing what
+/// `widget = "movable"` hands a widget's geometry back without changing what
 /// it is: drags and `msg resize` reach it, while it stays stacked below normal
 /// windows and out of the focus chain.
 #[test]
@@ -544,8 +544,7 @@ fn a_movable_widget_takes_geometry_back_but_keeps_its_class() {
         r#"
 [[window_rules]]
 app_id = "widget"
-widget = true
-widget_movable = true
+widget = "movable"
 
 [[window_rules]]
 app_id = "normal"
@@ -654,7 +653,7 @@ fn right_band(f: &mut Fixture, w: &Window) -> Point<f64, Logical> {
 }
 
 /// A borderless widget is sized by hand through the compositor's resize margin,
-/// so that band is where `widget_movable` shows up for a CSD window: it answers
+/// so that band is where `widget = "movable"` shows up for a CSD window: it answers
 /// for a movable widget and stays inert over an immovable one.
 #[test]
 fn a_movable_widget_answers_to_its_resize_margin() {
@@ -662,8 +661,7 @@ fn a_movable_widget_answers_to_its_resize_margin() {
         r#"
 [[window_rules]]
 app_id = "movable"
-widget = true
-widget_movable = true
+widget = "movable"
 
 [[window_rules]]
 app_id = "nailed"
@@ -710,8 +708,7 @@ fn a_finger_drags_a_movable_widgets_title_bar_and_not_an_immovable_ones() {
         r#"
 [[window_rules]]
 app_id = "movable"
-widget = true
-widget_movable = true
+widget = "movable"
 decoration = "server"
 
 [[window_rules]]

@@ -16,10 +16,11 @@ in config order and merged together:
   `border_color_focused`, `corner_radius`, `shadow`, `output`, `layer_order`,
   `suspend_on_close`, `restore_windows`): last-wins — a later rule overrides an
   earlier one.
-- **Boolean flags** (`widget`, `widget_movable`, `pinned_to_screen`, `blur`,
+- **Boolean flags** (`widget`, `pinned_to_screen`, `blur`,
   `preserve_aspect_ratio`): sticky-on — once set by any matching rule, the flag
   stays set regardless of later rules. There is no way to turn one back off:
-  writing `blur = false` or `widget = false` in a rule does nothing.
+  writing `blur = false` or `widget = false` in a rule does nothing. `widget`
+  also takes `"movable"`, which beats `true` whichever rule says it.
 - **`pass_keys`**: `All` is sticky-on; `Only` lists are unioned across
   rules (see [`pass_keys`](#pass_keys)).
 - **`pass_mouse`**: same shape — `true` is sticky-on; combo lists are unioned
@@ -187,8 +188,7 @@ decoration       = "none"
   unpins the window to fill the screen; exiting fullscreen re-pins it in place.
   Any canvas pan/zoom exits fullscreen, just like a normal window.
 - **Dragging it across monitors** reassigns it to that output. Combine with
-  `widget = true` to make it immovable (`widget_movable = true` hands the drags
-  back).
+  `widget = true` to make it immovable (`widget = "movable"` keeps the drags).
 
 To find the numbers for a rule, pin the window live with `toggle-pin-to-screen`
 (`Mod+T`), drag and resize it into place, then copy `position`/`size` from its
@@ -313,11 +313,11 @@ A widget ignores drags, gestures and nudges, and `driftwm msg move` /
 `msg resize` refuse to write its geometry either: the rule's `position` and
 `size` are the only words said about where it is and how big it is. A client that
 places widgets from outside — a desktop-icon layer scattering icons across the
-canvas — needs `widget_movable = true` before `msg move` will answer.
+canvas — needs `widget = "movable"` before `msg move` will answer.
 
 ### Movable widget (drag it around the canvas)
 
-`widget_movable = true` lifts exactly that immunity: the widget takes its chrome
+`widget = "movable"` lifts exactly that immunity: the widget takes its chrome
 drags, mouse bindings, gestures, keyboard nudges, `driftwm msg move` and
 `driftwm msg resize` back. Everything else about a widget is untouched — it still
 paints **below** normal windows, stays out of Alt-Tab and navigation, and never
@@ -325,18 +325,14 @@ suspends.
 
 ```toml
 [[window_rules]]
-app_id         = "my-widget"
-widget         = true
-widget_movable = true
-position       = [0, 0]        # where it opens; drag it anywhere from there
-decoration     = "minimal"     # no title bar: move it with alt+drag
+app_id     = "my-widget"
+widget     = "movable"
+position   = [0, 0]        # where it opens; drag it anywhere from there
+decoration = "minimal"     # no title bar: move it with alt+drag
 ```
 
-The two flags compose like every other boolean: `widget` decides *what* the
-window is, `widget_movable` decides whether anything may move it — so writing
-`widget_movable = true` alone (no `widget` rule) changes nothing, and a later
-`widget = true` rule gives an ordinary window the widget treatment while a
-third rule can hand the drags back.
+When several rules match, `"movable"` beats `true` in either order: one
+`widget = "movable"` rule anywhere in the list hands the widget its drags.
 
 A `decoration = "none"` widget has no title bar to grab, so move it with the
 `move-window` mouse binding (`alt+drag` by default) and resize it with the

@@ -783,7 +783,7 @@ impl DriftWm {
         !window
             .wl_surface()
             .and_then(|s| driftwm::config::applied_rule(&s))
-            .is_some_and(|r| r.widget)
+            .is_some_and(|r| r.is_widget())
             && !self.is_pinned(window)
             && !window.is_modal()
     }

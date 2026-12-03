@@ -635,8 +635,8 @@ impl CompositorHandler for DriftWm {
                         )
                         .0
                         .to_i32_round();
-                        let activate =
-                            !suppress_focus_on_open && applied.as_ref().is_none_or(|a| !a.widget);
+                        let activate = !suppress_focus_on_open
+                            && applied.as_ref().is_none_or(|a| !a.is_widget());
                         self.map_window(window.clone(), canvas, false);
                         if activate {
                             self.activate_riding_batch(&window);
@@ -745,7 +745,7 @@ impl CompositorHandler for DriftWm {
                         let activate = !place_in_background
                             && !suppress_focus_on_open
                             && !hidden_for_adopt
-                            && applied.as_ref().is_none_or(|a| !a.widget);
+                            && applied.as_ref().is_none_or(|a| !a.is_widget());
                         self.map_window(window.clone(), pos.into(), false);
                         if activate {
                             self.activate_riding_batch(&window);
@@ -766,7 +766,7 @@ impl CompositorHandler for DriftWm {
                         // pos/size) and `None` mode (truly bare); otherwise
                         // Tiled tells GTK et al. to drop their own shadow /
                         // rounded corners since we draw uniform chrome.
-                        let skip_tiled = applied.as_ref().is_some_and(|a| a.widget)
+                        let skip_tiled = applied.as_ref().is_some_and(|a| a.is_widget())
                             || matches!(effective, driftwm::config::DecorationMode::None);
                         if skip_tiled {
                             crate::handlers::unset_tiled_states(toplevel);
@@ -798,11 +798,11 @@ impl CompositorHandler for DriftWm {
                     if let Some(ref applied) = applied
                         && !already_applied
                     {
-                        if applied.widget {
+                        if applied.is_widget() {
                             self.enforce_below_windows();
                         }
 
-                        if applied.widget {
+                        if applied.is_widget() {
                             self.stage.drop_from_focus_history(&window);
                             if let Some(prev) = self.stage.focus_history().first().cloned() {
                                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -838,7 +838,7 @@ impl CompositorHandler for DriftWm {
                             self.pending_fullscreen.entry(root.clone()).or_insert(None);
                         }
 
-                        let is_widget = applied.as_ref().is_some_and(|a| a.widget);
+                        let is_widget = applied.as_ref().is_some_and(|a| a.is_widget());
                         // Deferred fit/fullscreen will override camera/zoom/raise
                         // /focus — skip navigate_to_window then. Pinned windows
                         // have no canvas position to navigate the camera to.

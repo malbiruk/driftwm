@@ -519,7 +519,7 @@ widget = true
     );
 }
 
-/// `widget_movable = true` lifts the drag lock: the movable widget takes the
+/// `widget = "movable"` lifts the drag lock: the movable widget takes the
 /// drag the plain one stopped at, the client behind it never moves, and the
 /// widget still ends up below that client in raw stage order — movable changes
 /// the lock, never the stacking class. The hit-test follows the stacking: once
@@ -530,8 +530,7 @@ fn swipe_move_drags_a_movable_widget() {
         r#"
 [[window_rules]]
 app_id = "w"
-widget = true
-widget_movable = true
+widget = "movable"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -604,8 +603,7 @@ fn touch_gesture_move_drops_a_movable_widget_where_the_finger_leaves_it() {
         r#"
 [[window_rules]]
 app_id = "w"
-widget = true
-widget_movable = true
+widget = "movable"
 "#,
     ));
     let out = f.add_output(1, (1920, 1080));

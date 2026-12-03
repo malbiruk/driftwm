@@ -1393,7 +1393,7 @@ impl DriftWm {
     }
 
     /// [`Self::is_canvas_window`] with the widget immunity lifted where
-    /// `widget_movable` says so: a movable widget is still canvas furniture —
+    /// `widget = "movable"` says so: a movable widget is still canvas furniture —
     /// below windows, out of navigation and alt-tab — but its geometry is the
     /// user's to change, so drags, gestures, nudges and `msg resize` reach it.
     pub fn is_movable_window<Q>(&self, window: &Q) -> bool

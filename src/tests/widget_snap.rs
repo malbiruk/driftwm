@@ -1,4 +1,4 @@
-//! Snapping is scoped to a class. A widget — the element `widget_movable` hands
+//! Snapping is scoped to a class. A widget — the element `widget = "movable"` hands
 //! to the pointer — aligns to the widget layer, and a window never aligns to a
 //! widget. Cluster membership follows the same split with one narrowing: an
 //! immovable widget is a fine thing to snap *to* and a broken thing to be moved
@@ -39,13 +39,11 @@ fn row(f: &mut Fixture) -> (StageWindow, StageWindow, StageWindow, StageWindow) 
 const RULES: &str = r#"
 [[window_rules]]
 app_id = "dock"
-widget = true
-widget_movable = true
+widget = "movable"
 
 [[window_rules]]
 app_id = "panel"
-widget = true
-widget_movable = true
+widget = "movable"
 
 [[window_rules]]
 app_id = "nailed"

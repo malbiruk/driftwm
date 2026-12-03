@@ -503,7 +503,7 @@ impl DriftWm {
                         return;
                     };
                     let applied = config::applied_rule(&wl_surface);
-                    let is_widget = applied.as_ref().is_some_and(|r| r.widget);
+                    let is_widget = applied.as_ref().is_some_and(|r| r.is_widget());
                     let immovable = applied.as_ref().is_some_and(|r| r.widget_is_immovable());
 
                     if button == config::BTN_LEFT {
@@ -537,7 +537,7 @@ impl DriftWm {
                                 // Defer: the title bar's own double-click-fit must
                                 // beat the pan. A widget never arms it at all — a
                                 // widget click stays out of navigation even when
-                                // `widget_movable` lets the same click drag it.
+                                // `widget = "movable"` lets the same click drag it.
                                 if !is_widget {
                                     self.arm_click_navigate(&window, pos, button, true);
                                 }
@@ -727,7 +727,7 @@ impl DriftWm {
                 let is_widget = window
                     .wl_surface()
                     .and_then(|s| config::applied_rule(&s))
-                    .is_some_and(|r| r.widget);
+                    .is_some_and(|r| r.is_widget());
                 if !is_widget {
                     // Normal window: raise + focus (with modal redirect)
                     self.raise_and_focus(window, serial);

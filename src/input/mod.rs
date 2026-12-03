@@ -770,7 +770,7 @@ impl DriftWm {
         let is_widget = window
             .wl_surface()
             .and_then(|s| driftwm::config::applied_rule(&s))
-            .is_some_and(|r| r.widget);
+            .is_some_and(|r| r.is_widget());
         if is_widget {
             return;
         }
@@ -1878,7 +1878,7 @@ impl DriftWm {
     ///
     /// Pinned is a *skip* inside the walk — a pinned window's stale canvas rect
     /// never masks what is really rendered beneath it. An immovable widget
-    /// (`widget = true` without `widget_movable`) and fullscreen are *stops* via
+    /// (`widget = true`, not `"movable"`) and fullscreen are *stops* via
     /// the movable-window gate: either one on top makes the gesture find nothing
     /// rather than reaching through to the window underneath.
     pub(crate) fn draggable_element_under(
@@ -1982,7 +1982,7 @@ impl DriftWm {
             }
             let rule = driftwm::config::applied_rule(&wl_surface);
             if let Some(want_widget) = widget_filter {
-                let is_widget = rule.as_ref().is_some_and(|r| r.widget);
+                let is_widget = rule.as_ref().is_some_and(|r| r.is_widget());
                 if is_widget != want_widget {
                     continue;
                 }

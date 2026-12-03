@@ -418,7 +418,7 @@ widget = true
     );
 }
 
-/// `widget_movable = true` gives a widget its resize gestures back: the swipe
+/// `widget = "movable"` gives a widget its resize gestures back: the swipe
 /// configures it at the dragged size and the touch handoff follows, exactly as
 /// they would for an ordinary window.
 #[test]
@@ -427,8 +427,7 @@ fn gesture_resize_grows_a_movable_widget() {
         r#"
 [[window_rules]]
 app_id = "w"
-widget = true
-widget_movable = true
+widget = "movable"
 "#,
     ));
     let out = f.add_output(1, (1920, 1080));

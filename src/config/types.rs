@@ -839,6 +839,16 @@ impl PassList<MouseBinding> {
     }
 }
 
+/// What a `widget` window rule makes of a window. Ordered so that merging rules
+/// keeps the greater: `Movable` beats `Fixed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WidgetKind {
+    /// `widget = true`: no drag, gesture, resize border or nudge reaches it.
+    Fixed,
+    /// `widget = "movable"`: takes hand moves and resizes like a normal window.
+    Movable,
+}
+
 /// Parsed window rule from config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {
@@ -855,14 +865,10 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
-    /// Widget windows are immovable by hand (only `driftwm msg move`
-    /// repositions them), excluded from navigation/alt-tab, and always
-    /// stacked below normal windows.
-    pub widget: bool,
-    /// Let a `widget` window be moved and resized by hand again — drags,
-    /// gestures and nudges reach it — while it stays stacked below normal
-    /// windows and out of navigation. Meaningless without `widget = true`.
-    pub widget_movable: bool,
+    /// `Some` makes the window a widget: excluded from navigation/alt-tab and
+    /// always stacked below normal windows. Its kind says whether it still
+    /// takes hand moves and resizes.
+    pub widget: Option<WidgetKind>,
     /// Pin the window to one output's screen space (ignores pan/zoom, renders
     /// above normal windows). When set, `position` is output-relative
     /// (center, Y-up). Combine with `widget = true` to make it immovable.
@@ -933,8 +939,7 @@ impl WindowRule {
 pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
     pub focus_on_open: Option<bool>,
-    pub widget: bool,
-    pub widget_movable: bool,
+    pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
     pub suspend_on_close: Option<bool>,
     pub restore_windows: Option<bool>,
@@ -959,17 +964,13 @@ pub struct AppliedWindowRule {
 
 impl AppliedWindowRule {
     /// Overlay `rule`'s effects on top of `self`.
-    /// Boolean flags (widget, widget_movable, blur) are sticky-on.
+    /// Boolean flags (widget, blur) are sticky-on; a movable widget beats a
+    /// fixed one whatever the rule order.
     /// `pass_keys` / `pass_mouse`: `All` is sticky-on; `Only` lists are unioned
     /// (see `PassList::merge_from`).
     /// Scalar fields (decoration, opacity, position, size) use last-wins.
     pub fn merge_from(&mut self, rule: &WindowRule) {
-        if rule.widget {
-            self.widget = true;
-        }
-        if rule.widget_movable {
-            self.widget_movable = true;
-        }
+        self.widget = self.widget.max(rule.widget);
         if rule.pinned_to_screen {
             self.pinned_to_screen = true;
         }
@@ -1028,13 +1029,18 @@ impl AppliedWindowRule {
         }
     }
 
+    /// True for either kind of widget.
+    pub fn is_widget(&self) -> bool {
+        self.widget.is_some()
+    }
+
     /// True for a widget the user may not reposition or resize by hand — drags,
     /// gestures, resize borders and keyboard nudges all decline it. A
-    /// `widget_movable = true` rule lifts that immunity while leaving every
+    /// `widget = "movable"` rule lifts that immunity while leaving every
     /// other widget property (below-window stacking, no alt-tab, no navigation)
     /// in place; a non-widget is never locked.
     pub fn widget_is_immovable(&self) -> bool {
-        self.widget && !self.widget_movable
+        self.widget == Some(WidgetKind::Fixed)
     }
 }
 
@@ -1043,7 +1049,6 @@ impl From<&WindowRule> for AppliedWindowRule {
         Self {
             focus_on_open: rule.focus_on_open,
             widget: rule.widget,
-            widget_movable: rule.widget_movable,
             pinned_to_screen: rule.pinned_to_screen,
             suspend_on_close: rule.suspend_on_close,
             restore_windows: rule.restore_windows,
@@ -1237,7 +1242,7 @@ pub fn effective_opacity(
     if let Some(pinned) = applied.and_then(|r| r.opacity) {
         return pinned;
     }
-    if is_fullscreen || applied.is_some_and(|r| r.widget) {
+    if is_fullscreen || applied.is_some_and(|r| r.is_widget()) {
         return 1.0;
     }
     if is_focused {

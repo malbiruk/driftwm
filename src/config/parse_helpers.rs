@@ -11,12 +11,12 @@ use smithay::utils::Transform;
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
     BackendFileConfig, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
-    OutputOutlineConfig, OutputRuleFile, PassListFile, WindowRuleFile,
+    OutputOutlineConfig, OutputRuleFile, PassListFile, WidgetFile, WindowRuleFile,
 };
 use super::types::{
     BackendConfig, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement, FontWeight,
     HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings, OutputPosition, PassList,
-    Pattern, TitleAlign, WindowRule,
+    Pattern, TitleAlign, WidgetKind, WindowRule,
 };
 
 /// How actionable a config warning is. The error bar has room for one message,
@@ -424,6 +424,20 @@ pub(super) fn parse_window_rule(
             None
         }
     };
+    let widget = match r.widget {
+        None | Some(WidgetFile::Bool(false)) => None,
+        Some(WidgetFile::Bool(true)) => Some(WidgetKind::Fixed),
+        Some(WidgetFile::Name(name)) => match name.as_str() {
+            "movable" => Some(WidgetKind::Movable),
+            other => {
+                collect_warn(
+                    errors,
+                    format!("config: unknown widget '{other}', using false"),
+                );
+                None
+            }
+        },
+    };
     let pass_keys = parse_pass_list(r.pass_keys, "pass_keys", "key", errors, |s| {
         parse_key_combo(s, mod_key).map(|mut c| {
             c.normalize();
@@ -482,8 +496,7 @@ pub(super) fn parse_window_rule(
         size,
         fullscreen: r.fullscreen,
         focus_on_open: r.focus_on_open,
-        widget: r.widget,
-        widget_movable: r.widget_movable,
+        widget,
         pinned_to_screen: r.pinned_to_screen,
         suspend_on_close: r.suspend_on_close,
         restore_windows: r.restore_windows,

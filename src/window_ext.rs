@@ -84,8 +84,8 @@ pub trait WindowExt {
     /// focus-cycle, etc).
     fn is_widget(&self) -> bool;
     /// A widget is nailed to the canvas — drags, gestures, resize borders and
-    /// keyboard nudges decline it — unless its rule also set
-    /// `widget_movable = true`. False for a non-widget.
+    /// keyboard nudges decline it — unless its rule says
+    /// `widget = "movable"`. False for a non-widget.
     fn widget_is_immovable(&self) -> bool {
         self.is_widget()
     }
@@ -212,7 +212,7 @@ impl WindowExt for Window {
         self.wl_surface()
             .as_deref()
             .and_then(crate::config::applied_rule)
-            .is_some_and(|r| r.widget)
+            .is_some_and(|r| r.is_widget())
     }
 
     fn widget_is_immovable(&self) -> bool {

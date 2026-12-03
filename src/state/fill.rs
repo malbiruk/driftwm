@@ -142,7 +142,9 @@ impl DriftWm {
             return;
         };
         // A widget or pinned window has no free canvas space to grow into.
-        if self.is_pinned(window) || config::applied_rule(&wl_surface).is_some_and(|r| r.widget) {
+        if self.is_pinned(window)
+            || config::applied_rule(&wl_surface).is_some_and(|r| r.is_widget())
+        {
             return;
         }
 

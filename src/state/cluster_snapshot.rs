@@ -295,7 +295,7 @@ impl DriftWm {
     }
 
     /// The rects of the elements `primary` may align to: its own class only.
-    /// Widgets are the class `widget_movable` hands to the pointer, and they snap
+    /// Widgets are the class `widget = "movable"` hands to the pointer, and they snap
     /// to each other — a dragged panel docks to the bar beside it, while a widget
     /// never magnetises to an application window and a window never magnetises to
     /// a widget. `movable_only` narrows the list to what a drag can carry along,
@@ -715,7 +715,7 @@ fn window_snap_rect(
 ) -> Option<(WlSurface, driftwm::layout::snap::SnapRect)> {
     let surface = w.wl_surface()?.into_owned();
     let applied = driftwm::config::applied_rule(&surface);
-    if !widgets && applied.as_ref().is_some_and(|r| r.widget) {
+    if !widgets && applied.as_ref().is_some_and(|r| r.is_widget()) {
         return None;
     }
     let loc = stage.position_of(w)?;
