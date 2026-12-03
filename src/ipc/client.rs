@@ -388,10 +388,7 @@ pub fn run(msg: &Msg, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match reply {
-        Ok(response) => {
-            print_response(response);
-            Ok(())
-        }
+        Ok(response) => Ok(print_response(&mut std::io::stdout(), response)?),
         Err(e) => Err(e.into()),
     }
 }
@@ -622,47 +619,55 @@ fn stream_events(
             println!("{trimmed}");
         } else {
             let Event::State(info) = serde_json::from_str::<Event>(trimmed)?;
-            print_state(&info);
-            println!();
+            let mut out = std::io::stdout();
+            print_state(&mut out, &info)?;
+            writeln!(out)?;
         }
         std::io::stdout().flush()?;
     }
 }
 
-fn print_response(response: Response) {
+fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<()> {
     match response {
-        Response::Camera { x, y } => println!("{x} {y}"),
-        Response::Zoom(zoom) => println!("{zoom}"),
-        Response::Layout(layout) => println!("{layout}"),
-        Response::Cursor { x, y, output } => println!("{x} {y} {output}"),
+        Response::Camera { x, y } => writeln!(out, "{x} {y}"),
+        Response::Zoom(zoom) => writeln!(out, "{zoom}"),
+        Response::Layout(layout) => writeln!(out, "{layout}"),
+        Response::Cursor { x, y, output } => writeln!(out, "{x} {y} {output}"),
         Response::Focused(Some(w)) => {
-            println!("#{} {}", w.id, w.app_id.as_deref().unwrap_or("(no app_id)"))
+            writeln!(
+                out,
+                "#{} {}",
+                w.id,
+                w.app_id.as_deref().unwrap_or("(no app_id)")
+            )
         }
-        Response::Focused(None) => println!("(none)"),
-        Response::Position { x, y } => println!("{x} {y}"),
-        Response::Size { width, height } => println!("{width} {height}"),
-        Response::Opacity(value) => println!("{value}"),
-        Response::Pin(value) => println!("{value}"),
-        Response::Bookmark { x, y } => println!("{x} {y}"),
+        Response::Focused(None) => writeln!(out, "(none)"),
+        Response::Position { x, y } => writeln!(out, "{x} {y}"),
+        Response::Size { width, height } => writeln!(out, "{width} {height}"),
+        Response::Opacity(value) => writeln!(out, "{value}"),
+        Response::Pin(value) => writeln!(out, "{value}"),
+        Response::Bookmark { x, y } => writeln!(out, "{x} {y}"),
         Response::Bookmarks(bookmarks) => {
             for (name, [x, y]) in bookmarks {
-                println!("{name}: [{x}, {y}]");
+                writeln!(out, "{name}: [{x}, {y}]")?;
             }
+            Ok(())
         }
-        Response::Screenshot { path, .. } => println!("{path}"),
-        Response::Ok => println!("ok"),
-        Response::State(info) => print_state(&info),
-        Response::Bindings(info) => print_bindings(&info),
+        Response::Screenshot { path, .. } => writeln!(out, "{path}"),
+        Response::Ok => writeln!(out, "ok"),
+        Response::State(info) => print_state(out, &info),
+        Response::Bindings(info) => print_bindings(out, &info),
         Response::DebugCounters(counters) => {
             for (key, value) in counters {
-                println!("{key}: {value}");
+                writeln!(out, "{key}: {value}")?;
             }
+            Ok(())
         }
     }
 }
 
-fn print_bindings(info: &BindingsInfo) {
-    println!("mod {}", info.mod_key);
+fn print_bindings(out: &mut impl Write, info: &BindingsInfo) -> std::io::Result<()> {
+    writeln!(out, "mod {}", info.mod_key)?;
     let sections = [
         ("keys", &info.keys),
         ("taps", &info.taps),
@@ -671,7 +676,7 @@ fn print_bindings(info: &BindingsInfo) {
         ("touch", &info.touch),
     ];
     for (name, bindings) in sections {
-        println!("{name}");
+        writeln!(out, "{name}")?;
         for BindingInfo {
             trigger,
             context,
@@ -679,18 +684,19 @@ fn print_bindings(info: &BindingsInfo) {
         } in bindings
         {
             match context {
-                Some(context) => println!("  {trigger} [{context}] = {action}"),
-                None => println!("  {trigger} = {action}"),
+                Some(context) => writeln!(out, "  {trigger} [{context}] = {action}")?,
+                None => writeln!(out, "  {trigger} = {action}")?,
             }
         }
     }
+    Ok(())
 }
 
-fn print_state(info: &StateInfo) {
-    println!("camera {} {}", info.camera.0, info.camera.1);
-    println!("zoom {}", info.zoom);
-    println!("layout {} ({})", info.layout, info.layout_short);
-    println!("windows {}", info.windows.len());
+fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
+    writeln!(out, "camera {} {}", info.camera.0, info.camera.1)?;
+    writeln!(out, "zoom {}", info.zoom)?;
+    writeln!(out, "layout {} ({})", info.layout, info.layout_short)?;
+    writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
         let mark = if w.is_focused { "*" } else { " " };
         let title = if w.title.is_empty() {
@@ -698,57 +704,65 @@ fn print_state(info: &StateInfo) {
         } else {
             format!("  \"{}\"", w.title)
         };
-        println!(
+        writeln!(
+            out,
             "  {mark} #{} {} [{}, {}] {}x{}{}",
             w.id, w.app_id, w.position[0], w.position[1], w.size[0], w.size[1], title
-        );
+        )?;
     }
-    println!("fullscreen {}", info.fullscreen.len());
+    writeln!(out, "fullscreen {}", info.fullscreen.len())?;
     for f in &info.fullscreen {
         let title = if f.title.is_empty() {
             String::new()
         } else {
             format!("  \"{}\"", f.title)
         };
-        println!("  {} #{} {}{}", f.output, f.id, f.app_id, title);
+        writeln!(out, "  {} #{} {}{}", f.output, f.id, f.app_id, title)?;
     }
-    println!("pinned {}", info.pinned.len());
+    writeln!(out, "pinned {}", info.pinned.len())?;
     for p in &info.pinned {
         let title = if p.title.is_empty() {
             String::new()
         } else {
             format!("  \"{}\"", p.title)
         };
-        println!(
+        writeln!(
+            out,
             "  {} #{} {} [{}, {}] {}x{}{}",
             p.output, p.id, p.app_id, p.position[0], p.position[1], p.size[0], p.size[1], title
-        );
+        )?;
     }
-    println!("layers {}", info.layers.len());
+    writeln!(out, "layers {}", info.layers.len())?;
     for ns in &info.layers {
-        println!("    {ns}");
+        writeln!(out, "    {ns}")?;
     }
-    println!("canvas-layers {}", info.canvas_layers.len());
+    writeln!(out, "canvas-layers {}", info.canvas_layers.len())?;
     for c in &info.canvas_layers {
-        println!(
+        writeln!(
+            out,
             "    {} [{}, {}] {}x{}",
             c.app_id, c.position[0], c.position[1], c.size[0], c.size[1]
-        );
+        )?;
     }
-    println!("outputs {}", info.outputs.len());
+    writeln!(out, "outputs {}", info.outputs.len())?;
     for o in &info.outputs {
         let mark = if o.active { "*" } else { " " };
-        println!(
+        writeln!(
+            out,
             "  {mark} {} camera {} {} zoom {} {}x{}",
             o.name, o.camera.0, o.camera.1, o.zoom, o.size[0], o.size[1]
-        );
+        )?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::protocol::{Request, ScreenshotTarget, WindowSelector};
-    use super::{Msg, ShotTarget, StdoutCapture, parse_region, to_request};
+    use super::super::protocol::{
+        BindingInfo, BindingsInfo, CanvasLayerInfo, OutputFullscreen, OutputInfo, OutputPinned,
+        Request, Response, ScreenshotTarget, StateInfo, WindowInfo, WindowMode, WindowSelector,
+    };
+    use super::{Msg, ShotTarget, StdoutCapture, parse_region, print_response, to_request};
 
     #[test]
     fn a_stdout_capture_file_is_private_and_goes_with_its_guard() {
@@ -1178,5 +1192,128 @@ mod tests {
     #[test]
     fn region_non_integer_errors() {
         assert!(parse_region(&tokens("a b c d")).is_err());
+    }
+
+    fn plain_text(response: Response) -> String {
+        let mut out = Vec::new();
+        print_response(&mut out, response).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn window(id: u64, app_id: &str, title: &str, is_focused: bool) -> WindowInfo {
+        WindowInfo {
+            id,
+            app_id: app_id.into(),
+            title: title.into(),
+            position: [10, -20],
+            size: [640, 480],
+            is_focused,
+            is_widget: false,
+            suspended: false,
+            mode: WindowMode::Normal,
+            pid: None,
+        }
+    }
+
+    #[test]
+    fn state_plain_text() {
+        let state = StateInfo {
+            camera: (-960.5, 300.0),
+            zoom: 0.5,
+            layout: "English (US)".into(),
+            layout_short: "us".into(),
+            windows: vec![window(1, "foot", "~", true), window(4, "mpv", "", false)],
+            fullscreen: vec![OutputFullscreen {
+                id: 2,
+                output: "DP-1".into(),
+                app_id: "mpv".into(),
+                title: "video".into(),
+                pid: None,
+            }],
+            pinned: vec![OutputPinned {
+                id: 3,
+                output: "HDMI-A-1".into(),
+                app_id: "pavucontrol".into(),
+                title: String::new(),
+                position: [20, 40],
+                size: [320, 240],
+                pid: None,
+            }],
+            layers: vec!["waybar".into()],
+            canvas_layers: vec![CanvasLayerInfo {
+                app_id: "drift-clock".into(),
+                position: [0, 200],
+                size: [311, 136],
+            }],
+            outputs: vec![
+                OutputInfo {
+                    name: "DP-1".into(),
+                    camera: (-960.0, -600.0),
+                    zoom: 1.0,
+                    size: [1920, 1200],
+                    active: true,
+                    active_bookmark: None,
+                },
+                OutputInfo {
+                    name: "HDMI-A-1".into(),
+                    camera: (100.5, 0.0),
+                    zoom: 0.25,
+                    size: [1280, 720],
+                    active: false,
+                    active_bookmark: None,
+                },
+            ],
+            active_bookmark: None,
+        };
+        assert_eq!(
+            plain_text(Response::State(Box::new(state))),
+            "camera -960.5 300\n\
+             zoom 0.5\n\
+             layout English (US) (us)\n\
+             windows 2\n  \
+             * #1 foot [10, -20] 640x480  \"~\"\n    \
+             #4 mpv [10, -20] 640x480\n\
+             fullscreen 1\n  \
+             DP-1 #2 mpv  \"video\"\n\
+             pinned 1\n  \
+             HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n\
+             layers 1\n    \
+             waybar\n\
+             canvas-layers 1\n    \
+             drift-clock [0, 200] 311x136\n\
+             outputs 2\n  \
+             * DP-1 camera -960 -600 zoom 1 1920x1200\n    \
+             HDMI-A-1 camera 100.5 0 zoom 0.25 1280x720\n"
+        );
+    }
+
+    #[test]
+    fn bindings_plain_text() {
+        let binding = |trigger: &str, context: Option<&str>, action: &str| BindingInfo {
+            trigger: trigger.into(),
+            context: context.map(Into::into),
+            action: action.into(),
+        };
+        let bindings = BindingsInfo {
+            mod_key: "super".into(),
+            keys: vec![binding("super+Return", None, "exec-terminal")],
+            taps: vec![],
+            mouse: vec![binding("super+left", Some("on-window"), "move-window")],
+            gestures: vec![binding("3-finger-swipe", None, "pan-viewport")],
+            touch: vec![binding("1-finger-swipe", Some("on-canvas"), "pan-viewport")],
+        };
+        assert_eq!(
+            plain_text(Response::Bindings(bindings)),
+            "mod super\n\
+             keys\n  \
+             super+Return = exec-terminal\n\
+             taps\n\
+             mouse\n  \
+             super+left [on-window] = move-window\n\
+             gestures\n  \
+             3-finger-swipe = pan-viewport\n\
+             touch\n  \
+             1-finger-swipe [on-canvas] = pan-viewport\n"
+        );
     }
 }
