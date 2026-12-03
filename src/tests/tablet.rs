@@ -1413,6 +1413,49 @@ fn a_tablet_client_cannot_turn_a_bound_pen_drag_into_a_drag_and_drop() {
     );
 }
 
+/// Super and a pen drag on a bar pan the canvas while the bar stays put on
+/// screen. The bar's client must get the pen's spot on the bar, not one shifted
+/// by the camera move the same motion made.
+#[test]
+fn a_pen_pan_over_a_tablet_clients_bar_reports_the_pens_spot_on_the_bar() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let bar = f.add_client();
+    f.client(bar).get_tablet_seat();
+    // Unanchored, so it centres on the output.
+    map_top_layer(&mut f, bar, "bar", (400, 300), None);
+    let bar_origin: Point<f64, Logical> = Point::from((760.0, 390.0));
+    let device = FakeDevice::tablet();
+    tablet_added(&mut f, &device);
+    let at = Point::from((860.0, 440.0));
+    pen_proximity_in_screen(&mut f, &device, at);
+    pen_to_screen_with(&mut f, &device, at, FakeTabletAxes::default());
+    key_press(&mut f, KEY_LEFTMETA);
+    pen_tip_down(&mut f, &device);
+    f.double_roundtrip(bar);
+    f.client(bar).drain_tablet_tool_events();
+    let camera = f.state().camera();
+
+    let to = at + Point::from((60.0, 40.0));
+    pen_to_screen_with(&mut f, &device, to, FakeTabletAxes::default());
+    f.double_roundtrip(bar);
+
+    assert_ne!(f.state().camera(), camera, "precondition: the drag pans");
+    let motions: Vec<TabletToolEvent> = f
+        .client(bar)
+        .drain_tablet_tool_events()
+        .into_iter()
+        .filter(|e| matches!(e, TabletToolEvent::Motion { .. }))
+        .collect();
+    assert_eq!(
+        motions,
+        vec![TabletToolEvent::Motion {
+            x: to.x - bar_origin.x,
+            y: to.y - bar_origin.y,
+        }]
+    );
+}
+
 /// A tip with no pen motion since the mouse moved presses where the mouse
 /// left the pointer, on whatever client is there, while the tool's `down`
 /// goes to the client under the pen. That press must not carry the tip's

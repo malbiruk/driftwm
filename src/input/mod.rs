@@ -111,6 +111,13 @@ pub(crate) enum PinnedChrome {
     Miss,
 }
 
+/// The pick an absolute motion dispatched to, and the canvas position it was
+/// made at.
+pub(crate) type DispatchedMotion = (
+    Option<(FocusTarget, Point<f64, Logical>)>,
+    Point<f64, Logical>,
+);
+
 /// Constant-speed edge-pan velocity for the bare cursor: a steady glide
 /// whenever the cursor sits within `zone` px of an edge of the *usable* area
 /// (output minus layer-shell exclusive zones), directed away from the edge(s)
@@ -1316,9 +1323,10 @@ impl DriftWm {
 
     /// The shared tail of every absolute motion that moves the seat pointer:
     /// focus cascade, pick promotion, dispatch, and the per-motion side
-    /// effects, in the order they have to run. Returns the pick, which the
-    /// tablet path forwards on tablet-v2; it is not what `wl_pointer` saw,
-    /// since a pen withholds that from a client that takes the tool.
+    /// effects, in the order they have to run. Returns the pick and the canvas
+    /// position it was made at, for the tablet path to forward on tablet-v2.
+    /// The pick is not what `wl_pointer` saw, since a pen withholds that from
+    /// a client that takes the tool.
     ///
     /// Both callers route through here on purpose: a second copy of this
     /// sequence silently falls behind it.
@@ -1329,7 +1337,7 @@ impl DriftWm {
         mut canvas_pos: Point<f64, smithay::utils::Logical>,
         serial: Serial,
         time: u32,
-    ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+    ) -> DispatchedMotion {
         let pointer = self.seat.get_pointer().unwrap();
         let old_focus = pointer.current_focus();
         let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
@@ -1349,7 +1357,7 @@ impl DriftWm {
         self.check_hot_corners(output, screen_pos);
         self.maybe_hover_focus(canvas_pos);
         self.refresh_cursor_edge_pan();
-        under
+        (under, canvas_pos)
     }
 
     /// Handle relative pointer motion (libinput mice/trackpads).

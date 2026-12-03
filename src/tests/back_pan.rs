@@ -1324,10 +1324,11 @@ fn a_back_drag_by_absolute_motion_on_a_fullscreen_window_pans_the_restored_view(
 }
 
 /// A pen drags a fullscreen window's view like a mouse, and the tablet stream
-/// follows the pan: the pen stays on the point of the window it pressed, at
-/// (200, 150) in the view restored at zoom 0.5.
+/// reads the pen through the view restored at zoom 0.5, not the parked one:
+/// (240, 150) is its spot there before this motion's own pan, as on any pen
+/// pan.
 #[test]
-fn a_pen_drag_on_a_fullscreen_window_keeps_the_pen_on_the_point_it_pressed() {
+fn a_pen_drag_on_a_fullscreen_window_reports_the_pen_in_the_restored_view() {
     let (mut f, id, _) = fullscreen_browser("[mouse.anywhere]\n\"left\" = \"pan-viewport\"\n", 0.5);
     f.client(id).get_tablet_seat();
     f.double_roundtrip(id);
@@ -1353,7 +1354,7 @@ fn a_pen_drag_on_a_fullscreen_window_keeps_the_pen_on_the_point_it_pressed() {
         .find(|e| matches!(e, TabletToolEvent::Motion { .. }));
     assert_eq!(
         last_motion,
-        Some(TabletToolEvent::Motion { x: 200.0, y: 150.0 })
+        Some(TabletToolEvent::Motion { x: 240.0, y: 150.0 })
     );
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
