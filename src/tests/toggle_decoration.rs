@@ -681,7 +681,7 @@ fn a_toggle_during_a_touch_drag_does_nothing_and_works_after_the_lift() {
     let on_bar = Point::from((f64::from(loc.x + 200), f64::from(loc.y) - bar / 2.0));
     touch_down(&mut f, on_bar, 0);
     assert!(
-        f.state().seat.get_touch().unwrap().is_grabbed(),
+        !f.state().interactive_move.is_empty(),
         "precondition: dragging"
     );
     assert_focused(&mut f, &p);
@@ -695,6 +695,25 @@ fn a_toggle_during_a_touch_drag_does_nothing_and_works_after_the_lift() {
     tick_until_settled(&mut f);
     assert_eq!(look(&mut f, &p), reference(&DecorationMode::Minimal));
     assert_docked(&mut f, &p, &n, "after the lift");
+}
+
+/// A touch binding fires from inside the touch grab that every finger-down
+/// installs, which is no drag.
+#[test]
+fn a_touch_bound_toggle_switches_the_tapped_window() {
+    let tap = "[touch.on-window]\n\"1-finger-tap\" = \"toggle-decoration none\"\n";
+    let (mut f, id) = fixture(&format!("{tap}{}", rule("w", &DecorationMode::Minimal)));
+    map_window(&mut f, id, "w", (400, 300));
+    let w = window_by_app_id(&mut f, "w").unwrap();
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+    let loc = window_position(&mut f, &w);
+    let on_w = Point::from((f64::from(loc.x + 200), f64::from(loc.y + 150)));
+
+    touch_down(&mut f, on_w, 0);
+    touch_up(&mut f, 0);
+
+    assert_eq!(look(&mut f, &w), reference(&DecorationMode::None));
 }
 
 /// A `minimal` window `"p"` docked below a focused `"w"` centred on screen, and
@@ -1336,8 +1355,8 @@ fn the_session_file_saves_a_toggled_window_gone_fullscreen_as_it_opened() {
 }
 
 /// A drag re-places its cluster from where it started on every motion, which
-/// would undo a follow back: a window closing during one leaves the stand-in it
-/// wore, and the neighbour the drag carries stays docked to it.
+/// would undo a follow back: a window the drag carries that closes during it
+/// leaves the stand-in it wore, docked to the window being dragged.
 #[test]
 fn a_toggled_window_closing_during_a_drag_is_captured_as_worn() {
     // Snapping off: it would pull the neighbour onto a stand-in within reach,
@@ -1389,6 +1408,47 @@ fn a_toggled_window_closing_during_a_drag_is_captured_as_worn() {
         "the stand-in stays docked to the neighbour"
     );
     f.state().dismiss_suspended(stand_in.id);
+}
+
+/// A button held on another window is no move or resize grab: nothing re-places
+/// the cluster, so the neighbour's follow back stands.
+#[test]
+fn a_window_closing_while_a_button_is_held_on_another_leaves_the_stand_in_it_opened_as() {
+    let close_holding_a_button = |s: &mut Stacked| {
+        let beside = frame(&mut s.f, &s.p);
+        let o = map_frame_at(&mut s.f, s.id, "o", (300, 200), |_| {
+            (beside.x_high + 200.0, beside.y_low)
+        });
+        let loc = window_position(&mut s.f, &o);
+        let mouse = FakeDevice::mouse();
+        pointer_to(
+            &mut s.f,
+            &mouse,
+            Point::from((f64::from(loc.x + 150), f64::from(loc.y + 100))),
+        );
+        press(&mut s.f, &mouse, BTN_LEFT);
+        assert!(
+            s.f.state().seat.get_pointer().unwrap().is_grabbed(),
+            "precondition: the press holds a click grab"
+        );
+        assert!(
+            s.f.state().interactive_move.is_empty(),
+            "precondition: no move grab"
+        );
+
+        client_close(&mut s.f, s.id, &s.p_surface);
+        release(&mut s.f, &mouse, BTN_LEFT);
+    };
+    assert_eq!(
+        converted(
+            n_docked_above_p(SUSPEND_ON_CLOSE, true),
+            close_holding_a_button
+        ),
+        converted(
+            n_docked_above_p(SUSPEND_ON_CLOSE, false),
+            close_holding_a_button
+        )
+    );
 }
 
 /// A pin closing itself has no frame on the canvas for its neighbours to

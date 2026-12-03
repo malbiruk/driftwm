@@ -17,6 +17,8 @@ use driftwm::config::{AppliedWindowRule, DecorationMode, OpenedDecoration};
 use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::{WindowExt, decoration_mode_to_wire};
 
+use crate::grabs::ResizeState;
+
 use super::{DriftWm, StageWindow};
 
 /// See [`DriftWm::decoration_undo_plan`].
@@ -155,12 +157,26 @@ impl DriftWm {
         self.mark_all_dirty();
     }
 
-    /// Whether a pointer or touch grab is live. A drag re-places its cluster
-    /// from where it started on every motion, so a frame change made under one
-    /// has its neighbours' follow undone by the next motion.
-    pub(crate) fn grab_holds_the_layout(&self) -> bool {
-        self.seat.get_pointer().is_some_and(|p| p.is_grabbed())
-            || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
+    /// Whether a move or resize grab is live. One re-places its cluster from
+    /// where it started on every motion, so a frame change made under it has
+    /// its neighbours' follow undone by the next motion.
+    ///
+    /// Read from the grabs' own records, never a seat handle: touch bindings
+    /// run inside smithay's touch grab callbacks, which hold the handle's lock.
+    /// A client resize counts only while `Resizing`: after the release its
+    /// settle moves the window alone, and can wait on the client indefinitely.
+    pub(crate) fn move_or_resize_grab_is_live(&self) -> bool {
+        !self.interactive_move.is_empty()
+            || self.stage.windows().any(|w| {
+                w.wl_surface().is_some_and(|s| {
+                    smithay::wayland::compositor::with_states(&s, |states| {
+                        states
+                            .data_map
+                            .get::<std::cell::RefCell<ResizeState>>()
+                            .is_some_and(|r| matches!(*r.borrow(), ResizeState::Resizing { .. }))
+                    })
+                })
+            })
     }
 
     /// Whether going back to the mode `window` opened with shows our bar: the
