@@ -942,8 +942,8 @@ fn a_window_closing_into_a_stand_in_leaves_the_one_it_opened_as() {
     );
 }
 
-/// The unmap may take the decoration entry and the geometry before the
-/// destroy, so what it opened as is read from the stored rule.
+/// The unmap resets the role state before the destroy, the decoration mode the
+/// app asked for with it; the stand-in still takes the frame it opened with.
 #[test]
 fn a_window_unmapped_before_it_closes_leaves_the_stand_in_it_opened_as() {
     assert_eq!(
@@ -1051,8 +1051,8 @@ fn the_session_file_saves_a_toggled_window_gone_fullscreen_as_it_opened() {
     assert_eq!(saved, fullscreen(false));
 }
 
-/// Undoing the toggle would push the fit neighbour off its fit, so the
-/// stand-in takes the frame worn and the neighbour stays put.
+/// Undoing the toggle would push the fit neighbour off its fit, so nothing of
+/// it is done: the stand-in takes the frame worn and the neighbour stays put.
 #[test]
 fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
     let tmp = TempDir::new();
@@ -1075,6 +1075,7 @@ fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
     assert_docked(&mut f, &n, &p, "precondition: the fit kept the pair");
     focus(&mut f, &p);
     let before = f.state().stage.position_of(&n);
+    let worn = frame(&mut f, &p);
 
     f.state().execute_action(&Action::SuspendWindow);
     client_close(&mut f, id, &p_surface);
@@ -1085,9 +1086,19 @@ fn a_stand_in_leaves_a_fit_neighbour_where_it_is() {
         .state()
         .stage
         .windows()
-        .find_map(|w| w.suspended().map(|s| s.id))
+        .find_map(|w| w.suspended().cloned())
         .expect("a stand-in took the window's place");
-    f.state().dismiss_suspended(stand_in);
+    assert!(stand_in.csd, "the stand-in has the barless origin worn");
+    let stand_in_frame = f
+        .state()
+        .visual_frame_rect(&StageWindow::Suspended(stand_in.clone()))
+        .unwrap();
+    assert_eq!(
+        edges(&stand_in_frame),
+        edges(&worn),
+        "the stand-in fills the frame worn"
+    );
+    f.state().dismiss_suspended(stand_in.id);
 }
 
 /// A pin closing itself has no frame on the canvas for its neighbours to

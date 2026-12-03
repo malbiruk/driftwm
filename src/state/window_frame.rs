@@ -69,8 +69,9 @@ impl DriftWm {
     /// already shown in `mode`. All three modes are `ServerSide` on the wire, so
     /// the client is not told. Content keeps its canvas position and size, so a
     /// snapped cluster follows the frame. The switch lives in the stored rule
-    /// until the window closes, and nothing that outlives the window keeps it:
-    /// see [`Self::decoration_undo_plan`].
+    /// until the window closes. What outlives the window records it switched
+    /// back where the way back is open, and as worn where it is not: see
+    /// [`Self::decoration_undo_plan`].
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
@@ -129,13 +130,8 @@ impl DriftWm {
             .snap_rect_for(&element)
             .zip(self.stage.position_of(window))
             .map(|(old_rect, loc)| {
-                let bar = if shows_bar {
-                    self.config.decorations.title_bar_height
-                } else {
-                    0
-                };
-                let border = self.border_width_for(applied.as_ref(), rule.as_ref());
-                let new_rect = super::fit::snap_rect_at(loc, window.geometry().size, bar, border);
+                let content = Rectangle::new(loc, window.geometry().size);
+                let new_rect = self.frame_with(content, shows_bar, applied.as_ref(), rule.as_ref());
                 (old_rect, new_rect)
             });
         // A fit or filled neighbour was sized for where it sits, so a follow
@@ -206,21 +202,15 @@ impl DriftWm {
         if self.stage.is_fit(window) || self.stage.is_fill(window) {
             return None;
         }
-        let frame = |shows_bar: bool, decoration: Option<&DecorationMode>| {
-            let bar = if shows_bar {
-                self.config.decorations.title_bar_height
-            } else {
-                0
-            };
-            let border = self.border_width_for(Some(&applied), decoration);
-            super::fit::snap_rect_at(content.loc, content.size, bar, border)
-        };
-        let worn = frame(
+        let worn = self.frame_with(
+            content,
             applied.decoration == Some(DecorationMode::Server),
+            Some(&applied),
             applied.decoration.as_ref(),
         );
         let opened_bar = self.opened_shows_bar(window, opened);
-        let opened_frame = frame(opened_bar, opened.rule.as_ref());
+        let opened_frame =
+            self.frame_with(content, opened_bar, Some(&applied), opened.rule.as_ref());
         let moves = self.cluster_shift_plan(window, worn, opened_frame);
         if self.moves_fit_or_fill(&moves) {
             return None;
@@ -240,18 +230,27 @@ impl DriftWm {
             .any(|w| self.stage.is_fit(w) || self.stage.is_fill(w))
     }
 
-    /// [`Self::window_border_width`] with the rule's `decoration` replaced by
-    /// `decoration`.
-    fn border_width_for(
+    /// The frame around `content`: our bar if `shows_bar`, and the border the
+    /// window's rule `applied` gives with its `decoration` set to `decoration`.
+    fn frame_with(
         &self,
+        content: Rectangle<i32, Logical>,
+        shows_bar: bool,
         applied: Option<&AppliedWindowRule>,
         decoration: Option<&DecorationMode>,
-    ) -> i32 {
+    ) -> SnapRect {
+        let bar = if shows_bar {
+            self.config.decorations.title_bar_height
+        } else {
+            0
+        };
         let mode = driftwm::config::effective_decoration_mode(
             decoration,
             &self.config.decorations.default_mode,
         );
-        driftwm::config::effective_border_width(applied, mode, &self.config.decorations)
+        let border =
+            driftwm::config::effective_border_width(applied, mode, &self.config.decorations);
+        super::fit::snap_rect_at(content.loc, content.size, bar, border)
     }
 
     /// The decoration mode `window` is shown in. The bar on screen decides
