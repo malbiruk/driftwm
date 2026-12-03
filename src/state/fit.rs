@@ -318,6 +318,7 @@ impl DriftWm {
         );
         br.apply_member_shifts(
             &mut self.stage,
+            &mut self.pending_recenter,
             &primary,
             old_size,
             old_size.w + dx_right,
@@ -335,6 +336,7 @@ impl DriftWm {
         );
         tl.apply_member_shifts(
             &mut self.stage,
+            &mut self.pending_recenter,
             &primary,
             old_size,
             old_size.w - dx_left,

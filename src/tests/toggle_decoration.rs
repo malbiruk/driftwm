@@ -824,6 +824,91 @@ fn unfilling_a_pushed_neighbour_restores_its_size_where_the_push_left_it() {
     );
 }
 
+/// A `minimal` window `"p"` docked above a focused `"w"` centred on screen, and
+/// `"w"`'s client surface.
+fn p_docked_above_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
+    let (mut f, id) = fixture(&rule("p", &DecorationMode::Minimal));
+    let gap = f.state().config.snap_gap;
+    let w_surface = map_window(&mut f, id, "w", (400, 300));
+    let w = window_by_app_id(&mut f, "w").unwrap();
+    let a = frame(&mut f, &w);
+    let p = map_frame_at(&mut f, id, "p", (400, 200), |own| {
+        (a.x_low, a.y_low - gap - (own.y_high - own.y_low))
+    });
+    focus(&mut f, &w);
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_docked(&mut f, &w, &p, "precondition");
+    (f, id, w_surface, w, p)
+}
+
+fn owes_a_settle(f: &mut Fixture, window: &Window) -> bool {
+    f.state()
+        .pending_recenter
+        .contains_key(&server_surface(window).id())
+}
+
+/// `"p"` drops its border while `"w"` still owes the settle of an exit, then
+/// `"w"`'s client takes the size it was configured. Returns how far the toggle
+/// pushed `"w"` and where `"w"` sat before it.
+fn push_while_settling(
+    f: &mut Fixture,
+    id: ClientId,
+    w_surface: &ClientSurface,
+    w: &Window,
+    p: &Window,
+) -> (Point<i32, Logical>, Point<i32, Logical>) {
+    assert!(owes_a_settle(f, w), "precondition: w owes a settle");
+    let before = window_position(f, w);
+    focus(f, p);
+
+    toggle(f, &DecorationMode::None);
+
+    let pushed_by = window_position(f, w) - before;
+    assert_ne!(pushed_by, Point::default(), "precondition: w was pushed");
+    adopt_last_configure(f, id, w_surface);
+    assert!(!owes_a_settle(f, w), "precondition: w settled");
+    tick_until_settled(f);
+    (pushed_by, before)
+}
+
+#[test]
+fn a_window_settling_out_of_a_fill_lands_where_a_push_left_it() {
+    let (mut f, id, w_surface, w, p) = p_docked_above_w();
+    act_and_settle(&mut f, id, &w_surface, &Action::FillWindow);
+    assert!(f.state().stage.is_fill(&w), "precondition: filled");
+    f.state().execute_action(&Action::FillWindow);
+    f.double_roundtrip(id);
+
+    let (pushed_by, before) = push_while_settling(&mut f, id, &w_surface, &w, &p);
+
+    assert_eq!(window_position(&mut f, &w), before + pushed_by);
+    assert_docked(&mut f, &p, &w, "after the settle");
+}
+
+/// A filled window keeps its fill through fullscreen, so its record has to land
+/// with it too.
+#[test]
+fn a_filled_window_settling_out_of_fullscreen_lands_with_its_record_where_a_push_left_it() {
+    let (mut f, id, w_surface, w, p) = p_docked_above_w();
+    act_and_settle(&mut f, id, &w_surface, &Action::FillWindow);
+    let filled = FillRecord::of(&mut f, &w).expect("precondition: filled");
+    let output = f.state().active_output();
+    f.state().enter_fullscreen(&w, output);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &w_surface);
+    f.state().exit_fullscreen();
+    f.double_roundtrip(id);
+    assert!(f.state().stage.is_fill(&w), "precondition: still filled");
+
+    let (pushed_by, before) = push_while_settling(&mut f, id, &w_surface, &w, &p);
+
+    assert_eq!(window_position(&mut f, &w), before + pushed_by);
+    assert_eq!(FillRecord::of(&mut f, &w), Some(filled.moved_by(pushed_by)));
+    assert_docked(&mut f, &p, &w, "after the settle");
+}
+
 /// [`p_docked_below_w`] with `"w"` fit snapped, which pushes `"p"` down out of
 /// its way, then pushed up by a bar `"p"` gains. `docked` is where `"p"` sat
 /// before the fit, `fit_push` is from before the bar.

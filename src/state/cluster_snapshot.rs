@@ -7,7 +7,7 @@ use smithay::{
     desktop::Window,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
+        wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Point, Size},
     wayland::seat::WaylandFocus,
@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::decorations::{DecorationKey, WindowDecoration};
 
-use super::{DriftWm, StageWindow, SuspendedId};
+use super::{DriftWm, PendingRecenter, StageWindow, SuspendedId};
 
 /// A cluster member a grab holds across motion ticks. `PointerGrab`/`TouchGrab`
 /// require `Send`, but `StageWindow` wraps a non-`Send` `Rc`, so a grab can't
@@ -147,7 +147,8 @@ impl ClusterResizeSnapshot {
     /// the primary so it stays on top of its own cluster: to the top of the
     /// z-order, or of the widgets for a widget. Writes go through the stage
     /// (the map_window contract, inlined here because the grab owns this
-    /// snapshot, not `DriftWm`).
+    /// snapshot, not `DriftWm`). A member that moves takes its fit and fill
+    /// records and the settle it owes in `pending_recenter` along.
     ///
     /// Returns the members whose *live* position actually changed this call
     /// (compared before each re-map, excluding the primary's z-raise re-map) —
@@ -158,6 +159,7 @@ impl ClusterResizeSnapshot {
     pub fn apply_member_shifts(
         &mut self,
         stage: &mut driftwm::stage::Stage<crate::state::StageWindow>,
+        pending_recenter: &mut HashMap<ObjectId, PendingRecenter>,
         primary: &StageWindow,
         initial_size: Size<i32, Logical>,
         new_w: i32,
@@ -187,7 +189,14 @@ impl ClusterResizeSnapshot {
             if let Some(old) = old_pos
                 && old != new_pos
             {
-                stage.translate_fit_and_fill(&element, new_pos - old);
+                let by = new_pos - old;
+                stage.translate_fit_and_fill(&element, by);
+                if let Some(owed) = element
+                    .wl_surface()
+                    .and_then(|s| pending_recenter.get_mut(&s.id()))
+                {
+                    owed.target_center += by.to_f64();
+                }
             }
             stage.map(element, new_pos);
         }

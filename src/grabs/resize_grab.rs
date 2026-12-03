@@ -640,6 +640,7 @@ impl ResizeGrab {
         let moved_members = if self.locked_ratio.is_none() {
             self.cluster_resize.apply_member_shifts(
                 &mut data.stage,
+                &mut data.pending_recenter,
                 element,
                 self.initial_window_size,
                 new_w,
