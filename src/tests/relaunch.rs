@@ -4189,6 +4189,86 @@ fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
     client_close(&mut f, cid2, &surface);
 }
 
+#[test]
+fn relaunch_command_set_over_ipc_survives_suspend_session_relaunch_and_adoption() {
+    let tmp = TempDir::new();
+    let session_path = tmp.path().join("session.json");
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+    f.state().session_store.path = Some(session_path.clone());
+
+    let cid = f.add_client();
+    let first = map_window(&mut f, cid, "myapp", (400, 300));
+    let live_id = stage_id(&mut f, "myapp");
+    let command: &[&str] = &["myapp", "--resume", "a b"];
+    assert_eq!(
+        relaunch_command_by_id(&mut f, live_id, Some(command), Some("notes"), false),
+        Ok(Response::Ok)
+    );
+
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(live_id))),
+        f.state(),
+    );
+    assert_eq!(reply, Ok(Response::Ok));
+    client_close(&mut f, cid, &first);
+
+    let sid = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("window was suspended");
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let stand_in_id = f.state().stage.id_of(&stand_in).unwrap().0;
+    assert_eq!(
+        relaunch_command_of(&mut f, stand_in_id),
+        Some(info(command, Some("notes"))),
+        "the stand-in carries the command and label"
+    );
+
+    f.state().session_store_write_now();
+    let envelope = driftwm::session::read(&session_path);
+    let entry = envelope
+        .entries
+        .iter()
+        .find(|e| e.app_id == "myapp")
+        .expect("the stand-in is in the session file");
+    assert_eq!(
+        (entry.relaunch_command.clone(), entry.relaunch_label.clone()),
+        (Some(argv(command)), Some("notes".to_string())),
+        "the session entry carries the command and label"
+    );
+
+    let reply = crate::ipc::dispatch(
+        Request::Relaunch(Some(WindowSelector::Id(stand_in_id))),
+        f.state(),
+    );
+    assert_eq!(reply, Ok(Response::Ok));
+    let spawns = f.state().take_relaunch_spawns_for_test();
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(
+        spawns[0].0, "'myapp' '--resume' 'a b'",
+        "the command runs in place of the desktop entry's Exec"
+    );
+
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid2 = f.add_client();
+    let surface = begin_window(&mut f, cid2, "myapp");
+    present_token(&mut f, cid2, &surface, token);
+    finish_window(&mut f, cid2, &surface, (300, 200));
+
+    let adopted_id = stage_id(&mut f, "myapp");
+    assert_eq!(
+        relaunch_command_of(&mut f, adopted_id),
+        Some(info(command, Some("notes"))),
+        "the adopting window inherits the command and label"
+    );
+    client_close(&mut f, cid2, &surface);
+}
+
 /// A raw socket client can send a command with nothing to run. The request is
 /// refused, and the window keeps the command it already had.
 #[test]

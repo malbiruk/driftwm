@@ -168,9 +168,14 @@ pub enum Msg {
     /// current one (empty when unset). `--label` names the command; setting a
     /// command again without one drops the old label.
     ///
-    /// With no `--id`/`--app-id`, the target is the window whose client process
-    /// is an ancestor of this command, so a script running inside the window can
-    /// set its own. The command is stored in the session file and run as you.
+    /// With neither `--id` nor `APP_ID`, the target is the window whose client
+    /// process is an ancestor of this command, so a script running inside the
+    /// window can set its own. Where that process owns several windows, or
+    /// none that can be suspended, the request is refused: pick one with
+    /// `--id`. X11 windows all report xwayland-satellite as their client, so
+    /// run from inside an X11 app the command can land on the window the app
+    /// was started from: pass `--id` there. The command is stored in the
+    /// session file and run as you.
     ///
     /// `--json` reply:
     /// `{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}`

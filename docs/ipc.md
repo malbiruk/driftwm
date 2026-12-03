@@ -9,19 +9,24 @@ JSON, so any language can speak it directly.
 
 Run `driftwm msg <command>` from inside a driftwm session. The commands —
 `camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `close`,
-`suspend`, `relaunch`, `relaunch-command`, `layout`, `cursor`, `action`, `bookmark`, `screenshot`,
-`state`, `bindings`, `subscribe`, and `debug-counters` — with their arguments,
-flags, and JSON reply shapes are documented in the generated
-[CLI reference](cli.md); `driftwm msg <command> --help` prints the same for one
-command. The conventions they share follow below.
+`suspend`, `relaunch`, `relaunch-command`, `layout`, `cursor`, `action`,
+`bookmark`, `screenshot`, `state`, `bindings`, `subscribe`, and
+`debug-counters` — with their arguments, flags, and JSON reply shapes are
+documented in the generated [CLI reference](cli.md);
+`driftwm msg <command> --help` prints the same for one command. The conventions
+they share follow below.
 
-`camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, and `bookmark`
-read when given no arguments and write when given arguments. The others don't
-follow that rule: `action` requires its arguments, `close`/`suspend`/`relaunch`
-act on the focused window when given no selector, and `layout`, `cursor`,
-`screenshot`, `state`, `bindings`, `subscribe`, and `debug-counters` need no
-arguments at all. A command that fails (bad value, no focused window, no match)
-prints an error to stderr and exits non-zero, so scripts can branch on it.
+`camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `bookmark`, and
+`relaunch-command` read when given no arguments and write when given arguments.
+The others don't follow that rule: `action` requires its arguments,
+`close`/`suspend`/`relaunch` act on the focused window when given no selector,
+and `layout`, `cursor`, `screenshot`, `state`, `bindings`, `subscribe`, and
+`debug-counters` need no arguments at all. Given no selector, `relaunch-command`
+targets not the focused window but the window it is run from, the one whose
+client process is an ancestor of the caller (see
+[Relaunch commands](session.md#relaunch-commands)). A command that fails (bad
+value, no focused window, no match) prints an error to stderr and exits
+non-zero, so scripts can branch on it.
 `focus`, `suspend`, `pin on`, and a `move` or `opacity` that writes also fail on
 a window that is not on screen yet, so a script that launches an app and then
 acts on its window should retry until the window appears.
@@ -118,10 +123,11 @@ app back at that footprint on `relaunch`.
 
 A [suspended window](session.md) — the compositor-drawn stand-in left behind by
 `suspend-window` or `suspend_on_close` — appears in the `windows` inventory with
-its own `id` and `suspended: true`. `focus`, `move`, `resize`, and `close`
-(which dismisses the stand-in rather than asking a nonexistent client to close)
-take that id like any window's; `suspend <selector>` turns a live window into a
-stand-in, and `relaunch <selector>` starts its app again.
+its own `id` and `suspended: true`. `focus`, `move`, `resize`,
+`relaunch-command`, and `close` (which dismisses the stand-in rather than asking
+a nonexistent client to close) take that id like any window's;
+`suspend <selector>` turns a live window into a stand-in, and
+`relaunch <selector>` starts its app again.
 
 When a live client and a stand-in share an `app_id`, an app_id selector resolves
 to the **live client** — target the stand-in by its `id`. `relaunch` is the
@@ -172,9 +178,10 @@ explicit path.
 
 > [!WARNING]
 > The socket is a full control surface, not a read-only one: `action` can run
-> `exec`/`spawn`, `quit`, and `reload-config`, `relaunch` launches a
-> suspended window's app, and `relaunch-command` chooses the command it launches. It is `0600` for that reason — don't loosen the
-> permissions or bridge it over a network.
+> `exec`/`spawn`, `quit`, and `reload-config`, `relaunch` launches a suspended
+> window's app, and `relaunch-command` chooses the command it launches. It is
+> `0600` for that reason — don't loosen the permissions or bridge it over a
+> network.
 
 The protocol is one JSON **request** per line, answered by one JSON **reply**
 per line. A single connection may carry several requests; the connection stays
@@ -199,7 +206,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 | close             | `{"Close":null}` / `{"Close":5}` / `{"Close":"alacritty"}`                          |
 | suspend           | `{"Suspend":null}` / `{"Suspend":5}` / `{"Suspend":"alacritty"}`                    |
 | relaunch          | `{"Relaunch":null}` / `{"Relaunch":5}` / `{"Relaunch":"alacritty"}`                 |
-| relaunch-command  | `{"RelaunchCommand":{"pids":[4242]}}` (get) / `{"RelaunchCommand":{"window":5,"command":["kitty","claude"]}}` (set) / `{"RelaunchCommand":{"window":5,"clear":true}}` (clear); all fields optional |
+| relaunch-command  | `{"RelaunchCommand":{"pids":[4242,4200]}}` (get) / `{"RelaunchCommand":{"window":5,"command":["kitty","claude"],"label":"notes"}}` (set) / `{"RelaunchCommand":{"window":5,"clear":true}}` (clear); all fields optional, `label` needs `command`, and `pids` (the caller's ancestors, nearest first) pick the target when `window` is absent |
 | layout            | `{"Layout":{"short":false}}`                                                        |
 | cursor            | `"Cursor"`                                                                          |
 | run action        | `{"Action":"switch-layout next"}`                                                   |
@@ -223,7 +230,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 {"Ok":{"Size":{"width":800,"height":600}}}
 {"Ok":{"Opacity":0.85}}
 {"Ok":{"Pin":true}}
-{"Ok":{"RelaunchCommand":["kitty","claude"]}}    // relaunch-command get (null when unset)
+{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}   // relaunch-command get; label null when unset, {"RelaunchCommand":null} with no command
 {"Ok":{"Bookmark":{"x":500.0,"y":300.0}}}   // bookmark get / set (Y-up)
 {"Ok":{"Bookmarks":{"home":[0.0,0.0]}}}     // bookmark list (sorted by name)
 {"Ok":{"Screenshot":{"path":"/abs/shot.png","width":1920,"height":1080}}}
@@ -253,8 +260,9 @@ focused window first — but only while something is focused; with nothing focus
 no entry is promoted, so filter on `is_focused` instead of indexing `windows[0]`.
 Each entry's `id` is a stable per-session window handle — pass it back as a
 selector to `focus`, `move`, `resize`, `opacity`, `pin`, `close`, `suspend`,
-`relaunch`, or `screenshot window`. `suspended` marks a compositor-drawn
-stand-in rather than a live client — see [Suspended windows](#suspended-windows).
+`relaunch`, `relaunch-command`, or `screenshot window`. `suspended` marks a
+compositor-drawn stand-in rather than a live client — see
+[Suspended windows](#suspended-windows).
 `mode` is `"Normal"`, `"Fit"` (`fit-window` or `fit-window-snapped`), or
 `"Fill"` (`fill-window`); it's the compositor's own record, so it tells fit from
 a fill that grew to the same rect and doesn't flicker during a configure

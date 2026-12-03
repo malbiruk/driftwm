@@ -192,20 +192,41 @@ that `Exec=` line for one window, so a relaunch can reopen what the window held:
 driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123
 ```
 
+With no command (nothing after `--`) it prints the current one, and `--clear`
+removes it. A command whose first word is empty is refused, and so is an empty
+`command` list sent straight to the socket.
+
 Run from inside the window (a hook, a shell prompt), the command targets the
 window whose client process is an ancestor of the caller; pass `--id` or an
-`app_id` to target another window or a stand-in. `--clear` removes it, and
-with no command it prints the current one. Where one process owns several
-windows (a single-instance terminal), the request is refused: pick the window
-with `--id`.
+`app_id` to target another window or a stand-in. The nearest such process
+decides, and only a window that could become a stand-in counts, so an app's
+dialogs are passed over. Where that process owns no such window (a widget) or
+several (a single-instance terminal), the request is refused: pick the window
+with `--id`. X11 windows all report xwayland-satellite as their client process,
+so ancestry never finds one: run from inside an X11 app, the command can land
+on the window the app was started from, so pass `--id` there.
 
-The command rides along everywhere the window does: it is saved in the session
-file for open windows, kept on the stand-in when the window is suspended or
-closed, and handed to the window that adopts the stand-in's slot on relaunch
-(unless the app set its own by then). The activation token is still passed in
-the environment, and the 5-second `app_id` fallback still matches the new window
-for apps that ignore it. The window must still resolve to a `.desktop` entry to
-become a stand-in at all.
+`--label` keeps a short name with the command:
+
+```bash
+driftwm msg relaunch-command --label notes -- kitty nvim notes.md
+```
+
+The label belongs to the command it was set with: setting a command again
+without `--label` drops it, and `--clear` removes both. The plain output prints
+the command alone; `--json` reports both, as
+`{"command":["kitty","nvim","notes.md"],"label":"notes"}`, with `label` `null`
+when unset.
+
+The command and its label ride along everywhere the window does: they are saved
+in the session file for open windows, kept on the stand-in when the window is
+suspended or closed, and handed to the window that adopts the stand-in's slot on
+relaunch (unless the app set its own command by then). The activation token is
+still passed in the environment, and the 5-second `app_id` fallback still
+matches the new window for apps that ignore it. The window must still resolve to
+a `.desktop` entry to become a stand-in at all. A session file entry whose
+command is empty (a hand edit) still restores its window, which then relaunches
+from the `.desktop` entry; the next save drops the empty command.
 
 The command is run as you, from the compositor's environment — anything that can
 reach the IPC socket (mode `0600`) can already run commands through `exec`, so
