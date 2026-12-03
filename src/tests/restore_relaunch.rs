@@ -7,15 +7,24 @@ use std::time::{Duration, Instant};
 use driftwm::config::{Action, Config, RestoreWindows};
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope};
 use driftwm::stage::ElementId;
+use driftwm::window_ext::WindowExt;
+use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::state::{FocusTarget, SuspendedId};
 
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
-use super::{Fixture, keyboard_focus, map_window, server_surface, settle, window_by_app_id};
+use super::{
+    Fixture, adopt_last_configure, keyboard_focus, map_window, server_surface, settle,
+    window_by_app_id,
+};
 
 const RELAUNCH: &str = r#""relaunch""#;
+
+/// How long a slow app takes to map its window: past the match by app id a hand
+/// relaunch gets, well inside the time any relaunch stays pending.
+const SLOW_START: Duration = Duration::from_secs(10);
 
 /// `[session] restore_windows = {restore}` (a TOML value) plus `rules`, which
 /// must load without a warning: a dropped line would leave the scenario testing
@@ -638,4 +647,358 @@ fn a_stand_in_suspended_mid_session_is_not_relaunched_by_a_later_start() {
     assert!(!f.state().is_suspended_launching(suspended));
 
     dismiss_all(&mut f);
+}
+
+/// The live window holding `eid`, if one holds it.
+fn client_in(f: &mut Fixture, eid: ElementId) -> Option<Window> {
+    f.state()
+        .stage
+        .window_by_id(eid)
+        .and_then(|w| w.client())
+        .cloned()
+}
+
+/// A window brought back by a start-up relaunch takes its stand-in's slot even
+/// when a slow app maps it without its token: the match by app id lasts as long
+/// as the launch does.
+#[test]
+fn a_slow_window_of_a_start_up_relaunch_still_takes_its_slot() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+    let [(sid, eid, pos)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    f.state().start_restored_relaunches();
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, eid),
+        Some(pos),
+        "the window took its stand-in's slot"
+    );
+    assert!(stand_ins(&mut f).is_empty(), "the stand-in was adopted");
+
+    client_close(&mut f, cid, &surface);
+}
+
+/// A relaunch started by hand keeps the short match by app id: a token-less
+/// window of the app that maps well after it opens as a new window, and the
+/// stand-in keeps waiting for its launch.
+#[test]
+fn a_slow_window_of_a_hand_relaunch_opens_as_a_new_window() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config("true", ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+    let [(sid, eid, _)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    assert!(f.state().relaunch_suspended(sid));
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, eid),
+        None,
+        "the window did not take the stand-in's slot"
+    );
+    assert_eq!(
+        launching(&mut f),
+        [sid],
+        "the stand-in still waits for its launch"
+    );
+
+    dismiss_all(&mut f);
+    client_close(&mut f, cid, &surface);
+}
+
+/// A stand-in the user relaunches by hand while it waits in the start-up queue
+/// gets the hand relaunch's short match, not the start-up one.
+#[test]
+fn a_queued_stand_in_relaunched_by_hand_keeps_the_short_match() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![record("alpha", Origin::Quit), record("alpha", Origin::Quit)],
+    );
+    let [(a, ..), (b, b_slot, _)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    assert_eq!(launching(&mut f), [a], "precondition: b waits in the queue");
+    assert!(f.state().relaunch_suspended(b));
+    // Leaves the hand relaunch the only one a window of the app can match.
+    f.state().dismiss_suspended(a);
+    assert_eq!(
+        launching(&mut f),
+        [b],
+        "precondition: the queue starts nothing in a's place"
+    );
+    f.state().age_pending_relaunch_for_test(b, SLOW_START);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, b_slot),
+        None,
+        "the window did not take the stand-in's slot"
+    );
+
+    dismiss_all(&mut f);
+    client_close(&mut f, cid, &surface);
+}
+
+/// An app that starts slowly and ignores its token comes back once, not twice:
+/// its window takes the stand-in's place, so the next save records that one
+/// window, at the rect it was saved at.
+#[test]
+fn a_slow_token_less_relaunch_saves_one_window_where_it_was() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![SessionEntry {
+            position: [700, -250],
+            size: [500, 350],
+            // The fixture's clients draw their own decorations, so a CSD record
+            // is one the adopted window can save back unchanged.
+            csd: true,
+            ..record("alpha", Origin::Quit)
+        }],
+    );
+    let [(sid, ..)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    f.state().start_restored_relaunches();
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+    // Draw at the slot's size, as the app answers the adopt's configure.
+    adopt_last_configure(&mut f, cid, &surface);
+    assert!(
+        stand_ins(&mut f).is_empty(),
+        "the window took the stand-in's place"
+    );
+    f.state().session_store_write_now();
+
+    let saved = session::read(&session_dir.path().join("session.json"));
+    let records: Vec<_> = saved
+        .entries
+        .iter()
+        .map(|e| (e.app_id.as_str(), e.origin, e.position, e.size))
+        .collect();
+    assert_eq!(
+        records,
+        [("alpha", Origin::Quit, [700, -250], [500, 350])],
+        "one window of the app, where it was saved"
+    );
+
+    client_close(&mut f, cid, &surface);
+}
+
+/// Three windows of one app that starts slowly and ignores its token each land
+/// in their own slot, in the order they were saved: with one launch of the app
+/// at a time, the match by app id has one stand-in to pick.
+#[test]
+fn three_slow_windows_of_one_app_each_land_in_their_own_slot() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, three_windows_of_one_app());
+    let slots = slots(&mut f);
+    assert_eq!(slots.len(), 3);
+
+    f.state().start_restored_relaunches();
+    let mut windows = Vec::new();
+    for &(sid, eid, pos) in &slots {
+        assert_eq!(
+            launching(&mut f),
+            [sid],
+            "the next stand-in in saved order relaunches, alone"
+        );
+        f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+        let cid = f.add_client();
+        windows.push((cid, map_window(&mut f, cid, "alpha", (300, 200))));
+        assert_eq!(
+            client_at(&mut f, eid),
+            Some(pos),
+            "the window took its own stand-in's slot"
+        );
+    }
+
+    for &(_, eid, pos) in &slots {
+        assert_eq!(
+            client_at(&mut f, eid),
+            Some(pos),
+            "no later window moved an earlier one out of its slot"
+        );
+    }
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(spawned(&mut f).len(), 3, "each stand-in launched once");
+
+    for (cid, surface) in windows {
+        client_close(&mut f, cid, &surface);
+    }
+}
+
+/// Restore one `alpha` window under a rule giving the app `rule`, and let a slow
+/// app map its token-less window during the start-up relaunch. The match by app
+/// id resolves ahead of the window's rules, so the window takes its stand-in's
+/// slot whatever the rule says; `check` asks what the rule left of it.
+fn assert_a_slow_window_under_a_rule_takes_its_slot(rule: &str, check: fn(&mut Fixture, &Window)) {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let rules = format!("[[window_rules]]\napp_id = \"alpha\"\n{rule}\n");
+    let mut f = Fixture::with_config(config(RELAUNCH, &rules));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+    let [(sid, eid, pos)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    f.state().start_restored_relaunches();
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, eid),
+        Some(pos),
+        "the window took its stand-in's slot"
+    );
+    assert!(stand_ins(&mut f).is_empty(), "the stand-in was adopted");
+    let window = client_in(&mut f, eid).unwrap();
+    check(&mut f, &window);
+
+    client_close(&mut f, cid, &surface);
+}
+
+/// Under a `widget` rule the window takes its slot as a widget.
+#[test]
+fn a_slow_window_under_a_widget_rule_takes_its_slot_as_a_widget() {
+    assert_a_slow_window_under_a_rule_takes_its_slot("widget = true", |_, window| {
+        assert!(window.is_widget());
+    });
+}
+
+/// Under a `pinned_to_screen` rule the window takes its slot on the canvas,
+/// unpinned.
+#[test]
+fn a_slow_window_under_a_pin_rule_takes_its_slot_unpinned() {
+    assert_a_slow_window_under_a_rule_takes_its_slot("pinned_to_screen = true", |f, window| {
+        assert!(!f.state().is_pinned(window));
+    });
+}
+
+/// Under a `fullscreen` rule the window takes its slot windowed.
+#[test]
+fn a_slow_window_under_a_fullscreen_rule_takes_its_slot_windowed() {
+    assert_a_slow_window_under_a_rule_takes_its_slot("fullscreen = true", |f, window| {
+        assert!(!f.state().is_window_fullscreen(window));
+    });
+}
+
+/// The match by app id does not look at a window's parent: a dialog that the
+/// first relaunched window opens while its app's next start-up relaunch is
+/// still starting takes that relaunch's slot, keeps its parent, and ends the
+/// relaunch.
+#[test]
+fn a_dialog_opened_during_a_slow_start_up_relaunch_takes_its_slot() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![
+            SessionEntry {
+                position: [-500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+            SessionEntry {
+                position: [500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+        ],
+    );
+    let [(_, first_slot, first_pos), (next, next_slot, next_pos)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    let cid = f.add_client();
+    let parent = map_window(&mut f, cid, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, first_slot),
+        Some(first_pos),
+        "precondition: the first window took its slot"
+    );
+    assert_eq!(
+        launching(&mut f),
+        [next],
+        "precondition: the next window's relaunch started"
+    );
+    f.state().age_pending_relaunch_for_test(next, SLOW_START);
+
+    // A toplevel's parent must be a toplevel of its own client.
+    let parent_toplevel = f.client(cid).window(&parent).xdg_toplevel.clone();
+    let dialog = f.client(cid).create_window();
+    let dialog_surface = dialog.surface.clone();
+    dialog.set_app_id("alpha");
+    dialog.set_parent(Some(&parent_toplevel));
+    dialog.commit();
+    f.roundtrip(cid);
+    finish_window(&mut f, cid, &dialog_surface, (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, next_slot),
+        Some(next_pos),
+        "the dialog took the next stand-in's slot"
+    );
+    let dialog_window = client_in(&mut f, next_slot).unwrap();
+    assert!(
+        dialog_window.parent_surface().is_some(),
+        "it is still the first window's dialog"
+    );
+    assert!(
+        launching(&mut f).is_empty() && stand_ins(&mut f).is_empty(),
+        "the adopt ended the next window's relaunch"
+    );
+
+    client_close(&mut f, cid, &dialog_surface);
+    client_close(&mut f, cid, &parent);
 }

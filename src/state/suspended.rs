@@ -1808,6 +1808,16 @@ impl DriftWm {
         }
     }
 
+    /// Move a pending relaunch's clocks back by `by`, as if it had started
+    /// that much earlier.
+    pub fn age_pending_relaunch_for_test(&mut self, id: SuspendedId, by: Duration) {
+        if let Some(p) = self.pending_relaunches.get_mut(&id) {
+            p.spawned_at -= by;
+            p.fallback_deadline -= by;
+            p.deadline -= by;
+        }
+    }
+
     /// Drain the relaunch spawns recorded on this thread since the last drain.
     pub fn take_relaunch_spawns_for_test(&self) -> Vec<(String, HashMap<String, String>)> {
         TEST_SPAWNS.with(|spawns| std::mem::take(&mut *spawns.borrow_mut()))
