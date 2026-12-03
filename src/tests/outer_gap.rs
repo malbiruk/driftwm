@@ -432,6 +432,52 @@ fn fill_stops_at_the_second_outputs_outer_gap() {
     fill_lands_content_at_the_outputs_margin(2, OUTPUT_2_GAP);
 }
 
+/// Fill stops at the margin of the output showing the window, not the active
+/// one's.
+#[test]
+fn fill_on_a_window_only_the_inactive_output_shows_stops_at_that_outputs_margin() {
+    let (mut f, active) = two_outputs_active_on(1);
+    let other = f.state().output_by_name("HEADLESS-2").unwrap();
+    let id = f.add_client();
+    let (window, surface) = window_on_canvas(&mut f, id, "a", (50_300, 50_300), (400, 300));
+    assert_eq!(
+        f.state().output_for_window(&window).map(|o| o.name()),
+        Some(other.name()),
+        "precondition: HEADLESS-2 alone shows the window"
+    );
+    assert_eq!(
+        f.state().active_output().map(|o| o.name()),
+        Some(active.name())
+    );
+
+    f.state().fill_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+
+    let (camera, zoom) = {
+        let os = crate::state::output_state(&other);
+        (os.camera, os.zoom)
+    };
+    let loc = f.state().stage.position_of(&window).unwrap();
+    let size = window.geometry().size;
+    let usable = f.state().usable_area_on(&other).to_f64();
+    assert_eq!(
+        (
+            (loc.x as f64 - camera.x) * zoom,
+            (loc.y as f64 - camera.y) * zoom,
+            size.w as f64 * zoom,
+            size.h as f64 * zoom
+        ),
+        (
+            usable.loc.x + OUTPUT_2_GAP,
+            usable.loc.y + OUTPUT_2_GAP,
+            usable.size.w - 2.0 * OUTPUT_2_GAP,
+            usable.size.h - 2.0 * OUTPUT_2_GAP
+        )
+    );
+}
+
 fn left_placement_parks_frame_at_the_outputs_inset(n: u8, gap: f64) {
     let (mut f, output) = two_outputs_active_on(n);
     let id = f.add_client();
