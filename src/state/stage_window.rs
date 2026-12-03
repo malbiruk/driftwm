@@ -77,6 +77,13 @@ pub struct SuspendedWindow {
 pub struct RelaunchCommand(pub RefCell<Option<Vec<String>>>);
 
 impl RelaunchCommand {
+    /// Whether `argv` names a program to spawn. A raw socket client or a
+    /// hand-edited session file can hand over an empty list or an empty first
+    /// word, and neither runs anything.
+    pub fn runnable(argv: &[String]) -> bool {
+        argv.first().is_some_and(|program| !program.is_empty())
+    }
+
     pub fn get(window: &Window) -> Option<Vec<String>> {
         window.user_data().get::<Self>()?.0.borrow().clone()
     }

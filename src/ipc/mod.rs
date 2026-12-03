@@ -1110,8 +1110,11 @@ fn cmd_relaunch_command(
     state: &mut DriftWm,
 ) -> Reply {
     use crate::state::RelaunchCommand;
-    if command.as_ref().is_some_and(|c| c[0].is_empty()) {
-        return Err("relaunch command must not start with an empty word".to_string());
+    if command
+        .as_deref()
+        .is_some_and(|argv| !RelaunchCommand::runnable(argv))
+    {
+        return Err("relaunch command is empty".to_string());
     }
     let target = if sel.is_some() {
         match window_by_selector(state, sel.as_ref()) {

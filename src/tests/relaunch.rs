@@ -4114,3 +4114,58 @@ fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
     assert_eq!(crate::state::RelaunchCommand::get(&adopted), Some(cmd));
     client_close(&mut f, cid2, &surface);
 }
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+/// `msg relaunch-command` aimed at stage id `id`: a set when `command` is
+/// given, a get otherwise.
+fn relaunch_command_by_id(
+    f: &mut Fixture,
+    id: u64,
+    command: Option<Vec<String>>,
+) -> crate::ipc::protocol::Reply {
+    use crate::ipc::protocol::{Request, WindowSelector};
+
+    crate::ipc::dispatch(
+        Request::RelaunchCommand {
+            window: Some(WindowSelector::Id(id)),
+            pids: Vec::new(),
+            command,
+            clear: false,
+        },
+        f.state(),
+    )
+}
+
+/// A raw socket client can send a command with nothing to run. The request is
+/// refused, and the window keeps the command it already had.
+#[test]
+fn an_empty_relaunch_command_is_refused_and_the_old_one_kept() {
+    use crate::ipc::protocol::Response;
+
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (400, 300));
+    let window = mapped_client(&mut f, "myapp").unwrap();
+    let id = f.state().stage.id_of(&window).unwrap().0;
+    let kept = argv(&["myapp", "--resume"]);
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, Some(kept.clone())),
+        Ok(Response::Ok)
+    );
+
+    for empty in [argv(&[]), argv(&[""]), argv(&["", "--resume"])] {
+        assert!(
+            relaunch_command_by_id(&mut f, id, Some(empty.clone())).is_err(),
+            "{empty:?} is refused"
+        );
+    }
+    assert_eq!(
+        relaunch_command_by_id(&mut f, id, None),
+        Ok(Response::RelaunchCommand(Some(kept)))
+    );
+    client_close(&mut f, cid, &surface);
+}

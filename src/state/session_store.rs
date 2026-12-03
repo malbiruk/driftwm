@@ -36,7 +36,8 @@ use driftwm::window_ext::WindowExt;
 
 use super::persistence::viewport_moved;
 use super::{
-    AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow, SuspendedId, SuspendedWindow, output_state,
+    AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, RelaunchCommand, StageWindow, SuspendedId,
+    SuspendedWindow, output_state,
 };
 
 /// How long a move/resize coalesces before the durable write lands.
@@ -151,6 +152,7 @@ impl DriftWm {
             .entries
             .into_iter()
             .filter(valid_entry_geometry)
+            .map(runnable_relaunch_command)
             .map(|entry| {
                 if envelope.version == 1 {
                     body_entry_to_frame(entry, chrome)
@@ -607,7 +609,7 @@ impl DriftWm {
             origin: Origin::Quit,
             csd,
             focused: false,
-            relaunch_command: crate::state::RelaunchCommand::get(&client),
+            relaunch_command: RelaunchCommand::get(&client),
         })
     }
 
@@ -740,6 +742,24 @@ fn valid_entry_geometry(entry: &SessionEntry) -> bool {
         );
     }
     ok
+}
+
+/// Clear a relaunch command a hand-edit left with nothing to run, so the window
+/// relaunches from its `.desktop` entry. Done at load rather than at
+/// materialize so a carried-forward record heals on the next write too.
+fn runnable_relaunch_command(mut entry: SessionEntry) -> SessionEntry {
+    if entry
+        .relaunch_command
+        .as_deref()
+        .is_some_and(|argv| !RelaunchCommand::runnable(argv))
+    {
+        tracing::warn!(
+            "session store: ignoring the empty relaunch command of '{}'",
+            entry.app_id
+        );
+        entry.relaunch_command = None;
+    }
+    entry
 }
 
 /// The canvas range `msg camera` and bookmarks may point the view at.
