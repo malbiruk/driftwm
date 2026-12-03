@@ -64,34 +64,55 @@ pub struct SuspendedWindow {
     /// the outer footprint still matches the original window), `false` for
     /// SSD-origin. Every stand-in draws the same textless bar regardless.
     pub csd: bool,
-    /// Relaunch command overriding the `.desktop` entry's `Exec=`; see
-    /// [`RelaunchCommand`].
-    pub relaunch_command: RefCell<Option<Vec<String>>>,
+    /// Relaunch command overriding the `.desktop` entry's `Exec=`.
+    pub relaunch_command: RefCell<Option<RelaunchCommand>>,
     pub chrome: RefCell<SuspendedChrome>,
 }
 
-/// A live window's relaunch command, kept in its `Window` user data. Set over
-/// IPC (`msg relaunch-command`), carried onto the stand-in when the window is
-/// suspended and back onto the window that adopts the stand-in's slot.
+/// The argv a window relaunches with in place of its `.desktop` entry's
+/// `Exec=`, and an optional short name kept with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelaunchCommand {
+    argv: Vec<String>,
+    label: Option<String>,
+}
+
 #[derive(Default)]
-pub struct RelaunchCommand(pub RefCell<Option<Vec<String>>>);
+struct WindowRelaunchCommand(RefCell<Option<RelaunchCommand>>);
 
 impl RelaunchCommand {
-    /// Whether `argv` names a program to spawn. A raw socket client or a
+    /// `None` when `argv` has no program to spawn: a raw socket client or a
     /// hand-edited session file can hand over an empty list or an empty first
-    /// word, and neither runs anything.
-    pub fn runnable(argv: &[String]) -> bool {
-        argv.first().is_some_and(|program| !program.is_empty())
+    /// word. An empty label is no label.
+    pub fn new(argv: Vec<String>, label: Option<String>) -> Option<Self> {
+        let runnable = argv.first().is_some_and(|program| !program.is_empty());
+        runnable.then(|| Self {
+            argv,
+            label: label.filter(|label| !label.is_empty()),
+        })
     }
 
-    pub fn get(window: &Window) -> Option<Vec<String>> {
-        window.user_data().get::<Self>()?.0.borrow().clone()
+    pub fn argv(&self) -> &[String] {
+        &self.argv
     }
 
-    pub fn set(window: &Window, command: Option<Vec<String>>) {
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    pub fn get(window: &Window) -> Option<Self> {
+        window
+            .user_data()
+            .get::<WindowRelaunchCommand>()?
+            .0
+            .borrow()
+            .clone()
+    }
+
+    pub fn set(window: &Window, command: Option<Self>) {
         *window
             .user_data()
-            .get_or_insert(Self::default)
+            .get_or_insert(WindowRelaunchCommand::default)
             .0
             .borrow_mut() = command;
     }

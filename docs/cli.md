@@ -275,18 +275,20 @@ driftwm msg relaunch-command [OPTIONS] [APP_ID] [COMMAND]...
 
 Get, set, or clear the command a window relaunches with.
 
-A suspended window normally relaunches from its `.desktop` entry, which reopens the bare app. With a relaunch command set, the stand-in (and the saved session) relaunch with that argv instead — e.g. a terminal running a specific program. Give the command after `--`; with none, prints the current one (empty when unset).
+A suspended window normally relaunches from its `.desktop` entry, which reopens the bare app. With a relaunch command set, the stand-in (and the saved session) relaunch with that argv instead — e.g. a terminal running a specific program. Give the command after `--`; with none, prints the current one (empty when unset). `--label` names the command; setting a command again without one drops the old label.
 
 With no `--id`/`--app-id`, the target is the window whose client process is an ancestor of this command, so a script running inside the window can set its own. The command is stored in the session file and run as you.
 
-`--json` reply: `{"Ok":{"RelaunchCommand":["kitty","claude"]}}` (get), `{"Ok":{"RelaunchCommand":null}}` (unset), or `{"Ok":"Ok"}` (set/clear).
+`--json` reply: `{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}` (get; `label` is `null` when unset), `{"Ok":{"RelaunchCommand":null}}` (no command set), or `{"Ok":"Ok"}` (set/clear).
 
 - `--id <ID>` — Target this window id
-- `--clear` — Remove the relaunch command
+- `--clear` — Remove the relaunch command and its label
+- `--label <LABEL>` — Name the command; kept and reported with it
 - `[COMMAND]...` — The relaunch command and its arguments
 
 ```bash
 driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123
+driftwm msg relaunch-command --label notes -- kitty nvim notes.md
 driftwm msg relaunch-command --clear
 ```
 

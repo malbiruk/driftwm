@@ -165,22 +165,28 @@ pub enum Msg {
     /// reopens the bare app. With a relaunch command set, the stand-in (and the
     /// saved session) relaunch with that argv instead — e.g. a terminal running
     /// a specific program. Give the command after `--`; with none, prints the
-    /// current one (empty when unset).
+    /// current one (empty when unset). `--label` names the command; setting a
+    /// command again without one drops the old label.
     ///
     /// With no `--id`/`--app-id`, the target is the window whose client process
     /// is an ancestor of this command, so a script running inside the window can
     /// set its own. The command is stored in the session file and run as you.
     ///
-    /// `--json` reply: `{"Ok":{"RelaunchCommand":["kitty","claude"]}}` (get),
-    /// `{"Ok":{"RelaunchCommand":null}}` (unset), or `{"Ok":"Ok"}` (set/clear).
+    /// `--json` reply:
+    /// `{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}`
+    /// (get; `label` is `null` when unset), `{"Ok":{"RelaunchCommand":null}}`
+    /// (no command set), or `{"Ok":"Ok"}` (set/clear).
     RelaunchCommand {
         app_id: Option<String>,
         /// Target this window id.
         #[arg(long, conflicts_with = "app_id")]
         id: Option<u64>,
-        /// Remove the relaunch command.
+        /// Remove the relaunch command and its label.
         #[arg(long, conflicts_with = "command")]
         clear: bool,
+        /// Name the command; kept and reported with it.
+        #[arg(long, requires = "command", conflicts_with = "clear")]
+        label: Option<String>,
         /// The relaunch command and its arguments.
         #[arg(last = true)]
         command: Vec<String>,
@@ -523,6 +529,7 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
             app_id,
             id,
             clear,
+            label,
             command,
         } => {
             let window = window_selector(app_id, *id);
@@ -534,6 +541,7 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
                 },
                 window,
                 command: (!command.is_empty()).then(|| command.clone()),
+                label: label.clone(),
                 clear: *clear,
             }
         }
@@ -724,7 +732,7 @@ fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<(
         Response::Size { width, height } => writeln!(out, "{width} {height}"),
         Response::Opacity(value) => writeln!(out, "{value}"),
         Response::Pin(value) => writeln!(out, "{value}"),
-        Response::RelaunchCommand(Some(command)) => writeln!(out, "{}", command.join(" ")),
+        Response::RelaunchCommand(Some(info)) => writeln!(out, "{}", info.command.join(" ")),
         Response::RelaunchCommand(None) => writeln!(out),
         Response::Bookmark { x, y } => writeln!(out, "{x} {y}"),
         Response::Bookmarks(bookmarks) => {
@@ -840,8 +848,8 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
 mod tests {
     use super::super::protocol::{
         BindingInfo, BindingsInfo, CanvasLayerInfo, CanvasPoint, OutputFullscreen, OutputInfo,
-        OutputPinned, Request, Response, ScreenshotTarget, StateInfo, WindowInfo, WindowMode,
-        WindowSelector,
+        OutputPinned, RelaunchCommandInfo, Request, Response, ScreenshotTarget, StateInfo,
+        WindowInfo, WindowMode, WindowSelector,
     };
     use super::{
         Msg, ShotTarget, StdoutCapture, parse_region, print_json, print_response, stream_events,
@@ -957,6 +965,42 @@ mod tests {
             .unwrap(),
             Request::Relaunch(Some(WindowSelector::AppId("chrome".into())))
         );
+    }
+
+    /// A `driftwm msg` command line, parsed the way `main` parses it.
+    fn parse_msg(line: &str) -> Result<Msg, clap::Error> {
+        use clap::Parser;
+        match crate::Cli::try_parse_from(line.split_whitespace())?.command {
+            Some(crate::Sub::Msg { msg, .. }) => Ok(msg),
+            None => panic!("`{line}` is not a msg command"),
+        }
+    }
+
+    #[test]
+    fn relaunch_command_maps_the_label_with_the_command() {
+        let msg =
+            parse_msg("driftwm msg relaunch-command --id 5 --label notes -- kitty nvim notes.md")
+                .unwrap();
+        assert_eq!(
+            to_request(&msg).unwrap(),
+            Request::RelaunchCommand {
+                window: Some(WindowSelector::Id(5)),
+                pids: vec![],
+                command: Some(tokens("kitty nvim notes.md")),
+                label: Some("notes".into()),
+                clear: false,
+            }
+        );
+    }
+
+    #[test]
+    fn relaunch_command_refuses_a_label_without_a_command() {
+        for line in [
+            "driftwm msg relaunch-command --id 5 --label notes",
+            "driftwm msg relaunch-command --id 5 --label notes --clear",
+        ] {
+            assert!(parse_msg(line).is_err(), "`{line}` is refused");
+        }
     }
 
     #[test]
@@ -1399,6 +1443,19 @@ mod tests {
              touch\n  \
              1-finger-swipe [on-canvas] = pan-viewport\n"
         );
+    }
+
+    #[test]
+    fn relaunch_command_plain_text_is_the_command_alone() {
+        let labelled = RelaunchCommandInfo {
+            command: tokens("kitty nvim notes.md"),
+            label: Some("notes".into()),
+        };
+        assert_eq!(
+            plain_text(Response::RelaunchCommand(Some(labelled))),
+            "kitty nvim notes.md\n"
+        );
+        assert_eq!(plain_text(Response::RelaunchCommand(None)), "\n");
     }
 
     #[test]

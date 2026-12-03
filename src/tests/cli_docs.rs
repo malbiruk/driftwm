@@ -74,6 +74,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         "driftwm msg relaunch-command",
         &[
             "driftwm msg relaunch-command -- kitty --directory ~/src claude --resume abc123",
+            "driftwm msg relaunch-command --label notes -- kitty nvim notes.md",
             "driftwm msg relaunch-command --clear",
         ],
     ),

@@ -100,8 +100,9 @@ pub enum Request {
     /// `window`, the first of `pids` (the caller's ancestors, nearest first)
     /// that owns any window decides: its one window that can become a stand-in
     /// (no widget or dialog) is the target, and none or several is an error.
-    /// `command` sets, `clear` removes, and neither gets. Live windows and
-    /// suspended stand-ins both qualify.
+    /// `command` sets, replacing any earlier `label` with this one; `clear`
+    /// removes both, and neither gets. A `label` needs a `command`. Live
+    /// windows and suspended stand-ins both qualify.
     RelaunchCommand {
         #[serde(default)]
         window: Option<WindowSelector>,
@@ -109,6 +110,8 @@ pub enum Request {
         pids: Vec<u32>,
         #[serde(default)]
         command: Option<Vec<String>>,
+        #[serde(default)]
+        label: Option<String>,
         #[serde(default)]
         clear: bool,
     },
@@ -212,7 +215,7 @@ pub enum Response {
     },
     /// A window's relaunch command; `None` when it relaunches from its
     /// `.desktop` entry.
-    RelaunchCommand(Option<Vec<String>>),
+    RelaunchCommand(Option<RelaunchCommandInfo>),
     /// Every bookmark, name → [x, y] (Y-up), sorted by name.
     Bookmarks(BTreeMap<String, [f64; 2]>),
     /// One bookmark's canvas point (Y-up), echoed on get and set.
@@ -225,6 +228,14 @@ pub enum Response {
 
 /// The result of a request: `Ok(Response)` or a human-readable error string.
 pub type Reply = Result<Response, String>;
+
+/// The payload of a [`Response::RelaunchCommand`] reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelaunchCommandInfo {
+    pub command: Vec<String>,
+    /// Written as `null` when unset, so the reply always has both keys.
+    pub label: Option<String>,
+}
 
 /// One binding in a [`Response::Bindings`] reply, in config syntax.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,12 +550,21 @@ mod tests {
                 window: None,
                 pids: vec![42, 7],
                 command: Some(vec!["kitty".into(), "claude".into()]),
+                label: None,
+                clear: false,
+            },
+            Request::RelaunchCommand {
+                window: Some(WindowSelector::Id(5)),
+                pids: vec![],
+                command: Some(vec!["kitty".into(), "nvim".into()]),
+                label: Some("notes".into()),
                 clear: false,
             },
             Request::RelaunchCommand {
                 window: Some(WindowSelector::Id(3)),
                 pids: vec![],
                 command: None,
+                label: None,
                 clear: true,
             },
             Request::Bookmark {
@@ -778,6 +798,15 @@ mod tests {
             }),
             Ok(Response::Opacity(0.5)),
             Ok(Response::Pin(true)),
+            Ok(Response::RelaunchCommand(Some(RelaunchCommandInfo {
+                command: vec!["kitty".into(), "claude".into()],
+                label: Some("notes".into()),
+            }))),
+            Ok(Response::RelaunchCommand(Some(RelaunchCommandInfo {
+                command: vec!["kitty".into()],
+                label: None,
+            }))),
+            Ok(Response::RelaunchCommand(None)),
             Ok(Response::Bookmark {
                 x: 100.0,
                 y: -200.0,
@@ -873,6 +902,44 @@ mod tests {
 
         let parsed: Reply = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, locked);
+    }
+
+    /// The documented `relaunch-command` shapes: an unset label is written as
+    /// `null` rather than left out, and a request names only what it uses.
+    #[test]
+    fn relaunch_command_wire_contract() {
+        let reply = |command: &[&str], label: Option<&str>| -> String {
+            let info = RelaunchCommandInfo {
+                command: command.iter().map(|w| w.to_string()).collect(),
+                label: label.map(String::from),
+            };
+            serde_json::to_string(&Ok::<_, String>(Response::RelaunchCommand(Some(info)))).unwrap()
+        };
+        assert_eq!(
+            reply(&["kitty", "claude"], Some("notes")),
+            r#"{"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}"#
+        );
+        assert_eq!(
+            reply(&["kitty"], None),
+            r#"{"Ok":{"RelaunchCommand":{"command":["kitty"],"label":null}}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Ok::<_, String>(Response::RelaunchCommand(None))).unwrap(),
+            r#"{"Ok":{"RelaunchCommand":null}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(
+                r#"{"RelaunchCommand":{"window":5,"command":["kitty","claude"],"label":"notes"}}"#
+            )
+            .unwrap(),
+            Request::RelaunchCommand {
+                window: Some(WindowSelector::Id(5)),
+                pids: vec![],
+                command: Some(vec!["kitty".into(), "claude".into()]),
+                label: Some("notes".into()),
+                clear: false,
+            }
+        );
     }
 
     /// The documented wire contract for `mode`: `Fit`/`Fill` serialize to those

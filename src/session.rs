@@ -69,6 +69,10 @@ pub struct SessionEntry {
     /// without this field relaunches from the `.desktop` entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relaunch_command: Option<Vec<String>>,
+    /// A short name set with `relaunch_command`, meaningless without it.
+    /// Additive: a file without this field has no label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relaunch_label: Option<String>,
 }
 
 /// A per-output camera/zoom, mirroring the runtime state file's shape.
@@ -259,6 +263,7 @@ mod tests {
             csd: false,
             focused: false,
             relaunch_command: None,
+            relaunch_label: None,
         }
     }
 
@@ -536,12 +541,15 @@ mod tests {
     fn relaunch_command_round_trips_and_defaults_none_for_old_files() {
         let tmp = TempDir::new();
         let path = tmp.path.join("session.json");
-        let mut with_cmd = entry(1, Origin::Explicit);
-        with_cmd.relaunch_command = Some(vec!["kitty".into(), "claude".into()]);
+        let mut labelled = entry(1, Origin::Explicit);
+        labelled.relaunch_command = Some(vec!["kitty".into(), "claude".into()]);
+        labelled.relaunch_label = Some("notes".into());
+        let mut unlabelled = entry(2, Origin::Explicit);
+        unlabelled.relaunch_command = Some(vec!["kitty".into()]);
         let envelope = SessionEnvelope {
             version: VERSION,
             saved_at: 0,
-            entries: vec![with_cmd, entry(2, Origin::Explicit)],
+            entries: vec![labelled, unlabelled, entry(3, Origin::Explicit)],
             outputs: BTreeMap::new(),
             bookmarks: BTreeMap::new(),
         };
@@ -549,6 +557,11 @@ mod tests {
         let raw = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             raw.matches("relaunch_command").count(),
+            2,
+            "None is not written"
+        );
+        assert_eq!(
+            raw.matches("relaunch_label").count(),
             1,
             "None is not written"
         );
@@ -561,6 +574,8 @@ mod tests {
                  "position":[0,0],"size":[400,300],"origin":"explicit"}]}"#,
         )
         .unwrap();
-        assert_eq!(read(&path).entries[0].relaunch_command, None);
+        let old = &read(&path).entries[0];
+        assert_eq!(old.relaunch_command, None);
+        assert_eq!(old.relaunch_label, None);
     }
 }

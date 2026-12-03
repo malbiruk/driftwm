@@ -15,7 +15,7 @@ use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use crate::decorations::DecorationKey;
-use crate::state::{DriftWm, NavZoom, RevealPan, StageWindow, SuspendedId};
+use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
 use driftwm::config::{Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
@@ -23,8 +23,8 @@ pub mod client;
 pub mod protocol;
 
 use self::protocol::{
-    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, Reply, Request, Response,
-    ScreenshotTarget, StateInfo, WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, RelaunchCommandInfo, Reply, Request,
+    Response, ScreenshotTarget, StateInfo, WindowSelector, socket_path,
 };
 
 /// Reject a command line longer than this (without a newline) — bounds the
@@ -288,8 +288,9 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
             window,
             pids,
             command,
+            label,
             clear,
-        } => cmd_relaunch_command(window, &pids, command, clear, state),
+        } => cmd_relaunch_command(window, &pids, command, label, clear, state),
         Request::Action(spec) => cmd_action(&spec, state),
         Request::Bookmark { name, to, delete } => cmd_bookmark(name, to, delete, state),
         Request::Screenshot {
@@ -1098,25 +1099,25 @@ enum RelaunchTarget {
     Suspended(std::rc::Rc<crate::state::SuspendedWindow>),
 }
 
-/// Get, set, or clear a window's relaunch command. A selector names a live
-/// window first, then a stand-in; without one, the nearest process among
-/// `pids` (the caller's ancestors) that owns any window decides, and its one
-/// window that can become a stand-in is the target, refused when it has none
-/// or several.
+/// Get, set, or clear a window's relaunch command; target resolution is
+/// documented on [`Request::RelaunchCommand`].
 fn cmd_relaunch_command(
     sel: Option<WindowSelector>,
     pids: &[u32],
     command: Option<Vec<String>>,
+    label: Option<String>,
     clear: bool,
     state: &mut DriftWm,
 ) -> Reply {
-    use crate::state::RelaunchCommand;
-    if command
-        .as_deref()
-        .is_some_and(|argv| !RelaunchCommand::runnable(argv))
-    {
-        return Err("relaunch command is empty".to_string());
+    // An empty label is no label, so `{"label":"","clear":true}` still clears.
+    let label = label.filter(|label| !label.is_empty());
+    if label.is_some() && command.is_none() {
+        return Err("a label needs a command".to_string());
     }
+    let command = match command {
+        Some(argv) => Some(RelaunchCommand::new(argv, label).ok_or("relaunch command is empty")?),
+        None => None,
+    };
     let target = if sel.is_some() {
         match window_by_selector(state, sel.as_ref()) {
             Ok(window) => RelaunchTarget::Live(window),
@@ -1175,21 +1176,26 @@ fn cmd_relaunch_command(
             if update {
                 RelaunchCommand::set(&window, command);
             } else {
-                return Ok(Response::RelaunchCommand(RelaunchCommand::get(&window)));
+                return Ok(relaunch_command_reply(RelaunchCommand::get(&window)));
             }
         }
         RelaunchTarget::Suspended(s) => {
             if update {
                 *s.relaunch_command.borrow_mut() = command;
             } else {
-                return Ok(Response::RelaunchCommand(
-                    s.relaunch_command.borrow().clone(),
-                ));
+                return Ok(relaunch_command_reply(s.relaunch_command.borrow().clone()));
             }
         }
     }
     state.session_store_mark_dirty();
     Ok(Response::Ok)
+}
+
+fn relaunch_command_reply(command: Option<RelaunchCommand>) -> Response {
+    Response::RelaunchCommand(command.map(|command| RelaunchCommandInfo {
+        command: command.argv().to_vec(),
+        label: command.label().map(String::from),
+    }))
 }
 
 /// Capture a screenshot synchronously to `path`.
