@@ -779,12 +779,23 @@ fn speed_dependent_drift(drift: f64, speed: f64) -> f64 {
 /// pan on a fast panel doesn't read as stopping between them.
 const VIEW_PAUSE_FLOOR: Duration = Duration::from_millis(50);
 
-/// How fast an output's view moves, measured between that output's composed
-/// frames: camera in canvas px/s, zoom in zoom units/s. A speed rather than a
-/// per-frame delta, so it reads the same on any refresh rate.
-#[derive(Clone, Copy, Debug, Default)]
+/// How fast an output's view moves, measured from that output's composed
+/// frames: camera in canvas px/s, zoom in zoom units/s. The average over a
+/// window of four refresh intervals (at least [`VIEW_PAUSE_FLOOR`]), not the
+/// change over one frame: input moves the view per event, not per refresh, so
+/// one frame catches one event or two and its reading would beat between them.
+/// Averaged, it reads the same at any refresh rate and any input rate.
+///
+/// A move from rest is averaged from where it started — the last frame drawn
+/// at rest, or one refresh before the move when that frame is older than the
+/// window — so it reads from its first frame instead of creeping up over a
+/// whole window. Once the view stops, the reading falls as the move leaves the
+/// window and is exactly zero when it has.
+#[derive(Clone, Debug, Default)]
 pub struct ViewVelocity {
-    last: Option<ViewSample>,
+    /// Oldest first: the newest sample at or before the window's start, to
+    /// interpolate from, then every sample after it.
+    history: VecDeque<ViewSample>,
     camera: Point<f64, Logical>,
     zoom: f64,
 }
@@ -816,43 +827,99 @@ impl ViewVelocity {
             parked,
             at: now,
         };
-        let Some(last) = self.last.filter(|last| last.parked == parked) else {
-            *self = Self {
-                last: Some(sample),
-                ..Self::default()
-            };
+        let Some(last) = self
+            .history
+            .back()
+            .copied()
+            .filter(|last| last.parked == parked)
+        else {
+            self.rest_at(sample);
             return;
         };
-        let pause = (refresh * 4).max(VIEW_PAUSE_FLOOR);
-        let elapsed = now.saturating_duration_since(last.at);
-        if camera == last.camera && zoom == last.zoom {
-            // Input moves the view per event, not per refresh: a frame that
-            // caught no new motion mid-pan keeps the reading instead of dipping
-            // to zero, and the next move is measured over the whole gap.
-            if self.is_moving() && elapsed < pause {
+        let window = (refresh * 4).max(VIEW_PAUSE_FLOOR);
+        if !self.is_moving() {
+            if camera == last.camera && zoom == last.zoom {
+                self.rest_at(sample);
                 return;
             }
-            *self = Self {
-                last: Some(sample),
-                ..Self::default()
-            };
-            return;
+            // After a pause at rest the gap is idle time, not the time the move
+            // took, so the move gets one refresh. Mid-motion a gap is the time
+            // the move took, however long a stall stretched it.
+            let gap = now.saturating_duration_since(last.at);
+            if gap.is_zero() || gap > window {
+                let Some(moved_from) = now.checked_sub(refresh) else {
+                    // Only within a refresh of the clock's start.
+                    self.rest_at(sample);
+                    return;
+                };
+                self.history.clear();
+                self.history.push_back(ViewSample {
+                    at: moved_from,
+                    ..last
+                });
+            }
         }
-        // After a pause at rest the gap is idle time, not the time the move took.
-        // Mid-motion it is the time the move took, however long a stall
-        // stretched it.
-        let step = if elapsed.is_zero() || (elapsed > pause && !self.is_moving()) {
-            refresh
-        } else {
-            elapsed
-        };
-        let secs = step.as_secs_f64();
+        self.history.push_back(sample);
+        self.measure(sample, window);
+        if !self.is_moving() {
+            self.rest_at(sample);
+        }
+    }
+
+    /// The view at rest at `sample`: the point the next move is measured from.
+    fn rest_at(&mut self, sample: ViewSample) {
+        self.history.clear();
+        self.history.push_back(sample);
+        self.camera = Point::default();
+        self.zoom = 0.0;
+    }
+
+    /// Average the view's change from the window's start to `newest`, then drop
+    /// the samples no later window can reach.
+    fn measure(&mut self, newest: ViewSample, window: Duration) {
+        let span = newest
+            .at
+            .saturating_duration_since(self.history[0].at)
+            .min(window);
+        let (camera, zoom) = self.view_at(newest.at - span);
+        let secs = span.as_secs_f64();
         self.camera = Point::from((
-            (camera.x - last.camera.x) / secs,
-            (camera.y - last.camera.y) / secs,
+            (newest.camera.x - camera.x) / secs,
+            (newest.camera.y - camera.y) / secs,
         ));
-        self.zoom = (zoom - last.zoom) / secs;
-        self.last = Some(sample);
+        self.zoom = (newest.zoom - zoom) / secs;
+        while self
+            .history
+            .get(1)
+            .is_some_and(|next| newest.at.saturating_duration_since(next.at) >= window)
+        {
+            self.history.pop_front();
+        }
+    }
+
+    /// The view at `at`, interpolated between the samples around it.
+    fn view_at(&self, at: Instant) -> (Point<f64, Logical>, f64) {
+        let before = self
+            .history
+            .iter()
+            .rposition(|sample| sample.at <= at)
+            .unwrap_or(0);
+        let from = self.history[before];
+        let Some(to) = self.history.get(before + 1) else {
+            return (from.camera, from.zoom);
+        };
+        let f = at.saturating_duration_since(from.at).as_secs_f64()
+            / to.at.saturating_duration_since(from.at).as_secs_f64();
+        // In this form two equal views interpolate to exactly that view, so a
+        // window past the last move reads exactly zero.
+        let lerp = |a: f64, b: f64| a + (b - a) * f;
+        (
+            Point::from((
+                lerp(from.camera.x, to.camera.x),
+                lerp(from.camera.y, to.camera.y),
+            )),
+            lerp(from.zoom, to.zoom),
+        )
     }
 
     pub fn camera_velocity(&self) -> Point<f64, Logical> {
@@ -1658,11 +1725,13 @@ mod tests {
 
     #[test]
     fn view_velocity_reads_the_same_speed_at_60_and_144_hz() {
+        // From the move's first frame on: the window starts at the frame drawn
+        // at rest before it, not a window back.
         for rate in [60.0, 144.0] {
             let refresh = every(rate);
             let start = Instant::now();
             let mut v = ViewVelocity::default();
-            for frame in 0..10 {
+            for frame in 0..20 {
                 let t = (refresh * frame).as_secs_f64();
                 let camera = cam(600.0 * t, -300.0 * t);
                 v.sample(
@@ -1672,11 +1741,89 @@ mod tests {
                     start + refresh * frame,
                     refresh,
                 );
+                if frame == 0 {
+                    continue;
+                }
+                let camera = v.camera_velocity();
+                assert!(
+                    (camera.x - 600.0).abs() < 1e-6,
+                    "{rate} Hz, frame {frame}: {camera:?}"
+                );
+                assert!(
+                    (camera.y + 300.0).abs() < 1e-6,
+                    "{rate} Hz, frame {frame}: {camera:?}"
+                );
+                assert!(
+                    (v.zoom_velocity() + 0.5).abs() < 1e-9,
+                    "{rate} Hz, frame {frame}"
+                );
             }
-            let camera = v.camera_velocity();
-            assert!((camera.x - 600.0).abs() < 1e-6, "{rate} Hz: {camera:?}");
-            assert!((camera.y + 300.0).abs() < 1e-6, "{rate} Hz: {camera:?}");
-            assert!((v.zoom_velocity() + 0.5).abs() < 1e-9, "{rate} Hz");
+        }
+    }
+
+    #[test]
+    fn view_velocity_reads_a_move_after_a_long_rest_from_its_first_frame() {
+        // The pause before the move is idle time: a window reaching back into
+        // it would read a fraction of the speed until it filled.
+        for rate in [60.0, 144.0] {
+            let refresh = every(rate);
+            let start = Instant::now();
+            let mut v = ViewVelocity::default();
+            v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+            let moved = start + Duration::from_secs(2);
+            for frame in 1..20 {
+                let t = (refresh * frame).as_secs_f64();
+                v.sample(
+                    cam(600.0 * t, 0.0),
+                    1.0,
+                    false,
+                    moved + refresh * frame,
+                    refresh,
+                );
+                let camera = v.camera_velocity();
+                assert!(
+                    (camera.x - 600.0).abs() < 1e-6,
+                    "{rate} Hz, moving frame {frame}: {camera:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn view_velocity_reads_input_steps_at_their_speed_on_any_panel() {
+        // Input moves the view per event: a 90 Hz or 125 Hz device under a 60
+        // Hz or 144 Hz panel leaves a different number of events in each frame.
+        const STEP: f64 = 8.0;
+        for panel in [60.0, 144.0] {
+            let refresh = every(panel);
+            let window = (refresh * 4).max(VIEW_PAUSE_FLOOR);
+            for input in [90.0, 125.0] {
+                let event = every(input);
+                let speed = STEP / event.as_secs_f64();
+                for phase in 0..8 {
+                    let start = Instant::now();
+                    let first_event = start + refresh * 10 + event * phase / 8;
+                    let mut next_event = first_event;
+                    let mut x = 0.0;
+                    let mut v = ViewVelocity::default();
+                    for frame in 0..60 {
+                        let now = start + refresh * frame;
+                        while next_event <= now {
+                            x += STEP;
+                            next_event += event;
+                        }
+                        v.sample(cam(x, 0.0), 1.0, false, now, refresh);
+                        if now >= first_event + window {
+                            let ratio = v.camera_velocity().x / speed;
+                            assert!(
+                                (ratio - 1.0).abs() < 0.2,
+                                "{input} Hz input, {panel} Hz panel, phase {phase}/8, \
+                                 frame {frame}: {ratio}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1696,21 +1843,79 @@ mod tests {
     }
 
     #[test]
-    fn view_velocity_holds_through_a_frame_with_no_new_motion() {
+    fn view_velocity_dips_by_its_share_of_the_window_on_a_frame_with_no_new_motion() {
         // A touchpad slower than the panel leaves some frames with no motion.
         let refresh = every(144.0);
+        let window = (refresh * 4).max(VIEW_PAUSE_FLOOR);
         let start = Instant::now();
         let mut v = ViewVelocity::default();
-        v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
-        v.sample(cam(10.0, 0.0), 1.0, false, start + refresh, refresh);
-        let moving = v.camera_velocity();
+        for frame in 0..=20 {
+            let x = 10.0 * f64::from(frame);
+            v.sample(cam(x, 0.0), 1.0, false, start + refresh * frame, refresh);
+        }
+        let speed = 10.0 / refresh.as_secs_f64();
+        assert!((v.camera_velocity().x - speed).abs() < 1e-6);
 
-        v.sample(cam(10.0, 0.0), 1.0, false, start + refresh * 2, refresh);
-        assert_eq!(v.camera_velocity(), moving);
+        v.sample(cam(200.0, 0.0), 1.0, false, start + refresh * 21, refresh);
+        let dipped = speed * (1.0 - refresh.as_secs_f64() / window.as_secs_f64());
+        assert!(
+            (v.camera_velocity().x - dipped).abs() < 1e-6,
+            "{} against {dipped}",
+            v.camera_velocity().x
+        );
 
-        // 20 px over the two frames since the view last changed: the same speed.
-        v.sample(cam(30.0, 0.0), 1.0, false, start + refresh * 3, refresh);
-        assert!((v.camera_velocity().x - moving.x).abs() < 1e-6);
+        // The next event catches the view up: the window is back to the speed.
+        v.sample(cam(220.0, 0.0), 1.0, false, start + refresh * 22, refresh);
+        assert!((v.camera_velocity().x - speed).abs() < 1e-6);
+    }
+
+    #[test]
+    fn view_velocity_falls_each_frame_then_reads_exactly_zero_once_the_move_leaves_the_window() {
+        const LAST_MOVE: u32 = 10;
+        for rate in [60.0, 144.0] {
+            let refresh = every(rate);
+            let window = (refresh * 4).max(VIEW_PAUSE_FLOOR);
+            let start = Instant::now();
+            let last_move = start + refresh * LAST_MOVE;
+            let mut v = ViewVelocity::default();
+            let mut previous = (cam(0.0, 0.0), 0.0_f64);
+            let mut falling = 0;
+            let mut settled = false;
+            for frame in 0..40 {
+                let now = start + refresh * frame;
+                let t = (refresh * frame.min(LAST_MOVE)).as_secs_f64();
+                v.sample(
+                    cam(600.0 * t, -300.0 * t),
+                    1.0 - 0.5 * t,
+                    false,
+                    now,
+                    refresh,
+                );
+                let reading = (v.camera_velocity(), v.zoom_velocity());
+                if frame > LAST_MOVE {
+                    if now >= last_move + window {
+                        assert!(reads_zero(&v), "{rate} Hz, frame {frame}: {reading:?}");
+                        settled = true;
+                        break;
+                    }
+                    let ((camera, zoom), (was, was_zoom)) = (reading, previous);
+                    assert!(
+                        camera.x.abs() < was.x.abs()
+                            && camera.y.abs() < was.y.abs()
+                            && zoom.abs() < was_zoom.abs(),
+                        "{rate} Hz, frame {frame}: {reading:?} after {previous:?}"
+                    );
+                    assert!(v.is_moving(), "{rate} Hz, frame {frame}");
+                    falling += 1;
+                }
+                previous = reading;
+            }
+            assert!(settled, "{rate} Hz: the reading settles");
+            assert!(
+                falling > 0,
+                "{rate} Hz: the reading falls before it settles"
+            );
+        }
     }
 
     #[test]
@@ -1730,7 +1935,7 @@ mod tests {
 
     #[test]
     fn view_velocity_pause_window_is_never_shorter_than_a_slow_touchpad_gap() {
-        // Four refreshes at 144 Hz is under 28 ms; a 40 ms gap still holds.
+        // Four refreshes at 144 Hz is under 28 ms; a 40 ms gap still reads motion.
         let refresh = every(144.0);
         let start = Instant::now();
         let mut v = ViewVelocity::default();

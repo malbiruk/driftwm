@@ -232,8 +232,9 @@ pub fn update_background_element(
         )
     };
     // Judged against what this element last pushed, not the previous frame's
-    // reading: a held frame pushes nothing, the frame that settles pushes its
-    // zeros, and an element re-created mid-pan picks up the reading at once.
+    // reading: each frame of a falling reading pushes it, the frame that
+    // settles pushes its zeros, and an element re-created mid-pan picks up the
+    // reading at once.
     let velocity_stale = state.render.background_uses_velocity
         && state
             .render

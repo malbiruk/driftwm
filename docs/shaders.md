@@ -77,13 +77,14 @@ grow/shrink with zoom, same as windows; `u_zoom` lets you change that
 relationship if you want (e.g. divide a feature's size by `u_zoom` to keep
 it screen-sized regardless of zoom level).
 
-The two velocities are measured on each output between the frames it draws,
-as a speed per second, so a shader looks the same on a 60 Hz and a 144 Hz
-monitor. When the view stops, they keep their last value for a moment (four
-refresh intervals, and at least 50 ms), so a pan doesn't flicker to zero
-between two touchpad events, then read exactly zero until the view moves
-again. A view that jumps in one frame, such as a bookmark jump with
-`camera_speed = 1`, reads as a short burst of speed for that moment.
+The two velocities are the view's average speed over the last four refresh
+intervals (and at least 50 ms), measured on each output from the frames it
+draws, so a steady move reads the same at any refresh rate and whatever rate
+the input device sends its events at. A move from rest is averaged from the moment it
+starts, so it reads from its first frame. When the view stops, they ease down
+to exactly zero over that same time, and stay zero until the view moves again.
+A view that jumps in one frame, such as a bookmark jump with
+`camera_speed = 1`, reads as a short burst of speed.
 `u_camera` is the viewport's top-left, so a zoom anchored anywhere else moves
 it too: `u_camera_velocity` is non-zero during a zoom, not only during a pan.
 
@@ -159,8 +160,8 @@ void main() {
   time-driven animations. driftwm re-renders every frame when a shader uses
   `u_time`, unless `animate_fps` caps the rate.
 - **Motion-driven shaders**: a shader that reads `u_camera_velocity` or
-  `u_zoom_velocity` but not `u_time` re-renders only while the view moves, plus
-  once more when the velocities fall back to zero a moment after it stops.
+  `u_zoom_velocity` but not `u_time` re-renders only while the view moves and
+  for a moment after it stops, while the velocities ease back to zero.
 - **Zoom-aware shaders**: declare `uniform float u_zoom;` to react to viewport
   zoom. Common pattern: divide canvas-pixel sizes by `u_zoom` to keep features
   the same screen size at any zoom level (e.g. `DOT_RADIUS / u_zoom`).

@@ -199,33 +199,34 @@ fn fly(f: &mut Fixture, output: &Output, now: &mut Instant) -> Vec<(Point<f64, L
     panic!("the flight did not land within {MAX_FRAMES} frames");
 }
 
-/// After a flight has landed: the frames that hold the last reading are asked
-/// for and composed but push nothing, exactly one more pushes the reading at
-/// zero, and from then on the output asks for no frame at all.
+/// After a flight has landed: the output asks for frames while the reading
+/// eases off as the flight leaves the window, each of them pushes its reading,
+/// which never grows, the last pushes exactly zero, and from then on the output
+/// asks for no frame at all.
 fn assert_one_zero_frame_after_landing(f: &mut Fixture, output: &Output, now: &mut Instant) {
-    let mut pushes = Vec::new();
+    let mut previous = velocity(output);
+    let mut frames = 0;
     while let Some(pushed) = udev_step(f, output, now, FRAME) {
-        pushes.push(pushed);
+        frames += 1;
+        assert!(frames < MAX_FRAMES, "the output keeps asking for frames");
+        let reading = velocity(output);
+        assert!(pushed, "frame {frames} pushes its reading {reading:?}");
+        let ((camera, zoom), (was, was_zoom)) = (reading, previous);
         assert!(
-            pushes.len() < MAX_FRAMES,
-            "the output keeps asking for frames"
+            camera.x.abs() <= was.x.abs()
+                && camera.y.abs() <= was.y.abs()
+                && zoom.abs() <= was_zoom.abs(),
+            "frame {frames}: the reading never grows, {reading:?} after {previous:?}"
         );
+        previous = reading;
     }
-    let (last, held) = pushes
-        .split_last()
-        .expect("the output asks for a frame after the landing");
     assert!(
-        !held.is_empty(),
-        "the last reading is held for a few frames before it settles: {pushes:?}"
+        frames > 1,
+        "the reading eases off over more than one frame, got {frames}"
     );
-    assert!(
-        held.iter().all(|pushed| !pushed),
-        "a frame that holds the reading pushes nothing: {pushes:?}"
-    );
-    assert!(*last, "the frame that settles pushes: {pushes:?}");
     assert!(
         reads_zero(output),
-        "and what it pushes is exactly zero: {:?}",
+        "the last frame pushes exactly zero: {:?}",
         velocity(output)
     );
     for _ in 0..10 {
@@ -308,10 +309,10 @@ fn pan_flight_at(hz: u32, frames: u32) -> (Point<f64, Logical>, Point<f64, Logic
 /// a 60 Hz and a 144 Hz output read the same speed although the camera steps
 /// well over twice as far per frame on the first.
 ///
-/// "The same" within 20%: the reading is the camera's step over the frame just
-/// drawn, and on the easing curve a longer step reaches back to where the
-/// camera moved faster — about 11% apart between these two rates at the
-/// default `camera_speed`.
+/// "The same" within 30%: the reading is the camera's average speed over the
+/// window, which on the easing curve lags the current speed by about half the
+/// window, and the window is 66.7 ms at 60 Hz but 50 ms at 144 Hz — about 24%
+/// apart at the default `camera_speed`.
 #[test]
 fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     let (v60, step60) = pan_flight_at(60, 5);
@@ -325,7 +326,7 @@ fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     }
     let ratio = v60.x / v144.x;
     assert!(
-        (ratio - 1.0).abs() < 0.2,
+        (ratio - 1.0).abs() < 0.3,
         "60 Hz reads {} px/s, 144 Hz {} px/s",
         v60.x,
         v144.x
@@ -338,8 +339,66 @@ fn a_pan_flight_reads_the_same_speed_at_60_and_144_hz() {
     );
 }
 
-/// After a camera flight lands, the background is drawn once more, with the
-/// reading at exactly zero, and then the output goes idle.
+/// The camera speed each frame of an output drawn at `panel_hz` reads while
+/// input pans it one step per event at `input_hz`, as a share of the true
+/// speed, once the move fills the window. `phase` shifts the first event
+/// against the frames, in eighths of an event interval.
+fn input_pan_ratios(panel_hz: u32, input_hz: u32, phase: u32) -> Vec<f64> {
+    const STEP: f64 = 8.0;
+    // Past the longest window here: four refreshes at 60 Hz, 67 ms.
+    const FILLED: Duration = Duration::from_millis(100);
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    set_refresh_hz(&output, panel_hz);
+    let refresh = Duration::from_secs(1) / panel_hz;
+    let event = Duration::from_secs(1) / input_hz;
+    let speed = STEP / event.as_secs_f64();
+
+    let start = Instant::now();
+    let first_event = start + refresh * 10 + event * phase / 8;
+    let mut next_event = first_event;
+    let mut ratios = Vec::new();
+    for frame in 0..60 {
+        let now = start + refresh * frame;
+        while next_event <= now {
+            pan_camera(&mut f, &output, STEP);
+            next_event += event;
+        }
+        prepare(&mut f, &output, now);
+        record_drawn_view(&mut f, &output);
+        if now >= first_event + FILLED {
+            ratios.push(velocity(&output).0.x / speed);
+        }
+    }
+    ratios
+}
+
+/// Input moves the view per event, not per refresh, so each frame catches a
+/// different number of events. Still, a 90 Hz or a 125 Hz device panning a
+/// 60 Hz or a 144 Hz output reads within 20% of its true speed on every frame,
+/// whatever the events' phase against the frames.
+#[test]
+fn a_pan_by_input_reads_its_speed_at_any_input_and_refresh_rate() {
+    for panel_hz in [60, 144] {
+        for input_hz in [90, 125] {
+            for phase in 0..8 {
+                let ratios = input_pan_ratios(panel_hz, input_hz, phase);
+                assert!(!ratios.is_empty(), "frames are read once the window fills");
+                for (frame, ratio) in ratios.iter().enumerate() {
+                    assert!(
+                        (ratio - 1.0).abs() < 0.2,
+                        "{input_hz} Hz input on a {panel_hz} Hz output, phase {phase}/8: \
+                         frame {frame} reads {ratio} of the speed"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// After a camera flight lands, the background keeps drawing while the reading
+/// eases off, once more with the reading at exactly zero, and then the output
+/// goes idle.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_landed_pan_draws_one_frame_at_zero_then_idles() {
