@@ -1132,15 +1132,16 @@ fn a_bare_left_pan_on_a_pin_over_a_title_bar_stays_with_the_pin() {
             f.state()
                 .map_window(StageWindow::Client(under.clone()), origin, false);
             hold_view(&mut f, 1.0);
-            let at = site.to_f64() + Point::from((200.0, 150.0));
+            let at = f.state().seat.get_pointer().unwrap().current_location();
             assert!(
                 matches!(
                     f.state().decoration_under(at),
                     Some((DecoTarget::Client(w), DecorationHit::TitleBar)) if w == under
                 ),
-                "precondition: the title bar lies behind the pin"
+                "precondition: the title bar lies behind the pin, under the pointer"
             );
             f.client(under_id).state.pointer_buttons.clear();
+            let case = format!("{rule} drag={drag}");
 
             press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
             if drag {
@@ -1148,16 +1149,16 @@ fn a_bare_left_pan_on_a_pin_over_a_title_bar_stays_with_the_pin() {
             }
             release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
 
-            assert_eq!(window_pos(&mut f, &under), origin, "{rule}");
-            assert_eq!(client_buttons(&mut f, under_id), Vec::new(), "{rule}");
+            assert_eq!(window_pos(&mut f, &under), origin, "{case}");
+            assert_eq!(client_buttons(&mut f, under_id), Vec::new(), "{case}");
             if drag {
-                assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)), "{rule}");
-                assert_eq!(client_buttons(&mut f, id), Vec::new(), "{rule}");
+                assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)), "{case}");
+                assert_eq!(client_buttons(&mut f, id), Vec::new(), "{case}");
             } else {
                 assert_eq!(
                     client_buttons(&mut f, id),
                     vec![(BTN_LEFT, PRESSED), (BTN_LEFT, RELEASED)],
-                    "{rule}"
+                    "{case}"
                 );
             }
         }
