@@ -375,15 +375,15 @@ pub fn run(msg: &Msg, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     if matches!(msg, Msg::Subscribe) {
         if json && reply.is_err() {
             // Same error surface as every other --json command.
-            println!("{}", serde_json::to_string_pretty(&reply)?);
+            print_json(&mut std::io::stdout(), &reply)?;
             std::process::exit(1);
         }
         reply?;
-        return stream_events(reader, json);
+        return stream_events(reader, &mut std::io::stdout(), json);
     }
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&reply)?);
+        print_json(&mut std::io::stdout(), &reply)?;
         // Exit non-zero on a command error too, so scripts can branch on it.
         if reply.is_err() {
             std::process::exit(1);
@@ -606,7 +606,8 @@ impl Drop for StdoutCapture {
 /// each one (raw JSON with `--json`, else the human-readable block). Flushes
 /// per event so a downstream pipe (jq, a script) sees each snapshot promptly.
 fn stream_events(
-    mut reader: BufReader<UnixStream>,
+    mut reader: impl BufRead,
+    out: &mut impl Write,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut line = String::new();
@@ -620,15 +621,18 @@ fn stream_events(
             continue;
         }
         if json {
-            println!("{trimmed}");
+            writeln!(out, "{trimmed}")?;
         } else {
             let Event::State(info) = serde_json::from_str::<Event>(trimmed)?;
-            let mut out = std::io::stdout();
-            print_state(&mut out, &info)?;
+            print_state(out, &info)?;
             writeln!(out)?;
         }
-        std::io::stdout().flush()?;
+        out.flush()?;
     }
+}
+
+fn print_json(out: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
+    writeln!(out, "{}", serde_json::to_string_pretty(reply)?)
 }
 
 fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<()> {
@@ -768,7 +772,10 @@ mod tests {
         OutputPinned, Request, Response, ScreenshotTarget, StateInfo, WindowInfo, WindowMode,
         WindowSelector,
     };
-    use super::{Msg, ShotTarget, StdoutCapture, parse_region, print_response, to_request};
+    use super::{
+        Msg, ShotTarget, StdoutCapture, parse_region, print_json, print_response, stream_events,
+        to_request,
+    };
 
     #[test]
     fn a_stdout_capture_file_is_private_and_goes_with_its_guard() {
@@ -1332,5 +1339,38 @@ mod tests {
             canvas: Some(CanvasPoint { x: -40.5, y: 310.0 }),
         };
         assert_eq!(plain_text(cursor), "2600.5 12 DP-1\n");
+    }
+
+    #[test]
+    fn json_reply_is_pretty_with_a_trailing_newline() {
+        let mut out = Vec::new();
+        print_json(&mut out, &Ok(Response::Zoom(0.5))).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\n  \"Ok\": {\n    \"Zoom\": 0.5\n  }\n}\n"
+        );
+    }
+
+    struct ClosedPipe;
+
+    impl std::io::Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_is_an_error_not_a_panic() {
+        let err = print_json(&mut ClosedPipe, &Ok(Response::Ok)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+
+        let event = b"{\"State\":{}}\n";
+        let err = stream_events(&event[..], &mut ClosedPipe, true).unwrap_err();
+        let err = err.downcast::<std::io::Error>().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }
