@@ -1532,7 +1532,8 @@ impl DriftWm {
 
     /// Dispatch a left/other button press over a screen-pinned window in screen
     /// coords: SSD decoration (close / title-bar move / resize border), then
-    /// mouse-binding move/resize, else focus + forward the click to the client.
+    /// mouse-binding move/resize/viewport drag, else focus + forward the click to
+    /// the client.
     /// Returns `true` if the press was consumed (caller should stop dispatching).
     #[allow(clippy::too_many_arguments)]
     fn try_pinned_button(
@@ -1609,13 +1610,19 @@ impl DriftWm {
         let Some(window) = self.pinned_owner_under(screen_pos) else {
             return false;
         };
-        // Viewport actions aren't pinned-specific — defer to normal dispatch,
-        // even over an immovable widget, which they leave where it is.
-        if matches!(
-            binding,
-            Some(MouseAction::PanViewport | MouseAction::CenterNearest | MouseAction::FocusNearest)
-        ) {
-            return false;
+        // A viewport drag starts here, even over an immovable widget, since it
+        // never moves the pin. The canvas dispatch's walks skip pins, so there
+        // chrome or a stand-in drawn behind this one would take the press.
+        if let Some(
+            action @ (MouseAction::PanViewport
+            | MouseAction::CenterNearest
+            | MouseAction::FocusNearest),
+        ) = &binding
+            && let Some(drag) = self.binding_drag_at(action, pos, BindingContext::OnWindow)
+        {
+            let hold = !modifier_binding;
+            self.start_or_hold_binding_drag(pointer, drag, pos, button, serial, hold, origin);
+            return true;
         }
         if let Some(action) = binding
             && !window.widget_is_immovable()

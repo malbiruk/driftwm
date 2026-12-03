@@ -12,7 +12,9 @@ use super::{
     Fixture, adopt_last_configure, config, end_grab, give_ssd, keyboard_focus, map_top_layer,
     map_window, server_surface, window_by_app_id,
 };
+use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
+use crate::input::DecoTarget;
 use crate::state::{DriftWm, FocusTarget, StageWindow};
 use driftwm::config::{
     BTN_BACK, BTN_EXTRA, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
@@ -956,20 +958,25 @@ fn a_bare_move_drag_on_a_movable_widget_moves_it_the_whole_distance() {
 }
 
 /// A pan needs no window to move, so over a widget of either kind it holds
-/// its press, and a click reaches the widget with the camera left alone.
+/// its press, and a click reaches the widget whole.
 #[test]
 fn a_bare_pan_click_on_a_widget_reaches_it() {
     for kind in [FIXED, MOVABLE] {
         let (mut f, id, _) = browser(&as_widget(MIDDLE_PANS, kind), 1.0);
 
-        click(&mut f, BTN_MIDDLE);
+        press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+        assert_eq!(
+            client_buttons(&mut f, id),
+            Vec::new(),
+            "{kind}: the press is held"
+        );
+        release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
 
         assert_eq!(
             client_buttons(&mut f, id),
             vec![(BTN_MIDDLE, PRESSED), (BTN_MIDDLE, RELEASED)],
             "{kind}"
         );
-        assert_eq!(f.state().camera(), Point::from((0.0, 0.0)), "{kind}");
     }
 }
 
@@ -1021,6 +1028,7 @@ fn a_bare_move_drag_on_a_movable_pinned_widget_moves_the_pin_the_whole_distance(
         before + Point::from((23, 0))
     );
     assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert!(!grabbed(&mut f));
 }
 
 /// A fixed pinned widget takes a bare move's press at once, and the drag
@@ -1039,8 +1047,8 @@ fn a_bare_move_press_on_a_fixed_pinned_widget_reaches_it_and_leaves_the_pin_put(
     assert_eq!(f.state().stage.pin_of(&window).unwrap().screen_pos, before);
 }
 
-/// A pan needs no pin to move, so over a pinned widget of either kind it
-/// holds its press, and a click reaches the widget whole.
+/// A pan needs no pin to move, so over a pinned widget of either kind a click
+/// reaches the widget whole.
 #[test]
 fn a_bare_pan_click_on_a_pinned_widget_reaches_it() {
     for kind in [FIXED, MOVABLE] {
@@ -1083,11 +1091,83 @@ fn a_bare_pan_drag_on_a_pinned_widget_pans_and_leaves_the_pin_put() {
     }
 }
 
-/// The "browser" window fullscreen under a bare middle move, over a "pin"
-/// window of another client pinned to the screen as a widget of `kind`. The
-/// browser's own rect lies under the pin, and the pointer rests where the
-/// pin is drawn once fullscreen ends. Returns the browser's client and the
-/// pin's, then the browser and the pin.
+/// A modifier pan over a fixed pinned widget starts on the press, as over a
+/// fixed canvas widget, and the widget hears nothing.
+#[test]
+fn a_modifier_pan_on_a_fixed_pinned_widget_pans_at_once() {
+    let bindings = "[mouse.on-window]\n\"alt+middle\" = \"pan-viewport\"\n";
+    let (mut f, id, _) = pinned_with(bindings, &pinned_widget_rule("browser", FIXED));
+
+    key_press(&mut f, KEY_LEFTALT);
+    press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    assert!(grab_is::<PanGrab>(&mut f), "the pan starts on the press");
+    nudge(&mut f, 20.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+    key_release(&mut f, KEY_LEFTALT);
+
+    assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// A bare left pan on a pin drawn over a canvas window's title bar is the
+/// pin's: the bar behind it neither drags that window nor takes the click.
+#[test]
+fn a_bare_left_pan_on_a_pin_over_a_title_bar_stays_with_the_pin() {
+    let bindings = "[mouse.on-window]\n\"left\" = \"pan-viewport\"\n";
+    let rules = [
+        pinned_widget_rule("browser", FIXED),
+        pinned_widget_rule("browser", MOVABLE),
+        PIN_BROWSER.to_owned(),
+    ];
+    for rule in rules {
+        for drag in [false, true] {
+            let (mut f, id, pin) = pinned_with(bindings, &rule);
+            let site = f.state().stage.pin_of(&pin).unwrap().screen_pos;
+            let under_id = f.add_client();
+            map_window(&mut f, under_id, "under", (400, 300));
+            let under = window_by_app_id(&mut f, "under").unwrap();
+            give_ssd(&mut f, &under);
+            let bar = f.state().config.decorations.title_bar_height;
+            let origin = site + Point::from((0, 150 + bar / 2));
+            f.state()
+                .map_window(StageWindow::Client(under.clone()), origin, false);
+            hold_view(&mut f, 1.0);
+            let at = site.to_f64() + Point::from((200.0, 150.0));
+            assert!(
+                matches!(
+                    f.state().decoration_under(at),
+                    Some((DecoTarget::Client(w), DecorationHit::TitleBar)) if w == under
+                ),
+                "precondition: the title bar lies behind the pin"
+            );
+            f.client(under_id).state.pointer_buttons.clear();
+
+            press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+            if drag {
+                nudge(&mut f, 20.0);
+            }
+            release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+
+            assert_eq!(window_pos(&mut f, &under), origin, "{rule}");
+            assert_eq!(client_buttons(&mut f, under_id), Vec::new(), "{rule}");
+            if drag {
+                assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)), "{rule}");
+                assert_eq!(client_buttons(&mut f, id), Vec::new(), "{rule}");
+            } else {
+                assert_eq!(
+                    client_buttons(&mut f, id),
+                    vec![(BTN_LEFT, PRESSED), (BTN_LEFT, RELEASED)],
+                    "{rule}"
+                );
+            }
+        }
+    }
+}
+
+/// The "browser" fullscreen under a bare middle move, with a "pin" window of
+/// another client pinned as a widget of `kind` where fullscreen ends. The
+/// pointer rests on the pin's drawn site, over the browser's restored rect.
+/// Returns both clients, then the browser and the pin.
 fn fullscreen_over_a_pinned_widget(kind: &str) -> (Fixture, [ClientId; 2], Window, Window) {
     let toml = format!("{MIDDLE_MOVES}\n{}", pinned_widget_rule("pin", kind));
     let (mut f, id, browser) = browser(&toml, 1.0);
@@ -1135,6 +1215,11 @@ fn a_move_drag_leaving_fullscreen_over_a_movable_pinned_widget_moves_the_pin() {
 
     assert!(!f.state().is_fullscreen());
     assert_eq!(
+        f.state().camera(),
+        Point::from((0.0, 0.0)),
+        "precondition: the restored view draws the pin over the browser"
+    );
+    assert_eq!(
         f.state().stage.pin_of(&pin).map(|p| p.screen_pos),
         Some(site + Point::from((23, 0)))
     );
@@ -1158,6 +1243,11 @@ fn a_move_drag_leaving_fullscreen_over_a_fixed_pinned_widget_moves_nothing() {
 
     assert!(!f.state().is_fullscreen(), "the drag left fullscreen");
     assert_eq!(
+        f.state().camera(),
+        Point::from((0.0, 0.0)),
+        "precondition: the restored view draws the pin over the browser"
+    );
+    assert_eq!(
         f.state().stage.pin_of(&pin).map(|p| p.screen_pos),
         Some(site)
     );
@@ -1175,7 +1265,13 @@ fn a_bare_pan_click_on_a_widget_reaches_it_in_pick_mode() {
     for kind in [FIXED, MOVABLE] {
         let (mut f, id, _) = pick_mode(&as_widget(MIDDLE_PANS_ANYWHERE, kind));
 
-        click(&mut f, BTN_MIDDLE);
+        press(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
+        assert_eq!(
+            client_buttons(&mut f, id),
+            Vec::new(),
+            "{kind}: the press is held"
+        );
+        release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
 
         assert_eq!(
             client_buttons(&mut f, id),
@@ -1487,7 +1583,15 @@ fn pinned(binding: &str) -> (Fixture, ClientId, Window) {
 
 /// [`pinned`], with `rule` pinning the window.
 fn pinned_by(binding: &str, rule: &str) -> (Fixture, ClientId, Window) {
-    let toml = format!("[mouse.on-window]\n\"middle\" = \"{binding}\"\n{rule}");
+    pinned_with(
+        &format!("[mouse.on-window]\n\"middle\" = \"{binding}\"\n"),
+        rule,
+    )
+}
+
+/// [`pinned_by`], with `bindings` as the whole binding TOML.
+fn pinned_with(bindings: &str, rule: &str) -> (Fixture, ClientId, Window) {
+    let toml = format!("{bindings}{rule}");
     let mut f = Fixture::with_config(config(&toml));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
