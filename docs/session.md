@@ -172,9 +172,11 @@ view, and one that matches no stand-in opens like any new window.
 
 A slow app still lands each window in its own slot, even one that ignores the
 activation token: until a launch is answered, the next window of that app to
-open takes its stand-in. So a window of the same app that you open yourself
-while its relaunch is still starting takes the slot instead, and the app's own
-windows each land one slot further along, the last one as a new window.
+open takes its stand-in. Dialogs are passed over: one the app shows while
+another of its windows is still starting opens over its parent and leaves the
+slot to that window. A window of the same app that you open yourself while its
+relaunch is still starting takes the slot instead, and the app's own windows
+each land one slot further along, the last one as a new window.
 
 Some apps don't suit it; give each one a rule with `restore_windows = true`:
 
@@ -318,7 +320,8 @@ stand-in by, in order:
    abandoning its old spot.
 2. **App identity**, as a 5-second fallback for apps that ignore the token:
    the oldest pending relaunch of the same app_id adopts the next window of
-   that app_id to map.
+   that app_id to map. Dialogs (a toplevel with a parent) and modal windows
+   are passed over, since no stand-in ever stands for one.
 
 ### Limitations
 
@@ -327,9 +330,9 @@ stand-in by, in order:
   activation token) leave nothing to adopt. The stand-in reverts to dormant
   (showing the app's name again) after about 30 seconds.
 - **The 5-second fallback window is a capture hazard.** While a relaunch is
-  pending, any window of that `app_id` can be captured into the stand-in's rect
-  — one you launched by hand, or the answer to a second pending relaunch of the
-  same app (multiple relaunches match first-come, first-served by spawn order).
+  pending, any window of that `app_id` but a dialog can be captured into the
+  stand-in's rect — one you launched by hand, or the answer to a second pending
+  relaunch of the same app (multiple relaunches match first-come, first-served by spawn order).
   The window that was meant for the slot then places itself normally.
 - **An app that reports a different `app_id` on relaunch** than it was
   suspended under only adopts via the activation token — the identity

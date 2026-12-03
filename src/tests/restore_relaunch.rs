@@ -929,12 +929,11 @@ fn a_slow_window_under_a_fullscreen_rule_takes_its_slot_windowed() {
     });
 }
 
-/// The match by app id does not look at a window's parent: a dialog that the
-/// first relaunched window opens while its app's next start-up relaunch is
-/// still starting takes that relaunch's slot, keeps its parent, and ends the
-/// relaunch.
+/// A dialog is never the window a start-up relaunch is waiting for: one that the
+/// first relaunched window opens while its app's next relaunch is still starting
+/// leaves that stand-in's slot to the app's next ordinary window.
 #[test]
-fn a_dialog_opened_during_a_slow_start_up_relaunch_takes_its_slot() {
+fn a_dialog_opened_during_a_slow_start_up_relaunch_leaves_the_slot_to_the_apps_next_window() {
     let session_dir = TempDir::new();
     let cache = TempDir::new();
     let mut f = Fixture::with_config(config(RELAUNCH, ""));
@@ -986,8 +985,166 @@ fn a_dialog_opened_during_a_slow_start_up_relaunch_takes_its_slot() {
 
     assert_eq!(
         client_at(&mut f, next_slot),
+        None,
+        "the dialog did not take the next stand-in's slot"
+    );
+    assert!(
+        f.state()
+            .stage
+            .windows()
+            .filter_map(|w| w.client())
+            .any(|w| w.parent_surface().is_some()),
+        "it is still the first window's dialog"
+    );
+    assert_eq!(
+        (launching(&mut f), slots(&mut f).len()),
+        (vec![next], 1),
+        "the next window's relaunch still waits"
+    );
+
+    let next_client = f.add_client();
+    let next_surface = map_window(&mut f, next_client, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, next_slot),
         Some(next_pos),
-        "the dialog took the next stand-in's slot"
+        "the app's next ordinary window took the slot"
+    );
+    assert!(
+        launching(&mut f).is_empty() && stand_ins(&mut f).is_empty(),
+        "that ended the next window's relaunch"
+    );
+
+    client_close(&mut f, next_client, &next_surface);
+    client_close(&mut f, cid, &dialog_surface);
+    client_close(&mut f, cid, &parent);
+}
+
+/// A modal dialog without a parent is no more the window a start-up relaunch is
+/// waiting for than one with a parent.
+#[test]
+fn a_parentless_modal_opened_during_a_slow_start_up_relaunch_leaves_the_slot_alone() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![
+            SessionEntry {
+                position: [-500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+            SessionEntry {
+                position: [500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+        ],
+    );
+    let [(_, first_slot, first_pos), (next, next_slot, next_pos)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    let cid = f.add_client();
+    let parent = map_window(&mut f, cid, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, first_slot),
+        Some(first_pos),
+        "precondition: the first window took its slot"
+    );
+    assert_eq!(
+        launching(&mut f),
+        [next],
+        "precondition: the next window's relaunch started"
+    );
+    f.state().age_pending_relaunch_for_test(next, SLOW_START);
+
+    let modal = f.client(cid).create_window();
+    let modal_surface = modal.surface.clone();
+    let modal_toplevel = modal.xdg_toplevel.clone();
+    modal.set_app_id("alpha");
+    f.client(cid).get_dialog(&modal_toplevel).set_modal();
+    f.client(cid).window(&modal_surface).commit();
+    f.roundtrip(cid);
+    finish_window(&mut f, cid, &modal_surface, (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, next_slot),
+        None,
+        "the modal did not take the next stand-in's slot"
+    );
+    assert_eq!(
+        (launching(&mut f), slots(&mut f)),
+        (vec![next], vec![(next, next_slot, next_pos)]),
+        "the next window's relaunch still waits"
+    );
+
+    dismiss_all(&mut f);
+    client_close(&mut f, cid, &modal_surface);
+    client_close(&mut f, cid, &parent);
+}
+
+/// A dialog that presents its relaunch's token at first commit does take that
+/// stand-in's slot: the token names the launch, so it outranks the dialog guard.
+#[test]
+fn a_dialog_presenting_the_next_relaunchs_token_takes_its_slot() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        vec![
+            SessionEntry {
+                position: [-500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+            SessionEntry {
+                position: [500, 0],
+                ..record("alpha", Origin::Quit)
+            },
+        ],
+    );
+    let [(_, first_slot, first_pos), (next, next_slot, next_pos)] = slots(&mut f)[..] else {
+        panic!("two stand-ins come back");
+    };
+
+    f.state().start_restored_relaunches();
+    let cid = f.add_client();
+    let parent = map_window(&mut f, cid, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, first_slot),
+        Some(first_pos),
+        "precondition: the first window took its slot"
+    );
+    assert_eq!(
+        launching(&mut f),
+        [next],
+        "precondition: the next window's relaunch started"
+    );
+    f.state().age_pending_relaunch_for_test(next, SLOW_START);
+    let token = f.state().pending_relaunch_token_for_test(next).unwrap();
+
+    let parent_toplevel = f.client(cid).window(&parent).xdg_toplevel.clone();
+    let dialog = f.client(cid).create_window();
+    let dialog_surface = dialog.surface.clone();
+    dialog.set_app_id("alpha");
+    dialog.set_parent(Some(&parent_toplevel));
+    dialog.commit();
+    f.roundtrip(cid);
+    present_token(&mut f, cid, &dialog_surface, token);
+    finish_window(&mut f, cid, &dialog_surface, (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, next_slot),
+        Some(next_pos),
+        "the dialog took the slot its token names"
     );
     let dialog_window = client_in(&mut f, next_slot).unwrap();
     assert!(
