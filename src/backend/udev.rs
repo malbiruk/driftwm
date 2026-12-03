@@ -1450,17 +1450,8 @@ fn render_frame(
     // Flush Wayland clients
     data.display_handle.flush_clients().ok();
 
-    // Read per-output state for this frame
-    let (cur_camera, cur_zoom) = data.world_view(output);
-    let (last_cam, last_zoom) = {
-        let os = crate::state::output_state(output);
-        (os.last_rendered_camera, os.last_rendered_zoom)
-    };
-
-    // Update background element
-    let (camera_moved, zoom_changed, bg_animated) = crate::render::update_background_element(
-        data, output, cur_camera, cur_zoom, last_cam, last_zoom,
-    );
+    let (camera_moved, zoom_changed, bg_animated) =
+        crate::render::prepare_background_frame(data, output, std::time::Instant::now());
 
     // Force full redraw when viewport shifts — DrmCompositor's damage tracker
     // doesn't know all elements moved, so without this we get partial-update artifacts.
@@ -1776,15 +1767,7 @@ fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, crtc: crtc:
     if data.estimated_vblank_timers.contains_key(&crtc) {
         return;
     }
-    // Clamp refresh mHz before the cast: negative i32 would wrap to a huge u64 and
-    // produce a near-zero-duration timer, spinning the loop.
-    let duration = output
-        .current_mode()
-        .map(|m| m.refresh.max(1_000) as u64)
-        .map(|mhz| Duration::from_nanos(1_000_000_000_000 / mhz))
-        .unwrap_or_else(|| Duration::from_micros(16_667));
-
-    let timer = Timer::from_duration(duration);
+    let timer = Timer::from_duration(crate::state::output_refresh_interval(output));
     match data
         .loop_handle
         .insert_source(timer, move |_, _, data: &mut DriftWm| {

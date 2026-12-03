@@ -155,18 +155,9 @@ pub fn init_winit(
             data.tick_all_animations();
             data.refresh_pointer_focus();
 
-            // --- Read per-output state for this frame ---
-            let (cur_camera, cur_zoom) = data.world_view(&output);
-            let (last_cam, last_zoom) = {
-                let os = crate::state::output_state(&output);
-                (os.last_rendered_camera, os.last_rendered_zoom)
-            };
-
             // --- Update cached background element ---
             let (camera_moved, zoom_changed, bg_animated) =
-                crate::render::update_background_element(
-                    data, &output, cur_camera, cur_zoom, last_cam, last_zoom,
-                );
+                crate::render::prepare_background_frame(data, &output, std::time::Instant::now());
 
             // --- Take backend to split borrow from state ---
             let Backend::Winit(mut backend) = data.backend.take().unwrap() else {

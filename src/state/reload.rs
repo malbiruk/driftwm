@@ -96,6 +96,7 @@ impl DriftWm {
         self.render.background_is_animated = false;
         self.render.background_uses_camera = false;
         self.render.background_uses_zoom = false;
+        self.render.background_uses_velocity = false;
         self.render.cached_bg.clear();
         // The shared backdrop is a blur of the background that just changed, at
         // radius/strength settings that may have changed with it.

@@ -18,7 +18,9 @@ mod tile_chunks_tiff;
 mod tile_worker;
 mod window;
 
-pub use background::{BackgroundElement, init_background, update_background_element};
+pub use background::{
+    BackgroundElement, init_background, prepare_background_frame, update_background_element,
+};
 pub(crate) use blur::compile_blur_shaders;
 pub use blur::{BlurCache, BlurScratchPool, SharedBlur};
 pub use capture::{render_capture_frames, render_screencopy, render_toplevel_captures};

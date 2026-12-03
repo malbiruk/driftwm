@@ -223,9 +223,9 @@ impl ShaderChunkCache {
         // Render over [origin - apron, origin + chunk_size + apron]; u_camera
         // shifts by the apron so the shader still sees absolute canvas positions.
         let area = Rectangle::<i32, Logical>::from_size((area_canvas, area_canvas).into());
-        // u_time/u_zoom are pushed because the program declares all of
-        // BG_UNIFORMS; eligible shaders don't read them (the eligibility gate
-        // rejects u_time/u_zoom shaders), so the constants are inert.
+        // u_time/u_zoom and the velocities are pushed because the program
+        // declares all of BG_UNIFORMS; eligible shaders don't read them (the
+        // eligibility gate rejects shaders that do), so the constants are inert.
         let elem = PixelShaderElement::new(
             self.shader.clone(),
             area,
@@ -241,6 +241,8 @@ impl ShaderChunkCache {
                 ),
                 Uniform::new("u_time", 0.0f32),
                 Uniform::new("u_zoom", 1.0f32),
+                Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
+                Uniform::new("u_zoom_velocity", 0.0f32),
             ],
             Kind::Unspecified,
         );

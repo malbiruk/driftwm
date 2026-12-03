@@ -11,10 +11,16 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
 use super::elements::{OutputRenderElements, corner_round_rect, painted_rect};
 
-/// Uniform declarations for background shaders. All three are optional:
-/// shaders reference only what they need; undeclared uniforms get location -1
-/// and pushes become silent no-ops (per GL spec). `u_camera` is canvas→screen
-/// offset, `u_zoom` is the canvas→screen scale, `u_time` is seconds since start.
+/// Uniform declarations for background shaders. All are optional: shaders
+/// reference only what they need; undeclared uniforms get location -1 and
+/// pushes become silent no-ops (per GL spec). `u_camera` is canvas→screen
+/// offset, `u_zoom` is the canvas→screen scale, `u_time` is seconds since start,
+/// and the two velocities are how fast `u_camera` and `u_zoom` change per second.
+///
+/// Every element drawn with this program carries both velocities, zeros where
+/// nothing moves: GL keeps uniform values per program, and every output's
+/// element and the canvas capture share one, so an element without them would
+/// draw whatever another pushed last.
 pub(super) const BG_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_camera"),
@@ -26,6 +32,14 @@ pub(super) const BG_UNIFORMS: &[UniformName<'static>] = &[
     },
     UniformName {
         name: Cow::Borrowed("u_zoom"),
+        type_: UniformType::_1f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_camera_velocity"),
+        type_: UniformType::_2f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_zoom_velocity"),
         type_: UniformType::_1f,
     },
 ];
@@ -756,7 +770,7 @@ pub(super) fn compile_wallpaper_bg_shader(renderer: &mut GlesRenderer) -> Option
 }
 
 /// Uniforms for a user `type = "shader"` background that samples a `texture`.
-/// Same camera/zoom/time set as `BG_UNIFORMS`, plus the output and image sizes:
+/// Same set as `BG_UNIFORMS`, plus the output and image sizes:
 /// texture shaders get neither smithay's built-in `size` nor `textureSize()`
 /// (GLSL ES 1.0), so a shader needs both passed in to map `v_coords` → canvas
 /// → texel UV. `tex`/`alpha` are provided by the texture-shader path itself.
@@ -780,6 +794,14 @@ pub(super) const BG_TEX_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_texture_size"),
         type_: UniformType::_2f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_camera_velocity"),
+        type_: UniformType::_2f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_zoom_velocity"),
+        type_: UniformType::_1f,
     },
 ];
 

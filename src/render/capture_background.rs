@@ -117,10 +117,14 @@ impl CaptureBackground {
                     area,
                     Some(vec![area]),
                     1.0,
+                    // The live program still holds an output's last pushed
+                    // velocity; a capture's canvas is still.
                     vec![
                         Uniform::new("u_camera", cam),
                         Uniform::new("u_time", time),
                         Uniform::new("u_zoom", 1.0f32),
+                        Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
+                        Uniform::new("u_zoom_velocity", 0.0f32),
                     ],
                     Kind::Unspecified,
                 );
@@ -176,6 +180,8 @@ impl CaptureBackground {
                         Uniform::new("u_zoom", 1.0f32),
                         Uniform::new("u_output_size", out_size),
                         Uniform::new("u_texture_size", (*tex_w as f32, *tex_h as f32)),
+                        Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
+                        Uniform::new("u_zoom_velocity", 0.0f32),
                     ],
                     Kind::Unspecified,
                 );

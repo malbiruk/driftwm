@@ -525,7 +525,7 @@ impl DriftWm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use driftwm::canvas::MomentumState;
+    use driftwm::canvas::{MomentumState, ViewVelocity};
 
     fn mock_output_state(
         camera: (f64, f64),
@@ -553,6 +553,7 @@ mod tests {
             active_bookmark: None,
             backend_owned_mode: false,
             render_only_transform: false,
+            view_velocity: ViewVelocity::default(),
         }
     }
 

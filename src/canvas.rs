@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -775,6 +775,97 @@ fn speed_dependent_drift(drift: f64, speed: f64) -> f64 {
     0.5_f64.powf(1.0 / (60.0 * half_life)).min(0.995)
 }
 
+/// The shortest pause window: a slow touchpad's gap between two events, so a
+/// pan on a fast panel doesn't read as stopping between them.
+const VIEW_PAUSE_FLOOR: Duration = Duration::from_millis(50);
+
+/// How fast an output's view moves, measured between that output's composed
+/// frames: camera in canvas px/s, zoom in zoom units/s. A speed rather than a
+/// per-frame delta, so it reads the same on any refresh rate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ViewVelocity {
+    last: Option<ViewSample>,
+    camera: Point<f64, Logical>,
+    zoom: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ViewSample {
+    camera: Point<f64, Logical>,
+    zoom: f64,
+    parked: bool,
+    at: Instant,
+}
+
+impl ViewVelocity {
+    /// Record the view a frame draws at `now`. `parked` is whether fullscreen
+    /// holds the output at its parked view: entering or leaving the park swaps
+    /// the whole view in one frame, which is no motion, so a flip restarts the
+    /// measurement. `refresh` is one refresh interval of the output.
+    pub fn sample(
+        &mut self,
+        camera: Point<f64, Logical>,
+        zoom: f64,
+        parked: bool,
+        now: Instant,
+        refresh: Duration,
+    ) {
+        let sample = ViewSample {
+            camera,
+            zoom,
+            parked,
+            at: now,
+        };
+        let Some(last) = self.last.filter(|last| last.parked == parked) else {
+            *self = Self {
+                last: Some(sample),
+                ..Self::default()
+            };
+            return;
+        };
+        let pause = (refresh * 4).max(VIEW_PAUSE_FLOOR);
+        let elapsed = now.saturating_duration_since(last.at);
+        if camera == last.camera && zoom == last.zoom {
+            // Input moves the view per event, not per refresh: a frame that
+            // caught no new motion mid-pan keeps the reading instead of dipping
+            // to zero, and the next move is measured over the whole gap.
+            if self.is_moving() && elapsed < pause {
+                return;
+            }
+            *self = Self {
+                last: Some(sample),
+                ..Self::default()
+            };
+            return;
+        }
+        // After a pause the gap is idle time, not the time the move took.
+        let step = if elapsed.is_zero() || elapsed > pause {
+            refresh
+        } else {
+            elapsed
+        };
+        let secs = step.as_secs_f64();
+        self.camera = Point::from((
+            (camera.x - last.camera.x) / secs,
+            (camera.y - last.camera.y) / secs,
+        ));
+        self.zoom = (zoom - last.zoom) / secs;
+        self.last = Some(sample);
+    }
+
+    pub fn camera_velocity(&self) -> Point<f64, Logical> {
+        self.camera
+    }
+
+    pub fn zoom_velocity(&self) -> f64 {
+        self.zoom
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.camera.x != 0.0 || self.camera.y != 0.0 || self.zoom != 0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1529,5 +1620,168 @@ mod tests {
                 "horizontal {horizontal}, forward {forward}"
             );
         }
+    }
+
+    fn every(rate_hz: f64) -> Duration {
+        Duration::from_secs_f64(1.0 / rate_hz)
+    }
+
+    fn reads_zero(v: &ViewVelocity) -> bool {
+        v.camera_velocity() == cam(0.0, 0.0) && v.zoom_velocity() == 0.0 && !v.is_moving()
+    }
+
+    #[test]
+    fn view_velocity_first_sample_reads_zero() {
+        let mut v = ViewVelocity::default();
+        v.sample(cam(300.0, -200.0), 0.5, false, Instant::now(), every(60.0));
+        assert!(reads_zero(&v));
+    }
+
+    #[test]
+    fn view_velocity_still_view_reads_exactly_zero() {
+        let refresh = every(60.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        for frame in 0..5 {
+            v.sample(
+                cam(10.0, 20.0),
+                0.75,
+                false,
+                start + refresh * frame,
+                refresh,
+            );
+            assert!(reads_zero(&v), "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn view_velocity_reads_the_same_speed_at_60_and_144_hz() {
+        for rate in [60.0, 144.0] {
+            let refresh = every(rate);
+            let start = Instant::now();
+            let mut v = ViewVelocity::default();
+            for frame in 0..10 {
+                let t = (refresh * frame).as_secs_f64();
+                let camera = cam(600.0 * t, -300.0 * t);
+                v.sample(
+                    camera,
+                    1.0 - 0.5 * t,
+                    false,
+                    start + refresh * frame,
+                    refresh,
+                );
+            }
+            let camera = v.camera_velocity();
+            assert!((camera.x - 600.0).abs() < 1e-6, "{rate} Hz: {camera:?}");
+            assert!((camera.y + 300.0).abs() < 1e-6, "{rate} Hz: {camera:?}");
+            assert!((v.zoom_velocity() + 0.5).abs() < 1e-9, "{rate} Hz");
+        }
+    }
+
+    #[test]
+    fn view_velocity_sign_follows_the_direction() {
+        let refresh = every(60.0);
+        let start = Instant::now();
+        for (to, zoom_to) in [(cam(10.0, -10.0), 1.1), (cam(-10.0, 10.0), 0.9)] {
+            let mut v = ViewVelocity::default();
+            v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+            v.sample(to, zoom_to, false, start + refresh, refresh);
+            let camera = v.camera_velocity();
+            assert_eq!(camera.x.signum(), to.x.signum());
+            assert_eq!(camera.y.signum(), to.y.signum());
+            assert_eq!(v.zoom_velocity().signum(), (zoom_to - 1.0).signum());
+        }
+    }
+
+    #[test]
+    fn view_velocity_holds_through_a_frame_with_no_new_motion() {
+        // A touchpad slower than the panel leaves some frames with no motion.
+        let refresh = every(144.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+        v.sample(cam(10.0, 0.0), 1.0, false, start + refresh, refresh);
+        let moving = v.camera_velocity();
+
+        v.sample(cam(10.0, 0.0), 1.0, false, start + refresh * 2, refresh);
+        assert_eq!(v.camera_velocity(), moving);
+
+        // 20 px over the two frames since the view last changed: the same speed.
+        v.sample(cam(30.0, 0.0), 1.0, false, start + refresh * 3, refresh);
+        assert!((v.camera_velocity().x - moving.x).abs() < 1e-6);
+    }
+
+    #[test]
+    fn view_velocity_settles_to_exactly_zero_past_the_pause_window() {
+        let refresh = every(60.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+        v.sample(cam(10.0, 0.0), 1.5, false, start + refresh, refresh);
+
+        v.sample(cam(10.0, 0.0), 1.5, false, start + refresh * 4, refresh);
+        assert!(v.is_moving(), "three refreshes is inside the window");
+
+        v.sample(cam(10.0, 0.0), 1.5, false, start + refresh * 6, refresh);
+        assert!(reads_zero(&v));
+    }
+
+    #[test]
+    fn view_velocity_pause_window_is_never_shorter_than_a_slow_touchpad_gap() {
+        // Four refreshes at 144 Hz is under 28 ms; a 40 ms gap still holds.
+        let refresh = every(144.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+        v.sample(cam(10.0, 0.0), 1.0, false, start + refresh, refresh);
+        let at = start + refresh + Duration::from_millis(40);
+        v.sample(cam(10.0, 0.0), 1.0, false, at, refresh);
+        assert!(v.is_moving());
+    }
+
+    #[test]
+    fn view_velocity_after_a_pause_measures_over_one_refresh() {
+        let refresh = every(60.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        v.sample(cam(0.0, 0.0), 1.0, false, start, refresh);
+        v.sample(
+            cam(10.0, 0.0),
+            1.0,
+            false,
+            start + Duration::from_secs(2),
+            refresh,
+        );
+        let one_frame = 10.0 / refresh.as_secs_f64();
+        assert!((v.camera_velocity().x - one_frame).abs() < 1e-6);
+    }
+
+    #[test]
+    fn view_velocity_restarts_when_the_park_flips() {
+        let refresh = every(60.0);
+        let start = Instant::now();
+        let mut v = ViewVelocity::default();
+        v.sample(cam(0.0, 0.0), 0.5, false, start, refresh);
+        v.sample(cam(10.0, 0.0), 0.5, false, start + refresh, refresh);
+        assert!(v.is_moving());
+
+        v.sample(
+            cam(5000.0, -3000.0),
+            1.0,
+            true,
+            start + refresh * 2,
+            refresh,
+        );
+        assert!(reads_zero(&v));
+
+        v.sample(
+            cam(5010.0, -3000.0),
+            1.0,
+            true,
+            start + refresh * 3,
+            refresh,
+        );
+        let one_frame = 10.0 / refresh.as_secs_f64();
+        assert!((v.camera_velocity().x - one_frame).abs() < 1e-6);
     }
 }

@@ -119,7 +119,7 @@ impl DriftWm {
         // Read camera/zoom and drop the guard before any rect math: the window
         // animation scoping below re-reads no output_state, but the guard would
         // otherwise deadlock if it did (output_state panics on re-entrant lock).
-        let (camera_active, camera, zoom) = {
+        let (camera_active, view_moving, camera, zoom) = {
             let os = output_state(output);
             (
                 os.camera_target.is_some()
@@ -127,13 +127,25 @@ impl DriftWm {
                     || os.edge_pan_velocity.is_some()
                     || os.momentum.velocity.x != 0.0
                     || os.momentum.velocity.y != 0.0,
+                os.view_velocity.is_moving(),
                 os.camera,
                 os.zoom,
             )
         };
+        // A velocity-reading background owes the frame that draws its reading
+        // settled to zero, and only a composed frame can settle it. A dark
+        // output, or the placeholder kept when the last monitor unplugs,
+        // composes nothing, so it would never settle and would hold the loop
+        // off its idle path.
+        let velocity_settling = view_moving
+            && self.render.background_uses_velocity
+            && !self.dpms_off_outputs.contains(output)
+            && !self.disconnected_outputs.contains(&output.name());
         // No cutoff: a frozen entry draws nothing new, but its deadline can only
         // fire from a tick, so it has to keep the loop awake.
-        camera_active || self.output_shows_window_animations(output, camera, zoom, None)
+        camera_active
+            || velocity_settling
+            || self.output_shows_window_animations(output, camera, zoom, None)
     }
 
     /// True when `output_name`'s animated background is due for its next tick

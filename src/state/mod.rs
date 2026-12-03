@@ -106,7 +106,7 @@ use smithay::{
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use driftwm::protocols::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -143,7 +143,7 @@ use smithay::reexports::drm::control::crtc;
 use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
-use driftwm::canvas::MomentumState;
+use driftwm::canvas::{MomentumState, ViewVelocity};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -611,6 +611,9 @@ pub struct OutputState {
     /// backend's Y-flip compensation — not a rotation of the panel, so absolute
     /// input positions map as if it were `Normal`.
     pub render_only_transform: bool,
+    /// How fast the view moved between this output's composed frames — what
+    /// background shaders read as `u_camera_velocity` / `u_zoom_velocity`.
+    pub view_velocity: ViewVelocity,
 }
 
 pub fn init_output_state(
@@ -645,6 +648,7 @@ pub fn init_output_state(
             active_bookmark: None,
             backend_owned_mode: false,
             render_only_transform: false,
+            view_velocity: ViewVelocity::default(),
         })
     });
 }
@@ -656,6 +660,17 @@ pub fn usable_center_for_output(output: &Output) -> Point<f64, Logical> {
         zone.loc.x as f64 + zone.size.w as f64 / 2.0,
         zone.loc.y as f64 + zone.size.h as f64 / 2.0,
     ))
+}
+
+/// One refresh period of `output`'s current mode, 60 Hz when it has none.
+pub fn output_refresh_interval(output: &Output) -> Duration {
+    // Clamp refresh mHz before the cast: a negative i32 would wrap to a huge
+    // u64 and produce a near-zero duration.
+    output
+        .current_mode()
+        .map(|m| m.refresh.max(1_000) as u64)
+        .map(|mhz| Duration::from_nanos(1_000_000_000_000 / mhz))
+        .unwrap_or_else(|| Duration::from_micros(16_667))
 }
 
 /// Logical output size accounting for scale and transform (90°/270° swap width/height).
