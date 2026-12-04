@@ -106,19 +106,26 @@ pub(crate) fn cursor_edge_pan_velocity(
     let usable_bottom = usable.loc.y + usable.size.h;
 
     // Over a bar's reserved space the distances go negative and would read as
-    // "even deeper in the zone".
-    if screen_pos.x < usable.loc.x
-        || screen_pos.x > usable_right
-        || screen_pos.y < usable.loc.y
-        || screen_pos.y > usable_bottom
-    {
+    // "even deeper in the zone". A far bar's space starts on the usable edge
+    // itself.
+    let past_right = if bar_right {
+        screen_pos.x >= usable_right
+    } else {
+        screen_pos.x > usable_right
+    };
+    let past_bottom = if bar_bottom {
+        screen_pos.y >= usable_bottom
+    } else {
+        screen_pos.y > usable_bottom
+    };
+    if screen_pos.x < usable.loc.x || past_right || screen_pos.y < usable.loc.y || past_bottom {
         return None;
     }
 
     // The pointer stops on the output's last pixel, one short of the far edge,
     // so measure a bare right or bottom edge to that pixel or a cursor pushed
-    // against it never reaches the ramp's top. A bar's side moves a zone
-    // outwards, out of the ramp's reach.
+    // against it never reaches the ramp's top. On a bar's side the ramp's edge
+    // sits a zone further out, so only the flat band below acts there.
     let ramp_area = Rectangle::from_extremities(
         (
             if bar_left {
@@ -145,7 +152,18 @@ pub(crate) fn cursor_edge_pan_velocity(
             },
         ),
     );
-    let ramp = edge_pan_velocity(screen_pos, ramp_area, zone, speed_min, speed_max);
+    // At a fractional scale the pointer can rest a column past the last pixel
+    // the layer map counts; measured from there, a tiny zone would push the
+    // ramp's depth to infinity.
+    let ramp_pos = Point::from((
+        screen_pos
+            .x
+            .clamp(ramp_area.loc.x, ramp_area.loc.x + ramp_area.size.w),
+        screen_pos
+            .y
+            .clamp(ramp_area.loc.y, ramp_area.loc.y + ramp_area.size.h),
+    ));
+    let ramp = edge_pan_velocity(ramp_pos, ramp_area, zone, speed_min, speed_max);
 
     let mut flat = Point::<f64, Logical>::default();
     if bar_left && screen_pos.x - usable.loc.x < zone {
@@ -160,8 +178,8 @@ pub(crate) fn cursor_edge_pan_velocity(
     if bar_bottom && usable_bottom - screen_pos.y < zone {
         flat.y += speed_max;
     }
-    if ramp.is_none() && flat == Point::default() {
-        return None;
+    if flat == Point::default() {
+        return ramp;
     }
 
     // Where a bar's band meets another band the two add up past the cap.
@@ -499,6 +517,14 @@ mod tests {
     }
 
     #[test]
+    fn cursor_on_a_right_or_bottom_bars_first_pixel_does_not_pan() {
+        let right_bar = Rectangle::new((0, 0).into(), (940, 800).into());
+        assert_eq!(velocity_at(right_bar, 940.0, 400.0), None);
+        let bottom_bar = Rectangle::new((0, 0).into(), (1000, 760).into());
+        assert_eq!(velocity_at(bottom_bar, 500.0, 760.0), None);
+    }
+
+    #[test]
     fn cursor_pan_on_the_sides_without_a_bar_still_ramps() {
         let half = single_edge(0.5);
         for (usable, _, bar_direction) in beside_each_bar(0.0) {
@@ -646,8 +672,7 @@ mod tests {
     #[test]
     fn cursor_pan_with_a_zero_zone_never_pans() {
         // Inside the usable area by the rejection's count, yet 1 px past the
-        // last pixel the ramp measures to: a negative distance a zero zone would
-        // divide into NaN.
+        // last pixel the ramp measures to.
         let v = cursor_edge_pan_velocity(
             Point::from((1000.0, 400.0)),
             output(),
@@ -657,6 +682,39 @@ mod tests {
             MAX,
         );
         assert_eq!(v, None);
+    }
+
+    /// 1 px past the last pixel the ramp measures to, where a fractional scale
+    /// lets the pointer rest: the depth there must not divide by a subnormal
+    /// zone into infinity.
+    #[test]
+    fn cursor_pan_with_a_tiny_zone_past_the_last_pixel_is_speed_max_not_nan() {
+        let v = cursor_edge_pan_velocity(
+            Point::from((1000.0, 400.0)),
+            output(),
+            usable(),
+            1e-310,
+            MIN,
+            MAX,
+        );
+        assert_velocity(v, (MAX, 0.0), "tiny zone");
+    }
+
+    /// With no bar the bare cursor is the window drag's curve measured to the
+    /// last pixel, even with a `speed_min` above `speed_max`.
+    #[test]
+    fn cursor_pan_without_a_bar_is_the_drags_curve() {
+        let reachable = Rectangle::from_size((999.0, 799.0).into());
+        for xi in 0..=100 {
+            for yi in 0..80 {
+                let pos = Point::from((xi as f64 * 9.99, yi as f64 * 9.99));
+                assert_eq!(
+                    cursor_edge_pan_velocity(pos, output(), usable(), ZONE, MAX, MIN),
+                    edge_pan_velocity(pos, reachable, ZONE, MAX, MIN),
+                    "at {pos:?}"
+                );
+            }
+        }
     }
 
     #[test]
