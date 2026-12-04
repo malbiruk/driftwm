@@ -798,21 +798,26 @@ pub fn init_udev(
                     // Each surface below restores its own connector and CRTC in a commit of
                     // its own, which the kernel refuses while the other VT's routing still
                     // holds one of them elsewhere; only a device-wide reset clears that.
-                    let ours: Vec<_> = surfaces
-                        .iter()
-                        .map(|(&crtc, s)| (s.connector, crtc))
-                        .collect();
-                    let changes = match kernel_routes(drm) {
-                        Ok(routes) => routing_changes(&ours, &routes),
-                        Err(e) => vec![format!("connectors unreadable ({e})")],
-                    };
-                    if !changes.is_empty() {
-                        tracing::info!(
-                            "Display routing changed while away: {}; resetting all outputs",
-                            changes.join(", ")
-                        );
-                        if let Err(e) = drm.reset_state() {
-                            tracing::warn!("Failed to reset DRM device state: {e}");
+                    // A legacy modeset moves the connector by itself.
+                    if drm.is_atomic() {
+                        let ours: Vec<_> = surfaces
+                            .iter()
+                            .map(|(&crtc, s)| (s.connector, crtc))
+                            .collect();
+                        let changes = match kernel_routes(drm) {
+                            Ok(routes) => {
+                                routing_changes(&ours, &routes, |c| connector_name(drm, c))
+                            }
+                            Err(e) => vec![format!("connectors unreadable ({e})")],
+                        };
+                        if !changes.is_empty() {
+                            tracing::info!(
+                                "Display routing changed while away: {}; resetting all outputs",
+                                changes.join(", ")
+                            );
+                            if let Err(e) = drm.reset_state() {
+                                tracing::warn!("Failed to reset DRM device state: {e}");
+                            }
                         }
                     }
                     for (&crtc, surface) in surfaces.iter_mut() {
@@ -976,10 +981,9 @@ fn gpu_has_connected_displays(drm: &DrmDevice) -> bool {
 }
 
 /// One connector as the kernel routes it right now. `crtc` is `Ok(None)` when
-/// it is not routed, `Err` when the connector or its encoder could not be read.
+/// it is not routed, `Err` when its routing could not be read.
 struct KernelRoute {
     connector: connector::Handle,
-    name: String,
     crtc: io::Result<Option<crtc::Handle>>,
 }
 
@@ -990,41 +994,57 @@ fn kernel_routes(drm: &DrmDevice) -> io::Result<Vec<KernelRoute>> {
     Ok(res
         .connectors()
         .iter()
-        .map(
-            |&handle| match ControlDevice::get_connector(drm, handle, false) {
-                Ok(info) => KernelRoute {
-                    connector: handle,
-                    name: format!("{}-{}", info.interface().as_str(), info.interface_id()),
-                    crtc: info.current_encoder().map_or(Ok(None), |enc| {
-                        ControlDevice::get_encoder(drm, enc).map(|e| e.crtc())
-                    }),
-                },
-                Err(e) => KernelRoute {
-                    connector: handle,
-                    name: format!("{handle:?}"),
-                    crtc: Err(e),
-                },
-            },
-        )
+        .map(|&connector| KernelRoute {
+            connector,
+            crtc: connector_crtc(drm, connector),
+        })
         .collect())
 }
 
-/// Describes each connector the kernel has routed somewhere our surfaces
-/// will not restore it to; empty when per-surface commits can restore
-/// `ours` on top of what is there.
+/// A connector's atomic `CRTC_ID`. Unlike `get_connector`, reading a property
+/// never makes the kernel probe a connector that reports no modes.
+fn connector_crtc(
+    drm: &DrmDevice,
+    connector: connector::Handle,
+) -> io::Result<Option<crtc::Handle>> {
+    use smithay::reexports::drm::control::Device as ControlDevice;
+    for (&prop, &raw) in &ControlDevice::get_properties(drm, connector)? {
+        let info = ControlDevice::get_property(drm, prop)?;
+        if info.name() == c"CRTC_ID" {
+            if let control::property::Value::CRTC(crtc) = info.value_type().convert_value(raw) {
+                return Ok(crtc);
+            }
+            break;
+        }
+    }
+    Err(io::Error::other("no CRTC_ID property"))
+}
+
+fn connector_name(drm: &DrmDevice, connector: connector::Handle) -> String {
+    use smithay::reexports::drm::control::Device as ControlDevice;
+    match ControlDevice::get_connector(drm, connector, false) {
+        Ok(info) => format!("{}-{}", info.interface().as_str(), info.interface_id()),
+        Err(_) => format!("{connector:?}"),
+    }
+}
+
+/// Describes each connector the kernel routes to a CRTC our surfaces will not
+/// leave it on, named by `name`; empty when the kernel's routing is ours or a
+/// subset of it.
 fn routing_changes(
     ours: &[(connector::Handle, crtc::Handle)],
     kernel: &[KernelRoute],
+    name: impl Fn(connector::Handle) -> String,
 ) -> Vec<String> {
     kernel
         .iter()
         .filter_map(|route| match &route.crtc {
-            Err(e) => Some(format!("{} unreadable ({e})", route.name)),
+            Err(e) => Some(format!("{} unreadable ({e})", name(route.connector))),
             Ok(None) => None,
             Ok(Some(c)) => match ours.iter().find(|(conn, _)| *conn == route.connector) {
                 Some((_, x)) if x == c => None,
-                Some((_, x)) => Some(format!("{} on {c:?}, ours on {x:?}", route.name)),
-                None => Some(format!("{} on {c:?}, not ours", route.name)),
+                Some((_, x)) => Some(format!("{} on {c:?}, ours on {x:?}", name(route.connector))),
+                None => Some(format!("{} on {c:?}, not ours", name(route.connector))),
             },
         })
         .collect()
@@ -2057,7 +2077,6 @@ mod tests {
     fn route(connector: u32, crtc: Option<u32>) -> KernelRoute {
         KernelRoute {
             connector: conn(connector),
-            name: format!("DP-{connector}"),
             crtc: Ok(crtc.map(crtc_h)),
         }
     }
@@ -2067,7 +2086,7 @@ mod tests {
     }
 
     fn should_reset(ours: &[(connector::Handle, crtc::Handle)], kernel: &[KernelRoute]) -> bool {
-        !routing_changes(ours, kernel).is_empty()
+        !routing_changes(ours, kernel, |c| format!("{c:?}")).is_empty()
     }
 
     #[test]
@@ -2095,7 +2114,7 @@ mod tests {
     }
 
     #[test]
-    fn a_routed_connector_we_do_not_drive_needs_a_reset() {
+    fn a_routed_connector_we_do_not_drive_resets() {
         let kernel = [route(1, Some(1)), route(2, Some(2)), route(3, Some(3))];
         assert!(should_reset(&ours_ab(), &kernel));
     }
@@ -2126,7 +2145,6 @@ mod tests {
     fn an_unreadable_connector_needs_a_reset() {
         let unreadable = KernelRoute {
             connector: conn(2),
-            name: "DP-2".into(),
             crtc: Err(io::Error::from_raw_os_error(libc::EIO)),
         };
         let kernel = [route(1, Some(1)), unreadable];
@@ -2136,7 +2154,8 @@ mod tests {
     #[test]
     fn a_reset_description_names_the_offending_connector() {
         let kernel = [route(1, Some(1)), route(2, Some(1))];
-        let changes = routing_changes(&ours_ab(), &kernel);
+        let changes = routing_changes(&ours_ab(), &kernel, |c| format!("DP-{}", u32::from(c)));
         assert!(changes.iter().any(|c| c.contains("DP-2")));
+        assert!(!changes.iter().any(|c| c.contains("DP-1")));
     }
 }
