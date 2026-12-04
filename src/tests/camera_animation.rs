@@ -2093,3 +2093,169 @@ fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_60th() {
         after.y - before.y
     );
 }
+
+/// A fixture with a window drag held at x = 50 on a 1920x1080 output, inside
+/// the default edge zone, so the camera pans left every tick.
+fn window_drag_held_in_the_left_edge_zone() -> Fixture {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    origin_view(&mut f);
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+    assert!(
+        f.state()
+            .try_start_gesture_move(Point::from((600.0, 450.0)), false)
+    );
+    motion(&mut f, Point::from((50.0, 500.0)));
+    f
+}
+
+/// A fixture with a touch window-move whose finger rests at x = 50, inside the
+/// default edge zone.
+fn touch_drag_held_in_the_left_edge_zone() -> Fixture {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    origin_view(&mut f);
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+
+    let slot = smithay::backend::input::TouchSlot::from(Some(0));
+    let at = Point::from((600.0, 450.0));
+    let start = smithay::input::touch::GrabStartData {
+        focus: None,
+        slot,
+        location: at,
+    };
+    let grab = f
+        .state()
+        .build_touch_move_grab(at, start, out, 1, false)
+        .expect("a window under the finger");
+    let touch = f.state().seat.get_touch().unwrap();
+    touch.set_grab(f.state(), grab, SERIAL_COUNTER.next_serial());
+    touch.motion(
+        f.state(),
+        None,
+        &smithay::input::touch::MotionEvent {
+            slot,
+            location: Point::from((50.0, 500.0)),
+            time: 0,
+        },
+    );
+    f
+}
+
+/// Camera x travelled by `ticks`, each of the given length, from `f`'s present
+/// camera.
+fn camera_x_travel(f: &mut Fixture, ticks: &[Duration]) -> f64 {
+    let before = f.state().camera().x;
+    for &dt in ticks {
+        f.state().tick_viewports(dt);
+    }
+    f.state().camera().x - before
+}
+
+/// The same 16 ms of real time as one tick or four: the pan follows elapsed
+/// time, not how many ticks it was delivered in.
+#[test]
+fn window_drag_edge_pan_travels_the_same_over_split_ticks() {
+    let mut whole = window_drag_held_in_the_left_edge_zone();
+    let mut split = window_drag_held_in_the_left_edge_zone();
+    let one = camera_x_travel(&mut whole, &[Duration::from_millis(16)]);
+    let four = camera_x_travel(&mut split, &[Duration::from_millis(4); 4]);
+    assert!(one < 0.0, "precondition: the drag pans left");
+    assert!(
+        (one - four).abs() < 1e-9,
+        "one tick {one}, four ticks {four}"
+    );
+}
+
+#[test]
+fn bare_cursor_edge_pan_travels_the_same_over_split_ticks() {
+    let travel = |ticks: &[Duration]| {
+        let mut f = Fixture::with_config(config(
+            r#"
+            [navigation.edge_pan]
+            cursor_pan = true
+            cursor_zone = 200.0
+        "#,
+        ));
+        f.add_output(1, (1920, 1080));
+        origin_view(&mut f);
+        motion(&mut f, Point::from((50.0, 500.0)));
+        f.state().refresh_cursor_edge_pan();
+        camera_x_travel(&mut f, ticks)
+    };
+    let one = travel(&[Duration::from_millis(16)]);
+    let four = travel(&[Duration::from_millis(4); 4]);
+    assert!(one < 0.0, "precondition: the cursor pans left");
+    assert!(
+        (one - four).abs() < 1e-9,
+        "one tick {one}, four ticks {four}"
+    );
+}
+
+#[test]
+fn touch_drag_edge_pan_travels_the_same_over_split_ticks() {
+    let mut whole = touch_drag_held_in_the_left_edge_zone();
+    let mut split = touch_drag_held_in_the_left_edge_zone();
+    let one = camera_x_travel(&mut whole, &[Duration::from_millis(16)]);
+    let four = camera_x_travel(&mut split, &[Duration::from_millis(4); 4]);
+    assert!(one < 0.0, "precondition: the touch drag pans left");
+    assert!(
+        (one - four).abs() < 1e-9,
+        "one tick {one}, four ticks {four}"
+    );
+}
+
+/// One second of ticks moves the camera as far at 60 Hz as at 144 Hz. The
+/// tolerance covers `Duration`'s nanosecond rounding of 1/60 s and 1/144 s
+/// (about 6e-8 of a second over 60 and 144 ticks).
+#[test]
+fn edge_pan_travels_the_same_in_a_second_at_60_and_144_ticks_per_second() {
+    let mut at_60 = window_drag_held_in_the_left_edge_zone();
+    let mut at_144 = window_drag_held_in_the_left_edge_zone();
+    let slow = camera_x_travel(&mut at_60, &[Duration::from_secs_f64(1.0 / 60.0); 60]);
+    let fast = camera_x_travel(&mut at_144, &[Duration::from_secs_f64(1.0 / 144.0); 144]);
+    assert!(slow < 0.0, "precondition: the drag pans left");
+    assert!(
+        (slow - fast).abs() < slow.abs() * 1e-6,
+        "60 Hz travelled {slow}, 144 Hz travelled {fast}"
+    );
+}
+
+#[test]
+fn a_zero_length_tick_does_not_edge_pan() {
+    let mut f = window_drag_held_in_the_left_edge_zone();
+    assert_eq!(camera_x_travel(&mut f, &[Duration::ZERO]), 0.0);
+}
+
+/// The warp that keeps the pointer under the window follows the camera by the
+/// same delta, however the ticks are cut.
+#[test]
+fn window_drag_pointer_keeps_its_screen_position_across_uneven_ticks() {
+    let mut f = window_drag_held_in_the_left_edge_zone();
+    let screen_pos = |f: &mut Fixture| {
+        let location = f.state().seat.get_pointer().unwrap().current_location();
+        let camera = f.state().camera();
+        let zoom = f.state().zoom();
+        Point::<f64, Logical>::from((
+            (location.x - camera.x) * zoom,
+            (location.y - camera.y) * zoom,
+        ))
+    };
+    let before = screen_pos(&mut f);
+    for ms in [3, 16, 7, 33] {
+        f.state().tick_viewports(Duration::from_millis(ms));
+        let now = screen_pos(&mut f);
+        assert!(
+            approx(now, before, 1e-6),
+            "after a {ms} ms tick the pointer sits at {now:?}, not {before:?}"
+        );
+    }
+}
