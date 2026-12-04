@@ -795,6 +795,26 @@ pub fn init_udev(
                     data.pending_dpms.clear();
                     driftwm::protocols::output_power::OutputPowerState::refresh(data);
                     let DeviceData { drm, surfaces, .. } = &mut *dev;
+                    // Each surface below restores its own connector and CRTC in a commit of
+                    // its own, which the kernel refuses while the other VT's routing still
+                    // holds one of them elsewhere; only a device-wide reset clears that.
+                    let ours: Vec<_> = surfaces
+                        .iter()
+                        .map(|(&crtc, s)| (s.connector, crtc))
+                        .collect();
+                    let changes = match kernel_routes(drm) {
+                        Ok(routes) => routing_changes(&ours, &routes),
+                        Err(e) => vec![format!("connectors unreadable ({e})")],
+                    };
+                    if !changes.is_empty() {
+                        tracing::info!(
+                            "Display routing changed while away: {}; resetting all outputs",
+                            changes.join(", ")
+                        );
+                        if let Err(e) = drm.reset_state() {
+                            tracing::warn!("Failed to reset DRM device state: {e}");
+                        }
+                    }
                     for (&crtc, surface) in surfaces.iter_mut() {
                         if let Err(e) = surface.compositor.reset_state() {
                             tracing::warn!("Failed to reset DRM surface state: {e}");
@@ -953,6 +973,61 @@ fn gpu_has_connected_displays(drm: &DrmDevice) -> bool {
         ControlDevice::get_connector(drm, handle, true)
             .is_ok_and(|c| c.state() == connector::State::Connected)
     })
+}
+
+/// One connector as the kernel routes it right now. `crtc` is `Ok(None)` when
+/// it is not routed, `Err` when the connector or its encoder could not be read.
+struct KernelRoute {
+    connector: connector::Handle,
+    name: String,
+    crtc: io::Result<Option<crtc::Handle>>,
+}
+
+/// Where the kernel routes each of the device's connectors right now.
+fn kernel_routes(drm: &DrmDevice) -> io::Result<Vec<KernelRoute>> {
+    use smithay::reexports::drm::control::Device as ControlDevice;
+    let res = ControlDevice::resource_handles(drm)?;
+    Ok(res
+        .connectors()
+        .iter()
+        .map(
+            |&handle| match ControlDevice::get_connector(drm, handle, false) {
+                Ok(info) => KernelRoute {
+                    connector: handle,
+                    name: format!("{}-{}", info.interface().as_str(), info.interface_id()),
+                    crtc: info.current_encoder().map_or(Ok(None), |enc| {
+                        ControlDevice::get_encoder(drm, enc).map(|e| e.crtc())
+                    }),
+                },
+                Err(e) => KernelRoute {
+                    connector: handle,
+                    name: format!("{handle:?}"),
+                    crtc: Err(e),
+                },
+            },
+        )
+        .collect())
+}
+
+/// Describes each connector the kernel has routed somewhere our surfaces
+/// will not restore it to; empty when per-surface commits can restore
+/// `ours` on top of what is there.
+fn routing_changes(
+    ours: &[(connector::Handle, crtc::Handle)],
+    kernel: &[KernelRoute],
+) -> Vec<String> {
+    kernel
+        .iter()
+        .filter_map(|route| match &route.crtc {
+            Err(e) => Some(format!("{} unreadable ({e})", route.name)),
+            Ok(None) => None,
+            Ok(Some(c)) => match ours.iter().find(|(conn, _)| *conn == route.connector) {
+                Some((_, x)) if x == c => None,
+                Some((_, x)) => Some(format!("{} on {c:?}, ours on {x:?}", route.name)),
+                None => Some(format!("{} on {c:?}, not ours", route.name)),
+            },
+        })
+        .collect()
 }
 
 /// Log all connectors and their states for the selected GPU.
