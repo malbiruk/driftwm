@@ -179,8 +179,9 @@ pub(super) struct EdgePanConfig {
     pub zone: Option<f64>,
     pub speed_min: Option<f64>,
     pub speed_max: Option<f64>,
-    /// Enable cursor edge-pan at startup (pan when the bare cursor touches a
-    /// screen edge, not just while dragging a window).
+    /// Cursor edge-pan: pan when the bare cursor touches a screen edge, not just
+    /// while dragging a window. Seeds the runtime switch at start and whenever a
+    /// reload changes it.
     pub cursor_pan: Option<bool>,
     /// Activation zone for cursor edge-pan, px from the edge (kept small so it
     /// doesn't trigger accidentally — distinct from the window-drag `zone`).

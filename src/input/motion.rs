@@ -446,23 +446,19 @@ impl DriftWm {
         self.refresh_cursor_edge_pan();
     }
 
-    /// A pointer grab (window move) or a touch window-move owns
-    /// `edge_pan_velocity`; the resting cursor must not overwrite or clear it.
+    /// Any pointer or touch grab counts. A window move is the one that arms a
+    /// pan, owning `edge_pan_velocity`; the others just keep the resting cursor
+    /// from overwriting or clearing it.
     fn grab_owns_edge_pan(&self) -> bool {
         self.seat.get_pointer().is_some_and(|p| p.is_grabbed())
             || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
     }
 
-    /// Sets the bare-cursor edge-pan switch. Switching off stops any armed
-    /// bare-cursor pan at once, unless a grab owns the pan.
+    /// Sets the bare-cursor edge-pan switch. Switching off stops a bare-cursor
+    /// pan at once, or as soon as a held grab ends; switching on arms at once.
     pub(crate) fn set_cursor_edge_pan(&mut self, enabled: bool) {
         self.cursor_edge_pan = enabled;
-        if !enabled && !self.grab_owns_edge_pan() {
-            let outputs: Vec<_> = self.space.outputs().cloned().collect();
-            for o in outputs {
-                self.clear_edge_pan(&o);
-            }
-        }
+        self.refresh_cursor_edge_pan();
     }
 
     /// Cursor edge-pan: recompute the velocity from the cursor's *current*
@@ -493,6 +489,12 @@ impl DriftWm {
             return;
         }
         if !self.cursor_edge_pan {
+            // With no grab held, anything still armed is the bare cursor's, e.g.
+            // a pan left to a grab when the switch went off mid-grab.
+            let outputs: Vec<_> = self.space.outputs().cloned().collect();
+            for o in outputs {
+                self.clear_edge_pan(&o);
+            }
             return;
         }
 

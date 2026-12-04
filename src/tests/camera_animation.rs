@@ -2363,3 +2363,29 @@ fn a_reload_turning_cursor_pan_off_leaves_a_window_drags_pan_running() {
     reload(&mut f, CURSOR_PAN_OFF);
     assert!(camera_x_travel(&mut f, &[TICK]) < 0.0);
 }
+
+fn bare_cursor_at_the_edge_with_a_button_held() -> Fixture {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert!(
+        f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "the held button installed a click grab"
+    );
+    f
+}
+
+#[test]
+fn toggle_cursor_pan_off_under_a_held_button_stops_the_pan_after_release() {
+    let mut f = bare_cursor_at_the_edge_with_a_button_held();
+    f.state().execute_action(&Action::ToggleCursorPan);
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
+}
+
+#[test]
+fn a_reload_turning_cursor_pan_off_under_a_held_button_stops_the_pan_after_release() {
+    let mut f = bare_cursor_at_the_edge_with_a_button_held();
+    reload(&mut f, CURSOR_PAN_OFF);
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
+}

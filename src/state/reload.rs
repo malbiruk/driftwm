@@ -219,11 +219,14 @@ impl DriftWm {
             self.session_store_mark_dirty();
         }
 
-        if new_config.edge_pan_cursor != self.config.edge_pan_cursor {
-            self.set_cursor_edge_pan(new_config.edge_pan_cursor);
-        }
+        let cursor_pan_changed = new_config.edge_pan_cursor != self.config.edge_pan_cursor;
 
         self.config = new_config;
+
+        // After the swap: arming reads the new zone and speeds.
+        if cursor_pan_changed {
+            self.set_cursor_edge_pan(self.config.edge_pan_cursor);
+        }
 
         let kde_mode = driftwm::window_ext::decoration_mode_to_kde_manager(
             &self.config.decorations.default_mode,
