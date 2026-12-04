@@ -223,7 +223,6 @@ impl DriftWm {
 
         self.config = new_config;
 
-        // After the swap: arming reads the new zone and speeds.
         if cursor_pan_changed {
             self.set_cursor_edge_pan(self.config.edge_pan_cursor);
         }

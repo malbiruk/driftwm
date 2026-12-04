@@ -2418,7 +2418,7 @@ fn a_touch_tap_bound_to_toggle_cursor_pan_stops_an_armed_cursor_pan() {
     assert_eq!(refreshed_tick_travel(&mut f), 0.0);
 }
 
-/// Control for the test above: the same tap without the binding leaves the
+/// Control for the stop-on-tap test: the same tap without the binding leaves the
 /// pan running, so the toggle is what stopped it.
 #[test]
 fn an_unbound_touch_tap_leaves_an_armed_cursor_pan_running() {
