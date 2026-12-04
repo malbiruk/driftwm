@@ -2389,3 +2389,40 @@ fn a_reload_turning_cursor_pan_off_under_a_held_button_stops_the_pan_after_relea
     release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     assert_eq!(refreshed_tick_travel(&mut f), 0.0);
 }
+
+const TAP_TOGGLES_CURSOR_PAN: &str = "[touch.anywhere]\n\"1-finger-tap\" = \"toggle-cursor-pan\"\n";
+
+/// A one-finger tap in mid-screen, far from the cursor resting in the zone.
+fn tap_away_from_the_cursor(f: &mut Fixture) {
+    touch_down(f, Point::from((1000.0, 500.0)), 0);
+    touch_up(f, 0);
+}
+
+/// The binding runs inside the touch grab's callback, which holds the touch
+/// handle's lock. A setter that refreshed the pan there would re-take it and
+/// hang this test rather than fail it. The pan is proven by the camera, not the
+/// switch: the tap leaves the bare cursor where it rested.
+#[test]
+fn a_touch_tap_bound_to_toggle_cursor_pan_turns_it_on() {
+    let mut f =
+        bare_cursor_resting_at_the_left_edge(&format!("{CURSOR_PAN_OFF}{TAP_TOGGLES_CURSOR_PAN}"));
+    tap_away_from_the_cursor(&mut f);
+    assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
+
+#[test]
+fn a_touch_tap_bound_to_toggle_cursor_pan_stops_an_armed_cursor_pan() {
+    let mut f =
+        bare_cursor_resting_at_the_left_edge(&format!("{CURSOR_PAN_ON}{TAP_TOGGLES_CURSOR_PAN}"));
+    tap_away_from_the_cursor(&mut f);
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
+}
+
+/// Control for the test above: the same tap without the binding leaves the
+/// pan running, so the toggle is what stopped it.
+#[test]
+fn an_unbound_touch_tap_leaves_an_armed_cursor_pan_running() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    tap_away_from_the_cursor(&mut f);
+    assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
