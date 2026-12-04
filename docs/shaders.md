@@ -88,6 +88,11 @@ A view that jumps in one frame, such as a bookmark jump with
 `u_camera` is the viewport's top-left, so a zoom anchored anywhere else moves
 it too: `u_camera_velocity` is non-zero during a zoom, not only during a pan.
 
+Both are signed, in the sense of `u_camera` and `u_zoom`: `u_camera_velocity.x`
+is positive while the view travels right across the canvas and `.y` while it
+travels down, and `u_zoom_velocity` is positive while zooming in. A shader can
+react to the direction of a move, not only to its speed.
+
 ## Output
 
 Set `gl_FragColor` to an RGBA `vec4`:
@@ -162,6 +167,11 @@ void main() {
 - **Motion-driven shaders**: a shader that reads `u_camera_velocity` or
   `u_zoom_velocity` but not `u_time` re-renders only while the view moves and
   for a moment after it stops, while the velocities ease back to zero.
+- **Velocities under `mediump`**: a quick pan reaches thousands of pixels per
+  second, and some GPUs compute `mediump` in 16 bits, where the square inside
+  `length()` or `dot()` overflows above about 250. Scale a velocity down
+  first: `length(u_camera_velocity / 3000.0)`, not
+  `length(u_camera_velocity) / 3000.0`.
 - **Zoom-aware shaders**: declare `uniform float u_zoom;` to react to viewport
   zoom. Common pattern: divide canvas-pixel sizes by `u_zoom` to keep features
   the same screen size at any zoom level (e.g. `DOT_RADIUS / u_zoom`).
