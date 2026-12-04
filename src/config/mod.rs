@@ -229,7 +229,9 @@ pub struct Config {
     pub edge_pan_min: f64,
     pub edge_pan_max: f64,
     /// Cursor edge-pan: pan the viewport when the bare cursor touches a screen
-    /// edge (toggle with `toggle-cursor-pan`). This is the startup default.
+    /// edge (toggle with `toggle-cursor-pan`). Seeds the runtime switch at start
+    /// and whenever a reload changes it; a toggle in between survives a reload
+    /// that leaves it unchanged.
     pub edge_pan_cursor: bool,
     /// Cursor edge-pan activation zone, px from the edge.
     pub edge_pan_cursor_zone: f64,

@@ -219,6 +219,10 @@ impl DriftWm {
             self.session_store_mark_dirty();
         }
 
+        if new_config.edge_pan_cursor != self.config.edge_pan_cursor {
+            self.set_cursor_edge_pan(new_config.edge_pan_cursor);
+        }
+
         self.config = new_config;
 
         let kde_mode = driftwm::window_ext::decoration_mode_to_kde_manager(

@@ -737,14 +737,7 @@ impl DriftWm {
                 self.reload_config();
             }
             Action::ToggleCursorPan => {
-                self.cursor_edge_pan = !self.cursor_edge_pan;
-                if !self.cursor_edge_pan {
-                    // Stop any in-progress pan immediately.
-                    let outputs: Vec<_> = self.space.outputs().cloned().collect();
-                    for o in outputs {
-                        self.clear_edge_pan(&o);
-                    }
-                }
+                self.set_cursor_edge_pan(!self.cursor_edge_pan);
             }
             Action::SetTrackpad(state) => self.set_trackpad(state),
             Action::Quit => {
