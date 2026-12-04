@@ -2259,3 +2259,107 @@ fn window_drag_pointer_keeps_its_screen_position_across_uneven_ticks() {
         );
     }
 }
+
+const CURSOR_PAN_ON: &str = "[navigation.edge_pan]\ncursor_pan = true\ncursor_zone = 200.0\n";
+const CURSOR_PAN_OFF: &str = "[navigation.edge_pan]\ncursor_pan = false\ncursor_zone = 200.0\n";
+
+/// A fixture from `toml` with the bare cursor resting at x = 50, inside the
+/// 200 px zone, and the pan re-armed from where it rests.
+fn bare_cursor_resting_at_the_left_edge(toml: &str) -> Fixture {
+    let mut f = Fixture::with_config(config(toml));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    motion(&mut f, Point::from((50.0, 500.0)));
+    f.state().refresh_cursor_edge_pan();
+    f
+}
+
+/// Reloads `toml`, then drops the mode-change bookkeeping a reload leaves
+/// behind (no client is connected to receive it).
+fn reload(f: &mut Fixture, toml: &str) {
+    f.state().reload_config_from_contents(toml);
+    f.state().pending_mode_changes.clear();
+}
+
+/// Camera x travel over one tick, re-arming the cursor pan first as a frame does.
+fn refreshed_tick_travel(f: &mut Fixture) -> f64 {
+    f.state().refresh_cursor_edge_pan();
+    camera_x_travel(f, &[TICK])
+}
+
+#[test]
+fn a_reload_turning_cursor_pan_on_pans_a_resting_cursor() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_OFF);
+    reload(&mut f, CURSOR_PAN_ON);
+    assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
+
+#[test]
+fn a_reload_turning_cursor_pan_off_stops_an_armed_cursor_pan() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    reload(&mut f, CURSOR_PAN_OFF);
+    assert_eq!(camera_x_travel(&mut f, &[TICK]), 0.0, "armed pan stopped");
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0, "and stays off");
+}
+
+#[test]
+fn a_reload_of_another_key_keeps_a_cursor_pan_toggled_off() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    reload(
+        &mut f,
+        "[navigation.edge_pan]\ncursor_pan = true\ncursor_zone = 150.0\n",
+    );
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
+}
+
+#[test]
+fn a_reload_of_another_key_keeps_a_cursor_pan_toggled_on() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_OFF);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    reload(
+        &mut f,
+        "[navigation.edge_pan]\ncursor_pan = false\ncursor_zone = 150.0\n",
+    );
+    assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
+
+#[test]
+fn a_broken_reload_leaves_the_cursor_pan_switch_alone() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    reload(&mut f, "not [valid toml");
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
+}
+
+#[test]
+fn toggle_cursor_pan_on_pans_a_resting_cursor() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_OFF);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
+
+#[test]
+fn toggle_cursor_pan_off_stops_an_armed_cursor_pan() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    assert_eq!(camera_x_travel(&mut f, &[TICK]), 0.0);
+}
+
+/// The drag's own pan is armed by the grab, not by the cursor switch, so the
+/// switch going off mid-drag must not cut it.
+#[test]
+fn toggle_cursor_pan_off_leaves_a_window_drags_pan_running() {
+    let mut f = window_drag_held_in_the_left_edge_zone();
+    f.state().execute_action(&Action::ToggleCursorPan);
+    f.state().execute_action(&Action::ToggleCursorPan);
+    assert!(camera_x_travel(&mut f, &[TICK]) < 0.0);
+}
+
+#[test]
+fn a_reload_turning_cursor_pan_off_leaves_a_window_drags_pan_running() {
+    let mut f = window_drag_held_in_the_left_edge_zone();
+    reload(&mut f, CURSOR_PAN_ON);
+    reload(&mut f, CURSOR_PAN_OFF);
+    assert!(camera_x_travel(&mut f, &[TICK]) < 0.0);
+}
