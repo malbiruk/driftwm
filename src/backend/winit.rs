@@ -128,6 +128,9 @@ pub fn init_winit(
                         Some(smithay::output::Scale::Fractional(scale_factor)),
                         None,
                     );
+                    // The usable area and layer surfaces keep the old window
+                    // size until the map is arranged again.
+                    smithay::desktop::layer_map_for_output(&output).arrange();
                     data.recompute_decoration_scale();
                 }
                 WinitEvent::Input(event) => {
