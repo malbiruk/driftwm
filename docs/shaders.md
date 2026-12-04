@@ -139,7 +139,7 @@ const vec3 GLOW = vec3(0.25, 0.35, 0.6);
 
 void main() {
     // Full strength at 3000 canvas px/s of pan or 2.0 zoom per second.
-    float motion = length(u_camera_velocity) / 3000.0 + abs(u_zoom_velocity) / 2.0;
+    float motion = length(u_camera_velocity / 3000.0) + abs(u_zoom_velocity) / 2.0;
     float edge = smoothstep(0.35, 0.75, length(v_coords - 0.5));
     gl_FragColor = vec4(mix(BG, GLOW, clamp(motion, 0.0, 1.0) * edge), 1.0);
 }
