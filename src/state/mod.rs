@@ -53,7 +53,7 @@ pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;
-pub(crate) use edge_pan::{cursor_edge_pan_velocity, edge_pan_velocity};
+pub(crate) use edge_pan::{cursor_edge_pan_velocity, edge_pan_velocity, layer_map_output_size};
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;

@@ -75,17 +75,32 @@ pub(crate) fn edge_pan_velocity(
     Some(Point::from((vx, vy)))
 }
 
-/// Edge-pan velocity for the bare cursor: the window drag's ramp across `zone`
-/// px of the *usable* area. Measuring from the usable area keeps the zone
-/// reachable below a bar whose exclusive zone is taller than `zone`. `None`
-/// outside the usable area or the zone.
+/// Edge-pan velocity for the bare cursor across `zone` px of the *usable* area.
+/// Measuring from the usable area keeps the zone reachable below a bar whose
+/// exclusive zone is taller than `zone`. A side shared with `output` takes the
+/// window drag's ramp; a side with a bar pans at flat `speed_max` across its
+/// band, since the cursor cannot push against a bar and a ramp would leave the
+/// speed to wherever it happens to rest. `None` outside the usable area or the
+/// zone.
 pub(crate) fn cursor_edge_pan_velocity(
     screen_pos: Point<f64, Logical>,
+    output: Size<i32, Logical>,
     usable: Rectangle<i32, Logical>,
     zone: f64,
     speed_min: f64,
     speed_max: f64,
 ) -> Option<Point<f64, Logical>> {
+    // The bar bands compare against the zone directly: an infinite one would
+    // pan everywhere.
+    if zone <= 0.0 || !zone.is_finite() {
+        return None;
+    }
+
+    let bar_left = usable.loc.x > 0;
+    let bar_top = usable.loc.y > 0;
+    let bar_right = usable.loc.x + usable.size.w < output.w;
+    let bar_bottom = usable.loc.y + usable.size.h < output.h;
+
     let usable = usable.to_f64();
     let usable_right = usable.loc.x + usable.size.w;
     let usable_bottom = usable.loc.y + usable.size.h;
@@ -101,16 +116,78 @@ pub(crate) fn cursor_edge_pan_velocity(
     }
 
     // The pointer stops on the output's last pixel, one short of the far edge,
-    // so measure the right and bottom edges to that pixel or a cursor pushed
-    // against them never reaches the ramp's top.
-    let reachable = Rectangle::new(
-        usable.loc,
-        Size::from((
-            (usable.size.w - 1.0).max(0.0),
-            (usable.size.h - 1.0).max(0.0),
-        )),
+    // so measure a bare right or bottom edge to that pixel or a cursor pushed
+    // against it never reaches the ramp's top. A bar's side moves a zone
+    // outwards, out of the ramp's reach.
+    let ramp_area = Rectangle::from_extremities(
+        (
+            if bar_left {
+                usable.loc.x - zone
+            } else {
+                usable.loc.x
+            },
+            if bar_top {
+                usable.loc.y - zone
+            } else {
+                usable.loc.y
+            },
+        ),
+        (
+            if bar_right {
+                usable_right + zone
+            } else {
+                (usable_right - 1.0).max(usable.loc.x)
+            },
+            if bar_bottom {
+                usable_bottom + zone
+            } else {
+                (usable_bottom - 1.0).max(usable.loc.y)
+            },
+        ),
     );
-    edge_pan_velocity(screen_pos, reachable, zone, speed_min, speed_max)
+    let ramp = edge_pan_velocity(screen_pos, ramp_area, zone, speed_min, speed_max);
+
+    let mut flat = Point::<f64, Logical>::default();
+    if bar_left && screen_pos.x - usable.loc.x < zone {
+        flat.x -= speed_max;
+    }
+    if bar_right && usable_right - screen_pos.x < zone {
+        flat.x += speed_max;
+    }
+    if bar_top && screen_pos.y - usable.loc.y < zone {
+        flat.y -= speed_max;
+    }
+    if bar_bottom && usable_bottom - screen_pos.y < zone {
+        flat.y += speed_max;
+    }
+    if ramp.is_none() && flat == Point::default() {
+        return None;
+    }
+
+    // Where a bar's band meets another band the two add up past the cap.
+    let v = ramp.unwrap_or_default() + flat;
+    let len = v.x.hypot(v.y);
+    if len > speed_max {
+        return Some(Point::from((v.x / len * speed_max, v.y / len * speed_max)));
+    }
+    Some(v)
+}
+
+/// The output size the layer map arranges bars in: it rounds the logical size
+/// where `output_logical_size` rounds up, so at a fractional scale a bare edge
+/// would look 1 px inset against the latter.
+pub(crate) fn layer_map_output_size(output: &Output) -> Size<i32, Logical> {
+    output
+        .current_mode()
+        .map(|mode| {
+            let logical = mode
+                .size
+                .to_f64()
+                .to_logical(output.current_scale().fractional_scale())
+                .to_i32_round();
+            output.current_transform().transform_size(logical)
+        })
+        .unwrap_or_default()
 }
 
 impl DriftWm {
@@ -284,13 +361,29 @@ mod tests {
     const MAX: f64 = 10.0;
     const ZONE: f64 = 100.0;
 
+    fn output() -> Size<i32, Logical> {
+        (1000, 800).into()
+    }
+
     fn usable() -> Rectangle<i32, Logical> {
-        Rectangle::new((0, 0).into(), (1000, 800).into())
+        Rectangle::from_size(output())
+    }
+
+    fn velocity_at(usable: Rectangle<i32, Logical>, x: f64, y: f64) -> Option<Point<f64, Logical>> {
+        cursor_edge_pan_velocity(Point::from((x, y)), output(), usable, ZONE, MIN, MAX)
     }
 
     fn speed_at(x: f64, y: f64) -> Option<f64> {
-        let v = cursor_edge_pan_velocity(Point::from((x, y)), usable(), ZONE, MIN, MAX)?;
+        let v = velocity_at(usable(), x, y)?;
         Some(v.x.hypot(v.y))
+    }
+
+    fn assert_velocity(v: Option<Point<f64, Logical>>, expected: (f64, f64), context: &str) {
+        let v = v.unwrap_or_else(|| panic!("{context}: no pan"));
+        assert!(
+            (v.x - expected.0).abs() < 1e-9 && (v.y - expected.1).abs() < 1e-9,
+            "{context}: velocity {v:?}, expected {expected:?}"
+        );
     }
 
     /// Closed form for a single edge at depth `t` into the zone.
@@ -345,27 +438,166 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cursor_pan_measures_the_zone_from_a_top_bars_edge() {
-        let usable = Rectangle::new((0, 40).into(), (1000, 760).into());
-        // 50 px below the usable top: halfway into the zone.
-        let v =
-            cursor_edge_pan_velocity(Point::from((500.0, 90.0)), usable, ZONE, MIN, MAX).unwrap();
-        assert!((v.y + single_edge(0.5)).abs() < 1e-9, "velocity {v:?}");
+    /// A bar on the top, left, right and bottom in turn: the usable area beside
+    /// it, the cursor `dist` px from the bar halfway along it (negative is over
+    /// the bar), and the direction the camera pans there.
+    fn beside_each_bar(dist: f64) -> [(Rectangle<i32, Logical>, (f64, f64), (f64, f64)); 4] {
+        [
+            (
+                Rectangle::new((0, 40).into(), (1000, 760).into()),
+                (500.0, 40.0 + dist),
+                (0.0, -1.0),
+            ),
+            (
+                Rectangle::new((60, 0).into(), (940, 800).into()),
+                (60.0 + dist, 400.0),
+                (-1.0, 0.0),
+            ),
+            (
+                Rectangle::new((0, 0).into(), (940, 800).into()),
+                (940.0 - dist, 400.0),
+                (1.0, 0.0),
+            ),
+            (
+                Rectangle::new((0, 0).into(), (1000, 760).into()),
+                (500.0, 760.0 - dist),
+                (0.0, 1.0),
+            ),
+        ]
     }
 
     #[test]
-    fn cursor_pan_measures_the_zone_from_a_left_bars_edge() {
-        let usable = Rectangle::new((60, 0).into(), (940, 800).into());
-        let v =
-            cursor_edge_pan_velocity(Point::from((110.0, 400.0)), usable, ZONE, MIN, MAX).unwrap();
-        assert!((v.x + single_edge(0.5)).abs() < 1e-9, "velocity {v:?}");
+    fn cursor_pan_beside_a_bar_is_speed_max_across_the_whole_band() {
+        for dist in [0.5, 1.0, ZONE / 4.0, ZONE / 2.0, ZONE - 1.0, ZONE - 0.01] {
+            for (usable, (x, y), (dx, dy)) in beside_each_bar(dist) {
+                assert_velocity(
+                    velocity_at(usable, x, y),
+                    (dx * MAX, dy * MAX),
+                    &format!("{usable:?} at {dist} px from the bar"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_pan_stops_just_past_a_bars_band() {
+        for (usable, (x, y), _) in beside_each_bar(ZONE + 0.01) {
+            assert_eq!(velocity_at(usable, x, y), None, "{usable:?}");
+        }
     }
 
     #[test]
     fn cursor_over_a_bar_outside_the_usable_area_does_not_pan() {
+        for dist in [-0.5, -10.0] {
+            for (usable, (x, y), _) in beside_each_bar(dist) {
+                assert_eq!(velocity_at(usable, x, y), None, "{usable:?} at {dist}");
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_pan_on_the_sides_without_a_bar_still_ramps() {
+        let half = single_edge(0.5);
+        for (usable, _, bar_direction) in beside_each_bar(0.0) {
+            let (left, top) = (usable.loc.x as f64, usable.loc.y as f64);
+            // Bare far edges measure to the last pixel.
+            let right = left + usable.size.w as f64 - 1.0;
+            let bottom = top + usable.size.h as f64 - 1.0;
+            let (mid_x, mid_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
+            let halfway_in = [
+                ((left + ZONE / 2.0, mid_y), (-1.0, 0.0)),
+                ((mid_x, top + ZONE / 2.0), (0.0, -1.0)),
+                ((right - ZONE / 2.0, mid_y), (1.0, 0.0)),
+                ((mid_x, bottom - ZONE / 2.0), (0.0, 1.0)),
+            ];
+            for ((x, y), (dx, dy)) in halfway_in {
+                if (dx, dy) == bar_direction {
+                    continue;
+                }
+                assert_velocity(
+                    velocity_at(usable, x, y),
+                    (dx * half, dy * half),
+                    &format!("{usable:?} at ({x}, {y})"),
+                );
+            }
+        }
+    }
+
+    /// A top bar beside a bare left edge: the bar's axis is flat, the bare one
+    /// ramps, and the sum is held to `speed_max`.
+    #[test]
+    fn cursor_pan_in_a_corner_between_a_bar_and_a_bare_edge() {
         let usable = Rectangle::new((0, 40).into(), (1000, 760).into());
-        let v = cursor_edge_pan_velocity(Point::from((500.0, 10.0)), usable, ZONE, MIN, MAX);
+        let diagonal = MAX / 2f64.sqrt();
+
+        // Against the bare edge both axes ask for full speed; the cap leaves the
+        // same diagonal as a corner between two bars.
+        assert_velocity(
+            velocity_at(usable, 0.0, 90.0),
+            (-diagonal, -diagonal),
+            "pushed against the bare edge",
+        );
+
+        // Halfway into the bare zone the bar's axis leads.
+        let half = single_edge(0.5);
+        let scale = MAX / half.hypot(MAX);
+        assert_velocity(
+            velocity_at(usable, ZONE / 2.0, 90.0),
+            (-half * scale, -MAX * scale),
+            "halfway into the bare zone",
+        );
+
+        // Just outside the bare zone only the bar's band pans.
+        assert_velocity(
+            velocity_at(usable, ZONE + 0.01, 90.0),
+            (0.0, -MAX),
+            "past the bare zone",
+        );
+    }
+
+    #[test]
+    fn cursor_pan_in_a_corner_between_two_bars_is_the_diagonal() {
+        let usable = Rectangle::new((60, 40).into(), (940, 760).into());
+        let diagonal = MAX / 2f64.sqrt();
+        for dist in [0.5, ZONE / 2.0, ZONE - 0.01] {
+            assert_velocity(
+                velocity_at(usable, 60.0 + dist, 40.0 + dist),
+                (-diagonal, -diagonal),
+                &format!("{dist} px from both bars"),
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_pan_never_exceeds_speed_max_anywhere_beside_bars() {
+        let corner_bars = Rectangle::new((60, 40).into(), (880, 720).into());
+        for usable in usable_areas().into_iter().chain([corner_bars]) {
+            for xi in 0..=200 {
+                for yi in 0..=160 {
+                    let (x, y) = (xi as f64 * 5.0, yi as f64 * 5.0);
+                    if let Some(v) = velocity_at(usable, x, y) {
+                        let speed = v.x.hypot(v.y);
+                        assert!(
+                            speed.is_finite() && speed <= MAX + 1e-9,
+                            "{usable:?} at ({x}, {y}): {v:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_pan_with_an_infinite_zone_beside_a_bar_never_pans() {
+        let usable = Rectangle::new((0, 40).into(), (1000, 760).into());
+        let v = cursor_edge_pan_velocity(
+            Point::from((500.0, 400.0)),
+            output(),
+            usable,
+            f64::INFINITY,
+            MIN,
+            MAX,
+        );
         assert_eq!(v, None);
     }
 
@@ -386,7 +618,7 @@ mod tests {
             let x = usable.loc.x + usable.size.w - 1;
             let y = usable.loc.y + usable.size.h / 2;
             let pos = Point::from((x as f64, y as f64));
-            let v = cursor_edge_pan_velocity(pos, usable, ZONE, MIN, MAX).unwrap();
+            let v = cursor_edge_pan_velocity(pos, output(), usable, ZONE, MIN, MAX).unwrap();
             assert!(
                 (v.x - MAX).abs() < 1e-9 && v.y == 0.0,
                 "{usable:?}: velocity {v:?}"
@@ -400,7 +632,7 @@ mod tests {
             let x = usable.loc.x + usable.size.w / 2;
             let y = usable.loc.y + usable.size.h - 1;
             let pos = Point::from((x as f64, y as f64));
-            let v = cursor_edge_pan_velocity(pos, usable, ZONE, MIN, MAX).unwrap();
+            let v = cursor_edge_pan_velocity(pos, output(), usable, ZONE, MIN, MAX).unwrap();
             assert!(
                 v.x == 0.0 && (v.y - MAX).abs() < 1e-9,
                 "{usable:?}: velocity {v:?}"
@@ -413,7 +645,14 @@ mod tests {
         // Inside the usable area by the rejection's count, yet 1 px past the
         // last pixel the ramp measures to: a negative distance a zero zone would
         // divide into NaN.
-        let v = cursor_edge_pan_velocity(Point::from((1000.0, 400.0)), usable(), 0.0, MIN, MAX);
+        let v = cursor_edge_pan_velocity(
+            Point::from((1000.0, 400.0)),
+            output(),
+            usable(),
+            0.0,
+            MIN,
+            MAX,
+        );
         assert_eq!(v, None);
     }
 

@@ -440,7 +440,7 @@ also pan when the bare cursor touches an edge
 
 Default: `20.0`
 
-bare-cursor zone (px), with a window drag's ramp
+bare-cursor zone (px), with a window drag's ramp; beside a bar the whole zone pans at speed_max
 
 ### `latency_ms`
 

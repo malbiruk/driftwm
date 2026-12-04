@@ -212,7 +212,9 @@
 # speed_max = 10.0            # px/frame at the viewport edge (the usable
                               # area's edge, for the bare cursor)
 # cursor_pan = false          # also pan when the bare cursor touches an edge
-# cursor_zone = 20.0          # bare-cursor zone (px), with a window drag's ramp
+# cursor_zone = 20.0          # bare-cursor zone (px), with a window drag's
+                              # ramp; beside a bar the whole zone pans at
+                              # speed_max
 # latency_ms = 120            # delay before panning at an edge shared with
                               # another monitor (0 = none)
 

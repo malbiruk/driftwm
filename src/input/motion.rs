@@ -11,7 +11,7 @@ use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use super::constraint::{ConstraintKind, find_constraint};
 use super::{event_screen_pos, window_origin_for_surface};
-use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity};
+use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_output_size};
 use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
 
@@ -537,6 +537,7 @@ impl DriftWm {
         let usable = layer_map_for_output(&output).non_exclusive_zone();
         let velocity = cursor_edge_pan_velocity(
             screen_pos,
+            layer_map_output_size(&output),
             usable,
             self.config.edge_pan_cursor_zone,
             self.config.edge_pan_min,

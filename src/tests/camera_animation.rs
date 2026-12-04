@@ -29,8 +29,8 @@ use super::input_backend::{
     touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
 };
 use super::{
-    Fixture, adopt_last_configure, config, end_grab, map_window, motion, tick_until_settled,
-    window_by_app_id, window_position,
+    Fixture, adopt_last_configure, config, end_grab, map_top_panel, map_window, motion,
+    tick_until_settled, window_by_app_id, window_position,
 };
 
 const TICK: Duration = Duration::from_millis(16);
@@ -1971,6 +1971,87 @@ fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
         (shallow - 0.20075).abs() < 1e-9,
         "shallow tick moved {shallow}"
     );
+}
+
+/// Camera travel over one edge-pan tick after the bare cursor (no grab) moves
+/// to `pos` on a 1920x1080 output under a 100 px top panel, with a 200 px
+/// cursor zone.
+fn cursor_edge_pan_tick_below_a_panel(pos: (f64, f64)) -> Point<f64, Logical> {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [navigation.edge_pan]
+        cursor_pan = true
+        cursor_zone = 200.0
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_top_panel(&mut f, id, 100);
+    origin_view(&mut f);
+    motion(&mut f, Point::from(pos));
+    f.state().refresh_cursor_edge_pan();
+    let before = f.state().camera();
+    f.state().tick_viewports(TICK);
+    let after = f.state().camera();
+    Point::from((after.x - before.x, after.y - before.y))
+}
+
+/// The cursor cannot push against a panel, so the whole band below it pans at
+/// `speed_max` (10 px a tick) wherever the cursor rests in it.
+#[test]
+fn bare_cursor_below_a_top_panel_pans_at_speed_max_across_the_band() {
+    for y in [100.0, 101.0, 200.0, 299.0] {
+        let moved = cursor_edge_pan_tick_below_a_panel((960.0, y));
+        assert!(
+            approx(moved, Point::from((0.0, -10.0)), 1e-9),
+            "at y {y} the camera moved {moved:?}"
+        );
+    }
+    for (y, place) in [(50.0, "over the panel"), (300.5, "past the band")] {
+        let moved = cursor_edge_pan_tick_below_a_panel((960.0, y));
+        assert_eq!(
+            moved,
+            Point::from((0.0, 0.0)),
+            "{place} the camera moved {moved:?}"
+        );
+    }
+}
+
+#[test]
+fn bare_cursor_below_a_top_panel_still_ramps_at_the_bare_bottom_edge() {
+    let shallow = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0 - 190.0));
+    let at_edge = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0));
+    assert!(
+        approx(shallow, Point::from((0.0, 0.20075)), 1e-9),
+        "shallow tick moved {shallow:?}"
+    );
+    assert!(
+        approx(at_edge, Point::from((0.0, 10.0)), 1e-9),
+        "edge tick moved {at_edge:?}"
+    );
+}
+
+/// At scale 1.75 a 1920 px mode is 1097.14 logical px wide: the layer map
+/// rounds that to 1097 where the output's own size rounds up to 1098, and the
+/// bare right edge must not read as a bar from the difference.
+#[test]
+fn bare_cursor_at_a_fractional_scale_ramps_at_the_bare_right_edge() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [navigation.edge_pan]
+        cursor_pan = true
+        cursor_zone = 200.0
+    "#,
+    ));
+    f.add_output_scaled(1, (1920, 1080), 1.75);
+    origin_view(&mut f);
+    // 190 px short of the last pixel, x = 1096.
+    motion(&mut f, Point::from((906.0, 300.0)));
+    f.state().refresh_cursor_edge_pan();
+    let before = f.state().camera().x;
+    f.state().tick_viewports(TICK);
+    let moved = f.state().camera().x - before;
+    assert!((moved - 0.20075).abs() < 1e-9, "shallow tick moved {moved}");
 }
 
 /// A window drag held at x = 50 in the default 100 px zone pans at the drag's
