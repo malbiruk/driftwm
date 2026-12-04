@@ -795,10 +795,9 @@ pub fn init_udev(
                     data.pending_dpms.clear();
                     driftwm::protocols::output_power::OutputPowerState::refresh(data);
                     let DeviceData { drm, surfaces, .. } = &mut *dev;
-                    // Each surface below restores its own connector and CRTC in a commit of
-                    // its own, which the kernel refuses while the other VT's routing still
-                    // holds one of them elsewhere; only a device-wide reset clears that.
-                    // A legacy modeset moves the connector by itself.
+                    // The kernel refuses a per-surface commit while the other VT still routes
+                    // its connector or CRTC elsewhere; only a device-wide reset clears that. A
+                    // legacy modeset moves the connector by itself.
                     if drm.is_atomic() {
                         let ours: Vec<_> = surfaces
                             .iter()
@@ -980,14 +979,13 @@ fn gpu_has_connected_displays(drm: &DrmDevice) -> bool {
     })
 }
 
-/// One connector as the kernel routes it right now. `crtc` is `Ok(None)` when
-/// it is not routed, `Err` when its routing could not be read.
+/// A connector's kernel routing: `Ok(None)` when unrouted, `Err` when unreadable.
 struct KernelRoute {
     connector: connector::Handle,
     crtc: io::Result<Option<crtc::Handle>>,
 }
 
-/// Where the kernel routes each of the device's connectors right now.
+/// Where the kernel routes each of the device's connectors.
 fn kernel_routes(drm: &DrmDevice) -> io::Result<Vec<KernelRoute>> {
     use smithay::reexports::drm::control::Device as ControlDevice;
     let res = ControlDevice::resource_handles(drm)?;
@@ -1028,9 +1026,8 @@ fn connector_name(drm: &DrmDevice, connector: connector::Handle) -> String {
     }
 }
 
-/// Describes each connector the kernel routes to a CRTC our surfaces will not
-/// leave it on, named by `name`; empty when the kernel's routing is ours or a
-/// subset of it.
+/// Describes each connector routed somewhere our surfaces won't leave it; empty
+/// when the kernel's routing is ours or a subset of it.
 fn routing_changes(
     ours: &[(connector::Handle, crtc::Handle)],
     kernel: &[KernelRoute],
