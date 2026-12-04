@@ -2,10 +2,11 @@
 //! synthesizing the relaunch command from its `Exec=` line.
 //!
 //! A suspended window needs a stable identity (so it can be titled, matched,
-//! and serialized) and a way to come back (relaunch). Both derive purely from
-//! the freedesktop desktop-entry database, scanned once into a cache. Only apps
-//! that resolve to an entry are eligible — anything else would leave a
-//! suspended window that can never relaunch, permanently inert on the canvas.
+//! and serialized) and a way to come back (relaunch). Both derive from the
+//! freedesktop desktop-entry database, scanned once into a cache, unless the
+//! window carries a relaunch command, which brings it back under its bare
+//! `app_id`. A window with neither is ineligible — it would leave a suspended
+//! window that can never relaunch, permanently inert on the canvas.
 //!
 //! Resolution never uses substring or glob matching (see [`DesktopEntryCache::resolve`]
 //! for the exact match order) — a wrong app must never launch in place of the

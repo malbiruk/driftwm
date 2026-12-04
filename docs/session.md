@@ -17,9 +17,11 @@ app's name centered in it.
 `suspend-window` resolves the target's `app_id` against your installed
 `.desktop` entries (exact filename match, then `StartupWMClass`, then a
 case-insensitive filename match); `Terminal=true` entries don't count —
-relaunching one would open a bare terminal, not the app. No match means no
-suspended window: the action logs why and closes the window normally instead of
-leaving a placeholder that could never come back.
+relaunching one would open a bare terminal, not the app. A window with no match
+still leaves one if it has an `app_id` and carries a
+[relaunch command](#relaunch-commands); that stand-in is named by the `app_id`.
+Otherwise there is no suspended window: the action logs why and closes the
+window normally instead of leaving a placeholder that could never come back.
 
 Every stand-in wears the same chrome: a textless title bar (the centered name
 already labels it) carrying a close button. A **server-decorated** window's
@@ -280,10 +282,11 @@ the stand-in's slot. When the app answers with a window that is already
 fullscreen, pinned, a widget or a dialog, the stand-in is dismissed instead and
 that window gets them. The activation token is
 still passed in the environment, and the `app_id` fallback still
-matches the new window for apps that ignore it. The window must still resolve to
-a `.desktop` entry to become a stand-in at all. A session file entry whose
-command is empty (a hand edit) still restores its window, which then relaunches
-from the `.desktop` entry; the next save drops the empty command.
+matches the new window for apps that ignore it. A window with no `.desktop`
+entry becomes a stand-in on its command alone, named by its `app_id`; one with
+neither closes for real. A session file entry whose command is empty (a hand
+edit) still restores its window, which then relaunches from its `.desktop`
+entry if it has one; the next save drops the empty command.
 
 The command is run as you, from the compositor's environment — anything that can
 reach the IPC socket (mode `0600`) can already run commands through `exec`, so

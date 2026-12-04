@@ -69,8 +69,8 @@ impl DriftWm {
     /// The `suspend-window` action: close the focused window but arrange for a
     /// suspended stand-in to take its place. `restore_rect` is the pre-fullscreen
     /// rect captured before the prelude's fullscreen exit; identity is
-    /// pre-resolved so a no-`.desktop` window closes honestly instead of
-    /// vanishing forever.
+    /// pre-resolved so a window with neither a `.desktop` entry nor a relaunch
+    /// command closes honestly instead of vanishing forever.
     pub fn suspend_focused_window(&mut self, restore_rect: Option<Rectangle<i32, Logical>>) {
         let Some(window) = self.focused_window() else {
             return;
@@ -110,9 +110,10 @@ impl DriftWm {
             return;
         };
         let app_id = window.app_id_or_class().unwrap_or_default();
-        let Some(identity) = self.resolve_identity(&app_id) else {
+        let Some(identity) = self.standin_identity(&app_id, window) else {
             tracing::info!(
-                "suspend-window: '{app_id}' resolves to no .desktop entry; closing normally"
+                "suspend-window: '{app_id}' resolves to no .desktop entry and has no relaunch \
+                 command (or no app_id); closing normally"
             );
             self.mark_real_close(window);
             window.send_close();
@@ -252,6 +253,26 @@ impl DriftWm {
         cache.resolve(app_id)
     }
 
+    /// The identity `window` can come back as from a stand-in: its `.desktop`
+    /// entry's, else, when it carries a relaunch command, one named by its
+    /// `app_id`. `app_id` is passed in because an unmap before the destroy has
+    /// already wiped the window's own. An empty `app_id` gets none even with a
+    /// command: adoption never matches a window without one, so its stand-in
+    /// would be nameless and a token-ignoring app could never land in it.
+    pub(crate) fn standin_identity(
+        &mut self,
+        app_id: &str,
+        window: &Window,
+    ) -> Option<AppIdentity> {
+        self.resolve_identity(app_id).or_else(|| {
+            (!app_id.is_empty() && RelaunchCommand::get(window).is_some()).then(|| AppIdentity {
+                app_id: app_id.to_string(),
+                desktop_id: app_id.to_string(),
+                display_name: app_id.to_string(),
+            })
+        })
+    }
+
     /// The effective `suspend_on_close` for `(app_id, title)`: a matching window
     /// rule's override wins, else the global default. Resolved live (not the
     /// stamped applied rule) so hot-reload takes effect immediately.
@@ -271,8 +292,8 @@ impl DriftWm {
     /// `suspend_on_close` resolves true.
     ///
     /// `suspend_on_close` eligibility: not a widget, not a dialog (no parent —
-    /// dead or alive — and not modal), resolves to a `.desktop` entry, and the
-    /// resolved flag is on.
+    /// dead or alive — and not modal), has an identity to come back as
+    /// ([`Self::standin_identity`]), and the resolved flag is on.
     pub fn resolve_suspend_conversion(
         &mut self,
         surface: &WlSurface,
@@ -355,7 +376,7 @@ impl DriftWm {
         if !self.resolve_suspend_on_close(&app_id, &title) {
             return None;
         }
-        let identity = self.resolve_identity(&app_id)?;
+        let identity = self.standin_identity(&app_id, window)?;
         // A fullscreen self-close reports the fullscreen buffer size at its
         // camera park, not the windowed rect — the pre-fullscreen saved rect
         // (same source the explicit action and the durable session write use)

@@ -147,10 +147,10 @@ pub enum Msg {
     /// Relaunch a suspended window: the focused stand-in, or one by `app_id`
     /// substring or `--id`.
     ///
-    /// Spawns the app from its `.desktop` entry and adopts the new window into
-    /// the stand-in's slot on its first sized commit. Acts only on stand-ins, so
-    /// an `app_id` substring never resolves to a live client. Errors when
-    /// nothing matches.
+    /// Spawns the app from its relaunch command, else its `.desktop` entry, and
+    /// adopts the new window into the stand-in's slot on its first sized
+    /// commit. Acts only on stand-ins, so an `app_id` substring never resolves
+    /// to a live client. Errors when nothing matches.
     ///
     /// `--json` reply: `{"Ok":"Ok"}`.
     Relaunch {

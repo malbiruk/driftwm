@@ -75,7 +75,7 @@ Suspend instead of close when the app closes a window (title bar ×, in-app quit
 
 Default: `true`
 
-Bring windows still open at logout back on the next launch (they need a .desktop entry). Per window: the `restore_windows` rule.
+Bring windows still open at logout back on the next launch (they need a .desktop entry or a relaunch command). Per window: the `restore_windows` rule.
 
 - `true` — as suspended windows you relaunch when you want them
 - `"relaunch"` — as suspended windows that relaunch at session start
@@ -783,7 +783,7 @@ Actions:
 - `exec-launcher` — launch $LAUNCHER, else the first launcher found
 - `spawn <cmd>` — run a command (no loading cursor; keeps fullscreen)
 - `close-window` — close the focused window
-- `suspend-window` — close the focused window, leaving a suspended stand-in (needs a .desktop entry); on a stand-in, dismiss it
+- `suspend-window` — close the focused window, leaving a suspended stand-in (needs a .desktop entry or a relaunch command); on a stand-in, dismiss it
 - `nudge-window <dir>` — move the focused window by nudge_step screen px
 - `move-to-snap <dir>` — move the focused window to the next snap stop that way, else by nudge_step screen px; never onto another window
 - `grow-window <dir>` — push the focused window's `<dir>` edge out by resize_step screen px
