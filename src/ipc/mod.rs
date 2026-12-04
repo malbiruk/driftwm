@@ -803,6 +803,9 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
     };
     match to {
         None => {
+            if not_on_screen_yet(state, &window) {
+                return Err("this window is not on screen yet".to_string());
+            }
             // Committed geometry, matching what `msg state` and the state file
             // derive a position from, so the two can't disagree mid-settle.
             let size = window.geometry().size;
@@ -859,6 +862,11 @@ fn cmd_resize(
     let chrome = state.reported_chrome(&element);
 
     let Some((width, height)) = to else {
+        if let StageWindow::Client(window) = &element
+            && not_on_screen_yet(state, window)
+        {
+            return Err("this window is not on screen yet".to_string());
+        }
         // Committed size, matching what `msg state` and the state file report,
         // so the two can't disagree mid-settle.
         let size = chrome.frame_size(driftwm::stage::StageElement::size(&element));

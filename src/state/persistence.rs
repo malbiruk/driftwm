@@ -253,8 +253,10 @@ impl DriftWm {
             // A window still held back for a deferred adopt is drawn nowhere,
             // and the stand-in it is bound for is already in this list at the
             // placement it is holding: reported here it doubles the app, and
-            // hands a bar an entry whose focus request is refused.
-            if self.hidden_by_deferred_adopt(window) {
+            // hands a bar an entry whose focus request is refused. One whose
+            // first placement is still to come has only a provisional position
+            // and size; it is listed once it is on screen.
+            if self.queues_geometry_request(&surface) {
                 continue;
             }
             let (app_id, title) = window_app_id_title(&surface);
