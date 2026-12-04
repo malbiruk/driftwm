@@ -438,10 +438,13 @@ mod tests {
         }
     }
 
+    /// Usable area, cursor position, pan direction.
+    type BesideBar = (Rectangle<i32, Logical>, (f64, f64), (f64, f64));
+
     /// A bar on the top, left, right and bottom in turn: the usable area beside
     /// it, the cursor `dist` px from the bar halfway along it (negative is over
     /// the bar), and the direction the camera pans there.
-    fn beside_each_bar(dist: f64) -> [(Rectangle<i32, Logical>, (f64, f64), (f64, f64)); 4] {
+    fn beside_each_bar(dist: f64) -> [BesideBar; 4] {
         [
             (
                 Rectangle::new((0, 40).into(), (1000, 760).into()),
