@@ -27,10 +27,10 @@ client process is an ancestor of the caller (see
 [Relaunch commands](session.md#relaunch-commands)). A command that fails (bad
 value, no focused window, no match) prints an error to stderr and exits
 non-zero, so scripts can branch on it.
-`focus`, `suspend`, `pin on`, a `move` or `resize` (read or write), and an
-`opacity` that writes also fail on a window that is not on screen yet, and
-`state` lists a window only once it is on screen, so a script that launches an
-app and then acts on its window should retry until the window appears.
+`focus`, `suspend`, `pin on`, a `move` (read or write), a `resize` that reads,
+and an `opacity` that writes also fail on a window that is not on screen yet,
+and `state` lists a window only once it is on screen, so a script that launches
+an app and then acts on its window should retry until the window appears.
 
 Add `--json` to print the raw JSON reply. The default output is a human-readable
 rendering for a terminal, not a stable format — parse `--json`, or the
