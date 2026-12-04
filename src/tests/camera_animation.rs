@@ -2298,7 +2298,7 @@ fn a_reload_turning_cursor_pan_on_pans_a_resting_cursor() {
 fn a_reload_turning_cursor_pan_off_stops_an_armed_cursor_pan() {
     let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
     reload(&mut f, CURSOR_PAN_OFF);
-    assert_eq!(camera_x_travel(&mut f, &[TICK]), 0.0, "armed pan stopped");
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0, "armed pan stopped");
     assert_eq!(refreshed_tick_travel(&mut f), 0.0, "and stays off");
 }
 
@@ -2343,7 +2343,7 @@ fn toggle_cursor_pan_on_pans_a_resting_cursor() {
 fn toggle_cursor_pan_off_stops_an_armed_cursor_pan() {
     let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
     f.state().execute_action(&Action::ToggleCursorPan);
-    assert_eq!(camera_x_travel(&mut f, &[TICK]), 0.0);
+    assert_eq!(refreshed_tick_travel(&mut f), 0.0);
 }
 
 /// The drag's own pan is armed by the grab, not by the cursor switch, so the

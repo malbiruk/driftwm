@@ -454,11 +454,12 @@ impl DriftWm {
             || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
     }
 
-    /// Sets the bare-cursor edge-pan switch. Switching off stops a bare-cursor
-    /// pan at once, or as soon as a held grab ends; switching on arms at once.
+    /// Sets the bare-cursor edge-pan switch; the next refresh with no grab held
+    /// (one runs every frame and every pointer motion) arms or clears the pan.
+    /// No refresh here: actions and reloads run inside touch-grab callbacks,
+    /// which hold the touch handle's lock that the refresh's grab check takes.
     pub(crate) fn set_cursor_edge_pan(&mut self, enabled: bool) {
         self.cursor_edge_pan = enabled;
-        self.refresh_cursor_edge_pan();
     }
 
     /// Cursor edge-pan: recompute the velocity from the cursor's *current*
