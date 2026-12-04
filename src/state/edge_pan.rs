@@ -75,13 +75,11 @@ pub(crate) fn edge_pan_velocity(
     Some(Point::from((vx, vy)))
 }
 
-/// Edge-pan velocity for the bare cursor across `zone` px of the *usable* area.
-/// Measuring from the usable area keeps the zone reachable below a bar whose
-/// exclusive zone is taller than `zone`. A side shared with `output` takes the
-/// window drag's ramp; a side with a bar pans at flat `speed_max` across its
-/// band, since the cursor cannot push against a bar and a ramp would leave the
-/// speed to wherever it happens to rest. `None` outside the usable area or the
-/// zone.
+/// Edge-pan velocity for the bare cursor across `zone` px of the *usable* area,
+/// which keeps the zone reachable below a bar taller than `zone`. A side shared
+/// with `output` takes the window drag's ramp; a side with a bar pans at flat
+/// `speed_max`, since the cursor cannot push against a bar. `None` outside the
+/// usable area or the zone.
 pub(crate) fn cursor_edge_pan_velocity(
     screen_pos: Point<f64, Logical>,
     output: Size<i32, Logical>,
