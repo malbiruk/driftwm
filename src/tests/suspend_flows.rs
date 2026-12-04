@@ -7,13 +7,14 @@
 use std::time::{Duration, Instant};
 
 use driftwm::config::{Action, Config};
-use driftwm::desktop_entry::DesktopEntryCache;
+use driftwm::desktop_entry::{AppIdentity, DesktopEntryCache};
 use driftwm::layout::snap::SnapRect;
+use driftwm::window_ext::WindowExt;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Point, SERIAL_COUNTER, Size};
 
 use crate::ipc::protocol::{Request, Response, WindowSelector};
-use crate::state::{StageWindow, SuspendedId};
+use crate::state::{RelaunchCommand, StageWindow, SuspendedId};
 
 use super::real::TempDir;
 use super::{Fixture, TICK, keyboard_focus, map_window, server_surface, settle, window_by_app_id};
@@ -458,6 +459,173 @@ fn suspend_without_desktop_entry_closes_plainly() {
         "no stand-in without an entry"
     );
     assert_eq!(f.state().stage.windows().count(), 0);
+}
+
+fn relaunch_command(words: &[&str]) -> RelaunchCommand {
+    RelaunchCommand::new(words.iter().map(|w| w.to_string()).collect(), None)
+        .expect("a runnable command")
+}
+
+/// The identity a stand-in gets from a relaunch command alone: the bare app_id
+/// in every field.
+fn bare_identity(app_id: &str) -> AppIdentity {
+    AppIdentity {
+        app_id: app_id.to_string(),
+        desktop_id: app_id.to_string(),
+        display_name: app_id.to_string(),
+    }
+}
+
+fn frame_of(f: &mut Fixture, element: &StageWindow) -> (f64, f64, f64, f64) {
+    let r = f.state().visual_frame_rect(element).unwrap();
+    (r.x_low, r.y_low, r.x_high, r.y_high)
+}
+
+/// A relaunch command is enough to bring a window back, so one with no
+/// `.desktop` entry still suspends: the stand-in covers its footprint, is named
+/// by its app_id, and relaunching it runs the command.
+#[test]
+fn suspend_with_only_a_relaunch_command_leaves_a_stand_in_that_relaunches_it() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &[]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "noentry", (400, 300), (300, 300));
+    origin_view(&mut f);
+    let command = relaunch_command(&["noentry", "--resume"]);
+    RelaunchCommand::set(&target, Some(command.clone()));
+    let footprint = frame_of(&mut f, &StageWindow::Client(target.clone()));
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&target, serial);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("a stand-in replaced the window");
+    let s = f.state().find_suspended(sid).unwrap();
+    assert_eq!(s.identity, bare_identity("noentry"));
+    assert_eq!(*s.relaunch_command.borrow(), Some(command));
+    assert_eq!(
+        frame_of(&mut f, &StageWindow::Suspended(s)),
+        footprint,
+        "the stand-in covers the window's footprint"
+    );
+
+    f.state().take_relaunch_spawns_for_test();
+    assert!(f.state().relaunch_suspended(sid));
+    let spawned: Vec<String> = f
+        .state()
+        .take_relaunch_spawns_for_test()
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    assert_eq!(spawned, ["'noentry' '--resume'"]);
+
+    f.state().dismiss_suspended(sid);
+}
+
+/// `suspend_on_close` converts a client's own close of a window that has a
+/// relaunch command but no `.desktop` entry.
+#[test]
+fn suspend_on_close_converts_a_window_with_only_a_relaunch_command() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(
+        "[[window_rules]]\napp_id = \"noentry\"\nsuspend_on_close = true",
+    ));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &[]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "noentry", (400, 300), (200, 200));
+    origin_view(&mut f);
+    let command = relaunch_command(&["noentry", "--resume"]);
+    RelaunchCommand::set(&target, Some(command.clone()));
+
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("the self-close converted");
+    let s = f.state().find_suspended(sid).unwrap();
+    assert_eq!(
+        (s.identity.clone(), s.relaunch_command.borrow().clone()),
+        (bare_identity("noentry"), Some(command))
+    );
+    f.state().dismiss_suspended(sid);
+}
+
+/// With no app_id there is nothing to name the stand-in or to match a returning
+/// window against, so a relaunch command alone doesn't make it suspendable.
+#[test]
+fn suspend_with_a_relaunch_command_but_no_app_id_closes_plainly() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &[]);
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    let target = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.client().cloned())
+        .unwrap();
+    RelaunchCommand::set(&target, Some(relaunch_command(&["nameless"])));
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&target, serial);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, id, &surface);
+
+    assert!(
+        suspended_id(&mut f).is_none(),
+        "no stand-in without an app_id"
+    );
+    assert_eq!(f.state().stage.windows().count(), 0);
+}
+
+/// When a window has both, the `.desktop` entry still names the stand-in and
+/// is its launch key, and the command rides along to run in its place.
+#[test]
+fn the_desktop_entry_names_a_stand_in_that_also_carries_a_relaunch_command() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    std::fs::write(
+        tmp.path().join("org.example.Notes.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Notes\nExec=notes\nStartupWMClass=notes\n",
+    )
+    .unwrap();
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![tmp.path().to_path_buf()]));
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "notes", (400, 300), (300, 300));
+    origin_view(&mut f);
+    let command = relaunch_command(&["notes", "--resume"]);
+    RelaunchCommand::set(&target, Some(command.clone()));
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&target, serial);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("a stand-in replaced the window");
+    let s = f.state().find_suspended(sid).unwrap();
+    let identity = AppIdentity {
+        app_id: "notes".to_string(),
+        desktop_id: "org.example.Notes".to_string(),
+        display_name: "Notes".to_string(),
+    };
+    assert_eq!(
+        (s.identity.clone(), s.relaunch_command.borrow().clone()),
+        (identity, Some(command))
+    );
+    f.state().dismiss_suspended(sid);
 }
 
 /// A refused close (the client survives) lets the suspend mark lapse: a later
@@ -1550,6 +1718,40 @@ fn suspend_on_close_converts_on_unmap_before_destroy() {
         assert!(s.csd, "a CSD-origin stand-in records its origin");
         f.state().dismiss_suspended(sid);
     }
+}
+
+/// The unmap wipes the window's own app_id, so a window that comes back only
+/// through its relaunch command is named from the pre-unmap snapshot, and still
+/// converts.
+#[test]
+fn suspend_on_close_converts_a_command_only_window_that_unmaps_before_destroy() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(
+        "[[window_rules]]\napp_id = \"noentry\"\nsuspend_on_close = true",
+    ));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &[]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "noentry", (400, 300), (200, 200));
+    origin_view(&mut f);
+    let command = relaunch_command(&["noentry", "--resume"]);
+    RelaunchCommand::set(&target, Some(command.clone()));
+
+    client_unmap(&mut f, id, &surface);
+    assert_eq!(
+        target.app_id_or_class(),
+        None,
+        "precondition: the unmap wiped the window's app_id"
+    );
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("unmap-then-destroy converted");
+    let s = f.state().find_suspended(sid).unwrap();
+    assert_eq!(
+        (s.identity.clone(), s.relaunch_command.borrow().clone()),
+        (bare_identity("noentry"), Some(command))
+    );
+    f.state().dismiss_suspended(sid);
 }
 
 /// An app that unmaps to hide and remaps to show (a null-buffer commit followed

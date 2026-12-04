@@ -233,6 +233,71 @@ fn relaunch_command_round_trips_through_the_session_file() {
     }
 }
 
+/// A relaunch command is enough to bring a window back, so one with no
+/// `.desktop` entry is saved under its bare app_id, and the next boot restores
+/// a stand-in that relaunches with the command.
+#[test]
+fn a_window_with_only_a_relaunch_command_is_saved_and_restored() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let argv = vec!["noentry".to_string(), "--resume".to_string()];
+    let command = RelaunchCommand::new(argv.clone(), None).unwrap();
+
+    {
+        let cache = TempDir::new();
+        let mut f = Fixture::with_config(config_restore(true));
+        f.add_output(1, (1920, 1080));
+        inject_cache(&mut f, &cache, &[]);
+        f.state().session_store.path = Some(path.clone());
+
+        let id = f.add_client();
+        map_at(&mut f, id, "noentry", (400, 300), (500, 500));
+        let window = window_by_app_id(&mut f, "noentry").unwrap();
+        RelaunchCommand::set(&window, Some(command.clone()));
+
+        f.state().session_store_write_now();
+    }
+
+    let saved = session::read(&path);
+    let [entry] = saved.entries.as_slice() else {
+        panic!("one saved window, got {:?}", saved.entries);
+    };
+    assert_eq!(
+        (
+            entry.app_id.as_str(),
+            entry.desktop_id.as_str(),
+            entry.display_name.as_str(),
+            entry.relaunch_command.clone(),
+        ),
+        ("noentry", "noentry", "noentry", Some(argv))
+    );
+
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &[]);
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+
+    let restored = suspended_in_order(&mut f);
+    let [(stand_in, _)] = restored.as_slice() else {
+        panic!("one restored stand-in, got {}", restored.len());
+    };
+    assert_eq!(stand_in.identity.app_id, "noentry");
+    assert_eq!(*stand_in.relaunch_command.borrow(), Some(command));
+
+    f.state().take_relaunch_spawns_for_test();
+    assert!(f.state().relaunch_suspended(stand_in.id));
+    let spawned: Vec<String> = f
+        .state()
+        .take_relaunch_spawns_for_test()
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    assert_eq!(spawned, ["'noentry' '--resume'"]);
+    f.state().dismiss_suspended(stand_in.id);
+}
+
 /// An entry whose `desktop_id` resolves through `inject_cache`, which matches
 /// the bare stem, carrying `relaunch_command` as written.
 fn entry_with_command(id: u64, app: &str, command: Vec<&str>) -> SessionEntry {
