@@ -31,10 +31,11 @@ pub struct Satellite {
     child: Child,
 }
 
-/// Spawn `xwayland-satellite :N` eagerly, export `DISPLAY=:N`. Fails soft:
-/// any error leaves `state.satellite = None` so X11 apps don't work but
-/// the compositor runs.
-pub fn setup(state: &mut DriftWm) {
+/// Spawn `xwayland-satellite :N` eagerly and hand `DISPLAY=:N` to children;
+/// `export_to_session` also exports it to systemd and D-Bus. Fails soft: any
+/// error leaves `state.satellite = None` so X11 apps don't work but the
+/// compositor runs.
+pub fn setup(state: &mut DriftWm, export_to_session: bool) {
     if state.satellite.is_some() {
         return;
     }
@@ -91,7 +92,9 @@ pub fn setup(state: &mut DriftWm) {
         .child_env
         .insert("DISPLAY".into(), display_name.clone());
 
-    export_display(&display_name);
+    if export_to_session {
+        export_display(&display_name);
+    }
 
     state.satellite = Some(Satellite { child });
 }

@@ -242,10 +242,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => tracing::warn!("IPC server failed to start: {e}"),
     }
 
+    // A nested instance is a window inside another session: exporting its
+    // displays would point that session's services and D-Bus activations at
+    // sockets that go away with the window.
+    let export_to_session = backend_name == "udev";
+
     // Export only session-level vars to systemd and D-Bus. Pass them through
     // Command::env() rather than relying on process env — the policy is "don't
     // touch process env at runtime", so the shell-out gets only what we hand it.
-    {
+    if export_to_session {
         let session_vars = [
             ("WAYLAND_DISPLAY", socket_name.as_str()),
             ("XDG_CURRENT_DESKTOP", "driftwm"),
@@ -395,7 +400,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // After WAYLAND_DISPLAY is set so satellite can connect as a Wayland client.
-    xwayland::setup(&mut data);
+    xwayland::setup(&mut data, export_to_session);
 
     // Auto-reap children. Must run after backend init — libseat uses
     // waitpid() during session setup.
