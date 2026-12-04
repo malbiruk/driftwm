@@ -2045,4 +2045,98 @@ mod tests {
         assert!(!rejected(&FrameError::EmptyFrame));
         assert!(!rejected(&FrameError::DrmError(DrmError::DeviceInactive)));
     }
+
+    fn conn(n: u32) -> connector::Handle {
+        connector::Handle::from(NonZeroU32::new(n).unwrap())
+    }
+
+    fn crtc_h(n: u32) -> crtc::Handle {
+        crtc::Handle::from(NonZeroU32::new(n).unwrap())
+    }
+
+    fn route(connector: u32, crtc: Option<u32>) -> KernelRoute {
+        KernelRoute {
+            connector: conn(connector),
+            name: format!("DP-{connector}"),
+            crtc: Ok(crtc.map(crtc_h)),
+        }
+    }
+
+    fn ours_ab() -> Vec<(connector::Handle, crtc::Handle)> {
+        vec![(conn(1), crtc_h(1)), (conn(2), crtc_h(2))]
+    }
+
+    fn should_reset(ours: &[(connector::Handle, crtc::Handle)], kernel: &[KernelRoute]) -> bool {
+        !routing_changes(ours, kernel).is_empty()
+    }
+
+    #[test]
+    fn an_identical_routing_needs_no_reset() {
+        let kernel = [route(1, Some(1)), route(2, Some(2))];
+        assert!(!should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn a_swapped_routing_needs_a_reset() {
+        let kernel = [route(1, Some(2)), route(2, Some(1))];
+        assert!(should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn an_output_moved_to_a_third_crtc_needs_a_reset() {
+        let kernel = [route(1, Some(3)), route(2, Some(2))];
+        assert!(should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn two_connectors_cloned_on_one_crtc_need_a_reset() {
+        let kernel = [route(1, Some(1)), route(2, Some(1))];
+        assert!(should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn a_routed_connector_we_do_not_drive_needs_a_reset() {
+        let kernel = [route(1, Some(1)), route(2, Some(2)), route(3, Some(3))];
+        assert!(should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn an_all_unrouted_kernel_needs_no_reset() {
+        let kernel = [route(1, None), route(2, None), route(3, None)];
+        assert!(!should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn a_kernel_routing_that_is_a_subset_of_ours_needs_no_reset() {
+        let kernel = [route(1, Some(1)), route(2, None)];
+        assert!(!should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn without_surfaces_any_routed_connector_needs_a_reset() {
+        assert!(should_reset(&[], &[route(1, Some(1))]));
+    }
+
+    #[test]
+    fn without_surfaces_an_unrouted_kernel_needs_no_reset() {
+        assert!(!should_reset(&[], &[route(1, None), route(2, None)]));
+    }
+
+    #[test]
+    fn an_unreadable_connector_needs_a_reset() {
+        let unreadable = KernelRoute {
+            connector: conn(2),
+            name: "DP-2".into(),
+            crtc: Err(io::Error::from_raw_os_error(libc::EIO)),
+        };
+        let kernel = [route(1, Some(1)), unreadable];
+        assert!(should_reset(&ours_ab(), &kernel));
+    }
+
+    #[test]
+    fn a_reset_description_names_the_offending_connector() {
+        let kernel = [route(1, Some(1)), route(2, Some(1))];
+        let changes = routing_changes(&ours_ab(), &kernel);
+        assert!(changes.iter().any(|c| c.contains("DP-2")));
+    }
 }
