@@ -422,13 +422,13 @@ activation zone width (px from viewport edge)
 
 Default: `4.0`
 
-px/frame: raises the speed inside the zone; the pan starts from 0 at its inner boundary
+px per 1/60 s: raises the speed inside the zone; the pan starts from 0 at its inner boundary
 
 ### `speed_max`
 
 Default: `10.0`
 
-px/frame at the viewport edge (the usable area's edge, for the bare cursor)
+px per 1/60 s at the viewport edge (the usable area's edge, for the bare cursor)
 
 ### `cursor_pan`
 

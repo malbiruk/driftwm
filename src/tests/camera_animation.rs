@@ -35,6 +35,8 @@ use super::{
 
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
+/// `TICK` in 1/60 s units, the unit edge-pan speeds are written in.
+const TICK_60THS: f64 = TICK.as_secs_f64() * 60.0;
 
 /// evdev code for Super, the default `mod_key`.
 const KEY_LEFTMETA: u32 = 125;
@@ -1939,7 +1941,7 @@ fn a_camera_flight_on_an_inactive_output_advances_without_moving_the_pointer() {
     );
 }
 
-/// Camera x travelled by one edge-pan tick after the bare cursor (no grab)
+/// Camera x travelled over one `TICK` of edge pan after the bare cursor (no grab)
 /// moves to `(x, 500)`, with a 200 px cursor zone.
 fn cursor_edge_pan_tick_at(x: f64) -> f64 {
     let mut f = Fixture::with_config(config(
@@ -1968,12 +1970,12 @@ fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
     assert!(shallow < at_edge, "{shallow} should be below {at_edge}");
     // Depth 0.05 of the zone at the default min 4 / max 10: 0.05 * (4 + 6 * 0.05^2).
     assert!(
-        (shallow - 0.20075).abs() < 1e-9,
+        (shallow - 0.20075 * TICK_60THS).abs() < 1e-9,
         "shallow tick moved {shallow}"
     );
 }
 
-/// Camera travel over one edge-pan tick after the bare cursor (no grab) moves
+/// Camera travel over one `TICK` of edge pan after the bare cursor (no grab) moves
 /// to `pos` on a 1920x1080 output under a 100 px top panel, with a 200 px
 /// cursor zone.
 fn cursor_edge_pan_tick_below_a_panel(pos: (f64, f64)) -> Point<f64, Logical> {
@@ -1997,13 +1999,13 @@ fn cursor_edge_pan_tick_below_a_panel(pos: (f64, f64)) -> Point<f64, Logical> {
 }
 
 /// The cursor cannot push against a panel, so the whole band below it pans at
-/// `speed_max` (10 px a tick) wherever the cursor rests in it.
+/// `speed_max` (10 px per 1/60 s) wherever the cursor rests in it.
 #[test]
 fn bare_cursor_below_a_top_panel_pans_at_speed_max_across_the_band() {
     for y in [100.0, 101.0, 200.0, 299.0] {
         let moved = cursor_edge_pan_tick_below_a_panel((960.0, y));
         assert!(
-            approx(moved, Point::from((0.0, -10.0)), 1e-9),
+            approx(moved, Point::from((0.0, -10.0 * TICK_60THS)), 1e-9),
             "at y {y} the camera moved {moved:?}"
         );
     }
@@ -2022,11 +2024,11 @@ fn bare_cursor_below_a_top_panel_still_ramps_at_the_bare_bottom_edge() {
     let shallow = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0 - 190.0));
     let at_edge = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0));
     assert!(
-        approx(shallow, Point::from((0.0, 0.20075)), 1e-9),
+        approx(shallow, Point::from((0.0, 0.20075 * TICK_60THS)), 1e-9),
         "shallow tick moved {shallow:?}"
     );
     assert!(
-        approx(at_edge, Point::from((0.0, 10.0)), 1e-9),
+        approx(at_edge, Point::from((0.0, 10.0 * TICK_60THS)), 1e-9),
         "edge tick moved {at_edge:?}"
     );
 }
@@ -2051,13 +2053,16 @@ fn bare_cursor_at_a_fractional_scale_ramps_at_the_bare_right_edge() {
     let before = f.state().camera().x;
     f.state().tick_viewports(TICK);
     let moved = f.state().camera().x - before;
-    assert!((moved - 0.20075).abs() < 1e-9, "shallow tick moved {moved}");
+    assert!(
+        (moved - 0.20075 * TICK_60THS).abs() < 1e-9,
+        "shallow tick moved {moved}"
+    );
 }
 
 /// A window drag held at x = 50 in the default 100 px zone pans at the drag's
-/// ramp: halfway in, 0.375 * 4 + 0.125 * 10 = 2.75 px per tick, leftwards.
+/// ramp: halfway in, 0.375 * 4 + 0.125 * 10 = 2.75 px per 1/60 s, leftwards.
 #[test]
-fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_tick() {
+fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_60th() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -2080,7 +2085,7 @@ fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_tick() {
     assert!(
         approx(
             Point::from((after.x - before.x, after.y - before.y)),
-            Point::from((-2.75, 0.0)),
+            Point::from((-2.75 * TICK_60THS, 0.0)),
             1e-9
         ),
         "camera moved by ({}, {})",

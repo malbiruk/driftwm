@@ -485,7 +485,7 @@ impl DriftWm {
             let view_before = view_of(output);
 
             self.tick_scroll_momentum_on(output, is_active, dt);
-            self.tick_edge_pan_on(output, is_active);
+            self.tick_edge_pan_on(output, is_active, dt);
             self.disarm_view_flight_on_fullscreen(output);
             self.tick_zoom_animation_on(output, is_active, dt);
             self.tick_camera_animation_on(output, is_active, dt);
@@ -533,14 +533,17 @@ impl DriftWm {
 
     /// Edge auto-pan `output` during a window drag near its edges. The
     /// synthetic pointer motion keeps the cursor at the same screen position
-    /// and lets the active MoveGrab reposition the window.
-    fn tick_edge_pan_on(&mut self, output: &Output, is_active: bool) {
+    /// and lets the active MoveGrab reposition the window. The armed velocity
+    /// is in screen px per 1/60 s, so the step follows real time, not the
+    /// number of calls.
+    fn tick_edge_pan_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let Some(velocity) = self.effective_edge_pan_velocity(output, Instant::now()) else {
             return;
         };
         let canvas_delta = {
             let os = output_state(output);
-            Point::from((velocity.x / os.zoom, velocity.y / os.zoom))
+            let step = dt.as_secs_f64() * 60.0;
+            Point::from((velocity.x * step / os.zoom, velocity.y * step / os.zoom))
         };
 
         self.edge_pan_camera_on(output, canvas_delta);

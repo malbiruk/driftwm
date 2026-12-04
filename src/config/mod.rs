@@ -225,7 +225,7 @@ pub struct Config {
     pub repeat_rate: i32,
     /// Edge auto-pan: activation zone width in pixels from viewport edge.
     pub edge_zone: f64,
-    /// Edge auto-pan: speed range (px/frame). Quadratic ramp from min to max.
+    /// Edge auto-pan: speed range (px per 1/60 s). Quadratic ramp from min to max.
     pub edge_pan_min: f64,
     pub edge_pan_max: f64,
     /// Cursor edge-pan: pan the viewport when the bare cursor touches a screen
