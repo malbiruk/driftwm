@@ -11,6 +11,7 @@ use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use super::constraint::{ConstraintKind, find_constraint};
 use super::{event_screen_pos, window_origin_for_surface};
+use crate::grabs::MoveGrab;
 use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_output_size};
 use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
@@ -494,18 +495,11 @@ impl DriftWm {
         self.refresh_cursor_edge_pan();
     }
 
-    /// Any pointer or touch grab counts. A window move is the one that arms a
-    /// pan, owning `edge_pan_velocity`; the others just keep the resting cursor
-    /// from overwriting or clearing it.
-    fn grab_owns_edge_pan(&self) -> bool {
-        self.seat.get_pointer().is_some_and(|p| p.is_grabbed())
-            || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
-    }
-
-    /// Sets the bare-cursor edge-pan switch; the next refresh with no grab held
-    /// (one runs every frame and every pointer motion) arms or clears the pan.
-    /// No refresh here: actions and reloads run inside touch-grab callbacks,
-    /// which hold the touch handle's lock that the refresh's grab check takes.
+    /// Sets the bare-cursor edge-pan switch; the next refresh outside a window
+    /// move (one runs every frame and every pointer motion) arms or clears the
+    /// pan. No refresh here: actions and reloads run inside touch-grab
+    /// callbacks, which hold the touch handle's lock that the refresh's grab
+    /// check takes.
     pub(crate) fn set_cursor_edge_pan(&mut self, enabled: bool) {
         self.cursor_edge_pan = enabled;
     }
@@ -534,12 +528,19 @@ impl DriftWm {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        if self.grab_owns_edge_pan() {
+        let pointer_grab = pointer.with_grab(|_, grab| grab.is::<MoveGrab>());
+        let touch_grab = self
+            .seat
+            .get_touch()
+            .and_then(|touch| touch.with_grab(|_, grab| grab.is::<MoveGrab>()));
+        // A window move arms and clears the pan itself.
+        if pointer_grab == Some(true) || touch_grab == Some(true) {
             return;
         }
-        if !self.cursor_edge_pan {
-            // With no grab held, anything still armed is the bare cursor's, e.g.
-            // a pan left to a grab when the switch went off mid-grab.
+        if pointer_grab.is_some() || touch_grab.is_some() || !self.cursor_edge_pan {
+            // Anything still armed is the bare cursor's. Any other grab (a held
+            // click, a menu, a canvas drag) stops it, or it would slide the
+            // canvas on under the press until release.
             let outputs: Vec<_> = self.space.outputs().cloned().collect();
             for o in outputs {
                 self.clear_edge_pan(&o);

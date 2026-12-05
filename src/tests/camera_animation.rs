@@ -19,7 +19,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 
 use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Direction};
 
-use crate::grabs::{NavigateGrab, PanGrab};
+use crate::grabs::{MoveGrab, NavigateGrab, PanGrab};
 use crate::state::{StageWindow, ZoomAnimationAnchor, output_state};
 
 use super::client::ClientId;
@@ -2507,4 +2507,75 @@ fn an_unbound_touch_tap_leaves_an_armed_cursor_pan_running() {
     let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
     tap_away_from_the_cursor(&mut f);
     assert!(refreshed_tick_travel(&mut f) < 0.0);
+}
+
+/// Camera x travel over one frame, through the frame's own entry, which
+/// refreshes the cursor pan before it ticks the viewports.
+fn frame_x_travel(f: &mut Fixture) -> f64 {
+    let before = f.state().camera().x;
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+    f.state().camera().x - before
+}
+
+/// A press stops the pan the resting cursor armed for as long as its grab is
+/// held, rather than sliding the canvas on under it; the release hands the
+/// pan back.
+#[test]
+fn a_held_click_stops_a_bare_cursor_pan_until_release() {
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    assert!(
+        frame_x_travel(&mut f) < 0.0,
+        "precondition: the resting cursor pans"
+    );
+
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    let pointer = f.state().seat.get_pointer().unwrap();
+    assert_eq!(
+        pointer.with_grab(|_, grab| grab.is::<MoveGrab>()),
+        Some(false),
+        "test setup bug: the press must hold a grab that is not a window move"
+    );
+    for frame in 0..3 {
+        assert_eq!(
+            frame_x_travel(&mut f),
+            0.0,
+            "frame {frame} under the held click moved the camera"
+        );
+    }
+
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert!(
+        frame_x_travel(&mut f) < 0.0,
+        "the pan resumes once the button is up"
+    );
+}
+
+/// A window move owns the pan it arms, with the cursor switch off or on.
+#[test]
+fn a_pointer_window_move_in_the_zone_keeps_edge_panning_through_the_refresh() {
+    for cursor_pan in [false, true] {
+        let mut f = window_drag_held_in_the_left_edge_zone();
+        if cursor_pan {
+            reload(&mut f, CURSOR_PAN_ON);
+        }
+        for frame in 0..3 {
+            assert!(
+                frame_x_travel(&mut f) < 0.0,
+                "cursor_pan {cursor_pan}: frame {frame} of the move left the camera still"
+            );
+        }
+        end_grab(&mut f);
+    }
+}
+
+#[test]
+fn a_touch_window_move_in_the_zone_keeps_edge_panning_through_the_refresh() {
+    let mut f = touch_drag_held_in_the_left_edge_zone();
+    for frame in 0..3 {
+        assert!(
+            frame_x_travel(&mut f) < 0.0,
+            "frame {frame} of the touch move left the camera still"
+        );
+    }
 }
