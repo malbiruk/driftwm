@@ -1101,6 +1101,7 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
     } = *dev;
     if let Ok(scan_result) = drm_scanner.scan_connectors(&*drm) {
         for scan_event in scan_result {
+            let modes_changed = matches!(scan_event, DrmScanEvent::Changed { .. });
             match scan_event {
                 // A connector can report connected before its modes are
                 // readable, so a changed mode list can be the first chance to
@@ -1113,7 +1114,24 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
                     connector,
                     crtc: Some(crtc),
                 } => {
-                    if surfaces.contains_key(&crtc) {
+                    if let Some(surface) = surfaces.get(&crtc) {
+                        let mode = surface.compositor.pending_mode();
+                        if modes_changed
+                            && !connector
+                                .modes()
+                                .iter()
+                                .any(|m| m.size() == mode.size() && m.vrefresh() == mode.vrefresh())
+                        {
+                            tracing::warn!(
+                                "Output {}-{}: its mode list changed and does not offer the \
+                                 mode in use ({}x{}@{}Hz)",
+                                connector.interface().as_str(),
+                                connector.interface_id(),
+                                mode.size().0,
+                                mode.size().1,
+                                mode.vrefresh(),
+                            );
+                        }
                         continue;
                     }
                     tracing::info!(
