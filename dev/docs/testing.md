@@ -75,7 +75,7 @@ shaders produce, self-skipping where there is no EGL/GLES. smithay keeps
 surfaceless displays in a process-global set and terminates one when its last
 handle drops, so those scenarios take `gl::lock()` as their first statement and
 run one at a time whatever the harness's thread count — a new GL scenario must
-do the same. Mark any future non-hermetic or genuinely slow test the same way.
+do the same. The one exception to self-skipping is `ci_has_a_surfaceless_renderer_for_the_pixel_tests`, which fails when `CI` is set and no renderer can be made, so a runner that lost its EGL stack cannot pass every pixel scenario by skipping. Mark any future non-hermetic or genuinely slow test the same way.
 
 **Fixture tests never touch the real session.** Construct configs with
 `Config::from_toml` + `Fixture::with_config` — never read

@@ -227,6 +227,21 @@ fn capture_window(
     img
 }
 
+/// Every pixel test returns early as passed when EGL is missing; on CI that
+/// would hide a runner that lost its GL stack, so there it must be present.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn ci_has_a_surfaceless_renderer_for_the_pixel_tests() {
+    if std::env::var_os("CI").is_none() {
+        return;
+    }
+    let _gl = gl::lock();
+    assert!(
+        gl::surfaceless_renderer("ci guard").is_some(),
+        "no surfaceless EGL renderer on CI: every pixel test would be skipped"
+    );
+}
+
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn odd_window_at_fractional_capture_scale_has_no_gap_before_the_ring() {
