@@ -109,6 +109,7 @@ mod window_mode;
 mod window_opening;
 mod window_pid;
 mod window_rules;
+mod zero_relative_motion;
 mod zoom_to_fit;
 mod zoomed_damage;
 
