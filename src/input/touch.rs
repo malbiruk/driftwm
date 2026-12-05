@@ -132,6 +132,11 @@ pub struct TouchState {
     /// A touch event reached a surface since the last `frame` went out — see
     /// [`DriftWm::frame_touch_if_owed`].
     pub frame_owed: bool,
+    /// Seat-wide slot for each live finger, keyed by (`Device::id()`, the
+    /// device's own slot). libinput numbers slots per device, so two
+    /// touchscreens' first fingers would both be slot 0 and collide in every
+    /// slot-keyed map here and in smithay's `TouchHandle`.
+    seat_slots: HashMap<(String, TouchSlot), TouchSlot>,
 }
 
 impl TouchState {
@@ -146,7 +151,44 @@ impl TouchState {
             replaying_holdback: false,
             lock_slots: HashSet::new(),
             frame_owed: false,
+            seat_slots: HashMap::new(),
         }
+    }
+
+    /// Seat slot for a finger going down. A single device always gets its own
+    /// slot back; a clash with another device's finger moves it to the lowest
+    /// free slot.
+    pub fn claim_seat_slot(&mut self, device: String, slot: TouchSlot) -> TouchSlot {
+        let key = (device, slot);
+        if let Some(&seat_slot) = self.seat_slots.get(&key) {
+            return seat_slot;
+        }
+        let taken = |candidate: TouchSlot| self.seat_slots.values().any(|&s| s == candidate);
+        let seat_slot = if !taken(slot) {
+            slot
+        } else {
+            (0..)
+                .map(|n| TouchSlot::from(Some(n)))
+                .find(|&candidate| !taken(candidate))
+                .expect("fewer live fingers than u32 slots")
+        };
+        self.seat_slots.insert(key, seat_slot);
+        seat_slot
+    }
+
+    pub fn seat_slot(&self, device: String, slot: TouchSlot) -> Option<TouchSlot> {
+        self.seat_slots.get(&(device, slot)).copied()
+    }
+
+    pub fn release_seat_slot(&mut self, device: String, slot: TouchSlot) -> Option<TouchSlot> {
+        self.seat_slots.remove(&(device, slot))
+    }
+
+    /// Output the touchscreen holding `slot` maps to, for code that only has
+    /// the seat slot.
+    pub fn output_of_seat_slot(&self, slot: TouchSlot) -> Option<&Output> {
+        let ((device, _), _) = self.seat_slots.iter().find(|(_, v)| **v == slot)?;
+        self.outputs.get(device)
     }
 }
 
@@ -533,7 +575,9 @@ impl DriftWm {
             (os.camera, os.zoom)
         };
         let canvas_pos = screen_to_canvas(ScreenPos(screen_pos), camera, zoom).0;
-        let slot = event.slot();
+        let slot = self
+            .touch_state
+            .claim_seat_slot(event.device().id(), event.slot());
         let time = Event::time_msec(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
@@ -874,13 +918,17 @@ impl DriftWm {
         }
         // Reuse the output resolved at this device's touch-down; the down always
         // precedes its motion, so this is set for any live sequence.
-        let Some(output) = self.touch_state.outputs.get(&event.device().id()).cloned() else {
+        let device = event.device().id();
+        let Some(output) = self.touch_state.outputs.get(&device).cloned() else {
             return;
         };
         let Some(output_geo) = self.space.output_geometry(&output) else {
             return;
         };
-        let slot = event.slot();
+        // No entry: this finger's down was never accepted.
+        let Some(slot) = self.touch_state.seat_slot(device, event.slot()) else {
+            return;
+        };
         // A finger the lock disowned — still down from the gesture that locked
         // the session — must not hide the pointer on its way out: only physical
         // pointer motion clears this, so a touch-only device would be left with
@@ -942,10 +990,17 @@ impl DriftWm {
     }
 
     pub fn on_touch_up<I: InputBackend>(&mut self, event: I::TouchUpEvent) {
+        // Released before the enable check: an entry must not outlive its
+        // finger, even if a reload disabled touch since the down.
+        let Some(slot) = self
+            .touch_state
+            .release_seat_slot(event.device().id(), event.slot())
+        else {
+            return;
+        };
         if !self.config.touch.enable {
             return;
         }
-        let slot = event.slot();
         let time = Event::time_msec(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
@@ -990,7 +1045,12 @@ impl DriftWm {
         }
     }
 
-    pub fn on_touch_cancel<I: InputBackend>(&mut self, _event: I::TouchCancelEvent) {
+    pub fn on_touch_cancel<I: InputBackend>(&mut self, event: I::TouchCancelEvent) {
+        // The wipe runs even with no entry: the nested backend posts a cancel
+        // after every lift, whose up already released the entry. Release only
+        // the cancelled key, never the whole device (one cancel per slot).
+        self.touch_state
+            .release_seat_slot(event.device().id(), event.slot());
         self.cancel_touch_sequence();
     }
 

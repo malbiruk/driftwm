@@ -151,6 +151,18 @@ impl TouchGestureGrab {
         (os.camera, os.zoom)
     }
 
+    /// Camera and zoom of the output `slot`'s touchscreen maps to: its canvas
+    /// location was produced through that output's camera, which can differ
+    /// from this grab's.
+    fn slot_camera_zoom(&self, data: &DriftWm, slot: TouchSlot) -> (Point<f64, Logical>, f64) {
+        let output = data
+            .touch_state
+            .output_of_seat_slot(slot)
+            .unwrap_or(&self.output);
+        let os = output_state(output);
+        (os.camera, os.zoom)
+    }
+
     /// Hand a translation drag to a window move/resize grab per the resolved
     /// continuous action. Returns false (keep panning) if it isn't a window-grab
     /// action or there's no canvas window under the finger.
@@ -453,8 +465,9 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             handle.down(data, focus, event);
             return;
         }
+        let (slot_camera, slot_zoom) = self.slot_camera_zoom(data, event.slot);
+        let screen = canvas_to_screen(CanvasPos(event.location), slot_camera, slot_zoom).0;
         let (camera, zoom) = self.camera_zoom();
-        let screen = canvas_to_screen(CanvasPos(event.location), camera, zoom).0;
         // The hit-test that produced `focus` ran in this same dispatch, so
         // `pointer_over` still reflects this touch's target. Capture
         // (canvas - screen) now to rewrite later motion into the screen basis
@@ -601,7 +614,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             handle.motion(data, None, event);
             return;
         }
-        let (camera, zoom) = self.camera_zoom();
+        let (camera, zoom) = self.slot_camera_zoom(data, event.slot);
         let screen = canvas_to_screen(CanvasPos(event.location), camera, zoom).0;
         let slot_down = self.focus.get(&event.slot);
         let stored_focus = slot_down.and_then(|s| s.focus.clone());
