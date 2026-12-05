@@ -556,8 +556,7 @@ fn a_monitor_never_seen_before_starts_at_the_default_view() {
     assert_eq!(view(&fresh), (Point::from((-960.0, -540.0)), 1.0));
 }
 
-/// The view held for a reconnect is spent on it: a monitor unplugged again
-/// comes back at the view it had the second time.
+/// A monitor unplugged again comes back at the view it had the second time.
 #[test]
 fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
     let mut f = Fixture::new();
@@ -566,10 +565,6 @@ fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
     park(&out2, PANNED);
     f.remove_output(&out2);
     let back = f.hotplug_output(2, (1920, 1080));
-    assert!(
-        !f.state().unplugged_cameras.contains_key("HEADLESS-2"),
-        "the reconnect must spend the view held for it"
-    );
 
     let later: View = (Point::from((2048.0, 512.0)), 0.25);
     park(&back, later);

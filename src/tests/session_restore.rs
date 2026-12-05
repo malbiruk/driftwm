@@ -1063,7 +1063,7 @@ fn durable_camera_seeds_fresh_boot() {
     f.state().load_session();
 
     // Fresh boot: no runtime entry for HEADLESS-1, so the durable seed applies.
-    let seed = f.state().saved_camera_state();
+    let seed = f.state().saved_camera_state_over(HashMap::new());
     let (output, _global) =
         super::headless::add_output_with_saved(f.state(), 1, (1920, 1080), &seed);
     let (camera, zoom) = {
@@ -1518,7 +1518,7 @@ fn invalid_zoom_seed_is_ignored_and_reserializes_sane() {
     );
 
     // The output connects with the default centered camera/zoom.
-    let seed = f.state().saved_camera_state();
+    let seed = f.state().saved_camera_state_over(HashMap::new());
     let (output, _global) =
         super::headless::add_output_with_saved(f.state(), 1, (1920, 1080), &seed);
     let (camera, zoom) = {
@@ -1581,7 +1581,9 @@ fn restore_camera_off_skips_seed_but_materializes_windows() {
         "the durable camera is carried for the write side even with restore off"
     );
     assert!(
-        !f.state().saved_camera_state().contains_key("HEADLESS-1"),
+        !f.state()
+            .saved_camera_state_over(HashMap::new())
+            .contains_key("HEADLESS-1"),
         "restore off withholds the durable seed from a connecting output"
     );
     // The saved window still came back.
@@ -1592,7 +1594,7 @@ fn restore_camera_off_skips_seed_but_materializes_windows() {
     // The output connects at its default centered camera, not the saved one:
     // the real connect path seeds from `saved_camera_state`, which gates the
     // durable seed off.
-    let seed = f.state().saved_camera_state();
+    let seed = f.state().saved_camera_state_over(HashMap::new());
     let (output, _global) =
         super::headless::add_output_with_saved(f.state(), 1, (1920, 1080), &seed);
     let (camera, zoom) = {
