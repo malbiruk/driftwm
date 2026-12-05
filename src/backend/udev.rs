@@ -1602,7 +1602,7 @@ fn create_surface(
     // clients would keep seeing a phantom monitor until the compositor
     // restarts. Each retry scan would otherwise add another copy.
     let global = output.create_global::<DriftWm>(dh);
-    Some(SurfaceData {
+    let mut surface = SurfaceData {
         compositor,
         output,
         connector: connector.handle(),
@@ -1612,7 +1612,17 @@ fn create_surface(
         global,
         gamma_props,
         pending_gamma_change: None,
-    })
+    };
+    // A CRTC keeps the ramp of the monitor that used it last, which would tint
+    // this one until a gamma client sets its own. A CRTC with no LUT has nothing
+    // to reset, and the helper would warn about it.
+    use smithay::reexports::drm::control::Device as _;
+    let has_lut = surface.gamma_props.is_some()
+        || drm.get_crtc(crtc).is_ok_and(|info| info.gamma_length() > 0);
+    if has_lut && apply_gamma(&mut surface, drm, crtc, None).is_none() {
+        tracing::debug!("Output {connector_name}: could not reset gamma");
+    }
+    Some(surface)
 }
 
 /// Tear down a `wl_output` global. Disables it now so clients see the
