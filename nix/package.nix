@@ -73,9 +73,7 @@ rustPlatform.buildRustPackage {
     install -Dm644 resources/driftwm.service $out/lib/systemd/user/driftwm.service
     install -Dm644 resources/driftwm-shutdown.target $out/lib/systemd/user/driftwm-shutdown.target
     install -Dm644 config.reference.toml $out/etc/driftwm/config.reference.toml
-    for f in extras/wallpapers/*.glsl; do
-      install -Dm644 "$f" "$out/share/driftwm/wallpapers/$(basename "$f")"
-    done
+    (cd extras/wallpapers; for f in *.glsl */*.glsl; do install -Dm644 "$f" "$out/share/driftwm/wallpapers/$f"; done)
 
     substituteInPlace $out/share/wayland-sessions/driftwm.desktop --replace-fail "Exec=driftwm-session" "Exec=$out/bin/driftwm-session"
 
