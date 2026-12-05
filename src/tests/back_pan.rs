@@ -682,7 +682,7 @@ fn a_left_drag_still_moves_the_window_in_pick_mode() {
 /// A 400x300 stand-in at canvas (600, 400), under server decorations so its
 /// bar resolves, with the pointer resting on `at`.
 fn stand_in(toml: &str, at: (f64, f64)) -> (Fixture, crate::state::SuspendedId) {
-    let toml = format!("{toml}\n[decorations]\ndefault_mode = \"server\"\n");
+    let toml = format!("{toml}\n[[window_rules]]\napp_id = \"*\"\ndecoration = \"server\"\n");
     let (mut f, _, _) = browser(&toml, 1.0);
     let sid = f.state().insert_suspended_for_test(
         1,

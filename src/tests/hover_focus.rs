@@ -205,8 +205,9 @@ fn hover_on_an_ssd_title_bar_focuses_its_window() {
     let mut f = Fixture::with_config(config(
         r#"
 focus_follows_mouse = true
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -242,8 +243,9 @@ fn hover_on_an_ssd_close_button_focuses_its_window() {
     let mut f = Fixture::with_config(config(
         r#"
 focus_follows_mouse = true
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -355,8 +357,9 @@ fn hover_on_a_higher_windows_title_bar_over_a_lower_windows_content_focuses_the_
     let mut f = Fixture::with_config(config(
         r#"
 focus_follows_mouse = true
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -453,8 +456,9 @@ fn hover_on_a_pinned_windows_title_bar_focuses_the_pin_not_the_window_beneath() 
     let mut f = Fixture::with_config(config(
         r#"
 focus_follows_mouse = true
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 
 [[window_rules]]
 app_id = "pin"
@@ -748,8 +752,9 @@ fn hover_outside_window_edges_yields_no_pointer_motion() {
 fn hover_on_ssd_chrome_yields_no_pointer_motion_to_client() {
     let mut f = Fixture::with_config(config(
         r#"
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -968,8 +973,9 @@ fn a_pan_onto_a_suspended_window_moves_sloppy_focus_onto_it() {
         r#"
 focus_follows_mouse = true
 
-[decorations]
-default_mode = "server"
+[[window_rules]]
+app_id = "*"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));

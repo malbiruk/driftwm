@@ -154,8 +154,18 @@ fn park_view(f: &mut Fixture, camera: Point<f64, Logical>, zoom: f64) {
     });
 }
 
+/// Fails on any warning: the loader drops a line it warns about, so the test
+/// would run on defaults without saying so.
 fn config(toml: &str) -> Config {
-    Config::from_toml(toml).unwrap()
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert!(warnings.is_empty(), "test config warns: {warnings:#?}");
+    config
+}
+
+#[test]
+#[should_panic(expected = "test config warns")]
+fn config_helper_panics_on_a_warning() {
+    config(r#"mod_key = "hyper""#);
 }
 
 /// Drive real-time ticks until every window animation prunes, panicking on

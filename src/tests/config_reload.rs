@@ -58,7 +58,9 @@ fn soft_warnings_surface_without_rejecting() {
 #[test]
 fn reload_invalidates_suspended_label_cache() {
     use smithay::utils::{Point, Size};
-    let mut f = Fixture::with_config(config("[decorations]\ndefault_mode = \"server\"\n"));
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"*\"\ndecoration = \"server\"\n",
+    ));
     f.add_output(1, (1920, 1080));
     let sid = f.state().insert_suspended_for_test(
         1,
