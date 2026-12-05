@@ -435,6 +435,69 @@ fn a_non_ascii_colour_warns_and_keeps_the_default() {
 }
 
 #[test]
+fn a_nul_in_a_key_binding_drops_it_with_a_warning() {
+    let toml_str = "[keybindings]\n\"mod+\\u0000\" = \"close-window\"\n";
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert_eq!(config.bindings, Config::from_toml("").unwrap().bindings);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("invalid key binding 'mod+\0'")),
+        "got: {warnings:?}"
+    );
+}
+
+#[test]
+fn a_nul_in_pass_keys_drops_that_combo_with_a_warning() {
+    let toml_str = r#"
+        [[window_rules]]
+        app_id = "game"
+        pass_keys = ["mod+\u0000", "mod+q"]
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    let mut kept = parse_key_combo("mod+q", ModKey::Super).unwrap();
+    kept.normalize();
+    assert_eq!(config.window_rules[0].pass_keys, PassList::Only(vec![kept]));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("pass_keys invalid key combo 'mod+\0'")),
+        "got: {warnings:?}"
+    );
+}
+
+#[test]
+fn a_nul_in_any_keyboard_layout_field_is_reported() {
+    let clean = KeyboardLayout {
+        layout: "de".into(),
+        variant: "nodeadkeys".into(),
+        options: "caps:escape".into(),
+        model: "pc105".into(),
+    };
+    assert!(!clean.contains_nul());
+    for layout in [
+        KeyboardLayout {
+            layout: "de\0".into(),
+            ..clean.clone()
+        },
+        KeyboardLayout {
+            variant: "nodeadkeys\0".into(),
+            ..clean.clone()
+        },
+        KeyboardLayout {
+            options: "caps:escape\0".into(),
+            ..clean.clone()
+        },
+        KeyboardLayout {
+            model: "pc105\0".into(),
+            ..clean.clone()
+        },
+    ] {
+        assert!(layout.contains_nul(), "{layout:?}");
+    }
+}
+
+#[test]
 fn deprecated_animate_blur_warns() {
     let toml_str = r#"
         [effects]

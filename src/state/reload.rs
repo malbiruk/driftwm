@@ -54,7 +54,12 @@ impl DriftWm {
             };
             let keyboard = self.seat.get_keyboard().unwrap();
             let num_lock = keyboard.modifier_state().num_lock;
-            if let Err(err) = keyboard.set_xkb_config(self, xkb) {
+            let applied = if kb.contains_nul() {
+                Err(smithay::input::keyboard::Error::BadKeymap)
+            } else {
+                keyboard.set_xkb_config(self, xkb)
+            };
+            if let Err(err) = applied {
                 tracing::warn!("Config reload: error updating keyboard layout: {err:?}");
                 self.set_error(
                     ErrorSource::Keyboard,

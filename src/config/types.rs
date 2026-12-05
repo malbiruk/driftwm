@@ -663,6 +663,17 @@ pub struct KeyboardLayout {
     pub model: String,
 }
 
+impl KeyboardLayout {
+    /// Whether a field holds a NUL, which no xkb name can: xkbcommon's wrapper
+    /// panics on one in the layout, variant or model, and cuts the options short
+    /// at it.
+    pub fn contains_nul(&self) -> bool {
+        [&self.layout, &self.variant, &self.options, &self.model]
+            .iter()
+            .any(|field| field.contains('\0'))
+    }
+}
+
 /// Decoration mode for a window. Drives both the xdg-decoration hint we send
 /// the client and what the compositor renders on top.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

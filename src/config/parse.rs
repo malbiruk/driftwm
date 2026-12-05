@@ -43,6 +43,10 @@ pub fn parse_tap_combo(s: &str, mod_key: ModKey) -> Option<Result<Modifiers, Str
 
 /// Parse a key combo string like "Mod+Shift+Up" into a KeyCombo.
 pub fn parse_key_combo(s: &str, mod_key: ModKey) -> Result<KeyCombo, String> {
+    // No keysym name holds a NUL, and the lookup's xkbcommon wrapper panics on one.
+    if s.contains('\0') {
+        return Err("key combo contains a NUL character".to_string());
+    }
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
     if parts.is_empty() {
         return Err("empty key combo".to_string());

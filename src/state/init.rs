@@ -228,7 +228,12 @@ impl DriftWm {
             model: &kb.model,
             ..Default::default()
         };
-        let keyboard = match seat.add_keyboard(xkb, config.repeat_delay, config.repeat_rate) {
+        let added = if kb.contains_nul() {
+            Err(smithay::input::keyboard::Error::BadKeymap)
+        } else {
+            seat.add_keyboard(xkb, config.repeat_delay, config.repeat_rate)
+        };
+        let keyboard = match added {
             Ok(keyboard) => keyboard,
             Err(err) => {
                 tracing::error!(

@@ -55,6 +55,28 @@ fn soft_warnings_surface_without_rejecting() {
     assert!(f.state().errors.contains_key(&ErrorSource::Config));
 }
 
+/// A TOML string can carry a NUL, which no xkb name holds and which panics
+/// inside xkbcommon's wrapper. At startup it takes the invalid-layout fallback.
+#[test]
+fn a_nul_in_the_layout_at_startup_falls_back_to_us() {
+    let mut f = Fixture::with_config(config("[input.keyboard]\nlayout = \"de\\u0000\"\n"));
+
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+    assert_eq!(f.state().config.keyboard_layout.layout, "us");
+}
+
+/// On reload the same layout keeps the one already in use.
+#[test]
+fn a_nul_in_the_layout_on_reload_keeps_the_previous_layout() {
+    let mut f = Fixture::with_config(config("[input.keyboard]\nlayout = \"de\"\n"));
+
+    f.state()
+        .reload_config_from_contents("[input.keyboard]\nlayout = \"fr\\u0000\"\n");
+
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+    assert_eq!(f.state().config.keyboard_layout.layout, "de");
+}
+
 #[test]
 fn reload_invalidates_suspended_label_cache() {
     use smithay::utils::{Point, Size};
