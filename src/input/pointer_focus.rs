@@ -637,10 +637,17 @@ impl DriftWm {
         // keyboard focus from inside the pointer dispatch — and the pick then
         // goes through the dead grab, so the focus it restores is this pick,
         // not the one before the scene changed.
+        //
+        // A menu whose pointer grab something else took (a compositor grab, a
+        // drag) or ended is gone for the user too: every accepted menu grab
+        // installs its pointer grab at once, and smithay ends neither the menu
+        // nor its chain when that grab is replaced, which would leave the menu
+        // open with nothing to dismiss it and refuse every other client's menu.
         let mut grab = self.pointer_grab_kind(&pointer);
-        if grab == PointerGrabKind::Popup
-            && self.popup_grab.as_ref().is_some_and(|g| g.grab.has_ended())
-        {
+        let menu_ended = grab == PointerGrabKind::Popup
+            && self.popup_grab.as_ref().is_some_and(|g| g.grab.has_ended());
+        let menu_lost_the_pointer = self.popup_grab.is_some() && grab != PointerGrabKind::Popup;
+        if menu_ended || menu_lost_the_pointer {
             let serial = SERIAL_COUNTER.next_serial();
             self.tear_down_popup_grab();
             // The grab held keyboard focus on the popup, and unsetting it

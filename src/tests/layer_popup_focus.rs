@@ -12,12 +12,12 @@
 //! grab at all: its menu is dismissed and the seat is left alone.
 
 use driftwm::config::{BTN_LEFT, BTN_RIGHT};
-use smithay::utils::Point;
+use smithay::utils::{Logical, Point};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use super::client::{ClientId, LayerConfigureProps, TouchEvent};
 use super::input_backend::{
-    FakeDevice, key_press, pointer_to_screen, press, release, touch_down, touch_up,
+    FakeDevice, key_press, key_release, pointer_to_screen, press, release, touch_down, touch_up,
 };
 use super::popups::{grow_popup, keyboard_enter_serial, open_grabbed_popup};
 use super::{
@@ -1478,4 +1478,224 @@ fn an_exclusive_overlay_layer_over_a_fullscreen_window_takes_the_keyboard() {
         Some(layer_root_on(&output)),
         "an exclusive Overlay layer over the fullscreen window must take the keyboard"
     );
+}
+
+/// `alt+left` moves a window by default.
+const KEY_LEFTALT: u32 = 56;
+
+/// A tray menu, pointer grab only, open on a bar that never takes the
+/// keyboard. Returns the bar and the menu's client surfaces.
+fn open_tray_menu(
+    f: &mut Fixture,
+    id: ClientId,
+    device: &FakeDevice,
+) -> (
+    wayland_client::protocol::wl_surface::WlSurface,
+    wayland_client::protocol::wl_surface::WlSurface,
+) {
+    let bar = map_bar(f, id);
+    pointer_to_screen(f, device, Point::from((900.0, 8.0)));
+    press(f, device, BTN_RIGHT);
+    release(f, device, BTN_RIGHT);
+    f.double_roundtrip(id);
+    let menu = open_grabbed_layer_popup(f, id, &bar, 1);
+    assert!(
+        f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| !g.has_keyboard_grab)
+            && !f.client(id).popup(&menu).popup_done,
+        "test setup bug: the tray menu must hold a pointer-only grab"
+    );
+    (bar, menu)
+}
+
+/// Map a window for `id` at canvas `(600, 400)` with the camera at the canvas
+/// origin, so it spans screen (600,400)-(1000,700). Returns its client surface
+/// and the server window.
+fn window_at_600_400(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+) -> (
+    wayland_client::protocol::wl_surface::WlSurface,
+    smithay::desktop::Window,
+) {
+    let surface = map_window(f, id, app_id, (400, 300));
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state().map_window(
+        crate::state::StageWindow::Client(window.clone()),
+        Point::from((600, 400)),
+        true,
+    );
+    f.state().with_output_state(|os| {
+        os.zoom = 1.0;
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom_target = None;
+    });
+    f.double_roundtrip(id);
+    (surface, window)
+}
+
+/// Alt-drag the window under screen `from` by `by`.
+fn alt_drag(f: &mut Fixture, device: &FakeDevice, from: Point<f64, Logical>, by: (f64, f64)) {
+    pointer_to_screen(f, device, from);
+    key_press(f, KEY_LEFTALT);
+    press(f, device, BTN_LEFT);
+    pointer_to_screen(f, device, from + Point::from(by));
+    release(f, device, BTN_LEFT);
+    key_release(f, KEY_LEFTALT);
+}
+
+/// A bare press on empty canvas starts a pan, which takes the pointer from an
+/// open tray menu. The menu goes with it: left open, nothing could dismiss it,
+/// and its grab chain would refuse every other client's menu.
+#[test]
+fn a_canvas_pan_dismisses_an_open_tray_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (bar, menu) = open_tray_menu(&mut f, id, &device);
+    let camera = f.state().camera();
+
+    pointer_to_screen(&mut f, &device, Point::from((300.0, 800.0)));
+    press(&mut f, &device, BTN_LEFT);
+    pointer_to_screen(&mut f, &device, Point::from((100.0, 700.0)));
+    release(&mut f, &device, BTN_LEFT);
+    f.double_roundtrip(id);
+
+    assert!(
+        f.client(id).popup(&menu).popup_done,
+        "the pan must dismiss the menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "the menu's grab must end with it"
+    );
+    assert_ne!(f.state().camera(), camera, "the drag must still pan");
+
+    f.client(id).popup(&menu).destroy();
+    f.client(id).layer(&bar).layer_surface.destroy();
+    f.double_roundtrip(id);
+}
+
+/// A window move takes the pointer from an open tray menu, and dismisses it.
+#[test]
+fn moving_a_window_dismisses_an_open_tray_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let bid = f.add_client();
+    let wid = f.add_client();
+    let device = FakeDevice::mouse();
+    let (_surface, window) = window_at_600_400(&mut f, wid, "app");
+    let (bar, menu) = open_tray_menu(&mut f, bid, &device);
+
+    alt_drag(&mut f, &device, Point::from((800.0, 550.0)), (100.0, 50.0));
+    f.double_roundtrip(bid);
+
+    assert_eq!(
+        f.state().stage.position_of(&window),
+        Some(Point::from((700, 450))),
+        "the window must move with the drag"
+    );
+    assert!(
+        f.client(bid).popup(&menu).popup_done && f.state().popup_grab.is_none(),
+        "the move must dismiss the menu"
+    );
+
+    f.client(bid).popup(&menu).destroy();
+    f.client(bid).layer(&bar).layer_surface.destroy();
+    f.double_roundtrip(bid);
+}
+
+/// A window's own menu goes too when the window is moved, and the keyboard
+/// the menu held returns to the window.
+#[test]
+fn moving_a_window_dismisses_its_own_menu_and_returns_it_the_keyboard() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, window) = window_at_600_400(&mut f, id, "app");
+    let app = server_surface(&window);
+    let menu = open_grabbed_popup(&mut f, id, &surface, 1);
+    assert!(
+        f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| g.has_keyboard_grab),
+        "test setup bug: the window's menu must hold the keyboard too"
+    );
+
+    alt_drag(&mut f, &device, Point::from((800.0, 650.0)), (100.0, 50.0));
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        f.state().stage.position_of(&window),
+        Some(Point::from((700, 450))),
+        "the window must move with the drag"
+    );
+    assert!(
+        f.client(id).popup(&menu).popup_done && f.state().popup_grab.is_none(),
+        "the move must dismiss the window's menu"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(app),
+        "the keyboard must return to the window"
+    );
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// Once a pan has dismissed a tray menu, nothing of its grab is left to
+/// refuse the next client's menu.
+#[test]
+fn a_windows_menu_opens_after_a_pan_dismissed_a_tray_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let bid = f.add_client();
+    let wid = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, window) = window_at_600_400(&mut f, wid, "app");
+    let (bar, tray_menu) = open_tray_menu(&mut f, bid, &device);
+
+    pointer_to_screen(&mut f, &device, Point::from((300.0, 800.0)));
+    press(&mut f, &device, BTN_LEFT);
+    pointer_to_screen(&mut f, &device, Point::from((250.0, 800.0)));
+    release(&mut f, &device, BTN_LEFT);
+    f.double_roundtrip(bid);
+    f.state().with_output_state(|os| {
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+    });
+    pointer_to_screen(&mut f, &device, Point::from((800.0, 550.0)));
+    press(&mut f, &device, BTN_RIGHT);
+    release(&mut f, &device, BTN_RIGHT);
+    f.double_roundtrip(wid);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "test setup bug: the click must focus the window"
+    );
+
+    let menu = open_grabbed_popup(&mut f, wid, &surface, 2);
+    assert!(
+        !f.client(wid).popup(&menu).popup_done,
+        "the window's menu must open"
+    );
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(server_surface(&window)),
+        "the window's menu must hold the grab"
+    );
+
+    f.client(wid).popup(&menu).destroy();
+    f.client(bid).popup(&tray_menu).destroy();
+    f.client(bid).layer(&bar).layer_surface.destroy();
+    f.double_roundtrip(wid);
+    f.double_roundtrip(bid);
 }
