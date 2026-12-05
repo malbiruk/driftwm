@@ -14,7 +14,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use driftwm::config::{Action, BTN_LEFT, Direction};
 
 use crate::grabs::PanGrab;
-use crate::input::PointerGrabKind;
+use crate::input::{PointerGrabKind, PointerMotionKind};
 use crate::state::StageWindow;
 
 use super::client::{ClientId, PointerLog, PointerLogEvent};
@@ -359,8 +359,9 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
             .unwrap_or(false),
         "test setup bug: Super and the tip must start a pan grab"
     );
-    assert!(
-        f.state().last_device_motion_relative,
+    assert_eq!(
+        f.state().last_device_motion,
+        Some(PointerMotionKind::Relative),
         "test setup bug: the mouse's relative motion must leave the zero event \
          armed under the pen, or the warps hand smithay no focus to restore"
     );

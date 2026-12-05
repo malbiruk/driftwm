@@ -1,6 +1,7 @@
 //! Compositor state constructor. Wires every smithay protocol state,
 //! creates the seat, and initializes all runtime bookkeeping fields.
 
+use crate::input::PointerDevices;
 use driftwm::protocols::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::{
     desktop::{PopupManager, Space},
@@ -409,7 +410,8 @@ impl DriftWm {
             last_animation_tick: Instant::now(),
             last_pointer_delivery: None,
             last_pointer_under: None,
-            last_device_motion_relative: false,
+            last_device_motion: None,
+            pointer_devices: PointerDevices::default(),
             armed_constraint: None,
             hover_viewport: None,
             hover_follows_camera: true,

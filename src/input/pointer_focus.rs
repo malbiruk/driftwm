@@ -20,6 +20,7 @@ use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use super::constraint::{activate_constraint, deactivate_constraint, find_constraint};
 use super::hit_test::{DecoTarget, HitKind, PinnedChrome};
 use super::window_origin_for_surface;
+use super::zero_relative_motion_armed;
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PointerOver, StageWindow};
 
@@ -475,7 +476,7 @@ impl DriftWm {
     /// raw event, after which relative deltas read as near zero. The zero
     /// relative motion keeps the frame on the relative device.
     ///
-    /// Gated on `last_device_motion_relative`: with only absolute devices a
+    /// Gated on [`zero_relative_motion_armed`]: with only absolute devices a
     /// relative event first would teach the client the wrong mode. The focus
     /// passed is the record `dispatch_pointer_motion` just wrote (pen filtering
     /// included), because smithay's `relative_motion` overwrites
@@ -492,7 +493,7 @@ impl DriftWm {
         utime: u64,
     ) {
         self.dispatch_pointer_motion(under, location, serial, (utime / 1000) as u32);
-        if !self.last_device_motion_relative {
+        if !zero_relative_motion_armed(self.last_device_motion, self.pointer_devices) {
             return;
         }
         let focus = self.last_pointer_under.clone();

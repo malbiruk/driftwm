@@ -33,7 +33,7 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
-        input::Libinput,
+        input::{Device, DeviceCapability, Libinput},
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
@@ -45,6 +45,7 @@ use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 use crate::backend::Backend;
 use crate::backend::cvt;
 use crate::backend::gamma::{GammaProps, set_gamma_for_crtc_legacy};
+use crate::input::{PointerDevices, PointerMotionKind, pointer_motion_kind};
 use crate::render::OutputRenderElements;
 use crate::state::DriftWm;
 use driftwm::config::OutputMode as ConfigOutputMode;
@@ -491,6 +492,58 @@ impl<S: EventSource<Ret = ()>> EventSource for LibinputBatches<S> {
     }
 }
 
+/// Keeps `input_devices` and the pointer-device counts in step with libinput.
+/// Lives here rather than in the generic device-added path: the nested backend
+/// posts a virtual pointer there that cannot be told relative from absolute.
+fn track_libinput_device(data: &mut DriftWm, event: &mut InputEvent<LibinputInputBackend>) {
+    match event {
+        InputEvent::DeviceAdded { device } => {
+            data.configure_libinput_device(device);
+            data.input_devices.push(device.clone());
+            if device.has_capability(DeviceCapability::Pointer) {
+                let kind = libinput_pointer_kind(device);
+                tracing::info!(
+                    "Pointer device {}: {}",
+                    device.name(),
+                    match kind {
+                        Some(PointerMotionKind::Relative) => "relative",
+                        Some(PointerMotionKind::Absolute) => "absolute",
+                        None => "moves nothing, not counted",
+                    }
+                );
+            }
+        }
+        InputEvent::DeviceRemoved { device } => {
+            data.input_devices.retain(|d| d != device);
+        }
+        _ => return,
+    }
+    data.pointer_devices = count_pointer_devices(&data.input_devices);
+}
+
+fn libinput_pointer_kind(device: &Device) -> Option<PointerMotionKind> {
+    pointer_motion_kind(
+        device.has_capability(DeviceCapability::Pointer),
+        device.config_accel_is_available(),
+        device.config_calibration_has_matrix(),
+    )
+}
+
+/// Recounted from the whole list rather than adjusted per event, so a failed
+/// add, a device reported twice, or a VT switch that removes and re-adds
+/// everything cannot leave the counts off.
+fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
+    let mut counts = PointerDevices::default();
+    for device in devices {
+        match libinput_pointer_kind(device) {
+            Some(PointerMotionKind::Relative) => counts.relative += 1,
+            Some(PointerMotionKind::Absolute) => counts.absolute += 1,
+            None => {}
+        }
+    }
+    counts
+}
+
 pub fn init_udev(
     event_loop: &mut EventLoop<'static, DriftWm>,
     data: &mut DriftWm,
@@ -703,16 +756,7 @@ pub fn init_udev(
     event_loop
         .handle()
         .insert_source(libinput_backend, |batch, _, data| {
-            data.process_input_batch(batch, |data, event| match event {
-                InputEvent::DeviceAdded { device } => {
-                    data.configure_libinput_device(device);
-                    data.input_devices.push(device.clone());
-                }
-                InputEvent::DeviceRemoved { device } => {
-                    data.input_devices.retain(|d| d != device);
-                }
-                _ => {}
-            });
+            data.process_input_batch(batch, track_libinput_device);
         })?;
 
     // Store session on state so keyboard handler can call change_vt()

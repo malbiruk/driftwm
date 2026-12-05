@@ -143,6 +143,7 @@ use smithay::reexports::drm::control::crtc;
 use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
+use crate::input::{PointerDevices, PointerMotionKind};
 use driftwm::canvas::{MomentumState, ViewVelocity};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 
@@ -1190,11 +1191,16 @@ pub struct DriftWm {
     /// from. `relative_motion` sets that too, but with the same focus, so the
     /// shadow stays exact.
     pub last_pointer_under: Option<(FocusTarget, Point<f64, Logical>)>,
-    /// Whether the last motion a pointer device reported was relative; gates
-    /// the zero relative motion in
-    /// [`DriftWm::dispatch_compositor_pointer_motion`]. A pen leaves it alone:
-    /// a client that takes the tool gets no `wl_pointer` from the pen.
-    pub last_device_motion_relative: bool,
+    /// The kind of the last motion a pointer device reported, `None` before
+    /// the first; read by [`crate::input::zero_relative_motion_armed`] to gate the zero
+    /// relative motion in [`DriftWm::dispatch_compositor_pointer_motion`]. A
+    /// pen leaves it alone: a client that takes the tool gets no `wl_pointer`
+    /// from the pen.
+    pub last_device_motion: Option<PointerMotionKind>,
+    /// The pointer devices in `input_devices` by kind, for the no-motion-yet
+    /// decision. Kept by the udev backend; plain data, so tests set it
+    /// directly. The nested backend has none.
+    pub pointer_devices: PointerDevices,
     /// The surface whose constraint [`DriftWm::maybe_activate_pointer_constraint`]
     /// last armed, for the pull to release. Recorded rather than found by
     /// walking up from focus: a destroyed subsurface is cut from its parent first.

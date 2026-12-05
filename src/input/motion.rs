@@ -15,6 +15,55 @@ use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_out
 use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
 
+/// How a pointer device reports motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PointerMotionKind {
+    Relative,
+    Absolute,
+}
+
+/// The pointer devices present, by the kind of motion they report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PointerDevices {
+    pub(crate) relative: usize,
+    pub(crate) absolute: usize,
+}
+
+/// Classifies a libinput device from what it reports. Calibration is checked
+/// before acceleration: a device with both relative and absolute axes can post
+/// absolute motion, and only absolute-capable ones carry a calibration matrix.
+/// A pointer with neither (a keyboard node with a wheel) never moves.
+pub(crate) fn pointer_motion_kind(
+    pointer: bool,
+    accel: bool,
+    calibration: bool,
+) -> Option<PointerMotionKind> {
+    if !pointer {
+        return None;
+    }
+    if calibration {
+        Some(PointerMotionKind::Absolute)
+    } else if accel {
+        Some(PointerMotionKind::Relative)
+    } else {
+        None
+    }
+}
+
+/// Whether compositor-made pointer motion carries a zero relative motion. An
+/// absolute-only setup must never see a relative event first, but before any
+/// device has moved, relative pointers alone are enough to say the client's
+/// device is relative.
+pub(crate) fn zero_relative_motion_armed(
+    last_device_motion: Option<PointerMotionKind>,
+    devices: PointerDevices,
+) -> bool {
+    match last_device_motion {
+        Some(kind) => kind == PointerMotionKind::Relative,
+        None => devices.relative > 0 && devices.absolute == 0,
+    }
+}
+
 /// The pick an absolute motion dispatched to, and the canvas position it was
 /// made at.
 pub(crate) type DispatchedMotion = (
@@ -136,7 +185,7 @@ impl DriftWm {
         // Real pointer motion restores the cursor that touch input hid.
         self.cursor.hidden_by_touch = false;
         self.pointer_pen = None;
-        self.last_device_motion_relative = false;
+        self.last_device_motion = Some(PointerMotionKind::Absolute);
         let output = match self.active_output() {
             Some(o) => o,
             None => return,
@@ -213,7 +262,7 @@ impl DriftWm {
         // Real pointer motion restores the cursor that touch input hid.
         self.cursor.hidden_by_touch = false;
         self.pointer_pen = None;
-        self.last_device_motion_relative = true;
+        self.last_device_motion = Some(PointerMotionKind::Relative);
         // When locked, pointer only targets the lock surface
         if self.session_lock.is_locked() {
             let Some(output) = self.active_output() else {
@@ -602,5 +651,79 @@ mod hot_corner_tests {
             Some(HotCorner::TopRight)
         );
         assert_eq!(latched, Some(HotCorner::TopRight));
+    }
+}
+
+#[cfg(test)]
+mod pointer_kind_tests {
+    use super::{
+        PointerDevices, PointerMotionKind, pointer_motion_kind, zero_relative_motion_armed,
+    };
+
+    #[test]
+    fn a_mouse_is_relative() {
+        assert_eq!(
+            pointer_motion_kind(true, true, false),
+            Some(PointerMotionKind::Relative)
+        );
+    }
+
+    #[test]
+    fn a_calibratable_pointer_is_absolute_even_with_acceleration() {
+        assert_eq!(
+            pointer_motion_kind(true, false, true),
+            Some(PointerMotionKind::Absolute)
+        );
+        assert_eq!(
+            pointer_motion_kind(true, true, true),
+            Some(PointerMotionKind::Absolute)
+        );
+    }
+
+    #[test]
+    fn a_pointer_that_cannot_move_is_not_counted() {
+        assert_eq!(pointer_motion_kind(true, false, false), None);
+    }
+
+    #[test]
+    fn a_device_without_the_pointer_capability_is_not_counted() {
+        assert_eq!(pointer_motion_kind(false, true, false), None);
+        assert_eq!(pointer_motion_kind(false, false, true), None);
+        assert_eq!(pointer_motion_kind(false, true, true), None);
+    }
+
+    fn devices(relative: usize, absolute: usize) -> PointerDevices {
+        PointerDevices { relative, absolute }
+    }
+
+    #[test]
+    fn before_any_motion_only_relative_pointers_arm_it() {
+        let armed = |r, a| zero_relative_motion_armed(None, devices(r, a));
+        assert!(!armed(0, 0));
+        assert!(armed(1, 0));
+        assert!(armed(2, 0));
+        assert!(!armed(0, 1));
+        assert!(!armed(1, 1));
+        assert!(!armed(3, 1));
+    }
+
+    #[test]
+    fn a_relative_motion_arms_it_whatever_devices_are_present() {
+        for (r, a) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (3, 1)] {
+            assert!(zero_relative_motion_armed(
+                Some(PointerMotionKind::Relative),
+                devices(r, a)
+            ));
+        }
+    }
+
+    #[test]
+    fn an_absolute_motion_disarms_it_whatever_devices_are_present() {
+        for (r, a) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (3, 1)] {
+            assert!(!zero_relative_motion_armed(
+                Some(PointerMotionKind::Absolute),
+                devices(r, a)
+            ));
+        }
     }
 }
