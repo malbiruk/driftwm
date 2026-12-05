@@ -721,6 +721,81 @@ fn a_left_press_on_a_stand_ins_bar_still_grabs_it_at_once() {
     f.state().dismiss_suspended(sid);
 }
 
+/// A stand-in's close button takes the press, and the window the dismissal
+/// uncovers under the pointer must not get the release of it.
+#[test]
+fn closing_a_stand_in_over_a_window_sends_that_window_no_release() {
+    let (mut f, id, _) = browser("", 1.0);
+    // 400x200 over the browser's lower part: the bar's close button covers
+    // x in [367, 392), y in [75, 100), on the browser's content.
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        Point::from((0, 100)),
+        Size::from((400, 200)),
+        "s",
+        "S",
+    );
+    hold_view(&mut f, 1.0);
+    let close = Point::from((380.0, 88.0));
+    assert!(
+        matches!(
+            f.state().decoration_under(close),
+            Some((DecoTarget::Suspended(_), DecorationHit::CloseButton))
+        ),
+        "test setup bug: the pointer must rest on the stand-in's close button"
+    );
+    pointer_to(&mut f, &FakeDevice::mouse(), close);
+    f.double_roundtrip(id);
+    f.client(id).state.pointer_buttons.clear();
+
+    click(&mut f, BTN_LEFT);
+
+    assert!(
+        f.state().find_suspended(sid).is_none(),
+        "the close button must dismiss the stand-in"
+    );
+    assert_eq!(
+        client_buttons(&mut f, id),
+        Vec::new(),
+        "the window never saw the press, so it must not get the release"
+    );
+}
+
+/// A server title bar's close button takes the press; a release carried onto
+/// another window must not reach it.
+#[test]
+fn a_release_carried_off_a_server_close_button_reaches_no_window() {
+    let mut f = Fixture::with_config(config(""));
+    f.add_output(1, (1920, 1080));
+    let (_, app) = window_at(&mut f, "app", (100, 200));
+    give_ssd(&mut f, &app);
+    let (other_id, _) = window_at(&mut f, "other", (700, 200));
+    hold_view(&mut f, 1.0);
+    let bar = f.state().config.decorations.title_bar_height as f64;
+    // The close button sits 8 px in from the right edge of the bar.
+    let close = Point::from((100.0 + 400.0 - 20.0, 200.0 - bar / 2.0));
+    assert!(
+        matches!(
+            f.state().decoration_under(close),
+            Some((DecoTarget::Client(_), DecorationHit::CloseButton))
+        ),
+        "test setup bug: the pointer must rest on the app's close button"
+    );
+    pointer_to(&mut f, &FakeDevice::mouse(), close);
+    f.double_roundtrip(other_id);
+    f.client(other_id).state.pointer_buttons.clear();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    pointer_to(&mut f, &FakeDevice::mouse(), Point::from((900.0, 350.0)));
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+
+    assert_eq!(
+        client_buttons(&mut f, other_id),
+        Vec::new(),
+        "the other window never saw the press, so it must not get the release"
+    );
+}
+
 /// A press held back when the session locks is dropped, so the release lost
 /// to the lock screen leaves nothing to deliver or drag afterwards.
 #[test]

@@ -511,6 +511,9 @@ impl DriftWm {
             // never leaking to a window/layer beneath. Modifier bindings that
             // aren't window move/resize pass through (bindings beat chrome).
             if self.try_suspended_button(&pointer, pos, button, serial, mods) {
+                // Any grab it started is focus-less on this button, so the
+                // release still ends it.
+                self.swallowed_buttons.insert(button);
                 return;
             }
 
@@ -552,9 +555,13 @@ impl DriftWm {
                     let is_widget = applied.as_ref().is_some_and(|r| r.is_widget());
                     let immovable = applied.as_ref().is_some_and(|r| r.widget_is_immovable());
 
+                    // Every arm that returns consumed the press, so no client
+                    // gets its release either; the grabs they start are
+                    // focus-less on this button, so the release still ends them.
                     if button == config::BTN_LEFT {
                         match hit {
                             DecorationHit::CloseButton => {
+                                self.swallowed_buttons.insert(button);
                                 window.send_close();
                                 return;
                             }
@@ -566,11 +573,13 @@ impl DriftWm {
                                     && prev_id == surface_id
                                     && now.duration_since(prev_time) < Duration::from_millis(300)
                                 {
+                                    self.swallowed_buttons.insert(button);
                                     self.raise_and_focus(&window, serial);
                                     self.decoration_toggle_fit(&window);
                                     return;
                                 }
                                 self.last_titlebar_click = Some((now, surface_id));
+                                self.swallowed_buttons.insert(button);
 
                                 // Focus + raise (with modal redirect) + start move grab.
                                 // Alt+drag on the titlebar moves a single window;
@@ -614,6 +623,7 @@ impl DriftWm {
                                 return;
                             }
                             DecorationHit::ResizeBorder(edge) if !immovable => {
+                                self.swallowed_buttons.insert(button);
                                 self.raise_and_focus(&window, serial);
                                 // Edge-drag on the SSD border has no modifier
                                 // context, so it follows the config flag.
@@ -1566,6 +1576,9 @@ impl DriftWm {
                 .wl_surface()
                 .and_then(|s| config::applied_rule(&s))
                 .is_some_and(|r| r.widget_is_immovable());
+            // Chrome consumes the press, so no client gets its release; the
+            // grabs below are focus-less on this button, so it still ends them.
+            self.swallowed_buttons.insert(button);
             match hit {
                 DecorationHit::CloseButton => window.send_close(),
                 DecorationHit::TitleBar if !immovable => {
