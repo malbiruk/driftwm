@@ -83,11 +83,14 @@ fn move_the_mouse(f: &mut Fixture, id: ClientId, log: &PointerLog) {
     log.clear();
 }
 
-/// Pan one step right and tick the flight home, with a loop iteration after
-/// every tick, so each step of the camera reaches the client.
 fn pan_the_camera(f: &mut Fixture, id: ClientId) {
-    f.state()
-        .execute_action(&Action::PanViewport(Direction::Right));
+    pan_the_camera_towards(f, id, Direction::Right);
+}
+
+/// Pan one step and tick the flight home, with a loop iteration after every
+/// tick, so each step of the camera reaches the client.
+fn pan_the_camera_towards(f: &mut Fixture, id: ClientId, direction: Direction) {
+    f.state().execute_action(&Action::PanViewport(direction));
     tick_the_flight_home(f, id);
 }
 
@@ -383,21 +386,21 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
     );
 }
 
+/// With only absolute devices the client sees absolute raw motion either way,
+/// and a relative event first would teach it the wrong mode. The pans go back
+/// and forth so the cursor stays on the window.
 #[test]
-fn a_camera_pan_after_only_absolute_motion_carries_no_relative_motion() {
+fn the_zero_relative_motion_follows_whether_the_last_device_motion_was_relative() {
     let mut f = Fixture::new();
     let s = cursor_on_a_window(&mut f);
 
-    pan_the_camera(&mut f, s.id);
+    pan_the_camera_towards(&mut f, s.id, Direction::Right);
+    assert_no_relative_motion(&s.log, "a pan after only absolute motion");
 
-    assert_no_relative_motion(&s.log, "a camera pan");
-}
-
-#[test]
-fn an_absolute_motion_after_a_relative_one_leaves_a_camera_pan_without_relative_motion() {
-    let mut f = Fixture::new();
-    let s = cursor_on_a_window(&mut f);
     move_the_mouse(&mut f, s.id, &s.log);
+    pan_the_camera_towards(&mut f, s.id, Direction::Left);
+    assert_each_position_carries_a_zero_relative_motion(&s.log, "a pan after a relative motion");
+
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     pointer_to(
         &mut f,
@@ -406,10 +409,8 @@ fn an_absolute_motion_after_a_relative_one_leaves_a_camera_pan_without_relative_
     );
     f.roundtrip(s.id);
     s.log.clear();
-
-    pan_the_camera(&mut f, s.id);
-
-    assert_no_relative_motion(&s.log, "a camera pan");
+    pan_the_camera_towards(&mut f, s.id, Direction::Right);
+    assert_no_relative_motion(&s.log, "a pan after an absolute motion");
 }
 
 /// The device path sends its own relative motion, so a zero one beside it
