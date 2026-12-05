@@ -176,8 +176,9 @@ pub(super) fn finite_non_negative(
 
 pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
     let hex = s.strip_prefix('#')?;
-    // The slices below are byte offsets, which a multi-byte character straddles.
-    if !hex.is_ascii() {
+    // The slices below are byte offsets, which a multi-byte character straddles,
+    // and `from_str_radix` takes a leading `+` in each pair.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     match hex.len() {
@@ -921,6 +922,27 @@ mod tests {
             assert_eq!(parse_color(s), None, "input: {s}");
         }
         assert_eq!(parse_color("#aabbcc"), Some([0xaa, 0xbb, 0xcc, 0xff]));
+    }
+
+    #[test]
+    fn parse_color_rejects_a_sign_inside_a_pair() {
+        for s in ["#+f+f+f", "#-f-f-f", "#+f+f+f+f", "#-0-0-0-0"] {
+            assert_eq!(parse_color(s), None, "input: {s}");
+        }
+    }
+
+    #[test]
+    fn parse_color_accepts_six_and_eight_hex_digits_in_either_case() {
+        let cases = [
+            ("#000000", [0x00, 0x00, 0x00, 0xff]),
+            ("#ffffff", [0xff, 0xff, 0xff, 0xff]),
+            ("#AaBbCc", [0xaa, 0xbb, 0xcc, 0xff]),
+            ("#12345678", [0x12, 0x34, 0x56, 0x78]),
+            ("#DEADbeef", [0xde, 0xad, 0xbe, 0xef]),
+        ];
+        for (s, rgba) in cases {
+            assert_eq!(parse_color(s), Some(rgba), "input: {s}");
+        }
     }
 
     #[test]
