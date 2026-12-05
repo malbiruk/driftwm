@@ -2588,9 +2588,12 @@ fn csd_flag_round_trips_through_session() {
         "the file records the CSD-origin stand-in"
     );
 
-    // A fresh compositor materializes it CSD-origin: the flag rides on the
-    // entry, not the restoring config.
-    let mut f = Fixture::with_config(config_restore(true));
+    // A fresh compositor whose default leaves decorations to the compositor
+    // still materializes it CSD-origin: the flag rides on the entry, not the
+    // restoring config.
+    let mut f = Fixture::with_config(config(
+        "[session]\nrestore_windows = true\n[decorations]\ndefault_mode = \"minimal\"\n",
+    ));
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(path.clone());
     f.state().load_session();
