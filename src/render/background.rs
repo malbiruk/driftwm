@@ -961,8 +961,11 @@ fn references_velocity(src: &str) -> bool {
 ///
 /// Every whole-word `uniform` is tried, since the word also turns up in
 /// comments ahead of the real declarations. Comments and preprocessor lines
-/// are not skipped: a declaration there still counts, which costs at worst
-/// some redraws.
+/// are not skipped, so a declaration there still counts. For most names that
+/// costs some redraws, but a commented-out `u_camera` makes a shader that
+/// ignores the camera eligible for chunk baking, where it scrolls with the
+/// canvas, and a commented-out `sampler2D tex` refuses a shader that has no
+/// `texture` set.
 fn references_uniform(src: &str, type_: &str, name: &str) -> bool {
     src.match_indices("uniform").any(|(at, word)| {
         let rest = &src[at + word.len()..];
@@ -990,7 +993,16 @@ fn declares<'a>(mut tokens: impl Iterator<Item = &'a str>, type_: &str, name: &s
         }
         let mut next = tokens.next();
         if next == Some("[") {
-            tokens.by_ref().find(|&t| t == "]");
+            // A size left open ends with its declaration, or where the next
+            // one starts; unbounded, a run of open ones would each rescan the
+            // rest of the source.
+            if tokens
+                .by_ref()
+                .find(|&t| matches!(t, "]" | ";" | "uniform"))
+                != Some("]")
+            {
+                return false;
+            }
             next = tokens.next();
         }
         if next != Some(",") {
@@ -1159,16 +1171,85 @@ mod tests {
         ));
     }
 
-    /// The word `uniform` turns up in this shader's header comment, ahead of
-    /// the declarations it really makes.
+    /// The word `uniform` turns up in a header comment, ahead of the
+    /// declarations the shader really makes.
     #[test]
-    fn a_shipped_shader_with_uniform_in_a_comment_declares_its_uniforms() {
-        let src = include_str!("../../extras/wallpapers/textured/mirrored_parallax.glsl");
+    fn a_shader_with_uniform_in_a_comment_declares_its_uniforms() {
+        let src = "// `tex` is the image; no alpha uniform is needed.\n\
+                   precision highp float;\n\
+                   uniform sampler2D tex;\n\
+                   uniform vec2 u_camera;\n\
+                   uniform vec2 u_output_size;\n";
         assert!(references_uniform(src, "sampler2D", "tex"));
         assert!(references_uniform(src, "vec2", "u_camera"));
         assert!(references_uniform(src, "vec2", "u_output_size"));
-        assert!(references_uniform(src, "vec2", "u_texture_size"));
         assert!(!references_uniform(src, "float", "u_time"));
+    }
+
+    #[test]
+    fn uniform_counts_only_as_a_whole_word() {
+        assert!(!references_uniform(
+            "myuniform float u_time;",
+            "float",
+            "u_time"
+        ));
+        assert!(!references_uniform(
+            "uniformfloat u_time;",
+            "float",
+            "u_time"
+        ));
+    }
+
+    /// `float b[3], u_time;` after the broken declaration is a plain global.
+    #[test]
+    fn an_array_size_left_open_ends_with_its_declaration() {
+        let src = "uniform float a[2;\nfloat b[3], u_time;";
+        assert!(!references_uniform(src, "float", "u_time"));
+    }
+
+    #[test]
+    fn hostile_sources_read_without_panicking() {
+        for src in [
+            "",
+            "uniform",
+            "uniform float u_time[",
+            "uniform float u_time[2",
+            "é uniform ü float u_time;",
+            "uniformé float u_time;",
+            "éuniform float u_time;",
+            "uniform\u{2003}float\u{2003}u_time;",
+            "uniform float 名前, u_time;",
+            "uniform float u_time[名前], u_zoom;",
+        ] {
+            references_uniform(src, "float", "u_time");
+            references_uniform(src, "float", "u_zoom");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn any_source_reads_without_panicking(src in proptest::prelude::any::<String>()) {
+            references_uniform(&src, "float", "u_time");
+            references_velocity(&src);
+        }
+
+        /// Sources built from the parser's own tokens, multi-byte text mixed
+        /// in, reach the declarator and array arms far more often than
+        /// arbitrary strings do.
+        #[test]
+        fn token_soup_reads_without_panicking(
+            parts in proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "uniform", " ", "\t", "\n", "float", "vec2", "highp", "u_time",
+                    "u_camera", "[", "]", ",", ";", "2", "é", "名", "//", "\u{2003}",
+                ]),
+                0..64,
+            )
+        ) {
+            let src = parts.concat();
+            references_uniform(&src, "float", "u_time");
+            references_uniform(&src, "vec2", "u_camera");
+        }
     }
 
     #[test]
