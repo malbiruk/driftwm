@@ -1447,6 +1447,94 @@ fn a_pan_taking_over_from_another_pan_still_holds_the_camera() {
     release(&mut f, &mouse, BTN_LEFT);
 }
 
+/// Momentum that auto-launches under a pan held still cannot tick, since the
+/// hand holds the camera, so it is no animation: counted as one, it would keep
+/// the output rendering every frame for as long as the button stays down. A
+/// hand that moves on and lets go still flings.
+#[test]
+fn momentum_under_a_pan_held_still_is_no_animation() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((600.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    assert!(
+        f.state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<PanGrab>())
+            .unwrap_or(false),
+        "precondition: a press on empty canvas starts a PanGrab"
+    );
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_000);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 1_010);
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    assert_ne!(
+        output_state(&output).momentum.velocity,
+        Point::from((0.0, 0.0)),
+        "precondition: momentum auto-launched under the still hand"
+    );
+
+    assert!(
+        !f.state().output_has_active_animations(&output),
+        "momentum the hand holds back is no animation"
+    );
+
+    // The auto-launch spent the tracked samples, so only motion after it flings.
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 2_000);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((40.0, 0.0)), 2_010);
+    release(&mut f, &mouse, BTN_LEFT);
+    let released_at = f.state().camera();
+    assert!(comes_to_rest(&mut f, &output), "the fling comes to rest");
+    assert_ne!(
+        f.state().camera(),
+        released_at,
+        "after coasting the camera on"
+    );
+}
+
+/// A burst on a second output takes over the pending auto-launch, so a burst
+/// just before it on the first never launches. If that first output was
+/// coasting, its burst stopped the coast and left the velocity behind, and
+/// nothing ticks that velocity any more: it is no animation either.
+#[test]
+fn a_coast_stopped_by_a_burst_whose_launch_another_output_took_is_no_animation() {
+    let mut f = Fixture::new();
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1280, 720));
+
+    pan_burst(&mut f, &out1, 0);
+    f.state().launch_momentum_on(&out1);
+    assert!(coasting(&out1), "precondition: the first output coasts");
+
+    pan_burst(&mut f, &out1, 100);
+    pan_burst(&mut f, &out2, 105);
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    assert!(
+        coasting(&out2),
+        "precondition: the second output's burst took the auto-launch"
+    );
+    assert!(
+        !coasting(&out1),
+        "precondition: the first output's burst stopped its coast"
+    );
+    assert_ne!(
+        output_state(&out1).momentum.velocity,
+        Point::from((0.0, 0.0)),
+        "precondition: and left its velocity behind"
+    );
+
+    assert!(
+        !f.state().output_has_active_animations(&out1),
+        "a velocity nothing ticks is no animation"
+    );
+}
+
 /// A fullscreen window is parked at its output's camera; a drag that outlives
 /// the entry must not slide it off. Motion after the park leaves both the
 /// camera and the window exactly where the park put them, a release banks no

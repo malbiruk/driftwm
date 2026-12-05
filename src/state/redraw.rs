@@ -8,7 +8,7 @@
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::Logical;
+use smithay::utils::{Logical, Point};
 
 use super::{DriftWm, output_logical_size, output_state};
 
@@ -125,8 +125,11 @@ impl DriftWm {
                 os.camera_target.is_some()
                     || os.zoom_target.is_some()
                     || os.edge_pan_velocity.is_some()
-                    || os.momentum.velocity.x != 0.0
-                    || os.momentum.velocity.y != 0.0,
+                    // Only a coast the hand has let go of ticks; any other
+                    // velocity is stale and would never decay.
+                    || (os.momentum.coasting
+                        && !os.panning
+                        && os.momentum.velocity != Point::from((0.0, 0.0))),
                 os.view_velocity.is_moving(),
                 os.camera,
                 os.zoom,
