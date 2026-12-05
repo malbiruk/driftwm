@@ -455,7 +455,9 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   `UnusedEvent`.
 - Because the iterator pops libinput's queue while the callback runs, events
   libinput queues *during* handling (a send-events change) are delivered in
-  the same readiness. A wrapper that collects first must loop to keep that.
+  the same readiness. A wrapper that collects first must pass again to keep
+  that, and bound its passes: each pass's `dispatch()` also reads fresh fd
+  data, so a device reporting faster than handling never lets it finish.
 - **libinput (1.30) posts a removed device's synthetic releases and its
   `DeviceRemoved` within one `libinput_dispatch`, releases first**:
   `evdev_device_dispatch` handles a read's `-ENODEV` (a revoked fd: logind on
@@ -471,10 +473,16 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   `unregister(&mut self, &mut Poll)`, all `-> calloop::Result<()>`; defaults:
   `const NEEDS_EXTRA_LIFECYCLE_EVENTS = false`, `before_sleep() ->
   calloop::Result<Option<(Readiness, Token)>>` (`Ok(None)`),
-  `before_handle_events(&mut self, EventIterator<'_>)` (no-op). A wrapper
-  delegates all of them the way calloop's own `impl EventSource for Box<T>`
-  does. `Poll`, `Readiness`, `Token`, `TokenFactory`, `PostAction`,
-  `EventIterator` are at the crate root.
+  `before_handle_events(&mut self, EventIterator<'_>)` (no-op). calloop's own
+  `impl EventSource for Box<T>` shows a full delegation. `Poll`, `Readiness`,
+  `Token`, `TokenFactory`, `PostAction`, `EventIterator` are at the crate root.
+- **Asking calloop for another turn**: with `NEEDS_EXTRA_LIFECYCLE_EVENTS =
+  true`, `before_sleep` runs every loop iteration; returning
+  `Ok(Some((readiness, token)))` makes calloop poll with a zero timeout and
+  dispatch that synthetic event first (`loop_logic.rs` ~445-512), after the
+  other sources and the `run` closure have had their turn. The token must be
+  one the source accepts: for the libinput source, the token poll delivered
+  to `process_events`. `LibinputBatches` (`src/backend/udev.rs`) uses this.
 - `input` 0.10 `Device` equality compares the raw `libinput_device` pointer,
   so the device of an event and of its `DeviceRemoved` compare equal. The crate
   has no safe peek at libinput's queue (`libinput_next_event_type`).
