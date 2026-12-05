@@ -565,9 +565,10 @@ fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
 /// `dispatch` would read device fds and pull in real input this drops. The
 /// rest of the queue is dropped: the initial lid/tablet-mode toggles are not
 /// handled, and a tool already in proximity loses its initial proximity and
-/// tip, so clients learn of it only once it is lifted and set down again. That
-/// loss is accepted: this runs before the connector scan, so no output exists
-/// yet to map the tool to. Collected before handling, since
+/// tip. Its motion still drives the pointer, but tablet-protocol clients learn
+/// of the tool only once it leaves hover range and comes back. That loss is
+/// accepted: this runs before the connector scan, so no output exists yet to
+/// map the tool to. Collected before handling, since
 /// configuring a device can queue events that belong to the source's first
 /// readiness.
 fn take_startup_devices(libinput: &mut Libinput) -> Vec<InputEvent<LibinputInputBackend>> {
@@ -1102,8 +1103,9 @@ pub fn init_udev(
     Ok(UdevDevice(device))
 }
 
-/// Lights the connectors that appeared since the last scan, or whose mode list
-/// changed, and tears down the ones that left, then tells output-management
+/// Lights the connectors that appeared since the last scan, and an unlit one
+/// whose mode list changed (a lit one keeps its mode, with a warning if the new
+/// list lacks it), tears down the ones that left, then tells output-management
 /// clients. Takes the device, not its `RefCell`: both callers already hold the
 /// borrow, and a second would panic.
 fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
