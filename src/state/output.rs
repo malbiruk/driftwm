@@ -286,12 +286,9 @@ impl DriftWm {
 
         // The pointer unset below would end a menu's grab without dismissing the
         // menu or clearing its record, on whichever output the menu is open.
-        // Once torn down, the unset has no keyboard grab to hand back, so the
-        // keyboard is re-derived here instead.
-        if self.popup_grab.is_some() {
-            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        let menu_dismissed = self.popup_grab.is_some();
+        if menu_dismissed {
             self.tear_down_popup_grab();
-            self.update_keyboard_focus(serial);
         }
 
         // Grabs (move/resize/pan/navigate) clone the Output and keep mutating its
@@ -320,6 +317,17 @@ impl DriftWm {
             .insert(output.name(), (camera, zoom));
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
+        // The torn-down grab left the keyboard where it was, so the pointer
+        // unset had none to hand back. Re-derived once this output's lock
+        // surface is gone, so it cannot be the pick.
+        if menu_dismissed {
+            if self.session_lock.is_locked() {
+                self.focus_lock_surface();
+            } else {
+                let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                self.update_keyboard_focus(serial);
+            }
+        }
         self.redraws_needed.remove(output);
         self.stop_awaiting_lock_frame(output);
 

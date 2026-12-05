@@ -2516,3 +2516,45 @@ fn a_lock_surface_for_a_removed_output_does_not_evict_the_survivors_prompt() {
         "the orphaned surface must not be recorded on any output"
     );
 }
+
+/// A menu still grabbed when the session locks is dismissed by an unplug, and
+/// the keyboard ends on a lock surface that stays, not on the one leaving
+/// with its monitor.
+#[test]
+fn an_unplug_dismissing_a_menu_under_a_lock_leaves_the_keyboard_on_a_staying_lock_surface() {
+    let mut f = Fixture::new();
+    // The lock is never released, so its surfaces stay recorded.
+    f.skip_baseline_check();
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", (400, 300));
+    let popup = f.client(id).create_popup(&parent);
+    let menu = popup.surface.clone();
+    popup.commit();
+    f.roundtrip(id);
+    let popup = f.client(id).popup(&menu);
+    popup.grab(1);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    let leaving = confirm_lock(&mut f, locker, &out2);
+    let staying = confirm_lock(&mut f, locker, &out1);
+    assert!(
+        f.state().popup_grab.is_some(),
+        "precondition: the lock left the menu's grab recorded"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(leaving),
+        "precondition: the leaving monitor's lock surface has the keyboard"
+    );
+
+    f.remove_output(&out2);
+
+    assert_eq!(keyboard_focus(&mut f), Some(staying));
+}
