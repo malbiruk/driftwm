@@ -847,7 +847,10 @@ impl TouchGrab<DriftWm> for ResizeGrab {
         // reset `cursor_status` — that field is client-owned and clobbering it
         // would lose the app's shape when the pointer next reappears.
         match &self.target {
-            ClusterMember::Client(_) => self.finalize(),
+            ClusterMember::Client(_) => {
+                self.finalize();
+                data.session_store_mark_dirty();
+            }
             ClusterMember::Suspended(id) => {
                 data.disarm_interactive_move(id);
                 data.session_store_mark_dirty();

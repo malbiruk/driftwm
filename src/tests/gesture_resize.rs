@@ -23,6 +23,7 @@ use smithay::wayland::compositor::with_states;
 use crate::grabs::ResizeState;
 use crate::state::StageWindow;
 
+use super::real::TempDir;
 use super::{
     Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized, config,
     fit_and_frame, map_window, seed_fit_and_fill, server_surface, window_by_app_id,
@@ -260,6 +261,42 @@ fn touch_gesture_resize_grows_client_and_stand_in_alike() {
         lift_finger(&mut f);
         f.state().dismiss_suspended(sid);
     }
+}
+
+/// A settled touch resize of a live client is durable session state, as a
+/// pointer resize is: its lift queues the write.
+#[test]
+fn a_touch_resize_of_a_client_queues_the_session_write_on_its_lift() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    // Without a path the mark-dirty sites all return early.
+    f.state().session_store.path = Some(tmp.path().join("session.json"));
+    let id = f.add_client();
+    map_window(&mut f, id, "c", (400, 300));
+    let window = window_by_app_id(&mut f, "c").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), INITIAL, true);
+
+    assert!(
+        start_touch_gesture_resize(&mut f, grab_point(), out),
+        "precondition: the touch gesture found the client under the fingers"
+    );
+    touch_motion(&mut f, drag_to());
+    f.double_roundtrip(id);
+    // The map, its focus and the resize's configures arm the write as well, so
+    // flush here: past this point only the lift can arm it again.
+    f.state().session_store_write_now();
+    assert!(!f.state().session_store_dirty());
+
+    lift_finger(&mut f);
+    assert!(
+        f.state().session_store_dirty(),
+        "the client's settled size is queued for the durable write"
+    );
+    // Cancel the debounce timer the lift armed; teardown would not catch it.
+    f.state().session_store_write_now();
 }
 
 /// A left-edge gesture resize keeps the client's opposite edge fixed: the grab
