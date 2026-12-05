@@ -29,7 +29,7 @@ use crate::state::{
 
 use super::real::TempDir;
 use super::relaunch::{begin_window, finish_window};
-use super::{Fixture, config, map_window, server_surface, window_by_app_id};
+use super::{Fixture, TICK, config, map_window, server_surface, window_by_app_id};
 
 /// The default config with `[session].restore_windows` set as asked.
 fn config_restore(on: bool) -> Config {
@@ -1072,6 +1072,179 @@ fn durable_camera_seeds_fresh_boot() {
     };
     assert_eq!(camera, Point::from((-1234.0, -5678.0)));
     assert_eq!(zoom, 0.75);
+}
+
+/// A fixture restoring cameras from the session file at `path`, loaded.
+fn camera_restoring(path: &std::path::Path) -> Fixture {
+    let mut f = Fixture::with_config(config_restore(false));
+    f.state().config.session.restore_camera = true;
+    f.state().session_store.path = Some(path.to_path_buf());
+    f.state().load_session();
+    f
+}
+
+fn park(output: &smithay::output::Output, view: SessionOutput) {
+    let mut os = crate::state::output_state(output);
+    os.camera = Point::from((view.camera[0], view.camera[1]));
+    os.camera_target = None;
+    os.zoom = view.zoom;
+    os.zoom_target = None;
+    os.zoom_animation_anchor = None;
+}
+
+fn view_of(output: &smithay::output::Output) -> SessionOutput {
+    let os = crate::state::output_state(output);
+    SessionOutput {
+        camera: [os.camera.x, os.camera.y],
+        zoom: os.zoom,
+    }
+}
+
+fn saved_view(path: &std::path::Path, name: &str) -> Option<SessionOutput> {
+    session::read(path).outputs.get(name).copied()
+}
+
+const VIEW_A: SessionOutput = SessionOutput {
+    camera: [-1234.0, -5678.0],
+    zoom: 0.75,
+};
+const VIEW_B: SessionOutput = SessionOutput {
+    camera: [2048.0, 512.0],
+    zoom: 0.5,
+};
+
+/// A monitor unplugged mid-session is saved at the view it was left at, not
+/// the one the file held at login, and the next login brings it back there.
+#[test]
+fn an_unplugged_monitor_is_saved_at_its_last_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let envelope = SessionEnvelope {
+        outputs: BTreeMap::from([("HEADLESS-2".to_string(), VIEW_A)]),
+        ..SessionEnvelope::empty()
+    };
+    session::write(&path, &envelope, false).unwrap();
+
+    {
+        let mut f = camera_restoring(&path);
+        f.add_output(1, (1920, 1080));
+        let out2 = f.hotplug_output(2, (1920, 1080));
+        assert_eq!(view_of(&out2), VIEW_A, "precondition: seeded from the file");
+        park(&out2, VIEW_B);
+
+        f.remove_output(&out2);
+        f.state().session_store_write_now();
+    }
+    assert_eq!(saved_view(&path, "HEADLESS-2"), Some(VIEW_B));
+
+    let mut f = camera_restoring(&path);
+    let back = f.hotplug_output(2, (1920, 1080));
+    assert_eq!(view_of(&back), VIEW_B);
+}
+
+/// The same for a monitor the file did not list at login.
+#[test]
+fn a_monitor_first_seen_this_session_is_saved_after_its_unplug() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, VIEW_B);
+
+    f.remove_output(&out2);
+    f.state().session_store_write_now();
+
+    assert_eq!(saved_view(&path, "HEADLESS-2"), Some(VIEW_B));
+}
+
+/// A monitor unplugged mid-flight is saved at the view the flight lands on.
+#[test]
+fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, VIEW_A);
+    // Holding canvas (1000, 2000) at screen (960, 540) at zoom 0.25 puts the
+    // camera at (1000 - 960 / 0.25, 2000 - 540 / 0.25).
+    let landing = SessionOutput {
+        camera: [-2840.0, -160.0],
+        zoom: 0.25,
+    };
+    f.state().set_camera_anchor(
+        &out2,
+        Point::from((1000.0, 2000.0)),
+        Point::from((960.0, 540.0)),
+        landing.zoom,
+    );
+    f.state().tick_viewports(TICK);
+    let now = view_of(&out2);
+    assert!(
+        now != VIEW_A && now != landing,
+        "precondition: the flight is under way, at {now:?}"
+    );
+
+    f.remove_output(&out2);
+    f.state().session_store_write_now();
+
+    assert_eq!(saved_view(&path, "HEADLESS-2"), Some(landing));
+}
+
+/// Guard: a monitor never unplugged is saved at its live view and restored
+/// there.
+#[test]
+fn a_connected_monitor_is_saved_at_its_live_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    {
+        let mut f = camera_restoring(&path);
+        let out = f.add_output(1, (1920, 1080));
+        park(&out, VIEW_B);
+        f.state().session_store_write_now();
+    }
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+
+    let mut f = camera_restoring(&path);
+    let back = f.hotplug_output(1, (1920, 1080));
+    assert_eq!(view_of(&back), VIEW_B);
+}
+
+/// Guard: the last monitor's placeholder stays mapped, so the file follows
+/// its live view, moved after the unplug included.
+#[test]
+fn the_last_monitor_unplugged_is_saved_at_its_placeholders_live_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_A);
+    f.remove_output(&out);
+    park(&out, VIEW_B);
+
+    f.state().session_store_write_now();
+
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+    // Retires the placeholder, which teardown counts as a leak.
+    f.hotplug_output(1, (1920, 1080));
+}
+
+/// The last monitor's placeholder goes once another monitor replaces it, and
+/// the file still keeps the view that monitor was left at.
+#[test]
+fn the_last_monitor_replaced_by_another_is_saved_at_its_last_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_B);
+    f.remove_output(&out);
+    f.hotplug_output(2, (1920, 1080));
+
+    f.state().session_store_write_now();
+
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
 }
 
 /// The runtime state file publishes each output's viewport centre, so a seed

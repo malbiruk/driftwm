@@ -308,11 +308,16 @@ impl DriftWm {
         self.exit_fullscreen_on(output);
         // Held for the reconnect: the view a flight under way lands on, taken
         // after the fullscreen exit, which puts back the view from before the
-        // fullscreen.
+        // fullscreen. The session file keeps it too, as it keeps every output
+        // not mapped: a last monitor's placeholder writes its live view until
+        // another monitor retires it.
         let (camera, zoom) = self.landing_view_on(output);
         let (x, y) = driftwm::canvas::viewport_center(camera, zoom, output_logical_size(output));
         self.unplugged_cameras
             .insert(output.name(), (CameraSeed::Center { x, y }, zoom));
+        self.session_store
+            .durable_cameras
+            .insert(output.name(), (camera, zoom));
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
         self.redraws_needed.remove(output);

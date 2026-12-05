@@ -4,8 +4,6 @@
 //! assert. Client-side `wl_surface` enter/leave aren't recorded, so window
 //! membership is asserted server-side via `output_for_window`.
 
-use std::collections::HashMap;
-
 use smithay::desktop::layer_map_for_output;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
@@ -569,9 +567,7 @@ fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
     f.remove_output(&out2);
     let back = f.hotplug_output(2, (1920, 1080));
     assert!(
-        !f.state()
-            .saved_camera_state_over(HashMap::new())
-            .contains_key("HEADLESS-2"),
+        !f.state().unplugged_cameras.contains_key("HEADLESS-2"),
         "the reconnect must spend the view held for it"
     );
 

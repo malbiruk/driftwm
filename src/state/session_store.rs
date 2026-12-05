@@ -86,7 +86,8 @@ pub struct SessionStore {
     /// the saved session.
     pub(crate) carried_forward: Vec<SessionEntry>,
     /// Per-output cameras read at startup, to seed outputs the runtime state
-    /// file hasn't recorded yet (fresh boot).
+    /// file hasn't recorded yet (fresh boot), each updated to the view its
+    /// output had when it was unplugged.
     pub(crate) durable_cameras: HashMap<String, (Point<f64, Logical>, f64)>,
     /// The bookmark registry read from the file at startup, stashed
     /// unconditionally (mirrors `durable_cameras`).
@@ -134,10 +135,11 @@ impl DriftWm {
         let envelope = session::read(&path);
         // Always stash the durable cameras, even with restore off: the write
         // side carries them forward for outputs not currently connected (see
-        // `per_output_cameras`), so an unplugged monitor's viewport survives the
-        // next steady-state rewrite. The seed is only *applied* to a connecting
-        // output when `restore_camera` is on (see `saved_camera_state`), so
-        // flipping the flag on later restores from a file that never lost it.
+        // `per_output_cameras`), so a monitor not plugged in keeps its viewport
+        // through the next steady-state rewrite. The seed is only *applied* to a
+        // connecting output when `restore_camera` is on (see
+        // `saved_camera_state`), so flipping the flag on later restores from a
+        // file that never lost it.
         self.session_store.durable_cameras = envelope
             .outputs
             .iter()
@@ -781,9 +783,10 @@ impl DriftWm {
         (loc, window.geometry().size)
     }
 
-    /// Current per-output cameras, plus stale entries for outputs that were
-    /// present at boot but are gone now (an unplugged monitor's viewport isn't
-    /// lost — matching the runtime file's behavior).
+    /// Current per-output cameras, plus the durable entry of every output not
+    /// mapped now: the view it had when it was unplugged, or the one the file
+    /// held at startup for an output not seen since. The runtime state file
+    /// drops an unmapped output; this one keeps it for the next login.
     fn per_output_cameras(&self) -> BTreeMap<String, SessionOutput> {
         let mut outputs = BTreeMap::new();
         for output in self.space.outputs() {
