@@ -136,7 +136,7 @@ impl DriftWm {
         // Real pointer motion restores the cursor that touch input hid.
         self.cursor.hidden_by_touch = false;
         self.pointer_pen = None;
-        self.last_device_motion_relative = true;
+        self.last_device_motion_relative = false;
         let output = match self.active_output() {
             Some(o) => o,
             None => return,
@@ -213,7 +213,7 @@ impl DriftWm {
         // Real pointer motion restores the cursor that touch input hid.
         self.cursor.hidden_by_touch = false;
         self.pointer_pen = None;
-        self.last_device_motion_relative = false;
+        self.last_device_motion_relative = true;
         // When locked, pointer only targets the lock surface
         if self.session_lock.is_locked() {
             let Some(output) = self.active_output() else {
