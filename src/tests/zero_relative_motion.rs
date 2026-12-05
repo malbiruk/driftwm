@@ -1,11 +1,14 @@
 //! A pointer motion the compositor makes itself (the pull re-seating a resting
 //! cursor, a camera warp under a grab, the fullscreen entry's re-seat, a scroll
 //! pan) carries a zero `relative_motion` in its frame while the last device
-//! motion was relative, and stays motion-only with only absolute devices. Why:
+//! motion was relative, and stays motion-only with only absolute devices.
+//! Before any device motion the pointer devices present decide. Why:
 //! `dev/docs/caveats.md`.
 //!
-//! Scenarios that expect the zero event start with one relative mouse motion,
-//! which arms it.
+//! Scenarios that expect the zero event mostly start with one relative mouse
+//! motion, which arms it. The ones before any device motion rest the cursor
+//! with no device event and set the pointer devices on the state, which the
+//! fixture has no libinput to count.
 
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};
@@ -14,7 +17,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use driftwm::config::{Action, BTN_LEFT, Direction};
 
 use crate::grabs::PanGrab;
-use crate::input::{PointerGrabKind, PointerMotionKind};
+use crate::input::{PointerDevices, PointerGrabKind, PointerMotionKind};
 use crate::state::StageWindow;
 
 use super::client::{ClientId, PointerLog, PointerLogEvent};
@@ -69,6 +72,43 @@ fn cursor_on_a_window(f: &mut Fixture) -> Scene {
         window,
         log,
     }
+}
+
+/// [`cursor_on_a_window`] with no device event: the location is set on the
+/// seat's pointer and the pull enters the window, so no device motion is
+/// remembered and the pointer devices decide the zero event.
+fn cursor_on_a_window_before_any_device_motion(f: &mut Fixture) -> Scene {
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(f, id, "w", (400, 300));
+    settle(f);
+    let window = window_by_app_id(f, "w").unwrap();
+    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pointer = f.state().seat.get_pointer().unwrap();
+    pointer.set_location(origin + Point::from((100.0, 80.0)));
+    let log = f.client(id).relative_pointer_log();
+    f.roundtrip(id);
+    assert_eq!(
+        pointer_focus(f),
+        Some(server_surface(&window)),
+        "test setup bug: the pull must enter the window under the cursor"
+    );
+    log.clear();
+    Scene {
+        id,
+        surface,
+        window,
+        log,
+    }
+}
+
+fn assert_no_device_motion_yet(f: &mut Fixture) {
+    assert_eq!(
+        f.state().last_device_motion,
+        None,
+        "test setup bug: no pointer device may have moved, or the last device \
+         motion decides instead of the pointer devices"
+    );
 }
 
 /// One relative motion from a mouse, which arms the zero event, cleared out of
@@ -500,6 +540,127 @@ fn the_zero_relative_motion_follows_whether_the_last_device_motion_was_relative(
     s.log.clear();
     pan_the_camera_towards(&mut f, s.id, Direction::Right);
     assert_no_relative_motion(&s.log, "a pan after an absolute motion");
+}
+
+/// A game started before any input on a machine with only relative pointers
+/// still gets the zero event.
+#[test]
+fn before_any_device_motion_relative_pointers_alone_arm_the_zero_relative_motion() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window_before_any_device_motion(&mut f);
+    f.state().pointer_devices = PointerDevices {
+        relative: 1,
+        absolute: 0,
+    };
+    assert_no_device_motion_yet(&mut f);
+
+    pan_the_camera(&mut f, s.id);
+
+    assert_each_position_carries_a_zero_relative_motion(
+        &s.log,
+        "a pan before any device motion with only relative pointers",
+    );
+}
+
+/// Either device may be the one the client reads first, so the zero event
+/// waits for a motion to say which.
+#[test]
+fn before_any_device_motion_an_absolute_pointer_beside_a_relative_one_leaves_it_unarmed() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window_before_any_device_motion(&mut f);
+    f.state().pointer_devices = PointerDevices {
+        relative: 1,
+        absolute: 1,
+    };
+    assert_no_device_motion_yet(&mut f);
+
+    pan_the_camera(&mut f, s.id);
+
+    assert_no_relative_motion(
+        &s.log,
+        "a pan before any device motion with a relative and an absolute pointer",
+    );
+}
+
+/// The start state counts no pointer device, which is all the nested backend
+/// ever knows.
+#[test]
+fn before_any_device_motion_no_pointer_device_leaves_it_unarmed() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window_before_any_device_motion(&mut f);
+    assert_no_device_motion_yet(&mut f);
+
+    pan_the_camera(&mut f, s.id);
+
+    assert_no_relative_motion(&s.log, "a pan before any device motion with no pointer");
+}
+
+#[test]
+fn after_an_absolute_device_motion_relative_pointers_alone_leave_it_unarmed() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window(&mut f);
+    f.state().pointer_devices = PointerDevices {
+        relative: 1,
+        absolute: 0,
+    };
+
+    pan_the_camera(&mut f, s.id);
+
+    assert_no_relative_motion(
+        &s.log,
+        "a pan after an absolute motion with only relative pointers",
+    );
+}
+
+#[test]
+fn after_a_relative_device_motion_an_absolute_pointer_present_leaves_it_armed() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window(&mut f);
+    f.state().pointer_devices = PointerDevices {
+        relative: 1,
+        absolute: 1,
+    };
+    move_the_mouse(&mut f, s.id, &s.log);
+
+    pan_the_camera(&mut f, s.id);
+
+    assert_each_position_carries_a_zero_relative_motion(
+        &s.log,
+        "a pan after a relative motion with an absolute pointer present",
+    );
+}
+
+/// The devices are read at each motion, so an unplug or a plug-in before any
+/// device motion decides the next pan. The pans go back and forth so the
+/// cursor stays on the window.
+#[test]
+fn before_any_device_motion_losing_the_last_relative_pointer_disarms_it_and_a_new_one_rearms_it() {
+    let mut f = Fixture::new();
+    let s = cursor_on_a_window_before_any_device_motion(&mut f);
+    let relative_only = PointerDevices {
+        relative: 1,
+        absolute: 0,
+    };
+
+    f.state().pointer_devices = relative_only;
+    assert_no_device_motion_yet(&mut f);
+    pan_the_camera_towards(&mut f, s.id, Direction::Right);
+    assert_each_position_carries_a_zero_relative_motion(&s.log, "a pan with a relative pointer");
+    s.log.clear();
+
+    f.state().pointer_devices = PointerDevices::default();
+    assert_no_device_motion_yet(&mut f);
+    pan_the_camera_towards(&mut f, s.id, Direction::Left);
+    assert_no_relative_motion(&s.log, "a pan once the last relative pointer is gone");
+    s.log.clear();
+
+    f.state().pointer_devices = relative_only;
+    assert_no_device_motion_yet(&mut f);
+    pan_the_camera_towards(&mut f, s.id, Direction::Right);
+    assert_each_position_carries_a_zero_relative_motion(
+        &s.log,
+        "a pan once a relative pointer is back",
+    );
 }
 
 /// The device path sends its own relative motion, so a zero one beside it
