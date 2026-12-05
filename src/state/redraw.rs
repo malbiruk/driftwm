@@ -169,9 +169,11 @@ impl DriftWm {
     }
 
     /// Outputs whose animated background can actually render: active, canvas not
-    /// concealed by a fullscreen window, not DPMS-off. Concealed and DPMS-off
-    /// outputs stop rendering the background, so their `background_last_animate`
-    /// stamps go stale and would otherwise read as permanently due. A
+    /// concealed by a fullscreen window, not DPMS-off, and no lock frame painted
+    /// in place of the desktop. Concealed and DPMS-off outputs stop rendering the
+    /// background, so their `background_last_animate` stamps go stale and would
+    /// otherwise read as permanently due; a lock frame composes no background,
+    /// so a tick under it would redraw the lock at the refresh rate. A
     /// fullscreen-entry transition keeps its canvas visible until the window
     /// covers it, so its background stays eligible for that short interval —
     /// unless the fullscreen it is growing into is being handed over by a window
@@ -181,9 +183,11 @@ impl DriftWm {
     /// drawn frozen. Shared by the idle due-check, the tick-timer arming wait,
     /// and the per-frame dirty-marking so all three agree on which outputs count.
     pub(crate) fn background_render_eligible_outputs(&self) -> impl Iterator<Item = &Output> {
-        self.active_outputs
-            .iter()
-            .filter(|o| !self.fullscreen_conceals_canvas(o) && !self.dpms_off_outputs.contains(o))
+        self.active_outputs.iter().filter(|o| {
+            !self.fullscreen_conceals_canvas(o)
+                && !self.dpms_off_outputs.contains(o)
+                && !self.session_lock.renders_lock_frame()
+        })
     }
 
     /// Owned-name variant of [`Self::background_render_eligible_outputs`] for

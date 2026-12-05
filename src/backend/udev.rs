@@ -174,16 +174,18 @@ impl UdevDevice {
 /// with mutations on `data`.
 pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // Fast path: nothing needs attention — skip all work when idle
-    let any_chunked_pending = data
-        .render
-        .cached_tile_chunks
-        .values()
-        .any(|c| c.has_pending_loads())
-        || data
+    // A lock frame composes no background, so its chunks never resolve under it.
+    let any_chunked_pending = !data.session_lock.renders_lock_frame()
+        && (data
             .render
-            .cached_shader_chunks
+            .cached_tile_chunks
             .values()
-            .any(|c| c.has_pending_bakes());
+            .any(|c| c.has_pending_loads())
+            || data
+                .render
+                .cached_shader_chunks
+                .values()
+                .any(|c| c.has_pending_bakes()));
     if data.redraws_needed.is_empty()
         && !data.has_active_animations()
         && !data.background_animation_due_any()
@@ -336,6 +338,7 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     }
 
     // Mark outputs dirty for per-output animations.
+    let renders_lock_frame = data.session_lock.renders_lock_frame();
     for surface in dev.surfaces.values() {
         if data.dpms_off_outputs.contains(&surface.output) {
             continue;
@@ -347,13 +350,15 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         // visible set fully resolves. Otherwise the loop idles after pan
         // stops and blurry chunks stay covered by the fallback plane until
         // unrelated damage (cursor, animation, client commit) wakes us.
-        if let Some(cache) = data.render.cached_tile_chunks.get(&surface.output.name())
+        if !renders_lock_frame
+            && let Some(cache) = data.render.cached_tile_chunks.get(&surface.output.name())
             && cache.has_pending_loads()
         {
             data.redraws_needed.insert(surface.output.clone());
         }
         // Same for chunked shader-bake: refine sharp chunks after pan stops.
-        if let Some(cache) = data.render.cached_shader_chunks.get(&surface.output.name())
+        if !renders_lock_frame
+            && let Some(cache) = data.render.cached_shader_chunks.get(&surface.output.name())
             && cache.has_pending_bakes()
         {
             data.redraws_needed.insert(surface.output.clone());
@@ -1798,7 +1803,7 @@ fn render_frame(
     // Fix: reset buffer ages so every pixel is redrawn from scratch this frame.
     // Only on frames where the animation actually advanced — between capped
     // ticks the composited result is intentionally reused.
-    if bg_animated {
+    if bg_animated && !data.session_lock.renders_lock_frame() {
         let focused = data.focus_root_window();
         let has_transparent = data
             .stage

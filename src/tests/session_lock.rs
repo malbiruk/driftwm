@@ -1699,6 +1699,46 @@ fn locked_is_withheld_until_every_active_output_presents_a_lock_frame() {
     );
 }
 
+/// A lock frame composes no background, so an animated one must stop counting
+/// as due while the lock frame is drawn, or a locked session renders at the
+/// refresh rate forever. A `Pending` lock still showing the desktop keeps it
+/// animating until the lock frame really replaces it.
+#[test]
+fn an_animated_background_is_not_due_while_the_lock_frame_is_drawn() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    f.state().active_outputs.insert(output.clone());
+    f.state().render.background_is_animated = true;
+    let id = f.add_client();
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    assert!(
+        !f.state().session_lock.renders_lock_frame(),
+        "precondition: the pending lock still shows the desktop"
+    );
+    assert!(
+        f.state().background_animation_due_any(),
+        "the desktop a pending lock still shows keeps its background animating"
+    );
+
+    confirm_lock(&mut f, id, &output);
+    assert!(
+        f.state().session_lock.renders_lock_frame(),
+        "precondition: the lock frame replaces the desktop"
+    );
+    assert!(
+        !f.state().background_animation_due_any(),
+        "a background the lock frame does not draw must not keep the loop rendering"
+    );
+
+    f.state().unlock();
+    assert!(
+        f.state().background_animation_due_any(),
+        "the background animates again the moment the desktop is back"
+    );
+}
+
 /// Disconnecting one awaited output must not strand the lock behind an
 /// output that no longer exists — only the survivor's own presented frame
 /// should be left to confirm it.
