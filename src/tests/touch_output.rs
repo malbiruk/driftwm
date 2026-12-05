@@ -772,3 +772,66 @@ fn an_escalation_replays_each_finger_of_one_touchscreen_at_its_down() {
         touch_up_from(&mut f, &left, slot);
     }
 }
+
+/// A client asking to move its window off a finger gets a move on that
+/// finger's panel, even when the mouse has since taken the focused output to
+/// the other one. On the other output's camera the finger would read as far
+/// off screen, arming an edge pan there that drags the window with it.
+#[test]
+fn a_clients_touch_move_runs_on_the_fingers_output() {
+    let (mut f, out1, out2) = two_panels();
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((0, 0)),
+        false,
+    );
+    park(&out1, (0.0, 0.0), 1.0);
+    park(&out2, (10000.0, 10000.0), 1.0);
+    let left = left_panel();
+
+    touch_down_screen_from(&mut f, &left, pt(200.0, 150.0), 0, 1000);
+    // Past the holdback: the down is replayed to the app.
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), pt(2500.0, 0.0));
+    assert_eq!(
+        f.state().focused_output.as_ref(),
+        Some(&out2),
+        "test setup bug: the mouse must have taken the focused output to the second panel"
+    );
+
+    f.client(id).window(&surface).move_(1);
+    f.double_roundtrip(id);
+    assert!(
+        f.state()
+            .seat
+            .get_touch()
+            .unwrap()
+            .with_grab(|_, g| g.is::<crate::grabs::MoveGrab>())
+            .unwrap_or(false),
+        "test setup bug: the request must start a touch move"
+    );
+    touch_motion_screen_from(&mut f, &left, pt(320.0, 210.0), 0, 1100);
+    for _ in 0..5 {
+        f.state().tick_viewports(super::TICK);
+    }
+
+    assert_eq!(
+        f.state().stage.position_of(&StageWindow::Client(window)),
+        Some(Point::from((120, 60))),
+        "the window must follow the finger's travel"
+    );
+    assert_eq!(
+        crate::state::output_state(&out2).camera,
+        Point::from((10000.0, 10000.0)),
+        "the other output's camera must not move"
+    );
+    assert!(
+        f.state().touch_state.edge_pan.is_none(),
+        "a finger mid-screen must arm no edge pan"
+    );
+    touch_up_from(&mut f, &left, 0);
+}

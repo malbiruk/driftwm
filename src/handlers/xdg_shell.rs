@@ -559,9 +559,14 @@ impl XdgShellHandler for DriftWm {
             let Some(initial_window_location) = self.stage.position_of(&window) else {
                 return;
             };
-            // The initiating touch-down resolved and stored the touch's output as
-            // the focused output; reuse it (no input device on this client path).
-            let Some(output) = self.active_output() else {
+            // The finger's own panel: other input can move the focused output
+            // between the touch-down and this request.
+            let Some(output) = self
+                .touch_state
+                .output_of_seat_slot(touch_start.slot)
+                .cloned()
+                .or_else(|| self.active_output())
+            else {
                 return;
             };
             // The finger's `down` was forwarded to the client (Forward mode), and
