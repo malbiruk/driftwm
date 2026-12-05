@@ -970,4 +970,21 @@ impl DriftWm {
         }
         None
     }
+
+    /// The layer surface under the point among those drawn above windows:
+    /// Overlay and Top. A fullscreen window occludes Top on its output and only
+    /// Overlay renders above it (mirrors compose_frame's layer culling), so a bar
+    /// covered by the fullscreen window must not take its input.
+    pub(crate) fn layer_above_windows_under(
+        &self,
+        screen_pos: Point<f64, smithay::utils::Logical>,
+        canvas_pos: Point<f64, smithay::utils::Logical>,
+    ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+        let above: &[WlrLayer] = if self.is_fullscreen() {
+            &[WlrLayer::Overlay]
+        } else {
+            &[WlrLayer::Overlay, WlrLayer::Top]
+        };
+        self.layer_surface_under(screen_pos, canvas_pos, above)
+    }
 }

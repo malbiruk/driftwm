@@ -85,21 +85,7 @@ impl DriftWm {
         canvas_pos: Point<f64, smithay::utils::Logical>,
         pick_guard: bool,
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
-        // A fullscreen window occludes the Top/Bottom/Background layers on its
-        // output — only Overlay renders above it (mirror compose_frame's layer
-        // culling). Hit-testing the hidden layers here would route clicks to a
-        // bar covered by the fullscreen window instead of the window itself.
-        let output_fullscreen = self
-            .active_output()
-            .is_some_and(|o| self.is_output_fullscreen(&o));
-
-        // Overlay and Top layers
-        let above: &[WlrLayer] = if output_fullscreen {
-            &[WlrLayer::Overlay]
-        } else {
-            &[WlrLayer::Overlay, WlrLayer::Top]
-        };
-        if let Some(hit) = self.layer_surface_under(screen_pos, canvas_pos, above) {
+        if let Some(hit) = self.layer_above_windows_under(screen_pos, canvas_pos) {
             self.pointer_over = PointerOver::Layer;
             return Some(hit);
         }
@@ -160,7 +146,7 @@ impl DriftWm {
         }
 
         // Bottom and Background layers (also occluded by a fullscreen window)
-        if !output_fullscreen
+        if !self.is_fullscreen()
             && let Some(hit) = self.layer_surface_under(
                 screen_pos,
                 canvas_pos,

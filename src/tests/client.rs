@@ -769,6 +769,10 @@ impl Client {
         self.state.set_opaque_region(surface, rects);
     }
 
+    pub fn set_input_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
+        self.state.set_input_region(surface, rects);
+    }
+
     pub fn create_layer(
         &mut self,
         output: Option<&WlOutput>,
@@ -1211,6 +1215,15 @@ impl State {
     pub fn set_opaque_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
         let region = self.region_from(rects);
         surface.set_opaque_region(Some(&region));
+        region.destroy();
+    }
+
+    /// Set `surface`'s pending input region to the union of `rects`, the way a
+    /// pass-through overlay declares where it takes input; no rects is an empty
+    /// region, taking none. Takes effect on the surface's next commit.
+    pub fn set_input_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
+        let region = self.region_from(rects);
+        surface.set_input_region(Some(&region));
         region.destroy();
     }
 

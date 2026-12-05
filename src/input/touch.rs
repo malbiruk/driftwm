@@ -634,7 +634,14 @@ impl DriftWm {
         // Fresh interaction. The first finger hit-tests SSD decorations. Pinned
         // windows render above canvas content and hit-test their SSD in screen
         // space — the canvas-space walk nested below can't see them.
+        let under_layer = self
+            .layer_above_windows_under(screen_pos, canvas_pos)
+            .is_some();
         match self.pinned_decoration_under(screen_pos) {
+            // A bar or on-screen keyboard drawn over the chrome takes the touch,
+            // as the pointer cascade gives it the click: the content pick below
+            // forwards it there.
+            _ if under_layer => {}
             // The pin's bar drags for the same price as the canvas one: a widget
             // pays it only with `widget = "movable"`.
             PinnedChrome::Hit(window, DecorationHit::TitleBar) if !window.widget_is_immovable() => {
@@ -684,11 +691,12 @@ impl DriftWm {
                     return;
                 }
                 // Suspended windows are opaque: a tap focuses + raises, the label
-                // relaunches, the close button dismisses, the bar drags. But an
-                // Overlay/Top layer or pinned window renders above the stand-in;
-                // dispatch its tap only when the stand-in is the real cascade winner
-                // (`pointer_focus_under` returns None over it), matching the pointer
-                // path's layers > pinned > suspended ordering.
+                // relaunches, the close button dismisses, the bar drags. What
+                // renders above takes the tap instead, as for every chrome arm
+                // here: layers are ruled out before this walk, and the guard asks
+                // the pointer cascade itself (`pointer_focus_under` returns None
+                // over a stand-in that wins it), matching its layers > pinned >
+                // suspended ordering.
                 Some((DecoTarget::Suspended(s), hit))
                     if self.pointer_focus_under(screen_pos, canvas_pos).is_none() =>
                 {
@@ -1014,7 +1022,13 @@ impl DriftWm {
 
         if let Some(pc) = self.touch_state.pending_close.take() {
             if pc.slot == slot {
-                let still_inside = if pc.pinned {
+                let still_inside = if self
+                    .layer_above_windows_under(pc.last_screen, pc.last_canvas)
+                    .is_some()
+                {
+                    // A layer mapped over the button since the press covers it.
+                    false
+                } else if pc.pinned {
                     matches!(
                         self.pinned_decoration_under(pc.last_screen),
                         PinnedChrome::Hit(ref w, DecorationHit::CloseButton) if *w == pc.window
