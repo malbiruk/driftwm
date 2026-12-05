@@ -321,6 +321,15 @@ impl DriftWm {
     /// view an output had when it was unplugged wins over both, since the file
     /// drops an output once it is unmapped.
     pub fn saved_camera_state(&self) -> HashMap<String, (CameraSeed, f64)> {
+        self.saved_camera_state_over(super::read_all_per_output_state())
+    }
+
+    /// As [`Self::saved_camera_state`], with `runtime` in place of what the
+    /// runtime state file holds.
+    pub(crate) fn saved_camera_state_over(
+        &self,
+        runtime: HashMap<String, (CameraSeed, f64)>,
+    ) -> HashMap<String, (CameraSeed, f64)> {
         // Camera restore is opt-in: without it, a connecting output starts at
         // its default centered camera, so the durable seed is withheld here (it
         // still carries forward on the write side). The runtime state file is
@@ -335,7 +344,7 @@ impl DriftWm {
         } else {
             HashMap::new()
         };
-        let saved = merge_saved_cameras(durable, super::read_all_per_output_state());
+        let saved = merge_saved_cameras(durable, runtime);
         merge_saved_cameras(saved, self.unplugged_cameras.clone())
     }
 

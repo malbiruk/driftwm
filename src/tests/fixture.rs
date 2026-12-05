@@ -139,9 +139,10 @@ impl Fixture {
     }
 
     /// [`Fixture::add_output`] seeded the way the udev hotplug arm connects a
-    /// monitor, from [`DriftWm::saved_camera_state`].
+    /// monitor, from [`DriftWm::saved_camera_state`] with no runtime state
+    /// file: the real one belongs to the session running the tests.
     pub fn hotplug_output(&mut self, n: u8, size: (u16, u16)) -> Output {
-        let saved = self.state().saved_camera_state();
+        let saved = self.state().saved_camera_state_over(HashMap::new());
         let (output, global) = headless::add_output_with_saved(self.state(), n, size, &saved);
         self.output_globals.insert(output.name(), global);
         output
