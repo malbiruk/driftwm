@@ -74,6 +74,8 @@ struct DeviceData {
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     render_formats: Vec<Format>,
     libinput: Libinput,
+    /// A connector change arrived while the session was paused.
+    rescan_on_resume: bool,
 }
 
 struct SurfaceData {
@@ -856,6 +858,7 @@ pub fn init_udev(
         surfaces: device_surfaces,
         render_formats,
         libinput,
+        rescan_on_resume: false,
     }));
 
     // 9. Register DRM event source (VBlank handler)
@@ -1001,6 +1004,12 @@ pub fn init_udev(
                         }
                         render_frame(data, &mut surface.compositor, &surface.output, crtc);
                     }
+                    // After the loop: a new surface's first commit has to follow the
+                    // routing reset, and the loop's `frame_submitted` would retire the
+                    // frame it has just queued.
+                    if std::mem::take(&mut dev.rescan_on_resume) {
+                        rescan_connectors(&mut dev, data);
+                    }
                 }
             }
         })?;
@@ -1014,84 +1023,19 @@ pub fn init_udev(
             match event {
                 UdevEvent::Changed { device_id } => {
                     tracing::debug!("Udev device changed: {device_id:?}");
-                    let DeviceData {
-                        ref mut drm_scanner,
-                        ref mut drm,
-                        ref gbm,
-                        ref render_formats,
-                        ref mut surfaces,
-                        ..
-                    } = *dev;
-                    if let Ok(scan_result) = drm_scanner.scan_connectors(&*drm) {
-                        for scan_event in scan_result {
-                            match scan_event {
-                                DrmScanEvent::Connected {
-                                    connector,
-                                    crtc: Some(crtc),
-                                } => {
-                                    if surfaces.contains_key(&crtc) {
-                                        continue;
-                                    }
-                                    tracing::info!(
-                                        "Hotplug: {}-{} connected",
-                                        connector.interface().as_str(),
-                                        connector.interface_id()
-                                    );
-                                    // Placeholders are retired inside output_connected,
-                                    // after create_surface — the sequence is synchronous
-                                    // within this handler, so active_output() never
-                                    // observes a gap.
-                                    let saved = data.saved_camera_state();
-                                    let dh = data.display_handle.clone();
-                                    if let Some(sd) = create_surface(
-                                        drm,
-                                        gbm,
-                                        render_formats,
-                                        &connector,
-                                        crtc,
-                                        &dh,
-                                        data,
-                                    ) {
-                                        surfaces.insert(crtc, sd);
-                                        let new_output = surfaces[&crtc].output.clone();
-                                        data.output_connected(&new_output, &saved);
-                                        data.active_outputs.insert(new_output);
-                                        let surface = surfaces.get_mut(&crtc).unwrap();
-                                        render_frame(
-                                            data,
-                                            &mut surface.compositor,
-                                            &surface.output,
-                                            crtc,
-                                        );
-                                    }
-                                }
-                                DrmScanEvent::Disconnected {
-                                    crtc: Some(crtc), ..
-                                } => {
-                                    tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
-                                    if let Some(surface) = surfaces.remove(&crtc) {
-                                        let is_last = surfaces.is_empty();
-                                        teardown_output(data, surface, is_last);
-                                    }
-                                    data.frames_pending.remove(&crtc);
-                                    data.rejected_flip_retried.remove(&crtc);
-                                    data.fence_failures.remove(&crtc);
-                                    data.forget_lock_frame(crtc);
-                                    if let Some(token) = data.estimated_vblank_timers.remove(&crtc)
-                                    {
-                                        data.loop_handle.remove(token);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
+                    if dev.drm.is_active() {
+                        rescan_connectors(&mut dev, data);
+                    } else {
+                        // A scan now would record a new connector but create no
+                        // surface for it, and the scanner reports a connector
+                        // only when its state changes: it would stay dark until
+                        // replugged.
+                        tracing::info!(
+                            "Display change while the session is paused; scanning connectors \
+                             when it resumes"
+                        );
+                        dev.rescan_on_resume = true;
                     }
-                    // Notify output management clients after hotplug changes
-                    let head_state = collect_output_state_from_surfaces(surfaces, drm);
-                    driftwm::protocols::output_management::notify_changes::<DriftWm>(
-                        &mut data.output_management_state,
-                        head_state,
-                    );
                 }
                 UdevEvent::Added { device_id: _, path } => {
                     tracing::info!("Udev device added: {path:?} (ignoring — single GPU)");
@@ -1120,6 +1064,78 @@ pub fn init_udev(
     }
 
     Ok(UdevDevice(device))
+}
+
+/// Lights the connectors that appeared since the last scan and tears down the
+/// ones that left, then tells output-management clients. Takes the device, not
+/// its `RefCell`: both callers already hold the borrow, and a second would panic.
+fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
+    let DeviceData {
+        ref mut drm_scanner,
+        ref mut drm,
+        ref gbm,
+        ref render_formats,
+        ref mut surfaces,
+        ..
+    } = *dev;
+    if let Ok(scan_result) = drm_scanner.scan_connectors(&*drm) {
+        for scan_event in scan_result {
+            match scan_event {
+                DrmScanEvent::Connected {
+                    connector,
+                    crtc: Some(crtc),
+                } => {
+                    if surfaces.contains_key(&crtc) {
+                        continue;
+                    }
+                    tracing::info!(
+                        "Hotplug: {}-{} connected",
+                        connector.interface().as_str(),
+                        connector.interface_id()
+                    );
+                    // Placeholders are retired inside output_connected,
+                    // after create_surface — the sequence is synchronous
+                    // within this handler, so active_output() never
+                    // observes a gap.
+                    let saved = data.saved_camera_state();
+                    let dh = data.display_handle.clone();
+                    if let Some(sd) =
+                        create_surface(drm, gbm, render_formats, &connector, crtc, &dh, data)
+                    {
+                        surfaces.insert(crtc, sd);
+                        let new_output = surfaces[&crtc].output.clone();
+                        data.output_connected(&new_output, &saved);
+                        data.active_outputs.insert(new_output);
+                        let surface = surfaces.get_mut(&crtc).unwrap();
+                        render_frame(data, &mut surface.compositor, &surface.output, crtc);
+                    }
+                }
+                DrmScanEvent::Disconnected {
+                    crtc: Some(crtc), ..
+                } => {
+                    tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
+                    if let Some(surface) = surfaces.remove(&crtc) {
+                        let is_last = surfaces.is_empty();
+                        teardown_output(data, surface, is_last);
+                    }
+                    data.frames_pending.remove(&crtc);
+                    data.rejected_flip_retried.remove(&crtc);
+                    data.fence_failures.remove(&crtc);
+                    data.forget_lock_frame(crtc);
+                    if let Some(token) = data.estimated_vblank_timers.remove(&crtc) {
+                        data.loop_handle.remove(token);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Notify output management clients after hotplug changes
+    let head_state = collect_output_state_from_surfaces(surfaces, drm);
+    driftwm::protocols::output_management::notify_changes::<DriftWm>(
+        &mut data.output_management_state,
+        head_state,
+    );
 }
 
 /// Quick check: does this DRM device have any connector in Connected state?
