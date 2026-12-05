@@ -1081,7 +1081,14 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
     if let Ok(scan_result) = drm_scanner.scan_connectors(&*drm) {
         for scan_event in scan_result {
             match scan_event {
+                // A connector can report connected before its modes are
+                // readable, so a changed mode list can be the first chance to
+                // light it. One already lit keeps its mode.
                 DrmScanEvent::Connected {
+                    connector,
+                    crtc: Some(crtc),
+                }
+                | DrmScanEvent::Changed {
                     connector,
                     crtc: Some(crtc),
                 } => {
@@ -1378,8 +1385,12 @@ fn create_surface(
     let config_mode = output_cfg
         .map(|c| &c.mode)
         .unwrap_or(&ConfigOutputMode::Preferred);
-    let (mode, mode_source) =
-        pick_mode_for_config(connector.modes(), config_mode, &connector_name)?;
+    let Some((mode, mode_source)) =
+        pick_mode_for_config(connector.modes(), config_mode, &connector_name)
+    else {
+        tracing::warn!("Output {connector_name}: reports no usable mode");
+        return None;
+    };
     tracing::info!(
         "Output {connector_name}: mode {}x{}@{}Hz ({:?})",
         mode.size().0,
@@ -1394,7 +1405,10 @@ fn create_surface(
             tracing::error!(
                 "Output {connector_name}: synthesized CVT mode rejected by kernel ({e}), falling back to preferred"
             );
-            let fallback = pick_preferred_mode(connector.modes())?;
+            let Some(fallback) = pick_preferred_mode(connector.modes()) else {
+                tracing::warn!("Output {connector_name}: reports no usable mode to fall back to");
+                return None;
+            };
             match drm.create_surface(crtc, fallback, &[connector.handle()]) {
                 Ok(s) => (s, fallback),
                 Err(e2) => {
