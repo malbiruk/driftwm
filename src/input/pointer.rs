@@ -2031,21 +2031,33 @@ impl DriftWm {
                         // scene the cull has already removed.
                         if canvas_delta.x != 0.0 || canvas_delta.y != 0.0 {
                             let new_pos = pos + canvas_delta;
-                            let serial = SERIAL_COUNTER.next_serial();
-                            // Suspended-aware cascade: a stand-in under the panned
-                            // cursor yields no focus, matching a real motion. Uses
-                            // the pick variant — routing only the obvious motion
-                            // sites would let this re-dispatch restore client focus
-                            // on every scroll event, undoing the pick guard.
-                            let screen_pos =
-                                canvas_to_screen(CanvasPos(new_pos), self.camera(), self.zoom()).0;
-                            let under = self.pointer_focus_under_pick(screen_pos, new_pos);
-                            self.dispatch_compositor_pointer_motion(
-                                under,
-                                new_pos,
-                                serial,
-                                Event::time(&event),
-                            );
+                            // A locked client must get no motion: move the
+                            // cursor silently, releasing the lock if the pan
+                            // carried it off the locked surface.
+                            if self.pointer_constraint_locked() {
+                                self.warp_pointer(new_pos);
+                            } else {
+                                let serial = SERIAL_COUNTER.next_serial();
+                                // Suspended-aware cascade: a stand-in under the
+                                // panned cursor yields no focus, matching a real
+                                // motion. Uses the pick variant — routing only the
+                                // obvious motion sites would let this re-dispatch
+                                // restore client focus on every scroll event,
+                                // undoing the pick guard.
+                                let screen_pos = canvas_to_screen(
+                                    CanvasPos(new_pos),
+                                    self.camera(),
+                                    self.zoom(),
+                                )
+                                .0;
+                                let under = self.pointer_focus_under_pick(screen_pos, new_pos);
+                                self.dispatch_compositor_pointer_motion(
+                                    under,
+                                    new_pos,
+                                    serial,
+                                    Event::time(&event),
+                                );
+                            }
                         }
                     } else if source == AxisSource::Finger {
                         // amount(axis) == Some(0.0) or None → finger lifted, launch momentum

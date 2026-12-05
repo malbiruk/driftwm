@@ -24,7 +24,9 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use super::client::{ClientId, ConstraintEvent};
-use super::input_backend::{FakeDevice, pointer_relative_motion, pointer_to, trackpad_scroll};
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, trackpad_scroll,
+};
 use super::{Fixture, config, map_top_layer, map_window, window_by_app_id};
 use crate::state::{PointerOver, StageWindow};
 
@@ -833,6 +835,51 @@ fn panning_off_a_game_releases_a_lock_held_over_a_subsurface() {
         cursor,
         "an ended lock's cursor hint must not move the cursor"
     );
+}
+
+/// Super is the default `mod_key`, and `mod+trackpad-scroll` pans by default.
+const KEY_LEFTMETA: u32 = 125;
+
+/// A pan that leaves the cursor over the locked game slides the canvas under a
+/// frozen cursor: the client is told nothing, and its lock holds.
+#[test]
+fn a_scroll_pan_under_a_lock_sends_the_locked_client_no_motion() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let (surface, _) = shadowed_window(&mut f, id);
+    let _lock = lock_pointer_over(&mut f, id, &surface);
+    key_press(&mut f, KEY_LEFTMETA);
+    f.double_roundtrip(id);
+    let camera = f.state().camera();
+    let constraint_events = f.client(id).state.constraint_events.len();
+    f.client(id).state.pointer_positions.clear();
+
+    trackpad_scroll(&mut f, &FakeDevice::touchpad());
+    f.double_roundtrip(id);
+
+    assert_ne!(
+        f.state().camera(),
+        camera,
+        "the scroll must pan the camera, or this scenario tests nothing"
+    );
+    assert_eq!(
+        f.client(id).state.pointer_positions,
+        Vec::new(),
+        "a pan under a lock must not reach the locked client as motion"
+    );
+    assert!(
+        f.state().pointer_constraint_locked(),
+        "the cursor is still over the game, so its lock must hold"
+    );
+    assert_eq!(
+        f.client(id).state.constraint_events[constraint_events..],
+        [],
+        "the lock must hold through the pan without a release"
+    );
+
+    key_release(&mut f, KEY_LEFTMETA);
 }
 
 /// A cursor crossing from a subsurface onto its own toplevel has not left the
