@@ -1132,7 +1132,11 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
                 } => {
                     if let Some(surface) = surfaces.get(&crtc) {
                         let mode = surface.compositor.pending_mode();
+                        // A custom mode was never in the list, and an empty list is a
+                        // reprobe still in progress: neither means the mode was lost.
                         if modes_changed
+                            && !mode.mode_type().contains(control::ModeTypeFlags::USERDEF)
+                            && !connector.modes().is_empty()
                             && !connector
                                 .modes()
                                 .iter()
