@@ -410,7 +410,8 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     }
 }
 
-/// Passes per wake: the drain, plus one for what handling it queued.
+/// Passes per `process_events` call: the drain, plus one for what handling it
+/// queued.
 const MAX_PASSES: usize = 2;
 
 // The wrapper's own `before_sleep` stands in for the inner source's lifecycle
@@ -421,25 +422,27 @@ const _: () = assert!(
 );
 
 /// Hands over each libinput drain whole, so a consumer sees a device's removal
-/// behind the releases libinput posts as it lets go of the device.
-struct LibinputBatches {
-    source: LibinputInputBackend,
+/// behind the releases libinput posts as it lets go of the device. The inner
+/// source must answer `PostAction::Continue`: a pass that found events drops its
+/// answer.
+struct LibinputBatches<S> {
+    source: S,
     /// Set when a wake used up its passes, for `before_sleep` to resume it.
     resume: Option<Token>,
 }
 
-impl EventSource for LibinputBatches {
-    type Event = Vec<InputEvent<LibinputInputBackend>>;
+impl<S: EventSource<Ret = ()>> EventSource for LibinputBatches<S> {
+    type Event = Vec<S::Event>;
     type Metadata = ();
     type Ret = ();
-    type Error = io::Error;
+    type Error = S::Error;
 
     fn process_events<F>(
         &mut self,
         readiness: Readiness,
         token: Token,
         mut callback: F,
-    ) -> io::Result<PostAction>
+    ) -> Result<PostAction, S::Error>
     where
         F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
