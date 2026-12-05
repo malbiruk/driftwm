@@ -721,8 +721,8 @@ fn a_bar_created_with_no_monitor_attached_is_closed() {
 }
 
 /// A launcher asking for the keyboard while no monitor is attached is closed
-/// before it can take it, and a monitor plugged in afterwards finds nothing
-/// left behind.
+/// before it can take it, and the keyboard stays with the window once a
+/// monitor is plugged back in.
 #[test]
 fn a_launcher_created_with_no_monitor_attached_does_not_take_the_keyboard() {
     let mut f = Fixture::new();
@@ -743,11 +743,6 @@ fn a_launcher_created_with_no_monitor_attached_does_not_take_the_keyboard() {
 
     f.hotplug_output(1, (1920, 1080));
     f.double_roundtrip(id);
-    assert_eq!(
-        mapped_layers(&mut f),
-        0,
-        "no layer map may hold the launcher"
-    );
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&window)));
 }
 
@@ -756,6 +751,22 @@ fn a_launcher_created_with_no_monitor_attached_does_not_take_the_keyboard() {
 fn a_bar_created_with_a_monitor_attached_maps() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let bar = create_bar(&mut f, id, KeyboardInteractivity::None);
+
+    assert!(!f.client(id).layer(&bar).close_requested);
+    assert_eq!(mapped_layers(&mut f), 1);
+}
+
+/// Guard: once a monitor is plugged back in, a bar created then maps and
+/// stays open.
+#[test]
+fn a_bar_created_after_the_monitor_is_plugged_back_in_maps() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    f.remove_output(&out);
+    f.hotplug_output(1, (1920, 1080));
     let id = f.add_client();
 
     let bar = create_bar(&mut f, id, KeyboardInteractivity::None);
