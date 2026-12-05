@@ -686,12 +686,13 @@ fn cursor_placement_zoomed_out_without_zoom_reset_stays_put() {
     f.state().with_output_state(|os| os.zoom = 0.5);
     let pointer = to_canvas(&mut f, Point::from((700.0, 400.0)));
     motion(&mut f, pointer);
+    let camera_before = f.state().camera();
 
     map_window(&mut f, id, "a", (400, 300));
     settle(&mut f);
 
+    assert_eq!(f.state().camera(), camera_before);
     assert_eq!(f.state().zoom(), 0.5);
-    assert!(f.state().camera_target().is_none());
 }
 
 /// Under `window_placement = "center"` a window mapped onto the spot an
