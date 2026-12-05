@@ -441,11 +441,11 @@ impl DriftWm {
     /// pinned can be hit: no pin exists, no output is active, or a fullscreen
     /// window covers the pins on it (like the top layer).
     fn pinned_hit_output(&self) -> Option<String> {
-        if !self.stage.has_pinned() {
-            return None;
-        }
-        let output = self.active_output()?;
-        if self.is_output_fullscreen(&output) {
+        self.pinned_hit_output_on(&self.active_output()?)
+    }
+
+    fn pinned_hit_output_on(&self, output: &smithay::output::Output) -> Option<String> {
+        if !self.stage.has_pinned() || self.is_output_fullscreen(output) {
             return None;
         }
         Some(output.name())
@@ -548,8 +548,21 @@ impl DriftWm {
         &self,
         screen_pos: Point<f64, smithay::utils::Logical>,
     ) -> PinnedChrome {
+        match self.active_output() {
+            Some(output) => self.pinned_decoration_under_on(&output, screen_pos),
+            None => PinnedChrome::Miss,
+        }
+    }
+
+    /// As [`Self::pinned_decoration_under`], with `screen_pos` relative to
+    /// `output` rather than the active output.
+    pub(crate) fn pinned_decoration_under_on(
+        &self,
+        output: &smithay::output::Output,
+        screen_pos: Point<f64, smithay::utils::Logical>,
+    ) -> PinnedChrome {
         use crate::decorations::DecorationHit;
-        let Some(output_name) = self.pinned_hit_output() else {
+        let Some(output_name) = self.pinned_hit_output_on(output) else {
             return PinnedChrome::Miss;
         };
         let bar_height = self.config.decorations.title_bar_height;

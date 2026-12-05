@@ -22,8 +22,9 @@ use smithay::utils::{Logical, Point, Size};
 
 use super::client::{ClientId, TouchEvent};
 use super::input_backend::{
-    FakeDevice, touch_cancel, touch_down, touch_down_screen_at, touch_down_screen_from,
-    touch_motion_screen_at, touch_motion_screen_from, touch_up, touch_up_from,
+    FakeDevice, pointer_relative_motion, touch_cancel, touch_down, touch_down_screen_at,
+    touch_down_screen_from, touch_motion_screen_at, touch_motion_screen_from, touch_up,
+    touch_up_from,
 };
 use super::{Fixture, config, give_ssd, map_window, window_by_app_id};
 use crate::state::{StageWindow, SuspendedId};
@@ -314,6 +315,47 @@ fn a_lift_on_the_other_touchscreen_does_not_fire_an_armed_close() {
     assert!(
         f.client(id).window(&surface).close_requested,
         "the close must still fire on its own finger's lift"
+    );
+}
+
+/// A close armed on a pinned window fires on its lift even when the mouse has
+/// moved the active output to the other panel since the press.
+#[test]
+fn a_close_armed_on_a_pinned_window_fires_after_the_mouse_moves_to_the_other_output() {
+    let (mut f, out1, out2) = two_panels();
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    // y = 30 leaves room above the window for its title bar to land on-screen.
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((0, 30)),
+        false,
+    );
+    give_ssd(&mut f, &window);
+    park(&out1, (0.0, 0.0), 1.0);
+    park(&out2, (10000.0, 10000.0), 1.0);
+    f.state().pin_window(&window).unwrap();
+
+    // Close button, bar 25px tall: x in [400-25-8, 400-8), y in [30-25, 30).
+    touch_down_screen_from(&mut f, &left_panel(), pt(380.0, 18.0), 0, 1000);
+    assert!(
+        f.state().touch_state.pending_close.is_some(),
+        "precondition: the finger landed on the pinned close button and armed a close"
+    );
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), pt(1920.0, 0.0));
+    assert_eq!(
+        f.state().active_output(),
+        Some(out2),
+        "precondition: the mouse moved the active output to the other panel"
+    );
+
+    touch_up_from(&mut f, &left_panel(), 0);
+    f.roundtrip(id);
+
+    assert!(
+        f.client(id).window(&surface).close_requested,
+        "the close must fire on its lift"
     );
 }
 

@@ -74,7 +74,9 @@ pub struct PendingClose {
     window: Window,
     last_canvas: Point<f64, Logical>,
     last_screen: Point<f64, Logical>,
-    pinned: bool,
+    /// For a pinned window, the output the press landed on: `last_screen` is
+    /// relative to it, whichever output is active by the lift.
+    pinned_on: Option<String>,
 }
 
 /// Active touch window-move that is edge-panning the camera. The animation loop
@@ -654,7 +656,7 @@ impl DriftWm {
                     window,
                     last_canvas: canvas_pos,
                     last_screen: screen_pos,
-                    pinned: true,
+                    pinned_on: Some(output.name()),
                 });
                 return;
             }
@@ -686,7 +688,7 @@ impl DriftWm {
                         window,
                         last_canvas: canvas_pos,
                         last_screen: screen_pos,
-                        pinned: false,
+                        pinned_on: None,
                     });
                     return;
                 }
@@ -1022,11 +1024,13 @@ impl DriftWm {
 
         if let Some(pc) = self.touch_state.pending_close.take() {
             if pc.slot == slot {
-                let still_inside = if pc.pinned {
-                    matches!(
-                        self.pinned_decoration_under(pc.last_screen),
-                        PinnedChrome::Hit(ref w, DecorationHit::CloseButton) if *w == pc.window
-                    )
+                let still_inside = if let Some(name) = &pc.pinned_on {
+                    self.space.outputs().find(|o| o.name() == *name).is_some_and(|output| {
+                        matches!(
+                            self.pinned_decoration_under_on(output, pc.last_screen),
+                            PinnedChrome::Hit(ref w, DecorationHit::CloseButton) if *w == pc.window
+                        )
+                    })
                 } else {
                     matches!(
                         self.decoration_under(pc.last_canvas),
