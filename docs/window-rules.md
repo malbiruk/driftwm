@@ -501,6 +501,11 @@ sits at its home like any other. `--home X Y` sets that point (default `0 0`).
 The script is a few `driftwm msg` calls (`state`, `move`, `pin`, `focus`), so
 it doubles as a starting point for other bring-it-here tools.
 
+The `driftwm-decal` and `driftwm-summon` calls above need the scripts on the
+session's `PATH`, or named by their full path. `extras/install.sh` puts them in
+`~/.config/driftwm/scripts/`, so a binding can say
+`spawn ~/.config/driftwm/scripts/driftwm-summon ...`.
+
 ### Suppress a stray window titled "winit window"
 
 Some iced/libcosmic apps (cosmic-term, etc.) open small utility windows that
