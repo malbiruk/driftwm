@@ -153,6 +153,15 @@ impl WlrLayerShellHandler for DriftWm {
             return;
         }
 
+        // The placeholder the last monitor left is no output to live on: mapped
+        // there, a bar could take the keyboard, and the monitor that replaces
+        // the placeholder would retire it with the bar still in its map.
+        if self.disconnected_outputs.contains(&resolved_output.name()) {
+            tracing::warn!("No monitor attached for layer surface, closing");
+            surface.send_close();
+            return;
+        }
+
         // Normal layer surface — map into LayerMap as before
         let desktop_surface = desktop::LayerSurface::new(surface, namespace);
 

@@ -6,10 +6,17 @@
 
 use std::collections::HashMap;
 
+use smithay::desktop::layer_map_for_output;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
+use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+    Anchor, KeyboardInteractivity,
+};
 
-use super::{Fixture, TICK, config, map_window, window_by_app_id};
+use super::client::{ClientId, LayerConfigureProps};
+use super::{Fixture, TICK, config, keyboard_focus, map_window, server_surface, window_by_app_id};
 
 /// A window on the surviving output keeps its stage entry when a different
 /// output is unplugged.
@@ -661,4 +668,101 @@ fn a_monitor_unplugged_mid_zoom_comes_back_at_the_zooms_landing() {
     let back = f.hotplug_output(2, (1920, 1080));
 
     assert_eq!(view(&back), landing);
+}
+
+/// Layers held in any output's layer map, the placeholder's included.
+fn mapped_layers(f: &mut Fixture) -> usize {
+    let outputs: Vec<Output> = f.state().space.outputs().cloned().collect();
+    outputs
+        .iter()
+        .map(|o| layer_map_for_output(o).layers().count())
+        .sum()
+}
+
+/// A Top bar created with no output named, mapped the way a bar maps it if the
+/// compositor configures it.
+fn create_bar(f: &mut Fixture, id: ClientId, kb: KeyboardInteractivity) -> ClientSurface {
+    let layer = f.client(id).create_layer(None, Layer::Top, "bar");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        size: Some((300, 40)),
+        anchor: Some(Anchor::Top),
+        kb_interactivity: Some(kb),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+    // A layer closed at its creation is sent no configure to answer.
+    if !f.client(id).layer(&surface).configures_received.is_empty() {
+        let layer = f.client(id).layer(&surface);
+        layer.set_size(300, 40);
+        layer.attach_new_buffer();
+        layer.ack_last_and_commit();
+        f.double_roundtrip(id);
+    }
+    surface
+}
+
+/// A bar created while no monitor is attached has no output to live on: it is
+/// closed, not mapped on the placeholder the last monitor left.
+#[test]
+fn a_bar_created_with_no_monitor_attached_is_closed() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    f.remove_output(&out);
+    let id = f.add_client();
+
+    let bar = create_bar(&mut f, id, KeyboardInteractivity::None);
+
+    assert!(
+        f.client(id).layer(&bar).close_requested,
+        "the bar must be closed"
+    );
+    assert_eq!(mapped_layers(&mut f), 0, "no layer map may hold the bar");
+    // Retires the placeholder, which teardown counts as a leak.
+    f.hotplug_output(1, (1920, 1080));
+}
+
+/// A launcher asking for the keyboard while no monitor is attached is closed
+/// before it can take it, and a monitor plugged in afterwards finds nothing
+/// left behind.
+#[test]
+fn a_launcher_created_with_no_monitor_attached_does_not_take_the_keyboard() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.remove_output(&out);
+
+    let launcher = create_bar(&mut f, id, KeyboardInteractivity::Exclusive);
+
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "the launcher must not take the keyboard"
+    );
+    assert!(f.client(id).layer(&launcher).close_requested);
+
+    f.hotplug_output(1, (1920, 1080));
+    f.double_roundtrip(id);
+    assert_eq!(
+        mapped_layers(&mut f),
+        0,
+        "no layer map may hold the launcher"
+    );
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&window)));
+}
+
+/// Guard: with a monitor attached the same bar maps and stays open.
+#[test]
+fn a_bar_created_with_a_monitor_attached_maps() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let bar = create_bar(&mut f, id, KeyboardInteractivity::None);
+
+    assert!(!f.client(id).layer(&bar).close_requested);
+    assert_eq!(mapped_layers(&mut f), 1);
 }

@@ -103,9 +103,11 @@ impl DriftWm {
             // outlives its output.
             self.exit_fullscreen_on(old);
             // Windows never enter placeholder outputs (membership refresh excludes
-            // them), but a layer-shell surface created while headless still gets
-            // entered on the placeholder by the layer map; drain those enters so
-            // clients see the old output's leave before the new output's enter.
+            // them) and a layer surface created while headless is closed at once,
+            // but one closed at the unplug stays in the placeholder's layer map
+            // until its client destroys it, and the map's arrange enters it there;
+            // drain those enters so clients see the old output's leave before the
+            // new output's enter.
             old.leave_all();
             self.space.unmap_output(old);
             self.render.remove_output(&old.name());
