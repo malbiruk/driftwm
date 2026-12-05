@@ -454,9 +454,13 @@ impl DriftWm {
             if leaves_surface || leaves_region {
                 self.focused_output = prev_focused_output;
                 self.pointer_over = prev_pointer_over;
+                // The record the last dispatch wrote, the focused surface with
+                // its own origin: smithay's `relative_motion` overwrites
+                // `pending_focus`, which a grab release restores focus from.
+                let held_focus = self.last_pointer_under.clone();
                 pointer.relative_motion(
                     self,
-                    Some((focus.clone(), origin.unwrap_or(old_canvas))),
+                    held_focus,
                     &RelativeMotionEvent {
                         delta,
                         delta_unaccel: event.delta_unaccel(),

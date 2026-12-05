@@ -839,6 +839,8 @@ fn panning_off_a_game_releases_a_lock_held_over_a_subsurface() {
 
 /// Super is the default `mod_key`, and `mod+trackpad-scroll` pans by default.
 const KEY_LEFTMETA: u32 = 125;
+/// `alt+left` moves a window by default.
+const KEY_LEFTALT: u32 = 56;
 
 /// A pan that leaves the cursor over the locked game slides the canvas under a
 /// frozen cursor: the client is told nothing, and its lock holds.
@@ -1018,6 +1020,57 @@ fn a_confine_held_over_a_subsurface_survives_crossing_onto_the_toplevel() {
         f.client(id).state.constraint_events,
         vec![ConstraintEvent::Confined],
         "the confine must hold across the window's own surfaces"
+    );
+}
+
+/// A motion the confine rejects still reaches the client as relative motion,
+/// and smithay records its focus as the one a grab's release re-enters. Held
+/// over a subsurface, that focus keeps the subsurface's own origin: the enter
+/// after an Alt-drag's release lands where the cursor sits in the subsurface,
+/// not where it sits in the toplevel.
+#[test]
+fn a_grab_released_over_a_confined_subsurface_reenters_it_at_its_own_coordinates() {
+    use super::input_backend::{press, release};
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (surface, surface_origin) = shadowed_window(&mut f, id);
+    f.client(id)
+        .create_subsurface(&surface, (100, 100), (400, 300));
+    f.double_roundtrip(id);
+    let mouse = FakeDevice::mouse();
+    let held_at = surface_origin + Point::from((150.0, 150.0));
+    pointer_to(&mut f, &mouse, held_at);
+    f.double_roundtrip(id);
+    let _confine = f.client(id).confine_pointer(&surface);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().pointer_constraint_active(),
+        "test setup bug: the confine must arm over the subsurface"
+    );
+
+    pointer_relative_motion(&mut f, &mouse, Point::from((-1000.0, 0.0)));
+    f.double_roundtrip(id);
+    assert_eq!(
+        f.state().seat.get_pointer().unwrap().current_location(),
+        held_at,
+        "test setup bug: the confine must reject a motion out of the window"
+    );
+
+    f.client(id).state.pointer_positions.clear();
+    key_press(&mut f, KEY_LEFTALT);
+    press(&mut f, &mouse, driftwm::config::BTN_LEFT);
+    f.double_roundtrip(id);
+    release(&mut f, &mouse, driftwm::config::BTN_LEFT);
+    f.double_roundtrip(id);
+    key_release(&mut f, KEY_LEFTALT);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        f.client(id).state.pointer_positions.last(),
+        Some(&(50.0, 50.0)),
+        "the release must re-enter the subsurface at its own coordinates"
     );
 }
 
