@@ -199,6 +199,13 @@ tool.proximity_out(self, &tool::ProximityOutEvent { serial, time });
 
 `TouchTarget` and `TouchGrab` methods lost their `seq: Serial` parameter. `frame` and `cancel` carry a `FrameMarker` instead, and a target implements `last_frame(&self, seat, data) -> Option<FrameMarker>` so `TouchHandle` can send one `frame`/`cancel` per client rather than per slot (`WlSurface` answers from `client_compositor_state(client).last_touch_frame()`; `FocusTarget` forwards). `TouchInnerHandle::set_grab(handler, data, serial, grab)` takes an ordinary serial — smithay's `DefaultGrab` passes the down event's; driftwm's gesture grab mints one with `SERIAL_COUNTER`.
 
+### Touch slots (rev `4cf0b620`)
+
+- **The libinput backend's `TouchSlot` is libinput's per-device slot** (`TouchEventSlot::slot`, `backend/libinput/mod.rs`), never `seat_slot()`: two touchscreens' first fingers both arrive as slot 0. A single-touch device's slot is `None`. Build one with `TouchSlot::from(Option<u32>)`; the field is private, and `i32::from(slot)` reads it back (`-1` for `None`).
+- **`TouchHandle` keys its touch points by slot alone** (`TouchInternal::focus`, `input/touch/mod.rs`): a `down` on a live slot overwrites that point's focus and location, and an `up` or `motion` for an unknown slot does nothing. driftwm hands every downstream consumer a seat-wide slot instead (`TouchState::claim_seat_slot` and its siblings in `src/input/touch.rs`).
+- **The winit backend posts a `TouchCancel` after every lift**: a touch release arrives as motion + `TouchUp`, then winit's `PointerLeft` for the finger becomes a cancel naming the same id (`backend/winit/mod.rs`).
+- **libinput (1.30.3) cancels every touching slot before a device goes**: on unplug and on `libinput_suspend` alike it posts one `TOUCH_CANCEL` per touching slot, then a frame, then `DEVICE_REMOVED` (`fallback_return_to_neutral_state` in `evdev-fallback.c`). A finger still down when a device is re-added posts nothing at all until it lifts and lands again.
+
 
 ### MemoryRenderBuffer
 Source: `src/backend/renderer/element/memory.rs`
