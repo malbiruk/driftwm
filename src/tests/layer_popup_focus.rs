@@ -831,6 +831,94 @@ fn locking_the_session_closes_an_open_menu_and_ends_its_grab() {
     );
 }
 
+/// A client swapping one bar's tray menu for another's destroys the first and
+/// grabs the second in one flush. The destroyed menu holds no live chain, so
+/// the second menu is honoured.
+#[test]
+fn a_tray_menu_swapped_for_another_bars_in_one_flush_is_honoured() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let bar1 = map_bar(&mut f, id);
+    let bar1_root = layer_root_on(&output);
+    let bar2 = map_bar(&mut f, id);
+    let bar2_root = smithay::desktop::layer_map_for_output(&output)
+        .layers()
+        .map(|l| l.wl_surface().clone())
+        .find(|s| *s != bar1_root)
+        .unwrap();
+
+    let menu1 = open_grabbed_layer_popup(&mut f, id, &bar1, 1);
+    assert!(
+        f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| g.root == bar1_root && !g.has_keyboard_grab),
+        "test setup bug: the first menu must hold a pointer-only grab"
+    );
+
+    f.client(id).popup(&menu1).destroy();
+    let menu2 = request_layer_popup_grab(&mut f, id, &bar2, 2);
+
+    assert!(
+        !f.client(id).popup(&menu2).popup_done,
+        "the second bar's menu must stay open"
+    );
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(bar2_root),
+        "the second bar's menu must take the grab"
+    );
+}
+
+/// A bar destroyed under its open tray menu leaves a chain whose root is dead
+/// but whose menu lives, until the next pointer-focus pull ends it. A window's
+/// menu asking for a grab before that pull is dismissed, its client still
+/// connected.
+#[test]
+fn a_windows_menu_opened_over_a_dead_bars_live_tray_menu_is_dismissed_without_killing_the_app() {
+    use smithay::utils::IsAlive;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+
+    let window = map_window(&mut f, wid, "app", (400, 300));
+    let window_menu = f.client(wid).create_popup(&window).surface.clone();
+    f.client(wid).popup(&window_menu).commit();
+    f.roundtrip(wid);
+    let bar = map_bar(&mut f, bid);
+    open_grabbed_layer_popup(&mut f, bid, &bar, 1);
+
+    // Client requests only, so no pull runs between the bar's death and the
+    // window's grab.
+    let layer = f.client(bid).layer(&bar);
+    layer.layer_surface.destroy();
+    layer.surface.destroy();
+    f.client(bid).flush();
+    f.state.server.dispatch_clients();
+    assert!(
+        f.state().popup_grab.as_ref().is_some_and(
+            |g| !g.root.alive() && g.grab.current_grab().is_some_and(|t| t.0 != g.root)
+        ),
+        "test setup bug: the grab must outlive its root with the tray menu still live"
+    );
+    let menu = f.client(wid).popup(&window_menu);
+    menu.grab(2);
+    menu.attach_new_buffer();
+    menu.ack_last_and_commit();
+    f.client(wid).flush();
+    f.state.server.dispatch_clients();
+    f.double_roundtrip(wid);
+
+    assert!(
+        f.client(wid).popup(&window_menu).popup_done,
+        "the window's menu must be dismissed"
+    );
+}
+
 /// A fullscreen window hides the bar, so the bar may not grab for its menu,
 /// which would take the keyboard from that window at the next key press, even
 /// with the pointer parked where the bar would be.
