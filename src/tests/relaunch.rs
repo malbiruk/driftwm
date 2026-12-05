@@ -349,9 +349,7 @@ fn adopt_seeds_the_stable_rect_when_the_client_settles() {
     use smithay::reexports::wayland_server::Resource;
 
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[decorations]\ndefault_mode = \"server\"\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(""));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     origin_view(&mut f);
@@ -1287,9 +1285,9 @@ fn late_token_does_not_adopt_a_fullscreen_window() {
 #[test]
 fn late_token_does_not_adopt_a_widget_window() {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\nwidget = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"myapp\"\nwidget = true\n",
+    ));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     origin_view(&mut f);
@@ -1392,10 +1390,9 @@ fn late_token_does_not_adopt_a_dialog() {
 #[test]
 fn late_token_does_not_adopt_a_pinned_window() {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n")
-            .unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n",
+    ));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     origin_view(&mut f);
@@ -3766,9 +3763,9 @@ fn queued_fit_frames_the_adopted_slot(snapped: bool) {
     use smithay::reexports::wayland_server::Resource;
 
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml(&format!("[mouse]\ndecoration_fit_snapped = {snapped}\n")).unwrap(),
-    );
+    let mut f = Fixture::with_config(config(&format!(
+        "[mouse]\ndecoration_fit_snapped = {snapped}\n"
+    )));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     origin_view(&mut f);
@@ -4660,10 +4657,9 @@ fn command_after_a_relaunch_skips_the_adopt(
     own: Option<RelaunchCommand>,
 ) -> Option<RelaunchCommand> {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n")
-            .unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"myapp\"\npinned_to_screen = true\n",
+    ));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     origin_view(&mut f);

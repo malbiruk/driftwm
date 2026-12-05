@@ -83,9 +83,10 @@ do the same. The one exception to self-skipping is
 pass every pixel scenario by skipping. Mark any future non-hermetic or
 genuinely slow test the same way.
 
-**Fixture tests never touch the real session.** Construct configs with
-`Config::from_toml` + `Fixture::with_config` — never read
-`~/.config/driftwm/config.toml` (that's what `DriftWm::new_with_config` is
-for). Never read or write `$XDG_RUNTIME_DIR/driftwm`; the test pump
-deliberately excludes the state-file writer. Don't set process env vars in
-tests — the harness is multi-threaded.
+**Fixture tests never touch the real session.** Construct configs with the
+`config()` helper in `src/tests/mod.rs` + `Fixture::with_config` — the helper
+fails the test on any config warning, since a warned line does not run as
+written — and never read `~/.config/driftwm/config.toml` (that's what
+`DriftWm::new_with_config` is for). Never read or write
+`$XDG_RUNTIME_DIR/driftwm`; the test pump deliberately excludes the state-file
+writer. Don't set process env vars in tests — the harness is multi-threaded.

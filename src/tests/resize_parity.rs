@@ -36,7 +36,7 @@ use crate::state::{ClusterResizeSnapshot, FocusTarget, StageWindow};
 
 use super::{
     FillRecord, Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized,
-    fit_and_frame, install_client_resize_grab, map_window, park_view, seed_fit_and_fill,
+    config, fit_and_frame, install_client_resize_grab, map_window, park_view, seed_fit_and_fill,
     server_surface, tick_until_settled, to_canvas, window_by_app_id, window_position,
 };
 
@@ -52,18 +52,14 @@ fn origin_view(f: &mut Fixture) {
     });
 }
 
-/// Server decorations on so suspended chrome resolves for `try_suspended_button`,
-/// plus a held-modifier resize binding to start a stand-in resize from a click.
+/// A held-modifier resize binding to start a stand-in resize from a click.
 fn config_resize_binding() -> Config {
-    Config::from_toml(
+    config(
         r#"
-        [decorations]
-        default_mode = "server"
         [mouse.anywhere]
         "super+left" = "resize-window"
     "#,
     )
-    .unwrap()
 }
 
 /// Deliver one pointer motion at canvas-space `loc` to the active grab.
@@ -150,18 +146,14 @@ fn suspended_resize_floors_at_min_size() {
 /// below 120, since the border eats into the body on top of the bar.
 #[test]
 fn suspended_resize_floors_at_min_size_with_border() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
         [decorations]
-        default_mode = "server"
         border_width = 4
         [mouse.anywhere]
         "super+left" = "resize-window"
     "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
@@ -1119,7 +1111,7 @@ fn press_over(f: &mut Fixture, window: &Window, loc: Point<f64, Logical>) {
 /// Config pinning `pin` to the screen at a known size, so the pinned half of
 /// the entry-point tests has a pin site to anchor against.
 fn config_pinned() -> Config {
-    Config::from_toml(
+    config(
         r#"
 [[window_rules]]
 app_id = "pin"
@@ -1127,7 +1119,6 @@ pinned_to_screen = true
 size = [400, 300]
 "#,
     )
-    .unwrap()
 }
 
 /// The whole invariant the pointer entry point establishes, plain and pinned.

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use driftwm::config::{Action, BTN_LEFT, Config, Direction};
+use driftwm::config::{Action, BTN_LEFT, Direction};
 use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::stage::ElementId;
 
@@ -34,7 +34,8 @@ use crate::state::{StageWindow, SuspendedId};
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, end_grab, map_window, motion, tick_until_settled, ticks_to_settle, window_by_app_id,
+    Fixture, config, end_grab, map_window, motion, tick_until_settled, ticks_to_settle,
+    window_by_app_id,
 };
 
 const TICK: Duration = Duration::from_millis(16);
@@ -652,9 +653,9 @@ fn a_client_chosen_size_also_resolves_the_request() {
 /// through the real fullscreen-exit re-pin path, which seats a screen-space entry.
 #[test]
 fn pinned_entry_chases_in_screen_space_and_survives_a_pan() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n",
+    ));
     let output = f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let surface = map_window(&mut f, id, "p", (400, 300));
@@ -2117,9 +2118,7 @@ fn dismissing_an_unrelated_focused_stand_in_does_not_pan() {
 /// dropped rather than panned to.
 #[test]
 fn dismissing_with_auto_navigate_off_drops_an_off_screen_follow() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[navigation]\nauto_navigate_on_close = false\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config("[navigation]\nauto_navigate_on_close = false\n"));
     let (sid, _window) =
         standin_and_window(&mut f, Point::from((6000, 600)), Point::from((6412, 600)));
     let before = f.state().camera();
@@ -2647,9 +2646,9 @@ fn a_fullscreen_handover_keeps_its_cover_across_the_viewport_park() {
 /// pinned window's per-camera-move re-anchor must not raise it either.
 #[test]
 fn a_fullscreen_handover_from_a_pinned_window_does_not_bury_the_incoming_one() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n",
+    ));
     let output = f.add_output(1, (1920, 1080));
     let other = f.add_output(2, (1280, 720));
     let id = f.add_client();
@@ -2721,9 +2720,9 @@ fn stage_index(f: &mut Fixture, window: &Window) -> usize {
 /// expire it.
 #[test]
 fn a_re_entered_fullscreen_drops_the_exit_freeze_cover() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n",
+    ));
     let output = f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let surface = map_window(&mut f, id, "p", (400, 300));
@@ -2817,9 +2816,9 @@ fn a_cross_output_fullscreen_drops_the_cover_on_the_output_it_left() {
 /// window, and its title bar loses the pin marker mid-freeze.
 #[test]
 fn a_frozen_fullscreen_enter_keeps_its_pinned_bucket() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"p\"\npinned_to_screen = true\n",
+    ));
     let output = f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let surface = map_window(&mut f, id, "p", (400, 300));
@@ -6502,9 +6501,9 @@ fn toggling_fullscreen_off_before_the_ack_does_not_pop_an_open_fade_to_full_opac
 /// one ordinary open entry, no start freeze, at the pinned rect.
 #[test]
 fn a_window_pinned_to_screen_by_rule_opens_normally_with_no_hold() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"pin\"\npinned_to_screen = true\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"pin\"\npinned_to_screen = true\n",
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 

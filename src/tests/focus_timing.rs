@@ -3,10 +3,9 @@
 //! launcher layer hands focus back to the window when it tears down, and a
 //! mapping widget leaves the keyboard where it is.
 
-use driftwm::config::Config;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
-use super::{Fixture, keyboard_focus, server_surface, window_by_app_id};
+use super::{Fixture, config, keyboard_focus, server_surface, window_by_app_id};
 
 /// Map one toplevel with a buffer and settle. Returns the client surface.
 fn map_window(
@@ -139,16 +138,13 @@ fn exclusive_layer_teardown_returns_focus_to_the_window() {
 
 #[test]
 fn widget_is_skipped_in_the_focus_chain() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
 [[window_rules]]
 app_id = "widget"
 widget = true
 "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -181,7 +177,7 @@ pinned_to_screen = true
 /// not the one holding the keyboard.
 #[test]
 fn a_mapping_widget_leaves_the_keyboard_on_a_pinned_window() {
-    let mut f = Fixture::with_config(Config::from_toml(WIDGET_AND_PINNED).unwrap());
+    let mut f = Fixture::with_config(config(WIDGET_AND_PINNED));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a");
@@ -202,7 +198,7 @@ fn a_mapping_widget_leaves_the_keyboard_on_a_pinned_window() {
 /// window in it.
 #[test]
 fn a_mapping_widget_leaves_the_keyboard_on_a_modal_dialog() {
-    let mut f = Fixture::with_config(Config::from_toml(WIDGET_AND_PINNED).unwrap());
+    let mut f = Fixture::with_config(config(WIDGET_AND_PINNED));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let parent = map_window(&mut f, id, "parent");
@@ -235,7 +231,7 @@ fn a_mapping_widget_leaves_the_keyboard_on_a_modal_dialog() {
 
 #[test]
 fn a_mapping_widget_leaves_an_on_demand_layer_its_keyboard() {
-    let mut f = Fixture::with_config(Config::from_toml(WIDGET_AND_PINNED).unwrap());
+    let mut f = Fixture::with_config(config(WIDGET_AND_PINNED));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a");
@@ -282,7 +278,7 @@ fn a_mapping_widget_leaves_an_on_demand_layer_its_keyboard() {
 /// keyboard: the rule's first application passes it back.
 #[test]
 fn a_widget_holding_the_keyboard_when_its_rule_matches_hands_it_back() {
-    let mut f = Fixture::with_config(Config::from_toml(WIDGET_AND_PINNED).unwrap());
+    let mut f = Fixture::with_config(config(WIDGET_AND_PINNED));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a");

@@ -13,18 +13,14 @@ use crate::decorations::DecorationHit;
 use crate::input::DecoTarget;
 use crate::state::{FocusIntent, FocusTarget, StageWindow, SuspendedId};
 
-use super::{Fixture, give_ssd, is_activated, map_window, server_surface, window_by_app_id};
+use super::{
+    Fixture, config, give_ssd, is_activated, map_window, server_surface, window_by_app_id,
+};
 
-/// Server decorations on by default so suspended chrome (and the client bar)
-/// resolve, and 1:1 canvas↔screen (camera origin, zoom 1).
-fn config_ssd() -> Config {
-    Config::from_toml(
-        r#"
-        [decorations]
-        default_mode = "server"
-    "#,
-    )
-    .unwrap()
+/// The default config. A stand-in has its bar under any decoration mode; a
+/// client window has one only where a test calls `give_ssd`.
+fn default_config() -> Config {
+    config("")
 }
 
 fn origin_view(f: &mut Fixture) {
@@ -52,7 +48,7 @@ fn keyboard_focus_none(f: &mut Fixture) -> bool {
 /// short-circuits with no surface focus and `pointer_over` not `Layer`.
 #[test]
 fn suspended_body_does_not_leak_to_window_beneath() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "beneath", (400, 300));
@@ -103,7 +99,7 @@ fn suspended_body_does_not_leak_to_window_beneath() {
 /// to a client whose body lies beneath the drawn bar.
 #[test]
 fn suspended_bar_right_pad_strip_is_chrome() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     // A client whose body reaches up into the stand-in's title-bar band.
@@ -152,7 +148,7 @@ fn suspended_bar_right_pad_strip_is_chrome() {
 /// has to reach ordinary client chrome too, not just the stand-in's.
 #[test]
 fn client_ssd_bar_right_pad_strip_is_chrome() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     // A client whose body reaches up into the decorated window's bar band.
@@ -214,16 +210,13 @@ fn client_ssd_bar_right_pad_strip_is_chrome() {
 /// held wins — it grabs the stand-in (focus + raise) without dismissing it.
 #[test]
 fn suspended_chrome_beats_bare_but_not_modifier_move_binding() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
-        [decorations]
-        default_mode = "server"
         [mouse.anywhere]
         "left" = "move-window"
         "super+left" = "move-window"
     "#,
-    )
-    .unwrap();
+    );
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
@@ -295,7 +288,7 @@ fn suspended_chrome_beats_bare_but_not_modifier_move_binding() {
 /// `FocusCenter` centers the stand-in itself, not the hidden client beneath it.
 #[test]
 fn suspended_body_occludes_gesture_hit_tests_and_focus_center() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "beneath", (400, 300));
@@ -359,7 +352,7 @@ fn suspended_body_occludes_gesture_hit_tests_and_focus_center() {
 /// intent while leaving seat keyboard focus empty (THE GATE precondition).
 #[test]
 fn suspended_body_focus_and_raise() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
@@ -403,7 +396,7 @@ fn suspended_body_focus_and_raise() {
 /// is `Body` (focus + raise).
 #[test]
 fn suspended_label_region_is_distinct() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
@@ -441,7 +434,7 @@ fn suspended_label_region_is_distinct() {
 /// Enter would go there instead.
 #[test]
 fn suspended_focus_gate_closes_when_seat_focus_taken() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let surface = map_window(&mut f, id, "launcher", (300, 300));
@@ -485,7 +478,7 @@ fn suspended_focus_gate_closes_when_seat_focus_taken() {
 /// suspended window entirely.
 #[test]
 fn alt_tab_skips_suspended_and_anchors_to_head() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (300, 300));
@@ -532,16 +525,11 @@ fn alt_tab_skips_suspended_and_anchors_to_head() {
 /// intent (focus-only; no seat focus).
 #[test]
 fn hover_sets_suspended_intent() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             focus_follows_mouse = true
-            [decorations]
-            default_mode = "server"
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
@@ -568,16 +556,11 @@ fn hover_sets_suspended_intent() {
 /// clear the `Activated` hint off whichever real window held it.
 #[test]
 fn hover_onto_suspended_deactivates_the_previous_window() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             focus_follows_mouse = true
-            [decorations]
-            default_mode = "server"
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let id = f.add_client();
@@ -622,19 +605,14 @@ fn hover_onto_suspended_deactivates_the_previous_window() {
 /// stand-in's.
 #[test]
 fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             focus_follows_mouse = true
-            [decorations]
-            default_mode = "server"
             [[window_rules]]
             app_id = "widget"
             widget = true
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     // Park the cursor on bare canvas before anything is staged. A viewport
@@ -686,16 +664,11 @@ fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
 /// stand-in's body, since it's what's genuinely there.
 #[test]
 fn hover_on_a_clients_resize_margin_overhanging_a_stand_in_focuses_the_stand_in() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             focus_follows_mouse = true
-            [decorations]
-            default_mode = "server"
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
 
@@ -730,7 +703,7 @@ fn hover_on_a_clients_resize_margin_overhanging_a_stand_in_focuses_the_stand_in(
 /// the most-recent client.
 #[test]
 fn dismiss_runs_focus_follow() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
@@ -771,7 +744,7 @@ fn dismiss_runs_focus_follow() {
 /// changes adopt geometry, not chrome.
 #[test]
 fn csd_stand_in_has_uniform_bar_hits() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_csd_for_test(
@@ -822,7 +795,7 @@ fn stand_in_body_is_focus_only() {
     // A body press only focuses, for both an SSD-origin and a CSD-origin
     // stand-in — neither body drags.
     for csd in [false, true] {
-        let mut f = Fixture::with_config(config_ssd());
+        let mut f = Fixture::with_config(default_config());
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
         let sid = if csd {
@@ -871,7 +844,7 @@ fn stand_in_body_is_focus_only() {
             "[Desktop Entry]\nType=Application\nName=S\nExec=s\n",
         )
         .unwrap();
-        let mut f = Fixture::with_config(config_ssd());
+        let mut f = Fixture::with_config(default_config());
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
         f.state().desktop_entry_cache = Some(driftwm::desktop_entry::DesktopEntryCache::new(vec![
@@ -923,7 +896,7 @@ fn stand_in_body_is_focus_only() {
 /// interactions it drives are the same as an SSD-origin stand-in's.
 #[test]
 fn csd_stand_in_bar_drags_and_close_button_dismisses() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let pointer = f.state().seat.get_pointer().unwrap();
@@ -980,7 +953,7 @@ fn csd_stand_in_bar_drags_and_close_button_dismisses() {
 /// bar strip above the content rect.
 #[test]
 fn auto_placement_obstacle_includes_bar_strip() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "anchor", (200, 200));
@@ -1041,11 +1014,10 @@ fn auto_placement_obstacle_includes_bar_strip() {
 fn auto_placement_treats_a_stand_in_like_a_window() {
     // "nb" is SSD via a rule, so its live frame (bar + default border) matches a
     // stand-in's; every other placement input is identical across the two scenes.
-    let toml = "[decorations]\ndefault_mode = \"server\"\n\
-                [[window_rules]]\napp_id = \"nb\"\ndecoration = \"server\"\n";
+    let toml = "[[window_rules]]\napp_id = \"nb\"\ndecoration = \"server\"\n";
 
     let place = |stand_in: bool| -> Option<(i32, i32)> {
-        let mut f = Fixture::with_config(Config::from_toml(toml).unwrap());
+        let mut f = Fixture::with_config(config(toml));
         f.add_output(1, (1920, 1080));
         let id = f.add_client();
         map_window(&mut f, id, "anchor", (200, 200));
@@ -1096,7 +1068,7 @@ fn auto_placement_treats_a_stand_in_like_a_window() {
 /// focuses it, so it must be able to anchor a newly-mapped window.
 #[test]
 fn focused_anchor_element_captures_a_focused_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
@@ -1124,7 +1096,7 @@ fn focused_anchor_element_captures_a_focused_stand_in() {
 /// the stand-in's frame instead of dropping on top of it.
 #[test]
 fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     // A visible stand-in the user is hovering (sloppy focus focuses it).
@@ -1183,7 +1155,7 @@ fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
 /// fallback (`None`) as a closed live anchor — no special-casing.
 #[test]
 fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
@@ -1219,7 +1191,7 @@ fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
 /// suspended focus intent — Enter then relaunches it.
 #[test]
 fn center_window_fallback_lands_on_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "far", (200, 200));
@@ -1259,7 +1231,7 @@ fn center_window_fallback_lands_on_stand_in() {
 #[test]
 fn center_nearest_reaches_a_stand_in() {
     use driftwm::config::{Action, Direction};
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "left", (200, 200));
@@ -1326,7 +1298,7 @@ fn assert_centers_on(f: &mut Fixture, sid: SuspendedId) {
 /// semantics of `msg focus` (pan only when clipped) belong to the IPC verb.
 #[test]
 fn focus_center_centers_a_fully_visible_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     f.state().set_zoom(0.8);
@@ -1367,7 +1339,7 @@ fn focus_center_centers_a_fully_visible_stand_in() {
 /// falling back to whichever element sits nearest the viewport center.
 #[test]
 fn center_window_centers_the_focused_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "near", (400, 300));
@@ -1409,7 +1381,7 @@ fn center_window_centers_the_focused_stand_in() {
 #[test]
 fn center_nearest_centers_a_fully_visible_stand_in() {
     use driftwm::config::{Action, Direction};
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     f.state().set_zoom(0.8);
@@ -1450,7 +1422,7 @@ fn center_nearest_centers_a_fully_visible_stand_in() {
 #[test]
 fn center_nearest_steps_past_the_focused_stand_in() {
     use driftwm::config::{Action, Direction};
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
 
@@ -1497,7 +1469,7 @@ fn center_nearest_steps_past_the_focused_stand_in() {
 /// counts in `all_windows_with_snap_rects`.
 #[test]
 fn suspended_is_a_snap_target() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
@@ -1543,7 +1515,7 @@ fn suspended_is_a_snap_target() {
 /// regardless of origin — its top edge is `loc - bar - border`.
 #[test]
 fn stand_in_snap_rect_includes_bar_strip() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
 
@@ -1585,7 +1557,7 @@ fn stand_in_snap_rect_includes_bar_strip() {
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn client_snaps_to_a_stand_in() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
@@ -1630,7 +1602,7 @@ fn client_snaps_to_a_stand_in() {
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn stand_in_snaps_to_a_client() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
@@ -1675,7 +1647,7 @@ fn stand_in_snaps_to_a_client() {
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn stand_in_bridges_a_cluster() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let gap = f.state().config.snap_gap as i32;
@@ -1728,7 +1700,7 @@ fn stand_in_bridges_a_cluster() {
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn group_move_carries_stand_in_without_membership_leak() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let gap = f.state().config.snap_gap as i32;
@@ -1788,15 +1760,12 @@ fn group_move_carries_stand_in_without_membership_leak() {
 fn group_move_on_stand_in_carries_cluster_partner() {
     use smithay::input::pointer::MotionEvent;
 
-    let config = Config::from_toml(
+    let config = config(
         r#"
-        [decorations]
-        default_mode = "server"
         [mouse.anywhere]
         "super+left" = "move-snapped-windows"
     "#,
-    )
-    .unwrap();
+    );
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
@@ -1873,17 +1842,14 @@ fn suspended_resize_cluster_follows_binding_variant() {
 
     // Snapped variant + flag OFF → the neighbor still cascades.
     {
-        let config = Config::from_toml(
+        let config = config(
             r#"
-            [decorations]
-            default_mode = "server"
             [mouse]
             decoration_resize_snapped = false
             [mouse.anywhere]
             "super+left" = "resize-window-snapped"
         "#,
-        )
-        .unwrap();
+        );
         let mut f = Fixture::with_config(config);
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -1940,17 +1906,14 @@ fn suspended_resize_cluster_follows_binding_variant() {
 
     // Plain variant + flag ON → the neighbor stays put.
     {
-        let config = Config::from_toml(
+        let config = config(
             r#"
-            [decorations]
-            default_mode = "server"
             [mouse]
             decoration_resize_snapped = true
             [mouse.anywhere]
             "super+left" = "resize-window"
         "#,
-        )
-        .unwrap();
+        );
         let mut f = Fixture::with_config(config);
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -2010,7 +1973,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn restored_adjacent_stand_ins_form_a_cluster() {
-    let mut f = Fixture::with_config(config_ssd());
+    let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let gap = f.state().config.snap_gap as i32;

@@ -3,9 +3,7 @@
 //! runs the stage invariant check, so a stale entry aborts the test even
 //! without an explicit assert.
 
-use driftwm::config::Config;
-
-use super::Fixture;
+use super::{Fixture, config};
 
 /// Map one toplevel with a buffer at `size` and settle.
 fn map_window(f: &mut Fixture, id: super::client::ClientId, size: (u16, u16)) {
@@ -66,16 +64,13 @@ fn kill_while_fullscreen_reaps_entry_and_viewport_return() {
 
 #[test]
 fn kill_while_pinned_reaps_pin() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
 [[window_rules]]
 app_id = "pin"
 pinned_to_screen = true
 "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 

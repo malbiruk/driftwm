@@ -4,7 +4,7 @@
 //! commit before it shows. Until a buffer is back, the layer holds no keyboard,
 //! and it is owed no configure until that fresh initial commit.
 
-use driftwm::config::{BTN_LEFT, Config};
+use driftwm::config::BTN_LEFT;
 use smithay::utils::{Point, SERIAL_COUNTER};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
@@ -13,7 +13,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 
 use super::client::{ClientId, LayerConfigureProps};
 use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
-use super::{Fixture, keyboard_focus, map_window, pointer_focus, server_surface, window_by_app_id};
+use super::{
+    Fixture, config, keyboard_focus, map_window, pointer_focus, server_surface, window_by_app_id,
+};
 
 /// A drop-down: full width, 400 px tall, against the top edge of a 1920×1080
 /// output, so a window centred on it stays clickable below it.
@@ -193,7 +195,7 @@ fn a_hidden_exclusive_layer_leaves_the_keyboard_until_it_shows_again() {
 
 #[test]
 fn a_hidden_exclusive_canvas_layer_leaves_the_keyboard_until_it_shows_again() {
-    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
+    let mut f = Fixture::with_config(config(DROP_DOWN_ON_CANVAS));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let a = focused_window(&mut f, id);
@@ -315,16 +317,13 @@ fn a_hidden_on_demand_layer_needs_a_new_click_once_shown_again() {
 fn a_hidden_on_demand_canvas_layer_needs_a_new_click_once_shown_again() {
     // Off to the right of the window, which would take the click where the
     // two overlap.
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
 [[window_rules]]
 app_id = "panel"
 position = [600, 0]
 "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let device = FakeDevice::mouse();
@@ -460,7 +459,7 @@ fn a_hidden_layer_is_configured_only_after_its_fresh_initial_commit() {
 /// commit.
 #[test]
 fn a_hidden_canvas_layer_filling_the_output_is_configured_again_when_it_shows() {
-    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
+    let mut f = Fixture::with_config(config(DROP_DOWN_ON_CANVAS));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -485,7 +484,7 @@ fn a_hidden_canvas_layer_filling_the_output_is_configured_again_when_it_shows() 
 
 #[test]
 fn a_hidden_fixed_size_canvas_layer_is_configured_only_after_its_fresh_initial_commit() {
-    let mut f = Fixture::with_config(Config::from_toml(DROP_DOWN_ON_CANVAS).unwrap());
+    let mut f = Fixture::with_config(config(DROP_DOWN_ON_CANVAS));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 

@@ -18,39 +18,25 @@ use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, click, key_press, key_release, pointer_to, press, release, trackpad_scroll,
 };
-use super::{Fixture, give_ssd, map_window, settle, window_by_app_id};
+use super::{Fixture, config, give_ssd, map_window, settle, window_by_app_id};
 
 /// The evdev code `key_press` reports Alt as, the modifier of the default
 /// `alt+left` move binding.
 const KEY_LEFTALT: u32 = 56;
 
-/// Feature armed with a 0.5 threshold; a client window path needs no SSD.
+/// Feature armed with a 0.5 threshold.
 fn config_pick() -> Config {
-    Config::from_toml(
+    config(
         r#"
         [zoom]
         interact_min = 0.5
     "#,
     )
-    .unwrap()
-}
-
-/// As `config_pick`, plus server decorations so a stand-in's chrome resolves.
-fn config_pick_ssd() -> Config {
-    Config::from_toml(
-        r#"
-        [zoom]
-        interact_min = 0.5
-        [decorations]
-        default_mode = "server"
-    "#,
-    )
-    .unwrap()
 }
 
 /// As `config_pick`, plus a `widget = "movable"` rule and a `widget = true` one.
 fn config_pick_widgets() -> Config {
-    Config::from_toml(
+    config(
         r#"
         [zoom]
         interact_min = 0.5
@@ -62,7 +48,6 @@ fn config_pick_widgets() -> Config {
         widget = true
     "#,
     )
-    .unwrap()
 }
 
 /// [`map_client_at`] for a 400×300 window that also hands back its client, so
@@ -159,17 +144,14 @@ fn below_threshold_press_over_window_arms() {
 /// still moves a single window: the press is not consumed and nothing is armed.
 #[test]
 fn held_modifier_binding_defers_to_bindings() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             [zoom]
             interact_min = 0.5
             [mouse.anywhere]
             "super+left" = "move-window"
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let _window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     f.state().set_zoom(0.3);
@@ -192,7 +174,7 @@ fn held_modifier_binding_defers_to_bindings() {
 /// pick — the `×` is bypassed, so the stand-in is not dismissed.
 #[test]
 fn stand_in_press_arms_and_bypasses_close_button() {
-    let mut f = Fixture::with_config(config_pick_ssd());
+    let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let sid = f.state().insert_suspended_for_test(
         1,
@@ -235,7 +217,7 @@ fn stand_in_press_bypasses_relaunch_label() {
         "[Desktop Entry]\nType=Application\nName=S\nExec=s\n",
     )
     .unwrap();
-    let mut f = Fixture::with_config(config_pick_ssd());
+    let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     f.state().desktop_entry_cache = Some(driftwm::desktop_entry::DesktopEntryCache::new(vec![
         tmp.path().to_path_buf(),
@@ -415,7 +397,7 @@ fn resolve_drops_on_different_output() {
 /// between press and release (gesture, edge-pan) owns the interaction.
 #[test]
 fn resolve_drops_while_grabbed() {
-    let mut f = Fixture::with_config(config_pick_ssd());
+    let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let sid = f.state().insert_suspended_for_test(
         1,
@@ -506,18 +488,15 @@ fn focus_suppressed_over_window_in_pick_mode() {
 /// interactive and still receives pointer focus in pick mode.
 #[test]
 fn focus_reaches_canvas_content_in_pick_mode() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             [zoom]
             interact_min = 0.5
             [[window_rules]]
             app_id = "widget"
             position = [100, 100]
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -558,7 +537,7 @@ fn focus_reaches_canvas_content_in_pick_mode() {
 /// press behaves as above-threshold and focus is not suppressed.
 #[test]
 fn zero_disables_pick_mode() {
-    let mut f = Fixture::with_config(Config::from_toml("[zoom]\ninteract_min = 0.0\n").unwrap());
+    let mut f = Fixture::with_config(config("[zoom]\ninteract_min = 0.0\n"));
     f.add_output(1, (1920, 1080));
     let _window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     f.state().set_zoom(0.001);
@@ -590,7 +569,7 @@ fn zero_disables_pick_mode() {
 /// move, or a fit — and the affordance shows the Pointer cursor there.
 #[test]
 fn chrome_below_threshold_is_one_pick_target() {
-    let mut f = Fixture::with_config(config_pick_ssd());
+    let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     give_ssd(&mut f, &window);
@@ -632,7 +611,7 @@ fn chrome_below_threshold_is_one_pick_target() {
 /// `try_pick_button` does not consume it.
 #[test]
 fn chrome_above_threshold_is_not_a_pick() {
-    let mut f = Fixture::with_config(config_pick_ssd());
+    let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     give_ssd(&mut f, &window);
@@ -729,18 +708,15 @@ fn non_left_press_is_swallowed_without_arming() {
 /// target so its scroll path is untouched.
 #[test]
 fn scroll_fallback_gate_hits_windows_not_widgets() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             [zoom]
             interact_min = 0.5
             [[window_rules]]
             app_id = "widget"
             position = [100, 100]
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let _window = map_client_at(&mut f, "w", (400, 300), (2000, 400));
 

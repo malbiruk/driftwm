@@ -1,7 +1,6 @@
 use insta::assert_snapshot;
 use wayland_protocols_misc::server_decoration::client::org_kde_kwin_server_decoration::Mode as KdeMode;
 
-use driftwm::config::Config;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::Point;
 
@@ -78,15 +77,14 @@ fn no_output() {
 /// top-left via the production transform).
 #[test]
 fn window_rule_size_and_position() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
 [[window_rules]]
 app_id = "test-rule"
 size = [640, 480]
 position = [100, 200]
 "#,
-    )
-    .unwrap();
+    );
 
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
@@ -134,7 +132,7 @@ position = [100, 200]
 /// the frame itself.
 #[test]
 fn window_rule_size_is_the_visual_frame_under_ssd() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
 [decorations]
 border_width = 4
@@ -144,8 +142,7 @@ app_id = "ssd-rule"
 size = [800, 600]
 decoration = "server"
 "#,
-    )
-    .unwrap();
+    );
 
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
@@ -174,7 +171,7 @@ decoration = "server"
 /// shrinking the window.
 #[test]
 fn window_rule_size_smaller_than_its_own_chrome_floors_at_one_pixel() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
 [decorations]
 border_width = 4
@@ -184,8 +181,7 @@ app_id = "tiny-rule"
 size = [4, 4]
 decoration = "server"
 "#,
-    )
-    .unwrap();
+    );
 
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
@@ -210,7 +206,7 @@ decoration = "server"
 /// the rule point by the bar and border.
 #[test]
 fn window_rule_position_centers_the_frame_under_ssd() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
 [decorations]
 border_width = 4
@@ -221,8 +217,7 @@ size = [400, 300]
 position = [100, -50]
 decoration = "server"
 "#,
-    )
-    .unwrap();
+    );
 
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
@@ -416,9 +411,7 @@ fn raise_parent_with_activated_child_is_quiet() {
 /// mode is granted.
 #[test]
 fn a_kde_decoration_hears_the_default_mode_then_the_mode_it_requests() {
-    let mut f = Fixture::with_config(
-        Config::from_toml("[decorations]\ndefault_mode = \"minimal\"\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config("[decorations]\ndefault_mode = \"minimal\"\n"));
     let id = f.add_client();
     let surface = f.client(id).create_window().surface.clone();
 

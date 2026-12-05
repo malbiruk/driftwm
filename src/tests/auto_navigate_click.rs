@@ -12,16 +12,15 @@ use smithay::utils::{Point, SERIAL_COUNTER};
 
 use crate::state::StageWindow;
 
-use super::{Fixture, map_window, settle, window_by_app_id};
+use super::{Fixture, config, map_window, settle, window_by_app_id};
 
 fn config_on() -> Config {
-    Config::from_toml(
+    config(
         r#"
         [navigation]
         auto_navigate_on_click = true
     "#,
     )
-    .unwrap()
 }
 
 /// Slide the active output's camera far enough that `window` is no longer fully
@@ -71,17 +70,14 @@ fn content_click_on_clipped_window_pans() {
 /// `focus_placement`. The other axis holds.
 #[test]
 fn click_on_clipped_window_scrolls_it_just_into_view() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             [navigation]
             auto_navigate_on_click = true
             [snap]
             outer_gap = 20.0
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "clip", (300, 200));
@@ -122,17 +118,14 @@ fn click_on_clipped_window_scrolls_it_just_into_view() {
 /// each edge `outer_gap` in from the screen's.
 #[test]
 fn click_on_a_window_clipped_at_a_corner_scrolls_it_in_both_ways() {
-    let mut f = Fixture::with_config(
-        Config::from_toml(
-            r#"
+    let mut f = Fixture::with_config(config(
+        r#"
             [navigation]
             auto_navigate_on_click = true
             [snap]
             outer_gap = 20.0
         "#,
-        )
-        .unwrap(),
-    );
+    ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     map_window(&mut f, id, "clip", (300, 200));

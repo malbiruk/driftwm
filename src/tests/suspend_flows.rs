@@ -17,14 +17,13 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::{RelaunchCommand, StageWindow, SuspendedId};
 
 use super::real::TempDir;
-use super::{Fixture, TICK, keyboard_focus, map_window, server_surface, settle, window_by_app_id};
+use super::{
+    Fixture, TICK, config, keyboard_focus, map_window, server_surface, settle, window_by_app_id,
+};
 
-/// SSD-on config plus an optional `[session]` / per-rule `suspend_on_close` body.
+/// The default config plus an optional `[session]` / per-rule `suspend_on_close` body.
 fn config_with(body: &str) -> Config {
-    Config::from_toml(&format!(
-        "{body}\n[decorations]\ndefault_mode = \"server\"\n"
-    ))
-    .unwrap()
+    config(body)
 }
 
 fn origin_view(f: &mut Fixture) {
@@ -157,10 +156,9 @@ fn explicit_suspend_converts_in_place() {
 #[test]
 fn ssd_suspend_keeps_the_bar() {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[[window_rules]]\napp_id = \"myapp\"\ndecoration = \"server\"\n")
-            .unwrap(),
-    );
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"myapp\"\ndecoration = \"server\"\n",
+    ));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     let id = f.add_client();
@@ -203,9 +201,7 @@ fn ssd_suspend_keeps_the_bar() {
 #[test]
 fn csd_suspend_yields_barred_stand_in_preserving_footprint() {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[decorations]\ndefault_mode = \"client\"\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config("[decorations]\ndefault_mode = \"client\"\n"));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     let id = f.add_client();
@@ -248,9 +244,7 @@ fn csd_suspend_yields_barred_stand_in_preserving_footprint() {
 #[test]
 fn csd_suspend_clamps_body_shorter_than_the_bar() {
     let tmp = TempDir::new();
-    let mut f = Fixture::with_config(
-        Config::from_toml("[decorations]\ndefault_mode = \"client\"\n").unwrap(),
-    );
+    let mut f = Fixture::with_config(config("[decorations]\ndefault_mode = \"client\"\n"));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);
     let id = f.add_client();
@@ -1664,12 +1658,9 @@ fn suspend_on_close_converts_on_unmap_before_destroy() {
     // SSD origin: the stand-in carries a bar.
     {
         let tmp = TempDir::new();
-        let mut f = Fixture::with_config(
-            Config::from_toml(
-                "[session]\nsuspend_on_close = true\n[[window_rules]]\napp_id = \"myapp\"\ndecoration = \"server\"\n",
-            )
-            .unwrap(),
-        );
+        let mut f = Fixture::with_config(config(
+            "[session]\nsuspend_on_close = true\n[[window_rules]]\napp_id = \"myapp\"\ndecoration = \"server\"\n",
+        ));
         f.add_output(1, (1920, 1080));
         inject_cache(&mut f, &tmp, &["myapp"]);
         let id = f.add_client();
@@ -1698,12 +1689,9 @@ fn suspend_on_close_converts_on_unmap_before_destroy() {
     // CSD origin: the stand-in records its origin (still barred, body shrunk).
     {
         let tmp = TempDir::new();
-        let mut f = Fixture::with_config(
-            Config::from_toml(
-                "[session]\nsuspend_on_close = true\n[decorations]\ndefault_mode = \"client\"\n",
-            )
-            .unwrap(),
-        );
+        let mut f = Fixture::with_config(config(
+            "[session]\nsuspend_on_close = true\n[decorations]\ndefault_mode = \"client\"\n",
+        ));
         f.add_output(1, (1920, 1080));
         inject_cache(&mut f, &tmp, &["myapp"]);
         let id = f.add_client();

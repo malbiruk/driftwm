@@ -13,20 +13,20 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 use super::{
-    Fixture, TICK, adopt_last_configure, client_sees_maximized, map_top_panel, park_view, settle,
-    window_by_app_id,
+    Fixture, TICK, adopt_last_configure, client_sees_maximized, config, map_top_panel, park_view,
+    settle, window_by_app_id,
 };
 
 /// Pins fill's inset at 12, so the sizes these tests expect configured don't
 /// track the default.
 fn config_outer_gap() -> Config {
-    Config::from_toml("[snap]\nouter_gap = 12.0\n").unwrap()
+    config("[snap]\nouter_gap = 12.0\n")
 }
 
 /// No inset at all, so a lone window's fill rect is the fit rect: the
 /// usable area edge to edge.
 fn config_no_outer_gap() -> Config {
-    Config::from_toml("[snap]\nouter_gap = 0.0\n").unwrap()
+    config("[snap]\nouter_gap = 0.0\n")
 }
 
 /// Map one toplevel with a buffer at `size`, settle, and drain the configure
@@ -1753,7 +1753,7 @@ fn fill_at_zoom_and_pan_uses_canvas_space_usable_area() {
 fn config_ssd() -> Config {
     // A non-zero outer gap is what makes the border's own contribution to the
     // inset legible below; at 0 the two are indistinguishable.
-    let mut config = Config::from_toml("[snap]\nouter_gap = 12.0\n").unwrap();
+    let mut config = config("[snap]\nouter_gap = 12.0\n");
     config.decorations.default_mode = DecorationMode::Server;
     config.decorations.border_width = 5;
     config

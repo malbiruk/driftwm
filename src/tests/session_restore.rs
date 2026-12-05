@@ -28,31 +28,26 @@ use crate::state::{
 };
 
 use super::real::TempDir;
-use super::{Fixture, map_window, server_surface, window_by_app_id};
+use super::{Fixture, config, map_window, server_surface, window_by_app_id};
 
-/// SSD-on config with `[session].restore_windows` set as asked.
+/// The default config with `[session].restore_windows` set as asked.
 fn config_restore(on: bool) -> Config {
-    Config::from_toml(&format!(
-        "[session]\nrestore_windows = {on}\n[decorations]\ndefault_mode = \"server\"\n"
-    ))
-    .unwrap()
+    config(&format!("[session]\nrestore_windows = {on}\n"))
 }
 
 fn config_camera_off() -> Config {
-    Config::from_toml("[session]\nrestore_camera = false\n").unwrap()
+    config("[session]\nrestore_camera = false\n")
 }
 
 /// `config_restore`'s TOML plus an extra `[[window_rules]]` block appended
 /// verbatim — as text, so a hot-reload can feed the compositor the same shape.
 fn restore_toml(on: bool, rules_toml: &str) -> String {
-    format!(
-        "[session]\nrestore_windows = {on}\n[decorations]\ndefault_mode = \"server\"\n{rules_toml}"
-    )
+    format!("[session]\nrestore_windows = {on}\n{rules_toml}")
 }
 
 /// `config_restore` plus an extra `[[window_rules]]` block appended verbatim.
 fn config_restore_with_rule(on: bool, rules_toml: &str) -> Config {
-    Config::from_toml(&restore_toml(on, rules_toml)).unwrap()
+    config(&restore_toml(on, rules_toml))
 }
 
 /// Seat a desktop-entry cache resolving each `stem` to a launchable identity.
@@ -1174,8 +1169,7 @@ fn v1_session_entry_converts_body_to_frame_on_load() {
     )
     .unwrap();
 
-    let mut f =
-        Fixture::with_config(Config::from_toml("[decorations]\nborder_width = 4\n").unwrap());
+    let mut f = Fixture::with_config(config("[decorations]\nborder_width = 4\n"));
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(path.clone());
     f.state().load_session();
@@ -1229,8 +1223,7 @@ fn v2_session_entry_round_trips_unchanged() {
     };
     session::write(&path, &envelope, false).unwrap();
 
-    let mut f =
-        Fixture::with_config(Config::from_toml("[decorations]\nborder_width = 4\n").unwrap());
+    let mut f = Fixture::with_config(config("[decorations]\nborder_width = 4\n"));
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(path.clone());
     f.state().load_session();
@@ -2120,11 +2113,7 @@ fn a_teardown_that_kills_clients_leaves_the_saved_session_intact() {
     let tmp = TempDir::new();
     let path = tmp.path().join("session.json");
 
-    let config = Config::from_toml(
-        "[session]\nrestore_windows = true\nrestore_bookmarks = true\n\
-         [decorations]\ndefault_mode = \"server\"\n",
-    )
-    .unwrap();
+    let config = config("[session]\nrestore_windows = true\nrestore_bookmarks = true\n");
     let mut f = Fixture::with_config(config);
     let output = f.add_output(1, (1920, 1080));
     // Without a resolvable identity for every app, `live_window_entry` records
@@ -2352,9 +2341,7 @@ fn csd_flag_round_trips_through_session() {
     let path = tmp.path().join("session.json");
 
     {
-        let mut f = Fixture::with_config(
-            Config::from_toml("[decorations]\ndefault_mode = \"client\"\n").unwrap(),
-        );
+        let mut f = Fixture::with_config(config("[decorations]\ndefault_mode = \"client\"\n"));
         f.add_output(1, (1920, 1080));
         inject_cache(&mut f, &cache, &["myapp"]);
         f.state().session_store.path = Some(path.clone());
@@ -2387,8 +2374,8 @@ fn csd_flag_round_trips_through_session() {
         "the file records the CSD-origin stand-in"
     );
 
-    // A fresh compositor (whose own default is SSD) materializes it CSD-origin:
-    // the flag rides on the entry, not the restoring config.
+    // A fresh compositor materializes it CSD-origin: the flag rides on the
+    // entry, not the restoring config.
     let mut f = Fixture::with_config(config_restore(true));
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(path.clone());

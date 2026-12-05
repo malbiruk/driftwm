@@ -17,7 +17,7 @@ use smithay::input::keyboard::ModifiersState;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 
-use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, Direction};
+use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Direction};
 
 use crate::grabs::{NavigateGrab, PanGrab};
 use crate::state::{StageWindow, ZoomAnimationAnchor, output_state};
@@ -584,15 +584,12 @@ fn starting_a_move_grab_ends_the_camera_flight() {
 /// the same `ResizeGrab` against the same frozen anchor.
 #[test]
 fn starting_a_stand_in_resize_ends_the_camera_flight() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
-        [decorations]
-        default_mode = "server"
         [mouse.anywhere]
         "super+left" = "resize-window"
     "#,
-    )
-    .unwrap();
+    );
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
@@ -981,15 +978,14 @@ fn a_zoom_flight_armed_after_a_resize_grab_does_not_rescale_the_window() {
 /// it by the camera delta scaled by zoom.
 #[test]
 fn a_camera_flight_armed_after_a_pinned_resize_grab_does_not_resize_the_window() {
-    let config = Config::from_toml(
+    let config = config(
         r#"
         [[window_rules]]
         app_id = "a"
         pinned_to_screen = true
         size = [400, 300]
     "#,
-    )
-    .unwrap();
+    );
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
