@@ -576,8 +576,7 @@ fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
 }
 
 /// A monitor unplugged while showing a fullscreen window comes back at the view
-/// from before the fullscreen, which the unplug ends: the last monitor's
-/// placeholder keeps that same view.
+/// from before the fullscreen, which the unplug ends.
 #[test]
 fn a_monitor_unplugged_in_fullscreen_comes_back_at_the_view_before_it() {
     let mut f = Fixture::with_config(config(
