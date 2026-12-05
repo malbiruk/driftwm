@@ -125,8 +125,8 @@ impl DriftWm {
                 os.camera_target.is_some()
                     || os.zoom_target.is_some()
                     || os.edge_pan_velocity.is_some()
-                    // Only a coast the hand has let go of ticks; any other
-                    // velocity is stale and would never decay.
+                    // Mirrors what ticks: a coast no pan grab holds back. Any
+                    // other velocity is stale and would never decay.
                     || (os.momentum.coasting
                         && !os.panning
                         && os.momentum.velocity != Point::from((0.0, 0.0))),

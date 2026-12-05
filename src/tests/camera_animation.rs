@@ -1497,40 +1497,35 @@ fn momentum_under_a_pan_held_still_is_no_animation() {
     );
 }
 
-/// A burst on a second output takes over the pending auto-launch, so a burst
-/// just before it on the first never launches. If that first output was
-/// coasting, its burst stopped the coast and left the velocity behind, and
-/// nothing ticks that velocity any more: it is no animation either.
+/// A new burst stops a coast but leaves its velocity behind, and nothing ticks
+/// that velocity until the burst's own launch replaces it: no animation in
+/// between. Asserted before the auto-launch, which only fires from a pump.
 #[test]
-fn a_coast_stopped_by_a_burst_whose_launch_another_output_took_is_no_animation() {
+fn a_coast_a_new_burst_stopped_is_no_animation_before_the_burst_launches() {
     let mut f = Fixture::new();
-    let out1 = f.add_output(1, (1920, 1080));
-    let out2 = f.add_output(2, (1280, 720));
+    let output = f.add_output(1, (1920, 1080));
 
-    pan_burst(&mut f, &out1, 0);
-    f.state().launch_momentum_on(&out1);
-    assert!(coasting(&out1), "precondition: the first output coasts");
+    pan_burst(&mut f, &output, 0);
+    f.state().launch_momentum_on(&output);
+    assert!(coasting(&output), "precondition: the output coasts");
 
-    pan_burst(&mut f, &out1, 100);
-    pan_burst(&mut f, &out2, 105);
-    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
-    f.pump(1);
+    pan_burst(&mut f, &output, 100);
     assert!(
-        coasting(&out2),
-        "precondition: the second output's burst took the auto-launch"
-    );
-    assert!(
-        !coasting(&out1),
-        "precondition: the first output's burst stopped its coast"
+        !coasting(&output),
+        "precondition: the new burst stopped the coast"
     );
     assert_ne!(
-        output_state(&out1).momentum.velocity,
+        output_state(&output).momentum.velocity,
         Point::from((0.0, 0.0)),
         "precondition: and left its velocity behind"
     );
+    assert!(
+        f.state().momentum_deadline.is_some(),
+        "precondition: the burst's auto-launch is still pending"
+    );
 
     assert!(
-        !f.state().output_has_active_animations(&out1),
+        !f.state().output_has_active_animations(&output),
         "a velocity nothing ticks is no animation"
     );
 }
