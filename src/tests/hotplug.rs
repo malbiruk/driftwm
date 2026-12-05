@@ -4,7 +4,8 @@
 //! assert. Client-side `wl_surface` enter/leave aren't recorded, so window
 //! membership is asserted server-side via `output_for_window`.
 
-use smithay::utils::Point;
+use smithay::output::Output;
+use smithay::utils::{Logical, Point};
 
 use super::{Fixture, config, map_window, window_by_app_id};
 
@@ -484,4 +485,124 @@ position = [0, 0]
         Some(&180),
         "the widget renders for its own 1.5 output, got {scales:?}"
     );
+}
+
+/// A view a test parks on an output before unplugging it: off the default
+/// centred camera, and at a zoom the round trip through a viewport centre
+/// keeps exact.
+type View = (Point<f64, Logical>, f64);
+const PANNED: View = (Point::new(-1234.0, -5678.0), 0.5);
+
+fn park(output: &Output, (camera, zoom): View) {
+    let mut os = crate::state::output_state(output);
+    os.camera = camera;
+    os.camera_target = None;
+    os.zoom = zoom;
+    os.zoom_target = None;
+}
+
+fn view(output: &Output) -> View {
+    let os = crate::state::output_state(output);
+    (os.camera, os.zoom)
+}
+
+/// A monitor unplugged beside another comes back at the view it had, though the
+/// state file stops listing it once it is unmapped.
+#[test]
+fn a_second_monitor_plugged_back_in_gets_its_view_back() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, PANNED);
+
+    f.remove_output(&out2);
+    let back = f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!(view(&back), PANNED);
+}
+
+#[test]
+fn the_last_monitor_plugged_back_in_gets_its_view_back() {
+    let mut f = Fixture::new();
+    let out1 = f.add_output(1, (1920, 1080));
+    park(&out1, PANNED);
+
+    f.remove_output(&out1);
+    let back = f.hotplug_output(1, (1920, 1080));
+
+    assert_eq!(view(&back), PANNED);
+}
+
+/// Control: a monitor never seen before starts at the default centred view,
+/// whatever view another unplugged monitor holds.
+#[test]
+fn a_monitor_never_seen_before_starts_at_the_default_view() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, PANNED);
+    f.remove_output(&out2);
+
+    let fresh = f.hotplug_output(3, (1920, 1080));
+
+    assert_eq!(view(&fresh), (Point::from((-960.0, -540.0)), 1.0));
+}
+
+/// The view held for a reconnect is spent on it: a monitor unplugged again
+/// comes back at the view it had the second time.
+#[test]
+fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, PANNED);
+    f.remove_output(&out2);
+    let back = f.hotplug_output(2, (1920, 1080));
+    assert!(
+        !f.state().saved_camera_state().contains_key("HEADLESS-2"),
+        "the reconnect must spend the view held for it"
+    );
+
+    let later: View = (Point::from((2048.0, 512.0)), 0.25);
+    park(&back, later);
+    f.remove_output(&back);
+    let again = f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!(view(&again), later);
+}
+
+/// A monitor unplugged while showing a fullscreen window comes back at the view
+/// from before the fullscreen, which the unplug ends: the last monitor's
+/// placeholder keeps that same view.
+#[test]
+fn a_monitor_unplugged_in_fullscreen_comes_back_at_the_view_before_it() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "fs"
+output = "HEADLESS-2"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "fs", (400, 300));
+    let window = window_by_app_id(&mut f, "fs").unwrap();
+    park(&out2, PANNED);
+    f.client(id).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    assert_eq!(
+        f.state().stage.fullscreen_output_of(&window),
+        Some("HEADLESS-2")
+    );
+    assert_ne!(
+        view(&out2),
+        PANNED,
+        "precondition: the fullscreen parked the view elsewhere"
+    );
+
+    f.remove_output(&out2);
+    let back = f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!(view(&back), PANNED);
 }

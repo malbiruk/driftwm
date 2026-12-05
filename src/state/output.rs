@@ -184,6 +184,8 @@ impl DriftWm {
                 );
             }
         }
+        // Mapped below, so the state file lists this output's view again.
+        self.unplugged_cameras.remove(&output.name());
 
         // The first output created takes focus and the pointer.
         if self.focused_output.is_none() {
@@ -292,6 +294,15 @@ impl DriftWm {
         }
 
         self.exit_fullscreen_on(output);
+        // Held for the reconnect: taken after the fullscreen exit, which puts
+        // back the view from before the fullscreen.
+        let (camera, zoom) = {
+            let os = output_state(output);
+            (os.camera, os.zoom)
+        };
+        let (x, y) = driftwm::canvas::viewport_center(camera, zoom, output_logical_size(output));
+        self.unplugged_cameras
+            .insert(output.name(), (CameraSeed::Center { x, y }, zoom));
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
         self.redraws_needed.remove(output);

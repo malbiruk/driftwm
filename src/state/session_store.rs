@@ -317,7 +317,9 @@ impl DriftWm {
 
     /// Per-output cameras to restore on connect: the durable fresh-boot seed
     /// with the runtime state file layered on top, so runtime wins within a
-    /// login session and durable only fills gaps the runtime file lacks.
+    /// login session and durable only fills gaps the runtime file lacks. The
+    /// view an output had when it was unplugged wins over both, since the file
+    /// drops an output once it is unmapped.
     pub fn saved_camera_state(&self) -> HashMap<String, (CameraSeed, f64)> {
         // Camera restore is opt-in: without it, a connecting output starts at
         // its default centered camera, so the durable seed is withheld here (it
@@ -333,7 +335,8 @@ impl DriftWm {
         } else {
             HashMap::new()
         };
-        merge_saved_cameras(durable, super::read_all_per_output_state())
+        let saved = merge_saved_cameras(durable, super::read_all_per_output_state());
+        merge_saved_cameras(saved, self.unplugged_cameras.clone())
     }
 
     /// Cancel a pending debounce and flush now. Test-only on purpose: a
