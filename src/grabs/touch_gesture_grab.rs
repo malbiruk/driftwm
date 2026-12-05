@@ -467,7 +467,6 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         }
         let (slot_camera, slot_zoom) = self.slot_camera_zoom(data, event.slot);
         let screen = canvas_to_screen(CanvasPos(event.location), slot_camera, slot_zoom).0;
-        let (camera, zoom) = self.camera_zoom();
         // The hit-test that produced `focus` ran in this same dispatch, so
         // `pointer_over` still reflects this touch's target. Capture
         // (canvas - screen) now to rewrite later motion into the screen basis
@@ -524,7 +523,10 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                             self.core.screen_pos(*slot).map(|sp| {
                                 let location = match state.screen_delta {
                                     Some(delta) => sp + delta,
-                                    None => screen_to_canvas(ScreenPos(sp), camera, zoom).0,
+                                    None => {
+                                        let (camera, zoom) = self.slot_camera_zoom(data, *slot);
+                                        screen_to_canvas(ScreenPos(sp), camera, zoom).0
+                                    }
                                 };
                                 (*slot, location)
                             })
