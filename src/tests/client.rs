@@ -160,6 +160,9 @@ pub struct State {
     /// Every `wl_touch` down, motion and up this client has received, each
     /// with the touch id it carried, oldest first.
     pub touch_ids: Vec<(TouchEvent, i32)>,
+    /// Surface-local position carried by every `wl_touch` down and motion this
+    /// client has received, with its touch id, oldest first.
+    pub touch_positions: Vec<(TouchEvent, i32, (f64, f64))>,
     /// Every `idled`/`resumed` this client's idle notifications have received,
     /// oldest first.
     pub idle_events: Vec<IdleEvent>,
@@ -625,6 +628,7 @@ impl Client {
             session_locks: Vec::new(),
             touch_events: Vec::new(),
             touch_ids: Vec::new(),
+            touch_positions: Vec::new(),
             idle_events: Vec::new(),
             constraint_events: Vec::new(),
             pointer_positions: Vec::new(),
@@ -2515,6 +2519,11 @@ impl Dispatch<WlTouch, ()> for State {
             wl_touch::Event::Cancel => (TouchEvent::Cancel, None),
             _ => unreachable!(),
         };
+        if let wl_touch::Event::Down { id, x, y, .. } | wl_touch::Event::Motion { id, x, y, .. } =
+            event
+        {
+            state.touch_positions.push((recorded, id, (x, y)));
+        }
         state.touch_events.push(recorded);
         if let Some(id) = id {
             state.touch_ids.push((recorded, id));

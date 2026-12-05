@@ -17,7 +17,7 @@ use std::time::Duration;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Size};
 
-use super::client::TouchEvent;
+use super::client::{ClientId, TouchEvent};
 use super::input_backend::{
     FakeDevice, touch_cancel, touch_down, touch_down_screen_at, touch_down_screen_from,
     touch_motion_screen_from, touch_up, touch_up_from,
@@ -479,4 +479,112 @@ fn a_cancel_naming_a_lifted_finger_still_ends_the_live_sequence() {
         !touch_grabbed(&mut f),
         "a cancel naming a finger that already lifted must still end the sequence"
     );
+}
+
+/// Asserts the takeover cancelled the client's touches after replaying a
+/// motion for each of `touches`, every one at that touch's down position.
+fn assert_replay_stays_at_the_down(f: &mut Fixture, client: ClientId, touches: &[i32]) {
+    let state = &f.client(client).state;
+    assert!(
+        state.touch_events.contains(&TouchEvent::Cancel),
+        "precondition: the takeover cancelled the client's touches: {:?}",
+        state.touch_events
+    );
+    for &touch in touches {
+        let told: Vec<(TouchEvent, (f64, f64))> = state
+            .touch_positions
+            .iter()
+            .filter(|(_, id, _)| *id == touch)
+            .map(|&(event, _, pos)| (event, pos))
+            .collect();
+        let [(TouchEvent::Down, down), ref replays @ ..] = told[..] else {
+            panic!("touch {touch} must start with its down: {told:?}");
+        };
+        assert!(
+            !replays.is_empty(),
+            "precondition: touch {touch} got a replayed motion: {told:?}"
+        );
+        for &(event, pos) in replays {
+            assert_eq!(
+                pos, down,
+                "touch {touch}: {event:?} at {pos:?} must equal its down at {down:?}"
+            );
+        }
+    }
+}
+
+fn downs_forwarded(f: &mut Fixture, client: ClientId) -> Vec<i32> {
+    f.client(client)
+        .state
+        .touch_ids
+        .iter()
+        .filter(|(event, _)| *event == TouchEvent::Down)
+        .map(|&(_, id)| id)
+        .collect()
+}
+
+/// When a third finger takes the sequence over from the app, the position
+/// replayed for a finger from the touchscreen that did not start it is still
+/// where that finger landed: it is mapped through its own output's camera.
+#[test]
+fn a_takeover_replays_a_finger_from_the_other_touchscreen_at_its_down() {
+    let (mut f, out1, out2) = two_panels();
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+    // Far apart, so a finger mapped through the wrong camera lands 500 px off.
+    park(&out1, (0.0, 0.0), 1.0);
+    park(&out2, (-500.0, 0.0), 1.0);
+    let (left, right) = (left_panel(), right_panel());
+
+    touch_down_screen_from(&mut f, &left, pt(200.0, 150.0), 0, 1000);
+    touch_down_screen_from(&mut f, &right, pt(700.0, 100.0), 0, 1010);
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    f.roundtrip(id);
+    let forwarded = downs_forwarded(&mut f, id);
+    // Three fingers cross into the tier the default config binds.
+    touch_down_screen_from(&mut f, &left, pt(100.0, 250.0), 1, 1100);
+    f.roundtrip(id);
+
+    let [a, b] = forwarded[..] else {
+        panic!("precondition: both downs must reach the client: {forwarded:?}");
+    };
+    assert_replay_stays_at_the_down(&mut f, id, &[a, b]);
+    touch_up_from(&mut f, &left, 0);
+    touch_up_from(&mut f, &left, 1);
+    touch_up_from(&mut f, &right, 0);
+}
+
+/// The same takeover on a single touchscreen replays each forwarded finger at
+/// its down position.
+#[test]
+fn a_takeover_replays_each_finger_of_one_touchscreen_at_its_down() {
+    let (mut f, out1, _out2) = two_panels();
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+    park(&out1, (0.0, 0.0), 1.0);
+    let left = left_panel();
+
+    touch_down_screen_from(&mut f, &left, pt(200.0, 150.0), 0, 1000);
+    touch_down_screen_from(&mut f, &left, pt(300.0, 100.0), 1, 1010);
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    f.roundtrip(id);
+    let forwarded = downs_forwarded(&mut f, id);
+    touch_down_screen_from(&mut f, &left, pt(100.0, 250.0), 2, 1100);
+    f.roundtrip(id);
+
+    let [a, b] = forwarded[..] else {
+        panic!("precondition: both downs must reach the client: {forwarded:?}");
+    };
+    assert_replay_stays_at_the_down(&mut f, id, &[a, b]);
+    for slot in 0..3 {
+        touch_up_from(&mut f, &left, slot);
+    }
 }
