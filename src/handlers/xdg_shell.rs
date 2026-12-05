@@ -109,7 +109,14 @@ impl XdgShellHandler for DriftWm {
         // popup grabs to follow user input on the focused window — or is a
         // layer nobody can see. A misbehaving (or hostile) client otherwise
         // steals input through a hidden window or layer.
-        if !self.popup_grab_allowed(&root) {
+        //
+        // smithay keeps one popup grab chain per seat and kills a client whose
+        // grab doesn't extend it, so a live chain on another root wins quietly.
+        let another_roots_chain = self
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| g.root != root && !g.grab.has_ended());
+        if !self.popup_grab_allowed(&root) || another_roots_chain {
             self.track_popup_for_dismissal(kind.wl_surface());
             let _ = smithay::desktop::PopupManager::dismiss_popup(&root, &kind);
             return;

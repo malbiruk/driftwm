@@ -1358,6 +1358,9 @@ impl SessionLockHandler for DriftWm {
         {
             self.unsent_buttons.insert(held.button);
         }
+        // Ending the pointer grab leaves a menu's grab chain live, and that
+        // would refuse every other root's popup grab until the menu closed.
+        self.tear_down_popup_grab();
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().unwrap();
         pointer.unset_grab(self, serial, 0);

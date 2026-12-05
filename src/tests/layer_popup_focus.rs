@@ -19,7 +19,7 @@ use super::client::{ClientId, LayerConfigureProps, TouchEvent};
 use super::input_backend::{
     FakeDevice, key_press, pointer_to_screen, press, release, touch_down, touch_up,
 };
-use super::popups::{grow_popup, keyboard_enter_serial};
+use super::popups::{grow_popup, keyboard_enter_serial, open_grabbed_popup};
 use super::{
     Fixture, adopt_last_configure, config, keyboard_focus, map_window, pointer_focus,
     server_surface, tick_until_settled, to_canvas, window_by_app_id,
@@ -703,6 +703,132 @@ fn a_refused_popup_grab_leaves_keyboard_focus_alone() {
 #[test]
 fn a_popup_grab_refused_on_its_initial_commit_still_dismisses_the_menu() {
     assert_a_clobbering_popup_grab_is_refused(request_layer_popup_grab);
+}
+
+/// The root of the popup grab driftwm holds, if any.
+fn popup_grab_root(
+    f: &mut Fixture,
+) -> Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
+    f.state().popup_grab.as_ref().map(|g| g.root.clone())
+}
+
+/// One popup grab chain per seat, and a grab that doesn't extend it is a
+/// protocol error that disconnects its client. A bar's menu opened while a
+/// window's menu holds the chain is dismissed instead, its client still
+/// connected.
+#[test]
+fn a_bar_menu_opened_over_a_windows_menu_is_dismissed_without_killing_the_bar() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+
+    let window = map_window(&mut f, wid, "app", (400, 300));
+    let app = server_surface(&window_by_app_id(&mut f, "app").unwrap());
+    let window_menu = open_grabbed_popup(&mut f, wid, &window, 1);
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(app.clone()),
+        "test setup bug: the window's menu must hold the grab"
+    );
+
+    let bar = map_bar(&mut f, bid);
+    let bar_menu = request_layer_popup_grab(&mut f, bid, &bar, 2);
+
+    assert!(
+        f.client(bid).popup(&bar_menu).popup_done,
+        "the bar's menu must be dismissed"
+    );
+    assert!(
+        !f.client(wid).popup(&window_menu).popup_done,
+        "the window's menu must stay open"
+    );
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(app),
+        "the window's menu must keep the grab"
+    );
+}
+
+/// The reverse order: a tray menu's pointer-only grab leaves the keyboard on
+/// the window, whose own menu then asks for a grab on another root.
+#[test]
+fn a_windows_menu_opened_over_a_tray_menu_is_dismissed_without_killing_the_app() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let bid = f.add_client();
+
+    let window = map_window(&mut f, wid, "app", (400, 300));
+    let app = server_surface(&window_by_app_id(&mut f, "app").unwrap());
+    let bar = map_bar(&mut f, bid);
+    let bar_root = layer_root_on(&output);
+    let tray_menu = open_grabbed_layer_popup(&mut f, bid, &bar, 1);
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(bar_root.clone()),
+        "test setup bug: the tray menu must hold the grab"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(app),
+        "test setup bug: the tray menu must leave the keyboard on the window"
+    );
+
+    let window_menu = open_grabbed_popup(&mut f, wid, &window, 2);
+
+    assert!(
+        f.client(wid).popup(&window_menu).popup_done,
+        "the window's menu must be dismissed"
+    );
+    assert!(
+        !f.client(bid).popup(&tray_menu).popup_done,
+        "the tray menu must stay open"
+    );
+    assert_eq!(
+        popup_grab_root(&mut f),
+        Some(bar_root),
+        "the tray menu must keep the grab"
+    );
+}
+
+/// A menu open at lock time closes with its grab chain, which would otherwise
+/// outlive the lock and refuse every other root's menu after it.
+#[test]
+fn locking_the_session_closes_an_open_menu_and_ends_its_grab() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let locker = f.add_client();
+
+    let window = map_window(&mut f, wid, "app", (400, 300));
+    let menu = open_grabbed_popup(&mut f, wid, &window, 1);
+    assert!(
+        f.state().popup_grab.is_some(),
+        "test setup bug: the window's menu must hold the grab"
+    );
+
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    f.double_roundtrip(wid);
+    assert!(
+        f.state().session_lock.is_locked(),
+        "test setup bug: the session must lock"
+    );
+
+    assert!(
+        f.client(wid).popup(&menu).popup_done,
+        "the lock must close the open menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "no popup grab may outlive the lock"
+    );
+    assert!(
+        !f.state().seat.get_pointer().unwrap().is_grabbed()
+            && !f.state().seat.get_keyboard().unwrap().is_grabbed(),
+        "the lock must leave the pointer and keyboard ungrabbed"
+    );
 }
 
 /// A fullscreen window hides the bar, so the bar may not grab for its menu,

@@ -182,7 +182,12 @@ fn client_crash_with_open_popup_reaps_everything() {
 /// Open a popup on `parent`, a toplevel or another popup, and grab it with
 /// `serial` before its first buffer, the order a menu opens in. Returns the
 /// popup's client surface.
-fn open_grabbed_popup(f: &mut Fixture, id: ClientId, parent: &WlSurface, serial: u32) -> WlSurface {
+pub(super) fn open_grabbed_popup(
+    f: &mut Fixture,
+    id: ClientId,
+    parent: &WlSurface,
+    serial: u32,
+) -> WlSurface {
     let popup = f.client(id).create_popup(parent);
     let surface = popup.surface.clone();
     popup.commit();
