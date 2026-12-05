@@ -756,8 +756,6 @@ pub fn button_event(device: &FakeDevice, button: u32, state: ButtonState) -> Inp
     }
 }
 
-/// The event relative motion of `delta` arrives as, for scenarios that hand
-/// the compositor a batch rather than dispatch one event at a time.
 pub fn relative_motion_event(
     device: &FakeDevice,
     delta: Point<f64, Logical>,

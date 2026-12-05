@@ -1480,7 +1480,6 @@ fn a_dropped_back_press_sends_no_release_after_a_vt_switch() {
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// Hand `batch` to the compositor as one backend drain.
 fn drain(f: &mut Fixture, batch: Vec<InputEvent<FakeInput>>) {
     f.state().process_input_batch::<FakeInput>(batch, |_, _| {});
 }

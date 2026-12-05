@@ -436,10 +436,9 @@ impl EventSource for LibinputBatches {
     where
         F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
-        // Handling a batch can queue more events (a send-events toggle) that no
-        // fd readiness will announce, so a non-empty pass is followed by another.
-        // A device reporting faster than handling would keep that up and hold
-        // off rendering and clients, so the rest waits for the loop's next turn.
+        // Handling a batch can queue events (a send-events toggle) that no fd
+        // readiness announces, so a non-empty pass is followed by another. The
+        // cap keeps a chatty device from starving rendering and clients.
         for _ in 0..MAX_PASSES {
             let mut batch = Vec::new();
             let action = self

@@ -157,9 +157,9 @@ impl DriftWm {
     }
 
     /// Process one backend drain in arrival order. `before_each` runs just
-    /// before each event is processed, for the backend's own device bookkeeping.
-    /// Each event is judged against the ones still to come in the drain, not a
-    /// scan made up front: a press, its release and a removal can share it.
+    /// before each event, for the backend's own device bookkeeping. Events are
+    /// judged against the ones still to come, since a press, its release and a
+    /// removal can share a drain.
     pub fn process_input_batch<I: InputBackend>(
         &mut self,
         batch: Vec<InputEvent<I>>,
@@ -181,10 +181,10 @@ impl DriftWm {
 
     /// Whether `input` releases the held-back press's button on a device
     /// removed later in the same drain. That is libinput letting go of the
-    /// device, as when logind revokes it for a VT switch the compositor did
-    /// not start, not a person letting go of the button: resolved as a click,
-    /// it would replay the press to the app. The session pause, which parks
-    /// the press, is handled only after this drain.
+    /// device (logind revoking it on a VT switch the compositor did not start),
+    /// not a person lifting the button; resolved as a click it would replay the
+    /// press to the app. The session pause that parks the press only runs
+    /// after the drain.
     fn is_held_release_on_device_removal<I: InputBackend>(
         &self,
         input: &InputEvent<I>,
