@@ -58,9 +58,7 @@ fn soft_warnings_surface_without_rejecting() {
 #[test]
 fn reload_invalidates_suspended_label_cache() {
     use smithay::utils::{Point, Size};
-    let mut f = Fixture::with_config(config(
-        "[[window_rules]]\napp_id = \"*\"\ndecoration = \"server\"\n",
-    ));
+    let mut f = Fixture::with_config(config(""));
     f.add_output(1, (1920, 1080));
     let sid = f.state().insert_suspended_for_test(
         1,
@@ -79,7 +77,7 @@ fn reload_invalidates_suspended_label_cache() {
     // A decorations-affecting reload resets the cached key so the centered
     // label re-rasters, like every other decoration.
     f.state()
-        .reload_config_from_contents("[decorations]\ndefault_mode = \"server\"\nfont_size = 16\n");
+        .reload_config_from_contents("[decorations]\nfont_size = 16\n");
     {
         let s = f.state().find_suspended(sid).unwrap();
         let chrome = s.chrome.borrow();

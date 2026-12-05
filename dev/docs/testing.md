@@ -10,7 +10,9 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
   glue (handlers, delegates) is deliberately untested — see
   [caveats.md](caveats.md).
 - **Integration tests** — `tests/*.rs`, linking the lib crate: config
-  parse/docs-sync gates, canvas transforms, snap, window-rule matching.
+  parse/docs-sync gates, canvas transforms, snap, window-rule matching. One,
+  `tests/msg_screenshot_stdout_test.rs`, runs the built `driftwm msg` client as
+  a subprocess against a fake IPC socket instead.
 - **Stage proptest harness** — `src/stage/tests.rs` (`mod harness`): random
   op-histories (map/close/crash/fullscreen/pin/fit/cluster/hotplug/auto-place)
   drive the real `Stage` alongside a model of `DriftWm` policy, with structural
@@ -75,7 +77,11 @@ shaders produce, self-skipping where there is no EGL/GLES. smithay keeps
 surfaceless displays in a process-global set and terminates one when its last
 handle drops, so those scenarios take `gl::lock()` as their first statement and
 run one at a time whatever the harness's thread count — a new GL scenario must
-do the same. The one exception to self-skipping is `ci_has_a_surfaceless_renderer_for_the_pixel_tests`, which fails when `CI` is set and no renderer can be made, so a runner that lost its EGL stack cannot pass every pixel scenario by skipping. Mark any future non-hermetic or genuinely slow test the same way.
+do the same. The one exception to self-skipping is
+`ci_has_a_surfaceless_renderer_for_the_pixel_tests`, which fails when `CI` is
+`true` and no renderer can be made, so a runner that lost its EGL stack cannot
+pass every pixel scenario by skipping. Mark any future non-hermetic or
+genuinely slow test the same way.
 
 **Fixture tests never touch the real session.** Construct configs with
 `Config::from_toml` + `Fixture::with_config` — never read

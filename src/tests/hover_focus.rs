@@ -202,14 +202,7 @@ widget = true
 /// rather than missing it entirely.
 #[test]
 fn hover_on_an_ssd_title_bar_focuses_its_window() {
-    let mut f = Fixture::with_config(config(
-        r#"
-focus_follows_mouse = true
-[[window_rules]]
-app_id = "*"
-decoration = "server"
-"#,
-    ));
+    let mut f = Fixture::with_config(config("focus_follows_mouse = true\n"));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -240,14 +233,7 @@ decoration = "server"
 /// resolve it to the window too, not just the bar body.
 #[test]
 fn hover_on_an_ssd_close_button_focuses_its_window() {
-    let mut f = Fixture::with_config(config(
-        r#"
-focus_follows_mouse = true
-[[window_rules]]
-app_id = "*"
-decoration = "server"
-"#,
-    ));
+    let mut f = Fixture::with_config(config("focus_follows_mouse = true\n"));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -354,14 +340,7 @@ fn hover_on_a_resize_margin_overhanging_another_window_focuses_that_window() {
 /// the topmost window's chrome over a lower window's content.
 #[test]
 fn hover_on_a_higher_windows_title_bar_over_a_lower_windows_content_focuses_the_higher_window() {
-    let mut f = Fixture::with_config(config(
-        r#"
-focus_follows_mouse = true
-[[window_rules]]
-app_id = "*"
-decoration = "server"
-"#,
-    ));
+    let mut f = Fixture::with_config(config("focus_follows_mouse = true\n"));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -456,9 +435,6 @@ fn hover_on_a_pinned_windows_title_bar_focuses_the_pin_not_the_window_beneath() 
     let mut f = Fixture::with_config(config(
         r#"
 focus_follows_mouse = true
-[[window_rules]]
-app_id = "*"
-decoration = "server"
 
 [[window_rules]]
 app_id = "pin"
@@ -750,13 +726,7 @@ fn hover_outside_window_edges_yields_no_pointer_motion() {
 /// no pointer motion or focus to the client.
 #[test]
 fn hover_on_ssd_chrome_yields_no_pointer_motion_to_client() {
-    let mut f = Fixture::with_config(config(
-        r#"
-[[window_rules]]
-app_id = "*"
-decoration = "server"
-"#,
-    ));
+    let mut f = Fixture::with_config(config(""));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
@@ -969,15 +939,7 @@ fn a_pan_that_keeps_the_same_window_under_the_cursor_sends_no_focus_change() {
 /// pointer dispatch.
 #[test]
 fn a_pan_onto_a_suspended_window_moves_sloppy_focus_onto_it() {
-    let mut f = Fixture::with_config(config(
-        r#"
-focus_follows_mouse = true
-
-[[window_rules]]
-app_id = "*"
-decoration = "server"
-"#,
-    ));
+    let mut f = Fixture::with_config(config("focus_follows_mouse = true\n"));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 

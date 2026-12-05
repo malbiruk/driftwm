@@ -154,8 +154,8 @@ fn park_view(f: &mut Fixture, camera: Point<f64, Logical>, zoom: f64) {
     });
 }
 
-/// Fails on any warning: the loader drops a line it warns about, so the test
-/// would run on defaults without saying so.
+/// Fails on any warning: a warning means the loader dropped, clamped or ignored
+/// a value, so the test would not run on the config it wrote.
 fn config(toml: &str) -> Config {
     let (config, warnings) = Config::from_toml_collect(toml).unwrap();
     assert!(warnings.is_empty(), "test config warns: {warnings:#?}");
@@ -546,10 +546,9 @@ fn to_canvas(f: &mut Fixture, screen: Point<f64, Logical>) -> Point<f64, Logical
     driftwm::canvas::screen_to_canvas(driftwm::canvas::ScreenPos(screen), camera, zoom).0
 }
 
-/// Register an SSD title bar for `window`, exactly as the compositor does on the
-/// first sized commit under `default_mode = "server"`. The headless test client
-/// never binds xdg-decoration, so that commit path doesn't run — do it directly
-/// so the hit-tests report the window's chrome bands.
+/// Register an SSD title bar for `window` alone, as the compositor does on the
+/// first sized commit of a window a `decoration = "server"` rule matches, so the
+/// hit-tests report the window's chrome bands.
 fn give_ssd(f: &mut Fixture, window: &Window) {
     use smithay::reexports::wayland_server::Resource;
     let width = window.geometry().size.w;

@@ -232,7 +232,7 @@ fn capture_window(
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn ci_has_a_surfaceless_renderer_for_the_pixel_tests() {
-    if std::env::var_os("CI").is_none() {
+    if std::env::var("CI").as_deref() != Ok("true") {
         return;
     }
     let _gl = gl::lock();
