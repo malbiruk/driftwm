@@ -294,12 +294,10 @@ impl DriftWm {
         }
 
         self.exit_fullscreen_on(output);
-        // Held for the reconnect: taken after the fullscreen exit, which puts
-        // back the view from before the fullscreen.
-        let (camera, zoom) = {
-            let os = output_state(output);
-            (os.camera, os.zoom)
-        };
+        // Held for the reconnect: the view a flight under way lands on, taken
+        // after the fullscreen exit, which puts back the view from before the
+        // fullscreen.
+        let (camera, zoom) = self.landing_view_on(output);
         let (x, y) = driftwm::canvas::viewport_center(camera, zoom, output_logical_size(output));
         self.unplugged_cameras
             .insert(output.name(), (CameraSeed::Center { x, y }, zoom));

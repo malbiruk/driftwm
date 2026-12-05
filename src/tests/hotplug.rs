@@ -7,7 +7,7 @@
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
-use super::{Fixture, config, map_window, window_by_app_id};
+use super::{Fixture, TICK, config, map_window, window_by_app_id};
 
 /// A window on the surviving output keeps its stage entry when a different
 /// output is unplugged.
@@ -605,4 +605,57 @@ output = "HEADLESS-2"
     let back = f.hotplug_output(2, (1920, 1080));
 
     assert_eq!(view(&back), PANNED);
+}
+
+/// One tick into a flight from [`PANNED`] towards `landing`: under way, landed
+/// nowhere yet.
+fn tick_into_flight(f: &mut Fixture, output: &Output, landing: View) {
+    f.state().tick_viewports(TICK);
+    let now = view(output);
+    assert!(
+        now != PANNED && now != landing,
+        "precondition: the flight is under way, at {now:?}"
+    );
+}
+
+/// A monitor unplugged mid-pan comes back at the view the pan was heading to,
+/// not at the frame it had reached.
+#[test]
+fn a_monitor_unplugged_mid_pan_comes_back_at_the_pans_target() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, PANNED);
+    let landing: View = (Point::from((2048.0, 512.0)), PANNED.1);
+    crate::state::output_state(&out2).camera_target = Some(landing.0);
+    tick_into_flight(&mut f, &out2, landing);
+
+    f.remove_output(&out2);
+    let back = f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!(view(&back), landing);
+}
+
+/// The same for a zoom, whose camera lands where its anchor puts it.
+#[test]
+fn a_monitor_unplugged_mid_zoom_comes_back_at_the_zooms_landing() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    park(&out2, PANNED);
+    // Holding canvas (1000, 2000) at screen (960, 540) at zoom 0.25 puts the
+    // camera at (1000 - 960 / 0.25, 2000 - 540 / 0.25).
+    let landing: View = (Point::from((-2840.0, -160.0)), 0.25);
+    f.state().set_camera_anchor(
+        &out2,
+        Point::from((1000.0, 2000.0)),
+        Point::from((960.0, 540.0)),
+        landing.1,
+    );
+    tick_into_flight(&mut f, &out2, landing);
+
+    f.remove_output(&out2);
+    let back = f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!(view(&back), landing);
 }
