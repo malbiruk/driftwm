@@ -1,9 +1,9 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn files_under(dir: &Path, found: &mut Vec<String>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -19,6 +19,20 @@ fn files_under(dir: &Path, found: &mut Vec<String>) {
 fn capture_path(request: &str) -> Option<PathBuf> {
     let request: serde_json::Value = serde_json::from_str(request).ok()?;
     Some(PathBuf::from(request["Screenshot"]["path"].as_str()?))
+}
+
+/// The child's exit status, or `None` once it has been killed at the deadline.
+fn exit_within(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 /// Removed on every exit path, so a failed run leaves no socket behind.
@@ -56,12 +70,15 @@ fn a_json_error_reply_to_screenshot_to_stdout_leaves_no_capture_file() {
         stream.write_all(b"{\"Err\":\"no such window\"}\n").unwrap();
     });
 
+    // stderr goes to a file, not a pipe: nothing drains a pipe while the exit
+    // is polled, so a full one would stall the client into a false timeout.
+    let stderr_path = runtime.0.join("client.stderr");
     let mut client = Command::new(env!("CARGO_BIN_EXE_driftwm"))
         .args(["msg", "--json", "screenshot", "-o", "-", "window"])
         .env("DRIFTWM_SOCKET", &socket)
         .env("XDG_RUNTIME_DIR", &runtime.0)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr_path).unwrap())
         .spawn()
         .unwrap();
 
@@ -71,12 +88,13 @@ fn a_json_error_reply_to_screenshot_to_stdout_leaves_no_capture_file() {
     if received.is_err() {
         let _ = client.kill();
     }
-    let output = client.wait_with_output().unwrap();
+    let status = exit_within(&mut client, Duration::from_secs(10));
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
     let Ok((request, reserved)) = received else {
-        panic!(
-            "the client sent no request within 10 s; its stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        panic!("the client sent no request within 10 s; its stderr: {stderr}");
+    };
+    let Some(status) = status else {
+        panic!("the client did not exit within 10 s of the reply; its stderr: {stderr}");
     };
     server.join().unwrap();
 
@@ -100,7 +118,7 @@ fn a_json_error_reply_to_screenshot_to_stdout_leaves_no_capture_file() {
         .filter(|f| f.starts_with("screenshot-"))
         .collect();
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(status.code(), Some(1));
     assert!(
         leftover.is_empty(),
         "capture file left behind: {leftover:?}"
