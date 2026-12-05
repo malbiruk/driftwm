@@ -105,7 +105,7 @@ impl XdgShellHandler for DriftWm {
             return;
         };
 
-        // Reject grabs whose root isn't the focused surface — xdg-shell requires
+        // Reject grabs whose root (or a popup of it) isn't focused — xdg-shell requires
         // popup grabs to follow user input on the focused window — or is a
         // layer nobody can see. A misbehaving (or hostile) client otherwise
         // steals input through a hidden window or layer.
@@ -709,8 +709,8 @@ impl DriftWm {
     ///
     /// Rules:
     ///   - When the session is locked, only the active lock surface(s) may grab.
-    ///   - When `root` is a regular xdg-toplevel, it must currently hold keyboard
-    ///     focus. Otherwise a hidden / unfocused client could steal input.
+    ///   - When `root` is a regular xdg-toplevel, keyboard focus must be on it or
+    ///     its popups. Otherwise a hidden / unfocused client could steal input.
     ///   - Layer-shell and canvas-layer parents pass while they can be seen —
     ///     they grab as part of normal panel/menu behavior and aren't governed
     ///     by window focus. One with no buffer, or a screen layer behind a
@@ -741,8 +741,12 @@ impl DriftWm {
             });
         }
 
+        // A menu's first key moves the focus onto its grabbed popup, and a
+        // submenu can grab after that.
         let keyboard = self.seat.get_keyboard().unwrap();
-        keyboard.current_focus().is_some_and(|f| &f.0 == root)
+        keyboard
+            .current_focus()
+            .is_some_and(|f| focus_belongs_to_toplevel(&f.0, root))
     }
 
     /// Output a popup parent at `point` should be constrained against: the

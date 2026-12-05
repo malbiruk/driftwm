@@ -16,6 +16,7 @@ use crate::input::PinnedChrome;
 use crate::state::output_state;
 
 use super::client::{ClientId, PopupProps};
+use super::input_backend::{key_press, key_release};
 use super::{
     Fixture, config, first_popup_surface, keyboard_focus, map_layer_popup_with, map_popup,
     map_popup_with, map_window, popups_tracked_on, server_surface, window_by_app_id,
@@ -175,6 +176,99 @@ fn client_crash_with_open_popup_reaps_everything() {
     assert!(
         f.state().popup_grab.is_none(),
         "popup grab must be released when its client dies"
+    );
+}
+
+/// Open a popup on `parent`, a toplevel or another popup, and grab it with
+/// `serial` before its first buffer, the order a menu opens in. Returns the
+/// popup's client surface.
+fn open_grabbed_popup(f: &mut Fixture, id: ClientId, parent: &WlSurface, serial: u32) -> WlSurface {
+    let popup = f.client(id).create_popup(parent);
+    let surface = popup.surface.clone();
+    popup.commit();
+    f.roundtrip(id);
+    let popup = f.client(id).popup(&surface);
+    popup.grab(serial);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
+/// evdev code for a key with no default binding.
+const KEY_Z: u32 = 44;
+
+/// A popup grab moves the keyboard onto the menu at its first key, so a
+/// submenu opened after typing in the menu grabs from a window whose focus
+/// sits on its own popup.
+#[test]
+fn a_submenu_grabs_after_a_key_moved_the_focus_onto_its_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let parent = map_window(&mut f, id, "parent", (400, 300));
+    let root = server_surface(&window_by_app_id(&mut f, "parent").unwrap());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root.clone()),
+        "test setup bug: the window must hold the keyboard"
+    );
+
+    let menu = open_grabbed_popup(&mut f, id, &parent, 1);
+    key_press(&mut f, KEY_Z);
+    key_release(&mut f, KEY_Z);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        first_popup_surface(&root),
+        "test setup bug: a key through the grab must seat keyboard focus on the menu"
+    );
+
+    let submenu = open_grabbed_popup(&mut f, id, &menu, 2);
+
+    assert!(
+        !f.client(id).popup(&submenu).popup_done,
+        "the submenu's grab must be honored, not dismissed"
+    );
+    assert!(
+        !f.client(id).popup(&menu).popup_done,
+        "the menu must stay open under its submenu"
+    );
+    assert!(
+        f.state().popup_grab.is_some(),
+        "the submenu must hold the popup grab"
+    );
+}
+
+#[test]
+fn a_popup_grab_from_a_window_without_the_keyboard_is_refused() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let behind = map_window(&mut f, id, "behind", (400, 300));
+    map_window(&mut f, id, "front", (400, 300));
+    let front = server_surface(&window_by_app_id(&mut f, "front").unwrap());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(front.clone()),
+        "test setup bug: the window mapped last must hold the keyboard"
+    );
+
+    let popup = open_grabbed_popup(&mut f, id, &behind, 1);
+
+    assert!(
+        f.client(id).popup(&popup).popup_done,
+        "a window without the keyboard must have its menu dismissed"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "a window without the keyboard must not hold a popup grab"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(front),
+        "the focused window must keep the keyboard"
     );
 }
 
