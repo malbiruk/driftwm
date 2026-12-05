@@ -268,6 +268,42 @@ fn a_still_view_reads_zero() {
     teardown(f, &[&output]);
 }
 
+/// A shader that fails to compile falls back to the dot grid, which scrolls
+/// with the canvas and stands still with it, whatever uniforms the broken
+/// source declared.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_shader_that_fails_to_compile_falls_back_to_a_grid_that_reads_the_camera() {
+    const BROKEN_TIME_SHADER: &str = r#"
+precision highp float;
+uniform float u_time;
+void main() {
+    gl_FragColor = vec4(u_time) +;
+}
+"#;
+    let _gl = gl::lock();
+    let Some(renderer) = gl::surfaceless_renderer("fallback dot grid") else {
+        return;
+    };
+    let temp = TempDir::new();
+    let mut f = shader_fixture(&temp, BROKEN_TIME_SHADER, "");
+    let output = f.add_output(1, OUTPUT);
+    gl::install(&mut f, renderer);
+
+    compose(&mut f, &output, Instant::now());
+
+    assert!(
+        f.state().render.background_uses_camera,
+        "the fallback grid must follow the camera"
+    );
+    assert!(
+        !f.state().render.background_is_animated,
+        "the fallback grid must not redraw every frame"
+    );
+
+    teardown(f, &[&output]);
+}
+
 fn set_refresh_hz(output: &Output, hz: u32) {
     let size = output.current_mode().expect("the output has a mode").size;
     let refresh = i32::try_from(hz * 1000).unwrap();

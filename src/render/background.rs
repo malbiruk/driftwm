@@ -818,22 +818,25 @@ fn init_shader_bg(
             _ => driftwm::config::DEFAULT_SHADER.to_string(),
         };
 
-        let compiled = match renderer.compile_custom_pixel_shader(&shader_source, BG_UNIFORMS) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!("Failed to compile shader: {e}, using default");
-                err.get_or_insert_with(|| format!("background shader: compile error: {e}"));
-                renderer
-                    .compile_custom_pixel_shader(driftwm::config::DEFAULT_SHADER, BG_UNIFORMS)
-                    .expect("Default shader must compile")
-            }
-        };
+        // The flags describe the shader that draws, which after a compile
+        // error is the dot grid, not the broken source.
+        let (compiled, drawn_source) =
+            match renderer.compile_custom_pixel_shader(&shader_source, BG_UNIFORMS) {
+                Ok(s) => (s, shader_source.as_str()),
+                Err(e) => {
+                    tracing::error!("Failed to compile shader: {e}, using default");
+                    err.get_or_insert_with(|| format!("background shader: compile error: {e}"));
+                    let fallback = renderer
+                        .compile_custom_pixel_shader(driftwm::config::DEFAULT_SHADER, BG_UNIFORMS)
+                        .expect("Default shader must compile");
+                    (fallback, driftwm::config::DEFAULT_SHADER)
+                }
+            };
 
-        state.render.background_is_animated = references_uniform(&shader_source, "float", "u_time");
-        state.render.background_uses_camera =
-            references_uniform(&shader_source, "vec2", "u_camera");
-        state.render.background_uses_zoom = references_uniform(&shader_source, "float", "u_zoom");
-        state.render.background_uses_velocity = references_velocity(&shader_source);
+        state.render.background_is_animated = references_uniform(drawn_source, "float", "u_time");
+        state.render.background_uses_camera = references_uniform(drawn_source, "vec2", "u_camera");
+        state.render.background_uses_zoom = references_uniform(drawn_source, "float", "u_zoom");
+        state.render.background_uses_velocity = references_velocity(drawn_source);
         state.render.background_shader = Some(compiled.clone());
         outcome = Some(err.map_or(Ok(()), Err));
         compiled
