@@ -284,6 +284,16 @@ impl DriftWm {
             layer.layer_surface().send_close();
         }
 
+        // The pointer unset below would end a menu's grab without dismissing the
+        // menu or clearing its record, on whichever output the menu is open.
+        // Once torn down, the unset has no keyboard grab to hand back, so the
+        // keyboard is re-derived here instead.
+        if self.popup_grab.is_some() {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            self.tear_down_popup_grab();
+            self.update_keyboard_focus(serial);
+        }
+
         // Grabs (move/resize/pan/navigate) clone the Output and keep mutating its
         // per-output state on every motion. Cancel before the output goes away.
         if let Some(pointer) = self.seat.get_pointer() {

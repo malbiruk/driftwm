@@ -16,6 +16,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use super::client::{ClientId, LayerConfigureProps};
+use super::input_backend::{key_press, key_release};
 use super::{Fixture, TICK, config, keyboard_focus, map_window, server_surface, window_by_app_id};
 
 /// A window on the surviving output keeps its stage entry when a different
@@ -765,4 +766,60 @@ fn a_bar_created_with_a_monitor_attached_maps() {
 
     assert!(!f.client(id).layer(&bar).close_requested);
     assert_eq!(mapped_layers(&mut f), 1);
+}
+
+const KEY_Z: u32 = 44;
+
+/// Unplugging a monitor ends the pointer grab, and with it a menu open on any
+/// monitor: the menu is dismissed, and the keyboard goes back to its window.
+#[test]
+fn unplugging_a_monitor_dismisses_an_open_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", (400, 300));
+    let window = window_by_app_id(&mut f, "parent").unwrap();
+    let popup = f.client(id).create_popup(&parent);
+    let menu = popup.surface.clone();
+    popup.commit();
+    f.roundtrip(id);
+    let popup = f.client(id).popup(&menu);
+    popup.grab(1);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert!(
+        f.state().popup_grab.is_some(),
+        "precondition: the menu holds a popup grab"
+    );
+    // A key typed into the menu moves the keyboard onto it.
+    key_press(&mut f, KEY_Z);
+    key_release(&mut f, KEY_Z);
+    assert_ne!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "precondition: the keyboard is on the menu"
+    );
+
+    f.remove_output(&out2);
+    f.roundtrip(id);
+
+    assert!(
+        f.client(id).popup(&menu).popup_done,
+        "the menu must be dismissed"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "the popup grab must be released"
+    );
+    assert!(
+        !f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "the pointer must not stay grabbed"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "the keyboard must go back to the menu's window"
+    );
 }
