@@ -33,7 +33,10 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
-        input::{Device, DeviceCapability, Libinput},
+        input::{
+            Device, DeviceCapability, Event as LibinputEvent, Libinput,
+            event::{DeviceEvent, EventTrait},
+        },
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
@@ -544,6 +547,25 @@ fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
     counts
 }
 
+/// Pops the devices libinput queued at seat assignment. Its fd turns readable
+/// only with the first input, and smithay's source acts only on its own
+/// registration token, so without input no device would be handled. Pop only:
+/// `dispatch` would read device fds and pull in real input this drops. The
+/// rest of the queue is dropped (a lid or tablet-mode switch's initial toggle,
+/// which driftwm does not handle, and a totem's initial proximity). Collected
+/// before handling, since configuring a device can queue events that belong
+/// to the source's first readiness.
+fn take_startup_devices(libinput: &mut Libinput) -> Vec<InputEvent<LibinputInputBackend>> {
+    libinput
+        .filter_map(|event| match event {
+            LibinputEvent::Device(DeviceEvent::Added(added)) => Some(InputEvent::DeviceAdded {
+                device: added.device(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn init_udev(
     event_loop: &mut EventLoop<'static, DriftWm>,
     data: &mut DriftWm,
@@ -748,6 +770,8 @@ pub fn init_udev(
     libinput
         .udev_assign_seat(&seat_name)
         .map_err(|_| "Failed to assign libinput seat")?;
+    let startup_devices = take_startup_devices(&mut libinput);
+    data.process_input_batch(startup_devices, track_libinput_device);
     let libinput_backend = LibinputBatches {
         source: LibinputInputBackend::new(libinput.clone()),
         resume: None,
