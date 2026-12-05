@@ -481,13 +481,13 @@ fn a_cancel_naming_a_lifted_finger_still_ends_the_live_sequence() {
     );
 }
 
-/// Asserts the takeover cancelled the client's touches after replaying a
-/// motion for each of `touches`, every one at that touch's down position.
+/// Asserts the escalation cancelled the client's touches and that each of
+/// `touches` got a replayed motion, every one at that touch's down position.
 fn assert_replay_stays_at_the_down(f: &mut Fixture, client: ClientId, touches: &[i32]) {
     let state = &f.client(client).state;
     assert!(
         state.touch_events.contains(&TouchEvent::Cancel),
-        "precondition: the takeover cancelled the client's touches: {:?}",
+        "precondition: the escalation cancelled the client's touches: {:?}",
         state.touch_events
     );
     for &touch in touches {
@@ -523,20 +523,22 @@ fn downs_forwarded(f: &mut Fixture, client: ClientId) -> Vec<i32> {
         .collect()
 }
 
-/// When a third finger takes the sequence over from the app, the position
-/// replayed for a finger from the touchscreen that did not start it is still
-/// where that finger landed: it is mapped through its own output's camera.
+/// When a third finger escalates the sequence from the app to a system
+/// gesture, the position replayed for a finger from the touchscreen that did
+/// not start it is still where that finger landed: it is mapped through its
+/// own output's camera and zoom.
 #[test]
-fn a_takeover_replays_a_finger_from_the_other_touchscreen_at_its_down() {
+fn an_escalation_replays_a_finger_from_the_other_touchscreen_at_its_down() {
     let (mut f, out1, out2) = two_panels();
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
         .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
-    // Far apart, so a finger mapped through the wrong camera lands 500 px off.
+    // The window spans screen x 600..800 on the second output. A finger there
+    // mapped through the first output's camera or zoom lands hundreds of px off.
     park(&out1, (0.0, 0.0), 1.0);
-    park(&out2, (-500.0, 0.0), 1.0);
+    park(&out2, (-1200.0, 0.0), 0.5);
     let (left, right) = (left_panel(), right_panel());
 
     touch_down_screen_from(&mut f, &left, pt(200.0, 150.0), 0, 1000);
@@ -558,10 +560,10 @@ fn a_takeover_replays_a_finger_from_the_other_touchscreen_at_its_down() {
     touch_up_from(&mut f, &right, 0);
 }
 
-/// The same takeover on a single touchscreen replays each forwarded finger at
-/// its down position.
+/// The same escalation on a single touchscreen replays each forwarded finger
+/// at its down position.
 #[test]
-fn a_takeover_replays_each_finger_of_one_touchscreen_at_its_down() {
+fn an_escalation_replays_each_finger_of_one_touchscreen_at_its_down() {
     let (mut f, out1, _out2) = two_panels();
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
