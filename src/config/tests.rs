@@ -605,7 +605,9 @@ fn parse_output_rule_infinite_scale() {
     let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
     assert!(config.output_configs.is_empty());
     assert!(
-        warnings.iter().any(|w| w.contains("bad [[outputs]] entry")),
+        warnings
+            .iter()
+            .any(|w| w.contains("bad [[outputs]] entry") && w.contains("'eDP-1'")),
         "got: {warnings:?}"
     );
 }
@@ -620,7 +622,9 @@ fn parse_output_rule_nan_scale() {
     let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
     assert!(config.output_configs.is_empty());
     assert!(
-        warnings.iter().any(|w| w.contains("bad [[outputs]] entry")),
+        warnings
+            .iter()
+            .any(|w| w.contains("bad [[outputs]] entry") && w.contains("'eDP-1'")),
         "got: {warnings:?}"
     );
 }

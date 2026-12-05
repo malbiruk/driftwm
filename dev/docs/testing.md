@@ -56,8 +56,10 @@ tests too: drive `DriftWm` methods or the fixture. Details in
 `cargo test` uses proptest's default 256 cases per property. Work that touches
 the stage, layout, or config parsing deserves a deeper local pass:
 `PROPTEST_CASES=4000 cargo test` (seconds, not minutes). When proptest finds a
-counterexample it writes a seed under `proptest-regressions/` — commit it;
-seeds replay first on every subsequent run, pinning the bug forever.
+counterexample it writes a seed — under `proptest-regressions/` for a test in
+`src/`, beside the source as `tests/<name>.proptest-regressions` for an
+integration test — commit it; seeds replay first on every subsequent run,
+pinning the bug forever.
 
 **Non-hermetic tests are `#[ignore]`d, not env-gated.** The default
 `cargo test` lane stays hermetic and deterministic; anything that steps

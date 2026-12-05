@@ -718,7 +718,10 @@ pub(super) fn parse_output_rule(
 ) -> Result<OutputConfig, String> {
     let scale = match r.scale {
         Some(s) if !(s.is_finite() && s > 0.0) => {
-            return Err(format!("scale must be positive and finite, got {s}"));
+            return Err(format!(
+                "scale {s} for '{}' must be positive and finite",
+                r.name
+            ));
         }
         other => other,
     };
