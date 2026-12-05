@@ -955,7 +955,12 @@ pub fn init_udev(
                     data.dpms_off_outputs.clear();
                     data.pending_dpms.clear();
                     driftwm::protocols::output_power::OutputPowerState::refresh(data);
-                    let DeviceData { drm, surfaces, .. } = &mut *dev;
+                    let DeviceData {
+                        drm,
+                        surfaces,
+                        rescan_on_resume,
+                        ..
+                    } = &mut *dev;
                     // The kernel refuses a per-surface commit while the other VT still routes
                     // its connector or CRTC elsewhere; only a device-wide reset clears that. A
                     // legacy modeset moves the connector by itself.
@@ -980,11 +985,24 @@ pub fn init_udev(
                             }
                         }
                     }
+                    use smithay::reexports::drm::control::Device as _;
                     for (&crtc, surface) in surfaces.iter_mut() {
                         if let Err(e) = surface.compositor.reset_state() {
                             tracing::warn!("Failed to reset DRM surface state: {e}");
                         }
                         let _ = surface.compositor.frame_submitted();
+                        // A monitor unplugged while away gets no modeset or flip: its flip
+                        // event could reach a new surface the scan below puts on the same
+                        // CRTC. The kernel's cached status is enough to tell, as the scan
+                        // probes anyway; should it keep the surface, the redraw mark lights it.
+                        if drm
+                            .get_connector(surface.connector, false)
+                            .map_or(true, |info| info.state() == connector::State::Disconnected)
+                        {
+                            *rescan_on_resume = true;
+                            data.redraws_needed.insert(surface.output.clone());
+                            continue;
+                        }
                         if let Some(ramp) = surface.pending_gamma_change.take() {
                             if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
                                 tracing::warn!(
