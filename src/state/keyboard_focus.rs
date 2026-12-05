@@ -289,7 +289,14 @@ impl DriftWm {
             }
         }
         for output in self.space.outputs() {
-            for layer in [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background] {
+            // A fullscreen window hides every layer but Overlay on its output,
+            // and a layer the user cannot see must not hold the keyboard.
+            let layers: &[Layer] = if self.is_output_fullscreen(output) {
+                &[Layer::Overlay]
+            } else {
+                &[Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background]
+            };
+            for &layer in layers {
                 for (surface, _) in self.layers_on_sorted(output, layer) {
                     let s = surface.wl_surface();
                     // A client tearing down several layers destroys them one at a

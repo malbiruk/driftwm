@@ -489,6 +489,10 @@ impl DriftWm {
                 );
             }
         }
+
+        // The exit uncovers this output's layers, and an exclusive one among
+        // them takes the keyboard it could not hold while hidden.
+        self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
     }
 
     /// Restore an output's camera/zoom after fullscreen ends. Drops any

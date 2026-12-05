@@ -1382,3 +1382,100 @@ fn the_grants_keyboard_enter_carries_the_compositors_own_serial_not_the_grabs() 
         "the grant's keyboard enter must not reuse the grab's serial"
     );
 }
+
+/// A fullscreen window hides the Top layer on its output, so an exclusive bar
+/// there cannot take the keyboard from it: typing would go to a surface the
+/// user cannot see. The fullscreen exit uncovers the bar, and the bar takes it.
+#[test]
+fn an_exclusive_layer_hidden_under_a_fullscreen_window_takes_the_keyboard_only_once_uncovered() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let gid = f.add_client();
+    let bid = f.add_client();
+    let game_surface = map_window(&mut f, gid, "game", (800, 600));
+    f.client(gid).window(&game_surface).set_fullscreen(None);
+    f.double_roundtrip(gid);
+    adopt_last_configure(&mut f, gid, &game_surface);
+    tick_until_settled(&mut f);
+    let game = server_surface(&window_by_app_id(&mut f, "game").unwrap());
+    assert!(
+        f.state().is_fullscreen(),
+        "test setup bug: the window must be fullscreen"
+    );
+
+    let bar = map_bar(&mut f, bid);
+    set_interactivity(
+        &mut f,
+        bid,
+        &bar,
+        zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "a bar hidden under the fullscreen window must not take the keyboard"
+    );
+
+    f.client(gid).window(&game_surface).unset_fullscreen();
+    f.double_roundtrip(gid);
+    f.double_roundtrip(bid);
+    let output = f.state().active_output().unwrap();
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root_on(&output)),
+        "the fullscreen exit uncovers the exclusive bar, which takes the keyboard"
+    );
+}
+
+/// The fullscreen window hides layers on its own output only: an exclusive
+/// bar on the other output is in plain view and takes the keyboard.
+#[test]
+fn an_exclusive_layer_on_another_output_than_the_fullscreen_window_takes_the_keyboard() {
+    let TwoOutputs {
+        mut f,
+        clear,
+        bar_client,
+        ..
+    } = two_outputs();
+    let clear_wl = f.client(bar_client).output(&clear.name());
+    let bar = map_layer_on(
+        &mut f,
+        bar_client,
+        Some(&clear_wl),
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    set_interactivity(
+        &mut f,
+        bar_client,
+        &bar,
+        zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root_on(&clear)),
+        "an exclusive bar on an output with no fullscreen window must take the keyboard"
+    );
+}
+
+/// Overlay draws above a fullscreen window, so an exclusive Overlay layer (a
+/// lock prompt, a launcher) still takes the keyboard from it.
+#[test]
+fn an_exclusive_overlay_layer_over_a_fullscreen_window_takes_the_keyboard() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let gid = f.add_client();
+    let bid = f.add_client();
+    fullscreen_game(&mut f, gid);
+    let overlay = map_layer_on(&mut f, bid, None, zwlr_layer_shell_v1::Layer::Overlay);
+    set_interactivity(
+        &mut f,
+        bid,
+        &overlay,
+        zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root_on(&output)),
+        "an exclusive Overlay layer over the fullscreen window must take the keyboard"
+    );
+}
