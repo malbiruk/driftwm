@@ -423,6 +423,8 @@ pub fn run(msg: &Msg, json: bool) -> Result<(), Box<dyn std::error::Error>> {
         print_json(&mut std::io::stdout(), &reply)?;
         // Exit non-zero on a command error too, so scripts can branch on it.
         if reply.is_err() {
+            // `exit` runs no destructors, so the reserved capture file would stay behind.
+            drop(stdout_capture);
             std::process::exit(1);
         }
         return Ok(());

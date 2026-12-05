@@ -23,7 +23,7 @@
 # inside its measurement.
 #
 # CI_LOW_MEM=1 trades wall-clock for peak memory. `cargo test` unscoped links
-# all 13 test targets at once, and that link step is what exhausts RAM on a
+# all 14 test targets at once, and that link step is what exhausts RAM on a
 # small machine; low-mem mode builds and runs each target on its own instead.
 # Same tests, same flags, one link at a time. Parallelism is bounded by CI_JOBS
 # and CI_TEST_THREADS (default 2 each) in that mode only.

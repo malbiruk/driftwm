@@ -73,7 +73,7 @@ Two ways a local run drifts from CI, worth knowing however you invoke it:
   from `/proc/self`, so a neighbouring test holding a socket open lands inside
   its measurement.
 
-**On a memory-tight machine**, `cargo test` unscoped links all 13 test targets
+**On a memory-tight machine**, `cargo test` unscoped links all 14 test targets
 at once, and that link step is what exhausts RAM. `CI_LOW_MEM=1
 dev/scripts/ci-local` builds and runs each target separately instead — same
 tests, same flags, one link at a time — and bounds parallelism via `CI_JOBS` /
