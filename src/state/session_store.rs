@@ -689,11 +689,19 @@ impl DriftWm {
     /// identity it relaunches as; `None` when it can't come back: a widget, a
     /// dialog (has a parent — dead or alive — or is modal, matching suspend
     /// eligibility), an app a `restore_windows = false` rule keeps out of the
-    /// save, or a window with neither a `.desktop` entry nor a relaunch command
-    /// ([`Self::standin_identity`]).
+    /// save, a window with neither a `.desktop` entry nor a relaunch command
+    /// ([`Self::standin_identity`]), or one not on screen yet.
     fn saved_live_window(&mut self, window: &StageWindow) -> Option<(Window, AppIdentity)> {
         let client = window.client()?.clone();
         if window.is_widget() || window.parent_surface().is_some() || window.is_modal() {
+            return None;
+        }
+        // Until its first placement its rect is provisional; held back for a
+        // deferred adopt, the stand-in it is bound for already saves it.
+        if client
+            .wl_surface()
+            .is_some_and(|surface| self.queues_geometry_request(&surface))
+        {
             return None;
         }
         let app_id = window.app_id_or_class().unwrap_or_default();

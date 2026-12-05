@@ -28,6 +28,7 @@ use crate::state::{
 };
 
 use super::real::TempDir;
+use super::relaunch::{begin_window, finish_window};
 use super::{Fixture, config, map_window, server_surface, window_by_app_id};
 
 /// The default config with `[session].restore_windows` set as asked.
@@ -291,6 +292,46 @@ fn a_window_with_only_a_relaunch_command_is_saved_and_restored() {
         .collect();
     assert_eq!(spawned, ["'noentry' '--resume'"]);
     f.state().dismiss_suspended(stand_in.id);
+}
+
+/// A window still waiting for its first placement has only a provisional rect,
+/// so the save leaves it out until it is on screen. The window mapped beside it
+/// is saved by the same writes.
+#[test]
+fn a_window_waiting_for_its_first_placement_is_saved_once_it_maps() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha", "pending"]);
+    f.state().session_store.path = Some(path.clone());
+    let saved_apps = |path: &std::path::Path| -> Vec<String> {
+        session::read(path)
+            .entries
+            .into_iter()
+            .map(|e| e.app_id)
+            .collect()
+    };
+
+    let a = f.add_client();
+    map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    let p = f.add_client();
+    let surface = begin_window(&mut f, p, "pending");
+    f.state().session_store_write_now();
+    assert_eq!(
+        saved_apps(&path),
+        ["alpha"],
+        "the window waiting for its placement must not be saved, the mapped one must"
+    );
+
+    finish_window(&mut f, p, &surface, (300, 200));
+    f.state().session_store_write_now();
+    assert_eq!(
+        saved_apps(&path),
+        ["alpha", "pending"],
+        "the window must be saved once it is placed"
+    );
 }
 
 /// An entry whose `desktop_id` resolves through `inject_cache`, which matches
