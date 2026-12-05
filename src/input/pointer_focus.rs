@@ -6,7 +6,7 @@
 
 use smithay::desktop::{PopupPointerGrab, Window};
 use smithay::input::dnd::DnDGrab;
-use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle};
+use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle, RelativeMotionEvent};
 use smithay::input::tablet::TabletSeatTrait;
 use smithay::input::tablet::tool::TabletToolHandle;
 use smithay::reexports::wayland_server::Resource;
@@ -436,9 +436,9 @@ impl DriftWm {
     /// handler — one that did would leave the record describing the inner
     /// delivery while the outer one is what reached the wire.
     ///
-    /// Frame handling deliberately stays with the caller. Two sites group this
-    /// motion with a later `axis` or `relative_motion` under one frame, and a
-    /// frame emitted here would split those groups.
+    /// Frame handling deliberately stays with the caller. Several callers group
+    /// this motion with a later `axis` or `relative_motion` under one frame, and
+    /// a frame emitted here would split those groups.
     ///
     /// Callers pass the unfiltered pick: the pen's withholding applies here
     /// ([`Self::wl_pointer_under`]), so the record holds what it left.
@@ -464,6 +464,46 @@ impl DriftWm {
                 location,
                 serial,
                 time,
+            },
+        );
+    }
+
+    /// [`Self::dispatch_pointer_motion`] for a motion the compositor makes
+    /// itself rather than one an input device reports. An X server turns a
+    /// motion with no relative motion in its frame into raw motion from its
+    /// absolute device, and some X clients fix the device mode from the first
+    /// raw event, after which relative deltas read as near zero. The zero
+    /// relative motion keeps the frame on the relative device.
+    ///
+    /// Gated on `last_device_motion_relative`: with only absolute devices a
+    /// relative event first would teach the client the wrong mode. The focus
+    /// passed is the record `dispatch_pointer_motion` just wrote (pen filtering
+    /// included), because smithay's `relative_motion` overwrites
+    /// `pending_focus`, which a grab release restores focus from.
+    ///
+    /// Not folded into `dispatch_pointer_motion`: the relative device path
+    /// calls that and sends its own relative motion, so two would share a
+    /// frame. Framing stays with the caller.
+    pub(crate) fn dispatch_compositor_pointer_motion(
+        &mut self,
+        under: Option<(FocusTarget, Point<f64, Logical>)>,
+        location: Point<f64, Logical>,
+        serial: Serial,
+        utime: u64,
+    ) {
+        self.dispatch_pointer_motion(under, location, serial, (utime / 1000) as u32);
+        if !self.last_device_motion_relative {
+            return;
+        }
+        let focus = self.last_pointer_under.clone();
+        let pointer = self.seat.get_pointer().unwrap();
+        pointer.relative_motion(
+            self,
+            focus,
+            &RelativeMotionEvent {
+                delta: (0.0, 0.0).into(),
+                delta_unaccel: (0.0, 0.0).into(),
+                utime,
             },
         );
     }
@@ -718,8 +758,8 @@ impl DriftWm {
             && under == self.last_pointer_under;
         if !redundant {
             let serial = SERIAL_COUNTER.next_serial();
-            let time = crate::input::monotonic_msec();
-            self.dispatch_pointer_motion(under, canvas_pos, serial, time);
+            let utime = crate::input::monotonic_usec();
+            self.dispatch_compositor_pointer_motion(under, canvas_pos, serial, utime);
             pointer.frame(self);
         }
         // Cheap, and load-bearing on the skip path: a persistent confine whose

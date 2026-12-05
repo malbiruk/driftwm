@@ -2040,11 +2040,11 @@ impl DriftWm {
                             let screen_pos =
                                 canvas_to_screen(CanvasPos(new_pos), self.camera(), self.zoom()).0;
                             let under = self.pointer_focus_under_pick(screen_pos, new_pos);
-                            self.dispatch_pointer_motion(
+                            self.dispatch_compositor_pointer_motion(
                                 under,
                                 new_pos,
                                 serial,
-                                Event::time_msec(&event),
+                                Event::time(&event),
                             );
                         }
                     } else if source == AxisSource::Finger {

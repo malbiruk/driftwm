@@ -1190,6 +1190,11 @@ pub struct DriftWm {
     /// from. `relative_motion` sets that too, but with the same focus, so the
     /// shadow stays exact.
     pub last_pointer_under: Option<(FocusTarget, Point<f64, Logical>)>,
+    /// Whether the last motion a pointer device reported was relative; gates
+    /// the zero relative motion in
+    /// [`DriftWm::dispatch_compositor_pointer_motion`]. A pen leaves it alone:
+    /// a client that takes the tool gets no `wl_pointer` from the pen.
+    pub last_device_motion_relative: bool,
     /// The surface whose constraint [`DriftWm::maybe_activate_pointer_constraint`]
     /// last armed, for the pull to release. Recorded rather than found by
     /// walking up from focus: a destroyed subsurface is cut from its parent first.

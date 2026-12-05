@@ -12,6 +12,7 @@ use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -68,6 +69,10 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1::{
     Lifetime, ZwpPointerConstraintsV1,
+};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+    zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
 };
 use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use wayland_protocols::wp::tablet::zv2::client::{
@@ -3146,4 +3151,187 @@ impl Dispatch<WlDataDevice, ()> for State {
     wayland_client::event_created_child!(State, WlDataDevice, [
         wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
     ]);
+}
+
+/// A pointer event as [`PointerLog`] records it: the ones that say where the
+/// pointer is and by how much it moved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerLogEvent {
+    /// Surface-local.
+    Enter {
+        x: f64,
+        y: f64,
+    },
+    Leave,
+    /// Surface-local.
+    Motion {
+        x: f64,
+        y: f64,
+    },
+    RelativeMotion {
+        dx: f64,
+        dy: f64,
+        dx_unaccel: f64,
+        dy_unaccel: f64,
+    },
+}
+
+/// What one `wl_pointer` and the `zwp_relative_pointer_v1` made from it have
+/// received, grouped by `wl_pointer.frame`. Shared with the dispatch through
+/// both objects' user data, so reading it needs no borrow of the client.
+#[derive(Clone, Default)]
+pub struct PointerLog(Arc<Mutex<PointerLogFrames>>);
+
+#[derive(Default)]
+struct PointerLogFrames {
+    closed: Vec<Vec<PointerLogEvent>>,
+    open: Vec<PointerLogEvent>,
+}
+
+impl PointerLog {
+    /// Every frame received, oldest first. Events after the last `frame` come
+    /// last as a frame of their own, so one the compositor never framed still
+    /// shows.
+    pub fn frames(&self) -> Vec<Vec<PointerLogEvent>> {
+        let log = self.0.lock().unwrap();
+        let mut frames = log.closed.clone();
+        if !log.open.is_empty() {
+            frames.push(log.open.clone());
+        }
+        frames
+    }
+
+    /// Forget everything received so far.
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = PointerLogFrames::default();
+    }
+
+    fn push(&self, event: PointerLogEvent) {
+        self.0.lock().unwrap().open.push(event);
+    }
+
+    fn close_frame(&self) {
+        let mut log = self.0.lock().unwrap();
+        let frame = std::mem::take(&mut log.open);
+        log.closed.push(frame);
+    }
+}
+
+/// User data of the registry [`Client::relative_pointer_log`] binds through.
+/// A type of its own, so that registry's announcements bind nothing a second
+/// time.
+pub struct LateBindRegistry;
+
+impl Client {
+    /// A fresh `wl_pointer` with a `zwp_relative_pointer_v1` made from it,
+    /// logging both. smithay enters a pointer created over one of the client's
+    /// surfaces straight away, so clear the log once the scenario is set up.
+    pub fn relative_pointer_log(&mut self) -> PointerLog {
+        let interface = ZwpRelativePointerManagerV1::interface();
+        let global = self
+            .state
+            .globals
+            .iter()
+            .find(|g| g.interface == interface.name)
+            .expect("the compositor advertises the relative pointer manager");
+        let registry = self.display.get_registry(&self.qh, LateBindRegistry);
+        let manager: ZwpRelativePointerManagerV1 = registry.bind(
+            global.name,
+            min(global.version, interface.version),
+            &self.qh,
+            (),
+        );
+        let log = PointerLog::default();
+        let seat = self.state.seat.as_ref().unwrap();
+        let pointer = seat.get_pointer(&self.qh, log.clone());
+        manager.get_relative_pointer(&pointer, &self.qh, log.clone());
+        self.connection.flush().unwrap();
+        log
+    }
+}
+
+impl Dispatch<WlRegistry, LateBindRegistry> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlRegistry,
+        _event: <WlRegistry as wayland_client::Proxy>::Event,
+        _data: &LateBindRegistry,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        // The connect-time registry has already recorded every global.
+    }
+}
+
+impl Dispatch<ZwpRelativePointerManagerV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpRelativePointerManagerV1,
+        _event: <ZwpRelativePointerManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        unreachable!()
+    }
+}
+
+impl Dispatch<WlPointer, PointerLog> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlPointer,
+        event: <WlPointer as wayland_client::Proxy>::Event,
+        log: &PointerLog,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                surface_x,
+                surface_y,
+                ..
+            } => log.push(PointerLogEvent::Enter {
+                x: surface_x,
+                y: surface_y,
+            }),
+            wl_pointer::Event::Leave { .. } => log.push(PointerLogEvent::Leave),
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => log.push(PointerLogEvent::Motion {
+                x: surface_x,
+                y: surface_y,
+            }),
+            wl_pointer::Event::Frame => log.close_frame(),
+            _ => (),
+        }
+    }
+}
+
+impl Dispatch<ZwpRelativePointerV1, PointerLog> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpRelativePointerV1,
+        event: <ZwpRelativePointerV1 as wayland_client::Proxy>::Event,
+        log: &PointerLog,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_relative_pointer_v1::Event::RelativeMotion {
+                dx,
+                dy,
+                dx_unaccel,
+                dy_unaccel,
+                ..
+            } => log.push(PointerLogEvent::RelativeMotion {
+                dx,
+                dy,
+                dx_unaccel,
+                dy_unaccel,
+            }),
+            _ => unreachable!(),
+        }
+    }
 }

@@ -238,8 +238,8 @@ impl DriftWm {
         if pointer.is_grabbed() {
             let under = self.focus_under(new_pos);
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            let time = crate::input::monotonic_msec();
-            self.dispatch_pointer_motion(under, new_pos, serial, time);
+            let utime = crate::input::monotonic_usec();
+            self.dispatch_compositor_pointer_motion(under, new_pos, serial, utime);
             pointer.frame(self);
             return;
         }
