@@ -284,10 +284,11 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                 match cleared {
                     Ok(()) => {
                         // Only now is the panel dark and idle: smithay drops its
-                        // `pending_frame` inside a successful `clear`, so no flip
-                        // is outstanding and nothing will render here again while
-                        // the output is off. Forgetting a flight that is still in
-                        // the air would let the render gate re-enter
+                        // `pending_frame` inside a successful `clear`, so it holds
+                        // no flip in flight. The kernel can still deliver the
+                        // completion of one it forgot; the VBlank handler's DPMS
+                        // gate keeps that from rendering. Forgetting a flight that
+                        // is still in the air would let the render gate re-enter
                         // `render_frame` inside the in-flight window and credit
                         // the next VBlank to the wrong frame.
                         data.redraws_needed.remove(output);
@@ -900,7 +901,11 @@ pub fn init_udev(
                     if let Some(token) = data.estimated_vblank_timers.remove(&crtc) {
                         data.loop_handle.remove(token);
                     }
-                    if data.redraws_needed.contains(&surface.output) {
+                    // A flip `clear` forgot still completes here, and so does an
+                    // ordinary one landing between a DPMS-off request and its drain.
+                    if data.dpms_off_outputs.contains(&surface.output) {
+                        data.redraws_needed.remove(&surface.output);
+                    } else if data.redraws_needed.contains(&surface.output) {
                         render_frame(data, &mut surface.compositor, &surface.output, crtc);
                     }
                 }

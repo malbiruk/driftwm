@@ -140,7 +140,8 @@ shipped. What remains is opportunistic — do only if a profile flags it.
   callback send on the `EmptyFrame` path. The VBlank handler's direct
   `render_frame` is *not* worth routing through the `render_if_needed` gate: it
   clears `frames_pending` and the estimated timer just above, so the gate's
-  conditions already hold there.
+  waiting conditions already hold there, and it carries its own copy of the
+  gate's DPMS-off check.
 - **Animations sampled at `Instant::now()`** rather than predicted presentation
   time — a small judder source.
 - **VRR.** driftwm has none; `src/protocols/output_management.rs` carries a
