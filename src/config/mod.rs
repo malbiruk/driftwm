@@ -1218,7 +1218,7 @@ impl Config {
             auto_navigate_on_close: raw.navigation.auto_navigate_on_close.unwrap_or(true),
             auto_navigate_on_click: raw.navigation.auto_navigate_on_click.unwrap_or(false),
             cycle_hold,
-            zoom_step: non_negative(raw.zoom.step.unwrap_or(1.1), "zoom.step", &mut errors),
+            zoom_step: positive_or_default(raw.zoom.step, "zoom.step", 1.1, &mut errors),
             zoom_touch_speed: non_negative(
                 finite_or_default(raw.zoom.touch_speed, "zoom.touch_speed", 1.0, &mut errors),
                 "zoom.touch_speed",

@@ -400,6 +400,31 @@ fn a_non_finite_number_warns_and_keeps_the_keys_default() {
     }
 }
 
+/// A zoom-in multiplies the zoom by the step, and the camera anchor then
+/// divides by the zoom.
+#[test]
+fn a_zoom_step_not_above_zero_or_not_finite_warns_and_keeps_the_default() {
+    for value in ["nan", "inf", "-inf", "0", "-2"] {
+        let (config, warnings) =
+            Config::from_toml_collect(&format!("[zoom]\nstep = {value}\n")).unwrap();
+        assert_eq!(config.zoom_step, 1.1, "step = {value}");
+        assert!(
+            warnings.iter().any(|w| w.contains("zoom.step ")),
+            "step = {value}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_positive_finite_zoom_step_loads_unchanged_without_a_warning() {
+    for (value, step) in [("0.5", 0.5), ("1", 1.0), ("1.1", 1.1), ("2", 2.0)] {
+        let (config, warnings) =
+            Config::from_toml_collect(&format!("[zoom]\nstep = {value}\n")).unwrap();
+        assert_eq!(config.zoom_step, step, "step = {value}");
+        assert!(warnings.is_empty(), "step = {value}: got {warnings:?}");
+    }
+}
+
 #[test]
 fn non_finite_anchor_is_dropped_with_warning() {
     let toml_str = r#"

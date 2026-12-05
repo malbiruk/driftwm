@@ -247,6 +247,30 @@ fn reload_rejects_an_infinite_output_scale_and_the_pointer_still_moves() {
 }
 
 #[test]
+fn a_zoom_in_after_reloading_a_zero_zoom_step_keeps_the_view_finite() {
+    use driftwm::config::Action;
+    use smithay::utils::Point;
+    let mut f = Fixture::with_config(config(""));
+    f.add_output(1, (1920, 1080));
+    super::park_view(&mut f, Point::from((0.0, 0.0)), 0.5);
+
+    f.state().reload_config_from_contents("[zoom]\nstep = 0\n");
+    f.state().execute_action(&Action::ZoomIn);
+    super::settle(&mut f);
+
+    let zoom = f.state().zoom();
+    let camera = f.state().camera();
+    assert!(zoom.is_finite() && zoom > 0.0, "zoom {zoom}");
+    assert!(
+        camera.x.is_finite() && camera.y.is_finite(),
+        "camera {camera:?}"
+    );
+
+    // Only the udev render loop drains this queue.
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
 fn reload_leaves_mode_scale_and_transform_alone_when_the_backend_owns_them() {
     use smithay::utils::{Point, Transform};
     let mut f = Fixture::with_config(config(""));
