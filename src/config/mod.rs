@@ -25,7 +25,7 @@ use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
 use parse_helpers::{
-    Warnings, clamp_warn, collect_warn, finite_or_default, non_negative, parse_backend_config,
+    Warnings, clamp_warn, collect_warn, finite_non_negative, non_negative, parse_backend_config,
     parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
     parse_output_rule, parse_pattern, parse_restore_windows, parse_window_rule,
     positive_or_default,
@@ -888,19 +888,22 @@ impl Config {
         };
 
         let gesture_thresholds = GestureThresholds {
-            swipe_distance: non_negative(
-                raw.gestures.swipe_threshold.unwrap_or(12.0),
+            swipe_distance: finite_non_negative(
+                raw.gestures.swipe_threshold,
                 "gestures.swipe_threshold",
+                12.0,
                 &mut errors,
             ),
-            pinch_in_scale: non_negative(
-                raw.gestures.pinch_in_threshold.unwrap_or(0.85),
+            pinch_in_scale: finite_non_negative(
+                raw.gestures.pinch_in_threshold,
                 "gestures.pinch_in_threshold",
+                0.85,
                 &mut errors,
             ),
-            pinch_out_scale: non_negative(
-                raw.gestures.pinch_out_threshold.unwrap_or(1.15),
+            pinch_out_scale: finite_non_negative(
+                raw.gestures.pinch_out_threshold,
                 "gestures.pinch_out_threshold",
+                1.15,
                 &mut errors,
             ),
         };
@@ -918,18 +921,16 @@ impl Config {
                 fallback.swipe_distance_mm,
                 &mut errors,
             ),
-            pinch_in_scale: non_negative(
-                raw.touch
-                    .pinch_in_threshold
-                    .unwrap_or(fallback.pinch_in_scale),
+            pinch_in_scale: finite_non_negative(
+                raw.touch.pinch_in_threshold,
                 "touch.pinch_in_threshold",
+                fallback.pinch_in_scale,
                 &mut errors,
             ),
-            pinch_out_scale: non_negative(
-                raw.touch
-                    .pinch_out_threshold
-                    .unwrap_or(fallback.pinch_out_scale),
+            pinch_out_scale: finite_non_negative(
+                raw.touch.pinch_out_threshold,
                 "touch.pinch_out_threshold",
+                fallback.pinch_out_scale,
                 &mut errors,
             ),
             tap_max_ms: non_negative(
@@ -949,9 +950,10 @@ impl Config {
                 "touch.hold_time",
                 &mut errors,
             ) as u32,
-            dead_zone_mm: non_negative(
-                raw.touch.tap_travel.unwrap_or(fallback.dead_zone_mm),
+            dead_zone_mm: finite_non_negative(
+                raw.touch.tap_travel,
                 "touch.tap_travel",
+                fallback.dead_zone_mm,
                 &mut errors,
             ),
         };
@@ -1014,34 +1016,22 @@ impl Config {
         let effects = parse_effects_config(raw.effects, &mut errors);
         let backend = parse_backend_config(raw.backend);
 
-        let trackpad_speed = non_negative(
-            finite_or_default(
-                raw.navigation.trackpad_speed,
-                "navigation.trackpad_speed",
-                1.5,
-                &mut errors,
-            ),
+        let trackpad_speed = finite_non_negative(
+            raw.navigation.trackpad_speed,
             "navigation.trackpad_speed",
+            1.5,
             &mut errors,
         );
-        let mouse_speed = non_negative(
-            finite_or_default(
-                raw.navigation.mouse_speed,
-                "navigation.mouse_speed",
-                1.0,
-                &mut errors,
-            ),
+        let mouse_speed = finite_non_negative(
+            raw.navigation.mouse_speed,
             "navigation.mouse_speed",
+            1.0,
             &mut errors,
         );
-        let touch_speed = non_negative(
-            finite_or_default(
-                raw.navigation.touch_speed,
-                "navigation.touch_speed",
-                1.0,
-                &mut errors,
-            ),
+        let touch_speed = finite_non_negative(
+            raw.navigation.touch_speed,
             "navigation.touch_speed",
+            1.0,
             &mut errors,
         );
         let drift = clamp_warn(
@@ -1162,14 +1152,10 @@ impl Config {
                 "navigation.resize_step",
                 &mut errors,
             ),
-            pan_step: non_negative(
-                finite_or_default(
-                    raw.navigation.pan_step,
-                    "navigation.pan_step",
-                    100.0,
-                    &mut errors,
-                ),
+            pan_step: finite_non_negative(
+                raw.navigation.pan_step,
                 "navigation.pan_step",
+                100.0,
                 &mut errors,
             ),
             repeat_delay: non_negative(
@@ -1182,35 +1168,29 @@ impl Config {
                 "input.keyboard.repeat_rate",
                 &mut errors,
             ),
-            edge_zone: non_negative(
-                raw.navigation.edge_pan.zone.unwrap_or(100.0),
+            edge_zone: finite_non_negative(
+                raw.navigation.edge_pan.zone,
                 "navigation.edge_pan.zone",
+                100.0,
                 &mut errors,
             ),
-            edge_pan_min: non_negative(
-                finite_or_default(
-                    raw.navigation.edge_pan.speed_min,
-                    "navigation.edge_pan.speed_min",
-                    4.0,
-                    &mut errors,
-                ),
+            edge_pan_min: finite_non_negative(
+                raw.navigation.edge_pan.speed_min,
                 "navigation.edge_pan.speed_min",
+                4.0,
                 &mut errors,
             ),
-            edge_pan_max: non_negative(
-                finite_or_default(
-                    raw.navigation.edge_pan.speed_max,
-                    "navigation.edge_pan.speed_max",
-                    10.0,
-                    &mut errors,
-                ),
+            edge_pan_max: finite_non_negative(
+                raw.navigation.edge_pan.speed_max,
                 "navigation.edge_pan.speed_max",
+                10.0,
                 &mut errors,
             ),
             edge_pan_cursor: raw.navigation.edge_pan.cursor_pan.unwrap_or(false),
-            edge_pan_cursor_zone: non_negative(
-                raw.navigation.edge_pan.cursor_zone.unwrap_or(20.0),
+            edge_pan_cursor_zone: finite_non_negative(
+                raw.navigation.edge_pan.cursor_zone,
                 "navigation.edge_pan.cursor_zone",
+                20.0,
                 &mut errors,
             ),
             edge_pan_latency_ms: raw.navigation.edge_pan.latency_ms.unwrap_or(120),
@@ -1219,29 +1199,28 @@ impl Config {
             auto_navigate_on_click: raw.navigation.auto_navigate_on_click.unwrap_or(false),
             cycle_hold,
             zoom_step: positive_or_default(raw.zoom.step, "zoom.step", 1.1, &mut errors),
-            zoom_touch_speed: non_negative(
-                finite_or_default(raw.zoom.touch_speed, "zoom.touch_speed", 1.0, &mut errors),
+            zoom_touch_speed: finite_non_negative(
+                raw.zoom.touch_speed,
                 "zoom.touch_speed",
+                1.0,
                 &mut errors,
             ),
-            zoom_trackpad_speed: non_negative(
-                finite_or_default(
-                    raw.zoom.trackpad_speed,
-                    "zoom.trackpad_speed",
-                    1.0,
-                    &mut errors,
-                ),
+            zoom_trackpad_speed: finite_non_negative(
+                raw.zoom.trackpad_speed,
                 "zoom.trackpad_speed",
+                1.0,
                 &mut errors,
             ),
-            zoom_mouse_speed: non_negative(
-                raw.zoom.mouse_speed.unwrap_or(1.0),
+            zoom_mouse_speed: finite_non_negative(
+                raw.zoom.mouse_speed,
                 "zoom.mouse_speed",
+                1.0,
                 &mut errors,
             ),
-            zoom_fit_padding: non_negative(
-                finite_or_default(raw.zoom.fit_padding, "zoom.fit_padding", 80.0, &mut errors),
+            zoom_fit_padding: finite_non_negative(
+                raw.zoom.fit_padding,
                 "zoom.fit_padding",
+                80.0,
                 &mut errors,
             ),
             zoom_reset_on_new_window: raw.zoom.reset_on_new_window.unwrap_or(false),
@@ -1257,24 +1236,23 @@ impl Config {
                 &mut errors,
             ),
             snap_enabled: raw.snap.enabled.unwrap_or(true),
-            snap_gap: non_negative(
-                finite_or_default(raw.snap.gap, "snap.gap", 12.0, &mut errors),
-                "snap.gap",
-                &mut errors,
-            ),
-            snap_outer_gap: non_negative(
-                finite_or_default(raw.snap.outer_gap, "snap.outer_gap", 12.0, &mut errors),
+            snap_gap: finite_non_negative(raw.snap.gap, "snap.gap", 12.0, &mut errors),
+            snap_outer_gap: finite_non_negative(
+                raw.snap.outer_gap,
                 "snap.outer_gap",
+                12.0,
                 &mut errors,
             ),
-            snap_distance: non_negative(
-                raw.snap.distance.unwrap_or(24.0),
+            snap_distance: finite_non_negative(
+                raw.snap.distance,
                 "snap.distance",
+                24.0,
                 &mut errors,
             ),
-            snap_break_force: non_negative(
-                raw.snap.break_force.unwrap_or(32.0),
+            snap_break_force: finite_non_negative(
+                raw.snap.break_force,
                 "snap.break_force",
+                32.0,
                 &mut errors,
             ),
             snap_corners: raw.snap.corners.unwrap_or(true),

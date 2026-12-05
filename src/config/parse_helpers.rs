@@ -116,9 +116,10 @@ pub(super) fn positive_or_default(
 }
 
 /// Reject `inf` and `nan`, which TOML accepts as floats, back to `default` with
-/// a warning, ahead of the key's own range check. Carried on, either one turns
-/// the camera, the zoom or a window position non-finite. The default and not 0,
-/// which means "off" for several of these keys.
+/// a warning, ahead of the key's own range check. A floor at zero alone would
+/// pass `inf` on, where it turns a position non-finite or a threshold
+/// unreachable, and turn `nan` and `-inf` into 0, which means "off" for several
+/// keys.
 pub(super) fn finite_or_default(
     value: Option<f64>,
     field: &str,
@@ -157,6 +158,20 @@ where
     } else {
         value
     }
+}
+
+/// [`finite_or_default`], then [`non_negative`], under one key name.
+pub(super) fn finite_non_negative(
+    value: Option<f64>,
+    field: &str,
+    default: f64,
+    errors: &mut Warnings,
+) -> f64 {
+    non_negative(
+        finite_or_default(value, field, default, errors),
+        field,
+        errors,
+    )
 }
 
 pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
@@ -580,11 +595,7 @@ pub(super) fn parse_effects_config(raw: EffectsFileConfig, errors: &mut Warnings
     }
     EffectsConfig {
         blur_radius: raw.blur_radius.unwrap_or(5),
-        blur_strength: non_negative(
-            finite_or_default(raw.blur_strength, "effects.blur_strength", 1.5, errors),
-            "effects.blur_strength",
-            errors,
-        ),
+        blur_strength: finite_non_negative(raw.blur_strength, "effects.blur_strength", 1.5, errors),
         // 0 = off (frost freezes, stops re-sampling the animated wallpaper).
         animate_blur_fps: raw.animate_blur_fps.unwrap_or(20).min(144),
         animation_speed: unit_range_or_default(
