@@ -11,6 +11,9 @@
 //! its down to its up, so neither panel's finger can steer, end, or merge with
 //! the other's; a cancel naming a finger whose slot is already released still
 //! ends the sequence.
+//!
+//! `[input.touch] enable = false` refuses new fingers only: one already down
+//! when a reload disables touch still moves and lifts.
 
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ use smithay::utils::{Logical, Point, Size};
 use super::client::{ClientId, TouchEvent};
 use super::input_backend::{
     FakeDevice, touch_cancel, touch_down, touch_down_screen_at, touch_down_screen_from,
-    touch_motion_screen_from, touch_up, touch_up_from,
+    touch_motion_screen_at, touch_motion_screen_from, touch_up, touch_up_from,
 };
 use super::{Fixture, config, give_ssd, map_window, window_by_app_id};
 use crate::state::{StageWindow, SuspendedId};
@@ -479,6 +482,82 @@ fn a_cancel_naming_a_lifted_finger_still_ends_the_live_sequence() {
         !touch_grabbed(&mut f),
         "a cancel naming a finger that already lifted must still end the sequence"
     );
+}
+
+const TOUCH_OFF: &str = "[input.touch]\nenable = false\n";
+
+/// A drag whose finger is down when a reload disables touch ends on that
+/// finger's lift, so the next touch after re-enabling starts a sequence of its
+/// own instead of steering the old drag from the same slot.
+#[test]
+fn a_drag_ends_on_its_lift_after_a_reload_disables_touch() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, STAND_IN_AT, Size::from((400, 300)), "s", "S");
+    park(&out, (0.0, 0.0), 1.0);
+
+    // The bar band sits directly above the stand-in's content rect.
+    touch_down_screen_at(&mut f, pt(450.0, 296.0), 0, 1000);
+    assert!(
+        touch_grabbed(&mut f),
+        "precondition: the bar touch started a drag"
+    );
+
+    f.state().reload_config_from_contents(TOUCH_OFF);
+    touch_up(&mut f, 0);
+    assert!(
+        !touch_grabbed(&mut f),
+        "a lift after a reload disabled touch must still end the drag"
+    );
+
+    f.state().reload_config_from_contents("");
+    touch_down_screen_at(&mut f, pt(1500.0, 800.0), 0, 2000);
+    touch_motion_screen_at(&mut f, pt(1600.0, 900.0), 0, 2010);
+    assert_eq!(
+        stand_in_position(&mut f, sid),
+        Some(STAND_IN_AT),
+        "a touch after re-enabling must not drag the old window"
+    );
+    touch_up(&mut f, 0);
+    f.state().dismiss_suspended(sid);
+    // Reload queues a headless-output mode intent the fixture never drains.
+    f.state().pending_mode_changes.clear();
+}
+
+/// A finger the app already holds still reaches it with its up after a reload
+/// disables touch, so the app is not left with a touch point that never ends.
+#[test]
+fn a_forwarded_finger_still_lifts_on_its_client_after_a_reload_disables_touch() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+    park(&out, (0.0, 0.0), 1.0);
+
+    touch_down_screen_at(&mut f, pt(200.0, 150.0), 0, 1000);
+    // Past the holdback: the down is replayed to the app.
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    f.roundtrip(id);
+    assert!(
+        f.client(id).state.touch_events.contains(&TouchEvent::Down),
+        "precondition: the client saw the finger land"
+    );
+
+    f.state().reload_config_from_contents(TOUCH_OFF);
+    touch_up(&mut f, 0);
+    f.roundtrip(id);
+
+    assert!(
+        f.client(id).state.touch_events.contains(&TouchEvent::Up),
+        "the client must see its finger lift after a reload disabled touch"
+    );
+    f.state().pending_mode_changes.clear();
 }
 
 /// Asserts the escalation cancelled the client's touches and that each of

@@ -913,9 +913,6 @@ impl DriftWm {
     }
 
     pub fn on_touch_motion<I: InputBackend>(&mut self, event: I::TouchMotionEvent) {
-        if !self.config.touch.enable {
-            return;
-        }
         // Reuse the output resolved at this device's touch-down; the down always
         // precedes its motion, so this is set for any live sequence.
         let device = event.device().id();
@@ -990,17 +987,15 @@ impl DriftWm {
     }
 
     pub fn on_touch_up<I: InputBackend>(&mut self, event: I::TouchUpEvent) {
-        // Released before the enable check: an entry must not outlive its
-        // finger, even if a reload disabled touch since the down.
+        // `enable = false` refuses downs only. A finger refused at its down
+        // holds no slot and stops here; one already down when a reload disabled
+        // touch still lifts, or a grab counting its fingers never sees it go.
         let Some(slot) = self
             .touch_state
             .release_seat_slot(event.device().id(), event.slot())
         else {
             return;
         };
-        if !self.config.touch.enable {
-            return;
-        }
         let time = Event::time_msec(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
