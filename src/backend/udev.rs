@@ -28,8 +28,8 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::{
-            self, Dispatcher, EventIterator, EventLoop, EventSource, Poll, PostAction, Readiness,
-            Token, TokenFactory,
+            self, Dispatcher, EventLoop, EventSource, Poll, PostAction, Readiness, Token,
+            TokenFactory,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
@@ -410,9 +410,16 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     }
 }
 
+/// Passes per wake: the drain, plus one for what handling it queued.
+const MAX_PASSES: usize = 2;
+
 /// Hands over each libinput drain whole, so a consumer sees a device's removal
 /// behind the releases libinput posts as it lets go of the device.
-struct LibinputBatches(LibinputInputBackend);
+struct LibinputBatches {
+    source: LibinputInputBackend,
+    /// Set when a wake used up its passes, for `before_sleep` to resume it.
+    resume: Option<Token>,
+}
 
 impl EventSource for LibinputBatches {
     type Event = Vec<InputEvent<LibinputInputBackend>>;
@@ -430,17 +437,21 @@ impl EventSource for LibinputBatches {
         F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
         // Handling a batch can queue more events (a send-events toggle) that no
-        // fd readiness will announce, so drain until a pass comes back empty.
-        loop {
+        // fd readiness will announce, so a non-empty pass is followed by another.
+        // A device reporting faster than handling would keep that up and hold
+        // off rendering and clients, so the rest waits for the loop's next turn.
+        for _ in 0..MAX_PASSES {
             let mut batch = Vec::new();
             let action = self
-                .0
+                .source
                 .process_events(readiness, token, |event, _| batch.push(event))?;
             if batch.is_empty() {
                 return Ok(action);
             }
             callback(batch, &mut ());
         }
+        self.resume = Some(token);
+        Ok(PostAction::Continue)
     }
 
     fn register(
@@ -448,7 +459,7 @@ impl EventSource for LibinputBatches {
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
     ) -> calloop::Result<()> {
-        self.0.register(poll, token_factory)
+        self.source.register(poll, token_factory)
     }
 
     fn reregister(
@@ -456,21 +467,17 @@ impl EventSource for LibinputBatches {
         poll: &mut Poll,
         token_factory: &mut TokenFactory,
     ) -> calloop::Result<()> {
-        self.0.reregister(poll, token_factory)
+        self.source.reregister(poll, token_factory)
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
-        self.0.unregister(poll)
+        self.source.unregister(poll)
     }
 
-    const NEEDS_EXTRA_LIFECYCLE_EVENTS: bool = LibinputInputBackend::NEEDS_EXTRA_LIFECYCLE_EVENTS;
+    const NEEDS_EXTRA_LIFECYCLE_EVENTS: bool = true;
 
     fn before_sleep(&mut self) -> calloop::Result<Option<(Readiness, Token)>> {
-        self.0.before_sleep()
-    }
-
-    fn before_handle_events(&mut self, events: EventIterator<'_>) {
-        self.0.before_handle_events(events)
+        Ok(self.resume.take().map(|token| (Readiness::EMPTY, token)))
     }
 }
 
@@ -678,11 +685,14 @@ pub fn init_udev(
     libinput
         .udev_assign_seat(&seat_name)
         .map_err(|_| "Failed to assign libinput seat")?;
-    let libinput_backend = LibinputInputBackend::new(libinput.clone());
+    let libinput_backend = LibinputBatches {
+        source: LibinputInputBackend::new(libinput.clone()),
+        resume: None,
+    };
 
     event_loop
         .handle()
-        .insert_source(LibinputBatches(libinput_backend), |batch, _, data| {
+        .insert_source(libinput_backend, |batch, _, data| {
             data.process_input_batch(batch, |data, event| match event {
                 InputEvent::DeviceAdded { device } => {
                     data.configure_libinput_device(device);
