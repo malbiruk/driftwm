@@ -498,8 +498,8 @@ fn try_init_shader_chunks(
     // Eligible = rigid function of canvas: u_camera present, no u_time/u_zoom
     // and no velocity. A no-u_camera shader is screen-fixed (already cheap);
     // baking it into canvas chunks would make it wrongly scroll. Parallax isn't
-    // detectable here (substring match) and is a documented user footgun — see
-    // config docs.
+    // detectable here (only declarations are read) and is a documented user
+    // footgun — see config docs.
     let uses_camera = references_uniform(&src, "vec2", "u_camera");
     let animated = references_uniform(&src, "float", "u_time");
     let uses_zoom = references_uniform(&src, "float", "u_zoom");
@@ -955,18 +955,70 @@ fn references_velocity(src: &str) -> bool {
         || references_uniform(src, "float", "u_zoom_velocity")
 }
 
-/// True if `src` declares `uniform <type> <name>` (with optional precision
-/// qualifier). Drives the per-uniform damage gating in `update_background_element`.
+/// True if `src` declares `uniform [precision] <type> <name>`, alone or in a
+/// declarator list, with any whitespace between the tokens. Drives the
+/// per-uniform damage gating in `update_background_element`.
 ///
-/// The whole name, at every occurrence: `u_camera` is a prefix of
-/// `u_camera_velocity`, and a shader may declare the longer one first.
+/// Every whole-word `uniform` is tried, since the word also turns up in
+/// comments ahead of the real declarations. Comments and preprocessor lines
+/// are not skipped: a declaration there still counts, which costs at worst
+/// some redraws.
 fn references_uniform(src: &str, type_: &str, name: &str) -> bool {
-    let continues_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    ["", "lowp ", "mediump ", "highp "].iter().any(|prec| {
-        let decl = format!("uniform {prec}{type_} {name}");
-        src.match_indices(&decl)
-            .any(|(at, _)| !src[at + decl.len()..].starts_with(continues_name))
+    src.match_indices("uniform").any(|(at, word)| {
+        let rest = &src[at + word.len()..];
+        !src[..at].ends_with(is_glsl_ident)
+            && !rest.starts_with(is_glsl_ident)
+            && declares(glsl_tokens(rest), type_, name)
     })
+}
+
+/// Whether the tokens after one `uniform` declare `name` of type `type_`: an
+/// optional precision qualifier, the type, then declarators up to `;`, each a
+/// name with an optional array suffix. Matched by the whole name: `u_camera`
+/// is a prefix of `u_camera_velocity`.
+fn declares<'a>(mut tokens: impl Iterator<Item = &'a str>, type_: &str, name: &str) -> bool {
+    let mut ty = tokens.next();
+    if matches!(ty, Some("lowp" | "mediump" | "highp")) {
+        ty = tokens.next();
+    }
+    if ty != Some(type_) {
+        return false;
+    }
+    loop {
+        if tokens.next() == Some(name) {
+            return true;
+        }
+        let mut next = tokens.next();
+        if next == Some("[") {
+            tokens.by_ref().find(|&t| t == "]");
+            next = tokens.next();
+        }
+        if next != Some(",") {
+            return false;
+        }
+    }
+}
+
+/// GLSL source as identifier tokens and single punctuation characters, with
+/// the whitespace between them dropped.
+fn glsl_tokens(src: &str) -> impl Iterator<Item = &str> {
+    let mut rest = src;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start();
+        let first = rest.chars().next()?;
+        let len = if is_glsl_ident(first) {
+            rest.find(|c: char| !is_glsl_ident(c)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        let (token, tail) = rest.split_at(len);
+        rest = tail;
+        Some(token)
+    })
+}
+
+fn is_glsl_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 #[cfg(test)]
@@ -1028,6 +1080,95 @@ mod tests {
             "float",
             "u_zoom"
         ));
+    }
+
+    #[test]
+    fn a_uniform_declaration_may_separate_its_tokens_with_any_whitespace() {
+        for src in [
+            "uniform\tfloat\tu_time;",
+            "uniform\nfloat\nu_time\n;",
+            "uniform   float   u_time;",
+            "  uniform float u_time ;",
+            "uniform  highp\tfloat\n u_time;",
+        ] {
+            assert!(references_uniform(src, "float", "u_time"), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn every_name_in_a_declarator_list_is_declared() {
+        let src = "uniform vec2 u_output_size, u_camera ,\n\tu_texture_size;";
+        for name in ["u_output_size", "u_camera", "u_texture_size"] {
+            assert!(references_uniform(src, "vec2", name), "{name}");
+        }
+        assert!(!references_uniform(src, "vec2", "u_camera_velocity"));
+    }
+
+    #[test]
+    fn an_array_uniform_is_declared_by_its_name() {
+        assert!(references_uniform(
+            "uniform float u_time[2];",
+            "float",
+            "u_time"
+        ));
+        assert!(references_uniform(
+            "uniform float u_time [2];",
+            "float",
+            "u_time"
+        ));
+        assert!(references_uniform(
+            "uniform float u_phase[2], u_time;",
+            "float",
+            "u_time"
+        ));
+        assert!(references_uniform(
+            "uniform float u_phase [ 2 ] , u_time;",
+            "float",
+            "u_time"
+        ));
+    }
+
+    #[test]
+    fn a_precision_qualifier_is_skipped_before_the_type() {
+        for precision in ["lowp", "mediump", "highp"] {
+            let src = format!("uniform {precision} float u_zoom;");
+            assert!(references_uniform(&src, "float", "u_zoom"), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_declarator_list_matches_by_the_whole_name() {
+        let longer_first = "uniform vec2 u_camera_velocity, u_camera;";
+        assert!(references_uniform(longer_first, "vec2", "u_camera"));
+        let longer_only = "uniform vec2 u_offset, u_camera_velocity;";
+        assert!(!references_uniform(longer_only, "vec2", "u_camera"));
+        assert!(references_uniform(longer_only, "vec2", "u_camera_velocity"));
+    }
+
+    #[test]
+    fn a_uniform_of_another_type_is_not_the_one_asked_for() {
+        assert!(!references_uniform(
+            "uniform vec3 u_camera;",
+            "vec2",
+            "u_camera"
+        ));
+        assert!(!references_uniform(
+            "uniform vec2 u_offset, u_time;",
+            "float",
+            "u_time"
+        ));
+    }
+
+    /// The word `uniform` turns up in this shader's header comment, ahead of
+    /// the declarations it really makes.
+    #[test]
+    fn a_shipped_shader_with_uniform_in_a_comment_declares_its_uniforms() {
+        let src = include_str!("../../extras/wallpapers/textured/mirrored_parallax.glsl");
+        assert!(references_uniform(src, "sampler2D", "tex"));
+        assert!(references_uniform(src, "vec2", "u_camera"));
+        assert!(references_uniform(src, "vec2", "u_output_size"));
+        assert!(references_uniform(src, "vec2", "u_texture_size"));
+        assert!(!references_uniform(src, "float", "u_time"));
     }
 
     #[test]
