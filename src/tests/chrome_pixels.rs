@@ -20,7 +20,9 @@ use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
-use super::client::ClientId;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
+
+use super::client::{ClientId, LayerConfigureProps};
 use super::{Fixture, config, gl, tick_until_settled, window_by_app_id, window_position};
 
 const SCALES: [f64; 2] = [1.0, 1.5];
@@ -1002,4 +1004,70 @@ fn a_stand_in_body_stays_the_same_element_across_outputs() {
     let again = body_element(&mut scene, &output);
 
     assert_eq!(first, again);
+}
+
+const LAYER_BORDER_RGB: [u8; 3] = [0x33, 0xCC, 0x66];
+
+/// A layer surface's border and shadow frame what it draws, so a layer with no
+/// buffer yet draws none of them.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_layer_gets_its_border_and_shadow_only_once_it_has_a_buffer() {
+    let _gl = gl::lock();
+    let toml = "[background]\n\
+        type = \"none\"\n\
+        \n\
+        [[window_rules]]\n\
+        app_id = \"bar\"\n\
+        border_width = 3\n\
+        border_color = \"#33cc66\"\n\
+        shadow = true\n";
+    let Some(mut scene) = Scene::new(toml, OUTPUT_LOGICAL, 1.0, |_| {}) else {
+        return;
+    };
+    let id = scene.f.add_client();
+    // Unanchored, so it centers with every side of its frame on screen.
+    let created = scene
+        .f
+        .client(id)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Top, "bar");
+    let surface = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some((300, 40)),
+        ..Default::default()
+    });
+    created.commit();
+    scene.f.roundtrip(id);
+
+    let bare = scene.frame();
+    assert_eq!(
+        count(&bare, |p| is_solid(p, LAYER_BORDER_RGB)),
+        0,
+        "a layer with no buffer gets no border"
+    );
+    assert_eq!(
+        count(&bare, is_shadow),
+        0,
+        "a layer with no buffer gets no shadow"
+    );
+
+    let layer = scene.f.client(id).layer(&surface);
+    layer.set_size(300, 40);
+    layer.attach_shm_buffer(
+        (300, 40),
+        &super::render_pixels::solid_bgra(300, 40, [0, 0, 200, 255], false),
+    );
+    layer.ack_last_and_commit();
+    scene.f.double_roundtrip(id);
+
+    let drawn = scene.frame();
+    assert!(count(&drawn, is_content) > 0, "the layer's buffer is drawn");
+    assert!(
+        count(&drawn, |p| is_solid(p, LAYER_BORDER_RGB)) > 0,
+        "the layer's border is drawn once it has a buffer"
+    );
+    assert!(
+        count(&drawn, is_shadow) > 0,
+        "the layer's shadow is drawn once it has a buffer"
+    );
 }

@@ -65,6 +65,8 @@ fn push_layer_chrome(
         .and_then(|r| r.border_color)
         .unwrap_or(state.config.decorations.border_color);
 
+    // A layer with no buffer draws nothing, so a frame would outline empty space.
+    let has_content = !surface_elements.is_empty();
     let chrome_start = target.len();
     // Z-order: earlier-in-vec = nearer the top. Popups go first so they sit
     // above the (possibly corner-clipped) surface body and any border/shadow.
@@ -92,23 +94,25 @@ fn push_layer_chrome(
     let chrome_count = target.len() - chrome_start;
 
     // Layers don't keyboard-focus as a "current window" — always unfocused color.
-    super::chrome::push_border_and_shadow(
-        target,
-        &mut state.render,
-        crate::decorations::DecorationKey::Surface(surface_id),
-        inner_logical,
-        &super::chrome::BorderAndShadow {
-            border_width,
-            corner_radius,
-            shadow: shadow_enabled,
-            border_color,
-            focused: false,
-        },
-        opacity,
-        scale,
-        zoom,
-        None,
-    );
+    if has_content {
+        super::chrome::push_border_and_shadow(
+            target,
+            &mut state.render,
+            crate::decorations::DecorationKey::Surface(surface_id),
+            inner_logical,
+            &super::chrome::BorderAndShadow {
+                border_width,
+                corner_radius,
+                shadow: shadow_enabled,
+                border_color,
+                focused: false,
+            },
+            opacity,
+            scale,
+            zoom,
+            None,
+        );
+    }
 
     (chrome_count, target.len() - chrome_start - chrome_count)
 }
