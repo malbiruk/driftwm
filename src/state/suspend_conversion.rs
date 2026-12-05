@@ -58,7 +58,11 @@ impl DriftWm {
     /// fullscreen buffer size until it acks the exit configure — reading its
     /// geometry afterwards would size the stand-in to the whole screen.
     pub fn focused_fullscreen_restore_rect(&self) -> Option<Rectangle<i32, Logical>> {
-        let window = self.focused_window()?;
+        self.fullscreen_restore_rect(&self.focused_window()?)
+    }
+
+    /// The pre-fullscreen restore rect of `window`, if it is fullscreen.
+    pub fn fullscreen_restore_rect(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let output = window
             .wl_surface()
             .and_then(|s| self.find_fullscreen_output_for_surface(&s))?;
@@ -80,8 +84,9 @@ impl DriftWm {
 
     /// [`Self::suspend_focused_window`] for a caller that already holds the
     /// window. The IPC verb needs it: its selector can name a window the
-    /// keyboard is not allowed to reach (one still hidden for a deferred adopt),
-    /// and resolving the target through focus would suspend somebody else's.
+    /// keyboard is not allowed to reach (one still hidden for a deferred adopt,
+    /// or any while a lock or an exclusive layer holds the keyboard), and
+    /// resolving the target through focus would suspend somebody else's.
     pub fn suspend_window(
         &mut self,
         window: &Window,

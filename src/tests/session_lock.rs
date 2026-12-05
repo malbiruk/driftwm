@@ -323,7 +323,7 @@ fn lock_unsets_a_live_keyboard_grab() {
 /// surface for `output`, ack its configure, attach a buffer sized to match,
 /// and commit — the ritual a real lock screen runs on startup. Returns the
 /// server-side lock surface.
-fn confirm_lock(f: &mut Fixture, id: ClientId, output: &Output) -> WlSurface {
+pub(super) fn confirm_lock(f: &mut Fixture, id: ClientId, output: &Output) -> WlSurface {
     let wl_output = f.client(id).output(&output.name());
     let surface = f.client(id).create_lock_surface(&wl_output).surface.clone();
     f.roundtrip(id);

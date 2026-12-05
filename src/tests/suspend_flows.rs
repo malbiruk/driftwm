@@ -1431,9 +1431,7 @@ fn ipc_focus_on_a_clipped_stand_in_during_a_zoom_out_lets_the_zoom_land() {
     f.state().dismiss_suspended(sid);
 }
 
-/// `msg suspend <id>` reaches a window other than the currently-focused one:
-/// it focuses the target first, then runs the same path as the
-/// `suspend-window` binding.
+/// `msg suspend <id>` reaches a window other than the currently-focused one.
 #[test]
 fn ipc_suspend_routes_to_suspend_action() {
     let tmp = TempDir::new();
@@ -1473,6 +1471,182 @@ fn ipc_suspend_routes_to_suspend_action() {
 
     f.state().dismiss_suspended(sid);
     close_client(&mut f, id2);
+}
+
+/// Map `myapp`, let `hold` take the keyboard from it, then `msg suspend` it by
+/// id. The selector names the target, so the keyboard's owner has no say: the
+/// reply is Ok, the target alone is marked, and its close leaves its stand-in.
+fn assert_ipc_suspend_reaches_its_target_without_the_keyboard(hold: fn(&mut Fixture)) {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    hold(&mut f);
+    assert_ne!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&target)),
+        "test setup bug: the target must not hold the keyboard"
+    );
+
+    let win_id = f.state().stage.id_of(&target).unwrap().0;
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(win_id))),
+        f.state(),
+    );
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    assert_eq!(
+        f.state().debug_counters()["suspend_marks"],
+        1,
+        "the named window must be marked for a stand-in"
+    );
+
+    client_close(&mut f, id, &surface);
+    let stand_ins: Vec<_> = f
+        .state()
+        .stage
+        .windows()
+        .filter_map(|w| w.suspended().map(|s| s.identity.app_id.clone()))
+        .collect();
+    assert_eq!(
+        stand_ins,
+        ["myapp"],
+        "the close must leave exactly the target's stand-in"
+    );
+    let sid = suspended_id(&mut f).unwrap();
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn ipc_suspend_reaches_its_target_while_the_session_is_locked() {
+    assert_ipc_suspend_reaches_its_target_without_the_keyboard(|f| {
+        let output = f.state().active_output().unwrap();
+        let locker = f.add_client();
+        f.client(locker).lock_session();
+        f.roundtrip(locker);
+        super::session_lock::confirm_lock(f, locker, &output);
+    });
+}
+
+#[test]
+fn ipc_suspend_reaches_its_target_while_an_exclusive_layer_holds_the_keyboard() {
+    assert_ipc_suspend_reaches_its_target_without_the_keyboard(|f| {
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+        let launcher = f.add_client();
+        let created =
+            f.client(launcher)
+                .create_layer(None, zwlr_layer_shell_v1::Layer::Overlay, "launcher");
+        let surface = created.surface.clone();
+        created.set_configure_props(super::client::LayerConfigureProps {
+            size: Some((400, 300)),
+            kb_interactivity: Some(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive),
+            ..Default::default()
+        });
+        created.commit();
+        f.roundtrip(launcher);
+        let layer = f.client(launcher).layer(&surface);
+        layer.set_size(400, 300);
+        layer.attach_new_buffer();
+        layer.ack_last_and_commit();
+        f.double_roundtrip(launcher);
+    });
+}
+
+/// Make `surface`'s window fullscreen and adopt the fullscreen size, so the
+/// client reports the whole screen as its geometry.
+fn fullscreen_and_adopt(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) {
+    f.client(id).window(surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    super::adopt_last_configure(f, id, surface);
+    f.double_roundtrip(id);
+}
+
+/// A fullscreen target is suspended at the windowed rect its fullscreen exit
+/// restores, not at the screen-sized buffer it still reports.
+#[test]
+fn ipc_suspend_of_a_fullscreen_window_leaves_its_stand_in_at_its_windowed_rect() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    let windowed = f
+        .state()
+        .visual_frame_rect(&StageWindow::Client(target.clone()))
+        .unwrap();
+    fullscreen_and_adopt(&mut f, id, &surface);
+    assert!(
+        f.state().stage.is_fullscreen(&target) && target.geometry().size.w == 1920,
+        "test setup bug: the target must be fullscreen at the screen's size"
+    );
+
+    let win_id = f.state().stage.id_of(&target).unwrap().0;
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(win_id))),
+        f.state(),
+    );
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("myapp converted");
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let frame = f.state().visual_frame_rect(&stand_in).unwrap();
+    assert_eq!(
+        (frame.x_low, frame.y_low, frame.x_high, frame.y_high),
+        (
+            windowed.x_low,
+            windowed.y_low,
+            windowed.x_high,
+            windowed.y_high
+        ),
+        "the stand-in must cover the window's windowed footprint"
+    );
+    f.state().dismiss_suspended(sid);
+}
+
+/// Suspending one window leaves another's fullscreen alone, even on the
+/// output the suspend is asked from.
+#[test]
+fn ipc_suspend_leaves_another_windows_fullscreen_on_the_active_output() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    let gid = f.add_client();
+    let (game_surface, game) = map_at(&mut f, gid, "game", (800, 600), (900, 300));
+    fullscreen_and_adopt(&mut f, gid, &game_surface);
+    assert!(
+        f.state().is_fullscreen() && f.state().stage.is_fullscreen(&game),
+        "test setup bug: the other window must be fullscreen on the active output"
+    );
+
+    let win_id = f.state().stage.id_of(&target).unwrap().0;
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(win_id))),
+        f.state(),
+    );
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    assert!(
+        f.state().stage.is_fullscreen(&game),
+        "the other window must stay fullscreen"
+    );
+
+    client_close(&mut f, id, &surface);
+    let sid = suspended_id(&mut f).expect("the target must still leave its stand-in");
+    f.state().dismiss_suspended(sid);
 }
 
 /// A toplevel can carry its app_id before its first buffer, so a selector

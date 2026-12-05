@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
@@ -1038,10 +1038,11 @@ fn cmd_close(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     }
 }
 
-/// Suspend a window by selector: focus it (without moving the camera) if it
-/// isn't already focused, then run it through the `suspend-window` action
-/// path — the same one a keybinding hits, so fullscreen/pin handling and mark
-/// bookkeeping stay in one place.
+/// Suspend a window by selector (the focused one when `None`). The target is
+/// suspended directly rather than focused and handed to the `suspend-window`
+/// action: a session lock or an exclusive layer can hold the keyboard, and
+/// the action would then suspend whatever it resolves to instead, or nothing,
+/// after exiting a fullscreen that need not be the target's.
 fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     let window = match window_by_selector(state, sel.as_ref()) {
         Ok(window) => window,
@@ -1065,23 +1066,18 @@ fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     if state.topmost_modal_child(&window).is_some() {
         return Err("window has an open modal dialog".to_string());
     }
-    // A window still held back for a deferred adopt cannot take the keyboard, so
-    // the action's focus-resolved target would be somebody else's window. It is
-    // never fullscreen or pinned while hidden (both are withheld for the
-    // duration), so the plain suspend is the whole of what the action would do.
-    if state.hidden_by_deferred_adopt(&window) {
-        state.suspend_window(&window, None);
-        return Ok(Response::Ok);
-    }
     // A window whose placement is still to come has only a provisional size and
-    // position to make a stand-in from.
-    if not_on_screen_yet(state, &window) {
+    // position to make a stand-in from. One held back for a deferred adopt is
+    // the exception: it already has the slot its stand-in takes over.
+    if !state.hidden_by_deferred_adopt(&window) && not_on_screen_yet(state, &window) {
         return Err("this window is not on screen yet".to_string());
     }
-    if state.focused_window().as_ref() != Some(&window) {
-        state.raise_and_focus(&window, SERIAL_COUNTER.next_serial());
-    }
-    cmd_action("suspend-window", state)
+    // Captured before `suspend_window` exits the fullscreen: until the client
+    // acks the exit it reports the fullscreen size, which the stand-in would
+    // otherwise take.
+    let restore_rect = state.fullscreen_restore_rect(&window);
+    state.suspend_window(&window, restore_rect);
+    Ok(Response::Ok)
 }
 
 /// Relaunch a suspended window by selector (the focused stand-in when `None`).
