@@ -19,6 +19,7 @@ use smithay::{
             exporter::gbm::GbmFramebufferExporter,
         },
         egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority, fence::EGLFence},
+        input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{ImportDma, sync::SyncPoint},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
@@ -27,7 +28,8 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::{
-            Dispatcher, EventLoop,
+            self, Dispatcher, EventIterator, EventLoop, EventSource, Poll, PostAction, Readiness,
+            Token, TokenFactory,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
@@ -408,6 +410,70 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     }
 }
 
+/// Hands over each libinput drain whole, so a consumer sees a device's removal
+/// behind the releases libinput posts as it lets go of the device.
+struct LibinputBatches(LibinputInputBackend);
+
+impl EventSource for LibinputBatches {
+    type Event = Vec<InputEvent<LibinputInputBackend>>;
+    type Metadata = ();
+    type Ret = ();
+    type Error = io::Error;
+
+    fn process_events<F>(
+        &mut self,
+        readiness: Readiness,
+        token: Token,
+        mut callback: F,
+    ) -> io::Result<PostAction>
+    where
+        F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
+    {
+        // Handling a batch can queue more events (a send-events toggle) that no
+        // fd readiness will announce, so drain until a pass comes back empty.
+        loop {
+            let mut batch = Vec::new();
+            let action = self
+                .0
+                .process_events(readiness, token, |event, _| batch.push(event))?;
+            if batch.is_empty() {
+                return Ok(action);
+            }
+            callback(batch, &mut ());
+        }
+    }
+
+    fn register(
+        &mut self,
+        poll: &mut Poll,
+        token_factory: &mut TokenFactory,
+    ) -> calloop::Result<()> {
+        self.0.register(poll, token_factory)
+    }
+
+    fn reregister(
+        &mut self,
+        poll: &mut Poll,
+        token_factory: &mut TokenFactory,
+    ) -> calloop::Result<()> {
+        self.0.reregister(poll, token_factory)
+    }
+
+    fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
+        self.0.unregister(poll)
+    }
+
+    const NEEDS_EXTRA_LIFECYCLE_EVENTS: bool = LibinputInputBackend::NEEDS_EXTRA_LIFECYCLE_EVENTS;
+
+    fn before_sleep(&mut self) -> calloop::Result<Option<(Readiness, Token)>> {
+        self.0.before_sleep()
+    }
+
+    fn before_handle_events(&mut self, events: EventIterator<'_>) {
+        self.0.before_handle_events(events)
+    }
+}
+
 pub fn init_udev(
     event_loop: &mut EventLoop<'static, DriftWm>,
     data: &mut DriftWm,
@@ -616,9 +682,8 @@ pub fn init_udev(
 
     event_loop
         .handle()
-        .insert_source(libinput_backend, |mut event, _, data| {
-            use smithay::backend::input::InputEvent;
-            match &mut event {
+        .insert_source(LibinputBatches(libinput_backend), |batch, _, data| {
+            data.process_input_batch(batch, |data, event| match event {
                 InputEvent::DeviceAdded { device } => {
                     data.configure_libinput_device(device);
                     data.input_devices.push(device.clone());
@@ -627,8 +692,7 @@ pub fn init_udev(
                     data.input_devices.retain(|d| d != device);
                 }
                 _ => {}
-            }
-            data.process_input_event(event);
+            });
         })?;
 
     // Store session on state so keyboard handler can call change_vt()

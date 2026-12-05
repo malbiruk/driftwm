@@ -156,6 +156,21 @@ impl DriftWm {
         matches!(event, InputEvent::PointerMotion { .. }) && self.pointer_constraint_locked()
     }
 
+    /// Process one backend drain in arrival order. `before_each` runs just
+    /// before each event is processed, for the backend's own device bookkeeping.
+    pub fn process_input_batch<I: InputBackend>(
+        &mut self,
+        batch: Vec<InputEvent<I>>,
+        mut before_each: impl FnMut(&mut Self, &mut InputEvent<I>),
+    ) where
+        I::Device: 'static,
+    {
+        for mut event in batch {
+            before_each(self, &mut event);
+            self.process_input_event(event);
+        }
+    }
+
     /// Process a single input event from any backend (winit, libinput, etc).
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>)
     where
