@@ -4,9 +4,9 @@
 //! bindings, empty canvas, and presses no drag could serve act at once.
 use super::client::{ClientId, LayerConfigureProps, TabletToolEvent};
 use super::input_backend::{
-    FakeDevice, FakeTabletAxes, key_press, key_release, pen_proximity_in_screen, pen_tip_down,
-    pen_tip_up, pen_to_screen_with, pointer_relative_motion, pointer_to, pointer_to_screen, press,
-    release, tablet_added,
+    FakeDevice, FakeInput, FakeTabletAxes, button_event, key_press, key_release,
+    pen_proximity_in_screen, pen_tip_down, pen_tip_up, pen_to_screen_with, pointer_relative_motion,
+    pointer_to, pointer_to_screen, press, relative_motion_event, release, tablet_added,
 };
 use super::{
     Fixture, adopt_last_configure, config, end_grab, give_ssd, keyboard_focus, map_top_layer,
@@ -19,6 +19,7 @@ use crate::state::{DriftWm, FocusTarget, StageWindow};
 use driftwm::config::{
     BTN_BACK, BTN_EXTRA, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
 };
+use smithay::backend::input::{ButtonState, InputEvent};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -1476,6 +1477,211 @@ fn a_dropped_back_press_sends_no_release_after_a_vt_switch() {
         client_buttons(&mut f, neighbour_id),
         vec![(BTN_LEFT, PRESSED), (BTN_LEFT, RELEASED)]
     );
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Hand `batch` to the compositor as one backend drain.
+fn drain(f: &mut Fixture, batch: Vec<InputEvent<FakeInput>>) {
+    f.state().process_input_batch::<FakeInput>(batch, |_, _| {});
+}
+
+fn removed(device: &FakeDevice) -> InputEvent<FakeInput> {
+    InputEvent::DeviceRemoved {
+        device: device.clone(),
+    }
+}
+
+/// A VT switch the compositor did not start revokes the mouse: libinput posts
+/// the release of the button still down ahead of the mouse's removal. No one
+/// lifted it, so nothing goes out, and nothing is left to spoil the next click.
+#[test]
+fn a_back_release_drained_with_its_mouses_removal_sends_nothing_and_the_next_click_is_whole() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_SIDE);
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+            removed(&mouse),
+        ],
+    );
+    assert_eq!(
+        client_buttons(&mut f, id),
+        Vec::new(),
+        "the revoked press goes nowhere"
+    );
+    click(&mut f, BTN_SIDE);
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
+}
+
+#[test]
+fn a_back_release_with_motion_before_its_mouses_removal_neither_clicks_nor_drags() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_SIDE);
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+            relative_motion_event(&mouse, Point::from((20.0, 0.0))),
+            removed(&mouse),
+        ],
+    );
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+    assert!(!grabbed(&mut f));
+    assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
+}
+
+/// The press is held only partway through the drain, so the release is
+/// judged when it is reached.
+#[test]
+fn a_whole_back_click_drained_with_its_mouses_removal_sends_nothing() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_SIDE, ButtonState::Pressed),
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+            removed(&mouse),
+        ],
+    );
+
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+#[test]
+fn a_back_release_drained_with_another_devices_removal_still_clicks() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_SIDE);
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+            removed(&FakeDevice::touchpad()),
+        ],
+    );
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
+}
+
+#[test]
+fn a_back_release_drained_alone_still_clicks() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_SIDE);
+    drain(
+        &mut f,
+        vec![button_event(&mouse, BTN_SIDE, ButtonState::Released)],
+    );
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
+}
+
+#[test]
+fn a_back_drag_released_with_its_mouses_removal_ends_and_sends_nothing() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_SIDE);
+    nudge(&mut f, 20.0);
+    assert!(grab_is::<PanGrab>(&mut f), "precondition: the drag started");
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+            removed(&mouse),
+        ],
+    );
+
+    assert!(!grabbed(&mut f));
+    assert_eq!(client_buttons(&mut f, id), Vec::new());
+}
+
+/// Only a removal still to come counts: a mouse replugged and then clicked
+/// within one drain clicks whole.
+#[test]
+fn a_back_click_after_its_mouses_replug_in_the_same_drain_reaches_the_client() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    drain(
+        &mut f,
+        vec![
+            removed(&mouse),
+            InputEvent::DeviceAdded {
+                device: mouse.clone(),
+            },
+            button_event(&mouse, BTN_SIDE, ButtonState::Pressed),
+            button_event(&mouse, BTN_SIDE, ButtonState::Released),
+        ],
+    );
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
+}
+
+/// Only the held button's own release counts: another button lifting as its
+/// device goes leaves Back held, to click when it lifts.
+#[test]
+fn another_buttons_release_drained_with_its_devices_removal_leaves_the_back_click_whole() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    let touchpad = FakeDevice::touchpad();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    drain(
+        &mut f,
+        vec![
+            button_event(&touchpad, BTN_LEFT, ButtonState::Released),
+            removed(&touchpad),
+        ],
+    );
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    let back: Vec<_> = client_buttons(&mut f, id)
+        .into_iter()
+        .filter(|&(button, _)| button == BTN_SIDE)
+        .collect();
+    assert_eq!(back, vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]);
+}
+
+/// Middle pastes. A plain mouse's middle click waits for no swipe, so flushing
+/// that buffer must find nothing either.
+#[test]
+fn a_middle_release_drained_with_its_mouses_removal_pastes_nothing() {
+    let (mut f, id, _) = browser(MIDDLE_PANS, 1.0);
+    let mouse = FakeDevice::mouse();
+
+    press(&mut f, &mouse, BTN_MIDDLE);
+    drain(
+        &mut f,
+        vec![
+            button_event(&mouse, BTN_MIDDLE, ButtonState::Released),
+            removed(&mouse),
+        ],
+    );
+    f.state().flush_pending_middle_click();
+
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 

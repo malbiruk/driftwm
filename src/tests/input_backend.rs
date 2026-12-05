@@ -756,6 +756,21 @@ pub fn button_event(device: &FakeDevice, button: u32, state: ButtonState) -> Inp
     }
 }
 
+/// The event relative motion of `delta` arrives as, for scenarios that hand
+/// the compositor a batch rather than dispatch one event at a time.
+pub fn relative_motion_event(
+    device: &FakeDevice,
+    delta: Point<f64, Logical>,
+) -> InputEvent<FakeInput> {
+    InputEvent::PointerMotion {
+        event: FakeRelativeEvent {
+            device: device.clone(),
+            delta,
+            time: next_time(),
+        },
+    }
+}
+
 fn button(f: &mut Fixture, device: &FakeDevice, button: u32, state: ButtonState) {
     let event = button_event(device, button, state);
     f.state().process_input_event::<FakeInput>(event);
