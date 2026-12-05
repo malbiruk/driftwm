@@ -74,10 +74,11 @@ struct DeviceData {
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     render_formats: Vec<Format>,
     libinput: Libinput,
-    /// A change event reached the DRM device while the session was paused.
-    /// logind re-triggers one at every session switch, and the one for the
-    /// switch back lands just before activation, so an ordinary return sets
-    /// this too, not only a hotplug.
+    /// A change event from any DRM card, not only this one, arrived while the
+    /// session was paused, or the resume found a surface's connector gone.
+    /// logind re-triggers a change event at every session switch, and the one
+    /// for the switch back lands just before activation, so an ordinary return
+    /// sets this too, not only a hotplug.
     rescan_on_resume: bool,
 }
 
@@ -556,8 +557,11 @@ fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
 /// only with fd activity, and smithay's source acts only on its own
 /// registration token, so until then no device would be handled. Pop only:
 /// `dispatch` would read device fds and pull in real input this drops. The
-/// rest of the queue is dropped (initial lid/tablet-mode toggles and a totem's
-/// initial proximity and tip, none handled). Collected before handling, since
+/// rest of the queue is dropped: the initial lid/tablet-mode toggles are not
+/// handled, and a tool already in proximity loses its initial proximity and
+/// tip, so clients learn of it only once it is lifted and set down again. That
+/// loss is accepted: this runs before the connector scan, so no output exists
+/// yet to map the tool to. Collected before handling, since
 /// configuring a device can queue events that belong to the source's first
 /// readiness.
 fn take_startup_devices(libinput: &mut Libinput) -> Vec<InputEvent<LibinputInputBackend>> {
@@ -1087,9 +1091,10 @@ pub fn init_udev(
     Ok(UdevDevice(device))
 }
 
-/// Lights the connectors that appeared since the last scan and tears down the
-/// ones that left, then tells output-management clients. Takes the device, not
-/// its `RefCell`: both callers already hold the borrow, and a second would panic.
+/// Lights the connectors that appeared since the last scan, or whose mode list
+/// changed, and tears down the ones that left, then tells output-management
+/// clients. Takes the device, not its `RefCell`: both callers already hold the
+/// borrow, and a second would panic.
 fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
     let DeviceData {
         ref mut drm_scanner,
@@ -1135,9 +1140,14 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
                         continue;
                     }
                     tracing::info!(
-                        "Hotplug: {}-{} connected",
+                        "Hotplug: {}-{} {}",
                         connector.interface().as_str(),
-                        connector.interface_id()
+                        connector.interface_id(),
+                        if modes_changed {
+                            "modes changed"
+                        } else {
+                            "connected"
+                        }
                     );
                     // Placeholders are retired inside output_connected,
                     // after create_surface — the sequence is synchronous
@@ -1427,7 +1437,7 @@ fn create_surface(
     let Some((mode, mode_source)) =
         pick_mode_for_config(connector.modes(), config_mode, &connector_name)
     else {
-        tracing::warn!("Output {connector_name}: reports no usable mode");
+        tracing::warn!("Output {connector_name}: reports no modes");
         return None;
     };
     tracing::info!(
@@ -1445,7 +1455,7 @@ fn create_surface(
                 "Output {connector_name}: synthesized CVT mode rejected by kernel ({e}), falling back to preferred"
             );
             let Some(fallback) = pick_preferred_mode(connector.modes()) else {
-                tracing::warn!("Output {connector_name}: reports no usable mode to fall back to");
+                tracing::warn!("Output {connector_name}: reports no modes to fall back to");
                 return None;
             };
             match drm.create_surface(crtc, fallback, &[connector.handle()]) {
