@@ -1739,6 +1739,47 @@ fn an_animated_background_is_not_due_while_the_lock_frame_is_drawn() {
     );
 }
 
+/// A DPMS-off landing inside a `Pending` that still shows the desktop turns
+/// lock frames on, and the outputs still lit owe one: nothing else may be
+/// coming to replace the desktop they show.
+#[test]
+fn lock_frames_turning_on_mid_pending_redraw_every_output() {
+    let mut f = Fixture::new();
+    let lit = f.add_output(1, (1920, 1080));
+    let dark = f.add_output(2, (1920, 1080));
+    f.state().active_outputs.insert(lit.clone());
+    f.state().active_outputs.insert(dark.clone());
+    let id = f.add_client();
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    assert!(
+        !f.state().session_lock.renders_lock_frame(),
+        "precondition: the pending lock still shows the desktop"
+    );
+    f.state().redraws_needed.clear();
+
+    // What `set_dpms` does for an off request, which needs a seat session the
+    // fixture does not have.
+    f.state().dpms_off_outputs.insert(dark.clone());
+    f.state().keep_lock_frames_while_pending();
+    assert!(
+        f.state().session_lock.renders_lock_frame(),
+        "precondition: lock frames are on"
+    );
+    assert!(
+        f.state().redraws_needed.contains(&lit),
+        "the lit output owes a lock frame in place of the desktop it shows"
+    );
+
+    f.state().redraws_needed.clear();
+    f.state().keep_lock_frames_while_pending();
+    assert!(
+        f.state().redraws_needed.is_empty(),
+        "only the flip repaints"
+    );
+}
+
 /// Disconnecting one awaited output must not strand the lock behind an
 /// output that no longer exists — only the survivor's own presented frame
 /// should be left to confirm it.

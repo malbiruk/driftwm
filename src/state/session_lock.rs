@@ -266,17 +266,18 @@ impl DriftWm {
     /// the locked-input gate. No counterpart when an output comes back on: a
     /// stale `true` only costs the blank flash this window exists to avoid.
     ///
-    /// Unlike the takeover in `lock`, this schedules no repaint of its own, and
-    /// the flag only decides what the *next* frame paints. Deliberate rather
-    /// than an oversight: both ways back to a lit panel already carry one —
-    /// draining the DPMS-on re-inserts the output's redraw, and the input that
-    /// cancels a queued off runs `mark_all_dirty` ahead of the wake.
+    /// Like the takeover in `lock`, the flip repaints every output, since the
+    /// flag only decides what the *next* frame paints. The output going dark
+    /// gets one on either way back to a lit panel, but the outputs still lit
+    /// may have no frame coming and would keep showing the desktop.
     pub fn keep_lock_frames_while_pending(&mut self) {
         if let SessionLock::Pending {
             keep_lock_frames, ..
         } = &mut self.session_lock
+            && !*keep_lock_frames
         {
             *keep_lock_frames = true;
+            self.mark_all_dirty();
         }
     }
 
