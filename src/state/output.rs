@@ -328,16 +328,15 @@ impl DriftWm {
         self.hold_view_for_reconnect(output);
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
-        // The torn-down grab left the keyboard where it was, so the pointer
-        // unset had none to hand back. Re-derived once this output's lock
-        // surface is gone, so it cannot be the pick.
-        if menu_dismissed {
-            if self.session_lock.is_locked() {
-                self.focus_lock_surface();
-            } else {
-                let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-                self.update_keyboard_focus(serial);
-            }
+        if self.session_lock.is_locked() {
+            // The keyboard may be on the lock surface just dropped; re-derived
+            // after the drop so that surface cannot be the pick.
+            self.focus_lock_surface();
+        } else if menu_dismissed {
+            // The torn-down grab left the keyboard where it was, so the pointer
+            // unset had none to hand back.
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            self.update_keyboard_focus(serial);
         }
         self.redraws_needed.remove(output);
         self.stop_awaiting_lock_frame(output);

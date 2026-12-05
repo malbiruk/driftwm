@@ -2558,3 +2558,49 @@ fn an_unplug_dismissing_a_menu_under_a_lock_leaves_the_keyboard_on_a_staying_loc
 
     assert_eq!(keyboard_focus(&mut f), Some(staying));
 }
+
+/// The keyboard on the lock surface of a monitor being unplugged moves to the
+/// lock surface of one that stays.
+#[test]
+fn unplugging_the_monitor_whose_lock_surface_has_the_keyboard_moves_it_to_another() {
+    let mut f = Fixture::new();
+    // The lock is never released, so its surfaces stay recorded.
+    f.skip_baseline_check();
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    let leaving = confirm_lock(&mut f, locker, &out2);
+    let staying = confirm_lock(&mut f, locker, &out1);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(leaving),
+        "precondition: the leaving monitor's lock surface has the keyboard"
+    );
+
+    f.remove_output(&out2);
+
+    assert_eq!(keyboard_focus(&mut f), Some(staying));
+}
+
+/// Guard: with the only monitor unplugged under a lock, the lock surface the
+/// locker makes for the monitor plugged in next takes the keyboard.
+#[test]
+fn the_lock_surface_for_a_monitor_plugged_in_after_the_last_one_left_takes_the_keyboard() {
+    let mut f = Fixture::new();
+    // The lock is never released, so its surfaces stay recorded.
+    f.skip_baseline_check();
+    let out1 = f.add_output(1, (1920, 1080));
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    confirm_lock(&mut f, locker, &out1);
+
+    f.remove_output(&out1);
+    let out2 = f.hotplug_output(2, (1920, 1080));
+    f.roundtrip(locker);
+    let new_prompt = confirm_lock(&mut f, locker, &out2);
+
+    assert_eq!(keyboard_focus(&mut f), Some(new_prompt));
+}
