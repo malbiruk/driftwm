@@ -440,6 +440,45 @@ the event types you actually produce:
 
 driftwm's synthetic backend for tests lives in `src/tests/input_backend.rs`.
 
+## libinput source and calloop `EventSource` (rev `4cf0b620`, calloop 0.14.4)
+
+Source: smithay `src/backend/libinput/mod.rs` (`impl EventSource for
+LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
+
+- `LibinputInputBackend`'s `process_events` ignores `readiness`, does nothing
+  unless `token` is its own, calls `context.dispatch()?` **once**, then pops
+  every queued libinput event (`for event in &mut self.context`, which is
+  `libinput_get_event` only, no I/O) and calls the callback once per event. It
+  always returns `Ok(PostAction::Continue)`. Registered `Interest::READ`,
+  `Mode::Level`; `reregister` takes a fresh token. Unknown kinds (tablet pad,
+  unknown switches) are dropped inside with a `trace!`; `SpecialEvent` is
+  `UnusedEvent`.
+- Because the iterator pops libinput's queue while the callback runs, events
+  libinput queues *during* handling (a send-events change) are delivered in
+  the same readiness. A wrapper that collects first must loop to keep that.
+- **libinput (1.30) posts a removed device's synthetic releases and its
+  `DeviceRemoved` within one `libinput_dispatch`, releases first**:
+  `evdev_device_dispatch` handles a read's `-ENODEV` (a revoked fd: logind on
+  a VT switch) by calling `evdev_device_remove` inline. So one drain holds
+  both. An unplug differs: the kernel releases held keys itself
+  (`input_disconnect_device`), and that release can land in an earlier drain
+  than the removal.
+- calloop `EventSource`: associated `Event`, `Metadata`, `Ret`,
+  `Error: Into<Box<dyn Error + Sync + Send>>`;
+  `process_events<F>(&mut self, Readiness, Token, F) -> Result<PostAction,
+  Self::Error> where F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret`;
+  `register`/`reregister(&mut self, &mut Poll, &mut TokenFactory)`,
+  `unregister(&mut self, &mut Poll)`, all `-> calloop::Result<()>`; defaults:
+  `const NEEDS_EXTRA_LIFECYCLE_EVENTS = false`, `before_sleep() ->
+  calloop::Result<Option<(Readiness, Token)>>` (`Ok(None)`),
+  `before_handle_events(&mut self, EventIterator<'_>)` (no-op). A wrapper
+  delegates all of them the way calloop's own `impl EventSource for Box<T>`
+  does. `Poll`, `Readiness`, `Token`, `TokenFactory`, `PostAction`,
+  `EventIterator` are at the crate root.
+- `input` 0.10 `Device` equality compares the raw `libinput_device` pointer,
+  so the device of an event and of its `DeviceRemoved` compare equal. The crate
+  has no safe peek at libinput's queue (`libinput_next_event_type`).
+
 ## Gotchas
 
 ### Compositor / Protocol Essentials
