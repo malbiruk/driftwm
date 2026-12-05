@@ -363,6 +363,11 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
             .unwrap_or(false),
         "test setup bug: Super and the tip must start a pan grab"
     );
+    assert!(
+        f.state().last_device_motion_relative,
+        "test setup bug: the mouse's relative motion must leave the zero event \
+         armed under the pen, or the warps hand smithay no focus to restore"
+    );
     pan_the_camera(&mut f, id);
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     assert_eq!(
@@ -383,6 +388,93 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
         !entered,
         "the grab's release must not enter the client the pen withholds: {:?}",
         log.frames()
+    );
+}
+
+/// A menu's grab keeps another client's window under the cursor from pointer
+/// focus, but smithay remembers the pick and restores focus to it when a click
+/// outside the menu ends the grab. The zero relative motion hands smithay a
+/// focus as well, which replaces the remembered one, so it has to be the same
+/// pick or the click that dismisses the menu goes nowhere.
+#[test]
+fn a_click_that_dismisses_a_menu_reaches_the_window_a_camera_pan_slid_under_the_cursor() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let menu_owner = f.add_client();
+    let a = f.add_client();
+    let parent = map_window(&mut f, menu_owner, "parent", (400, 300));
+    map_window(&mut f, a, "a", (400, 300));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    let parent_window = window_by_app_id(&mut f, "parent").unwrap();
+    let a_window = window_by_app_id(&mut f, "a").unwrap();
+    f.state().map_window(
+        StageWindow::Client(parent_window),
+        Point::from((100, 100)),
+        false,
+    );
+    f.state().map_window(
+        StageWindow::Client(a_window.clone()),
+        Point::from((900, 100)),
+        false,
+    );
+
+    // A click focuses the parent, which a menu's grab requires.
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((200.0, 200.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.double_roundtrip(menu_owner);
+    let popup = f.client(menu_owner).create_popup(&parent);
+    let popup_surface = popup.surface.clone();
+    popup.commit();
+    f.roundtrip(menu_owner);
+    let popup = f.client(menu_owner).popup(&popup_surface);
+    popup.grab(1);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(menu_owner);
+
+    // Bare canvas beside a, one pan step short of it: nothing but the pan's
+    // dispatch can hand smithay a's pick.
+    pointer_to(&mut f, &mouse, Point::from((850.0, 200.0)));
+    pointer_relative_motion(&mut f, &mouse, Point::from((1.0, 1.0)));
+    f.roundtrip(a);
+    let pointer = f.state().seat.get_pointer().unwrap();
+    let cursor = pointer.current_location();
+    assert_eq!(
+        (
+            f.state().pointer_grab_kind(&pointer),
+            f.state().surface_under(cursor, None).map(|(t, _)| t.0),
+        ),
+        (PointerGrabKind::Popup, None),
+        "test setup bug: the menu's grab must be live and the cursor on bare canvas"
+    );
+
+    pan_the_camera(&mut f, a);
+    assert_eq!(
+        (
+            f.state().pointer_grab_kind(&pointer),
+            f.state()
+                .last_pointer_under
+                .as_ref()
+                .map(|(t, _)| t.0.clone()),
+            pointer_focus(&mut f),
+        ),
+        (
+            PointerGrabKind::Popup,
+            Some(server_surface(&a_window)),
+            None
+        ),
+        "test setup bug: the pan must dispatch a's pick through the menu's grab, \
+         which keeps a out of focus"
+    );
+
+    press(&mut f, &mouse, BTN_LEFT);
+    f.roundtrip(a);
+    assert_eq!(
+        f.client(a).state.pointer_buttons,
+        vec![(BTN_LEFT, 1)],
+        "the click that dismisses the menu must reach the window under the cursor"
     );
 }
 
