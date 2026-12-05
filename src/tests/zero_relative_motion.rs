@@ -1,15 +1,11 @@
-//! A pointer motion the compositor makes itself — the pull re-seating a
-//! resting cursor, a camera warp under a grab, the fullscreen entry's re-seat,
-//! a scroll pan — carries a zero `relative_motion` in its frame while the last
-//! motion a device reported was relative. An X server in front of the client
-//! turns a frame with a motion and no relative motion into raw motion from its
-//! absolute device, and a client that fixes the device mode from the first raw
-//! event it sees then reads every relative delta as near zero. With only
-//! absolute devices the frame stays motion-only. Design notes in
+//! A pointer motion the compositor makes itself (the pull re-seating a resting
+//! cursor, a camera warp under a grab, the fullscreen entry's re-seat, a scroll
+//! pan) carries a zero `relative_motion` in its frame while the last device
+//! motion was relative, and stays motion-only with only absolute devices. Why:
 //! `dev/docs/caveats.md`.
 //!
-//! Every scenario that expects the zero event starts with one relative motion
-//! from a mouse, since that is what arms it.
+//! Scenarios that expect the zero event start with one relative mouse motion,
+//! which arms it.
 
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};

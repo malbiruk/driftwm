@@ -472,20 +472,18 @@ impl DriftWm {
     /// itself rather than one an input device reports. An X server turns a
     /// motion with no relative motion in its frame into raw motion from its
     /// absolute device, and some X clients fix the device mode from the first
-    /// raw event they see, after which relative deltas read as near zero. The
-    /// zero relative motion keeps the frame on the relative device.
+    /// raw event, after which relative deltas read as near zero. The zero
+    /// relative motion keeps the frame on the relative device.
     ///
-    /// Gated on `last_device_motion_relative`: with only absolute devices the
-    /// client sees absolute raw motion either way, and a relative event first
-    /// would teach it the wrong mode. The focus handed over is the record
-    /// `dispatch_pointer_motion` just wrote, exactly what it gave
-    /// `pointer.motion` with the pen's filtering applied, because smithay's
-    /// `relative_motion` overwrites `pending_focus`, which a grab's release
-    /// restores focus from. With no current focus smithay sends nothing.
+    /// Gated on `last_device_motion_relative`: with only absolute devices a
+    /// relative event first would teach the client the wrong mode. The focus
+    /// passed is the record `dispatch_pointer_motion` just wrote (pen filtering
+    /// included), because smithay's `relative_motion` overwrites
+    /// `pending_focus`, which a grab release restores focus from.
     ///
-    /// The relative device path calls `dispatch_pointer_motion` and sends its
-    /// own relative motion, so folding the zero event into that function would
-    /// put two in one frame. The frame stays with the caller.
+    /// Not folded into `dispatch_pointer_motion`: the relative device path
+    /// calls that and sends its own relative motion, so two would share a
+    /// frame. Framing stays with the caller.
     pub(crate) fn dispatch_compositor_pointer_motion(
         &mut self,
         under: Option<(FocusTarget, Point<f64, Logical>)>,

@@ -3208,8 +3208,7 @@ pub struct LateBindRegistry;
 
 impl Client {
     /// A fresh `wl_pointer` with a `zwp_relative_pointer_v1` made from it,
-    /// logging both. Opt-in, so a scenario that never asks keeps its globals and
-    /// its traffic. smithay enters a pointer created over one of the client's
+    /// logging both. smithay enters a pointer created over one of the client's
     /// surfaces straight away, so clear the log once the scenario is set up.
     pub fn relative_pointer_log(&mut self) -> PointerLog {
         let interface = ZwpRelativePointerManagerV1::interface();
