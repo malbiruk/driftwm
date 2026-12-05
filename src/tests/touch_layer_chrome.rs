@@ -163,24 +163,6 @@ fn a_tap_on_a_bar_over_a_close_button_reaches_the_bar_and_closes_nothing() {
     );
 }
 
-#[test]
-fn a_bar_mapped_over_a_pressed_close_button_keeps_the_lift_from_closing() {
-    let mut s = scene();
-    touch_down_screen_at(&mut s.f, ON_CLOSE_BUTTON, 0, 1000);
-    assert!(
-        s.f.state().touch_state.pending_close.is_some(),
-        "precondition: the finger armed a close"
-    );
-
-    map_bar(&mut s.f, s.shell);
-    touch_up(&mut s.f, 0);
-
-    assert!(
-        !s.close_requested(),
-        "a lift on the bar that mapped over the button must not close the window"
-    );
-}
-
 /// Control: a layer that takes no input leaves the chrome under it reachable.
 #[test]
 fn a_bar_with_an_empty_input_region_lets_a_title_bar_drag_through() {

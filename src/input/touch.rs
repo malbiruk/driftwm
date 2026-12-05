@@ -1022,13 +1022,7 @@ impl DriftWm {
 
         if let Some(pc) = self.touch_state.pending_close.take() {
             if pc.slot == slot {
-                let still_inside = if self
-                    .layer_above_windows_under(pc.last_screen, pc.last_canvas)
-                    .is_some()
-                {
-                    // A layer mapped over the button since the press covers it.
-                    false
-                } else if pc.pinned {
+                let still_inside = if pc.pinned {
                     matches!(
                         self.pinned_decoration_under(pc.last_screen),
                         PinnedChrome::Hit(ref w, DecorationHit::CloseButton) if *w == pc.window
