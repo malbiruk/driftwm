@@ -4,7 +4,7 @@
 //
 //     [background]
 //     type = "shader"
-//     path = "~/.config/driftwm/wallpapers/mirrored_parallax.glsl"
+//     path = "~/.config/driftwm/wallpapers/textured/mirrored_parallax.glsl"
 //     texture = "~/Pictures/your_image.png"
 //
 // `tex` is the configured image. u_texture_size / u_output_size are the image's

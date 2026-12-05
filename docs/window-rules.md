@@ -379,6 +379,9 @@ position   = [-800, 600]
 size       = [256, 256]
 ```
 
+`autostart` finds `driftwm-decal` on the session's `PATH`: copy the script
+from `extras/scripts/` to a directory on it, or write its full path instead.
+
 ### Transparent blurred terminal
 
 ```toml
@@ -501,10 +504,12 @@ sits at its home like any other. `--home X Y` sets that point (default `0 0`).
 The script is a few `driftwm msg` calls (`state`, `move`, `pin`, `focus`), so
 it doubles as a starting point for other bring-it-here tools.
 
-The `driftwm-decal` and `driftwm-summon` calls above need the scripts on the
-session's `PATH`, or named by their full path. `extras/install.sh` puts them in
-`~/.config/driftwm/scripts/`, so a binding can say
-`spawn ~/.config/driftwm/scripts/driftwm-summon ...`.
+The binding finds `driftwm-summon` on the session's `PATH`: copy the script
+from `extras/scripts/` to a directory on it, or write its full path instead.
+`extras/install.sh` puts it in `~/.config/driftwm/scripts/` as part of the full
+example setup, which replaces `config.toml`, `scripts/`, `quickshell/` and
+`wallpapers/` in `~/.config/driftwm/` and the fuzzel and swaync themes, backing
+up the old ones first.
 
 ### Suppress a stray window titled "winit window"
 
