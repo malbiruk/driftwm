@@ -109,11 +109,27 @@ impl DriftWm {
             // arrange enters it there; drain those enters so clients see the old
             // output's leave before the new output's enter.
             old.leave_all();
+            // Its view may have moved since the unplug held it: a window mapped
+            // while headless flies the camera to it.
+            self.hold_view_for_reconnect(old);
             self.space.unmap_output(old);
             self.render.remove_output(&old.name());
         }
         self.disconnected_outputs.clear();
         self.focused_output = None;
+    }
+
+    /// Hold `output`'s view for its reconnect, as the view a flight under way
+    /// lands on, and keep it in the session file, which keeps every output not
+    /// mapped.
+    fn hold_view_for_reconnect(&mut self, output: &Output) {
+        let (camera, zoom) = self.landing_view_on(output);
+        let (x, y) = driftwm::canvas::viewport_center(camera, zoom, output_logical_size(output));
+        self.unplugged_cameras
+            .insert(output.name(), (CameraSeed::Center { x, y }, zoom));
+        self.session_store
+            .durable_cameras
+            .insert(output.name(), (camera, zoom));
     }
 
     /// Backend-independent connect policy for a freshly created output. The
@@ -167,7 +183,10 @@ impl DriftWm {
         // hand-edit / corruption reaching here via the runtime file, which has
         // no validation of its own) is ignored so the output keeps its default
         // camera instead of an inf/NaN viewport.
-        if let Some(&(seed, saved_zoom)) = saved.get(&output.name()) {
+        // The retire above refreshed the view held for a placeholder's output
+        // after the caller built `saved` with the one from the unplug.
+        let held = self.unplugged_cameras.get(&output.name()).copied();
+        if let Some((seed, saved_zoom)) = held.or_else(|| saved.get(&output.name()).copied()) {
             let saved_cam = seed.resolve(saved_zoom, logical);
             if super::session_store::valid_camera_seed(saved_cam, saved_zoom) {
                 let mut os = output_state(output);
@@ -303,18 +322,10 @@ impl DriftWm {
         }
 
         self.exit_fullscreen_on(output);
-        // Held for the reconnect: the view a flight under way lands on, taken
-        // after the fullscreen exit, which puts back the view from before the
-        // fullscreen. The session file keeps it too, as it keeps every output
-        // not mapped: a last monitor's placeholder writes its live view until
-        // another monitor retires it.
-        let (camera, zoom) = self.landing_view_on(output);
-        let (x, y) = driftwm::canvas::viewport_center(camera, zoom, output_logical_size(output));
-        self.unplugged_cameras
-            .insert(output.name(), (CameraSeed::Center { x, y }, zoom));
-        self.session_store
-            .durable_cameras
-            .insert(output.name(), (camera, zoom));
+        // After the fullscreen exit, which puts back the view from before the
+        // fullscreen. A last monitor's placeholder writes its live view to the
+        // session file until it is retired.
+        self.hold_view_for_reconnect(output);
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
         // The torn-down grab left the keyboard where it was, so the pointer

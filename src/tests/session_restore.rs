@@ -1247,6 +1247,53 @@ fn the_last_monitor_replaced_by_another_is_saved_at_its_last_view() {
     assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
 }
 
+/// The last monitor plugged back in is saved at the view its placeholder
+/// reached while it was away.
+#[test]
+fn the_last_monitor_plugged_back_in_is_saved_at_its_placeholders_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_A);
+    f.remove_output(&out);
+    park(&out, VIEW_B);
+    f.hotplug_output(1, (1920, 1080));
+
+    f.state().session_store_write_now();
+
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+}
+
+/// Another monitor replacing the last one starts where it would have, and the
+/// retired monitor keeps the view its placeholder reached, in the session file
+/// and for its own return.
+#[test]
+fn a_monitor_replacing_the_last_one_leaves_it_at_its_placeholders_view() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_A);
+    f.remove_output(&out);
+    park(&out, VIEW_B);
+
+    let other = f.hotplug_output(2, (1920, 1080));
+    assert_eq!(
+        view_of(&other),
+        SessionOutput {
+            camera: [-960.0, -540.0],
+            zoom: 1.0,
+        },
+        "a monitor never seen before starts at the default view"
+    );
+    f.state().session_store_write_now();
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+
+    let back = f.hotplug_output(1, (1920, 1080));
+    assert_eq!(view_of(&back), VIEW_B);
+}
+
 /// The runtime state file publishes each output's viewport centre, so a seed
 /// from it restores the viewport that centre framed — at a zoom where centre
 /// and internal camera are far apart.

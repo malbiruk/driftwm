@@ -541,6 +541,47 @@ fn the_last_monitor_plugged_back_in_gets_its_view_back() {
     assert_eq!(view(&back), PANNED);
 }
 
+/// The last monitor comes back at the view its placeholder reached while it
+/// was away, not the one it was unplugged at.
+#[test]
+fn the_last_monitor_comes_back_at_the_view_its_placeholder_reached() {
+    let mut f = Fixture::new();
+    let out1 = f.add_output(1, (1920, 1080));
+    park(&out1, PANNED);
+    f.remove_output(&out1);
+    let moved: View = (Point::from((2048.0, 512.0)), 0.25);
+    park(&out1, moved);
+
+    let back = f.hotplug_output(1, (1920, 1080));
+
+    assert_eq!(view(&back), moved);
+}
+
+/// The same when a window mapped while no monitor was attached moved it.
+#[test]
+fn the_last_monitor_comes_back_where_a_window_mapped_while_away_moved_its_view() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[zoom]
+reset_on_new_window = true
+"#,
+    ));
+    let out1 = f.add_output(1, (1920, 1080));
+    park(&out1, PANNED);
+    f.remove_output(&out1);
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let moved = f.state().landing_view_on(&out1);
+    assert_ne!(
+        moved, PANNED,
+        "precondition: the map moved the placeholder's view"
+    );
+
+    let back = f.hotplug_output(1, (1920, 1080));
+
+    assert_eq!(view(&back), moved);
+}
+
 /// Control: a monitor never seen before starts at the default centred view,
 /// whatever view another unplugged monitor holds.
 #[test]
