@@ -41,6 +41,14 @@ pub(crate) fn monotonic_msec() -> u32 {
         .as_millis()
 }
 
+/// Microseconds on the same clock as [`monotonic_msec`], for a
+/// `relative_motion` stamp that must agree with the motion beside it.
+pub(crate) fn monotonic_usec() -> u64 {
+    smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+        .now()
+        .as_micros()
+}
+
 /// Map an absolute-position event into `output`-local screen space, honouring
 /// the output's rotation.
 ///

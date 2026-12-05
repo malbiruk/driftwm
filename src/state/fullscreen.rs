@@ -370,12 +370,12 @@ impl DriftWm {
             // holding off the transient rect until then. Keep both.
             let origin =
                 crate::input::window_origin_for_surface(self, &wl_surface).unwrap_or_default();
-            let time = crate::input::monotonic_msec();
-            self.dispatch_pointer_motion(
+            let utime = crate::input::monotonic_usec();
+            self.dispatch_compositor_pointer_motion(
                 Some((FocusTarget(wl_surface.into_owned()), origin)),
                 new_pos,
                 serial,
-                time,
+                utime,
             );
             pointer.frame(self);
             self.maybe_activate_pointer_constraint();
