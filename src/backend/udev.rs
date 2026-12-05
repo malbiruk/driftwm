@@ -74,7 +74,10 @@ struct DeviceData {
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     render_formats: Vec<Format>,
     libinput: Libinput,
-    /// A connector change arrived while the session was paused.
+    /// A change event reached the DRM device while the session was paused.
+    /// logind re-triggers one at every session switch, and the one for the
+    /// switch back lands just before activation, so an ordinary return sets
+    /// this too, not only a hotplug.
     rescan_on_resume: bool,
 }
 
@@ -1030,7 +1033,7 @@ pub fn init_udev(
                         // surface for it, and the scanner reports a connector
                         // only when its state changes: it would stay dark until
                         // replugged.
-                        tracing::info!(
+                        tracing::debug!(
                             "Display change while the session is paused; scanning connectors \
                              when it resumes"
                         );
