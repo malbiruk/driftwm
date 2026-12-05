@@ -493,6 +493,9 @@ impl XdgShellHandler for DriftWm {
         let pointer = self.seat.get_pointer().unwrap();
         let pen = self.pointer_pen_tool();
         if let Some(start_data) = check_grab(&pointer, pen.as_ref(), &wl_surface, serial) {
+            if pointer_moves_or_resizes(&pointer) {
+                return;
+            }
             // Pinned windows move in screen space. A canvas grab would only
             // shuffle the loc-synced canvas position while the window keeps
             // rendering at its fixed `screen_pos` — i.e. the drag would do nothing.
@@ -532,6 +535,13 @@ impl XdgShellHandler for DriftWm {
         if let Some(touch) = self.seat.get_touch()
             && let Some(touch_start) = check_touch_grab(&touch, &wl_surface)
         {
+            // A repeated request, as `pointer_moves_or_resizes` describes.
+            if touch
+                .with_grab(|_, grab| grab.is::<MoveGrab>() || grab.is::<ResizeGrab>())
+                .unwrap_or(false)
+            {
+                return;
+            }
             // Stop any camera coast before building the grab — the offset
             // converts the down-time canvas point with the live camera, so a
             // coast between down and this request would skew it.
@@ -595,6 +605,9 @@ impl XdgShellHandler for DriftWm {
         let Some(start_data) = check_grab(&pointer, pen.as_ref(), &wl_surface, serial) else {
             return;
         };
+        if pointer_moves_or_resizes(&pointer) {
+            return;
+        }
 
         let Some(initial_window_location) = self.stage.position_of(&window) else {
             return;
@@ -685,6 +698,16 @@ fn check_grab(
     }
 
     Some(start_data)
+}
+
+/// A move or resize grab already holds the pointer. A repeated request passes
+/// `check_grab` on that grab's own start data, and a second grab built from it
+/// would start over from the window's moved position and size, counting the
+/// drag so far twice.
+fn pointer_moves_or_resizes(pointer: &smithay::input::pointer::PointerHandle<DriftWm>) -> bool {
+    pointer
+        .with_grab(|_, grab| grab.is::<MoveGrab>() || grab.is::<ResizeGrab>())
+        .unwrap_or(false)
 }
 
 /// Touch analogue of `check_grab`: validate that the active touch grab started

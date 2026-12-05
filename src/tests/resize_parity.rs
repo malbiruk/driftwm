@@ -984,6 +984,155 @@ fn client_resize_request_on_a_fitted_window_clears_the_client_maximized_state() 
     release(&mut f);
 }
 
+/// Press the left button over `surface` at canvas `at`: smithay's `ClickGrab`
+/// with the surface as its focus, the grab a client's move or resize request
+/// is checked against.
+fn press_on(f: &mut Fixture, surface: &WlSurface, at: Point<f64, Logical>) {
+    let pointer = f.state().seat.get_pointer().unwrap();
+    let focus = Some((FocusTarget(surface.clone()), Point::from((0.0, 0.0))));
+    pointer.motion(
+        f.state(),
+        focus,
+        &MotionEvent {
+            location: at,
+            serial: SERIAL_COUNTER.next_serial(),
+            time: 0,
+        },
+    );
+    pointer.button(
+        f.state(),
+        &ButtonEvent {
+            button: BTN_LEFT,
+            state: ButtonState::Pressed,
+            serial: SERIAL_COUNTER.next_serial(),
+            time: 0,
+        },
+    );
+}
+
+/// A client that repeats its resize request mid-drag gets the grab it already
+/// has: the second request would otherwise restart the drag from the window's
+/// resized rect while the press point stays put, growing it by the drag so far
+/// twice. The drag lands where a single request's does.
+#[test]
+fn a_repeated_resize_request_leaves_the_running_resize_alone() {
+    let mut f = Fixture::with_config(config_resize_binding());
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+    let csurface = map_window(&mut f, id, "c", (400, 300));
+    let window = window_by_app_id(&mut f, "c").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((400, 300)),
+        true,
+    );
+    let ssurface = server_surface(&window);
+    press_on(&mut f, &ssurface, pt(400.0, 300.0));
+    let top_left = wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft;
+    f.client(id).window(&csurface).resize(top_left, 1);
+    f.double_roundtrip(id);
+    assert!(
+        matches!(resize_state(&ssurface), ResizeState::Resizing { .. }),
+        "precondition: the request installed the compositor's resize grab"
+    );
+
+    for (step, (drag_to, expected)) in [
+        (pt(300.0, 250.0), Point::from((300, 250))),
+        (pt(250.0, 200.0), Point::from((250, 200))),
+        (pt(200.0, 150.0), Point::from((200, 150))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if step == 1 {
+            f.client(id).window(&csurface).resize(top_left, 1);
+            f.double_roundtrip(id);
+            assert!(
+                matches!(resize_state(&ssurface), ResizeState::Resizing { .. }),
+                "the repeated request must leave the resize running"
+            );
+        }
+        motion(&mut f, drag_to);
+        f.double_roundtrip(id);
+        adopt_last_configure(&mut f, id, &csurface);
+        let pos = f
+            .state()
+            .stage
+            .position_of(&StageWindow::Client(window.clone()))
+            .unwrap();
+        assert_eq!(
+            (
+                pos,
+                pos + Point::from((window.geometry().size.w, window.geometry().size.h))
+            ),
+            (expected, Point::from((800, 600))),
+            "step {step}: the dragged corner follows the pointer and the opposite one stays at (800, 600)"
+        );
+    }
+
+    release(&mut f);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &csurface);
+    assert_eq!(
+        f.state()
+            .stage
+            .position_of(&StageWindow::Client(window.clone())),
+        Some(Point::from((200, 150))),
+        "the release leaves the window where a single request's drag does"
+    );
+}
+
+/// The move twin: a repeated move request mid-drag must not restart the move
+/// from the window's moved position, which would carry it the drag so far
+/// twice.
+#[test]
+fn a_repeated_move_request_moves_the_window_by_the_pointer_once() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+    let csurface = map_window(&mut f, id, "c", (400, 300));
+    let window = window_by_app_id(&mut f, "c").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((400, 300)),
+        true,
+    );
+    let ssurface = server_surface(&window);
+    let moving = |f: &mut Fixture| {
+        f.state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<crate::grabs::MoveGrab>())
+            .unwrap_or(false)
+    };
+
+    press_on(&mut f, &ssurface, pt(500.0, 400.0));
+    f.client(id).window(&csurface).move_(1);
+    f.double_roundtrip(id);
+    assert!(moving(&mut f), "precondition: the request started a move");
+    motion(&mut f, pt(550.0, 430.0));
+
+    f.client(id).window(&csurface).move_(1);
+    f.double_roundtrip(id);
+    assert!(
+        moving(&mut f),
+        "the repeated request must leave the move running"
+    );
+    motion(&mut f, pt(600.0, 460.0));
+    release(&mut f);
+
+    assert_eq!(
+        f.state()
+            .stage
+            .position_of(&StageWindow::Client(window.clone())),
+        Some(Point::from((500, 360))),
+        "the window moves by the pointer's travel, once"
+    );
+}
+
 /// A resize that cannot start leaves the window untouched, per
 /// `start_compositor_resize_with_edge`'s bail-before-mutation contract: no
 /// fit clear, no `ResizeState`, no `Resizing` on the toplevel, no grab
