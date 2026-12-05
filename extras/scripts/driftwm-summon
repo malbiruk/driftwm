@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 
 def msg(*args):
@@ -77,7 +78,12 @@ elif away:
         memo["focus"] = focused
     memo["camera"] = camera
 elif args.command:
-    memo = {"focus": focused, "camera": camera}
+    # `state` lists a window only once it is placed, so a press while the last
+    # start is still opening would start a second copy.
+    started, now = memo.get("started"), time.monotonic()
+    if isinstance(started, (int, float)) and 0 <= now - started < 2:
+        sys.exit(0)
+    memo = {"focus": focused, "camera": camera, "started": now}
 else:
     sys.exit(f"driftwm-summon: no window with app_id {args.app_id!r}, and no command to start")
 
