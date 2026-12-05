@@ -47,6 +47,8 @@ try:
         memo = json.load(f)
 except (OSError, ValueError):
     memo = {}
+if not isinstance(memo, dict):
+    memo = {}
 
 state = msg("state")["State"]
 camera, zoom = state["camera"], state["zoom"]
