@@ -158,6 +158,8 @@ impl DriftWm {
 
     /// Process one backend drain in arrival order. `before_each` runs just
     /// before each event is processed, for the backend's own device bookkeeping.
+    /// Each event is judged against the ones still to come in the drain, not a
+    /// scan made up front: a press, its release and a removal can share it.
     pub fn process_input_batch<I: InputBackend>(
         &mut self,
         batch: Vec<InputEvent<I>>,
@@ -165,10 +167,45 @@ impl DriftWm {
     ) where
         I::Device: 'static,
     {
-        for mut event in batch {
+        let mut events = batch.into_iter();
+        while let Some(mut event) = events.next() {
             before_each(self, &mut event);
+            if self.is_held_release_on_device_removal(&event, events.as_slice())
+                && let Some(held) = self.held_back_press.take()
+            {
+                self.unsent_buttons.insert(held.button);
+            }
             self.process_input_event(event);
         }
+    }
+
+    /// Whether `input` releases the held-back press's button on a device
+    /// removed later in the same drain. That is libinput letting go of the
+    /// device, as when logind revokes it for a VT switch the compositor did
+    /// not start, not a person letting go of the button: resolved as a click,
+    /// it would replay the press to the app. The session pause, which parks
+    /// the press, is handled only after this drain.
+    fn is_held_release_on_device_removal<I: InputBackend>(
+        &self,
+        input: &InputEvent<I>,
+        still_to_come: &[InputEvent<I>],
+    ) -> bool {
+        let InputEvent::PointerButton { event } = input else {
+            return false;
+        };
+        let Some(held) = &self.held_back_press else {
+            return false;
+        };
+        if PointerButtonEvent::state(event) != ButtonState::Released
+            || PointerButtonEvent::button_code(event) != held.button
+        {
+            return false;
+        }
+        let device = Event::device(event);
+        still_to_come.iter().any(|later| match later {
+            InputEvent::DeviceRemoved { device: removed } => *removed == device,
+            _ => false,
+        })
     }
 
     /// Process a single input event from any backend (winit, libinput, etc).
