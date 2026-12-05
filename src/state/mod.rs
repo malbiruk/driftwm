@@ -88,7 +88,7 @@ use smithay::{
         calloop::{LoopHandle, LoopSignal},
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            DisplayHandle, Resource,
+            DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
         },
@@ -135,7 +135,6 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 use smithay::wayland::xdg_foreign::XdgForeignState;
 
 use smithay::backend::session::libseat::LibSeatSession;
-use smithay::wayland::seat::WaylandFocus;
 
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::drm::control::crtc;
@@ -1449,6 +1448,9 @@ impl DriftWm {
     /// bypassed the stage wrappers.
     #[cfg(debug_assertions)]
     pub fn verify_stage_invariants(&self) {
+        use smithay::reexports::wayland_server::Resource;
+        use smithay::wayland::seat::WaylandFocus;
+
         self.stage.verify_invariants();
 
         for output in self.space.outputs() {
