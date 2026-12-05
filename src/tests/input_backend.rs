@@ -336,11 +336,10 @@ impl TouchEvent<FakeInput> for FakeTouchUpEvent {
 
 impl TouchUpEvent<FakeInput> for FakeTouchUpEvent {}
 
-/// A hardware-level touch cancel — libinput sends one when it loses track of
-/// the whole sequence. `on_touch_cancel` ignores the event entirely (it only
-/// exists to run
-/// [`DriftWm::cancel_touch_sequence`](crate::state::DriftWm::cancel_touch_sequence)),
-/// so the slot carried here is never read.
+/// A hardware-level touch cancel for one finger, e.g. a palm libinput stops
+/// tracking. `on_touch_cancel` releases the seat slot of the finger it names,
+/// then still ends the whole sequence through
+/// [`DriftWm::cancel_touch_sequence`](crate::state::DriftWm::cancel_touch_sequence).
 pub struct FakeTouchCancelEvent {
     device: FakeDevice,
     slot: TouchSlot,
@@ -944,13 +943,31 @@ pub fn touch_up(f: &mut Fixture, slot: u32) {
     f.state().process_input_event::<FakeInput>(event);
 }
 
-/// A hardware touch cancel, covering the whole sequence rather than one slot.
+/// [`touch_up`] from a chosen touchscreen.
+pub fn touch_up_from(f: &mut Fixture, device: &FakeDevice, slot: u32) {
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::TouchUp {
+            event: FakeTouchUpEvent {
+                device: device.clone(),
+                slot: TouchSlot::from(Some(slot)),
+                time: next_time(),
+            },
+        });
+}
+
+/// A hardware touch cancel naming slot 0 of the default touchscreen. Whatever
+/// finger it names, the handler ends the whole sequence.
 pub fn touch_cancel(f: &mut Fixture) {
+    touch_cancel_from(f, &FakeDevice::touchscreen(), 0);
+}
+
+/// A hardware touch cancel naming `slot` of a chosen touchscreen.
+pub fn touch_cancel_from(f: &mut Fixture, device: &FakeDevice, slot: u32) {
     f.state()
         .process_input_event::<FakeInput>(InputEvent::TouchCancel {
             event: FakeTouchCancelEvent {
-                device: FakeDevice::touchscreen(),
-                slot: TouchSlot::from(Some(0)),
+                device: device.clone(),
+                slot: TouchSlot::from(Some(slot)),
                 time: next_time(),
             },
         });

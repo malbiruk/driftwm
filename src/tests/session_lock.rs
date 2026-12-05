@@ -30,9 +30,11 @@ use crate::state::{PointerOver, SessionLock, StageWindow};
 
 use super::client::{ClientId, IdleEvent, LockEvent, TouchEvent};
 use super::input_backend::{
-    FakeDevice, pointer_relative_motion, pointer_to, pointer_to_screen, touch_cancel, touch_down,
-    touch_motion, touch_up,
+    FakeDevice, pointer_relative_motion, pointer_to, pointer_to_screen, touch_cancel_from,
+    touch_down, touch_down_screen_from, touch_motion, touch_motion_screen_from, touch_up,
+    touch_up_from,
 };
+use super::touch_output::{left_panel, right_panel, two_panels};
 use super::{
     Fixture, give_ssd, keyboard_focus, map_top_layer, map_window, pointer_focus, server_surface,
     warnings_during, window_by_app_id,
@@ -1277,7 +1279,9 @@ fn lock_cancels_a_pending_deferred_touch_center() {
 
 /// A hardware `TouchCancel` mid-lock must not touch [`TouchState::lock_slots`]
 /// — see the comment on that clear in `lock()` for why only `lock()`/`unlock()`
-/// may drain it, not `cancel_touch_sequence`.
+/// may drain it, not `cancel_touch_sequence`. The cancel ends a second
+/// post-lock finger, a palm, as libinput does; nothing follows a cancelled
+/// finger, so the up comes from the other one.
 ///
 /// [`TouchState::lock_slots`]: crate::input::touch::TouchState::lock_slots
 #[test]
@@ -1294,13 +1298,14 @@ fn a_touch_cancel_mid_lock_does_not_strip_a_post_lock_touch_of_its_up() {
     confirm_lock(&mut f, id, &output);
 
     touch_down(&mut f, Point::from((10.0, 10.0)), 0);
+    touch_down(&mut f, Point::from((300.0, 300.0)), 1);
     f.roundtrip(id);
     assert!(
         f.client(id).state.touch_events.contains(&TouchEvent::Down),
         "precondition: the post-lock finger reached the lock surface"
     );
 
-    touch_cancel(&mut f);
+    touch_cancel_from(&mut f, &FakeDevice::touchscreen(), 1);
     f.roundtrip(id);
     touch_up(&mut f, 0);
     f.roundtrip(id);
@@ -1309,6 +1314,52 @@ fn a_touch_cancel_mid_lock_does_not_strip_a_post_lock_touch_of_its_up() {
         f.client(id).state.touch_events.contains(&TouchEvent::Up),
         "a touch that began after the lock must still receive its up after a \
          hardware TouchCancel mid-lock"
+    );
+}
+
+/// Each touchscreen's first finger on its own output's lock surface arrives on
+/// device slot 0. The first one lifting must leave the other one its motion and
+/// its up.
+#[test]
+fn a_lock_screen_finger_on_each_touchscreen_keeps_its_motion_and_up() {
+    let (mut f, out1, out2) = two_panels();
+    // `confirm_lock` populates `lock_surfaces`, and this scenario never
+    // unlocks to drain it.
+    f.skip_baseline_check();
+    let id = f.add_client();
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    confirm_lock(&mut f, id, &out1);
+    confirm_lock(&mut f, id, &out2);
+    let (left, right) = (left_panel(), right_panel());
+
+    touch_down_screen_from(&mut f, &left, Point::from((10.0, 10.0)), 0, 1000);
+    touch_down_screen_from(&mut f, &right, Point::from((20.0, 20.0)), 0, 1010);
+    touch_up_from(&mut f, &left, 0);
+    f.roundtrip(id);
+    let landed: Vec<i32> = f
+        .client(id)
+        .state
+        .touch_ids
+        .iter()
+        .filter(|(event, _)| *event == TouchEvent::Down)
+        .map(|&(_, id)| id)
+        .collect();
+    let [_, right_id] = landed[..] else {
+        panic!("precondition: both fingers landed on a lock surface: {landed:?}");
+    };
+    let before = f.client(id).state.touch_ids.len();
+
+    touch_motion_screen_from(&mut f, &right, Point::from((30.0, 30.0)), 0, 1020);
+    touch_up_from(&mut f, &right, 0);
+    f.roundtrip(id);
+
+    assert_eq!(
+        f.client(id).state.touch_ids[before..],
+        [(TouchEvent::Motion, right_id), (TouchEvent::Up, right_id)],
+        "the other touchscreen's lock-screen finger must still get its motion \
+         and its up after the first one lifts"
     );
 }
 

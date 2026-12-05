@@ -1134,4 +1134,113 @@ mod tests {
         assert!(!is_internal_output("DP-2"));
         assert!(!is_internal_output("HDMI-A-1"));
     }
+
+    fn slot(n: u32) -> TouchSlot {
+        TouchSlot::from(Some(n))
+    }
+
+    fn claim(state: &mut TouchState, device: &str, n: u32) -> TouchSlot {
+        state.claim_seat_slot(device.to_string(), slot(n))
+    }
+
+    #[test]
+    fn a_lone_device_keeps_its_own_slots_across_lifts() {
+        let mut state = TouchState::new();
+        let mut seen = vec![claim(&mut state, "panel", 0), claim(&mut state, "panel", 1)];
+        state.release_seat_slot("panel".into(), slot(0));
+        state.release_seat_slot("panel".into(), slot(1));
+        seen.push(claim(&mut state, "panel", 1));
+        seen.push(claim(&mut state, "panel", 0));
+
+        assert_eq!(seen, [slot(0), slot(1), slot(1), slot(0)]);
+    }
+
+    /// The lowest free slot is 0 here, and must not be what the finger gets.
+    #[test]
+    fn a_lone_device_keeps_its_own_slot_above_a_free_lower_one() {
+        let mut state = TouchState::new();
+        claim(&mut state, "panel", 0);
+        claim(&mut state, "panel", 1);
+        state.release_seat_slot("panel".into(), slot(0));
+
+        assert_eq!(claim(&mut state, "panel", 2), slot(2));
+    }
+
+    #[test]
+    fn a_lone_device_keeps_a_large_slot_number() {
+        let mut state = TouchState::new();
+
+        assert_eq!(
+            claim(&mut state, "panel", 4_000_000_000),
+            slot(4_000_000_000)
+        );
+    }
+
+    #[test]
+    fn a_lone_device_without_slot_numbers_keeps_its_slotless_id() {
+        let mut state = TouchState::new();
+
+        assert_eq!(
+            state.claim_seat_slot("panel".into(), TouchSlot::from(None)),
+            TouchSlot::from(None)
+        );
+    }
+
+    #[test]
+    fn a_second_device_on_a_taken_slot_gets_another_one() {
+        let mut state = TouchState::new();
+        let first = claim(&mut state, "left", 0);
+        let second = claim(&mut state, "right", 0);
+
+        assert_ne!(second, first);
+    }
+
+    #[test]
+    fn a_second_device_on_a_taken_slot_leaves_the_first_its_own() {
+        let mut state = TouchState::new();
+        claim(&mut state, "left", 0);
+        claim(&mut state, "right", 0);
+
+        assert_eq!(state.seat_slot("left".into(), slot(0)), Some(slot(0)));
+    }
+
+    /// The right panel's second finger can't have its own slot 1, which its
+    /// first finger already moved to; the slot the left finger released is
+    /// free again.
+    #[test]
+    fn a_released_slot_is_handed_out_again() {
+        let mut state = TouchState::new();
+        claim(&mut state, "left", 0);
+        let moved = claim(&mut state, "right", 0);
+        assert_eq!(moved, slot(1), "precondition: the clash moved to slot 1");
+        state.release_seat_slot("left".into(), slot(0));
+
+        assert_eq!(claim(&mut state, "right", 1), slot(0));
+    }
+
+    #[test]
+    fn a_second_down_on_a_live_finger_keeps_its_slot() {
+        let mut state = TouchState::new();
+        claim(&mut state, "left", 0);
+        let first = claim(&mut state, "right", 0);
+
+        assert_eq!(claim(&mut state, "right", 0), first);
+    }
+
+    /// A cancel names one finger; its device's other fingers stay down.
+    #[test]
+    fn releasing_one_finger_keeps_its_devices_others() {
+        let mut state = TouchState::new();
+        claim(&mut state, "panel", 0);
+        claim(&mut state, "panel", 1);
+        state.release_seat_slot("panel".into(), slot(0));
+
+        assert_eq!(
+            (
+                state.seat_slot("panel".into(), slot(0)),
+                state.seat_slot("panel".into(), slot(1))
+            ),
+            (None, Some(slot(1)))
+        );
+    }
 }

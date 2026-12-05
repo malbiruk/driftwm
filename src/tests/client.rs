@@ -157,6 +157,9 @@ pub struct State {
     pub session_locks: Vec<Lock>,
     /// Every `wl_touch` event this client has received, oldest first.
     pub touch_events: Vec<TouchEvent>,
+    /// Every `wl_touch` down, motion and up this client has received, each
+    /// with the touch id it carried, oldest first.
+    pub touch_ids: Vec<(TouchEvent, i32)>,
     /// Every `idled`/`resumed` this client's idle notifications have received,
     /// oldest first.
     pub idle_events: Vec<IdleEvent>,
@@ -621,6 +624,7 @@ impl Client {
             popups: Vec::new(),
             session_locks: Vec::new(),
             touch_events: Vec::new(),
+            touch_ids: Vec::new(),
             idle_events: Vec::new(),
             constraint_events: Vec::new(),
             pointer_positions: Vec::new(),
@@ -2503,15 +2507,18 @@ impl Dispatch<WlTouch, ()> for State {
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
-        let recorded = match event {
-            wl_touch::Event::Down { .. } => TouchEvent::Down,
-            wl_touch::Event::Up { .. } => TouchEvent::Up,
-            wl_touch::Event::Motion { .. } => TouchEvent::Motion,
-            wl_touch::Event::Frame => TouchEvent::Frame,
-            wl_touch::Event::Cancel => TouchEvent::Cancel,
+        let (recorded, id) = match event {
+            wl_touch::Event::Down { id, .. } => (TouchEvent::Down, Some(id)),
+            wl_touch::Event::Up { id, .. } => (TouchEvent::Up, Some(id)),
+            wl_touch::Event::Motion { id, .. } => (TouchEvent::Motion, Some(id)),
+            wl_touch::Event::Frame => (TouchEvent::Frame, None),
+            wl_touch::Event::Cancel => (TouchEvent::Cancel, None),
             _ => unreachable!(),
         };
         state.touch_events.push(recorded);
+        if let Some(id) = id {
+            state.touch_ids.push((recorded, id));
+        }
     }
 }
 
