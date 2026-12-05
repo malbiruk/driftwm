@@ -17,6 +17,7 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::{RelaunchCommand, StageWindow, SuspendedId};
 
 use super::real::TempDir;
+use super::relaunch::begin_window;
 use super::{
     Fixture, TICK, config, keyboard_focus, map_window, server_surface, settle, window_by_app_id,
 };
@@ -747,6 +748,32 @@ fn suspend_on_close_client_self_close_converts() {
     client_close(&mut f, id, &surface);
     let sid = suspended_id(&mut f).expect("client self-close converted under the flag");
     f.state().dismiss_suspended(sid);
+}
+
+/// A toplevel closed before its first buffer was never on screen and has no
+/// rect to leave a stand-in at, so it closes plainly. A mapped window still
+/// converts: `suspend_on_close_client_self_close_converts`.
+#[test]
+fn suspend_on_close_leaves_no_stand_in_for_a_window_closed_before_its_first_buffer() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with("[session]\nsuspend_on_close = true"));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let surface = begin_window(&mut f, id, "myapp");
+    let window = window_by_app_id(&mut f, "myapp").expect("the toplevel is staged");
+    assert!(
+        window.geometry().size.is_empty(),
+        "test setup bug: the toplevel must have no size yet"
+    );
+
+    client_close(&mut f, id, &surface);
+
+    assert_eq!(
+        suspended_id(&mut f),
+        None,
+        "a window never on screen must not leave a stand-in"
+    );
 }
 
 /// The compositor-driven escape hatches — `close-window`, `msg close`, and
