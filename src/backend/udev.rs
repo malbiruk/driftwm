@@ -1005,18 +1005,6 @@ pub fn init_udev(
                             tracing::warn!("Failed to reset DRM surface state: {e}");
                         }
                         let _ = surface.compositor.frame_submitted();
-                        // A monitor unplugged while away gets no modeset or flip: its flip
-                        // event could reach a new surface the scan below puts on the same
-                        // CRTC. The kernel's cached status is enough to tell, as the scan
-                        // probes anyway; should it keep the surface, the redraw mark lights it.
-                        if drm
-                            .get_connector(surface.connector, false)
-                            .map_or(true, |info| info.state() == connector::State::Disconnected)
-                        {
-                            *rescan_on_resume = true;
-                            data.redraws_needed.insert(surface.output.clone());
-                            continue;
-                        }
                         if let Some(ramp) = surface.pending_gamma_change.take() {
                             if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
                                 tracing::warn!(
@@ -1037,7 +1025,20 @@ pub fn init_udev(
                                 );
                             }
                         }
-                        render_frame(data, &mut surface.compositor, &surface.output, crtc);
+                        // A monitor unplugged while away gets no frame: its flip event could
+                        // reach a new surface the scan below puts on the same CRTC. The status
+                        // is the kernel's last known one, read without probing. A stale
+                        // "connected" takes the ordinary path; a stale "disconnected" is
+                        // corrected by the scan below and the redraw mark.
+                        if drm
+                            .get_connector(surface.connector, false)
+                            .map_or(true, |info| info.state() == connector::State::Disconnected)
+                        {
+                            *rescan_on_resume = true;
+                            data.redraws_needed.insert(surface.output.clone());
+                        } else {
+                            render_frame(data, &mut surface.compositor, &surface.output, crtc);
+                        }
                     }
                     // After the loop: a new surface's first commit has to follow the
                     // routing reset, and the loop's `frame_submitted` would retire the
