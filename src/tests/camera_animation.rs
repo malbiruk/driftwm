@@ -2281,10 +2281,13 @@ fn reload(f: &mut Fixture, toml: &str) {
     f.state().pending_mode_changes.clear();
 }
 
-/// Camera x travel over one tick, re-arming the cursor pan first as a frame does.
+/// Camera x travel over one production frame tick, so the per-frame cursor pan
+/// re-arm is part of what is under test.
 fn refreshed_tick_travel(f: &mut Fixture) -> f64 {
-    f.state().refresh_cursor_edge_pan();
-    camera_x_travel(f, &[TICK])
+    let before = f.state().camera().x;
+    f.state().last_animation_tick = Instant::now() - TICK;
+    f.state().tick_all_animations();
+    f.state().camera().x - before
 }
 
 #[test]
