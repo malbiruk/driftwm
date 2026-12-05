@@ -486,9 +486,9 @@ fn a_cancel_naming_a_lifted_finger_still_ends_the_live_sequence() {
 
 const TOUCH_OFF: &str = "[input.touch]\nenable = false\n";
 
-/// A drag whose finger is down when a reload disables touch ends on that
-/// finger's lift, so the next touch after re-enabling starts a sequence of its
-/// own instead of steering the old drag from the same slot.
+/// A drag whose finger is down when a reload disables touch still follows that
+/// finger and ends on its lift, so the next touch after re-enabling starts a
+/// sequence of its own instead of steering the old drag from the same slot.
 #[test]
 fn a_drag_ends_on_its_lift_after_a_reload_disables_touch() {
     let mut f = Fixture::new();
@@ -506,6 +506,13 @@ fn a_drag_ends_on_its_lift_after_a_reload_disables_touch() {
     );
 
     f.state().reload_config_from_contents(TOUCH_OFF);
+    touch_motion_screen_at(&mut f, pt(570.0, 356.0), 0, 1010);
+    let dragged = STAND_IN_AT + Point::from((120, 60));
+    assert_eq!(
+        stand_in_position(&mut f, sid),
+        Some(dragged),
+        "the drag must still follow its finger after a reload disabled touch"
+    );
     touch_up(&mut f, 0);
     assert!(
         !touch_grabbed(&mut f),
@@ -517,7 +524,7 @@ fn a_drag_ends_on_its_lift_after_a_reload_disables_touch() {
     touch_motion_screen_at(&mut f, pt(1600.0, 900.0), 0, 2010);
     assert_eq!(
         stand_in_position(&mut f, sid),
-        Some(STAND_IN_AT),
+        Some(dragged),
         "a touch after re-enabling must not drag the old window"
     );
     touch_up(&mut f, 0);
@@ -556,6 +563,60 @@ fn a_forwarded_finger_still_lifts_on_its_client_after_a_reload_disables_touch() 
     assert!(
         f.client(id).state.touch_events.contains(&TouchEvent::Up),
         "the client must see its finger lift after a reload disabled touch"
+    );
+    f.state().pending_mode_changes.clear();
+}
+
+/// A close button pressed before a reload disables touch closes the window on
+/// its lift, as it would with touch on, and leaves nothing armed for the next
+/// finger on the same slot.
+#[test]
+fn a_close_pressed_before_a_reload_disables_touch_still_fires_on_its_lift() {
+    let mut f = Fixture::new();
+    let out = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    // y = 30 leaves room above the window for its title bar to land on-screen.
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((0, 30)),
+        false,
+    );
+    give_ssd(&mut f, &window);
+    park(&out, (0.0, 0.0), 1.0);
+
+    // Close button, bar 25px tall: x in [400-25-8, 400-8), y in [30-25, 30).
+    touch_down_screen_at(&mut f, pt(380.0, 18.0), 0, 1000);
+    assert!(
+        f.state().touch_state.pending_close.is_some(),
+        "precondition: the finger landed on the close button and armed a close"
+    );
+
+    f.state().reload_config_from_contents(TOUCH_OFF);
+    touch_up(&mut f, 0);
+    f.roundtrip(id);
+    assert!(
+        f.client(id).window(&surface).close_requested,
+        "the lift must close the window after a reload disabled touch"
+    );
+    assert!(
+        f.state().touch_state.pending_close.is_none(),
+        "the lift must leave no close armed"
+    );
+
+    f.state().reload_config_from_contents("");
+    touch_down_screen_at(&mut f, pt(200.0, 18.0), 0, 2000);
+    touch_motion_screen_at(&mut f, pt(300.0, 78.0), 0, 2010);
+    touch_up(&mut f, 0);
+    assert_eq!(
+        f.state().stage.position_of(&StageWindow::Client(window)),
+        Some(Point::from((100, 90))),
+        "a title-bar drag after re-enabling must move the window"
+    );
+    assert!(
+        !touch_grabbed(&mut f),
+        "a title-bar drag after re-enabling must end on its lift"
     );
     f.state().pending_mode_changes.clear();
 }
