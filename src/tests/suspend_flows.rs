@@ -776,6 +776,46 @@ fn suspend_on_close_leaves_no_stand_in_for_a_window_closed_before_its_first_buff
     );
 }
 
+/// A client that names its app only with its first buffer meets its `size`
+/// rule on that commit: between the rule's two placement passes the window is
+/// drawn at its spawn position but has settled nowhere, so it closes plainly
+/// too.
+#[test]
+fn suspend_on_close_leaves_no_stand_in_for_a_window_closed_between_its_size_rules_passes() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(
+        "[session]\nsuspend_on_close = true\n\
+         [[window_rules]]\napp_id = \"myapp\"\nsize = [600, 400]",
+    ));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let created = f.client(id).create_window();
+    let surface = created.surface.clone();
+    created.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_app_id("myapp");
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    let window = window_by_app_id(&mut f, "myapp").expect("the toplevel is staged");
+    assert!(
+        !window.geometry().size.is_empty()
+            && f.state().queues_geometry_request(&server_surface(&window)),
+        "test setup bug: the window must be drawn and still waiting for the rule's pass"
+    );
+
+    client_close(&mut f, id, &surface);
+
+    assert_eq!(
+        suspended_id(&mut f),
+        None,
+        "a window with no settled rect must not leave a stand-in"
+    );
+}
+
 /// The compositor-driven escape hatches — `close-window`, `msg close`, and
 /// taskbar (foreign-toplevel) close — stay real closes even under the flag.
 #[test]

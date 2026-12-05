@@ -347,8 +347,8 @@ impl DriftWm {
         // converting it *on its own* would leave the user two stand-ins for one
         // app — the second at a holding placement, faded in from nothing, and
         // sized by guesswork since the hiding is why no stable snap rect was
-        // written. A window still waiting for its placement has never been on
-        // screen either, and has no rect to leave a stand-in at.
+        // written. A window still waiting for its placement has no settled
+        // rect to leave a stand-in at.
         if self.queues_geometry_request(surface) {
             return None;
         }
