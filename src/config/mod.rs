@@ -25,7 +25,7 @@ use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
 use parse_helpers::{
-    Warnings, clamp_warn, collect_warn, non_negative, parse_backend_config,
+    Warnings, clamp_warn, collect_warn, finite_or_default, non_negative, parse_backend_config,
     parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
     parse_output_rule, parse_pattern, parse_restore_windows, parse_window_rule,
     positive_or_default,
@@ -1015,17 +1015,32 @@ impl Config {
         let backend = parse_backend_config(raw.backend);
 
         let trackpad_speed = non_negative(
-            raw.navigation.trackpad_speed.unwrap_or(1.5),
+            finite_or_default(
+                raw.navigation.trackpad_speed,
+                "navigation.trackpad_speed",
+                1.5,
+                &mut errors,
+            ),
             "navigation.trackpad_speed",
             &mut errors,
         );
         let mouse_speed = non_negative(
-            raw.navigation.mouse_speed.unwrap_or(1.0),
+            finite_or_default(
+                raw.navigation.mouse_speed,
+                "navigation.mouse_speed",
+                1.0,
+                &mut errors,
+            ),
             "navigation.mouse_speed",
             &mut errors,
         );
         let touch_speed = non_negative(
-            raw.navigation.touch_speed.unwrap_or(1.0),
+            finite_or_default(
+                raw.navigation.touch_speed,
+                "navigation.touch_speed",
+                1.0,
+                &mut errors,
+            ),
             "navigation.touch_speed",
             &mut errors,
         );
@@ -1148,7 +1163,12 @@ impl Config {
                 &mut errors,
             ),
             pan_step: non_negative(
-                raw.navigation.pan_step.unwrap_or(100.0),
+                finite_or_default(
+                    raw.navigation.pan_step,
+                    "navigation.pan_step",
+                    100.0,
+                    &mut errors,
+                ),
                 "navigation.pan_step",
                 &mut errors,
             ),
@@ -1168,12 +1188,22 @@ impl Config {
                 &mut errors,
             ),
             edge_pan_min: non_negative(
-                raw.navigation.edge_pan.speed_min.unwrap_or(4.0),
+                finite_or_default(
+                    raw.navigation.edge_pan.speed_min,
+                    "navigation.edge_pan.speed_min",
+                    4.0,
+                    &mut errors,
+                ),
                 "navigation.edge_pan.speed_min",
                 &mut errors,
             ),
             edge_pan_max: non_negative(
-                raw.navigation.edge_pan.speed_max.unwrap_or(10.0),
+                finite_or_default(
+                    raw.navigation.edge_pan.speed_max,
+                    "navigation.edge_pan.speed_max",
+                    10.0,
+                    &mut errors,
+                ),
                 "navigation.edge_pan.speed_max",
                 &mut errors,
             ),
@@ -1190,12 +1220,17 @@ impl Config {
             cycle_hold,
             zoom_step: non_negative(raw.zoom.step.unwrap_or(1.1), "zoom.step", &mut errors),
             zoom_touch_speed: non_negative(
-                raw.zoom.touch_speed.unwrap_or(1.0),
+                finite_or_default(raw.zoom.touch_speed, "zoom.touch_speed", 1.0, &mut errors),
                 "zoom.touch_speed",
                 &mut errors,
             ),
             zoom_trackpad_speed: non_negative(
-                raw.zoom.trackpad_speed.unwrap_or(1.0),
+                finite_or_default(
+                    raw.zoom.trackpad_speed,
+                    "zoom.trackpad_speed",
+                    1.0,
+                    &mut errors,
+                ),
                 "zoom.trackpad_speed",
                 &mut errors,
             ),
@@ -1205,7 +1240,7 @@ impl Config {
                 &mut errors,
             ),
             zoom_fit_padding: non_negative(
-                raw.zoom.fit_padding.unwrap_or(80.0),
+                finite_or_default(raw.zoom.fit_padding, "zoom.fit_padding", 80.0, &mut errors),
                 "zoom.fit_padding",
                 &mut errors,
             ),
@@ -1222,9 +1257,13 @@ impl Config {
                 &mut errors,
             ),
             snap_enabled: raw.snap.enabled.unwrap_or(true),
-            snap_gap: non_negative(raw.snap.gap.unwrap_or(12.0), "snap.gap", &mut errors),
+            snap_gap: non_negative(
+                finite_or_default(raw.snap.gap, "snap.gap", 12.0, &mut errors),
+                "snap.gap",
+                &mut errors,
+            ),
             snap_outer_gap: non_negative(
-                raw.snap.outer_gap.unwrap_or(12.0),
+                finite_or_default(raw.snap.outer_gap, "snap.outer_gap", 12.0, &mut errors),
                 "snap.outer_gap",
                 &mut errors,
             ),
@@ -1275,6 +1314,16 @@ impl Config {
                 .anchors
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|[x, y]| {
+                    let ok = x.is_finite() && y.is_finite();
+                    if !ok {
+                        warn_and_collect!(
+                            "config: [navigation] anchors entry [{x}, {y}] has a non-finite \
+                             coordinate, ignoring"
+                        );
+                    }
+                    ok
+                })
                 .map(|[x, y]| Point::from((x, -y)))
                 .collect(),
             navigation_bookmarks,

@@ -114,6 +114,28 @@ pub(super) fn positive_or_default(
     }
 }
 
+/// Reject `inf` and `nan`, which TOML accepts as floats, back to `default` with
+/// a warning, ahead of the key's own range check. Carried on, either one turns
+/// the camera, the zoom or a window position non-finite. The default and not 0,
+/// which means "off" for several of these keys.
+pub(super) fn finite_or_default(
+    value: Option<f64>,
+    field: &str,
+    default: f64,
+    errors: &mut Warnings,
+) -> f64 {
+    match value {
+        Some(v) if !v.is_finite() => {
+            collect_warn(
+                errors,
+                format!("config: {field} {v} must be a finite number, using {default}"),
+            );
+            default
+        }
+        other => other.unwrap_or(default),
+    }
+}
+
 /// Floor a value at zero, warning when it was negative (or NaN). For knobs with
 /// a natural lower bound but no upper limit (speeds, steps, distances, sizes).
 pub(super) fn non_negative<T>(value: T, field: &str, errors: &mut Warnings) -> T
@@ -558,7 +580,7 @@ pub(super) fn parse_effects_config(raw: EffectsFileConfig, errors: &mut Warnings
     EffectsConfig {
         blur_radius: raw.blur_radius.unwrap_or(5),
         blur_strength: non_negative(
-            raw.blur_strength.unwrap_or(1.5),
+            finite_or_default(raw.blur_strength, "effects.blur_strength", 1.5, errors),
             "effects.blur_strength",
             errors,
         ),
@@ -682,7 +704,9 @@ pub(super) fn parse_output_rule(
     errors: &mut Warnings,
 ) -> Result<OutputConfig, String> {
     let scale = match r.scale {
-        Some(s) if s <= 0.0 => return Err(format!("scale must be positive, got {s}")),
+        Some(s) if !(s.is_finite() && s > 0.0) => {
+            return Err(format!("scale must be positive and finite, got {s}"));
+        }
         other => other,
     };
     let transform = r.transform.map(|s| parse_transform(&s)).transpose()?;
@@ -734,13 +758,13 @@ pub(super) fn parse_output_rule(
     // Warn-and-inherit too, not the clamp to 0 `[snap] outer_gap` takes: an
     // entry has the `[snap]` value to fall back on.
     let outer_gap = r.outer_gap.filter(|&gap| {
-        let valid = gap >= 0.0;
+        let valid = gap.is_finite() && gap >= 0.0;
         if !valid {
             collect_warn(
                 errors,
                 format!(
-                    "config: [[outputs]] outer_gap {gap} for '{}' must be 0 or \
-                     more, using [snap] outer_gap",
+                    "config: [[outputs]] outer_gap {gap} for '{}' must be a finite \
+                     number, 0 or more, using [snap] outer_gap",
                     r.name
                 ),
             );
@@ -857,6 +881,24 @@ mod tests {
         assert_eq!(clamp_warn(f64::NAN, 0.0, 1.0, "x", &mut errors), 0.0);
         assert_eq!(non_negative(f64::NAN, "y", &mut errors), 0.0);
         assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn finite_or_default_rejects_infinity_and_nan_to_the_default() {
+        let mut errors = Vec::new();
+        for v in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(finite_or_default(Some(v), "x", 2.0, &mut errors), 2.0);
+        }
+        assert_eq!(errors.len(), 3);
+    }
+
+    #[test]
+    fn finite_or_default_leaves_finite_values_to_the_range_check() {
+        let mut errors = Vec::new();
+        assert_eq!(finite_or_default(Some(-3.0), "x", 2.0, &mut errors), -3.0);
+        assert_eq!(finite_or_default(Some(0.0), "x", 2.0, &mut errors), 0.0);
+        assert_eq!(finite_or_default(None, "x", 2.0, &mut errors), 2.0);
+        assert!(errors.is_empty());
     }
 
     #[test]

@@ -203,6 +203,27 @@ fn reload_applies_mode_scale_and_transform_when_the_config_owns_them() {
     f.state().pending_mode_changes.clear();
 }
 
+/// TOML takes `inf` as a float. Applied, it scales the output to 0x0, and the
+/// next pointer motion clamps into an output with no pixels to clamp to.
+#[test]
+fn reload_rejects_an_infinite_output_scale_and_the_pointer_still_moves() {
+    use super::input_backend::{FakeDevice, pointer_relative_motion};
+    use smithay::utils::Point;
+    let mut f = Fixture::with_config(config(""));
+    let output = f.add_output(1, (1920, 1080));
+
+    f.state()
+        .reload_config_from_contents("[[outputs]]\nname = \"HEADLESS-1\"\nscale = inf\n");
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((10.0, 0.0)));
+
+    assert_eq!(output.current_scale().fractional_scale(), 1.0);
+    assert!(f.state().errors.contains_key(&ErrorSource::Config));
+
+    // Only the udev render loop drains this queue; the headless fixture has no
+    // backend, so drain it by hand to leave teardown at the leak baseline.
+    f.state().pending_mode_changes.clear();
+}
+
 #[test]
 fn reload_leaves_mode_scale_and_transform_alone_when_the_backend_owns_them() {
     use smithay::utils::{Point, Transform};

@@ -365,6 +365,59 @@ fn non_finite_bookmark_seed_is_dropped_with_warning() {
     );
 }
 
+/// TOML takes `inf` and `nan` as floats. Each of these keys falls back to its
+/// default rather than to 0, which turns several of them off.
+#[test]
+fn a_non_finite_number_warns_and_keeps_the_keys_default() {
+    type Read = fn(&Config) -> f64;
+    let defaults = Config::from_toml("").unwrap();
+    let keys: [(&str, &str, Read); 12] = [
+        ("navigation", "trackpad_speed", |c| c.trackpad_speed),
+        ("navigation", "mouse_speed", |c| c.mouse_speed),
+        ("navigation", "touch_speed", |c| c.touch_speed),
+        ("navigation", "pan_step", |c| c.pan_step),
+        ("navigation.edge_pan", "speed_min", |c| c.edge_pan_min),
+        ("navigation.edge_pan", "speed_max", |c| c.edge_pan_max),
+        ("zoom", "trackpad_speed", |c| c.zoom_trackpad_speed),
+        ("zoom", "touch_speed", |c| c.zoom_touch_speed),
+        ("zoom", "fit_padding", |c| c.zoom_fit_padding),
+        ("snap", "gap", |c| c.snap_gap),
+        ("snap", "outer_gap", |c| c.snap_outer_gap),
+        ("effects", "blur_strength", |c| c.effects.blur_strength),
+    ];
+    for (section, key, read) in keys {
+        for value in ["inf", "-inf", "nan"] {
+            let toml_str = format!("[{section}]\n{key} = {value}\n");
+            let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+            assert_eq!(read(&config), read(&defaults), "{section}.{key} = {value}");
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{section}.{key} ")) && w.contains("finite")),
+                "{section}.{key} = {value}: got {warnings:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn non_finite_anchor_is_dropped_with_warning() {
+    let toml_str = r#"
+        [navigation]
+        anchors = [[1.0, 2.0], [inf, 0.0], [0.0, nan]]
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert_eq!(config.nav_anchors, vec![Point::from((1.0, -2.0))]);
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.contains("anchors") && w.contains("non-finite"))
+            .count(),
+        2,
+        "got: {warnings:?}"
+    );
+}
+
 #[test]
 fn a_non_ascii_colour_warns_and_keeps_the_default() {
     let toml_str = "[decorations]\nborder_color = \"#a\u{441}\u{441}0\"\n";
@@ -426,6 +479,36 @@ fn parse_output_rule_zero_scale() {
     "#;
     let config = Config::from_toml(toml_str).unwrap();
     assert!(config.output_configs.is_empty());
+}
+
+#[test]
+fn parse_output_rule_infinite_scale() {
+    let toml_str = r#"
+        [[outputs]]
+        name = "eDP-1"
+        scale = inf
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert!(config.output_configs.is_empty());
+    assert!(
+        warnings.iter().any(|w| w.contains("bad [[outputs]] entry")),
+        "got: {warnings:?}"
+    );
+}
+
+#[test]
+fn parse_output_rule_nan_scale() {
+    let toml_str = r#"
+        [[outputs]]
+        name = "eDP-1"
+        scale = nan
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert!(config.output_configs.is_empty());
+    assert!(
+        warnings.iter().any(|w| w.contains("bad [[outputs]] entry")),
+        "got: {warnings:?}"
+    );
 }
 
 #[test]
@@ -696,7 +779,7 @@ fn exact_output_entry_without_outer_gap_does_not_take_the_wildcards() {
 
 #[test]
 fn invalid_output_outer_gap_keeps_other_fields_and_warns() {
-    for value in ["-5.0", "nan", "-inf"] {
+    for value in ["-5.0", "nan", "-inf", "inf"] {
         let toml_str = format!(
             r#"
             [snap]
