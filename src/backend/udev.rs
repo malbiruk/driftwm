@@ -2126,7 +2126,12 @@ fn convert_subpixel(sp: connector::SubPixel) -> Subpixel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smithay::reexports::calloop::generic::Generic;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+    use std::io::Write;
     use std::num::NonZeroU32;
+    use std::os::unix::net::UnixStream;
 
     #[test]
     fn only_einval_is_einval() {
@@ -2237,5 +2242,185 @@ mod tests {
         let changes = routing_changes(&ours_ab(), &kernel, |c| format!("DP-{}", u32::from(c)));
         assert!(changes.iter().any(|c| c.contains("DP-2")));
         assert!(!changes.iter().any(|c| c.contains("DP-1")));
+    }
+
+    /// Stands in for libinput: a byte on the socket is a readiness, and each pass
+    /// on its own token drains the queue whole.
+    struct StandIn {
+        fd: Generic<UnixStream>,
+        queue: Rc<RefCell<VecDeque<u32>>>,
+        /// Yields a fresh event on every pass: a device faster than handling.
+        chatty: Rc<Cell<bool>>,
+        passes: Rc<Cell<usize>>,
+    }
+
+    impl EventSource for StandIn {
+        type Event = u32;
+        type Metadata = ();
+        type Ret = ();
+        type Error = io::Error;
+
+        fn process_events<F>(
+            &mut self,
+            readiness: Readiness,
+            token: Token,
+            mut callback: F,
+        ) -> io::Result<PostAction>
+        where
+            F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
+        {
+            let mut ours = false;
+            self.fd.process_events(readiness, token, |_, _| {
+                ours = true;
+                Ok(PostAction::Continue)
+            })?;
+            if !ours {
+                return Ok(PostAction::Continue);
+            }
+            self.passes.set(self.passes.get() + 1);
+            if self.chatty.get() {
+                self.queue.borrow_mut().push_back(0);
+            }
+            for event in self.queue.take() {
+                callback(event, &mut ());
+            }
+            Ok(PostAction::Continue)
+        }
+
+        fn register(
+            &mut self,
+            poll: &mut Poll,
+            token_factory: &mut TokenFactory,
+        ) -> calloop::Result<()> {
+            self.fd.register(poll, token_factory)
+        }
+
+        fn reregister(
+            &mut self,
+            poll: &mut Poll,
+            token_factory: &mut TokenFactory,
+        ) -> calloop::Result<()> {
+            self.fd.reregister(poll, token_factory)
+        }
+
+        fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
+            self.fd.unregister(poll)
+        }
+    }
+
+    struct Rig {
+        event_loop: EventLoop<'static, Vec<Vec<u32>>>,
+        /// Kept open: a closed peer reads as a readiness.
+        tx: UnixStream,
+        queue: Rc<RefCell<VecDeque<u32>>>,
+        chatty: Rc<Cell<bool>>,
+        passes: Rc<Cell<usize>>,
+        batches: Vec<Vec<u32>>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            Self::replying(|_| None)
+        }
+
+        /// The loop callback queues `reply(event)` for each event it handles.
+        fn replying(reply: impl Fn(u32) -> Option<u32> + 'static) -> Self {
+            let (rx, tx) = UnixStream::pair().unwrap();
+            let queue: Rc<RefCell<VecDeque<u32>>> = Rc::default();
+            let chatty: Rc<Cell<bool>> = Rc::default();
+            let passes: Rc<Cell<usize>> = Rc::default();
+            let source = LibinputBatches {
+                source: StandIn {
+                    fd: Generic::new(rx, calloop::Interest::READ, calloop::Mode::Edge),
+                    queue: queue.clone(),
+                    chatty: chatty.clone(),
+                    passes: passes.clone(),
+                },
+                resume: None,
+            };
+            let event_loop = EventLoop::try_new().unwrap();
+            let replies = queue.clone();
+            event_loop
+                .handle()
+                .insert_source(source, move |batch, _, batches: &mut Vec<Vec<u32>>| {
+                    replies
+                        .borrow_mut()
+                        .extend(batch.iter().filter_map(|&event| reply(event)));
+                    batches.push(batch);
+                })
+                .unwrap();
+            Self {
+                event_loop,
+                tx,
+                queue,
+                chatty,
+                passes,
+                batches: Vec::new(),
+            }
+        }
+
+        fn wake(&mut self) {
+            self.tx.write_all(&[0]).unwrap();
+        }
+
+        /// Runs one loop iteration and answers how many passes the stand-in made.
+        fn dispatch(&mut self) -> usize {
+            self.passes.set(0);
+            self.event_loop
+                .dispatch(Some(Duration::ZERO), &mut self.batches)
+                .unwrap();
+            self.passes.get()
+        }
+    }
+
+    #[test]
+    fn one_drain_arrives_as_one_batch_in_order() {
+        let mut rig = Rig::new();
+        rig.queue.borrow_mut().extend([1, 2, 3]);
+        rig.wake();
+        rig.dispatch();
+        assert_eq!(rig.batches, [vec![1, 2, 3]]);
+    }
+
+    #[test]
+    fn events_queued_while_handling_a_batch_arrive_in_the_same_dispatch() {
+        let mut rig = Rig::replying(|event| (event == 1).then_some(2));
+        rig.queue.borrow_mut().push_back(1);
+        rig.wake();
+        rig.dispatch();
+        assert_eq!(rig.batches, [vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn a_chatty_source_gets_two_passes_per_readiness() {
+        let mut rig = Rig::new();
+        rig.chatty.set(true);
+        rig.wake();
+        assert_eq!(rig.dispatch(), 2, "passes in the dispatch");
+    }
+
+    #[test]
+    fn a_chatty_source_gets_another_turn_without_a_new_readiness() {
+        let mut rig = Rig::new();
+        rig.chatty.set(true);
+        rig.wake();
+        rig.dispatch();
+        assert_ne!(rig.dispatch(), 0, "passes in the next dispatch");
+    }
+
+    #[test]
+    fn the_turns_stop_after_an_empty_pass() {
+        let mut rig = Rig::new();
+        rig.chatty.set(true);
+        rig.wake();
+        rig.dispatch();
+        rig.chatty.set(false);
+        let quieted = rig.dispatch();
+        let idle = rig.dispatch();
+        assert_eq!(
+            (quieted, idle),
+            (1, 0),
+            "passes once the source goes quiet, then in the next dispatch"
+        );
     }
 }
