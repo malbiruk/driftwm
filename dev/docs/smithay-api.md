@@ -514,18 +514,19 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   has REL_X and REL_Y, `evdev-mt-touchpad.c` always for a touchpad); a pointer
   with neither never moves. libinput gives the pointer capability to a
   keyboard node with REL_WHEEL or REL_HWHEEL (many consumer-control nodes).
-- **Devices present at startup wait for the first input**: libinput queues
+- **Devices present at startup wait for fd activity**: libinput queues
   `DeviceAdded` at `udev_assign_seat` (and at `resume`) without making its fd
-  readable, so they are not delivered until the first input arrives. Nothing
-  outside smithay can name the source's registration token, so calloop cannot
-  dispatch it without a readiness. Iterating the `Libinput` context pops the
-  queue without I/O (`dispatch()` would read device fds and consume real
-  input), so the startup devices need a manual pop-only drain. What else can
-  be queued at device creation: a reliable closed lid's and a tablet-mode
-  switch's initial `SwitchToggle`, and a totem's initial proximity. At
-  `resume` the queue can also hold the suspend's synthetic releases and touch
-  cancels, so a drain there would drop events the held-press logic needs.
-  Startup devices bypass smithay's "New device" log line.
+  readable, so they are not delivered until input, a hotplug or a libinput
+  timer wakes it. Nothing outside smithay can name the source's registration
+  token, so calloop cannot dispatch it without a readiness. Iterating the
+  `Libinput` context pops the queue without I/O (`dispatch()` would read
+  device fds and consume real input), so the startup devices need a manual
+  pop-only drain. What else can be queued at device creation: a reliable
+  closed lid's and a tablet-mode switch's initial `SwitchToggle`, and a
+  totem's initial proximity and tip. At `resume` the queue can also hold the
+  suspend's synthetic releases and touch cancels, so a drain there would drop
+  events the held-press logic needs. Startup devices bypass smithay's "New
+  device" log line, so the drain logs its own.
 - `input` 0.10 `Device` equality compares the raw `libinput_device` pointer,
   so the device of an event and of its `DeviceRemoved` compare equal. The crate
   has no safe peek at libinput's queue (`libinput_next_event_type`).

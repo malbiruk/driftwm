@@ -15,14 +15,12 @@ use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_out
 use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
 
-/// How a pointer device reports motion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PointerMotionKind {
     Relative,
     Absolute,
 }
 
-/// The pointer devices present, by the kind of motion they report.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PointerDevices {
     pub(crate) relative: usize,
@@ -51,9 +49,8 @@ pub(crate) fn pointer_motion_kind(
 }
 
 /// Whether compositor-made pointer motion carries a zero relative motion. An
-/// absolute-only setup must never see a relative event first, but before any
-/// device has moved, relative pointers alone are enough to say the client's
-/// device is relative.
+/// absolute device must never see a relative event first; before any device
+/// has moved, relative pointers alone are enough to arm it.
 pub(crate) fn zero_relative_motion_armed(
     last_device_motion: Option<PointerMotionKind>,
     devices: PointerDevices,

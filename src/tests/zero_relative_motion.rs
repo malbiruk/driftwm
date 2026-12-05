@@ -74,9 +74,8 @@ fn cursor_on_a_window(f: &mut Fixture) -> Scene {
     }
 }
 
-/// [`cursor_on_a_window`] with no device event: the location is set on the
-/// seat's pointer and the pull enters the window, so no device motion is
-/// remembered and the pointer devices decide the zero event.
+/// [`cursor_on_a_window`] without a device event, so the pointer devices
+/// decide the zero event.
 fn cursor_on_a_window_before_any_device_motion(f: &mut Fixture) -> Scene {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();

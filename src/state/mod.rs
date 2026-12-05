@@ -1191,14 +1191,12 @@ pub struct DriftWm {
     /// shadow stays exact.
     pub last_pointer_under: Option<(FocusTarget, Point<f64, Logical>)>,
     /// The kind of the last motion a pointer device reported, `None` before
-    /// the first; read by [`crate::input::zero_relative_motion_armed`] to gate the zero
-    /// relative motion in [`DriftWm::dispatch_compositor_pointer_motion`]. A
-    /// pen leaves it alone: a client that takes the tool gets no `wl_pointer`
-    /// from the pen.
+    /// the first; gates the zero relative motion in
+    /// [`DriftWm::dispatch_compositor_pointer_motion`]. A pen leaves it alone:
+    /// a client that takes the tool gets no `wl_pointer` from the pen.
     pub last_device_motion: Option<PointerMotionKind>,
     /// The pointer devices in `input_devices` by kind, for the no-motion-yet
-    /// decision. Kept by the udev backend; plain data, so tests set it
-    /// directly. The nested backend has none.
+    /// decision. Kept by the udev backend only; the nested backend has none.
     pub pointer_devices: PointerDevices,
     /// The surface whose constraint [`DriftWm::maybe_activate_pointer_constraint`]
     /// last armed, for the pull to release. Recorded rather than found by

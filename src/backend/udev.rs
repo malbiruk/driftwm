@@ -532,9 +532,9 @@ fn libinput_pointer_kind(device: &Device) -> Option<PointerMotionKind> {
     )
 }
 
-/// Recounted from the whole list rather than adjusted per event, so a failed
-/// add, a device reported twice, or a VT switch that removes and re-adds
-/// everything cannot leave the counts off.
+/// Recounted from the whole list rather than adjusted per event, so the counts
+/// always agree with `input_devices`: a removal of a device the list does not
+/// hold changes nothing.
 fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
     let mut counts = PointerDevices::default();
     for device in devices {
@@ -548,19 +548,22 @@ fn count_pointer_devices(devices: &[Device]) -> PointerDevices {
 }
 
 /// Pops the devices libinput queued at seat assignment. Its fd turns readable
-/// only with the first input, and smithay's source acts only on its own
-/// registration token, so without input no device would be handled. Pop only:
+/// only with fd activity, and smithay's source acts only on its own
+/// registration token, so until then no device would be handled. Pop only:
 /// `dispatch` would read device fds and pull in real input this drops. The
-/// rest of the queue is dropped (a lid or tablet-mode switch's initial toggle,
-/// which driftwm does not handle, and a totem's initial proximity). Collected
-/// before handling, since configuring a device can queue events that belong
-/// to the source's first readiness.
+/// rest of the queue is dropped (initial lid/tablet-mode toggles and a totem's
+/// initial proximity and tip, none handled). Collected before handling, since
+/// configuring a device can queue events that belong to the source's first
+/// readiness.
 fn take_startup_devices(libinput: &mut Libinput) -> Vec<InputEvent<LibinputInputBackend>> {
     libinput
         .filter_map(|event| match event {
-            LibinputEvent::Device(DeviceEvent::Added(added)) => Some(InputEvent::DeviceAdded {
-                device: added.device(),
-            }),
+            LibinputEvent::Device(DeviceEvent::Added(added)) => {
+                let device = added.device();
+                // These bypass smithay's source and so its log line.
+                tracing::info!("New device {:?}", device.sysname());
+                Some(InputEvent::DeviceAdded { device })
+            }
             _ => None,
         })
         .collect()
