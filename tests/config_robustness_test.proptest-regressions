@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 47f3acda6ee159f8a8a1c8c414c024223b08c5bae10b045aa6a4f8419efffe9a # shrinks to kb = "[keybindings]\n", wr = "[[window_rules]]\napp_id = \"\"\nborder_color = \"#aсс0\"\n", out = "[[outputs]]\nname = \"OUT\"\n"

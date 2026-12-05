@@ -138,6 +138,10 @@ where
 
 pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
     let hex = s.strip_prefix('#')?;
+    // The slices below are byte offsets, which a multi-byte character straddles.
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         6 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -853,6 +857,16 @@ mod tests {
         assert_eq!(clamp_warn(f64::NAN, 0.0, 1.0, "x", &mut errors), 0.0);
         assert_eq!(non_negative(f64::NAN, "y", &mut errors), 0.0);
         assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn parse_color_rejects_non_ascii_rather_than_slicing_inside_a_character() {
+        // Six, six and eight bytes after the '#': each reaches a branch whose
+        // byte slices would land inside a multi-byte character.
+        for s in ["#a\u{441}\u{441}0", "#1€23", "#a€bbbb"] {
+            assert_eq!(parse_color(s), None, "input: {s}");
+        }
+        assert_eq!(parse_color("#aabbcc"), Some([0xaa, 0xbb, 0xcc, 0xff]));
     }
 
     #[test]

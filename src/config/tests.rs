@@ -366,6 +366,22 @@ fn non_finite_bookmark_seed_is_dropped_with_warning() {
 }
 
 #[test]
+fn a_non_ascii_colour_warns_and_keeps_the_default() {
+    let toml_str = "[decorations]\nborder_color = \"#a\u{441}\u{441}0\"\n";
+    let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    assert_eq!(
+        config.decorations.border_color,
+        DecorationConfig::default().border_color
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("invalid border_color color")),
+        "got: {warnings:?}"
+    );
+}
+
+#[test]
 fn deprecated_animate_blur_warns() {
     let toml_str = r#"
         [effects]

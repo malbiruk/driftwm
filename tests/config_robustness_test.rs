@@ -22,6 +22,8 @@ fn hostile_text() -> impl Strategy<Value = String> {
         Just(String::new()),
         prop::string::string_regex(r#"[A-Za-z0-9_*+/.^$?\\ -]{0,16}"#).unwrap(),
         Just("日本語".to_string()),
+        // A colour whose multi-byte characters straddle the hex slice offsets.
+        Just("#a\u{441}\u{441}0".to_string()),
         Just("mod+shift+q".to_string()),
         Just("(unterminated".to_string()),
     ]
