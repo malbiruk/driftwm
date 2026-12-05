@@ -2172,8 +2172,7 @@ fn apply_pending_mode_changes(
                     map.arrange();
                 }
                 // Resize fullscreen window (if any) to the new viewport.
-                let new_size =
-                    smithay::utils::Size::from((mode.size().0 as i32, mode.size().1 as i32));
+                let new_size = crate::state::output_logical_size(&surface.output);
                 data.resize_fullscreen_for_output(&surface.output, new_size);
                 data.render.remove_output(&name);
                 data.redraws_needed.insert(surface.output.clone());
