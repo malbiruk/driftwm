@@ -449,10 +449,17 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   unless `token` is its own, calls `context.dispatch()?` **once**, then pops
   every queued libinput event (`for event in &mut self.context`, which is
   `libinput_get_event` only, no I/O) and calls the callback once per event. It
-  always returns `Ok(PostAction::Continue)`. Registered `Interest::READ`,
-  `Mode::Level`; `reregister` takes a fresh token. Unknown kinds (tablet pad,
-  unknown switches) are dropped inside with a `trace!`; `SpecialEvent` is
-  `UnusedEvent`.
+  returns `Ok(PostAction::Continue)` unless `context.dispatch()` fails, whose
+  `io::Error` it returns. Registered `Interest::READ`, `Mode::Level`;
+  `reregister` takes `factory.token()` again, and calloop builds that factory
+  as `TokenFactory::new(reg_token)` (sub-id cleared), so the token has the
+  same value as at registration and one stored from an earlier
+  `process_events` stays valid. Tablet-pad events fall to a silent `_ => {}`
+  (~line 868); a `trace!` arm only catches sub-kinds smithay does not match,
+  in practice the legacy `PointerEvent::Axis` that libinput 1.19+ posts beside
+  the `Scroll*` events (`input` 0.10 with `libinput_1_19`). Event types
+  `input` 0.10 does not know never reach smithay (its iterator skips them).
+  Every switch toggle is delivered. `SpecialEvent` is `UnusedEvent`.
 - Because the iterator pops libinput's queue while the callback runs, events
   libinput queues *during* handling (a send-events change) are delivered in
   the same readiness. A wrapper that collects first must pass again to keep
@@ -483,6 +490,13 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   other sources and the `run` closure have had their turn. The token must be
   one the source accepts: for the libinput source, the token poll delivered
   to `process_events`. `LibinputBatches` (`src/backend/udev.rs`) uses this.
+  The synthetic event is dispatched in the same iteration: calloop's early
+  return for an interrupted zero-timeout poll cannot fire (polling's
+  `Poller::wait` retries `EINTR` itself); if it did, the event would stay
+  queued for the next dispatch, without the zero timeout. `before_sleep` runs
+  once per entry in calloop's lifecycle list, and each reregister adds
+  another entry (`sources/mod.rs` ~355), so it can run twice in one dispatch;
+  a `take()` makes the second call answer `None`.
 - `input` 0.10 `Device` equality compares the raw `libinput_device` pointer,
   so the device of an event and of its `DeviceRemoved` compare equal. The crate
   has no safe peek at libinput's queue (`libinput_next_event_type`).
