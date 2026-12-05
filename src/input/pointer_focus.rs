@@ -436,9 +436,9 @@ impl DriftWm {
     /// handler — one that did would leave the record describing the inner
     /// delivery while the outer one is what reached the wire.
     ///
-    /// Frame handling deliberately stays with the caller. Two sites group this
-    /// motion with a later `axis` or `relative_motion` under one frame, and a
-    /// frame emitted here would split those groups.
+    /// Frame handling deliberately stays with the caller. Several callers group
+    /// this motion with a later `axis` or `relative_motion` under one frame, and
+    /// a frame emitted here would split those groups.
     ///
     /// Callers pass the unfiltered pick: the pen's withholding applies here
     /// ([`Self::wl_pointer_under`]), so the record holds what it left.
