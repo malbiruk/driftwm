@@ -105,6 +105,27 @@ fn wlr_copy(
     buffer
 }
 
+/// [`wlr_copy`] through `copy_with_damage`, into a buffer of exactly the size
+/// the frame asked for.
+fn wlr_copy_with_damage(
+    f: &mut Fixture,
+    client: ClientId,
+    frame: &ZwlrScreencopyFrameV1,
+    record: &Record,
+) -> CaptureBuffer {
+    let (w, h, stride) = wlr_params(record);
+    let buffer = f.client(client).capture_buffer(
+        Format::Xrgb8888,
+        (w, h),
+        stride,
+        0,
+        (stride * h) as usize,
+        FILL,
+    );
+    frame.copy_with_damage(&buffer.buffer);
+    buffer
+}
+
 /// RGB of each pixel of a `w`x`h` little-endian xRGB/ARGB image inside `bytes`,
 /// row by row from `offset`, rows `stride` apart.
 fn rgb_pixels(bytes: &[u8], offset: usize, stride: usize, (w, h): (i32, i32)) -> Vec<[u8; 3]> {
@@ -324,6 +345,43 @@ fn an_ext_capture_follows_the_buffers_offset_and_stride() {
         slack_untouched(&bytes, offset, stride, (w, h)),
         "row padding and pool slack stay untouched"
     );
+
+    teardown(f, &output);
+}
+
+/// wlr `damage` answers `copy_with_damage` alone: a plain copy is told only
+/// that its frame is ready.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_wlr_frame_reports_damage_only_when_copied_with_damage() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("wlr damage") else {
+        return;
+    };
+    let name = output.name();
+
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (plain, plain_record) = f.client(client).wlr_capture(&globals, &name, None);
+    let (damaged, damaged_record) = f.client(client).wlr_capture(&globals, &name, None);
+    f.roundtrip(client);
+    let _plain_buffer = wlr_copy(&mut f, client, &plain, &plain_record, 0, 0);
+    let _damaged_buffer = wlr_copy_with_damage(&mut f, client, &damaged, &damaged_record);
+    f.roundtrip(client);
+    render_captures(&mut f, &output);
+    f.roundtrip(client);
+
+    let plain_seen = plain_record.lock().unwrap();
+    assert!(plain_seen.ready, "the plain copy completed");
+    assert_eq!(plain_seen.damage, None, "a plain copy gets no damage event");
+    let damaged_seen = damaged_record.lock().unwrap();
+    assert!(damaged_seen.ready, "the copy with damage completed");
+    assert_eq!(
+        damaged_seen.damage,
+        Some((0, 0, u32::from(OUTPUT.0), u32::from(OUTPUT.1))),
+        "a copy with damage is told the whole frame changed"
+    );
+    drop((plain_seen, damaged_seen));
 
     teardown(f, &output);
 }

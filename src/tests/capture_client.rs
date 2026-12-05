@@ -44,6 +44,8 @@ pub struct CaptureRecord {
     /// wlr `buffer` as (width, height, stride), or ext `buffer_size` with a
     /// stride of zero.
     pub shm: Option<(i32, i32, i32)>,
+    /// wlr `damage` as (x, y, width, height).
+    pub damage: Option<(u32, u32, u32, u32)>,
     pub ready: bool,
     /// The frame's timestamp: wlr `ready`, ext `presentation_time`.
     pub presented: Option<std::time::Duration>,
@@ -231,6 +233,12 @@ impl Dispatch<ZwlrScreencopyFrameV1, Record> for State {
                 height,
                 stride,
             } => record.shm = Some((width as i32, height as i32, stride as i32)),
+            zwlr_screencopy_frame_v1::Event::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => record.damage = Some((x, y, width, height)),
             zwlr_screencopy_frame_v1::Event::Ready {
                 tv_sec_hi,
                 tv_sec_lo,

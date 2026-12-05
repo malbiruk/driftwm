@@ -513,7 +513,7 @@ impl Screencopy {
         });
 
         let size = self.info.buffer_size;
-        if self.frame.version() >= 2 {
+        if self.with_damage {
             self.frame.damage(0, 0, size.w as u32, size.h as u32);
         }
 
