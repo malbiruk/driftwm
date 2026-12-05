@@ -2569,6 +2569,52 @@ fn a_pointer_window_move_in_the_zone_keeps_edge_panning_through_the_refresh() {
     }
 }
 
+/// A pinned window ignores the camera, so its move owns no pan: the pan the
+/// resting cursor armed stops under it as under any other grab.
+#[test]
+fn a_pinned_window_move_in_the_zone_stops_a_bare_cursor_pan() {
+    const KEY_LEFTALT: u32 = 56;
+    let mut f = Fixture::with_config(config(CURSOR_PAN_ON));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "pin", (400, 300));
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    origin_view(&mut f);
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((0, 300)),
+        true,
+    );
+    f.state().pin_window(&window).unwrap();
+    motion(&mut f, Point::from((50.0, 450.0)));
+    assert!(
+        frame_x_travel(&mut f) < 0.0,
+        "precondition: the resting cursor pans"
+    );
+
+    // The default `alt+left` moves the window under the cursor.
+    key_press(&mut f, KEY_LEFTALT);
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    let pointer = f.state().seat.get_pointer().unwrap();
+    assert_eq!(
+        pointer.with_grab(|_, grab| grab
+            .downcast_ref::<MoveGrab>()
+            .is_some_and(|m| !m.edge_pans())),
+        Some(true),
+        "test setup bug: the press must move the pinned window"
+    );
+    for frame in 0..3 {
+        assert_eq!(
+            frame_x_travel(&mut f),
+            0.0,
+            "frame {frame} of the pinned move moved the camera"
+        );
+    }
+
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    key_release(&mut f, KEY_LEFTALT);
+}
+
 #[test]
 fn a_touch_window_move_in_the_zone_keeps_edge_panning_through_the_refresh() {
     let mut f = touch_drag_held_in_the_left_edge_zone();

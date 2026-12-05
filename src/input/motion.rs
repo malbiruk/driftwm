@@ -495,8 +495,8 @@ impl DriftWm {
         self.refresh_cursor_edge_pan();
     }
 
-    /// Sets the bare-cursor edge-pan switch; the next refresh outside a window
-    /// move (one runs every frame and every pointer motion) arms or clears the
+    /// Sets the bare-cursor edge-pan switch; the next refresh outside a canvas
+    /// window move (one runs every frame and every pointer motion) arms or clears the
     /// pan. No refresh here: actions and reloads run inside touch-grab
     /// callbacks, which hold the touch handle's lock that the refresh's grab
     /// check takes.
@@ -528,19 +528,24 @@ impl DriftWm {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        let pointer_grab = pointer.with_grab(|_, grab| grab.is::<MoveGrab>());
-        let touch_grab = self
-            .seat
-            .get_touch()
-            .and_then(|touch| touch.with_grab(|_, grab| grab.is::<MoveGrab>()));
-        // A window move arms and clears the pan itself.
+        let pointer_grab = pointer.with_grab(|_, grab| {
+            grab.downcast_ref::<MoveGrab>()
+                .is_some_and(MoveGrab::edge_pans)
+        });
+        let touch_grab = self.seat.get_touch().and_then(|touch| {
+            touch.with_grab(|_, grab| {
+                grab.downcast_ref::<MoveGrab>()
+                    .is_some_and(MoveGrab::edge_pans)
+            })
+        });
+        // A canvas window move arms and clears the pan itself.
         if pointer_grab == Some(true) || touch_grab == Some(true) {
             return;
         }
         if pointer_grab.is_some() || touch_grab.is_some() || !self.cursor_edge_pan {
             // Anything still armed is the bare cursor's. Any other grab (a held
-            // click, a menu, a canvas drag) stops it, or it would slide the
-            // canvas on under the press until release.
+            // click, a menu, a canvas drag, a pinned window's move) stops it,
+            // or it would slide the canvas on under the press until release.
             let outputs: Vec<_> = self.space.outputs().cloned().collect();
             for o in outputs {
                 self.clear_edge_pan(&o);

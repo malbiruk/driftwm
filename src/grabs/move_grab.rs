@@ -174,6 +174,11 @@ impl MoveGrab {
         }
     }
 
+    /// Whether this move drives the edge pan: a pinned window ignores the camera.
+    pub fn edge_pans(&self) -> bool {
+        self.pinned_grab_offset.is_none()
+    }
+
     /// Determine the entry edge: the old output's layout center relative to the
     /// new output tells us which side the cursor entered from.
     fn entry_edge(old_output: &Output, new_output: &Output) -> Edge {
