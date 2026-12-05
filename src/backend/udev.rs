@@ -423,11 +423,12 @@ const _: () = assert!(
 
 /// Hands over each libinput drain whole, so a consumer sees a device's removal
 /// behind the releases libinput posts as it lets go of the device. The inner
-/// source must answer `PostAction::Continue`: a pass that found events drops its
-/// answer.
+/// source must answer `PostAction::Continue` (a pass that found events drops its
+/// answer) and act on its own token whatever the readiness, since a resumed turn
+/// carries none.
 struct LibinputBatches<S> {
     source: S,
-    /// Set when a wake used up its passes, for `before_sleep` to resume it.
+    /// Set when a call used up its passes, for `before_sleep` to resume it.
     resume: Option<Token>,
 }
 
@@ -2246,7 +2247,7 @@ mod tests {
 
     /// Stands in for libinput: a byte on the socket is a readiness, and each pass
     /// on its own token drains the queue whole.
-    struct StandIn {
+    struct FakeLibinput {
         fd: Generic<UnixStream>,
         queue: Rc<RefCell<VecDeque<u32>>>,
         /// Yields a fresh event on every pass: a device faster than handling.
@@ -2254,7 +2255,7 @@ mod tests {
         passes: Rc<Cell<usize>>,
     }
 
-    impl EventSource for StandIn {
+    impl EventSource for FakeLibinput {
         type Event = u32;
         type Metadata = ();
         type Ret = ();
@@ -2308,7 +2309,7 @@ mod tests {
         }
     }
 
-    struct Rig {
+    struct Harness {
         event_loop: EventLoop<'static, Vec<Vec<u32>>>,
         /// Kept open: a closed peer reads as a readiness.
         tx: UnixStream,
@@ -2318,7 +2319,7 @@ mod tests {
         batches: Vec<Vec<u32>>,
     }
 
-    impl Rig {
+    impl Harness {
         fn new() -> Self {
             Self::replying(|_| None)
         }
@@ -2330,7 +2331,9 @@ mod tests {
             let chatty: Rc<Cell<bool>> = Rc::default();
             let passes: Rc<Cell<usize>> = Rc::default();
             let source = LibinputBatches {
-                source: StandIn {
+                source: FakeLibinput {
+                    // Edge: the byte is never read, so a later dispatch sees no
+                    // readiness, as after libinput's dispatch drains its fd.
                     fd: Generic::new(rx, calloop::Interest::READ, calloop::Mode::Edge),
                     queue: queue.clone(),
                     chatty: chatty.clone(),
@@ -2363,7 +2366,7 @@ mod tests {
             self.tx.write_all(&[0]).unwrap();
         }
 
-        /// Runs one loop iteration and answers how many passes the stand-in made.
+        /// Returns how many passes the stand-in made.
         fn dispatch(&mut self) -> usize {
             self.passes.set(0);
             self.event_loop
@@ -2375,48 +2378,48 @@ mod tests {
 
     #[test]
     fn one_drain_arrives_as_one_batch_in_order() {
-        let mut rig = Rig::new();
-        rig.queue.borrow_mut().extend([1, 2, 3]);
-        rig.wake();
-        rig.dispatch();
-        assert_eq!(rig.batches, [vec![1, 2, 3]]);
+        let mut harness = Harness::new();
+        harness.queue.borrow_mut().extend([1, 2, 3]);
+        harness.wake();
+        harness.dispatch();
+        assert_eq!(harness.batches, [vec![1, 2, 3]]);
     }
 
     #[test]
     fn events_queued_while_handling_a_batch_arrive_in_the_same_dispatch() {
-        let mut rig = Rig::replying(|event| (event == 1).then_some(2));
-        rig.queue.borrow_mut().push_back(1);
-        rig.wake();
-        rig.dispatch();
-        assert_eq!(rig.batches, [vec![1], vec![2]]);
+        let mut harness = Harness::replying(|event| (event == 1).then_some(2));
+        harness.queue.borrow_mut().push_back(1);
+        harness.wake();
+        harness.dispatch();
+        assert_eq!(harness.batches, [vec![1], vec![2]]);
     }
 
     #[test]
     fn a_chatty_source_gets_two_passes_per_readiness() {
-        let mut rig = Rig::new();
-        rig.chatty.set(true);
-        rig.wake();
-        assert_eq!(rig.dispatch(), 2, "passes in the dispatch");
+        let mut harness = Harness::new();
+        harness.chatty.set(true);
+        harness.wake();
+        assert_eq!(harness.dispatch(), 2, "passes in the dispatch");
     }
 
     #[test]
     fn a_chatty_source_gets_another_turn_without_a_new_readiness() {
-        let mut rig = Rig::new();
-        rig.chatty.set(true);
-        rig.wake();
-        rig.dispatch();
-        assert_ne!(rig.dispatch(), 0, "passes in the next dispatch");
+        let mut harness = Harness::new();
+        harness.chatty.set(true);
+        harness.wake();
+        harness.dispatch();
+        assert_ne!(harness.dispatch(), 0, "passes in the next dispatch");
     }
 
     #[test]
     fn the_turns_stop_after_an_empty_pass() {
-        let mut rig = Rig::new();
-        rig.chatty.set(true);
-        rig.wake();
-        rig.dispatch();
-        rig.chatty.set(false);
-        let quieted = rig.dispatch();
-        let idle = rig.dispatch();
+        let mut harness = Harness::new();
+        harness.chatty.set(true);
+        harness.wake();
+        harness.dispatch();
+        harness.chatty.set(false);
+        let quieted = harness.dispatch();
+        let idle = harness.dispatch();
         assert_eq!(
             (quieted, idle),
             (1, 0),

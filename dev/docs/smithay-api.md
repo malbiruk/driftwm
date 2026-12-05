@@ -495,8 +495,8 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   `Poller::wait` retries `EINTR` itself); if it did, the event would stay
   queued for the next dispatch, without the zero timeout. `before_sleep` runs
   once per entry in calloop's lifecycle list, and each reregister adds
-  another entry (`sources/mod.rs` ~355), so it can run twice in one dispatch;
-  a `take()` makes the second call answer `None`.
+  another entry (`sources/mod.rs` ~355), so it can run more than once in one
+  dispatch; a `take()` makes every call after the first answer `None`.
 - `input` 0.10 `Device` equality compares the raw `libinput_device` pointer,
   so the device of an event and of its `DeviceRemoved` compare equal. The crate
   has no safe peek at libinput's queue (`libinput_next_event_type`).
