@@ -215,6 +215,131 @@ fn fullscreen_reassert_is_idempotent() {
     }
 }
 
+/// Map an 800x600 "fs" window and settle it. Returns the client surface and
+/// the window.
+fn map_fs(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+) -> (
+    wayland_client::protocol::wl_surface::WlSurface,
+    smithay::desktop::Window,
+) {
+    let surface = map_settled(f, id, "fs", (800, 600));
+    let window = window_by_app_id(f, "fs").unwrap();
+    (surface, window)
+}
+
+/// Make `window` fullscreen and adopt the fullscreen size.
+fn enter_fullscreen(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+    window: &smithay::desktop::Window,
+) {
+    f.client(id).window(surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, surface);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().stage.is_fullscreen(window),
+        "test setup bug: the window must be fullscreen"
+    );
+    f.client(id).window(surface).format_recent_configures();
+}
+
+/// Leave fullscreen and adopt the size the exit configures.
+fn leave_fullscreen(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) {
+    f.client(id).window(surface).unset_fullscreen();
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, surface);
+    f.double_roundtrip(id);
+}
+
+/// A maximize request on a fullscreen window is ignored: no fit runs under
+/// it, and the exit lands it windowed.
+#[test]
+fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (surface, window) = map_fs(&mut f, id);
+    enter_fullscreen(&mut f, id, &surface, &window);
+    let parked = f.state().stage.position_of(&window);
+
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(
+        !configures.contains("Maximized"),
+        "a fullscreen window must not be configured maximized, got:\n{configures}"
+    );
+    assert!(
+        !f.state().stage.is_fit(&window),
+        "no fit may run under the fullscreen"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&window),
+        parked,
+        "the parked window must not move"
+    );
+
+    leave_fullscreen(&mut f, id, &surface);
+    assert!(
+        !f.state().stage.is_fullscreen(&window) && !f.state().stage.is_fit(&window),
+        "the exit must land the window windowed"
+    );
+    assert!(
+        !client_sees_maximized(&mut f, id, &surface),
+        "the exit must not configure the window maximized"
+    );
+}
+
+/// An unmaximize request on a fit window gone fullscreen is ignored too:
+/// nothing moves, and the exit returns it to its fit.
+#[test]
+fn an_unmaximize_request_on_a_fullscreen_fit_window_is_ignored() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (surface, window) = map_fs(&mut f, id);
+    fit_and_settle(&mut f, &window, id, &surface);
+    assert!(
+        f.state().stage.is_fit(&window),
+        "test setup bug: the window must be fit"
+    );
+    enter_fullscreen(&mut f, id, &surface, &window);
+    let parked = f.state().stage.position_of(&window);
+
+    f.client(id).window(&surface).unset_maximized();
+    f.double_roundtrip(id);
+
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(
+        configures.lines().all(|line| line.contains("Fullscreen")),
+        "a fullscreen window must only be configured fullscreen, got:\n{configures}"
+    );
+    assert_eq!(
+        f.state().stage.position_of(&window),
+        parked,
+        "the parked window must not move"
+    );
+    assert!(
+        f.state().stage.is_fullscreen(&window),
+        "the window must stay fullscreen"
+    );
+
+    leave_fullscreen(&mut f, id, &surface);
+    assert!(
+        f.state().stage.is_fit(&window),
+        "the exit must return the window to its fit"
+    );
+}
+
 #[test]
 fn second_fullscreen_displaces_first() {
     let mut f = Fixture::new();
@@ -851,11 +976,14 @@ fn unfill_after_a_plain_fullscreen_exit_drops_the_stale_recenter() {
 /// equal-size branch must drop a recenter already owed, not merely skip
 /// inserting its own.
 ///
-/// No keybind is involved. A fit the client acks, then fullscreen — the entry
-/// saves the fit-era size. The client unmaximizes before acking the fullscreen
-/// configure, and that unfit is a differing-size exit, so it registers a
-/// recenter, aimed at the center of the *fullscreen* rect the window currently
-/// occupies. The client then unfullscreens, still without acking: the geometry
+/// A fit the client acks, then fullscreen — the entry saves the fit-era size.
+/// An unfit runs before the client acks the fullscreen configure, and that
+/// unfit is a differing-size exit, so it registers a recenter, aimed at the
+/// center of the *fullscreen* rect the window currently occupies. Bindings and
+/// maximize requests both skip a fullscreen window, so the unfit is called
+/// directly: the drop guards the exit should anything else come to owe a
+/// recenter across a fullscreen. The client then unfullscreens, still without
+/// acking: the geometry
 /// it commits is the fit-era size the entry saved, so the exit takes the
 /// equal-size branch and restores the position outright. Left untouched, the
 /// unfit's recenter survives, lies inert while the committed size is unchanged,
@@ -893,11 +1021,10 @@ fn fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport
         "precondition: fullscreen"
     );
 
-    // Unmaximize, still without acking. Fit membership survives fullscreen, so
-    // this runs a real unfit, and the pre-fit size it restores differs from the
+    // Unfit, still without acking. Fit membership survives fullscreen, so this
+    // runs a real unfit, and the pre-fit size it restores differs from the
     // fit-era geometry the client still commits — a recenter is left owed.
-    let cw = f.client(id).window(&surface);
-    cw.unset_maximized();
+    f.state().unfit_window(&window);
     f.double_roundtrip(id);
     let root = super::server_surface(&window);
     assert!(

@@ -567,7 +567,13 @@ impl DriftWm {
         }
     }
 
+    /// A client's (or a taskbar's) maximize request. Ignored for a fullscreen
+    /// window: its fit membership waits out the fullscreen, so a fit now would
+    /// run on the parked window under it.
     pub fn decoration_fit(&mut self, window: &Window) {
+        if self.is_window_fullscreen(window) {
+            return;
+        }
         if self.config.decoration_fit_snapped {
             self.fit_window_snapped(window);
         } else {
@@ -575,7 +581,12 @@ impl DriftWm {
         }
     }
 
+    /// The unmaximize counterpart of [`Self::decoration_fit`], ignored for a
+    /// fullscreen window alike.
     pub fn decoration_unfit(&mut self, window: &Window) {
+        if self.is_window_fullscreen(window) {
+            return;
+        }
         if self.config.decoration_fit_snapped {
             self.unfit_window_snapped(window);
         } else {
