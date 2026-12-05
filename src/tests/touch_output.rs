@@ -1,17 +1,16 @@
-//! Several touchscreens on one seat. Per-touchscreen output routing
-//! (`[[input.touch.devices]]`): a touchscreen is a display, so its touches
-//! must land on the output it overlays — and two touchscreens on two outputs
-//! must route independently, which the global `[input.touch] map_to_output`
-//! cannot express. The fake touchscreen's device name is what the entries
-//! match against; the real libinput tag and physical-size heuristics need no
-//! coverage here because a matched entry claims the device before any of them
-//! run.
+//! Per-touchscreen output routing (`[[input.touch.devices]]`). A touchscreen
+//! is a display, so its touches must land on the output it overlays — and two
+//! touchscreens on two outputs must route independently, which the global
+//! `[input.touch] map_to_output` cannot express. The fake touchscreen's device
+//! name is what the entries match against; the real libinput tag and
+//! physical-size heuristics need no coverage here because a matched entry
+//! claims the device before any of them run.
 //!
-//! And per-finger identity: libinput numbers slots per device, so two panels'
+//! Per-finger identity: libinput numbers slots per device, so two panels'
 //! first fingers both arrive as slot 0. Each finger holds a seat-wide slot from
-//! its down to its up, so neither panel's finger can steer, end, or be merged
-//! with the other's — and a cancel naming a finger whose slot is already
-//! released still ends the sequence.
+//! its down to its up, so neither panel's finger can steer, end, or merge with
+//! the other's; a cancel naming a finger whose slot is already released still
+//! ends the sequence.
 
 use std::time::Duration;
 
