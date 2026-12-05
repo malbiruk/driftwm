@@ -27,7 +27,7 @@ use super::client::{ClientId, ConstraintEvent};
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, trackpad_scroll,
 };
-use super::{Fixture, config, map_top_layer, map_window, window_by_app_id};
+use super::{Fixture, TICK, config, map_top_layer, map_window, window_by_app_id};
 use crate::state::{PointerOver, StageWindow};
 
 const SHADOW: Point<i32, Logical> = Point::new(26, 23);
@@ -880,6 +880,101 @@ fn a_scroll_pan_under_a_lock_sends_the_locked_client_no_motion() {
     );
 
     key_release(&mut f, KEY_LEFTMETA);
+}
+
+/// The "game" window pinned under the identity view, the pointer locked over
+/// its centre. A pin stays put on screen as the camera moves under it.
+fn locked_pinned_game(f: &mut Fixture, id: ClientId) -> ZwpLockedPointerV1 {
+    let (surface, _) = shadowed_window(f, id);
+    let window = window_by_app_id(f, "game").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((400, 200)),
+        false,
+    );
+    f.state().with_output_state(|os| {
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+    });
+    f.state().pin_window(&window).unwrap();
+    f.double_roundtrip(id);
+    let lock = lock_pointer_over(f, id, &surface);
+    assert_eq!(
+        f.state().pointer_over,
+        PointerOver::Pinned,
+        "test setup bug: the pointer must rest on the pin"
+    );
+    lock
+}
+
+#[test]
+fn a_scroll_pan_over_a_locked_pinned_window_keeps_the_lock_and_sends_no_motion() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let _lock = locked_pinned_game(&mut f, id);
+    key_press(&mut f, KEY_LEFTMETA);
+    f.double_roundtrip(id);
+    let camera = f.state().camera();
+    let constraint_events = f.client(id).state.constraint_events.len();
+    f.client(id).state.pointer_positions.clear();
+
+    trackpad_scroll(&mut f, &FakeDevice::touchpad());
+    f.double_roundtrip(id);
+
+    assert_ne!(
+        f.state().camera(),
+        camera,
+        "the scroll must pan the camera, or this scenario tests nothing"
+    );
+    assert_eq!(
+        f.client(id).state.pointer_positions,
+        Vec::new(),
+        "a pan under a lock must not reach the locked client as motion"
+    );
+    assert!(
+        f.state().pointer_constraint_locked(),
+        "the cursor is still over the pin, so its lock must hold"
+    );
+    assert_eq!(
+        f.client(id).state.constraint_events[constraint_events..],
+        [],
+        "the lock must hold through the pan without a release"
+    );
+
+    key_release(&mut f, KEY_LEFTMETA);
+}
+
+#[test]
+fn a_camera_flight_under_a_locked_pinned_window_keeps_the_lock() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let _lock = locked_pinned_game(&mut f, id);
+    let constraint_events = f.client(id).state.constraint_events.len();
+
+    f.state()
+        .with_output_state(|os| os.camera_target = Some(Point::from((600.0, 400.0))));
+    for _ in 0..20 {
+        f.state().tick_viewports(TICK);
+    }
+    f.double_roundtrip(id);
+
+    assert!(
+        f.state().camera().x > 300.0,
+        "the flight must carry the camera far, or this scenario tests nothing"
+    );
+    assert!(
+        f.state().pointer_constraint_locked(),
+        "the cursor is still over the pin, so its lock must hold"
+    );
+    assert_eq!(
+        f.client(id).state.constraint_events[constraint_events..],
+        [],
+        "the lock must hold through the flight without a release"
+    );
 }
 
 /// A cursor crossing from a subsurface onto its own toplevel has not left the

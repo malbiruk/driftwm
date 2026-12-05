@@ -211,10 +211,15 @@ impl DriftWm {
         if self.pointer_constraint_active() {
             // A camera warp can slide another surface under a screen-fixed
             // cursor, stranding input on a stale lock. Reactivates itself once
-            // the cursor returns.
+            // the cursor returns. Judged by the pull's own pick, the one that
+            // sees a pinned window; the cursor lands on `new_pos` either way,
+            // so the `pointer_over` the pick writes stands.
+            let screen_pos =
+                canvas::canvas_to_screen(CanvasPos(new_pos), self.camera(), self.zoom()).0;
+            let under = self.pointer_focus_under_pick(screen_pos, new_pos);
             let same_surface_under_cursor = pointer.current_focus().is_some_and(|current| {
-                self.focus_under(new_pos).is_some_and(|(under, _)| {
-                    if under == current {
+                under.as_ref().is_some_and(|(under, _)| {
+                    if *under == current {
                         return true;
                     }
                     let current_c = find_constraint(&current.0, &pointer).map(|(s, _)| s);
