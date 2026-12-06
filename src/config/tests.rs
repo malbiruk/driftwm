@@ -365,32 +365,58 @@ fn non_finite_bookmark_seed_is_dropped_with_warning() {
     );
 }
 
-/// TOML takes `inf` and `nan` as floats. Each of these keys falls back to its
-/// default rather than to 0, which turns several of them off.
+/// TOML takes `inf` and `nan` as floats. On these keys `inf` would send the
+/// camera, the zoom or a window to infinity, so every non-finite value falls
+/// back to the key's default rather than to 0, which turns several of them off.
 #[test]
 fn a_non_finite_number_warns_and_keeps_the_keys_default() {
     type Read = fn(&Config) -> f64;
     let defaults = Config::from_toml("").unwrap();
-    let keys: [(&str, &str, Read); 24] = [
+    let keys: [(&str, &str, Read); 12] = [
         ("navigation", "trackpad_speed", |c| c.trackpad_speed),
         ("navigation", "mouse_speed", |c| c.mouse_speed),
         ("navigation", "touch_speed", |c| c.touch_speed),
         ("navigation", "pan_step", |c| c.pan_step),
-        ("navigation.edge_pan", "zone", |c| c.edge_zone),
         ("navigation.edge_pan", "speed_min", |c| c.edge_pan_min),
         ("navigation.edge_pan", "speed_max", |c| c.edge_pan_max),
-        ("navigation.edge_pan", "cursor_zone", |c| {
-            c.edge_pan_cursor_zone
-        }),
         ("zoom", "trackpad_speed", |c| c.zoom_trackpad_speed),
         ("zoom", "touch_speed", |c| c.zoom_touch_speed),
-        ("zoom", "mouse_speed", |c| c.zoom_mouse_speed),
         ("zoom", "fit_padding", |c| c.zoom_fit_padding),
         ("snap", "gap", |c| c.snap_gap),
         ("snap", "outer_gap", |c| c.snap_outer_gap),
+        ("effects", "blur_strength", |c| c.effects.blur_strength),
+    ];
+    for (section, key, read) in keys {
+        for value in ["inf", "-inf", "nan"] {
+            let toml_str = format!("[{section}]\n{key} = {value}\n");
+            let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+            assert_eq!(read(&config), read(&defaults), "{section}.{key} = {value}");
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("{section}.{key} ")) && w.contains("finite")),
+                "{section}.{key} = {value}: got {warnings:?}"
+            );
+        }
+    }
+}
+
+/// On a threshold, a distance or the zoom step `inf` means "never" or
+/// "always" and harms nothing, so it loads as written; `nan` still takes the
+/// key's default.
+#[test]
+fn an_infinite_threshold_loads_as_written_and_nan_keeps_the_keys_default() {
+    type Read = fn(&Config) -> f64;
+    let defaults = Config::from_toml("").unwrap();
+    let keys: [(&str, &str, Read); 13] = [
+        ("navigation.edge_pan", "zone", |c| c.edge_zone),
+        ("navigation.edge_pan", "cursor_zone", |c| {
+            c.edge_pan_cursor_zone
+        }),
+        ("zoom", "step", |c| c.zoom_step),
+        ("zoom", "mouse_speed", |c| c.zoom_mouse_speed),
         ("snap", "distance", |c| c.snap_distance),
         ("snap", "break_force", |c| c.snap_break_force),
-        ("effects", "blur_strength", |c| c.effects.blur_strength),
         ("gestures", "swipe_threshold", |c| {
             c.gesture_thresholds.swipe_distance
         }),
@@ -412,25 +438,33 @@ fn a_non_finite_number_warns_and_keeps_the_keys_default() {
         ("touch", "tap_travel", |c| c.touch_thresholds.dead_zone_mm),
     ];
     for (section, key, read) in keys {
-        for value in ["inf", "-inf", "nan"] {
-            let toml_str = format!("[{section}]\n{key} = {value}\n");
-            let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
-            assert_eq!(read(&config), read(&defaults), "{section}.{key} = {value}");
-            assert!(
-                warnings
-                    .iter()
-                    .any(|w| w.contains(&format!("{section}.{key} ")) && w.contains("finite")),
-                "{section}.{key} = {value}: got {warnings:?}"
-            );
-        }
+        let load = |value: &str| {
+            Config::from_toml_collect(&format!("[{section}]\n{key} = {value}\n")).unwrap()
+        };
+
+        let (config, warnings) = load("inf");
+        assert_eq!(read(&config), f64::INFINITY, "{section}.{key} = inf");
+        assert!(
+            warnings.is_empty(),
+            "{section}.{key} = inf: got {warnings:?}"
+        );
+
+        let (config, warnings) = load("nan");
+        assert_eq!(read(&config), read(&defaults), "{section}.{key} = nan");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains(&format!("{section}.{key} "))),
+            "{section}.{key} = nan: got {warnings:?}"
+        );
     }
 }
 
 /// A zoom-in multiplies the zoom by the step, and the camera anchor then
 /// divides by the zoom.
 #[test]
-fn a_zoom_step_not_above_zero_or_not_finite_warns_and_keeps_the_default() {
-    for value in ["nan", "inf", "-inf", "0", "-2"] {
+fn a_zoom_step_not_above_zero_warns_and_keeps_the_default() {
+    for value in ["0", "-2", "-inf"] {
         let (config, warnings) =
             Config::from_toml_collect(&format!("[zoom]\nstep = {value}\n")).unwrap();
         assert_eq!(config.zoom_step, 1.1, "step = {value}");

@@ -25,10 +25,10 @@ use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
 use parse_helpers::{
-    Warnings, clamp_warn, collect_warn, finite_non_negative, non_negative, parse_backend_config,
-    parse_decoration_config, parse_effects_config, parse_focus_placement, parse_output_outline,
-    parse_output_rule, parse_pattern, parse_restore_windows, parse_window_rule,
-    positive_or_default,
+    Warnings, clamp_warn, collect_warn, finite_non_negative, non_negative, non_negative_or_inf,
+    parse_backend_config, parse_decoration_config, parse_effects_config, parse_focus_placement,
+    parse_output_outline, parse_output_rule, parse_pattern, parse_restore_windows,
+    parse_window_rule, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -888,19 +888,19 @@ impl Config {
         };
 
         let gesture_thresholds = GestureThresholds {
-            swipe_distance: finite_non_negative(
+            swipe_distance: non_negative_or_inf(
                 raw.gestures.swipe_threshold,
                 "gestures.swipe_threshold",
                 12.0,
                 &mut errors,
             ),
-            pinch_in_scale: finite_non_negative(
+            pinch_in_scale: non_negative_or_inf(
                 raw.gestures.pinch_in_threshold,
                 "gestures.pinch_in_threshold",
                 0.85,
                 &mut errors,
             ),
-            pinch_out_scale: finite_non_negative(
+            pinch_out_scale: non_negative_or_inf(
                 raw.gestures.pinch_out_threshold,
                 "gestures.pinch_out_threshold",
                 1.15,
@@ -921,13 +921,13 @@ impl Config {
                 fallback.swipe_distance_mm,
                 &mut errors,
             ),
-            pinch_in_scale: finite_non_negative(
+            pinch_in_scale: non_negative_or_inf(
                 raw.touch.pinch_in_threshold,
                 "touch.pinch_in_threshold",
                 fallback.pinch_in_scale,
                 &mut errors,
             ),
-            pinch_out_scale: finite_non_negative(
+            pinch_out_scale: non_negative_or_inf(
                 raw.touch.pinch_out_threshold,
                 "touch.pinch_out_threshold",
                 fallback.pinch_out_scale,
@@ -950,7 +950,7 @@ impl Config {
                 "touch.hold_time",
                 &mut errors,
             ) as u32,
-            dead_zone_mm: finite_non_negative(
+            dead_zone_mm: non_negative_or_inf(
                 raw.touch.tap_travel,
                 "touch.tap_travel",
                 fallback.dead_zone_mm,
@@ -1168,7 +1168,7 @@ impl Config {
                 "input.keyboard.repeat_rate",
                 &mut errors,
             ),
-            edge_zone: finite_non_negative(
+            edge_zone: non_negative_or_inf(
                 raw.navigation.edge_pan.zone,
                 "navigation.edge_pan.zone",
                 100.0,
@@ -1187,7 +1187,7 @@ impl Config {
                 &mut errors,
             ),
             edge_pan_cursor: raw.navigation.edge_pan.cursor_pan.unwrap_or(false),
-            edge_pan_cursor_zone: finite_non_negative(
+            edge_pan_cursor_zone: non_negative_or_inf(
                 raw.navigation.edge_pan.cursor_zone,
                 "navigation.edge_pan.cursor_zone",
                 20.0,
@@ -1211,7 +1211,7 @@ impl Config {
                 1.0,
                 &mut errors,
             ),
-            zoom_mouse_speed: finite_non_negative(
+            zoom_mouse_speed: non_negative_or_inf(
                 raw.zoom.mouse_speed,
                 "zoom.mouse_speed",
                 1.0,
@@ -1243,13 +1243,13 @@ impl Config {
                 12.0,
                 &mut errors,
             ),
-            snap_distance: finite_non_negative(
+            snap_distance: non_negative_or_inf(
                 raw.snap.distance,
                 "snap.distance",
                 24.0,
                 &mut errors,
             ),
-            snap_break_force: finite_non_negative(
+            snap_break_force: non_negative_or_inf(
                 raw.snap.break_force,
                 "snap.break_force",
                 32.0,

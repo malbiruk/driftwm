@@ -92,34 +92,33 @@ pub(super) fn unit_range_or_default(
     }
 }
 
-/// Validate a value the code goes on to *divide by*: reject non-finite and
-/// `<= 0` values back to `default` with a warning. Flooring at zero would be
-/// wrong here — zero isn't a hair trigger, it makes the ratio the value feeds
-/// infinite (or NaN at rest), and nothing measured against that ratio can ever
-/// win.
+/// Validate a value the code goes on to *divide by*: reject `<= 0`/NaN back to
+/// `default` with a warning. Flooring at zero would be wrong here — zero isn't a
+/// hair trigger, it makes the ratio the value feeds infinite (or NaN at rest),
+/// and nothing measured against that ratio can ever win. `inf` passes, as in
+/// [`non_negative_or_inf`].
 pub(super) fn positive_or_default(
     value: Option<f64>,
     field: &str,
     default: f64,
     errors: &mut Warnings,
 ) -> f64 {
-    let value = finite_or_default(value, field, default, errors);
-    if value <= 0.0 {
-        collect_warn(
-            errors,
-            format!("config: {field} {value} must be positive, using {default}"),
-        );
-        default
-    } else {
-        value
+    match value {
+        Some(v) if v <= 0.0 || v.is_nan() => {
+            collect_warn(
+                errors,
+                format!("config: {field} {v} must be positive, using {default}"),
+            );
+            default
+        }
+        other => other.unwrap_or(default),
     }
 }
 
 /// Reject `inf` and `nan`, which TOML accepts as floats, back to `default` with
 /// a warning, ahead of the key's own range check. A floor at zero alone would
-/// pass `inf` on, where it turns a position non-finite or a threshold
-/// unreachable, and turn `nan` and `-inf` into 0, which means "off" for several
-/// keys.
+/// pass `inf` on, where it sends the camera, the zoom or a window to infinity,
+/// and turn `nan` and `-inf` into 0, which means "off" for several keys.
 pub(super) fn finite_or_default(
     value: Option<f64>,
     field: &str,
@@ -160,7 +159,8 @@ where
     }
 }
 
-/// [`finite_or_default`], then [`non_negative`], under one key name.
+/// [`finite_or_default`], then [`non_negative`], under one key name. For a key
+/// whose `inf` would send the camera, the zoom or a window to infinity.
 pub(super) fn finite_non_negative(
     value: Option<f64>,
     field: &str,
@@ -172,6 +172,27 @@ pub(super) fn finite_non_negative(
         field,
         errors,
     )
+}
+
+/// [`non_negative`], with `nan` back to `default` and a warning rather than to
+/// 0. For a threshold or distance, where `inf` reads as "never" or "always" and
+/// passes.
+pub(super) fn non_negative_or_inf(
+    value: Option<f64>,
+    field: &str,
+    default: f64,
+    errors: &mut Warnings,
+) -> f64 {
+    match value {
+        Some(v) if v.is_nan() => {
+            collect_warn(
+                errors,
+                format!("config: {field} {v} is not a number, using {default}"),
+            );
+            default
+        }
+        other => non_negative(other.unwrap_or(default), field, errors),
+    }
 }
 
 pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
