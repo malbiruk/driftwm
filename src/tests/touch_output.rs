@@ -835,3 +835,59 @@ fn a_clients_touch_move_runs_on_the_fingers_output() {
     );
     touch_up_from(&mut f, &left, 0);
 }
+
+/// A second move request for the finger already moving the window leaves that
+/// move running: restarted from the window's moved position, it would carry
+/// the window the finger's travel so far twice.
+#[test]
+fn a_repeated_touch_move_request_moves_the_window_by_the_finger_once() {
+    let (mut f, out1, _out2) = two_panels();
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        Point::from((0, 0)),
+        false,
+    );
+    park(&out1, (0.0, 0.0), 1.0);
+    let left = left_panel();
+    let touch_moving = |f: &mut Fixture| {
+        f.state()
+            .seat
+            .get_touch()
+            .unwrap()
+            .with_grab(|_, g| g.is::<crate::grabs::MoveGrab>())
+            .unwrap_or(false)
+    };
+
+    touch_down_screen_from(&mut f, &left, pt(200.0, 150.0), 0, 1000);
+    // Past the holdback: the down is replayed to the app.
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    f.client(id).window(&surface).move_(1);
+    f.double_roundtrip(id);
+    assert!(
+        touch_moving(&mut f),
+        "test setup bug: the request must start a touch move"
+    );
+    touch_motion_screen_from(&mut f, &left, pt(260.0, 180.0), 0, 1050);
+
+    f.client(id).window(&surface).move_(1);
+    f.double_roundtrip(id);
+    assert!(
+        touch_moving(&mut f),
+        "the repeated request must leave the move running"
+    );
+    touch_motion_screen_from(&mut f, &left, pt(320.0, 210.0), 0, 1100);
+    for _ in 0..5 {
+        f.state().tick_viewports(super::TICK);
+    }
+
+    assert_eq!(
+        f.state().stage.position_of(&StageWindow::Client(window)),
+        Some(Point::from((120, 60))),
+        "the window moves by the finger's travel, once"
+    );
+    touch_up_from(&mut f, &left, 0);
+}

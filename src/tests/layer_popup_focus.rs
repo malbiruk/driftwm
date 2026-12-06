@@ -18,6 +18,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use super::client::{ClientId, LayerConfigureProps, TouchEvent};
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_to_screen, press, release, touch_down, touch_up,
+    wheel_notch_down,
 };
 use super::popups::{grow_popup, keyboard_enter_serial, open_grabbed_popup};
 use super::{
@@ -1662,7 +1663,7 @@ fn alt_drag(f: &mut Fixture, device: &FakeDevice, from: Point<f64, Logical>, by:
 
 /// A bare press on empty canvas starts a pan, which takes the pointer from an
 /// open tray menu. The menu goes with it: left open, nothing could dismiss it,
-/// and its grab chain would refuse every other client's menu.
+/// and its grab chain would refuse every other root's menu.
 #[test]
 fn a_canvas_pan_dismisses_an_open_tray_menu() {
     let mut f = Fixture::new();
@@ -1810,4 +1811,268 @@ fn a_windows_menu_opens_after_a_pan_dismissed_a_tray_menu() {
     f.client(bid).layer(&bar).layer_surface.destroy();
     f.double_roundtrip(wid);
     f.double_roundtrip(bid);
+}
+
+/// A point on the menu [`open_window_menu`] opens on the [`window_at_600_400`]
+/// window that lies over the window.
+const MENU_OVER_WINDOW: (f64, f64) = (650.0, 425.0);
+/// A point on the same menu where it overhangs bare canvas.
+const MENU_OVER_CANVAS: (f64, f64) = (540.0, 370.0);
+/// Bare canvas, clear of every window and menu these tests open.
+const OUTSIDE: (f64, f64) = (300.0, 800.0);
+
+/// Open a grabbed 200x100 menu on the window `surface`, centered on its
+/// top-left corner: on the [`window_at_600_400`] window it spans screen
+/// (500,350)-(700,450), a quarter of it over the window.
+fn open_window_menu(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    let menu = open_grabbed_popup(f, id, surface, 1);
+    grow_popup(f, id, &menu, (200, 100));
+    assert!(
+        menu_open(f, id, &menu)
+            && f.state()
+                .popup_grab
+                .as_ref()
+                .is_some_and(|g| g.has_keyboard_grab)
+            && f.client(id).popup(&menu).pending_configure.pos == (-100, -50),
+        "test setup bug: the menu must hold the grab, centered on the window's corner"
+    );
+    menu
+}
+
+fn menu_open(
+    f: &mut Fixture,
+    id: ClientId,
+    menu: &wayland_client::protocol::wl_surface::WlSurface,
+) -> bool {
+    !f.client(id).popup(menu).popup_done
+        && f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| !g.grab.has_ended())
+}
+
+fn click_at(f: &mut Fixture, device: &FakeDevice, at: (f64, f64)) {
+    pointer_to_screen(f, device, Point::from(at));
+    press(f, device, BTN_LEFT);
+    release(f, device, BTN_LEFT);
+}
+
+/// Presses inside a window's menu are the menu's, over the window and where
+/// the menu overhangs bare canvas alike: it stays open and its client gets
+/// each button.
+#[test]
+fn presses_inside_a_windows_menu_keep_it_open_and_reach_its_client() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, _window) = window_at_600_400(&mut f, id, "app");
+    let menu = open_window_menu(&mut f, id, &surface);
+
+    for at in [MENU_OVER_WINDOW, MENU_OVER_CANVAS] {
+        f.client(id).state.pointer_buttons.clear();
+        click_at(&mut f, &device, at);
+        f.double_roundtrip(id);
+        assert!(
+            menu_open(&mut f, id, &menu),
+            "a press at {at:?} inside the menu must keep it open"
+        );
+        assert_eq!(
+            f.client(id).state.pointer_buttons,
+            vec![(BTN_LEFT, 1), (BTN_LEFT, 0)],
+            "the menu's client must get the button pressed at {at:?}"
+        );
+    }
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// A press on the menu's own parent window goes to that client, which decides
+/// whether its menu closes: the compositor does not dismiss it.
+#[test]
+fn a_press_on_the_menus_parent_window_leaves_the_menu_to_its_client() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, _window) = window_at_600_400(&mut f, id, "app");
+    let menu = open_window_menu(&mut f, id, &surface);
+    f.client(id).state.pointer_buttons.clear();
+
+    click_at(&mut f, &device, (900.0, 600.0));
+    f.double_roundtrip(id);
+
+    assert!(
+        menu_open(&mut f, id, &menu),
+        "the compositor must not dismiss a menu over a press on its own parent"
+    );
+    assert_eq!(
+        f.client(id).state.pointer_buttons,
+        vec![(BTN_LEFT, 1), (BTN_LEFT, 0)],
+        "the parent's client must get the button"
+    );
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// Scrolling a window's menu, over the window or over bare canvas, scrolls
+/// the menu and leaves it open.
+#[test]
+fn scrolling_inside_a_windows_menu_keeps_it_open() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, _window) = window_at_600_400(&mut f, id, "app");
+    let menu = open_window_menu(&mut f, id, &surface);
+
+    for at in [MENU_OVER_WINDOW, MENU_OVER_CANVAS] {
+        f.client(id).state.pointer_axes.clear();
+        pointer_to_screen(&mut f, &device, Point::from(at));
+        wheel_notch_down(&mut f, &device);
+        f.double_roundtrip(id);
+        assert!(
+            menu_open(&mut f, id, &menu),
+            "a scroll at {at:?} inside the menu must keep it open"
+        );
+        assert!(
+            !f.client(id).state.pointer_axes.is_empty(),
+            "the menu's client must get the scroll at {at:?}"
+        );
+    }
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// A submenu opened from a click in its menu leaves both open, and a press
+/// outside them both closes both.
+#[test]
+fn a_submenu_opened_by_the_pointer_stays_open_until_a_press_outside_closes_both() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let (surface, _window) = window_at_600_400(&mut f, id, "app");
+    let menu = open_window_menu(&mut f, id, &surface);
+
+    click_at(&mut f, &device, MENU_OVER_WINDOW);
+    f.double_roundtrip(id);
+    let submenu = open_grabbed_popup(&mut f, id, &menu, 2);
+    grow_popup(&mut f, id, &submenu, (200, 100));
+    // Centered on the menu's corner (500,350), the submenu spans
+    // (400,300)-(600,400).
+    pointer_to_screen(&mut f, &device, Point::from((450.0, 320.0)));
+    f.double_roundtrip(id);
+    assert!(
+        menu_open(&mut f, id, &submenu) && !f.client(id).popup(&menu).popup_done,
+        "the submenu and its menu must both stay open"
+    );
+
+    click_at(&mut f, &device, OUTSIDE);
+    f.double_roundtrip(id);
+    assert!(
+        f.client(id).popup(&submenu).popup_done && f.client(id).popup(&menu).popup_done,
+        "a press outside must close the submenu and its menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "the grab must end with them"
+    );
+
+    f.client(id).popup(&submenu).destroy();
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// A pinned window's menu lives in screen space with it: a press inside keeps
+/// it, a press outside closes it.
+#[test]
+fn a_pinned_windows_menu_stays_open_for_a_press_inside_and_closes_for_one_outside() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "pin"
+pinned_to_screen = true
+size = [200, 150]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    let surface = map_window(&mut f, id, "pin", (200, 150));
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    let pin = f.state().stage.pin_of(&window).unwrap().screen_pos.to_f64();
+    let menu = open_window_menu(&mut f, id, &surface);
+    let window_and_menu = smithay::utils::Rectangle::<f64, Logical>::new(
+        pin - Point::from((100.0, 50.0)),
+        (300.0, 200.0).into(),
+    );
+    assert!(
+        !window_and_menu.contains(Point::from(OUTSIDE)),
+        "test setup bug: the outside point must miss the pinned window and its menu"
+    );
+
+    click_at(&mut f, &device, (pin.x + 50.0, pin.y + 25.0));
+    f.double_roundtrip(id);
+    assert!(
+        menu_open(&mut f, id, &menu),
+        "a press inside the pinned window's menu must keep it open"
+    );
+
+    click_at(&mut f, &device, OUTSIDE);
+    f.double_roundtrip(id);
+    assert!(
+        f.client(id).popup(&menu).popup_done && f.state().popup_grab.is_none(),
+        "a press outside must close the pinned window's menu"
+    );
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// The pointer crossing a window's menu and resting on another client's
+/// window, no button pressed, leaves the menu open.
+#[test]
+fn hovering_from_a_windows_menu_onto_another_clients_window_keeps_the_menu_open() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let other_id = f.add_client();
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+    map_window(&mut f, other_id, "other", (400, 300));
+    let other = window_by_app_id(&mut f, "other").unwrap();
+    let (surface, window) = window_at_600_400(&mut f, id, "app");
+    f.state().map_window(
+        crate::state::StageWindow::Client(other.clone()),
+        Point::from((1200, 400)),
+        false,
+    );
+    f.double_roundtrip(other_id);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&window)),
+        "test setup bug: the menu's window must hold the keyboard"
+    );
+    let menu = open_window_menu(&mut f, id, &surface);
+
+    pointer_to_screen(&mut f, &device, Point::from(MENU_OVER_CANVAS));
+    pointer_to_screen(&mut f, &device, Point::from(MENU_OVER_WINDOW));
+    pointer_to_screen(&mut f, &device, Point::from((1400.0, 550.0)));
+    f.double_roundtrip(id);
+    f.double_roundtrip(other_id);
+
+    assert!(
+        menu_open(&mut f, id, &menu),
+        "hovering onto another client's window must leave the menu open"
+    );
+
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
 }

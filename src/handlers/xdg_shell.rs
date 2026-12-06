@@ -113,8 +113,9 @@ impl XdgShellHandler for DriftWm {
         // smithay keeps one popup grab chain per seat and kills a client whose
         // grab doesn't extend the chain's topmost live popup, so a live popup
         // on another root wins quietly. `current_grab` skips destroyed popups
-        // and falls back to the root when none is left, as smithay's own check
-        // does after its cleanup, whether or not that root is still alive.
+        // and returns the root when none is left; smithay's own check accepts
+        // the grab then, once its cleanup finds no live popup, whether or not
+        // that root is still alive.
         let another_roots_chain = self.popup_grab.as_ref().is_some_and(|g| {
             g.root != root && g.grab.current_grab().is_some_and(|top| top.0 != g.root)
         });
