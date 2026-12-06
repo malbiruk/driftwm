@@ -286,11 +286,11 @@ the app set its own command by then). That window usually takes the stand-in's
 slot; one that is already fullscreen, pinned, a widget or a dialog gets them
 while the stand-in is dismissed. The activation token is still passed in the
 environment, and for apps that ignore it the `app_id` fallback still matches
-the new window, unless that is a dialog, a modal window or a widget. A window with no `.desktop` entry becomes a stand-in on its
-command alone, named by its `app_id`; one with neither closes for real. A
-session file entry whose command is empty (a hand edit) still restores its
-window, which then relaunches from its `.desktop` entry if it has one; the next
-save drops the empty command.
+the new window, unless that is a dialog, a modal window or a widget. A window
+with no `.desktop` entry becomes a stand-in on its command alone, named by its
+`app_id`; one with neither closes for real. A session file entry whose command
+is empty (a hand edit) still restores its window, which then relaunches from
+its `.desktop` entry if it has one; the next save drops the empty command.
 
 The command is run as you, from the compositor's environment — anything that can
 reach the IPC socket (mode `0600`) can already run commands through `exec`, so
