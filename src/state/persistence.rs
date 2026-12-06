@@ -423,8 +423,9 @@ impl DriftWm {
         ))
     }
 
-    /// Write viewport center + zoom to `$XDG_RUNTIME_DIR/driftwm/state` if changed.
-    /// Atomic: writes to .tmp then renames.
+    /// Broadcast a changed state to subscribers and write it to `state` in
+    /// `state_file.dir`, atomically: a `.tmp`, then a rename. With no directory
+    /// nothing is written, and the change is recorded as if it had been.
     pub fn write_state_file_if_dirty(&mut self) {
         // Subscribers get an event per rendered frame while something changes —
         // a client animating from snapshots (a minimap) can't work from the
@@ -713,7 +714,20 @@ fn per_output_camera_lines(
     )
 }
 
-pub fn state_file_dir() -> Option<std::path::PathBuf> {
+/// Where an instance on `backend` keeps its state file, under `runtime_dir`.
+/// Only the udev backend runs a session; a nested instance gets no directory,
+/// or it would overwrite the host session's file and delete it at exit.
+pub fn state_file_dir_for(
+    backend: &str,
+    runtime_dir: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    if backend != "udev" {
+        return None;
+    }
+    runtime_dir.map(|dir| dir.join("driftwm"))
+}
+
+fn state_file_dir() -> Option<std::path::PathBuf> {
     std::env::var("XDG_RUNTIME_DIR")
         .ok()
         .map(|d| std::path::PathBuf::from(d).join("driftwm"))
@@ -777,6 +791,21 @@ fn parse_per_output_state(content: &str) -> HashMap<String, (CameraSeed, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_udev_backend_keeps_a_state_file() {
+        let runtime = || Some(std::path::PathBuf::from("/run/user/1000"));
+        assert_eq!(
+            state_file_dir_for("udev", runtime()),
+            Some(std::path::PathBuf::from("/run/user/1000/driftwm"))
+        );
+        assert_eq!(
+            state_file_dir_for("winit", runtime()),
+            None,
+            "a nested instance must leave the session's file alone"
+        );
+        assert_eq!(state_file_dir_for("udev", None), None);
+    }
 
     #[test]
     fn layer_namespaces_cannot_forge_or_split_state_file_lines() {

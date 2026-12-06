@@ -186,13 +186,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None if backend_name == "udev" => driftwm::session::default_session_path(),
         None => None,
     };
-    // A nested instance would overwrite the host session's file and delete it
-    // at exit.
-    data.state_file.dir = if backend_name == "udev" {
-        state::state_file_dir()
-    } else {
-        None
-    };
+    data.state_file.dir = state::state_file_dir_for(
+        &backend_name,
+        std::env::var("XDG_RUNTIME_DIR")
+            .ok()
+            .map(std::path::PathBuf::from),
+    );
     data.load_session();
 
     // Initialize backend BEFORE setting WAYLAND_DISPLAY.

@@ -63,7 +63,7 @@ pub(crate) use layers::{
 pub use map_pending::MapPending;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
-pub use persistence::{StateFileBaseline, read_all_per_output_state, state_file_dir};
+pub use persistence::{StateFileBaseline, read_all_per_output_state, state_file_dir_for};
 pub use relaunch::{PendingRelaunch, RelaunchMarker};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};

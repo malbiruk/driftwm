@@ -1,6 +1,6 @@
-//! The state file belongs to the session: an instance with no directory for it
-//! (a nested one) writes and removes nothing, yet its `msg subscribe` clients
-//! still get their events, which the same writer feeds.
+//! The state file belongs to the session: only the udev backend gets a
+//! directory for it (`state_file_dir_for`). An instance without one still
+//! feeds its `msg subscribe` clients, which the same writer serves.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -75,23 +75,42 @@ fn the_state_file_is_written_and_removed_in_the_directory_it_is_given() {
     assert!(!state_dir.path().join("state").exists());
 }
 
+/// With nothing to write, the writer still records the change as written;
+/// otherwise its dirty checks never settle, and every pass past the throttle
+/// rebuilds the file's content.
 #[test]
-fn an_instance_with_no_state_directory_leaves_files_alone_and_still_feeds_subscribers() {
+fn an_instance_with_no_state_directory_records_each_change_and_still_feeds_subscribers() {
     let socket_dir = TempDir::new();
-    let session_dir = TempDir::new();
-    let session_file = session_dir.path().join("state");
-    std::fs::write(&session_file, "the host session's file").unwrap();
     let (mut f, mut subscriber) = subscribed_fixture(&socket_dir);
-    assert!(f.state().state_file.dir.is_none());
+    assert!(
+        f.state().state_file.dir.is_none(),
+        "precondition: no directory"
+    );
+    let output = f.state().active_output().unwrap().name();
+    let recorded = |f: &mut Fixture| {
+        f.state()
+            .state_file
+            .cameras
+            .get(&output)
+            .map(|&(camera, _)| camera)
+    };
+    let moved_to = Point::from((700.0, 400.0));
+    assert_ne!(
+        recorded(&mut f),
+        Some(moved_to),
+        "precondition: the camera is not recorded yet"
+    );
 
     change_state_and_write(&mut f);
-    assert!(lines_ready(&mut subscriber) >= 1, "subscriber got an event");
 
-    f.state().remove_state_file();
     assert_eq!(
-        std::fs::read_to_string(&session_file).unwrap(),
-        "the host session's file"
+        lines_ready(&mut subscriber),
+        1,
+        "the subscriber must get the change"
     );
-    let entries = std::fs::read_dir(session_dir.path()).unwrap().count();
-    assert_eq!(entries, 1, "no other file appeared");
+    assert_eq!(
+        recorded(&mut f),
+        Some(moved_to),
+        "the writer must record the camera as written"
+    );
 }
