@@ -180,18 +180,7 @@ pub(crate) fn set_gamma_for_crtc_legacy(
         }
         None => {
             // Legacy ioctl has no reset — fill an identity ramp manually.
-            // `len > 0` ensured above; we trust `len > 1` (any real LUT).
-            let mut buf = vec![0u16; len * 3];
-            let (r_buf, rest) = buf.split_at_mut(len);
-            let (g_buf, b_buf) = rest.split_at_mut(len);
-            let denom = len as u64 - 1;
-            for (i, ((r, g), b)) in zip(zip(r_buf, g_buf), b_buf).enumerate() {
-                let v = ((0xFFFFu64 * i as u64) / denom) as u16;
-                *r = v;
-                *g = v;
-                *b = v;
-            }
-            identity = buf;
+            identity = identity_ramp(len);
             &identity
         }
     };
@@ -201,4 +190,53 @@ pub(crate) fn set_gamma_for_crtc_legacy(
         .map_err(|e| tracing::warn!("legacy set_gamma failed: {e:?}"))
         .ok()?;
     Some(())
+}
+
+/// A linear ramp from 0 to 0xFFFF in each of three planar channels of `len`
+/// entries. A one-entry table holds only the 0.
+fn identity_ramp(len: usize) -> Vec<u16> {
+    let mut buf = vec![0u16; len * 3];
+    let (r_buf, rest) = buf.split_at_mut(len);
+    let (g_buf, b_buf) = rest.split_at_mut(len);
+    let denom = (len as u64).saturating_sub(1).max(1);
+    for (i, ((r, g), b)) in zip(zip(r_buf, g_buf), b_buf).enumerate() {
+        let v = ((0xFFFFu64 * i as u64) / denom) as u16;
+        *r = v;
+        *g = v;
+        *b = v;
+    }
+    buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identity_ramp;
+
+    fn channels(ramp: &[u16], len: usize) -> [&[u16]; 3] {
+        [&ramp[..len], &ramp[len..2 * len], &ramp[2 * len..]]
+    }
+
+    #[test]
+    fn a_one_entry_identity_ramp_does_not_panic() {
+        assert_eq!(identity_ramp(1), vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn a_two_entry_identity_ramp_spans_black_to_white() {
+        let ramp = identity_ramp(2);
+        for channel in channels(&ramp, 2) {
+            assert_eq!(channel, [0, 0xFFFF]);
+        }
+    }
+
+    #[test]
+    fn a_256_entry_identity_ramp_rises_from_black_to_white() {
+        let ramp = identity_ramp(256);
+        assert_eq!(ramp.len(), 256 * 3);
+        for channel in channels(&ramp, 256) {
+            assert_eq!(channel[0], 0);
+            assert_eq!(channel[255], 0xFFFF);
+            assert!(channel.windows(2).all(|w| w[0] <= w[1]));
+        }
+    }
 }
