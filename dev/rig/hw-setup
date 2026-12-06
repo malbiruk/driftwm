@@ -1,0 +1,856 @@
+#!/usr/bin/env bash
+# Sets up a machine for the rig's real-hardware target (`dev/rig/rig --hw`):
+# a test user that runs the build under test on a spare virtual terminal,
+# the unit that starts it there, and the sudo rules that let one user drive
+# it. Fedora only. Every file it installs is written from this script, so
+# reading it shows all of them; `plan` prints them and changes nothing.
+#
+# It runs as root, and a checkout is writable by its user, so never run it
+# from there. Copy it, read the copy, run the copy:
+#
+#   sudo install -o root -g root -m 0755 dev/rig/hw-setup /usr/local/sbin/driftwm-rig-setup
+#   less /usr/local/sbin/driftwm-rig-setup
+#   sudo driftwm-rig-setup install --for "$USER"
+#
+# dev/docs/rig.md has the rest.
+set -euo pipefail
+
+RIG_USER=driftrig
+RIG_HOME=/var/lib/driftwm-rig
+MARKER='driftwm rig test sessions'
+OPT=/opt/driftwm-rig
+BIN_DIR=$OPT/bin
+LOG_DIR=/var/log/driftwm-rig
+LIBEXEC=/usr/local/libexec/driftwm-rig
+# The test user's uid as install made it: remove and a later install know
+# the user by it, since its GECOS is the user's own to change.
+UID_RECORD=$LIBEXEC/uid
+RUN_DIR=/run/driftwm-rig
+UNIT=driftwm-rig.service
+UNIT_FILE=/etc/systemd/system/$UNIT
+WATCH_UNIT=driftwm-rig-watch.service
+WATCH_UNIT_FILE=/etc/systemd/system/$WATCH_UNIT
+SUDOERS=/etc/sudoers.d/driftwm-rig
+COPY=/usr/local/sbin/driftwm-rig-setup
+FCONTEXT="$BIN_DIR(/.*)?"
+SETUP_PACKAGES=(shadow-utils sudo acl kbd procps-ng util-linux systemd)
+SELINUX_PACKAGES=(libselinux-utils policycoreutils)
+RUN_PACKAGES=(grim alacritty foot jq python3-pytest iproute)
+
+PLAN=0
+FOR=
+VT=8
+SPAN=3h
+SPAN_SECONDS=
+
+die() {
+    echo "hw-setup: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'EOF'
+usage: hw-setup plan --for USER [--vt N] [--max-run SPAN]
+       hw-setup install --for USER [--vt N] [--max-run SPAN]
+       hw-setup remove
+
+  plan      print every action install would take and every file it would
+            write; changes nothing, needs no root
+  install   set up the test user driftrig, its unit on tty N (default 8) and
+            the sudo rules that let USER start, stop and drive it; a run
+            stops by itself after SPAN (default 3h)
+  remove    take all of it away again, and this copy of the script last
+            when nothing is left
+
+Run install and remove as root from a root-owned copy (see the top of this
+file); dev/docs/rig.md has the rest.
+EOF
+}
+
+text_session_pre() {
+    cat <<'EOF'
+#!/bin/bash
+# driftwm-rig: the unit's start step, as root. Switches the screen to the
+# rig's VT, but only away from the owner's session, a greeter or a login
+# prompt, and remembers where it came from. Usage: session-pre N OWNER
+set -euo pipefail
+N=$1
+OWNER=$2
+LOG=/var/log/driftwm-rig/driftwm.log
+RUN=/run/driftwm-rig
+
+# One log per run: this step's lines, the compositor's and the stop step's.
+# systemd opens the file again for each step, so the new one starts here.
+mv -f "$LOG" "$LOG.prev" 2>/dev/null || true
+exec >>"$LOG" 2>&1
+
+say() {
+    echo "session-pre: $*"
+    logger -t driftwm-rig "session-pre: $*" || true
+}
+
+refuse() {
+    say "refused: $*"
+    exit 1
+}
+
+foreground() {
+    local vt
+    vt=$(cat /sys/class/tty/tty0/active)
+    echo "${vt#tty}"
+}
+
+prop() {
+    loginctl show-session "$1" -p "$2" --value 2>/dev/null || true
+}
+
+if [[ -e $RUN || -L $RUN ]]; then
+    [[ -d $RUN && ! -L $RUN && $(stat -c %u "$RUN") == 0 ]] || refuse "$RUN is not a directory root owns"
+    chmod 0700 "$RUN"
+else
+    mkdir -m 0700 "$RUN"
+fi
+
+fg=$(foreground)
+[[ $fg != "$N" ]] || refuse "the rig's VT is already in front: a run was left over"
+
+prev=$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null || true)
+if [[ -n $prev && $(prop "$prev" VTNr) == "$fg" ]]; then
+    user=$(prop "$prev" Name)
+    class=$(prop "$prev" Class)
+    [[ $user == "$OWNER" || $class == greeter ]] ||
+        refuse "tty$fg shows a session of $user (class $class), neither $OWNER's nor a greeter"
+    say "tty$fg shows session $prev of $user (class $class)"
+else
+    prev=
+    systemctl -q is-active "getty@tty$fg.service" "autovt@tty$fg.service" ||
+        refuse "tty$fg shows neither a session of $OWNER, a greeter nor a login prompt"
+    say "tty$fg shows a login prompt"
+fi
+
+echo "$fg" >"$RUN/return-vt"
+say "switching from tty$fg to tty$N"
+timeout 10 chvt "$N"
+for ((i = 0; i < 100; i++)); do
+    if [[ -n $prev ]]; then
+        [[ $(prop "$prev" Active) == no ]] && break
+    else
+        [[ $(foreground) == "$N" ]] && break
+    fi
+    sleep 0.1
+done
+((i < 100)) || refuse "the session on tty$fg still shows as active 10 s after the switch"
+say "tty$N is in front"
+EOF
+}
+
+text_session_post() {
+    cat <<'EOF'
+#!/bin/bash
+# driftwm-rig: the unit's stop step, as root, on every exit path. Ends every
+# process of the test user, then gives the screen back to the VT the run
+# started from, but only while the rig's VT is still in front: whoever
+# switched away keeps the screen where they put it. systemd gives this step
+# the unit's stop timeout and then a TERM, so every wait is short, no step
+# stops the rest (a full log included), and a TERM goes straight to the
+# screen. Usage: session-post N
+set -uo pipefail
+N=$1
+RIG_USER=driftrig
+RUN=/run/driftwm-rig
+decided=0
+
+say() {
+    echo "session-post: $*" 2>/dev/null || true
+    logger -t driftwm-rig "session-post: $*" 2>/dev/null || true
+}
+
+alive() {
+    [[ -n $uid ]] && { pgrep -U "$uid" >/dev/null || pgrep -u "$uid" >/dev/null; }
+}
+
+# Children of the compositor outlive it, and one of them could hold a
+# device open into the next session on screen. A kill of -1 as the test
+# user reaches all of its processes at once, which a forking tree cannot
+# outrun; pkill catches what changed its uid.
+kill_all() {
+    local i
+    for ((i = 0; i < $1; i++)); do
+        alive || return 0
+        timeout 1 setpriv --reuid="$uid" --regid="$gid" --clear-groups /usr/bin/kill -KILL -1 2>/dev/null
+        pkill -KILL -U "$uid"
+        pkill -KILL -u "$uid"
+        sleep 0.1
+    done
+    alive && say "processes of $RIG_USER are left: $(pgrep -d ' ' -U "$uid")"
+    return 0
+}
+
+session_on_vt() {
+    local s
+    for s in $(timeout 1 loginctl show-user "$RIG_USER" -p Sessions --value 2>/dev/null || true); do
+        [[ $(timeout 1 loginctl show-session "$s" -p VTNr --value 2>/dev/null || true) == "$N" ]] && return 0
+    done
+    return 1
+}
+
+decide_vt() {
+    local fg back
+    ((decided)) && return 0
+    decided=1
+    fg=$(cat /sys/class/tty/tty0/active 2>/dev/null || true)
+    fg=${fg#tty}
+    back=$(cat "$RUN/return-vt" 2>/dev/null || true)
+    if [[ $fg != "$N" ]]; then
+        say "tty$fg is in front, not the rig's tty$N: leaving the screen there"
+    elif [[ $back =~ ^[0-9]+$ ]]; then
+        if timeout 1 chvt "$back"; then
+            say "switched back to tty$back"
+        else
+            say "switching back to tty$back failed"
+        fi
+    else
+        say "no VT to return to: leaving the screen on tty$N"
+    fi
+    rm -f "$RUN/return-vt"
+}
+
+trap 'say "out of time: deciding the screen now"; decide_vt; exit 0' TERM
+
+uid=$(id -u "$RIG_USER" 2>/dev/null)
+gid=$(id -g "$RIG_USER" 2>/dev/null)
+kill_all 15
+# The test user's session could have asked for these itself; either would
+# keep its processes running after the run.
+timeout 1 loginctl disable-linger "$RIG_USER" 2>/dev/null
+timeout 1 crontab -r -u "$RIG_USER" 2>/dev/null
+for ((i = 0; i < 15; i++)); do
+    session_on_vt || break
+    sleep 0.1
+done
+if ((i == 15)); then
+    say "the session of $RIG_USER on tty$N has not ended yet"
+fi
+kill_all 5
+decide_vt
+
+# The screen comes first; none of this holds a device. A file left in a
+# shared temporary directory, a setuid one too, would outlive the run; it
+# goes as the test user, so a planted link cannot point root anywhere.
+[[ -n $uid && -n $gid ]] || exit 0
+timeout 2 setpriv --reuid="$uid" --regid="$gid" --clear-groups /usr/bin/find \
+    /tmp /var/tmp /dev/shm /dev/mqueue -xdev -mindepth 1 -user "$uid" -delete 2>/dev/null
+if command -v atq >/dev/null; then
+    for job in $(timeout 2 atq 2>/dev/null | awk -v u="$RIG_USER" '$NF == u {print $1}'); do
+        timeout 2 atrm "$job"
+    done
+fi
+exit 0
+EOF
+}
+
+text_session_watch() {
+    cat <<'EOF'
+#!/bin/bash
+# driftwm-rig: runs beside each run, as root (driftwm-rig-watch.service,
+# which starts before the run and stops after it). Stops the run once the
+# foreground VT has left the rig's on two polls in a row, so a run nobody
+# drives any more cannot stay alive behind the desktop, and once it is 10 s
+# past its time limit. A build may push its stop timeout and its time limit
+# back for ever (EXTEND_TIMEOUT_USEC), so a stop that has not ended after
+# 8 s, whoever asked for it, ends with a SIGKILL of the build.
+# Usage: session-watch N MAX_SECONDS
+set -uo pipefail
+N=$1
+MAX=$2
+UNIT=driftwm-rig.service
+LOG=/var/log/driftwm-rig/driftwm.log
+seen=0 armed=0 off=0 stopped=0 stopping=0
+
+# Straight to the file, not through systemd's: the start step makes a new
+# log, which may be after this unit started.
+say() {
+    echo "session-watch: $*" >>"$LOG" 2>/dev/null || true
+    logger -t driftwm-rig "session-watch: $*" 2>/dev/null || true
+}
+
+stop_run() {
+    ((stopped)) && return
+    stopped=1
+    systemctl stop --no-block "$UNIT"
+    say "$1: stopping the run"
+}
+
+while sleep 0.5; do
+    state=$(systemctl show -p ActiveState --value "$UNIT" 2>/dev/null)
+    case $state in
+        inactive | failed)
+            # Before the run's start, this unit starts first.
+            ((seen)) && exit 0
+            continue
+            ;;
+        deactivating)
+            seen=1
+            if ((++stopping % 16 == 0)); then
+                systemctl kill --kill-whom=main --signal=SIGKILL "$UNIT" 2>/dev/null
+                say "the run has not stopped $((stopping / 2)) s after it was asked to: killed the build"
+            fi
+            continue
+            ;;
+    esac
+    seen=1 stopping=0
+    fg=$(cat /sys/class/tty/tty0/active 2>/dev/null)
+    fg=${fg#tty}
+    # Only once the start step has switched to the rig's VT.
+    if [[ $fg == "$N" ]]; then
+        armed=1 off=0
+    elif ((armed && ++off >= 2)); then
+        stop_run "tty$fg is in front, not the rig's tty$N"
+    fi
+    if ((SECONDS > MAX + 10)); then
+        stop_run "the run is past its time limit of $MAX s"
+    fi
+done
+EOF
+}
+
+text_unit() {
+    cat <<EOF
+[Unit]
+Description=driftwm rig test session on tty$VT
+After=systemd-user-sessions.service
+Wants=$WATCH_UNIT
+
+[Service]
+Type=notify
+User=$RIG_USER
+PAMName=login
+TTYPath=/dev/tty$VT
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+# Not the journal: its tag would be shared with a desktop session's own
+# driftwm, and the test user may not be able to read it.
+StandardOutput=append:$LOG_DIR/driftwm.log
+StandardError=inherit
+UtmpIdentifier=tty$VT
+UtmpMode=user
+# user-light: no user manager, so the test user's audio and Bluetooth
+# daemons never start and never take the owner's devices.
+# TRACY_ONLY_LOCALHOST: a profiled build listens on loopback only.
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user-light NO_COLOR=1 TRACY_ONLY_LOCALHOST=1
+TimeoutStartSec=60s
+# A hung build may ignore SIGTERM.
+TimeoutStopSec=5s
+RuntimeMaxSec=$SPAN
+ExecStartPre=+$LIBEXEC/session-pre $VT $FOR
+ExecStart=$BIN_DIR/driftwm --backend udev
+ExecStopPost=+$LIBEXEC/session-post $VT
+EOF
+}
+
+# A unit of its own, not a step of the session's: systemd hangs up the
+# session's TTY before every step it runs, which would end the compositor.
+# Before= the session, so a stop of the session ends before this one starts
+# to stop: the watcher outlives every stop and can end one that hangs.
+text_watch_unit() {
+    cat <<EOF
+[Unit]
+Description=Stop the driftwm rig test session once tty$VT leaves the screen
+BindsTo=$UNIT
+Before=$UNIT
+
+[Service]
+ExecStart=$LIBEXEC/session-watch $VT $SPAN_SECONDS
+EOF
+}
+
+text_sudoers() {
+    cat <<EOF
+# driftwm-rig-setup: $FOR drives the rig's test user; !pam_session keeps those commands out of logind, so its session ends with each run.
+Defaults>$RIG_USER !pam_session
+Defaults>$RIG_USER use_pty
+$FOR ALL=($RIG_USER) NOPASSWD: ALL
+$FOR ALL=(root) NOPASSWD: /usr/bin/systemctl start $UNIT, /usr/bin/systemctl stop $UNIT
+EOF
+}
+
+say() {
+    echo "$*"
+}
+
+ok() {
+    echo "ok        $*"
+}
+
+# act DESCRIPTION COMMAND...: run it, or in plan only say it.
+act() {
+    local what=$1
+    shift
+    if ((PLAN)); then
+        echo "would     $what"
+    else
+        echo "do        $what"
+        "$@"
+    fi
+}
+
+selinux_on() {
+    [[ -f /sys/fs/selinux/enforce ]]
+}
+
+owner_mode() {
+    stat -c '%U %a' "$1" 2>/dev/null
+}
+
+# put_file DEST MODE TEXT [CHECK]: write TEXT to DEST as root with MODE
+# through a temporary file beside it, which CHECK (given its path) must
+# accept first. Sets CHANGED to 0 when DEST already holds exactly that.
+put_file() {
+    local dest=$1 mode=$2 text=$3 check=${4-}
+    CHANGED=0
+    if [[ -f $dest && ! -L $dest && $(owner_mode "$dest") == "root ${mode#0}" ]] &&
+        printf '%s\n' "$text" | cmp -s - "$dest" 2>/dev/null; then
+        ok "$dest"
+        return 0
+    fi
+    CHANGED=1
+    if ((PLAN)); then
+        echo "would     write $dest (root, mode $mode):"
+        printf '%s\n' "$text" | sed 's/^/    | /'
+        return 0
+    fi
+    echo "do        write $dest (root, mode $mode)"
+    # A name with a dot in it: sudo skips such files in sudoers.d.
+    PUT_TMP=$(mktemp "$dest.XXXXXX")
+    trap 'rm -f -- "$PUT_TMP"' EXIT
+    trap 'exit 130' INT TERM HUP
+    printf '%s\n' "$text" >"$PUT_TMP"
+    chmod "$mode" "$PUT_TMP"
+    if [[ -n $check ]] && ! $check "$PUT_TMP"; then
+        die "$dest: the new file did not pass $check"
+    fi
+    # On disk before the rename, so a crash leaves the old file or the new.
+    sync -- "$PUT_TMP"
+    mv -f "$PUT_TMP" "$dest"
+    trap - EXIT INT TERM HUP
+}
+
+# The script runs as root, so neither it nor any directory above it may be
+# writable by anyone but root (or root's group): an edit would run as root.
+check_self() {
+    local path dir uid gid perm
+    path=$(readlink -f "${BASH_SOURCE[0]}")
+    dir=$path
+    while :; do
+        read -r uid gid perm < <(stat -c '%u %g %a' "$dir")
+        if [[ $uid != 0 ]] || ((8#$perm & 8#002)) || { ((8#$perm & 8#020)) && [[ $gid != 0 ]]; }; then
+            cat >&2 <<EOF
+hw-setup: refusing to run as root from $path: $dir is not root's alone.
+Copy the script to a root-owned place, read the copy, run the copy:
+
+  sudo install -o root -g root -m 0755 dev/rig/hw-setup $COPY
+  less $COPY
+  sudo $COPY $COMMAND${FOR:+ --for $FOR}
+EOF
+            exit 1
+        fi
+        [[ $dir == / ]] && break
+        dir=$(dirname "$dir")
+    done
+}
+
+check_root() {
+    ((EUID == 0)) || die "$COMMAND needs root: sudo $COPY $COMMAND ..."
+    local id
+    id=$(. /etc/os-release && echo "${ID-}")
+    [[ $id == fedora ]] || die "Fedora only (this is ${id:-an unknown system})"
+    check_self
+}
+
+nautovts() {
+    local n
+    n=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager NAutoVTs 2>/dev/null | cut -d' ' -f2)
+    [[ $n =~ ^[0-9]+$ ]] || die "cannot read logind's NAutoVTs"
+    echo "$n"
+}
+
+check_args() {
+    local pw uid auto s usecs
+    [[ -n $FOR ]] || die "give the user who drives the rig: --for USER"
+    [[ $FOR =~ ^[A-Za-z_][A-Za-z0-9._-]*$ ]] || die "--for: not a plain user name: $FOR"
+    pw=$(getent passwd "$FOR") || die "--for: no user $FOR"
+    uid=$(cut -d: -f3 <<<"$pw")
+    ((uid >= 1000)) || die "--for: $FOR has uid $uid; the rig is driven by a regular user (uid 1000 or above)"
+    [[ $VT =~ ^[0-9]+$ ]] || die "--vt: not a number: $VT"
+    auto=$(nautovts)
+    ((VT > auto && VT <= 63)) ||
+        die "--vt: $VT must be above logind's NAutoVTs ($auto), so no login prompt appears on it, and at most 63"
+    if systemctl -q is-active "$UNIT" 2>/dev/null; then
+        die "a rig run is up: rig --hw down first"
+    fi
+    for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+        [[ $(loginctl show-session "$s" -p VTNr --value 2>/dev/null) != "$VT" ]] ||
+            die "--vt: session $s sits on tty$VT: pick a free VT"
+    done
+    [[ $SPAN =~ ^[0-9][0-9a-z\ ]*$ ]] || die "--max-run: not a time span: $SPAN"
+    usecs=$(systemd-analyze timespan "$SPAN" 2>/dev/null | sed -n '2s/.*: *//p') ||
+        die "--max-run: not a time span: $SPAN"
+    [[ $usecs =~ ^[1-9][0-9]*$ ]] || die "--max-run: not a time span above zero: $SPAN"
+    SPAN_SECONDS=$(((usecs + 999999) / 1000000))
+}
+
+check_packages() {
+    local p missing=() setup_missing=()
+    local setup=("${SETUP_PACKAGES[@]}")
+    selinux_on && setup+=("${SELINUX_PACKAGES[@]}")
+    for p in "${setup[@]}"; do
+        rpm -q --quiet "$p" || setup_missing+=("$p")
+    done
+    for p in "${RUN_PACKAGES[@]}"; do
+        rpm -q --quiet "$p" || missing+=("$p")
+    done
+    missing=("${setup_missing[@]}" "${missing[@]}")
+    if ((${#missing[@]})); then
+        echo "missing   packages; install them with:"
+        echo "            sudo dnf install ${missing[*]}"
+    else
+        ok "packages"
+    fi
+    if ((${#setup_missing[@]})) && ! ((PLAN)); then
+        die "setup needs ${setup_missing[*]}"
+    fi
+    return 0
+}
+
+# The uid install recorded, when the record is root's.
+recorded_uid() {
+    [[ -f $UID_RECORD && ! -L $UID_RECORD && $(owner_mode "$UID_RECORD") == "root 644" ]] || return 0
+    sed -n '1{/^[0-9][0-9]*$/p}' "$UID_RECORD"
+}
+
+# ours PASSWD_LINE: whether the user is the one install made: by the
+# recorded uid, or without a record by the marker install gave it.
+ours() {
+    local uid gecos recorded
+    uid=$(cut -d: -f3 <<<"$1")
+    gecos=$(cut -d: -f5 <<<"$1")
+    recorded=$(recorded_uid)
+    if [[ -n $recorded ]]; then
+        [[ $uid == "$recorded" ]]
+    else
+        ((uid < 1000)) && [[ $gecos == "$MARKER" ]]
+    fi
+}
+
+setup_user() {
+    local pw uid shadow
+    if pw=$(getent passwd "$RIG_USER"); then
+        uid=$(cut -d: -f3 <<<"$pw")
+        ours "$pw" ||
+            die "a user $RIG_USER exists that this script did not make (uid $uid, '$(cut -d: -f5 <<<"$pw")'): refusing to touch it"
+        ok "user $RIG_USER (uid $uid)"
+    else
+        act "create the system user $RIG_USER (home $RIG_HOME, no login shell)" \
+            useradd --system --home-dir "$RIG_HOME" --create-home --shell /usr/sbin/nologin \
+            --user-group --comment "$MARKER" "$RIG_USER"
+    fi
+    if ! shadow=$(getent shadow "$RIG_USER" 2>/dev/null); then
+        echo "would     lock $RIG_USER's password unless it is locked, and clear any expiry"
+        return 0
+    fi
+    if [[ $(cut -d: -f2 <<<"$shadow") == '!'* ]]; then
+        ok "$RIG_USER's password is locked"
+    else
+        act "lock $RIG_USER's password" usermod -L "$RIG_USER"
+    fi
+    # A remove that stopped halfway leaves the account expired.
+    if [[ -n $(cut -d: -f8 <<<"$shadow") ]]; then
+        act "clear the expiry date of $RIG_USER" usermod -e '' "$RIG_USER"
+    fi
+}
+
+setup_dirs() {
+    if [[ -d $OPT && ! -L $OPT && $(owner_mode "$OPT") == "root 755" ]]; then
+        ok "$OPT"
+    else
+        [[ ! -L $OPT ]] || die "$OPT is a symlink: remove it first"
+        act "create $OPT (root, mode 0755)" install -d -o root -g root -m 0755 "$OPT"
+    fi
+    # The test user owns this one: root never writes, chmods or relabels
+    # inside it, where a planted link could redirect that.
+    if [[ -e $BIN_DIR || -L $BIN_DIR ]]; then
+        [[ -d $BIN_DIR && ! -L $BIN_DIR && $(stat -c %U "$BIN_DIR") == "$RIG_USER" ]] ||
+            die "$BIN_DIR exists but is not a directory $RIG_USER owns: remove it first"
+        ok "$BIN_DIR"
+    else
+        act "create $BIN_DIR ($RIG_USER, mode 0755)" \
+            install -d -o "$RIG_USER" -g "$RIG_USER" -m 0755 "$BIN_DIR"
+    fi
+    selinux_on || return 0
+    # A binary moved in keeps the label it was made with and fails with
+    # 203/EXEC; one written in the directory gets the directory's rule.
+    if [[ $(matchpathcon -n "$BIN_DIR/driftwm" 2>/dev/null | cut -d: -f3) == bin_t ]]; then
+        ok "SELinux labels $BIN_DIR/driftwm bin_t"
+    else
+        command -v semanage >/dev/null ||
+            die "SELinux would not label $BIN_DIR/driftwm bin_t, and adding the rule needs semanage: sudo dnf install policycoreutils-python-utils"
+        act "add the SELinux file-context rule bin_t for $FCONTEXT" \
+            semanage fcontext -a -t bin_t "$FCONTEXT"
+    fi
+    local dir want got
+    for dir in "$OPT" "$BIN_DIR"; do
+        want=$(matchpathcon -n "$dir" 2>/dev/null | cut -d: -f3 || true)
+        got=$(stat -c %C "$dir" 2>/dev/null | cut -d: -f3 || true)
+        if [[ -n $want && $got == "$want" ]]; then
+            ok "$dir labelled $want"
+        else
+            act "label $dir ${want:-as the policy says}" restorecon "$dir"
+        fi
+    done
+}
+
+acl_text() {
+    getfacl -cEp "$1" 2>/dev/null | sed '/^$/d' | sort
+}
+
+setup_logs() {
+    local want f
+    if [[ -d $LOG_DIR && ! -L $LOG_DIR && $(stat -c %U "$LOG_DIR") == root ]]; then
+        ok "$LOG_DIR"
+    else
+        [[ ! -L $LOG_DIR ]] || die "$LOG_DIR is a symlink: remove it first"
+        act "create $LOG_DIR (root, mode 0750)" install -d -o root -g root -m 0750 "$LOG_DIR"
+    fi
+    want=$(printf '%s\n' user::rwx "user:$FOR:r-x" group::r-x mask::r-x other::--- \
+        default:user::rw- "default:user:$FOR:r--" default:group::r-- default:mask::r-- \
+        default:other::--- | sort)
+    if [[ $(acl_text "$LOG_DIR") == "$want" ]]; then
+        ok "$LOG_DIR readable by $FOR"
+    else
+        act "let $FOR, and no one else but root, read $LOG_DIR" \
+            setfacl --set "u::rwx,u:$FOR:r-x,g::r-x,m::r-x,o::---,d:u::rw-,d:u:$FOR:r--,d:g::r--,d:m::r--,d:o::---" "$LOG_DIR"
+    fi
+    # Logs of runs from before a change of USER.
+    want=$(printf '%s\n' user::rw- "user:$FOR:r--" group::r-- mask::r-- other::--- | sort)
+    for f in "$LOG_DIR/driftwm.log" "$LOG_DIR/driftwm.log.prev"; do
+        [[ -f $f && ! -L $f ]] || continue
+        if [[ $(acl_text "$f") != "$want" ]]; then
+            act "let $FOR read $f" setfacl --set "u::rw-,u:$FOR:r--,g::r--,m::r--,o::---" "$f"
+        fi
+    done
+}
+
+setup_helpers() {
+    local uid
+    if [[ -d $LIBEXEC && ! -L $LIBEXEC && $(owner_mode "$LIBEXEC") == "root 755" ]]; then
+        ok "$LIBEXEC"
+    else
+        [[ ! -L $LIBEXEC ]] || die "$LIBEXEC is a symlink: remove it first"
+        act "create $LIBEXEC (root, mode 0755)" install -d -o root -g root -m 0755 "$LIBEXEC"
+    fi
+    put_file "$LIBEXEC/session-pre" 0755 "$(text_session_pre)"
+    put_file "$LIBEXEC/session-post" 0755 "$(text_session_post)"
+    put_file "$LIBEXEC/session-watch" 0755 "$(text_session_watch)"
+    if uid=$(id -u "$RIG_USER" 2>/dev/null); then
+        put_file "$UID_RECORD" 0644 "$uid"
+    else
+        echo "would     record the uid of $RIG_USER in $UID_RECORD"
+    fi
+}
+
+setup_units() {
+    local changed
+    put_file "$UNIT_FILE" 0644 "$(text_unit)"
+    changed=$CHANGED
+    put_file "$WATCH_UNIT_FILE" 0644 "$(text_watch_unit)"
+    if ((changed || CHANGED)); then
+        act "reload systemd's units" systemctl daemon-reload
+    fi
+}
+
+check_sudoers_file() {
+    visudo -cqf "$1"
+}
+
+setup_sudoers() {
+    local listing
+    put_file "$SUDOERS" 0440 "$(text_sudoers)" check_sudoers_file
+    ((PLAN)) && return
+    listing=$(runuser -u "$FOR" -- sudo -n -l 2>&1) || die "sudo -n -l as $FOR failed: $listing"
+    grep -qF "($RIG_USER) NOPASSWD: ALL" <<<"$listing" &&
+        grep -qF "/usr/bin/systemctl start $UNIT" <<<"$listing" &&
+        grep -qF "/usr/bin/systemctl stop $UNIT" <<<"$listing" &&
+        grep -qF '!pam_session' <<<"$listing" ||
+        die "sudo -n -l as $FOR does not list the rig's rules:"$'\n'"$listing"
+    ok "sudo -n -l as $FOR lists the rig's rules"
+}
+
+cmd_install() {
+    check_args
+    ((PLAN)) || check_root
+    check_packages
+    setup_user
+    setup_dirs
+    setup_logs
+    setup_helpers
+    setup_units
+    setup_sudoers
+    if ((PLAN)); then
+        echo "plan: nothing was changed"
+    else
+        echo "installed: the rig's test sessions run on tty$VT for at most $SPAN, driven by $FOR"
+    fi
+}
+
+cmd_remove() {
+    local pw= uid= gid= i left=0 d job
+    check_root
+    # First, so nothing can start a new run or a new process as the test
+    # user. A stop always: a run that is starting or stopping is not active.
+    if [[ -e $SUDOERS ]]; then
+        act "remove $SUDOERS" rm -f "$SUDOERS"
+    fi
+    if [[ $(systemctl show -p LoadState --value "$UNIT" "$WATCH_UNIT" 2>/dev/null) == *loaded* ]]; then
+        act "stop $UNIT and $WATCH_UNIT" timeout 30 systemctl stop "$UNIT" "$WATCH_UNIT" || true
+    fi
+    if pw=$(getent passwd "$RIG_USER"); then
+        uid=$(cut -d: -f3 <<<"$pw")
+        gid=$(cut -d: -f4 <<<"$pw")
+        ours "$pw" || die "a user $RIG_USER exists that this script did not make (uid $uid): refusing to touch it"
+        act "lock and expire $RIG_USER" usermod -L -e 1 "$RIG_USER"
+    else
+        # A remove that left something: its files are still the uid's.
+        uid=$(recorded_uid)
+        gid=$uid
+    fi
+    if [[ -n $uid ]]; then
+        for ((i = 0; i < 50; i++)); do
+            pgrep -U "$uid" >/dev/null || pgrep -u "$uid" >/dev/null || break
+            ((i == 0)) && say "do        kill every process of $RIG_USER"
+            # -1 as the test user reaches every one of them at once, which
+            # a forking tree cannot outrun; pkill, what changed its uid.
+            timeout 1 setpriv --reuid="$uid" --regid="$gid" --clear-groups /usr/bin/kill -KILL -1 2>/dev/null || true
+            pkill -KILL -U "$uid" || true
+            pkill -KILL -u "$uid" || true
+            sleep 0.1
+        done
+    fi
+    if [[ -n $pw ]]; then
+        if [[ -e /var/lib/systemd/linger/$RIG_USER ]]; then
+            act "disable linger for $RIG_USER" loginctl disable-linger "$RIG_USER" || true
+        fi
+        if command -v crontab >/dev/null && crontab -l -u "$RIG_USER" >/dev/null 2>&1; then
+            act "remove $RIG_USER's crontab" crontab -r -u "$RIG_USER"
+        fi
+        if command -v atq >/dev/null; then
+            for job in $(atq 2>/dev/null | awk -v u="$RIG_USER" '$NF == u {print $1}'); do
+                act "remove $RIG_USER's at job $job" atrm "$job" || true
+            done
+        fi
+    fi
+    if [[ -n $uid ]]; then
+        for i in m s q; do
+            for d in $(ipcs -"$i" 2>/dev/null | awk -v u="$RIG_USER" -v n="$uid" '$3 == u || $3 == n {print $2}'); do
+                act "remove the SysV IPC object -$i $d" ipcrm -"$i" "$d" || true
+            done
+        done
+        # Entry by entry, deepest first: a directory of the test user's may
+        # hold another user's files, and those stay.
+        for d in /tmp /var/tmp /dev/shm /dev/mqueue; do
+            [[ -d $d ]] || continue
+            find "$d" -xdev -mindepth 1 -depth -uid "$uid" -printf 'do        remove %p\n' -delete || true
+        done
+    fi
+    if [[ -n $pw ]]; then
+        act "delete the user $RIG_USER (uid $uid) and its home" userdel -r "$RIG_USER" || true
+    fi
+    if [[ -e $UNIT_FILE || -e $WATCH_UNIT_FILE ]]; then
+        act "remove $UNIT_FILE and $WATCH_UNIT_FILE" rm -f "$UNIT_FILE" "$WATCH_UNIT_FILE"
+        systemctl daemon-reload || true
+        systemctl reset-failed "$UNIT" "$WATCH_UNIT" 2>/dev/null || true
+    fi
+    # What an interrupted install left: put_file's temporary names.
+    for d in "$SUDOERS".?????? "$UNIT_FILE".?????? "$WATCH_UNIT_FILE".??????; do
+        if [[ -e $d || -L $d ]]; then
+            act "remove $d" rm -f -- "$d" || true
+        fi
+    done
+    for d in "$LOG_DIR" "$OPT" "$RUN_DIR"; do
+        if [[ -e $d || -L $d ]]; then
+            act "remove $d" rm -rf -- "$d" || true
+        fi
+    done
+    if command -v semanage >/dev/null && semanage fcontext -l -C 2>/dev/null | grep -qF "$FCONTEXT"; then
+        act "remove the SELinux file-context rule for $FCONTEXT" semanage fcontext -d "$FCONTEXT" || true
+    fi
+
+    gone() {
+        if eval "$2"; then
+            echo "gone      $1"
+        else
+            echo "LEFT      $1"
+            left=1
+        fi
+    }
+    echo "check:"
+    gone "user $RIG_USER" "! getent passwd $RIG_USER >/dev/null"
+    gone "group $RIG_USER" "! getent group $RIG_USER >/dev/null"
+    gone "$RIG_HOME" "[[ ! -e $RIG_HOME ]]"
+    if [[ -n $uid ]]; then
+        gone "processes of uid $uid" "! pgrep -U $uid >/dev/null && ! pgrep -u $uid >/dev/null"
+        gone "files of uid $uid in /tmp, /var/tmp, /dev/shm, /dev/mqueue" \
+            "[[ -z \$(find /tmp /var/tmp /dev/shm /dev/mqueue -xdev -uid $uid -print -quit 2>/dev/null) ]]"
+        gone "SysV IPC objects of $RIG_USER" "! ipcs -a 2>/dev/null | awk '\$3 == \"$RIG_USER\" || \$3 == \"$uid\"' | grep -q ."
+        if command -v atq >/dev/null; then
+            gone "at jobs of $RIG_USER" "! atq 2>/dev/null | awk '\$NF == \"$RIG_USER\"' | grep -q ."
+        fi
+    fi
+    gone "linger of $RIG_USER" "[[ ! -e /var/lib/systemd/linger/$RIG_USER ]]"
+    gone "$UNIT" "[[ ! -e $UNIT_FILE && \$(systemctl show -p LoadState --value $UNIT) == not-found ]]"
+    gone "$WATCH_UNIT" "[[ ! -e $WATCH_UNIT_FILE && \$(systemctl show -p LoadState --value $WATCH_UNIT) == not-found ]]"
+    gone "$SUDOERS" "[[ ! -e $SUDOERS ]]"
+    gone "temporary files of an interrupted install" "! compgen -G '$SUDOERS.??????' >/dev/null && ! compgen -G '$UNIT_FILE.??????' >/dev/null && ! compgen -G '$WATCH_UNIT_FILE.??????' >/dev/null"
+    for d in "$LOG_DIR" "$OPT" "$RUN_DIR"; do
+        gone "$d" "[[ ! -e $d && ! -L $d ]]"
+    done
+    if command -v semanage >/dev/null; then
+        gone "the file-context rule for $FCONTEXT" "! semanage fcontext -l -C 2>/dev/null | grep -qF '$FCONTEXT'"
+    fi
+    # Last, and only with nothing left: a second remove needs both, the
+    # helpers' directory for the uid it records.
+    if ((left)); then
+        echo "kept      $LIBEXEC and $COPY: deal with what is LEFT, then run remove again"
+        return 1
+    fi
+    for d in "$LIBEXEC" "$COPY"; do
+        if [[ -e $d || -L $d ]]; then
+            act "remove $d" rm -rf -- "$d" || true
+        fi
+        gone "$d" "[[ ! -e $d && ! -L $d ]]"
+    done
+    return "$left"
+}
+
+COMMAND=${1:-}
+(($#)) && shift
+while (($#)); do
+    case $1 in
+        --for) FOR=${2:?--for needs a user}; shift 2 ;;
+        --vt) VT=${2:?--vt needs a number}; shift 2 ;;
+        --max-run) SPAN=${2:?--max-run needs a time span}; shift 2 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+case $COMMAND in
+    plan) PLAN=1; cmd_install ;;
+    install) cmd_install ;;
+    remove)
+        [[ -z $FOR ]] || die "remove takes no --for"
+        cmd_remove
+        ;;
+    "" | -h | --help | help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

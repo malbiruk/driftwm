@@ -46,6 +46,8 @@ now_ms() {
 usage() {
     cat <<'EOF'
 usage: rig COMMAND [ARGS]
+       rig --hw COMMAND [ARGS]   the same on this machine's own hardware
+                                 (rig --hw help)
 
   doctor                     check KVM and every host tool
   provision                  download Fedora and bake the guest image (network)
@@ -752,6 +754,10 @@ main() {
         test) cmd_test "$@" ;;
         profile) cmd_profile "$@" ;;
         down) cmd_down "$@" ;;
+        --hw)
+            source "$RIG/hw.bash"
+            hw_main "$@"
+            ;;
         "" | -h | --help | help) usage ;;
         *) usage >&2; exit 2 ;;
     esac
