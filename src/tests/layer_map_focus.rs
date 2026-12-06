@@ -4,15 +4,16 @@
 //! the user can see it and no exclusive layer or higher claim outranks it; every
 //! other layer still waits for a click.
 
+use driftwm::config::BTN_LEFT;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::SERIAL_COUNTER;
+use smithay::utils::{Point, SERIAL_COUNTER};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::KeyboardInteractivity;
 
 use crate::state::FocusTarget;
 
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
-use super::input_backend::FakeDevice;
+use super::input_backend::{FakeDevice, click};
 use super::layer_hide_focus::{
     create_layer, drop_down, focused_window, hide, on_demand_panel, show,
 };
@@ -405,6 +406,44 @@ fn an_overlay_layer_mapping_takes_the_keyboard_from_a_top_layer_holding_it() {
         keyboard_focus(&mut f),
         Some(layer_root(&mut f, "launcher")),
         "a layer mapping over the one holding the keyboard takes it"
+    );
+}
+
+/// A canvas layer is drawn among the windows whatever layer it asked for, so
+/// the keyboard it holds goes to a screen layer mapping over the windows.
+#[test]
+fn a_top_layer_mapping_takes_the_keyboard_from_a_canvas_layer_that_asked_for_overlay() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+position = [600, 0]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    focused_window(&mut f, id);
+    map_layer(&mut f, id, "widget", on_demand_on(Layer::Overlay));
+    assert_eq!(
+        f.state().canvas_layers.len(),
+        1,
+        "test setup bug: the rule must place the layer on the canvas"
+    );
+    let canvas_layer = &f.state().canvas_layers[0];
+    let widget = canvas_layer.surface.wl_surface().clone();
+    let centre = canvas_layer.position.unwrap().to_f64() + Point::from((100.0, 75.0));
+    click(&mut f, &FakeDevice::mouse(), centre, BTN_LEFT);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(widget),
+        "test setup bug: the click must give the canvas layer the keyboard"
+    );
+
+    map_layer(&mut f, id, "panel", on_demand_on(Layer::Top));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "a top layer mapping must take the keyboard from a canvas layer"
     );
 }
 

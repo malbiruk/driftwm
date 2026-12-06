@@ -387,10 +387,18 @@ impl DriftWm {
         use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 
         let surface = layer.wl_surface();
-        let held_higher = self
-            .on_demand_layer_focus()
-            .and_then(|holder| self.find_layer(&holder.0))
-            .is_some_and(|holder| layer_rank(holder.layer()) > layer_rank(layer.layer()));
+        // Only a screen holder outranks: a canvas layer is drawn among the
+        // windows whatever layer it asked for.
+        let held_higher = self.on_demand_layer_focus().is_some_and(|holder| {
+            self.space.outputs().any(|output| {
+                smithay::desktop::layer_map_for_output(output)
+                    .layers()
+                    .any(|l| {
+                        l.wl_surface() == &holder.0
+                            && layer_rank(l.layer()) > layer_rank(layer.layer())
+                    })
+            })
+        });
         if matches!(layer.layer(), Layer::Top | Layer::Overlay)
             && layer.cached_state().keyboard_interactivity == KeyboardInteractivity::OnDemand
             && !self.session_lock.is_locked()
