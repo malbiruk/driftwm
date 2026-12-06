@@ -2188,7 +2188,7 @@ fn bare_cursor_at_a_fractional_scale_ramps_at_the_bare_right_edge() {
 /// A window drag held at x = 50 in the default 100 px zone pans at the drag's
 /// ramp: halfway in, 0.375 * 4 + 0.125 * 10 = 2.75 units (180 px/s each), leftwards.
 #[test]
-fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_60th() {
+fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_in_speed_units() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();

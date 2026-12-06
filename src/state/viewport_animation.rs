@@ -542,8 +542,8 @@ impl DriftWm {
     /// Edge auto-pan `output` during a window drag near its edges. The
     /// synthetic pointer motion keeps the cursor at the same screen position
     /// and lets the active MoveGrab reposition the window. The armed velocity
-    /// is in units of `EDGE_PAN_PX_PER_SEC_PER_UNIT`, so the step follows real time, not the
-    /// number of calls.
+    /// is in units of `EDGE_PAN_PX_PER_SEC_PER_UNIT`, so the step follows
+    /// real time, not the number of calls.
     fn tick_edge_pan_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let Some(velocity) = self.effective_edge_pan_velocity(output, Instant::now()) else {
             return;
