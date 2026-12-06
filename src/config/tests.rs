@@ -256,8 +256,8 @@ fn anchors_default_is_empty() {
 #[test]
 fn edge_pan_speed_defaults() {
     let config = Config::from_toml("").unwrap();
-    assert_eq!(config.edge_pan_min, 8.0);
-    assert_eq!(config.edge_pan_max, 20.0);
+    assert_eq!(config.edge_pan_min, 10.0);
+    assert_eq!(config.edge_pan_max, 30.0);
 }
 
 /// Each binding table wraps errors differently, so check the migration

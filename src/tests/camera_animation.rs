@@ -2090,9 +2090,9 @@ fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
     let at_edge = cursor_edge_pan_tick_at(0.0).abs();
     assert!(shallow > 0.0, "precondition: the cursor zone pans");
     assert!(shallow < at_edge, "{shallow} should be below {at_edge}");
-    // Depth 0.05 of the zone at the default min 8 / max 20: 0.05 * (8 + 12 * 0.05^2).
+    // Depth 0.05 of the zone at the default min 10 / max 30: 0.05 * (10 + 20 * 0.05^2).
     assert!(
-        (shallow - 0.4015 * TICK_60THS).abs() < 1e-9,
+        (shallow - 0.5025 * TICK_60THS).abs() < 1e-9,
         "shallow tick moved {shallow}"
     );
 }
@@ -2121,13 +2121,13 @@ fn cursor_edge_pan_tick_below_a_panel(pos: (f64, f64)) -> Point<f64, Logical> {
 }
 
 /// The cursor cannot push against a panel, so the whole band below it pans at
-/// `speed_max` (20 px per 1/60 s) wherever the cursor rests in it.
+/// `speed_max` (30 px per 1/60 s) wherever the cursor rests in it.
 #[test]
 fn bare_cursor_below_a_top_panel_pans_at_speed_max_across_the_band() {
     for y in [100.0, 101.0, 200.0, 299.0] {
         let moved = cursor_edge_pan_tick_below_a_panel((960.0, y));
         assert!(
-            approx(moved, Point::from((0.0, -20.0 * TICK_60THS)), 1e-9),
+            approx(moved, Point::from((0.0, -30.0 * TICK_60THS)), 1e-9),
             "at y {y} the camera moved {moved:?}"
         );
     }
@@ -2146,11 +2146,11 @@ fn bare_cursor_below_a_top_panel_still_ramps_at_the_bare_bottom_edge() {
     let shallow = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0 - 190.0));
     let at_edge = cursor_edge_pan_tick_below_a_panel((960.0, 1079.0));
     assert!(
-        approx(shallow, Point::from((0.0, 0.4015 * TICK_60THS)), 1e-9),
+        approx(shallow, Point::from((0.0, 0.5025 * TICK_60THS)), 1e-9),
         "shallow tick moved {shallow:?}"
     );
     assert!(
-        approx(at_edge, Point::from((0.0, 20.0 * TICK_60THS)), 1e-9),
+        approx(at_edge, Point::from((0.0, 30.0 * TICK_60THS)), 1e-9),
         "edge tick moved {at_edge:?}"
     );
 }
@@ -2176,13 +2176,13 @@ fn bare_cursor_at_a_fractional_scale_ramps_at_the_bare_right_edge() {
     f.state().tick_viewports(TICK);
     let moved = f.state().camera().x - before;
     assert!(
-        (moved - 0.4015 * TICK_60THS).abs() < 1e-9,
+        (moved - 0.5025 * TICK_60THS).abs() < 1e-9,
         "shallow tick moved {moved}"
     );
 }
 
 /// A window drag held at x = 50 in the default 100 px zone pans at the drag's
-/// ramp: halfway in, 0.375 * 8 + 0.125 * 20 = 5.5 px per 1/60 s, leftwards.
+/// ramp: halfway in, 0.375 * 10 + 0.125 * 30 = 7.5 px per 1/60 s, leftwards.
 #[test]
 fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_60th() {
     let mut f = Fixture::new();
@@ -2207,7 +2207,7 @@ fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_per_60th() {
     assert!(
         approx(
             Point::from((after.x - before.x, after.y - before.y)),
-            Point::from((-5.5 * TICK_60THS, 0.0)),
+            Point::from((-7.5 * TICK_60THS, 0.0)),
             1e-9
         ),
         "camera moved by ({}, {})",

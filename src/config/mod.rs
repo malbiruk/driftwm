@@ -1176,13 +1176,13 @@ impl Config {
             edge_pan_min: finite_non_negative(
                 raw.navigation.edge_pan.speed_min,
                 "navigation.edge_pan.speed_min",
-                8.0,
+                10.0,
                 &mut errors,
             ),
             edge_pan_max: finite_non_negative(
                 raw.navigation.edge_pan.speed_max,
                 "navigation.edge_pan.speed_max",
-                20.0,
+                30.0,
                 &mut errors,
             ),
             edge_pan_cursor: raw.navigation.edge_pan.cursor_pan.unwrap_or(false),
