@@ -637,9 +637,10 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             data.touch_state.holdback.is_some(),
         );
 
-        // smithay froze this slot's focus offset at down and ignores the focus
-        // passed to motion, so a screen-space target only gets correct coords if
-        // the delivered location is shifted into that same screen basis.
+        // smithay froze this slot's focus offset at down, and the inner
+        // handle's motion ignores the focus it is passed, so a screen-space
+        // target only gets correct coords if the delivered location is shifted
+        // into that same screen basis.
         let forward_location = match screen_delta {
             Some(delta) => screen + delta,
             None => event.location,

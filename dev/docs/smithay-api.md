@@ -206,6 +206,14 @@ tool.proximity_out(self, &tool::ProximityOutEvent { serial, time });
 - **The winit backend posts a `TouchCancel` after every lift**: a touch release arrives as motion + `TouchUp`, then winit's `PointerLeft` for the finger becomes a cancel naming the same id (`backend/winit/mod.rs`).
 - **libinput (1.30.3) cancels every touching slot before a device goes**: on unplug and on `libinput_suspend` alike it posts one `TOUCH_CANCEL` per touching slot, then a frame, then `DEVICE_REMOVED` (`fallback_return_to_neutral_state` in `evdev-fallback.c`). A finger still down when a device is re-added posts nothing at all until it lifts and lands again.
 
+### Touch drag-and-drop (rev `4cf0b620`)
+
+- **Admission is the serial alone.** `wl_data_device.start_drag` (`wayland/selection/data_device/device.rs`) admits a touch drag when `touch.has_grab(serial)`, an equality test against the serial `set_grab` stored (`input/touch/mod.rs`), and then calls `dnd_requested` with `GrabType::Touch`. It checks neither the start slot, nor how many fingers are down, nor whether the client is the grab's focus. A grab keeps its serial for its whole life, so a serial cited after its finger lifted still matches.
+- **The focus argument of `TouchHandle::motion` is the drop target.** `TouchInternal::motion` ignores it and delivers to the slot's stored focus; only `DnDGrab`'s touch `motion` (`input/dnd/grab.rs`) reads it, handing it to `update_focus`, which enters, moves over or leaves a `wl_data_device` target and sends `location - origin` as the surface-local point. With `None` nothing is ever entered, and the lift finds no target.
+- **The touch `DnDGrab` follows its start slot only.** `motion` and `up` of any other slot return at once, and `down` swallows every new finger, so a finger landing mid-drag reaches nobody. Its own finger's motion still goes to the origin through the inner handle (`touch_focus()` is `None` without the `xwayland` feature, and the stored focus wins anyway), so the origin keeps getting `wl_touch.motion`.
+- **The drag's own lift never reaches the origin.** `up` for the start slot sets `should_drop` and unsets the grab without `handle.up`: the origin gets no `wl_touch.up`, and `TouchInternal` keeps the slot focused on the origin until another `up` or a `down` on that slot.
+- **`dropped` and `cancelled` run under the input handle's mutex.** `unset` runs `drop` or `cancel`, which call `DndGrabHandler::dropped` / `cancelled`, and `unset` runs from inside a grab callback (the lift, `cancel`, a replacing `set_grab`) or from `unset_grab`, all with the touch handle's (for a pointer drag, the pointer's) inner mutex locked. Nothing they call may take that lock again: no `is_grabbed`, `with_grab`, `grab_start_data`, `set_grab`, `unset_grab`, `frame` or `cancel` on that handle.
+
 
 ### MemoryRenderBuffer
 Source: `src/backend/renderer/element/memory.rs`

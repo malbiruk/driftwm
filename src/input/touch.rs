@@ -15,7 +15,12 @@ use driftwm::window_ext::WindowExt;
 use smithay::{
     backend::input::{Device, Event, InputBackend, TouchEvent, TouchSlot},
     desktop::Window,
-    input::touch::{DownEvent, GrabStartData as TouchGrabStartData, MotionEvent, UpEvent},
+    input::{
+        dnd::DnDGrab,
+        touch::{
+            DownEvent, GrabStartData as TouchGrabStartData, MotionEvent, TouchHandle, UpEvent,
+        },
+    },
     output::Output,
     reexports::{
         calloop::{
@@ -24,6 +29,7 @@ use smithay::{
         },
         input::Device as LibinputDevice,
         wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::protocol::{wl_data_source::WlDataSource, wl_surface::WlSurface},
     },
     utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{compositor::get_parent, seat::WaylandFocus},
@@ -121,12 +127,13 @@ pub struct TouchState {
     /// re-processing them.
     pub replaying_holdback: bool,
     /// Slots whose `down` landed *after* the session locked — the only ones
-    /// whose motion/up may be forwarded while locked. `TouchHandle` routes by
-    /// its own stored per-slot focus and ignores the focus argument, so a finger
-    /// already down when the lock arrived would keep delivering to the window it
-    /// started on, and `cancel` cannot revoke it (it skips every slot whose last
-    /// event was already framed, which a resting finger's always is). Empty
-    /// outside a lock: the lock and unlock paths each clear it.
+    /// whose motion/up may be forwarded while locked. `TouchHandle` delivers to
+    /// its own stored per-slot focus (the focus argument only picks a drag's
+    /// drop target), so a finger already down when the lock arrived would keep
+    /// delivering to the window it started on, and `cancel` cannot revoke it
+    /// (it skips every slot whose last event was already framed, which a
+    /// resting finger's always is). Empty outside a lock: the lock and unlock
+    /// paths each clear it.
     ///
     /// A pre-lock finger is therefore dropped, not ended: the app never sees its
     /// touch point finish, and the slot keeps its stale focus until a later
@@ -997,9 +1004,19 @@ impl DriftWm {
 
         let touch = self.seat.get_touch().unwrap();
         if touch.is_grabbed() {
+            // A drag takes its drop target from the focus handed to the motion
+            // of its own finger. Every other grab, and every other finger of a
+            // drag, delivers to the focus its down stored.
+            let focus = if touch_drag_slot(&touch) == Some(slot) {
+                // Layers, pins and the fullscreen skip in the pick key on it.
+                self.focused_output = Some(output.clone());
+                self.pointer_focus_under(screen_pos, canvas_pos)
+            } else {
+                None
+            };
             touch.motion(
                 self,
-                None,
+                focus,
                 &MotionEvent {
                     slot,
                     location: canvas_pos,
@@ -1077,6 +1094,19 @@ impl DriftWm {
     pub fn on_touch_frame<I: InputBackend>(&mut self, _event: I::TouchFrameEvent) {
         self.frame_touch_if_owed();
     }
+}
+
+/// The slot a drag-and-drop holding the touch follows, if one does. Its source
+/// is a client's data source, or the origin surface for a drag that carries
+/// none.
+fn touch_drag_slot(touch: &TouchHandle<DriftWm>) -> Option<TouchSlot> {
+    touch
+        .with_grab(|_, grab| {
+            (grab.is::<DnDGrab<DriftWm, WlDataSource, FocusTarget>>()
+                || grab.is::<DnDGrab<DriftWm, WlSurface, FocusTarget>>())
+            .then(|| grab.start_data().slot)
+        })
+        .flatten()
 }
 
 /// Downcast a backend input device to the libinput device behind it, if any (the

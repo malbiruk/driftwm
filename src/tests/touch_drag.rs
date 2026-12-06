@@ -3,7 +3,8 @@
 //! the window gets its down only then; the serial it cites from that down must
 //! still be the one the touch grab holds, or no drag can start from a
 //! touchscreen. That serial outlives its finger, so a drag starts only while
-//! its finger is the one finger down, and never under a lock.
+//! its finger is the one finger down, and never under a lock. The drag offers
+//! itself to whatever lies under its finger.
 
 use std::time::Duration;
 
@@ -14,17 +15,24 @@ use smithay::input::touch::TouchDownGrab;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
-use super::client::{ClientId, DataSourceEvent, TouchEvent};
-use super::input_backend::{touch_down, touch_down_screen_at, touch_up};
+use super::client::{ClientId, DataDeviceEvent, DataSourceEvent, LayerConfigureProps, TouchEvent};
+use super::input_backend::{
+    FakeDevice, pointer_relative_motion, touch_down, touch_down_screen_at, touch_down_screen_from,
+    touch_motion, touch_motion_screen_from, touch_up,
+};
 use super::session_lock::confirm_lock;
-use super::{Fixture, map_window, park_view, window_by_app_id};
+use super::touch_output::{left_panel, two_panels};
+use super::{Fixture, config, map_window, park_view, window_by_app_id};
 use crate::grabs::TouchGestureGrab;
-use crate::state::{DriftWm, FocusTarget, StageWindow};
+use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
 const A_AT: Point<i32, Logical> = Point::new(100, 100);
 const B_AT: Point<i32, Logical> = Point::new(1000, 100);
 const ON_A: Point<f64, Logical> = Point::new(300.0, 250.0);
+const ON_B: Point<f64, Logical> = Point::new(1200.0, 250.0);
+const ON_CANVAS: Point<f64, Logical> = Point::new(700.0, 700.0);
 
 /// Two clients with a 400×300 window each, `a` at [`A_AT`] and `b` at
 /// [`B_AT`], both with a data device, under a camera that makes canvas and
@@ -33,6 +41,8 @@ struct Scene {
     f: Fixture,
     a: ClientId,
     a_surface: ClientSurface,
+    b: ClientId,
+    b_surface: ClientSurface,
 }
 
 fn scene(config: Config) -> Scene {
@@ -41,7 +51,7 @@ fn scene(config: Config) -> Scene {
     let a = f.add_client();
     let b = f.add_client();
     let a_surface = map_window(&mut f, a, "a", (400, 300));
-    map_window(&mut f, b, "b", (400, 300));
+    let b_surface = map_window(&mut f, b, "b", (400, 300));
     for (app_id, at) in [("a", A_AT), ("b", B_AT)] {
         let window = window_by_app_id(&mut f, app_id).unwrap();
         f.state().map_window(StageWindow::Client(window), at, false);
@@ -51,7 +61,19 @@ fn scene(config: Config) -> Scene {
         f.client(id).get_data_device();
         f.double_roundtrip(id);
     }
-    Scene { f, a, a_surface }
+    Scene {
+        f,
+        a,
+        a_surface,
+        b,
+        b_surface,
+    }
+}
+
+/// No finger-count tier bound at all, so a finger on a window reaches it at
+/// once instead of being held back.
+fn touch_unbound() -> Config {
+    config("[bindings]\ndisable_defaults = [\"touch\"]\n")
 }
 
 impl Scene {
@@ -82,6 +104,45 @@ impl Scene {
             .client(self.a)
             .start_drag_with_icon(&surface, Some(&icon), serial);
         self.f.roundtrip(self.a);
+    }
+
+    /// The finger in slot 0 moves to `to`. Two roundtrips for `b`, so its
+    /// answer to an `enter` is back before the next event.
+    fn finger_to(&mut self, to: Point<f64, Logical>) {
+        touch_motion(&mut self.f, to, 0);
+        self.f.state().frame_touch_if_owed();
+        self.f.double_roundtrip(self.b);
+    }
+
+    /// The finger in slot 0 lifts.
+    fn lift(&mut self) {
+        touch_up(&mut self.f, 0);
+        self.f.state().frame_touch_if_owed();
+        self.f.roundtrip(self.b);
+        self.f.roundtrip(self.a);
+    }
+
+    fn b_enter(&self) -> DataDeviceEvent {
+        DataDeviceEvent::Enter {
+            surface: self.b_surface.clone(),
+        }
+    }
+
+    /// Every `wl_data_device` enter, leave and drop `b` has received.
+    fn b_drag_events(&mut self) -> Vec<DataDeviceEvent> {
+        self.f.client(self.b).state.data_device_events.clone()
+    }
+
+    /// The drag is over: no touch grab is left, and no icon to draw.
+    fn assert_drag_over(&mut self) {
+        assert!(
+            !self.f.state().seat.get_touch().unwrap().is_grabbed(),
+            "no touch grab may outlive the drag"
+        );
+        assert!(
+            self.f.state().dnd_icon.is_none(),
+            "the drag's icon must go with it"
+        );
     }
 
     /// The drag `a` asked for was refused: its source is cancelled, its icon
@@ -130,18 +191,156 @@ fn slot(n: u32) -> TouchSlot {
 }
 
 #[test]
-fn a_held_back_finger_can_start_a_drag_once_its_down_is_sent() {
+fn a_held_back_finger_drags_from_one_window_and_drops_on_another() {
     let mut s = scene(Config::default());
     touch_down(&mut s.f, ON_A, 0);
     s.past_holdback();
     let serial = s.down_serial(0);
 
     s.start_drag(serial);
-
     assert_eq!(
         drag_slot(&mut s.f),
         Some(slot(0)),
         "the drag must start, following the finger"
+    );
+
+    s.finger_to(ON_B);
+    assert_eq!(
+        s.b_drag_events(),
+        [s.b_enter()],
+        "the window under the finger must be offered the drop"
+    );
+    assert!(
+        s.f.client(s.b).state.touch_events.is_empty(),
+        "the drag reaches it on wl_data_device alone, not on wl_touch: {:?}",
+        s.f.client(s.b).state.touch_events
+    );
+
+    s.lift();
+    let b_events = s.b_drag_events();
+    assert!(
+        b_events.contains(&DataDeviceEvent::Drop),
+        "the lift must drop onto the window under the finger: {b_events:?}"
+    );
+    assert_eq!(
+        s.f.client(s.a).state.data_source_events,
+        [DataSourceEvent::DropPerformed]
+    );
+    s.assert_drag_over();
+}
+
+/// With no gesture bound, nothing is held back and the serial matched before
+/// any of this; the drop target is what has to be found.
+#[test]
+fn a_finger_drags_and_drops_with_no_gesture_bound() {
+    let mut s = scene(touch_unbound());
+    touch_down(&mut s.f, ON_A, 0);
+    s.f.roundtrip(s.a);
+    let serial = s.down_serial(0);
+    s.start_drag(serial);
+
+    s.finger_to(ON_B);
+    s.lift();
+
+    assert_eq!(
+        s.b_drag_events(),
+        [s.b_enter(), DataDeviceEvent::Drop, DataDeviceEvent::Leave]
+    );
+    assert_eq!(
+        s.f.client(s.a).state.data_source_events,
+        [DataSourceEvent::DropPerformed]
+    );
+    s.assert_drag_over();
+}
+
+/// A target the finger left is not dropped on: the lift over bare canvas
+/// cancels the drag.
+#[test]
+fn a_drag_lifted_over_bare_canvas_is_cancelled() {
+    let mut s = scene(Config::default());
+    touch_down(&mut s.f, ON_A, 0);
+    s.past_holdback();
+    let serial = s.down_serial(0);
+    s.start_drag(serial);
+
+    s.finger_to(ON_B);
+    s.finger_to(ON_CANVAS);
+    s.lift();
+
+    assert_eq!(s.b_drag_events(), [s.b_enter(), DataDeviceEvent::Leave]);
+    assert_eq!(
+        s.f.client(s.a).state.data_source_events,
+        [DataSourceEvent::Cancelled]
+    );
+    s.assert_drag_over();
+}
+
+/// A bar is found by the output the pick runs for. The mouse took that to the
+/// other output mid-drag; the finger's own output must still be searched.
+#[test]
+fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
+    let (mut f, out1, out2) = two_panels();
+    let a = f.add_client();
+    let a_surface = map_window(&mut f, a, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), A_AT, false);
+    for (output, camera) in [(&out1, (0.0, 0.0)), (&out2, (10000.0, 10000.0))] {
+        let mut os = output_state(output);
+        os.camera = Point::from(camera);
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+    }
+    let bar = f.add_client();
+    f.double_roundtrip(bar);
+    let out1_wl = f.client(bar).output(&out1.name());
+    let layer = f
+        .client(bar)
+        .create_layer(Some(&out1_wl), zwlr_layer_shell_v1::Layer::Top, "bar");
+    let bar_surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        size: Some((400, 50)),
+        anchor: Some(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(bar);
+    let layer = f.client(bar).layer(&bar_surface);
+    layer.set_size(400, 50);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(bar);
+    for id in [a, bar] {
+        f.client(id).get_data_device();
+        f.double_roundtrip(id);
+    }
+    let left = left_panel();
+
+    touch_down_screen_from(&mut f, &left, ON_A, 0, 1000);
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    f.roundtrip(a);
+    let serial = f.client(a).state.touch_down_serials[0].1;
+    f.client(a).start_drag(&a_surface, serial);
+    f.roundtrip(a);
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((2500.0, 0.0)));
+    assert_eq!(
+        f.state().focused_output.as_ref(),
+        Some(&out2),
+        "precondition: the mouse took the focused output to the other panel"
+    );
+
+    touch_motion_screen_from(&mut f, &left, Point::from((200.0, 25.0)), 0, 1100);
+    f.state().frame_touch_if_owed();
+    f.double_roundtrip(bar);
+
+    assert_eq!(
+        f.client(bar).state.data_device_events,
+        [DataDeviceEvent::Enter {
+            surface: bar_surface
+        }],
+        "the bar under the finger must be offered the drop"
     );
 }
 
