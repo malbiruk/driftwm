@@ -2562,3 +2562,77 @@ fn the_lock_surface_for_a_monitor_plugged_in_after_the_last_one_left_takes_the_k
 
     assert_eq!(keyboard_focus(&mut f), Some(new_prompt));
 }
+
+/// Unplugging the active monitor under a lock hands the keyboard to the lock
+/// surface on the monitor that is active afterwards, the one the pointer moved
+/// to, not to any other survivor's.
+#[test]
+fn unplugging_the_active_monitor_under_a_lock_hands_the_keyboard_to_the_next_active_one() {
+    // The lock surfaces sit in a hash map, so a pick of whichever entry comes
+    // first lands on the right one in some runs; fresh maps, each seeded
+    // anew, keep that from passing by chance.
+    for _ in 0..8 {
+        unplug_the_active_monitor_under_a_lock();
+    }
+}
+
+fn unplug_the_active_monitor_under_a_lock() {
+    let mut f = Fixture::new();
+    // The lock is never released, so its surfaces stay recorded.
+    f.skip_baseline_check();
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let out3 = f.add_output(3, (1920, 1080));
+    f.state().focused_output = Some(out2.clone());
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    let leaving = confirm_lock(&mut f, locker, &out2);
+    confirm_lock(&mut f, locker, &out1);
+    confirm_lock(&mut f, locker, &out3);
+    assert_eq!(
+        f.state().active_output(),
+        Some(out2.clone()),
+        "precondition: the leaving monitor is the active one"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(leaving),
+        "precondition: the leaving monitor's lock surface has the keyboard"
+    );
+
+    f.remove_output(&out2);
+
+    let active = f.state().active_output().unwrap();
+    let prompt = f.state().lock_surfaces[&active].wl_surface().clone();
+    assert_eq!(keyboard_focus(&mut f), Some(prompt));
+}
+
+/// An unplug before the lock has entered `Locked` hands out no keyboard: none of
+/// the lock surfaces it could pick has committed yet.
+#[test]
+fn an_unplug_before_the_lock_is_entered_leaves_the_keyboard_unset() {
+    let mut f = Fixture::new();
+    // The lock is never released, so its surfaces stay recorded.
+    f.skip_baseline_check();
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    for output in [&out1, &out2] {
+        let wl_output = f.client(locker).output(&output.name());
+        f.client(locker).create_lock_surface(&wl_output);
+    }
+    f.roundtrip(locker);
+    assert!(
+        matches!(f.state().session_lock, SessionLock::Pending { .. }),
+        "precondition: no lock surface has committed, so the lock is pending"
+    );
+    assert_eq!(f.state().lock_surfaces.len(), 2);
+    assert_eq!(keyboard_focus(&mut f), None, "precondition");
+
+    f.remove_output(&out2);
+
+    assert_eq!(keyboard_focus(&mut f), None);
+}

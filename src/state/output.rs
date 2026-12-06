@@ -12,8 +12,8 @@ use driftwm::stage::StageElement;
 #[cfg(test)]
 use super::OutputState;
 use super::{
-    CameraSeed, DriftWm, StageWindow, canvas_render_loc, init_output_state, output_logical_size,
-    output_state,
+    CameraSeed, DriftWm, SessionLock, StageWindow, canvas_render_loc, init_output_state,
+    output_logical_size, output_state,
 };
 
 impl DriftWm {
@@ -328,16 +328,6 @@ impl DriftWm {
         self.hold_view_for_reconnect(output);
         self.render.remove_output(&output.name());
         self.lock_surfaces.remove(output);
-        if self.session_lock.is_locked() {
-            // The keyboard may be on the lock surface just dropped; re-derived
-            // after the drop so that surface cannot be the pick.
-            self.focus_lock_surface();
-        } else if menu_dismissed {
-            // The torn-down grab left the keyboard where it was, so the pointer
-            // unset had none to hand back.
-            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            self.update_keyboard_focus(serial);
-        }
         self.redraws_needed.remove(output);
         self.stop_awaiting_lock_frame(output);
 
@@ -390,6 +380,24 @@ impl DriftWm {
                         ));
                         self.warp_pointer(center);
                     }
+                }
+            }
+        }
+
+        // Last, so neither this output's lock surface nor the active output
+        // still naming this one can steer the pick.
+        match self.session_lock {
+            // The keyboard may be on the lock surface just dropped.
+            SessionLock::Locked { .. } => self.focus_lock_surface(),
+            // Hands out no keyboard, as a lock-surface commit before `Locked`
+            // does not: entering `Locked` hands it out.
+            SessionLock::Pending { .. } => {}
+            SessionLock::Unlocked => {
+                if menu_dismissed {
+                    // The torn-down grab left the keyboard where it was, so the
+                    // pointer unset had none to hand back.
+                    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                    self.update_keyboard_focus(serial);
                 }
             }
         }
