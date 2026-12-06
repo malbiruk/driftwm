@@ -6,6 +6,7 @@
 //! its finger is the one finger down, and never under a lock. The drag offers
 //! itself to whatever lies under its finger, and its icon is drawn there.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use driftwm::config::{BTN_LEFT, Config};
@@ -85,12 +86,12 @@ impl Scene {
         self.f.roundtrip(self.a);
     }
 
-    /// The serial `a` got with the down of touch point `id`.
+    /// The serial `a` got with the latest down of touch point `id`.
     fn down_serial(&mut self, id: i32) -> u32 {
         let serials = &self.f.client(self.a).state.touch_down_serials;
         serials
             .iter()
-            .find(|(down, _)| *down == id)
+            .rfind(|(down, _)| *down == id)
             .map(|&(_, serial)| serial)
             .unwrap_or_else(|| {
                 panic!("precondition: a got no down for touch point {id}: {serials:?}")
@@ -274,6 +275,44 @@ fn a_drag_lifted_over_bare_canvas_is_cancelled() {
         [DataSourceEvent::Cancelled]
     );
     s.assert_drag_over();
+}
+
+/// The drag's lift ends the touch point the window started it from, so the
+/// next finger there is a fresh sequence, and can drag again.
+#[test]
+fn a_drags_lift_ends_the_touch_point_it_started_from() {
+    let mut s = scene(Config::default());
+    touch_down(&mut s.f, ON_A, 0);
+    s.past_holdback();
+    let serial = s.down_serial(0);
+    s.start_drag(serial);
+    s.finger_to(ON_B);
+
+    s.lift();
+    let ids = s.f.client(s.a).state.touch_ids.clone();
+    assert_eq!(
+        ids.last(),
+        Some(&(TouchEvent::Up, 0)),
+        "the window must see its touch point end: {ids:?}"
+    );
+
+    touch_down(&mut s.f, ON_A, 0);
+    s.past_holdback();
+    let mut down = HashSet::new();
+    for (event, id) in s.f.client(s.a).state.touch_ids.clone() {
+        match event {
+            TouchEvent::Down => assert!(down.insert(id), "a second down on live point {id}"),
+            TouchEvent::Up => assert!(down.remove(&id), "an up on point {id}, not down"),
+            _ => {}
+        }
+    }
+    let serial = s.down_serial(0);
+    s.start_drag(serial);
+    assert_eq!(
+        drag_slot(&mut s.f),
+        Some(slot(0)),
+        "a second drag must start"
+    );
 }
 
 /// Two touchscreens on two outputs, and a client with a window at [`A_AT`]

@@ -96,7 +96,17 @@ Everything below is worth doing only if that bump is far off.
   Ending it properly means a synthetic `up` (or `cancel`) on that slot alone
   before the grab installs; smithay has no per-slot cancel, so the `up` is the
   candidate. Toolkits tolerate the stale point; a canvas app mid-stroke may
-  not.
+  not. A drag-and-drop gets that `up` once its finger lifts and the drag is
+  gone (`on_touch_up`); one cancelled while the finger stays down (a lock, a
+  hardware cancel) still leaves the point open.
+- **Upstream: `wl_seat.get_touch` panics on a slot focused with no stored
+  serial.** A new `wl_touch` replays a `down` for every slot focused on its
+  client, indexing `last_down` by the slot (`wayland/seat/touch.rs`,
+  `new_touch`), but a touch `cancel` clears all of `last_down` while leaving
+  settled slots focused. A client binding `wl_touch` again after a cancel
+  that left one of its points open (a finger down before a lock, a compositor
+  move) takes the compositor down. Worth an upstream issue: the replay wants a
+  `get` that skips a slot with no serial.
 - **Upstream: a client binding tablet-v2 while the pen is already in proximity
   gets `proximity_in` and `frame` but no position** — smithay's late-bind path
   carries a literal TODO for axis, motion and button. The client knows it is in

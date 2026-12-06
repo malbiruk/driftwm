@@ -1096,7 +1096,15 @@ impl DriftWm {
 
         let touch = self.seat.get_touch().unwrap();
         if touch.is_grabbed() {
+            let drag_lift = touch_drag_slot(&touch) == Some(slot);
             touch.up(self, &UpEvent { slot, serial, time });
+            // A drag drops on its finger's lift without passing the up on, so
+            // the window it started from would keep that touch point open
+            // until the slot is reused. With the drag gone, this up reaches it.
+            if drag_lift {
+                let serial = SERIAL_COUNTER.next_serial();
+                touch.up(self, &UpEvent { slot, serial, time });
+            }
         }
     }
 
