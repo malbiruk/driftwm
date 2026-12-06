@@ -542,7 +542,7 @@ fn assert_popup_grab_refused(
 
 /// Map an 800×600 window and make it fullscreen on the active output. Returns
 /// its server-side surface.
-fn fullscreen_game(
+pub(super) fn fullscreen_game(
     f: &mut Fixture,
     id: ClientId,
 ) -> smithay::reexports::wayland_server::protocol::wl_surface::WlSurface {
@@ -556,15 +556,15 @@ fn fullscreen_game(
 
 /// Output `fullscreen` shows the fullscreen window `game`, which holds the
 /// keyboard; output `clear` shows none. `bar_client` has mapped nothing yet.
-struct TwoOutputs {
-    f: Fixture,
-    fullscreen: smithay::output::Output,
-    clear: smithay::output::Output,
-    bar_client: ClientId,
-    game: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+pub(super) struct TwoOutputs {
+    pub(super) f: Fixture,
+    pub(super) fullscreen: smithay::output::Output,
+    pub(super) clear: smithay::output::Output,
+    pub(super) bar_client: ClientId,
+    pub(super) game: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
 }
 
-fn two_outputs() -> TwoOutputs {
+pub(super) fn two_outputs() -> TwoOutputs {
     let mut f = Fixture::new();
     let fullscreen = f.add_output(1, (1920, 1080));
     let clear = f.add_output(2, (1920, 1080));
@@ -1854,7 +1854,7 @@ fn menu_open(
             .is_some_and(|g| !g.grab.has_ended())
 }
 
-fn click_at(f: &mut Fixture, device: &FakeDevice, at: (f64, f64)) {
+pub(super) fn click_at(f: &mut Fixture, device: &FakeDevice, at: (f64, f64)) {
     pointer_to_screen(f, device, Point::from(at));
     press(f, device, BTN_LEFT);
     release(f, device, BTN_LEFT);

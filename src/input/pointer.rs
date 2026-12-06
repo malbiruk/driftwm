@@ -429,15 +429,20 @@ impl DriftWm {
                         // forwarding — hover on another output may have moved focus
                         // to its window, and a plain forward wouldn't restore it.
                         // Skip when it already holds focus so a click doesn't re-emit
-                        // a keyboard enter (and a popup grab keeps its focus).
+                        // a keyboard enter (and a popup grab keeps its focus). A
+                        // layer's on-demand claim leaves the intent on the window,
+                        // so while one is live a click on the window takes the
+                        // keyboard back and a click on a layer leaves the claim be.
                         if let Some(surface) = self
                             .active_fullscreen_window()
                             .and_then(|w| w.wl_surface().map(|s| FocusTarget(s.into_owned())))
                         {
-                            let already = self
-                                .window_focus_surface()
-                                .is_some_and(|f| f.0 == surface.0);
-                            if !already {
+                            let reclaim = if self.on_demand_layer.is_some() {
+                                !self.pointer_over.is_layer()
+                            } else {
+                                self.window_focus_surface().is_none_or(|f| f.0 != surface.0)
+                            };
+                            if reclaim {
                                 let focus_serial = SERIAL_COUNTER.next_serial();
                                 self.set_window_focus(Some(surface), focus_serial);
                             }

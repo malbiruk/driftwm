@@ -12,14 +12,17 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Keybo
 use crate::state::FocusTarget;
 
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
+use super::input_backend::FakeDevice;
 use super::layer_hide_focus::{
     create_layer, drop_down, focused_window, hide, on_demand_panel, show,
 };
-use super::layer_popup_focus::set_interactivity;
+use super::layer_popup_focus::{
+    TwoOutputs, click_at, fullscreen_game, set_interactivity, two_outputs,
+};
 use super::session_lock::confirm_lock;
 use super::{
-    Fixture, config, keyboard_focus, map_layer_popup_with, map_window, server_surface,
-    window_by_app_id,
+    Fixture, config, keyboard_focus, map_layer_popup_with, map_window, pointer_focus,
+    server_surface, window_by_app_id,
 };
 
 /// The 200×150 on-demand panel, on `layer`.
@@ -39,6 +42,25 @@ fn map_layer(
     props: LayerConfigureProps,
 ) -> wayland_client::protocol::wl_surface::WlSurface {
     let surface = create_layer(f, id, namespace, props);
+    show(f, id, &surface);
+    surface
+}
+
+/// [`map_layer`] on `output`.
+fn map_layer_on_output(
+    f: &mut Fixture,
+    id: ClientId,
+    output: &wayland_client::protocol::wl_output::WlOutput,
+    namespace: &str,
+    props: LayerConfigureProps,
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    let created = f
+        .client(id)
+        .create_layer(Some(output), props.layer.unwrap(), namespace);
+    let surface = created.surface.clone();
+    created.set_configure_props(props);
+    created.commit();
+    f.double_roundtrip(id);
     show(f, id, &surface);
     surface
 }
@@ -177,6 +199,130 @@ fn an_on_demand_overlay_layer_mapped_over_a_fullscreen_window_takes_the_keyboard
         keyboard_focus(&mut f),
         Some(layer_root(&mut f, "panel")),
         "the overlay layer is drawn over the fullscreen window and takes the keyboard"
+    );
+}
+
+/// A layer taking the keyboard as it maps leaves the window its focus intent,
+/// so a click on the fullscreen window has to take the keyboard back from the
+/// layer though the window is already the one focused.
+#[test]
+fn a_click_on_a_fullscreen_window_takes_the_keyboard_back_from_an_overlay_layer() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let device = FakeDevice::mouse();
+    let game = fullscreen_game(&mut f, wid);
+    assert!(
+        f.state().is_output_fullscreen(&output),
+        "test setup bug: the output must show the fullscreen window"
+    );
+    map_layer(&mut f, lid, "panel", on_demand_on(Layer::Overlay));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "test setup bug: the overlay layer must take the keyboard as it maps"
+    );
+
+    click_at(&mut f, &device, (300.0, 800.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(game.clone()),
+        "test setup bug: the click must land on the fullscreen window"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "a click on the fullscreen window must take the keyboard back"
+    );
+}
+
+/// The same with the layer on another output, where a `Top` layer is not
+/// hidden by the fullscreen window.
+#[test]
+fn a_click_on_a_fullscreen_window_takes_the_keyboard_back_from_a_layer_on_another_output() {
+    let TwoOutputs {
+        mut f,
+        fullscreen,
+        clear,
+        bar_client,
+        game,
+    } = two_outputs();
+    let device = FakeDevice::mouse();
+    let clear_wl = f.client(bar_client).output(&clear.name());
+    map_layer_on_output(
+        &mut f,
+        bar_client,
+        &clear_wl,
+        "panel",
+        on_demand_on(Layer::Top),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "test setup bug: the layer must take the keyboard as it maps"
+    );
+
+    f.state().focused_output = Some(fullscreen);
+    click_at(&mut f, &device, (300.0, 800.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(game.clone()),
+        "test setup bug: the click must land on the fullscreen window"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "a click on the fullscreen window must take the keyboard back"
+    );
+}
+
+/// A click on the layer holding the keyboard over a fullscreen window leaves
+/// it the keyboard, also once a click on another output took the window's
+/// focus.
+#[test]
+fn a_click_on_an_overlay_layer_holding_the_keyboard_over_a_fullscreen_window_keeps_it() {
+    let TwoOutputs {
+        mut f,
+        fullscreen,
+        clear,
+        bar_client,
+        ..
+    } = two_outputs();
+    let device = FakeDevice::mouse();
+    f.state().focused_output = Some(clear);
+    click_at(&mut f, &device, (300.0, 800.0));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        None,
+        "test setup bug: a click on the other output's bare canvas must unfocus the window"
+    );
+    let fullscreen_wl = f.client(bar_client).output(&fullscreen.name());
+    map_layer_on_output(
+        &mut f,
+        bar_client,
+        &fullscreen_wl,
+        "panel",
+        on_demand_on(Layer::Overlay),
+    );
+    let panel = layer_root(&mut f, "panel");
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(panel.clone()),
+        "test setup bug: the overlay layer must take the keyboard as it maps"
+    );
+
+    f.state().focused_output = Some(fullscreen);
+    click_at(&mut f, &device, (960.0, 540.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(panel.clone()),
+        "test setup bug: the click must land on the layer"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(panel),
+        "a click on the layer holding the keyboard must leave it there"
     );
 }
 
