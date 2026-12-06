@@ -425,15 +425,16 @@ impl DriftWm {
                         pos = pointer.current_location();
                     }
                     None => {
-                        // A press on a layer gives an `OnDemand` one the keyboard
-                        // and drops a claim held anywhere else. Unless a layer then
-                        // holds the keyboard, the fullscreen window takes it back
-                        // before forwarding — hover on another output may have moved
-                        // focus to its window, and a plain forward wouldn't restore
-                        // it. Skip when it already holds focus so a click doesn't
-                        // re-emit a keyboard enter (and a popup grab keeps its
-                        // focus). A layer's claim leaves the intent on the window,
-                        // so the intent alone does not say it holds focus.
+                        // A press on an `OnDemand` layer gives it the claim; a press
+                        // on any other layer, or on the window, drops it. A press
+                        // that leaves no layer the claim gives the fullscreen window
+                        // the keyboard back before forwarding — hover on another
+                        // output may have moved focus to its window, and a plain
+                        // forward wouldn't restore it. Skip when it already holds
+                        // focus so a click doesn't re-emit a keyboard enter (and a
+                        // popup grab keeps its focus). A layer's claim leaves the
+                        // intent on the window, so the intent alone does not say it
+                        // holds focus.
                         let over_layer = self.pointer_over.is_layer();
                         if over_layer {
                             let layer =

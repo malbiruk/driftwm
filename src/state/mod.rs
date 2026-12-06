@@ -1039,8 +1039,10 @@ pub struct DriftWm {
     /// exclusive / on-demand layer surface) in `update_keyboard_focus`. A
     /// `Suspended` intent derives to no seat keyboard focus.
     pub window_focus: Option<FocusIntent>,
-    /// Layer surface granted keyboard focus on click via `OnDemand`
-    /// interactivity. Cleared when a window takes focus or it unmaps.
+    /// The layer holding the `OnDemand` keyboard claim: granted by a press or
+    /// a menu grab on it, or by its map as a screen layer on Top or Overlay;
+    /// dropped by any window focus, a press elsewhere, a hide, a switch to
+    /// `None`, or its destruction.
     pub on_demand_layer: Option<WlSurface>,
     /// The active popup keyboard/pointer grab, if any. See [`PopupGrabState`].
     pub popup_grab: Option<PopupGrabState>,

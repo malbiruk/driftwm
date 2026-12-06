@@ -377,9 +377,9 @@ position = [600, 0]
     hide_and_show_a_clicked_on_demand_layer(&mut f, id, &device, &surface, root, a);
 }
 
-/// Asked directly, the on-demand grant gives a hidden layer nothing. No press
-/// gets there: no hit test finds a layer with no buffer, and a popup grab on
-/// one is refused. This pins the check behind those two.
+/// Asked directly, the on-demand grant gives a hidden layer nothing: an
+/// unmapped layer counts as asking for no keyboard. A press gets there when
+/// one held on the layer as it hid keeps the pointer on it.
 #[test]
 fn a_hidden_on_demand_layer_is_not_granted_the_keyboard() {
     let mut f = Fixture::new();

@@ -99,9 +99,9 @@ impl DriftWm {
         self.session_store_mark_dirty();
     }
 
-    /// Record a window-level keyboard-focus intent and recompute the actual
-    /// focus. Higher-priority owners (an exclusive / on-demand layer surface)
-    /// still win — this is what keeps a launcher focused while the pointer
+    /// Record a window-level keyboard-focus intent, drop any on-demand layer
+    /// claim, and recompute the actual focus. An exclusive layer still wins —
+    /// this is what keeps an exclusive launcher focused while the pointer
     /// moves over a window underneath it.
     pub fn set_window_focus(
         &mut self,
@@ -416,10 +416,10 @@ impl DriftWm {
     /// Drop what `layer`'s commit took back. Hidden, it loses its on-demand
     /// claim, and shown again it claims only if its map does. Still shown but
     /// asking for no keyboard, it loses the claim too, so asking for `OnDemand`
-    /// again takes a click; a switch to `Exclusive` keeps a claim it holds, so
-    /// stepping back down keeps the keyboard. A hidden layer's menu grab
-    /// goes as well: a pointer-only grab ends on no focus recompute, and would
-    /// keep every other client from the pointer until the next click.
+    /// again takes a click; a switch to `Exclusive` keeps a claim it holds. A
+    /// hidden layer's menu grab goes as well: a pointer-only grab ends on no
+    /// focus recompute, and would keep every other client from the pointer
+    /// until the next click.
     pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
         use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
 
