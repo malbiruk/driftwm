@@ -34,6 +34,9 @@ use crate::input::constraint::{ConstraintKind, deactivate_constraint, find_const
 /// still holding the gesture's speed would fling out of step with the canvas.
 pub(crate) const MOMENTUM_LAUNCH_DELAY: Duration = Duration::from_millis(50);
 
+/// Screen px per second that one unit of edge-pan speed covers.
+const EDGE_PAN_PX_PER_SEC_PER_UNIT: f64 = 180.0;
+
 impl DriftWm {
     /// Stop `output`'s camera flight where it stands: both targets, the zoom
     /// anchor they lerp around, and any momentum still feeding them.
@@ -539,7 +542,7 @@ impl DriftWm {
     /// Edge auto-pan `output` during a window drag near its edges. The
     /// synthetic pointer motion keeps the cursor at the same screen position
     /// and lets the active MoveGrab reposition the window. The armed velocity
-    /// is in screen px per 1/60 s, so the step follows real time, not the
+    /// is in units of `EDGE_PAN_PX_PER_SEC_PER_UNIT`, so the step follows real time, not the
     /// number of calls.
     fn tick_edge_pan_on(&mut self, output: &Output, is_active: bool, dt: Duration) {
         let Some(velocity) = self.effective_edge_pan_velocity(output, Instant::now()) else {
@@ -547,7 +550,7 @@ impl DriftWm {
         };
         let canvas_delta = {
             let os = output_state(output);
-            let step = dt.as_secs_f64() * 60.0;
+            let step = dt.as_secs_f64() * EDGE_PAN_PX_PER_SEC_PER_UNIT;
             Point::from((velocity.x * step / os.zoom, velocity.y * step / os.zoom))
         };
 
