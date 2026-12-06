@@ -1450,6 +1450,51 @@ fn the_grants_keyboard_enter_carries_the_compositors_own_serial_not_the_grabs() 
     );
 }
 
+/// The mirror of the test below: an exclusive bar already holding the keyboard
+/// loses it to a window that goes fullscreen over it, and gets it back when
+/// the window leaves fullscreen.
+#[test]
+fn an_exclusive_bar_yields_the_keyboard_to_a_window_that_goes_fullscreen_over_it() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let bid = f.add_client();
+    let gid = f.add_client();
+    let bar = map_bar(&mut f, bid);
+    set_interactivity(
+        &mut f,
+        bid,
+        &bar,
+        zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+    );
+    let bar_root = layer_root_on(&output);
+    let game_surface = map_window(&mut f, gid, "game", (800, 600));
+    let game = server_surface(&window_by_app_id(&mut f, "game").unwrap());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(bar_root.clone()),
+        "test setup bug: the exclusive bar must hold the keyboard"
+    );
+
+    f.client(gid).window(&game_surface).set_fullscreen(None);
+    f.double_roundtrip(gid);
+    adopt_last_configure(&mut f, gid, &game_surface);
+    tick_until_settled(&mut f);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "the window going fullscreen over the bar must take the keyboard"
+    );
+
+    f.client(gid).window(&game_surface).unset_fullscreen();
+    f.double_roundtrip(gid);
+    f.double_roundtrip(bid);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(bar_root),
+        "the bar must take the keyboard back once uncovered"
+    );
+}
+
 /// A fullscreen window hides the Top layer on its output, so an exclusive bar
 /// there cannot take the keyboard from it: typing would go to a surface the
 /// user cannot see. The fullscreen exit uncovers the bar, and the bar takes it.

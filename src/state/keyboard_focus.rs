@@ -277,7 +277,9 @@ impl DriftWm {
     }
 
     /// First mapped layer surface (across outputs and canvas layers) that
-    /// requests `Exclusive` keyboard interactivity, in z-priority order.
+    /// requests `Exclusive` keyboard interactivity, in z-priority order. On an
+    /// output with a fullscreen window only its Overlay layers count: the
+    /// others are hidden under the window.
     fn exclusive_layer_focus(&self) -> Option<FocusTarget> {
         use smithay::utils::IsAlive;
         use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};

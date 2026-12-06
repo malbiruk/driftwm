@@ -299,7 +299,8 @@ impl DriftWm {
         self.update_output_from_camera();
 
         // Make the fullscreen window the keyboard-focus intent (the recompute
-        // still yields to an exclusive layer if one is mapped) and force
+        // still yields to an exclusive layer the fullscreen leaves visible:
+        // an Overlay on this output, or any on another) and force
         // pointer focus below. Without pointer focus, pointer constraints (e.g.
         // game cursor lock) activate on whatever surface had focus before.
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
