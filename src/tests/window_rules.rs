@@ -666,8 +666,7 @@ fn all_configures(
     f.client(id).window(surface).format_recent_configures()
 }
 
-/// Every configure the client has seen so far, as data. Drains like
-/// [`all_configures`].
+/// Drains like [`all_configures`], but returns the configures as data.
 fn collected_configures(
     f: &mut Fixture,
     id: super::client::ClientId,
@@ -692,7 +691,7 @@ fn is_tiled(configure: &Configure) -> bool {
     .all(|s| configure.states.contains(s))
 }
 
-fn has_tiled_state(configure: &Configure) -> bool {
+fn has_any_tiled_state(configure: &Configure) -> bool {
     use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
     configure.states.iter().any(|s| {
         matches!(
@@ -702,7 +701,7 @@ fn has_tiled_state(configure: &Configure) -> bool {
     })
 }
 
-/// Map a window by hand so its title can arrive with the first sized commit.
+/// The title arrives only with the first sized commit, so title rules match late.
 fn map_window_titled_late(
     f: &mut Fixture,
     id: super::client::ClientId,
@@ -724,8 +723,7 @@ fn map_window_titled_late(
     surface
 }
 
-/// A widget is told it is tiled like any window, so its client drops its own
-/// corners and shadow for driftwm's chrome; `"movable"` and fixed alike.
+/// Widgets get Tiled like any window, so their clients drop their own chrome.
 #[test]
 fn fixed_and_movable_widgets_are_told_they_are_tiled() {
     let mut f = Fixture::with_config(config(
@@ -757,8 +755,7 @@ widget = "movable"
     );
 }
 
-/// A widget with a `size` rule ends on a tiled configure, and every configure
-/// that carries a size carries the rule's size.
+/// The `size` rule's configure must not drop Tiled.
 #[test]
 fn sized_widget_ends_tiled_at_the_rule_size() {
     let mut f = Fixture::with_config(config(
@@ -785,7 +782,7 @@ size = [320, 240]
     assert_eq!(widget.geometry().size, (320, 240).into());
 }
 
-/// An explicit non-none decoration on a movable widget does not undo Tiled.
+/// An explicit non-none decoration must not undo Tiled.
 #[test]
 fn movable_widget_with_server_decoration_is_told_it_is_tiled() {
     let mut f = Fixture::with_config(config(
@@ -805,8 +802,7 @@ decoration = "server"
     assert!(is_tiled(configures.last().unwrap()), "{configures:?}");
 }
 
-/// A widget whose rule only matches once its title arrives is still told it is
-/// tiled in its final configure.
+/// A late rule match re-configures the window; that configure must keep Tiled.
 #[test]
 fn widget_matched_late_by_title_is_told_it_is_tiled() {
     let mut f = Fixture::with_config(config(
@@ -825,7 +821,7 @@ widget = true
     assert!(is_tiled(configures.last().unwrap()), "{configures:?}");
 }
 
-/// `decoration = "none"` stays bare on a widget, sized or not.
+/// Nothing is drawn around a `decoration = "none"` widget, so it stays untiled.
 #[test]
 fn decoration_none_widgets_are_never_told_they_are_tiled() {
     let mut f = Fixture::with_config(config(
@@ -852,18 +848,19 @@ size = [320, 240]
 
     let plain_configures = collected_configures(&mut f, id, &plain);
     let sized_configures = collected_configures(&mut f, id, &sized);
+    assert!(!plain_configures.is_empty());
+    assert!(!sized_configures.is_empty());
     assert!(
-        !plain_configures.iter().any(has_tiled_state),
+        !plain_configures.iter().any(has_any_tiled_state),
         "{plain_configures:?}"
     );
     assert!(
-        !sized_configures.iter().any(has_tiled_state),
+        !sized_configures.iter().any(has_any_tiled_state),
         "{sized_configures:?}"
     );
 }
 
-/// `msg resize` on a movable widget keeps its Tiled states, so a client does
-/// not round the new size to its own steps.
+/// Without Tiled a client rounds the resized size to its own steps (foot).
 #[test]
 fn ipc_resize_of_a_movable_widget_keeps_it_tiled() {
     use crate::ipc::dispatch;
@@ -881,7 +878,8 @@ widget = "movable"
     let surface = map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
     let widget_id = f.state().stage.id_of(&widget).unwrap().0;
-    collected_configures(&mut f, id, &surface);
+    // Discard the map-time configures.
+    let _ = collected_configures(&mut f, id, &surface);
 
     let reply = dispatch(
         Request::Resize {
