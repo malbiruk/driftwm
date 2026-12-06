@@ -425,24 +425,28 @@ impl DriftWm {
                         pos = pointer.current_location();
                     }
                     None => {
-                        // Reclaim keyboard focus for the fullscreen window before
+                        // As off fullscreen, a press on a layer gives an `OnDemand`
+                        // one the keyboard and drops a claim held anywhere else.
+                        // A press on the window reclaims the keyboard for it before
                         // forwarding — hover on another output may have moved focus
                         // to its window, and a plain forward wouldn't restore it.
                         // Skip when it already holds focus so a click doesn't re-emit
                         // a keyboard enter (and a popup grab keeps its focus). A
-                        // layer's on-demand claim leaves the intent on the window,
-                        // so while one is live a click on the window takes the
-                        // keyboard back and a click on a layer leaves the claim be.
-                        if let Some(surface) = self
+                        // layer's claim leaves the intent on the window, so the
+                        // intent alone does not say it holds focus.
+                        if self.pointer_over.is_layer() {
+                            let layer =
+                                pen_pick.unwrap_or_else(|| pointer.current_focus().map(|f| f.0));
+                            self.focus_layer_if_on_demand(layer, serial);
+                        } else if let Some(surface) = self
                             .active_fullscreen_window()
                             .and_then(|w| w.wl_surface().map(|s| FocusTarget(s.into_owned())))
                         {
-                            let reclaim = if self.on_demand_layer.is_some() {
-                                !self.pointer_over.is_layer()
-                            } else {
-                                self.window_focus_surface().is_none_or(|f| f.0 != surface.0)
-                            };
-                            if reclaim {
+                            let holds = self.on_demand_layer.is_none()
+                                && self
+                                    .window_focus_surface()
+                                    .is_some_and(|f| f.0 == surface.0);
+                            if !holds {
                                 let focus_serial = SERIAL_COUNTER.next_serial();
                                 self.set_window_focus(Some(surface), focus_serial);
                             }

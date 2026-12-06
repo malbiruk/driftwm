@@ -357,6 +357,86 @@ fn a_click_on_an_overlay_layer_holding_the_keyboard_over_a_fullscreen_window_kee
     );
 }
 
+/// Over a fullscreen window as anywhere else, a click gives an `OnDemand`
+/// layer the keyboard.
+#[test]
+fn a_click_on_an_on_demand_overlay_layer_over_a_fullscreen_window_takes_the_keyboard() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let device = FakeDevice::mouse();
+    let game = fullscreen_game(&mut f, wid);
+    assert!(
+        f.state().is_output_fullscreen(&output),
+        "test setup bug: the output must show the fullscreen window"
+    );
+    map_layer(&mut f, lid, "panel", on_demand_on(Layer::Overlay));
+    let panel = layer_root(&mut f, "panel");
+    f.state().set_window_focus(
+        Some(FocusTarget(game.clone())),
+        SERIAL_COUNTER.next_serial(),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "test setup bug: the fullscreen window must hold the keyboard again"
+    );
+
+    click_at(&mut f, &device, (960.0, 540.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(panel.clone()),
+        "test setup bug: the click must land on the layer"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(panel),
+        "a click on the on-demand layer must give it the keyboard"
+    );
+}
+
+/// A click on a layer that takes no keyboard, an on-screen display say, is a
+/// click elsewhere for the layer holding the keyboard, fullscreen or not.
+#[test]
+fn a_click_on_a_none_overlay_over_a_fullscreen_window_drops_a_claim_held_elsewhere() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let device = FakeDevice::mouse();
+    let game = fullscreen_game(&mut f, wid);
+    assert!(
+        f.state().is_output_fullscreen(&output),
+        "test setup bug: the output must show the fullscreen window"
+    );
+    map_layer(&mut f, lid, "panel", on_demand_on(Layer::Overlay));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "test setup bug: the on-demand layer must take the keyboard as it maps"
+    );
+    // Screen y 0-400, clear of the panel at y 465-615.
+    map_layer(
+        &mut f,
+        lid,
+        "osd",
+        drop_down(Layer::Overlay, KeyboardInteractivity::None),
+    );
+
+    click_at(&mut f, &device, (300.0, 200.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(layer_root(&mut f, "osd")),
+        "test setup bug: the click must land on the layer taking no keyboard"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "the click must take the keyboard from the on-demand layer"
+    );
+}
+
 /// A layer that maps while an exclusive layer holds the keyboard claims
 /// nothing, so when the exclusive layer goes the keyboard is the window's.
 #[test]
