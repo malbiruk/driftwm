@@ -325,10 +325,14 @@ stand-in by, in order:
    that the app picks the answering window: one with several windows open that
    forwards the token to an existing sibling will have *that* sibling moved,
    abandoning its old spot.
-2. **App identity**, as a 5-second fallback for apps that ignore the token:
-   the oldest pending relaunch of the same app_id adopts the next window of
-   that app_id to map. Dialogs (a toplevel with a parent), modal windows and
-   widgets are passed over, since none of them is ever saved or suspended.
+2. **App identity**, as a fallback for apps that ignore the token: the oldest
+   pending relaunch of the same app_id adopts the next window of that app_id
+   to map. The fallback lasts 5 seconds after a relaunch you start. A
+   relaunch at session start keeps it for as long as its launch is pending,
+   up to 30 seconds, unless another relaunch of the same app is pending
+   beside it; then its fallback, too, ends 5 seconds after it started.
+   Dialogs (a toplevel with a parent), modal windows and widgets are passed
+   over, since none of them is ever saved or suspended.
 
 ### Limitations
 
@@ -336,10 +340,10 @@ stand-in by, in order:
   single-instance apps just focus an existing window without forwarding the
   activation token) leave nothing to adopt. The stand-in reverts to dormant
   (showing the app's name again) after about 30 seconds.
-- **The 5-second fallback window is a capture hazard.** While a relaunch is
-  pending, any window of that `app_id` but a dialog or a widget can be captured
-  into the stand-in's rect — one you launched by hand, or the answer to a
-  second pending relaunch of the same app (multiple relaunches match
+- **The app identity fallback is a capture hazard.** While it lasts, any
+  window of that `app_id` but a dialog, a modal window or a widget can be
+  captured into the stand-in's rect — one you launched by hand, or the answer
+  to a second pending relaunch of the same app (multiple relaunches match
   first-come, first-served by spawn order). The window that was meant for the
   slot then places itself normally.
 - **An app that reports a different `app_id` on relaunch** than it was

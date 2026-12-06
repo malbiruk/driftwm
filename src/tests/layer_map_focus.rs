@@ -10,15 +10,16 @@ use smithay::utils::{Point, SERIAL_COUNTER};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::KeyboardInteractivity;
 
-use crate::state::FocusTarget;
+use crate::state::{FocusTarget, layer_is_mapped};
 
-use super::client::{ClientId, LayerConfigureProps, PopupProps};
-use super::input_backend::{FakeDevice, click};
+use super::client::{ClientId, KeyboardEvent, LayerConfigureProps, PopupProps};
+use super::input_backend::{FakeDevice, click, key_press, key_release};
 use super::layer_hide_focus::{
     create_layer, drop_down, focused_window, hide, on_demand_panel, show,
 };
 use super::layer_popup_focus::{
-    TwoOutputs, click_at, fullscreen_game, set_interactivity, two_outputs,
+    TwoOutputs, click_at, fullscreen_game, open_window_menu, set_interactivity, two_outputs,
+    window_at_600_400,
 };
 use super::session_lock::confirm_lock;
 use super::{
@@ -66,8 +67,8 @@ fn map_layer_on_output(
     surface
 }
 
-/// The server surface of the screen layer with `namespace`.
-fn layer_root(f: &mut Fixture, namespace: &str) -> WlSurface {
+/// The screen layer with `namespace`.
+fn screen_layer(f: &mut Fixture, namespace: &str) -> smithay::desktop::LayerSurface {
     f.state()
         .space
         .outputs()
@@ -75,9 +76,23 @@ fn layer_root(f: &mut Fixture, namespace: &str) -> WlSurface {
             smithay::desktop::layer_map_for_output(output)
                 .layers()
                 .find(|l| l.namespace() == namespace)
-                .map(|l| l.wl_surface().clone())
+                .cloned()
         })
         .expect("test setup bug: no screen layer has that namespace")
+}
+
+/// The server surface of the screen layer with `namespace`.
+fn layer_root(f: &mut Fixture, namespace: &str) -> WlSurface {
+    screen_layer(f, namespace).wl_surface().clone()
+}
+
+/// For a test asserting a layer takes nothing: a hidden one never does, so
+/// the assert would prove nothing.
+fn assert_layer_mapped(f: &mut Fixture, namespace: &str) {
+    assert!(
+        layer_is_mapped(&screen_layer(f, namespace)),
+        "test setup bug: the {namespace} layer must be mapped"
+    );
 }
 
 /// Wallpapers and desktop widgets live under the windows and keep taking the
@@ -91,6 +106,7 @@ fn an_on_demand_layer_under_the_windows_takes_no_keyboard_as_it_maps() {
         let a = focused_window(&mut f, id);
 
         map_layer(&mut f, id, "panel", on_demand_on(layer));
+        assert_layer_mapped(&mut f, "panel");
         assert_eq!(
             keyboard_focus(&mut f),
             Some(a),
@@ -120,6 +136,10 @@ position = [600, 0]
         1,
         "test setup bug: the rule must place the layer on the canvas"
     );
+    assert!(
+        layer_is_mapped(&f.state().canvas_layers[0].surface),
+        "test setup bug: the canvas layer must be mapped"
+    );
     assert_eq!(
         keyboard_focus(&mut f),
         Some(a),
@@ -141,6 +161,11 @@ fn an_on_demand_layer_mapped_while_locked_leaves_the_window_the_keyboard_at_unlo
     confirm_lock(&mut f, locker, &output);
 
     map_layer(&mut f, id, "panel", on_demand_on(Layer::Top));
+    assert!(
+        f.state().session_lock.is_locked(),
+        "test setup bug: the layer must map while the session is locked"
+    );
+    assert_layer_mapped(&mut f, "panel");
     f.client(locker).unlock_session();
     f.double_roundtrip(locker);
 
@@ -172,6 +197,7 @@ fn an_on_demand_top_layer_mapped_under_a_fullscreen_window_leaves_it_the_keyboar
     );
 
     map_layer(&mut f, id, "panel", on_demand_on(Layer::Top));
+    assert_layer_mapped(&mut f, "panel");
     assert_eq!(
         keyboard_focus(&mut f),
         Some(a.clone()),
@@ -194,6 +220,10 @@ fn an_on_demand_overlay_layer_mapped_over_a_fullscreen_window_takes_the_keyboard
     focused_window(&mut f, id);
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state().enter_fullscreen(&window, Some(output));
+    assert!(
+        f.state().is_window_fullscreen(&window),
+        "test setup bug: the window must be fullscreen"
+    );
 
     map_layer(&mut f, id, "panel", on_demand_on(Layer::Overlay));
     assert_eq!(
@@ -349,6 +379,7 @@ fn an_on_demand_layer_mapped_under_an_exclusive_layer_claims_nothing() {
     );
 
     map_layer(&mut f, id, "panel", on_demand_on(Layer::Top));
+    assert_layer_mapped(&mut f, "panel");
     assert_eq!(
         keyboard_focus(&mut f),
         Some(exclusive_root),
@@ -379,6 +410,7 @@ fn a_top_layer_mapping_leaves_the_keyboard_to_an_overlay_layer_holding_it() {
     );
 
     map_layer(&mut f, id, "panel", on_demand_on(Layer::Top));
+    assert_layer_mapped(&mut f, "panel");
     assert_eq!(
         keyboard_focus(&mut f),
         Some(launcher),
@@ -546,4 +578,207 @@ fn a_window_opening_after_an_on_demand_layer_mapped_takes_the_keyboard() {
         Some(b),
         "the opening window must take the keyboard"
     );
+}
+
+/// evdev code of A, which nothing binds.
+const KEY_A: u32 = 30;
+
+/// Press and release A, and return the key events each of `ids` got.
+fn type_a(f: &mut Fixture, ids: [ClientId; 2]) -> [Vec<KeyboardEvent>; 2] {
+    for id in ids {
+        f.client(id).drain_keyboard_events();
+    }
+    key_press(f, KEY_A);
+    key_release(f, KEY_A);
+    ids.map(|id| {
+        f.roundtrip(id);
+        f.client(id)
+            .drain_keyboard_events()
+            .into_iter()
+            .filter(|e| matches!(e, KeyboardEvent::Key { .. }))
+            .collect()
+    })
+}
+
+/// Typing goes where the keyboard went: to the layer from its map on, and to
+/// the window again once the layer hides.
+#[test]
+fn typing_reaches_an_on_demand_layer_from_its_map_and_the_window_after_its_hide() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    focused_window(&mut f, wid);
+    let a = vec![
+        KeyboardEvent::Key {
+            key: KEY_A,
+            state: 1,
+        },
+        KeyboardEvent::Key {
+            key: KEY_A,
+            state: 0,
+        },
+    ];
+
+    let surface = map_layer(&mut f, lid, "panel", on_demand_on(Layer::Top));
+    assert_eq!(
+        type_a(&mut f, [wid, lid]),
+        [vec![], a.clone()],
+        "with the layer shown, typing must reach the layer and not the window"
+    );
+
+    hide(&mut f, lid, &surface);
+    assert_eq!(
+        type_a(&mut f, [wid, lid]),
+        [a, vec![]],
+        "with the layer hidden, typing must reach the window and not the layer"
+    );
+}
+
+#[test]
+fn the_last_of_two_on_demand_layers_on_one_level_to_map_takes_the_keyboard() {
+    for layer in [Layer::Top, Layer::Overlay] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        focused_window(&mut f, id);
+        map_layer(&mut f, id, "first", on_demand_on(layer));
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(layer_root(&mut f, "first")),
+            "test setup bug: the first {layer:?} layer must take the keyboard as it maps"
+        );
+
+        map_layer(&mut f, id, "second", on_demand_on(layer));
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(layer_root(&mut f, "second")),
+            "the second {layer:?} layer must take the keyboard as it maps"
+        );
+    }
+}
+
+/// A layer role destroyed and taken anew on the same surface starts unmapped:
+/// its bufferless first commit takes nothing, and its first buffer is a map.
+#[test]
+fn a_layer_role_recreated_on_its_surface_takes_the_keyboard_once_shown() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let a = focused_window(&mut f, id);
+    let props = on_demand_on(Layer::Top);
+    let surface = map_layer(&mut f, id, "panel", props);
+    f.state()
+        .set_window_focus(Some(FocusTarget(a.clone())), SERIAL_COUNTER.next_serial());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a.clone()),
+        "test setup bug: the window must hold the keyboard again"
+    );
+
+    let layer = f
+        .client(id)
+        .recreate_layer(&surface, None, Layer::Top, "panel");
+    layer.set_configure_props(props);
+    layer.commit();
+    f.double_roundtrip(id);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a),
+        "the new role's bufferless commit must not take the keyboard"
+    );
+
+    show(&mut f, id, &surface);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "the new role takes the keyboard as it shows"
+    );
+}
+
+/// A fullscreen window hides the layers of its own output only: a `Top` layer
+/// mapping on another output takes the keyboard, one mapping on the window's
+/// output does not.
+#[test]
+fn a_top_layer_takes_the_keyboard_as_it_maps_only_off_the_fullscreen_windows_output() {
+    for on_fullscreen_output in [false, true] {
+        let TwoOutputs {
+            mut f,
+            fullscreen,
+            clear,
+            bar_client,
+            game,
+        } = two_outputs();
+        let output = if on_fullscreen_output {
+            fullscreen
+        } else {
+            clear
+        };
+        let wl_output = f.client(bar_client).output(&output.name());
+        map_layer_on_output(
+            &mut f,
+            bar_client,
+            &wl_output,
+            "panel",
+            on_demand_on(Layer::Top),
+        );
+        assert_eq!(
+            smithay::desktop::layer_map_for_output(&output)
+                .layers()
+                .count(),
+            1,
+            "test setup bug: the layer must map on the output it asked for"
+        );
+        assert_layer_mapped(&mut f, "panel");
+
+        let (expected, why) = if on_fullscreen_output {
+            (
+                game,
+                "a layer under the fullscreen window must leave it the keyboard",
+            )
+        } else {
+            (
+                layer_root(&mut f, "panel"),
+                "a layer on another output than the fullscreen window must take the keyboard",
+            )
+        };
+        assert_eq!(keyboard_focus(&mut f), Some(expected), "{why}");
+    }
+}
+
+/// A layer taking the keyboard as it maps closes a window's menu that held the
+/// keyboard, and nothing of the menu's grab is left behind.
+#[test]
+fn an_on_demand_layer_mapping_closes_a_windows_menu() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let (surface, _) = window_at_600_400(&mut f, wid, "app");
+    let menu = open_window_menu(&mut f, wid, &surface);
+
+    map_layer(&mut f, lid, "panel", on_demand_on(Layer::Top));
+    f.roundtrip(wid);
+    assert!(
+        f.client(wid).popup(&menu).popup_done,
+        "the layer taking the keyboard must close the menu"
+    );
+    assert!(
+        f.state().popup_grab.is_none(),
+        "the menu's grab must end with it"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "panel")),
+        "the layer must take the keyboard"
+    );
+
+    f.dispatch();
+    assert!(
+        !f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "the menu's pointer grab must end too"
+    );
+
+    f.client(wid).popup(&menu).destroy();
+    f.double_roundtrip(wid);
 }

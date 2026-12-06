@@ -250,10 +250,10 @@ fn a_hidden_exclusive_canvas_layer_leaves_the_keyboard_until_it_shows_again() {
     );
 }
 
-/// Click the shown on-demand layer `root` with the pointer resting on it, then
-/// hide it and show it again. The click before the hide does not carry over:
-/// shown again, the layer waits for a new click, as it did when it first
-/// mapped.
+/// Click the shown on-demand canvas layer `root` with the pointer resting on
+/// it, then hide it and show it again. A canvas layer takes no keyboard as it
+/// maps, so the click before the hide does not carry over: shown again, the
+/// layer waits for a new click, as it did when it first mapped.
 fn hide_and_show_a_clicked_on_demand_layer(
     f: &mut Fixture,
     id: ClientId,

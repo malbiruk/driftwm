@@ -378,11 +378,11 @@ impl DriftWm {
 
     /// Give `layer`, a screen layer its commit just mapped, the claim a click
     /// on it would, so a launcher asking for `OnDemand` takes typing as it
-    /// shows. Only a layer drawn over the windows claims, and only where the
-    /// user can see it. Not while locked, where the unlock would hand it the
-    /// keyboard, nor under an exclusive layer, where the claim would take the
-    /// keyboard from the window the moment that layer goes. A claim held on a
-    /// higher layer stays.
+    /// shows. Only a `Top` or `Overlay` layer claims, and only one no
+    /// fullscreen window hides. Not while locked, where the unlock would hand
+    /// it the keyboard, nor while an exclusive layer, on any output or the
+    /// canvas, holds the keyboard: the claim would take it from the window the
+    /// moment that layer goes. A claim held on a higher layer stays.
     pub(crate) fn claim_on_demand_layer_at_map(&mut self, layer: &smithay::desktop::LayerSurface) {
         use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 
@@ -411,10 +411,10 @@ impl DriftWm {
     }
 
     /// Drop what `layer`'s commit took back. Hidden, it loses its on-demand
-    /// claim and, shown again, claims anew as a newly mapped layer does. Still
-    /// shown but asking for no keyboard, it loses the claim too, so asking for
-    /// `OnDemand` again takes a click; a switch to `Exclusive` keeps it, so the
-    /// layer stepping back down keeps the keyboard. A hidden layer's menu grab
+    /// claim, and shown again it claims only if its map does. Still shown but
+    /// asking for no keyboard, it loses the claim too, so asking for `OnDemand`
+    /// again takes a click; a switch to `Exclusive` keeps a claim it holds, so
+    /// stepping back down keeps the keyboard. A hidden layer's menu grab
     /// goes as well: a pointer-only grab ends on no focus recompute, and would
     /// keep every other client from the pointer until the next click.
     pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {

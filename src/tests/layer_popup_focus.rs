@@ -31,10 +31,10 @@ const KEY_LEFTMETA: u32 = 125;
 
 /// Map a 200×150 top layer with `OnDemand` keyboard interactivity — unanchored,
 /// so it centers on the 1920×1080 fixture output at screen (860,465)-(1060,615)
-/// — click it to grant on-demand focus, then open a popup on it, grab it, and
-/// grow it to 200×100 so it is more than a single hit-testable pixel. Returns
-/// the layer's client and server surfaces, the popup's client surface, and the
-/// layer's screen-space top-left corner.
+/// — which takes on-demand focus as it maps, click it, then open a popup on
+/// it, grab it, and grow it to 200×100 so it is more than a single
+/// hit-testable pixel. Returns the layer's client and server surfaces, the
+/// popup's client surface, and the layer's screen-space top-left corner.
 fn setup_focused_layer_with_grabbed_popup(
     f: &mut Fixture,
     id: ClientId,
@@ -73,14 +73,14 @@ fn setup_focused_layer_with_grabbed_popup(
         .clone();
 
     // Click the layer itself first, as a real menu owner would before opening
-    // its menu, so it holds on-demand keyboard focus going into the grab.
+    // its menu. Its map gave it on-demand keyboard focus going into the grab.
     pointer_to_screen(f, device, layer_topleft + Point::from((100.0, 75.0)));
     press(f, device, BTN_LEFT);
     release(f, device, BTN_LEFT);
     assert_eq!(
         keyboard_focus(f),
         Some(layer_root.clone()),
-        "test setup bug: clicking the layer must grant it on-demand focus"
+        "test setup bug: the layer must hold on-demand focus from its map"
     );
 
     let popup = f.client(id).create_layer_popup(&layer_surface);
@@ -1629,7 +1629,7 @@ fn open_tray_menu(
 /// Map a window for `id` at canvas `(600, 400)` with the camera at the canvas
 /// origin, so it spans screen (600,400)-(1000,700). Returns its client surface
 /// and the server window.
-fn window_at_600_400(
+pub(super) fn window_at_600_400(
     f: &mut Fixture,
     id: ClientId,
     app_id: &str,
@@ -1823,7 +1823,7 @@ const OUTSIDE: (f64, f64) = (300.0, 800.0);
 /// Open a grabbed 200x100 menu on the window `surface`, centered on its
 /// top-left corner: on the [`window_at_600_400`] window it spans screen
 /// (500,350)-(700,450), a quarter of it over the window.
-fn open_window_menu(
+pub(super) fn open_window_menu(
     f: &mut Fixture,
     id: ClientId,
     surface: &wayland_client::protocol::wl_surface::WlSurface,

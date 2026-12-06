@@ -1327,8 +1327,8 @@ fn a_bare_pan_click_on_a_widget_reaches_it_in_pick_mode() {
     }
 }
 
-/// Click a 200x150 layer centred on the output that takes the keyboard on
-/// demand, and return the surface now holding the keyboard.
+/// Map and click a 200x150 layer centred on the output that takes the keyboard
+/// on demand, and return the keyboard's holder: the layer.
 fn focus_an_on_demand_layer(f: &mut Fixture) -> Option<WlSurface> {
     let id = f.add_client();
     let created = f.client(id).create_layer(None, Layer::Top, "widget");
@@ -1348,10 +1348,16 @@ fn focus_an_on_demand_layer(f: &mut Fixture) -> Option<WlSurface> {
 
     pointer_to_screen(f, &FakeDevice::mouse(), Point::from((960.0, 540.0)));
     click(f, BTN_LEFT);
+    let layer = f.state().space.outputs().find_map(|output| {
+        smithay::desktop::layer_map_for_output(output)
+            .layers()
+            .find(|l| l.namespace() == "widget")
+            .map(|l| l.wl_surface().clone())
+    });
     let focus = keyboard_focus(f);
     assert!(
-        f.state().pointer_over.is_layer() && focus.is_some(),
-        "precondition: the click gave the layer the keyboard"
+        layer.is_some() && focus == layer,
+        "precondition: the layer holds the keyboard"
     );
     focus
 }

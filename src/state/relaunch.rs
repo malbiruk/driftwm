@@ -185,10 +185,10 @@ impl DriftWm {
             .then_some(sid);
         }
 
-        // Saves and suspends leave dialogs and widgets out, so one is another
-        // window of its app, not the one a launch is waiting for. The rule is
-        // resolved live, as the placement pass resolves it, so the two agree
-        // on every pass.
+        // Saves and suspends leave dialogs, modal windows and widgets out, so
+        // one is another window of its app, not the one a launch is waiting
+        // for. The rule is resolved live, as the placement pass resolves it,
+        // so the two agree on every pass.
         if window.parent_surface().is_some()
             || window.is_modal()
             || self.live_rule_for(window).is_some_and(|r| r.is_widget())
