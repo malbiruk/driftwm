@@ -519,6 +519,9 @@ pub struct PendingRecenter {
 pub struct DndIcon {
     pub surface: WlSurface,
     pub offset: Point<i32, Logical>,
+    /// Seat slot of the finger a touch drag's icon follows; `None` for a
+    /// pointer drag, whose icon follows the pointer.
+    pub touch_slot: Option<smithay::backend::input::TouchSlot>,
 }
 
 /// What mode the user (config or wlr-output-management client) asked for.

@@ -151,39 +151,41 @@ impl WaylandDndGrabHandler for DriftWm {
         serial: Serial,
         type_: dnd::GrabType,
     ) {
-        let dnd_icon = icon.map(|surface| crate::state::DndIcon {
-            surface,
-            offset: (0, 0).into(),
-        });
-        match type_ {
+        let touch_slot = match type_ {
             dnd::GrabType::Pointer => {
                 let pointer = seat.get_pointer().unwrap();
                 let start_data = pointer.grab_start_data().unwrap();
                 let grab = DnDGrab::new_pointer(&self.display_handle, start_data, source, seat);
                 pointer.set_grab(self, grab, serial, Focus::Keep);
+                None
             }
             dnd::GrabType::Touch => {
                 let touch = seat.get_touch().unwrap();
                 let start_data = touch.grab_start_data().unwrap();
+                let slot = start_data.slot;
                 // smithay admits a touch drag on the serial alone. A gesture
                 // grab keeps its first finger's serial until the last finger
                 // lifts, by when that finger may be gone or joined by fingers
                 // a gesture claimed; and a drag from the lock screen would
                 // look for drop targets behind it.
-                if self.session_lock.is_locked()
-                    || self.touch_state.only_seat_slot() != Some(start_data.slot)
+                if self.session_lock.is_locked() || self.touch_state.only_seat_slot() != Some(slot)
                 {
                     source.cancel();
                     return;
                 }
                 let grab = DnDGrab::new_touch(&self.display_handle, start_data, source, seat);
                 touch.set_grab(self, grab, serial);
+                Some(slot)
             }
-        }
+        };
         // set_grab tears down any grab already in place, and a DnD grab going
         // down that way reports cancelled() — which clears dnd_icon. Publish
         // the new icon after that, or a restarted drag drops its own icon.
-        self.dnd_icon = dnd_icon;
+        self.dnd_icon = icon.map(|surface| crate::state::DndIcon {
+            surface,
+            offset: (0, 0).into(),
+            touch_slot,
+        });
     }
 }
 impl dnd::DndGrabHandler for DriftWm {

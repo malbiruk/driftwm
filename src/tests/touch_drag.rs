@@ -4,14 +4,15 @@
 //! still be the one the touch grab holds, or no drag can start from a
 //! touchscreen. That serial outlives its finger, so a drag starts only while
 //! its finger is the one finger down, and never under a lock. The drag offers
-//! itself to whatever lies under its finger.
+//! itself to whatever lies under its finger, and its icon is drawn there.
 
 use std::time::Duration;
 
-use driftwm::config::Config;
+use driftwm::config::{BTN_LEFT, Config};
 use smithay::backend::input::TouchSlot;
 use smithay::input::dnd::DnDGrab;
 use smithay::input::touch::TouchDownGrab;
+use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
@@ -19,8 +20,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 use super::client::{ClientId, DataDeviceEvent, DataSourceEvent, LayerConfigureProps, TouchEvent};
 use super::input_backend::{
-    FakeDevice, pointer_relative_motion, touch_down, touch_down_screen_at, touch_down_screen_from,
-    touch_motion, touch_motion_screen_from, touch_up,
+    FakeDevice, pointer_relative_motion, pointer_to, press, touch_down, touch_down_screen_at,
+    touch_down_screen_from, touch_motion, touch_motion_screen_from, touch_up, touch_up_from,
 };
 use super::session_lock::confirm_lock;
 use super::touch_output::{left_panel, two_panels};
@@ -275,10 +276,18 @@ fn a_drag_lifted_over_bare_canvas_is_cancelled() {
     s.assert_drag_over();
 }
 
-/// A bar is found by the output the pick runs for. The mouse took that to the
-/// other output mid-drag; the finger's own output must still be searched.
-#[test]
-fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
+/// Two touchscreens on two outputs, and a client with a window at [`A_AT`]
+/// and a data device. The first output's canvas and screen points are the
+/// same; the second looks at canvas far away.
+struct Panels {
+    f: Fixture,
+    out1: Output,
+    out2: Output,
+    a: ClientId,
+    a_surface: ClientSurface,
+}
+
+fn panels() -> Panels {
     let (mut f, out1, out2) = two_panels();
     let a = f.add_client();
     let a_surface = map_window(&mut f, a, "a", (400, 300));
@@ -292,6 +301,28 @@ fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
         os.zoom = 1.0;
         os.zoom_target = None;
     }
+    f.client(a).get_data_device();
+    f.double_roundtrip(a);
+    Panels {
+        f,
+        out1,
+        out2,
+        a,
+        a_surface,
+    }
+}
+
+/// A bar is found by the output the pick runs for. The mouse took that to the
+/// other output mid-drag; the finger's own output must still be searched.
+#[test]
+fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
+    let Panels {
+        mut f,
+        out1,
+        out2,
+        a,
+        a_surface,
+    } = panels();
     let bar = f.add_client();
     f.double_roundtrip(bar);
     let out1_wl = f.client(bar).output(&out1.name());
@@ -311,10 +342,8 @@ fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
     layer.attach_new_buffer();
     layer.ack_last_and_commit();
     f.double_roundtrip(bar);
-    for id in [a, bar] {
-        f.client(id).get_data_device();
-        f.double_roundtrip(id);
-    }
+    f.client(bar).get_data_device();
+    f.double_roundtrip(bar);
     let left = left_panel();
 
     touch_down_screen_from(&mut f, &left, ON_A, 0, 1000);
@@ -341,6 +370,129 @@ fn a_drag_finds_a_bar_on_the_fingers_output_while_the_mouse_is_on_another() {
             surface: bar_surface
         }],
         "the bar under the finger must be offered the drop"
+    );
+}
+
+/// The icon is drawn under the finger the drag follows, on that finger's
+/// output alone, and not at the pointer: a mouse moving elsewhere shows the
+/// pointer again but does not take the icon along, and a camera moving under
+/// a finger that holds still does not move it either.
+#[test]
+fn a_touch_drags_icon_stays_under_its_finger() {
+    let Panels {
+        mut f,
+        out1,
+        out2,
+        a,
+        a_surface,
+    } = panels();
+    let left = left_panel();
+    let icon_at = |f: &mut Fixture, output: &Output| f.state().touch_drag_icon_at(output, 1.0);
+
+    touch_down_screen_from(&mut f, &left, ON_A, 0, 1000);
+    std::thread::sleep(Duration::from_millis(80));
+    f.pump(5);
+    touch_motion_screen_from(&mut f, &left, Point::from((330.0, 250.0)), 0, 1050);
+    f.roundtrip(a);
+    let serial = f.client(a).state.touch_down_serials[0].1;
+    let icon = f.client(a).create_icon_surface();
+    f.client(a)
+        .start_drag_with_icon(&a_surface, Some(&icon), serial);
+    f.roundtrip(a);
+    f.state().dnd_icon.as_mut().unwrap().offset = Point::from((-10, -5));
+    assert_eq!(
+        icon_at(&mut f, &out1),
+        Some(Point::from((320, 245))),
+        "the icon starts where the finger is, not where it went down, shifted by its offset"
+    );
+    assert_eq!(icon_at(&mut f, &out2), None, "no icon on another output");
+
+    touch_motion_screen_from(&mut f, &left, Point::from((800.0, 600.0)), 0, 1100);
+    assert_eq!(
+        icon_at(&mut f, &out1),
+        Some(Point::from((790, 595))),
+        "the icon follows the finger"
+    );
+
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((2500.0, 0.0)));
+    assert!(
+        !f.state().cursor.hidden_by_touch,
+        "precondition: the mouse shows the pointer again"
+    );
+    assert_eq!(
+        icon_at(&mut f, &out1),
+        Some(Point::from((790, 595))),
+        "the mouse moving on another output leaves the icon at the finger"
+    );
+    assert_eq!(
+        icon_at(&mut f, &out2),
+        None,
+        "nor does the icon go to the mouse"
+    );
+
+    output_state(&out1).camera = Point::from((200.0, 300.0));
+    assert_eq!(
+        icon_at(&mut f, &out1),
+        Some(Point::from((790, 595))),
+        "a camera moving under a still finger leaves the icon under it"
+    );
+
+    touch_up_from(&mut f, &left, 0);
+    f.roundtrip(a);
+    assert_eq!(
+        icon_at(&mut f, &out1),
+        None,
+        "no icon once the drag is over"
+    );
+}
+
+/// A mouse drag keeps its icon at the pointer while a finger rests on the
+/// screen.
+#[test]
+fn a_pointer_drags_icon_is_not_drawn_at_a_finger() {
+    let mut s = scene(touch_unbound());
+    let output = s.f.state().active_output().unwrap();
+    touch_down(&mut s.f, ON_CANVAS, 1);
+    pointer_to(&mut s.f, &FakeDevice::mouse(), ON_A);
+    press(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+    s.f.roundtrip(s.a);
+    let serial =
+        s.f.client(s.a)
+            .state
+            .pointer_button_serial
+            .expect("precondition: the press reached a");
+
+    s.start_drag(serial);
+
+    let icon = s.f.state().dnd_icon.as_ref().map(|i| i.touch_slot);
+    assert_eq!(icon, Some(None), "a pointer drag's icon follows no finger");
+    assert_eq!(s.f.state().touch_drag_icon_at(&output, 1.0), None);
+}
+
+/// A second finger that comes and goes mid-drag takes neither the drag nor
+/// its icon.
+#[test]
+fn a_second_finger_during_a_drag_leaves_it_with_the_first() {
+    let mut s = scene(Config::default());
+    let output = s.f.state().active_output().unwrap();
+    touch_down(&mut s.f, ON_A, 0);
+    s.past_holdback();
+    let serial = s.down_serial(0);
+    s.start_drag(serial);
+    let icon_before = s.f.state().touch_drag_icon_at(&output, 1.0);
+    assert!(icon_before.is_some(), "precondition: the drag has an icon");
+
+    touch_down(&mut s.f, ON_CANVAS, 1);
+    touch_motion(&mut s.f, ON_B, 1);
+    touch_up(&mut s.f, 1);
+    s.f.state().frame_touch_if_owed();
+    s.f.roundtrip(s.a);
+
+    assert_eq!(drag_slot(&mut s.f), Some(slot(0)), "the drag must live on");
+    assert_eq!(
+        s.f.state().touch_drag_icon_at(&output, 1.0),
+        icon_before,
+        "the icon must stay with the first finger"
     );
 }
 

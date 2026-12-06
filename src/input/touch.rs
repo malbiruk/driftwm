@@ -149,6 +149,10 @@ pub struct TouchState {
     /// touchscreens' first fingers would both be slot 0 and collide in every
     /// slot-keyed map here and in smithay's `TouchHandle`.
     seat_slots: HashMap<(String, TouchSlot), TouchSlot>,
+    /// Output and screen point of each live finger by seat slot, as of its
+    /// last down or motion. Screen, not canvas: the camera can move under a
+    /// finger that holds still.
+    fingers: HashMap<TouchSlot, (Output, Point<f64, Logical>)>,
 }
 
 impl TouchState {
@@ -164,6 +168,7 @@ impl TouchState {
             lock_slots: HashSet::new(),
             frame_owed: false,
             seat_slots: HashMap::new(),
+            fingers: HashMap::new(),
         }
     }
 
@@ -193,7 +198,18 @@ impl TouchState {
     }
 
     pub fn release_seat_slot(&mut self, device: String, slot: TouchSlot) -> Option<TouchSlot> {
-        self.seat_slots.remove(&(device, slot))
+        let seat_slot = self.seat_slots.remove(&(device, slot))?;
+        self.fingers.remove(&seat_slot);
+        Some(seat_slot)
+    }
+
+    pub fn set_finger(&mut self, slot: TouchSlot, output: &Output, screen: Point<f64, Logical>) {
+        self.fingers.insert(slot, (output.clone(), screen));
+    }
+
+    /// Where the finger in seat slot `slot` is: its output and screen point.
+    pub fn finger(&self, slot: TouchSlot) -> Option<&(Output, Point<f64, Logical>)> {
+        self.fingers.get(&slot)
     }
 
     /// Seat slot of the one finger down, if exactly one is.
@@ -600,6 +616,7 @@ impl DriftWm {
         let slot = self
             .touch_state
             .claim_seat_slot(event.device().id(), event.slot());
+        self.touch_state.set_finger(slot, &output, screen_pos);
         let time = Event::time_msec(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
@@ -965,6 +982,7 @@ impl DriftWm {
             self.cursor.hidden_by_touch = true;
         }
         let screen_pos = super::event_screen_pos::<I, _>(&output, output_geo.size, &event);
+        self.touch_state.set_finger(slot, &output, screen_pos);
         let (camera, zoom) = {
             let os = output_state(&output);
             (os.camera, os.zoom)

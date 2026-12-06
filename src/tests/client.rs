@@ -212,6 +212,9 @@ pub struct State {
     /// Serial of the most recent `wl_pointer.enter`, the one a client cites to
     /// set its own cursor.
     pub pointer_enter_serial: Option<u32>,
+    /// Serial of the most recent `wl_pointer.button`, the one a client cites to
+    /// start a drag.
+    pub pointer_button_serial: Option<u32>,
     /// Every `wl_data_device` enter, leave and drop this client's data device
     /// has received, oldest first.
     pub data_device_events: Vec<DataDeviceEvent>,
@@ -663,6 +666,7 @@ impl Client {
             tablet_events: Vec::new(),
             tablet_down_serial: None,
             pointer_enter_serial: None,
+            pointer_button_serial: None,
             data_device_events: Vec::new(),
             data_device_positions: Vec::new(),
             data_source_events: Vec::new(),
@@ -2617,8 +2621,14 @@ impl Dispatch<WlPointer, ()> for State {
                 ..
             } => state.pointer_positions.push((surface_x, surface_y)),
             wl_pointer::Event::Button {
-                button, state: s, ..
-            } => state.pointer_buttons.push((button, u32::from(s))),
+                serial,
+                button,
+                state: s,
+                ..
+            } => {
+                state.pointer_button_serial = Some(serial);
+                state.pointer_buttons.push((button, u32::from(s)));
+            }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value,

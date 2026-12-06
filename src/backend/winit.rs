@@ -176,6 +176,7 @@ pub fn init_winit(
             let cursor_elements = build_cursor_elements(
                 data,
                 backend.renderer(),
+                &output,
                 cursor_camera,
                 cursor_zoom,
                 output.current_scale().fractional_scale(),

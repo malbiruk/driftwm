@@ -1862,6 +1862,7 @@ fn render_frame(
     let cursor_elements = crate::render::build_cursor_elements(
         data,
         renderer,
+        output,
         cursor_camera,
         cursor_zoom,
         output.current_scale().fractional_scale(),
