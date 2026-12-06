@@ -322,6 +322,51 @@ fn zoom_action_anchors_at_viewport_center() {
     );
 }
 
+/// A `[zoom] step` below 1 makes zoom-out magnify, and the action still stops
+/// at `MAX_ZOOM`.
+#[test]
+fn zoom_out_with_a_step_below_1_stops_at_the_max_zoom() {
+    let mut f = Fixture::with_config(config("[zoom]\nstep = 0.5\n"));
+    f.add_output(1, (1920, 1080));
+    super::park_view(&mut f, Point::from((0.0, 0.0)), 0.5);
+
+    for press in 1..=4 {
+        f.state().execute_action(&Action::ZoomOut);
+        let target = f
+            .state()
+            .zoom_target()
+            .expect("the action arms a zoom target");
+        assert!(
+            target <= driftwm::canvas::MAX_ZOOM,
+            "press {press}: zoom target {target} is past the max zoom"
+        );
+        super::settle(&mut f);
+    }
+}
+
+/// With the same step, zoom-in shrinks, and the action still stops at the
+/// state's minimum zoom.
+#[test]
+fn zoom_in_with_a_step_below_1_stops_at_the_min_zoom() {
+    let mut f = Fixture::with_config(config("[zoom]\nstep = 0.5\n"));
+    f.add_output(1, (1920, 1080));
+    super::park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+    for press in 1..=8 {
+        f.state().execute_action(&Action::ZoomIn);
+        let target = f
+            .state()
+            .zoom_target()
+            .expect("the action arms a zoom target");
+        let min = f.state().min_zoom();
+        assert!(
+            target >= min,
+            "press {press}: zoom target {target} is below the min zoom {min}"
+        );
+        super::settle(&mut f);
+    }
+}
+
 /// Tick `output`'s viewport until its camera and zoom flights are over, asserting
 /// that every tick which moved the view left the output either marked for a
 /// redraw or still animating, which udev marks on its own after the tick.

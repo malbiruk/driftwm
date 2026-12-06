@@ -474,12 +474,14 @@ impl DriftWm {
                 }
             }
             Action::ZoomIn => {
-                let new_zoom = (self.zoom() * self.config.zoom_step).min(canvas::MAX_ZOOM);
+                let new_zoom =
+                    (self.zoom() * self.config.zoom_step).clamp(self.min_zoom(), canvas::MAX_ZOOM);
                 let new_zoom = canvas::snap_zoom(new_zoom);
                 self.zoom_to_anchored(new_zoom);
             }
             Action::ZoomOut => {
-                let new_zoom = (self.zoom() / self.config.zoom_step).max(self.min_zoom());
+                let new_zoom =
+                    (self.zoom() / self.config.zoom_step).clamp(self.min_zoom(), canvas::MAX_ZOOM);
                 let new_zoom = canvas::snap_zoom(new_zoom);
                 self.zoom_to_anchored(new_zoom);
             }
