@@ -17,8 +17,7 @@ use super::elements::OutputRenderElements;
 
 /// Build the cursor render element(s) for the current frame on `output`.
 /// `camera` and `zoom` are from that output; both go unused while the session
-/// is locked. `alpha` dims the pointer cursor only: a touch drag's icon is
-/// drawn under its finger at full opacity, whatever the pointer is doing.
+/// is locked. `alpha` dims the pointer cursor only, not a touch drag's icon.
 /// Returns `OutputRenderElements` — either xcursor memory buffers or client surface elements.
 pub fn build_cursor_elements(
     state: &mut crate::state::DriftWm,
@@ -39,9 +38,8 @@ pub fn build_cursor_elements(
 }
 
 impl crate::state::DriftWm {
-    /// Where a touch drag's icon goes on `output`, in its physical pixels:
-    /// under the finger the drag follows, shifted by the icon's offset, and
-    /// only on that finger's output.
+    /// Where a touch drag's icon goes on `output` in physical pixels; `None`
+    /// off the finger's output.
     pub(crate) fn touch_drag_icon_at(
         &self,
         output: &Output,
@@ -62,8 +60,7 @@ impl crate::state::DriftWm {
         )
     }
 
-    /// The drag icon the pointer draws, if any: a pointer drag's, never a
-    /// touch drag's, which stays under its finger.
+    /// The drag icon that follows the pointer: a pointer drag's only.
     pub(crate) fn pointer_drag_icon(&self) -> Option<&crate::state::DndIcon> {
         self.dnd_icon
             .as_ref()

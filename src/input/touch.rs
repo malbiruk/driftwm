@@ -50,8 +50,8 @@ pub enum HeldTouchEvent {
         slot: TouchSlot,
         focus: Option<(FocusTarget, Point<f64, Logical>)>,
         location: Point<f64, Logical>,
-        /// Minted at the hardware down and replayed as is: the touch grab and
-        /// drag admission are keyed on it.
+        /// Minted at the hardware down and replayed as is: drag admission
+        /// compares against it.
         serial: Serial,
         time: u32,
     },
@@ -1062,11 +1062,10 @@ impl DriftWm {
 
         let touch = self.seat.get_touch().unwrap();
         if touch.is_grabbed() {
-            // A drag takes its drop target from the focus handed to the motion
-            // of its own finger. Every other grab, and every other finger of a
-            // drag, delivers to the focus its down stored.
+            // Only a drag's own finger takes its drop target from the focus
+            // passed here; everything else delivers to the focus its down stored.
             let focus = if touch_drag_slot(&touch) == Some(slot) {
-                // Layers, pins and the fullscreen skip in the pick key on it.
+                // The pick's layer, pin and fullscreen handling key on this.
                 self.focused_output = Some(output.clone());
                 self.pointer_focus_under(screen_pos, canvas_pos)
             } else {
@@ -1138,9 +1137,8 @@ impl DriftWm {
         if touch.is_grabbed() {
             let drag_lift = touch_drag_slot(&touch) == Some(slot);
             touch.up(self, &UpEvent { slot, serial, time });
-            // A drag drops on its finger's lift without passing the up on, so
-            // the window it started from would keep that touch point open
-            // until the slot is reused. With the drag gone, this up reaches it.
+            // The drop swallows the up, which would leave the source window's
+            // touch point open; with the drag gone, this one reaches it.
             if drag_lift {
                 let serial = SERIAL_COUNTER.next_serial();
                 touch.up(self, &UpEvent { slot, serial, time });

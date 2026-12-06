@@ -1,12 +1,7 @@
-//! Drag-and-drop started by a finger. With a multi-finger gesture bound, a
-//! finger landing on a window is held back until no gesture can claim it, and
-//! the window gets its down only then; the serial it cites from that down must
-//! still be the one the touch grab holds, or no drag can start from a
-//! touchscreen. That serial outlives its finger, so a drag starts only while
-//! the grab's own finger is the one finger down, a client got that finger's
-//! down with the cited serial, and no gesture has claimed it; and never under
-//! a lock. The drag offers itself to whatever lies under its finger, and its
-//! icon is drawn there.
+//! Drag-and-drop started by a finger. A held-back down must reach the window
+//! with the serial the touch grab holds, or no drag can start. That serial
+//! outlives its finger, so a drag starts only for the one finger down, whose
+//! down a client got under it, unclaimed by a gesture, and never under a lock.
 
 use std::collections::HashSet;
 use std::time::Duration;
