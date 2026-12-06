@@ -425,22 +425,25 @@ impl DriftWm {
                         pos = pointer.current_location();
                     }
                     None => {
-                        // As off fullscreen, a press on a layer gives an `OnDemand`
-                        // one the keyboard and drops a claim held anywhere else.
-                        // A press on the window reclaims the keyboard for it before
-                        // forwarding — hover on another output may have moved focus
-                        // to its window, and a plain forward wouldn't restore it.
-                        // Skip when it already holds focus so a click doesn't re-emit
-                        // a keyboard enter (and a popup grab keeps its focus). A
-                        // layer's claim leaves the intent on the window, so the
-                        // intent alone does not say it holds focus.
-                        if self.pointer_over.is_layer() {
+                        // A press on a layer gives an `OnDemand` one the keyboard
+                        // and drops a claim held anywhere else. Unless a layer then
+                        // holds the keyboard, the fullscreen window takes it back
+                        // before forwarding — hover on another output may have moved
+                        // focus to its window, and a plain forward wouldn't restore
+                        // it. Skip when it already holds focus so a click doesn't
+                        // re-emit a keyboard enter (and a popup grab keeps its
+                        // focus). A layer's claim leaves the intent on the window,
+                        // so the intent alone does not say it holds focus.
+                        let over_layer = self.pointer_over.is_layer();
+                        if over_layer {
                             let layer =
                                 pen_pick.unwrap_or_else(|| pointer.current_focus().map(|f| f.0));
                             self.focus_layer_if_on_demand(layer, serial);
-                        } else if let Some(surface) = self
-                            .active_fullscreen_window()
-                            .and_then(|w| w.wl_surface().map(|s| FocusTarget(s.into_owned())))
+                        }
+                        if (!over_layer || self.on_demand_layer.is_none())
+                            && let Some(surface) = self
+                                .active_fullscreen_window()
+                                .and_then(|w| w.wl_surface().map(|s| FocusTarget(s.into_owned())))
                         {
                             let holds = self.on_demand_layer.is_none()
                                 && self

@@ -437,6 +437,54 @@ fn a_click_on_a_none_overlay_over_a_fullscreen_window_drops_a_claim_held_elsewhe
     );
 }
 
+/// A click on a notification over a fullscreen game gives the game the
+/// keyboard, so typing goes to the game and not a window on another output.
+#[test]
+fn a_click_on_a_none_overlay_over_a_fullscreen_window_takes_the_keyboard_from_another_output() {
+    let TwoOutputs {
+        mut f,
+        fullscreen,
+        clear,
+        bar_client,
+        game,
+    } = two_outputs();
+    let device = FakeDevice::mouse();
+    let chat_client = f.add_client();
+    f.state().focused_output = Some(clear);
+    let (_, chat) = window_at_600_400(&mut f, chat_client, "chat");
+    click_at(&mut f, &device, (800.0, 550.0));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&chat)),
+        "test setup bug: a click on the other output's window must give it the keyboard"
+    );
+    let fullscreen_wl = f.client(bar_client).output(&fullscreen.name());
+    map_layer_on_output(
+        &mut f,
+        bar_client,
+        &fullscreen_wl,
+        "osd",
+        drop_down(Layer::Overlay, KeyboardInteractivity::None),
+    );
+    assert!(
+        f.state().is_output_fullscreen(&fullscreen),
+        "test setup bug: the first output must still show the fullscreen window"
+    );
+
+    f.state().focused_output = Some(fullscreen);
+    click_at(&mut f, &device, (300.0, 200.0));
+    assert_eq!(
+        pointer_focus(&mut f),
+        Some(layer_root(&mut f, "osd")),
+        "test setup bug: the click must land on the layer taking no keyboard"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "a click on a layer taking no keyboard over the fullscreen window must give it the keyboard"
+    );
+}
+
 /// A layer that maps while an exclusive layer holds the keyboard claims
 /// nothing, so when the exclusive layer goes the keyboard is the window's.
 #[test]
