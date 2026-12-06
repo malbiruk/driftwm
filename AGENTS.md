@@ -13,7 +13,7 @@ Actively developed and released — a public, multi-contributor project, so matc
 
 ## Conventions
 
-- Documentation splits by audience: user-facing docs (shaders, window rules, IPC, gigapixel wallpapers) live in `docs/`; internal dev/architecture notes and profiling tooling live in `dev/docs/` and `dev/scripts/`. `README.md` stays at the repo root.
+- Documentation splits by audience: user-facing docs (shaders, window rules, IPC, gigapixel wallpapers) live in `docs/`; internal dev/architecture notes and profiling tooling live in `dev/docs/` and `dev/scripts/`, the VM test rig in `dev/rig/`. `README.md` stays at the repo root.
 - Config path: `~/.config/driftwm/config.toml` (respects `XDG_CONFIG_HOME`). `config.reference.toml` is the canonical option reference; `docs/config.md` is generated from it — never hand-edit (see `dev/docs/testing.md`).
 
 ## Code Style
@@ -81,6 +81,13 @@ tests, same flags, one link at a time — and bounds parallelism via `CI_JOBS` /
 with headroom, where CI's own parallel invocations are faster.
 
 Udev backend build deps (Fedora): `libseat-devel libdisplay-info-devel libinput-devel mesa-libgbm-devel`. Cross-distro build checks: `dev/docs/cross-distro-builds.md`.
+
+### Checking behaviour beyond `cargo test`
+
+- `dev/scripts/nested`: driftwm nested in your own Wayland session, driven over IPC, for quick visual and state checks (`dev/docs/nested.md`).
+- `dev/rig/rig`: real udev, libinput and DRM in a QEMU/KVM guest, scenarios in `dev/rig/scenarios/` and profiling loads in `dev/rig/loads/`; run by hand, not in CI (`dev/docs/rig.md`, `dev/docs/profiling.md`).
+- `dev/rig/rig --hw`: the same verbs on the machine's own GPU, only once its owner has said it is free; no injected input.
+- Never run `dev/rig/input.py` or `dev/scripts/fake-pen` on your own machine: they type into your session. An unpinned `driftwm msg` drives your own session too (pin: `dev/docs/nested.md`).
 
 ## Architecture
 

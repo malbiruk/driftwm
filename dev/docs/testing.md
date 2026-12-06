@@ -34,6 +34,16 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
   specification sentences. Every scenario is also leak-checked at teardown: the
   fixture's `Drop` tears down all clients and asserts `debug-counters` return to
   the construction-time baseline (opt out with `skip_baseline_check`).
+- **The nested driver** — `dev/scripts/nested` (guide: [nested.md](nested.md);
+  by hand, outside `cargo test`): a winit instance inside your own Wayland
+  session, driven over IPC; the quick visual and behavioural check before the
+  rig.
+- **The VM rig** — `dev/rig/` (guide: [rig.md](rig.md); by hand, outside
+  `cargo test`): pytest scenarios on the host drive driftwm on its real udev,
+  libinput and DRM path inside a QEMU guest, with injected input, `driftwm msg`
+  state and screenshots. For what the fixture cannot reach: device handling,
+  session start and restore, frame timing. `dev/rig/rig --hw` takes it to the
+  machine's own GPU and panel.
 
 ## Rules
 
@@ -83,7 +93,8 @@ do the same. The one exception to self-skipping is
 `ci_has_a_surfaceless_renderer_for_the_pixel_tests`, which fails when `CI` is
 `true` and no renderer can be made, so a runner that lost its EGL stack cannot
 pass every pixel scenario by skipping. Mark any future non-hermetic or
-genuinely slow test the same way.
+genuinely slow test the same way. The VM rig is not part of `cargo test` or
+CI at all: it runs by hand.
 
 **Fixture tests never touch the real session.** Construct configs with the
 `config()` helper in `src/tests/mod.rs` + `Fixture::with_config` — the helper
