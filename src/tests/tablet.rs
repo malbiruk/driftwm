@@ -12,7 +12,7 @@
 
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::tablet::{TabletSeatHandler, TabletSeatTrait};
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -951,9 +951,12 @@ fn a_pen_tap_still_grants_an_on_demand_layer_keyboard_focus() {
     layer.attach_new_buffer();
     layer.ack_last_and_commit();
     f.double_roundtrip(id);
+    // Drop the claim the layer took as it mapped, so the tap is what grants it.
+    f.state()
+        .set_window_focus(None, SERIAL_COUNTER.next_serial());
     assert!(
         keyboard_focus(&mut f).is_none(),
-        "precondition: an on-demand layer takes no focus until pressed"
+        "precondition: the layer holds no focus until pressed"
     );
 
     // Unanchored, so the layer centres on the output.

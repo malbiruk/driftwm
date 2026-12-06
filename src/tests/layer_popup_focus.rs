@@ -462,7 +462,7 @@ fn layer_root_on(
 }
 
 /// Switch `bar`'s keyboard interactivity, as a shell does as it opens a menu.
-fn set_interactivity(
+pub(super) fn set_interactivity(
     f: &mut Fixture,
     id: ClientId,
     bar: &wayland_client::protocol::wl_surface::WlSurface,

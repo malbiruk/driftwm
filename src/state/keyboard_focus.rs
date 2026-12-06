@@ -376,20 +376,51 @@ impl DriftWm {
         }
     }
 
-    /// Once `layer` has no buffer, drop what it held while shown. The click that
-    /// granted it on-demand focus goes, so shown again it waits for a new one
-    /// as on its first map. Its menu's grab goes too: a pointer-only grab ends
-    /// on no focus recompute, and would keep every other client from the
-    /// pointer until the next click.
-    pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
-        if layer_is_mapped(layer) {
-            return;
-        }
+    /// Give `layer`, a screen layer its commit just mapped, the claim a click
+    /// on it would, so a launcher asking for `OnDemand` takes typing as it
+    /// shows. Only a layer drawn over the windows claims, and only where the
+    /// user can see it. Not while locked, where the unlock would hand it the
+    /// keyboard, nor under an exclusive layer, where the claim would take the
+    /// keyboard from the window the moment that layer goes. A claim held on a
+    /// higher layer stays.
+    pub(crate) fn claim_on_demand_layer_at_map(&mut self, layer: &smithay::desktop::LayerSurface) {
+        use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
+
         let surface = layer.wl_surface();
-        if self.on_demand_layer.as_ref() == Some(surface) {
+        let held_higher = self
+            .on_demand_layer_focus()
+            .and_then(|holder| self.find_layer(&holder.0))
+            .is_some_and(|holder| layer_rank(holder.layer()) > layer_rank(layer.layer()));
+        if matches!(layer.layer(), Layer::Top | Layer::Overlay)
+            && layer.cached_state().keyboard_interactivity == KeyboardInteractivity::OnDemand
+            && !self.session_lock.is_locked()
+            && !self.layer_hidden_by_fullscreen(surface)
+            && self.exclusive_layer_focus().is_none()
+            && !held_higher
+        {
+            self.on_demand_layer = Some(surface.clone());
+        }
+    }
+
+    /// Drop what `layer`'s commit took back. Hidden, it loses its on-demand
+    /// claim and, shown again, claims anew as a newly mapped layer does. Still
+    /// shown but asking for no keyboard, it loses the claim too, so asking for
+    /// `OnDemand` again takes a click; a switch to `Exclusive` keeps it, so the
+    /// layer stepping back down keeps the keyboard. A hidden layer's menu grab
+    /// goes as well: a pointer-only grab ends on no focus recompute, and would
+    /// keep every other client from the pointer until the next click.
+    pub(crate) fn drop_unmapped_layer_claims(&mut self, layer: &smithay::desktop::LayerSurface) {
+        use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
+
+        let surface = layer.wl_surface();
+        let mapped = layer_is_mapped(layer);
+        if self.on_demand_layer.as_ref() == Some(surface)
+            && (!mapped
+                || layer.cached_state().keyboard_interactivity == KeyboardInteractivity::None)
+        {
             self.on_demand_layer = None;
         }
-        if self.popup_grab.as_ref().is_some_and(|g| &g.root == surface) {
+        if !mapped && self.popup_grab.as_ref().is_some_and(|g| &g.root == surface) {
             self.tear_down_popup_grab();
         }
     }
@@ -498,5 +529,17 @@ impl DriftWm {
         self.gated_suspended_focus()
             .and_then(|id| self.find_suspended(id))
             .map(StageWindow::Suspended)
+    }
+}
+
+/// Where `layer` stacks, bottom up: smithay's `Layer` has no order of its own.
+fn layer_rank(layer: smithay::wayland::shell::wlr_layer::Layer) -> u8 {
+    use smithay::wayland::shell::wlr_layer::Layer;
+
+    match layer {
+        Layer::Background => 0,
+        Layer::Bottom => 1,
+        Layer::Top => 2,
+        Layer::Overlay => 3,
     }
 }

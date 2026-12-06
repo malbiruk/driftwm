@@ -668,7 +668,11 @@ impl DriftWm {
         drop(map);
 
         if let Some(desktop_layer) = desktop_layer {
+            let just_mapped = crate::state::layer_just_mapped(&desktop_layer);
             self.drop_unmapped_layer_claims(&desktop_layer);
+            if just_mapped {
+                self.claim_on_demand_layer_at_map(&desktop_layer);
+            }
             if crate::state::layer_owes_initial_configure(&root)
                 && !crate::state::layer_awaits_initial_commit(&desktop_layer)
             {

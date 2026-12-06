@@ -19,7 +19,7 @@ use super::{
 
 /// A drop-down: full width, 400 px tall, against the top edge of a 1920×1080
 /// output, so a window centred on it stays clickable below it.
-fn drop_down(layer: Layer, interactivity: KeyboardInteractivity) -> LayerConfigureProps {
+pub(super) fn drop_down(layer: Layer, interactivity: KeyboardInteractivity) -> LayerConfigureProps {
     LayerConfigureProps {
         size: Some((0, 400)),
         anchor: Some(Anchor::Top | Anchor::Left | Anchor::Right),
@@ -38,7 +38,7 @@ position = [0, 0]
 
 /// A 200×150 unanchored `Top` layer asking for `OnDemand`: centred on a
 /// 1920×1080 output at screen (860,465)-(1060,615).
-fn on_demand_panel() -> LayerConfigureProps {
+pub(super) fn on_demand_panel() -> LayerConfigureProps {
     LayerConfigureProps {
         size: Some((200, 150)),
         kb_interactivity: Some(KeyboardInteractivity::OnDemand),
@@ -49,7 +49,7 @@ fn on_demand_panel() -> LayerConfigureProps {
 
 /// Create a layer with `namespace` and make its initial commit with `props`,
 /// without a buffer yet. Returns the client surface.
-fn create_layer(
+pub(super) fn create_layer(
     f: &mut Fixture,
     id: ClientId,
     namespace: &str,
@@ -66,7 +66,11 @@ fn create_layer(
 }
 
 /// Ack the newest configure and commit a buffer of its size.
-fn show(f: &mut Fixture, id: ClientId, surface: &wayland_client::protocol::wl_surface::WlSurface) {
+pub(super) fn show(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) {
     let layer = f.client(id).layer(surface);
     let (w, h) = layer.configures_received.last().unwrap().1.size;
     layer.set_size(u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
@@ -76,7 +80,11 @@ fn show(f: &mut Fixture, id: ClientId, surface: &wayland_client::protocol::wl_su
 }
 
 /// Hide the layer by committing a null buffer, keeping its role.
-fn hide(f: &mut Fixture, id: ClientId, surface: &wayland_client::protocol::wl_surface::WlSurface) {
+pub(super) fn hide(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) {
     let layer = f.client(id).layer(surface);
     layer.attach_null();
     layer.commit();
@@ -112,7 +120,7 @@ fn screen_layer_root(
 }
 
 /// A window "a" holding the keyboard. Returns its server surface.
-fn focused_window(
+pub(super) fn focused_window(
     f: &mut Fixture,
     id: ClientId,
 ) -> smithay::reexports::wayland_server::protocol::wl_surface::WlSurface {
@@ -297,20 +305,50 @@ fn hide_and_show_a_clicked_on_demand_layer(
     );
 }
 
+/// A screen layer drawn over the windows takes the keyboard every time it
+/// shows, with no click: as it first maps and again after each hide.
 #[test]
-fn a_hidden_on_demand_layer_needs_a_new_click_once_shown_again() {
-    let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    let id = f.add_client();
-    let device = FakeDevice::mouse();
-    let a = focused_window(&mut f, id);
+fn a_hidden_on_demand_layer_takes_the_keyboard_again_once_shown() {
+    for layer in [Layer::Top, Layer::Overlay] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let a = focused_window(&mut f, id);
+        let props = LayerConfigureProps {
+            layer: Some(layer),
+            ..on_demand_panel()
+        };
 
-    let surface = create_layer(&mut f, id, "panel", on_demand_panel());
-    show(&mut f, id, &surface);
-    let root = screen_layer_root(&mut f);
-    pointer_to_screen(&mut f, &device, Point::from((960.0, 540.0)));
+        let surface = create_layer(&mut f, id, "panel", props);
+        show(&mut f, id, &surface);
+        let root = screen_layer_root(&mut f);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(root.clone()),
+            "the {layer:?} layer takes the keyboard from the window as it maps"
+        );
 
-    hide_and_show_a_clicked_on_demand_layer(&mut f, id, &device, &surface, root, a);
+        hide(&mut f, id, &surface);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(a.clone()),
+            "hiding the {layer:?} layer must hand the keyboard back to the window"
+        );
+
+        recommit_hidden(&mut f, id, &surface, props);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(a),
+            "the {layer:?} layer's bufferless commit must not take the keyboard back"
+        );
+
+        show(&mut f, id, &surface);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(root),
+            "the {layer:?} layer takes the keyboard again as it shows"
+        );
+    }
 }
 
 #[test]

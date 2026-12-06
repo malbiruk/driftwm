@@ -6,6 +6,8 @@
 //! Also home to [`CanvasLayer`] — a layer surface pinned to a canvas position
 //! by rule instead of anchored through a LayerMap.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle};
@@ -58,6 +60,33 @@ fn anchored_shift(slack: i32, near: bool, far: bool) -> i32 {
 /// commit that leaves it without one, so it tracks the buffer exactly.
 pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     layer.cached_state().last_acked.is_some()
+}
+
+/// [`layer_is_mapped`] as the previous commit [`layer_just_mapped`] saw left
+/// it: smithay merges a commit into the layer's state before the commit
+/// handler runs, so the state before it is gone by then.
+struct LayerWasMapped(AtomicBool);
+
+/// Whether the commit being handled mapped `layer`: its first buffer, or the
+/// first after a hide. Each call records the state the next one compares
+/// against, so it has to see every commit of the layer. A child surface's
+/// commit leaves the layer's state alone and never reads as a map, and a role
+/// re-created on the same surface starts with a bufferless commit, which
+/// clears what the old role left.
+pub(crate) fn layer_just_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
+    let mapped = layer_is_mapped(layer);
+    let was_mapped = smithay::wayland::compositor::with_states(layer.wl_surface(), |states| {
+        states
+            .data_map
+            .insert_if_missing_threadsafe(|| LayerWasMapped(AtomicBool::new(false)));
+        states
+            .data_map
+            .get::<LayerWasMapped>()
+            .unwrap()
+            .0
+            .swap(mapped, Ordering::Relaxed)
+    });
+    mapped && !was_mapped
 }
 
 /// Whether `surface`'s layer role has yet to be sent its initial configure. A
