@@ -1038,11 +1038,10 @@ fn cmd_close(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     }
 }
 
-/// Suspend a window by selector (the focused one when `None`). The target is
-/// suspended directly rather than focused and handed to the `suspend-window`
-/// action: a session lock or an exclusive layer can hold the keyboard, and
-/// the action would then suspend whatever it resolves to instead, or nothing,
-/// after exiting a fullscreen that need not be the target's.
+/// Suspend the window a selector names (the focused one when `None`) without
+/// touching focus, so it works whatever holds the keyboard, a lock or an
+/// exclusive layer included, and ends no fullscreen but the target's own. A
+/// window driftwm cannot relaunch is closed instead, still with an Ok reply.
 fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     let window = match window_by_selector(state, sel.as_ref()) {
         Ok(window) => window,
@@ -1061,8 +1060,8 @@ fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     if window.parent_surface().is_some() || window.is_modal() {
         return Err("cannot suspend a dialog".to_string());
     }
-    // A window with an open modal child is ineligible too — raise_and_focus
-    // would silently redirect to the child instead.
+    // A window with an open modal child is ineligible too, as for the binding,
+    // whose focus would sit on the child.
     if state.topmost_modal_child(&window).is_some() {
         return Err("window has an open modal dialog".to_string());
     }

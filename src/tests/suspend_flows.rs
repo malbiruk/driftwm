@@ -1433,7 +1433,7 @@ fn ipc_focus_on_a_clipped_stand_in_during_a_zoom_out_lets_the_zoom_land() {
 
 /// `msg suspend <id>` reaches a window other than the currently-focused one.
 #[test]
-fn ipc_suspend_routes_to_suspend_action() {
+fn ipc_suspend_by_id_suspends_the_named_window_not_the_focused_one() {
     let tmp = TempDir::new();
     let mut f = Fixture::with_config(config_with(""));
     f.add_output(1, (1920, 1080));
@@ -1467,6 +1467,91 @@ fn ipc_suspend_routes_to_suspend_action() {
     assert_eq!(
         f.state().find_suspended(sid).unwrap().identity.app_id,
         "myapp"
+    );
+
+    f.state().dismiss_suspended(sid);
+    close_client(&mut f, id2);
+}
+
+/// `msg suspend <id>` of a window without focus leaves focus alone: the
+/// focused window keeps the keyboard and the active look, through the
+/// suspend and the close that converts the target.
+#[test]
+fn ipc_suspend_of_an_unfocused_window_leaves_focus_where_it_was() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    let id2 = f.add_client();
+    map_window(&mut f, id2, "other", (200, 200));
+    let other = window_by_app_id(&mut f, "other").unwrap();
+    f.state()
+        .raise_and_focus(&other, SERIAL_COUNTER.next_serial());
+    let focus_unchanged = |f: &mut Fixture| {
+        keyboard_focus(f) == Some(server_surface(&other))
+            && super::is_activated(&other)
+            && f.state().gated_suspended_focus().is_none()
+    };
+    assert!(
+        focus_unchanged(&mut f),
+        "test setup bug: the other window must hold focus"
+    );
+
+    let win_id = f.state().stage.id_of(&target).unwrap().0;
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(win_id))),
+        f.state(),
+    );
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    assert!(
+        focus_unchanged(&mut f),
+        "the suspend must leave focus and the active window as they were"
+    );
+
+    client_close(&mut f, id, &surface);
+    let sid = suspended_id(&mut f).expect("myapp converted");
+    assert!(
+        focus_unchanged(&mut f),
+        "the conversion must leave focus and the active window as they were"
+    );
+
+    f.state().dismiss_suspended(sid);
+    close_client(&mut f, id2);
+}
+
+/// `msg suspend` of the focused window sends focus where its converting close
+/// does under the `suspend-window` binding: onto its stand-in.
+#[test]
+fn ipc_suspend_of_the_focused_window_hands_focus_to_its_stand_in() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id2 = f.add_client();
+    map_window(&mut f, id2, "other", (200, 200));
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    f.state()
+        .raise_and_focus(&target, SERIAL_COUNTER.next_serial());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&target)),
+        "test setup bug: the target must hold focus"
+    );
+
+    let reply = crate::ipc::dispatch(Request::Suspend(None), f.state());
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    client_close(&mut f, id, &surface);
+
+    let sid = suspended_id(&mut f).expect("myapp converted");
+    assert_eq!(
+        f.state().gated_suspended_focus(),
+        Some(sid),
+        "focus must move onto the stand-in, as the binding's does"
     );
 
     f.state().dismiss_suspended(sid);
