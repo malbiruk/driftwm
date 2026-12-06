@@ -19,8 +19,9 @@ use crate::surface_tree::focus_belongs_to_toplevel;
 /// Which path stashed a deferred adopt, which decides how much of the carve-out
 /// list still applies when it lands. The activation path meets an already-placed
 /// window, so every carve-out is a live question about where that window ended
-/// up. The first-commit path resolves adoption *ahead* of window rules, so an
-/// adopt stashed there has already beaten them and only a membership acquired
+/// up. The first-commit path picks its adopt before window rules apply (by
+/// token over any rule, by app id over a pin or fullscreen rule), so an adopt
+/// stashed there has already beaten them and only a membership acquired
 /// during the deferral can still call it off — the placement block keeps the
 /// membership arms off for as long as the stash holds the surface, so that
 /// membership can only come from the client or the user.
@@ -98,11 +99,9 @@ impl DriftWm {
         // A window already fullscreen or pinned is where policy put it; adopting
         // would rip it out of that membership, so drop the stand-in instead and
         // leave the window alone. A rule-placed widget, and a dialog/modal owned
-        // by another window, are the same call — but the first-commit path picks
-        // an adopt by token before window rules resolve, and whatever the xdg
-        // parent link says (every suspend path excludes dialogs, so no stand-in
-        // ever stands for one). An adopt stashed there beat them once and must
-        // not lose to them at the flush.
+        // by another window, are the same call, except for an adopt stashed at
+        // first commit: its token outranks both and its app-id match already
+        // passed over both, so it must not lose to them at the flush.
         let beats_rules = origin == AdoptOrigin::FirstCommit;
         if self.is_window_fullscreen(window)
             || self.is_pinned(window)

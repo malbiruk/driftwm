@@ -853,8 +853,8 @@ fn three_slow_windows_of_one_app_each_land_in_their_own_slot() {
 
 /// Restore one `alpha` window under a rule giving the app `rule`, and let a slow
 /// app map its token-less window during the start-up relaunch. The match by app
-/// id resolves ahead of the window's rules, so the window takes its stand-in's
-/// slot whatever the rule says; `check` asks what the rule left of it.
+/// id outranks a pin or fullscreen rule, so the window takes its stand-in's
+/// slot; `check` asks what the rule left of it.
 fn assert_a_slow_window_under_a_rule_takes_its_slot(rule: &str, check: fn(&mut Fixture, &Window)) {
     let session_dir = TempDir::new();
     let cache = TempDir::new();
@@ -886,13 +886,6 @@ fn assert_a_slow_window_under_a_rule_takes_its_slot(rule: &str, check: fn(&mut F
 }
 
 #[test]
-fn a_slow_window_under_a_widget_rule_takes_its_slot_as_a_widget() {
-    assert_a_slow_window_under_a_rule_takes_its_slot("widget = true", |_, window| {
-        assert!(window.is_widget());
-    });
-}
-
-#[test]
 fn a_slow_window_under_a_pin_rule_takes_its_slot_unpinned() {
     assert_a_slow_window_under_a_rule_takes_its_slot("pinned_to_screen = true", |f, window| {
         assert!(!f.state().is_pinned(window));
@@ -904,6 +897,117 @@ fn a_slow_window_under_a_fullscreen_rule_takes_its_slot_windowed() {
     assert_a_slow_window_under_a_rule_takes_its_slot("fullscreen = true", |f, window| {
         assert!(!f.state().is_window_fullscreen(window));
     });
+}
+
+/// Makes the app's window titled `clock` a widget, and only that one.
+const CLOCK_WIDGET_RULE: &str =
+    "[[window_rules]]\napp_id = \"alpha\"\ntitle = \"clock\"\nwidget = true\n";
+
+/// A widget is never the window a start-up relaunch is waiting for: one the app
+/// shows token-less while its relaunch is still starting opens as a widget and
+/// leaves the slot to the app's next ordinary window.
+#[test]
+fn a_widget_opened_during_a_slow_start_up_relaunch_leaves_the_slot_to_the_apps_next_window() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, CLOCK_WIDGET_RULE));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+    let [(sid, eid, pos)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    f.state().start_restored_relaunches();
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let widget_client = f.add_client();
+    let widget = f.client(widget_client).create_window();
+    let widget_surface = widget.surface.clone();
+    widget.set_app_id("alpha");
+    widget.set_title("clock");
+    widget.commit();
+    f.roundtrip(widget_client);
+    finish_window(&mut f, widget_client, &widget_surface, (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, eid),
+        None,
+        "the widget did not take the stand-in's slot"
+    );
+    assert!(
+        f.state()
+            .stage
+            .windows()
+            .filter_map(|w| w.client())
+            .any(|w| w.is_widget()),
+        "it opened as a widget"
+    );
+    assert_eq!(
+        launching(&mut f),
+        [sid],
+        "the relaunch still waits for its window"
+    );
+
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, eid),
+        Some(pos),
+        "the app's next ordinary window took the slot"
+    );
+    assert!(
+        launching(&mut f).is_empty() && stand_ins(&mut f).is_empty(),
+        "that ended the relaunch"
+    );
+
+    client_close(&mut f, cid, &surface);
+    client_close(&mut f, widget_client, &widget_surface);
+}
+
+/// A widget that presents its relaunch's token at first commit takes that
+/// stand-in's slot: the token names the launch, so it outranks the widget rule.
+#[test]
+fn a_widget_presenting_its_relaunchs_token_takes_its_slot() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, CLOCK_WIDGET_RULE));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+    let [(sid, eid, pos)] = slots(&mut f)[..] else {
+        panic!("the window comes back as one stand-in");
+    };
+
+    f.state().start_restored_relaunches();
+    f.state().age_pending_relaunch_for_test(sid, SLOW_START);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid = f.add_client();
+    let widget = f.client(cid).create_window();
+    let surface = widget.surface.clone();
+    widget.set_app_id("alpha");
+    widget.set_title("clock");
+    widget.commit();
+    f.roundtrip(cid);
+    present_token(&mut f, cid, &surface, token);
+    finish_window(&mut f, cid, &surface, (300, 200));
+
+    assert_eq!(
+        client_at(&mut f, eid),
+        Some(pos),
+        "the widget took the slot its token names"
+    );
+    assert!(
+        client_in(&mut f, eid).unwrap().is_widget(),
+        "it is still a widget"
+    );
+    assert!(
+        launching(&mut f).is_empty() && stand_ins(&mut f).is_empty(),
+        "the adopt ended the relaunch"
+    );
+
+    client_close(&mut f, cid, &surface);
 }
 
 /// A dialog is never the window a start-up relaunch is waiting for: one that the

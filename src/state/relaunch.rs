@@ -173,7 +173,7 @@ impl DriftWm {
     /// stash for this exact surface (authoritative — a stale stash means normal
     /// placement, never a fall-through to the identity fallback). Signal B: the
     /// oldest pending relaunch of the same app whose fallback window is still
-    /// open, for a window that is not a dialog.
+    /// open, for a window that is not a dialog, a modal window or a widget.
     pub(crate) fn adoption_target(
         &self,
         stashed: Option<SuspendedId>,
@@ -185,9 +185,14 @@ impl DriftWm {
             .then_some(sid);
         }
 
-        // No suspend path makes a stand-in of a dialog, so one is never the
-        // window a launch is waiting for, only another window of its app.
-        if window.parent_surface().is_some() || window.is_modal() {
+        // Saves and suspends leave dialogs and widgets out, so one is another
+        // window of its app, not the one a launch is waiting for. The rule is
+        // resolved live, as the placement pass resolves it, so the two agree
+        // on every pass.
+        if window.parent_surface().is_some()
+            || window.is_modal()
+            || self.live_rule_for(window).is_some_and(|r| r.is_widget())
+        {
             return None;
         }
         let app_id = window.app_id_or_class().unwrap_or_default();
