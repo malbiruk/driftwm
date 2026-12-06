@@ -329,8 +329,8 @@ stand-in by, in order:
    pending relaunch of the same app_id adopts the next window of that app_id
    to map. The fallback lasts 5 seconds after a relaunch you start. A
    relaunch at session start keeps it for as long as its launch is pending,
-   up to 30 seconds, unless another relaunch of the same app is pending
-   beside it; then its fallback, too, ends 5 seconds after it started.
+   up to 30 seconds. While another relaunch of the same app is pending
+   beside it, its fallback, too, ends 5 seconds after it started.
    Dialogs (a toplevel with a parent), modal windows and widgets are passed
    over, since none of them is ever saved or suspended.
 
