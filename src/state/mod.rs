@@ -1245,11 +1245,12 @@ pub struct DriftWm {
     /// Virtual output placeholders kept when all physical outputs disconnect,
     /// so `active_output().unwrap()` doesn't panic.
     pub disconnected_outputs: HashSet<String>,
-    /// The view each unplugged output had when it was unmapped, by name, held
-    /// for its reconnect: the state file lists only mapped outputs, and every
-    /// output but the last is unmapped on unplug, the last when a monitor
-    /// retires its placeholder. Kept as the file keeps it, a viewport centre, so a
-    /// monitor that returns at another size is framed as the file would frame it.
+    /// The view held for each unplugged output's reconnect, by name, as the
+    /// state file lists only mapped outputs. Taken at the unplug, and for the
+    /// last monitor taken again when a monitor connecting retires its
+    /// placeholder, whose view can move while none is attached. Kept as the
+    /// file keeps it, a viewport centre, so a monitor that returns at another
+    /// size is framed as the file would frame it.
     pub unplugged_cameras: HashMap<String, (CameraSeed, f64)>,
     /// Set when output config was applied via wlr-output-management; render
     /// loop re-collects output state and notifies clients.

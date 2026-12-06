@@ -183,8 +183,9 @@ impl DriftWm {
         // hand-edit / corruption reaching here via the runtime file, which has
         // no validation of its own) is ignored so the output keeps its default
         // camera instead of an inf/NaN viewport.
-        // The retire above refreshed the view held for a placeholder's output
-        // after the caller built `saved` with the one from the unplug.
+        // The view held since this output was unplugged wins over `saved`,
+        // whose state-file entry can predate the unplug; for a placeholder's
+        // output the retire above has just refreshed it.
         let held = self.unplugged_cameras.get(&output.name()).copied();
         if let Some((seed, saved_zoom)) = held.or_else(|| saved.get(&output.name()).copied()) {
             let saved_cam = seed.resolve(saved_zoom, logical);

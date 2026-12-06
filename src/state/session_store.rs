@@ -86,8 +86,8 @@ pub struct SessionStore {
     /// the saved session.
     pub(crate) carried_forward: Vec<SessionEntry>,
     /// Per-output cameras read at startup, to seed outputs the runtime state
-    /// file hasn't recorded yet (fresh boot), each updated to the view its
-    /// output had when it was unmapped.
+    /// file hasn't recorded yet (fresh boot), each updated whenever
+    /// `DriftWm::unplugged_cameras` takes its output's view.
     pub(crate) durable_cameras: HashMap<String, (Point<f64, Logical>, f64)>,
     /// The bookmark registry read from the file at startup, stashed
     /// unconditionally (mirrors `durable_cameras`).
@@ -320,8 +320,8 @@ impl DriftWm {
     /// Per-output cameras to restore on connect: the durable fresh-boot seed
     /// with the runtime state file layered on top, so runtime wins within a
     /// login session and durable only fills gaps the runtime file lacks. The
-    /// view an output had when it was unmapped wins over both, since the file
-    /// drops an output once it is unmapped.
+    /// view held for an unplugged output's reconnect is not in it:
+    /// `output_connected` takes that from `unplugged_cameras`, ahead of this.
     pub fn saved_camera_state(&self) -> HashMap<String, (CameraSeed, f64)> {
         self.saved_camera_state_over(super::read_all_per_output_state())
     }
@@ -346,8 +346,7 @@ impl DriftWm {
         } else {
             HashMap::new()
         };
-        let saved = merge_saved_cameras(durable, runtime);
-        merge_saved_cameras(saved, self.unplugged_cameras.clone())
+        merge_saved_cameras(durable, runtime)
     }
 
     /// Cancel a pending debounce and flush now. Test-only on purpose: a
@@ -784,8 +783,9 @@ impl DriftWm {
     }
 
     /// Current per-output cameras, plus the durable entry of every output not
-    /// mapped now: the view it had when it was unmapped, or the one the file
-    /// held at startup for an output not seen since. The runtime state file
+    /// mapped now: the view held for its reconnect (see
+    /// `DriftWm::unplugged_cameras`), or the one the file held at startup for
+    /// an output not seen since. The runtime state file
     /// drops an unmapped output; this one keeps it for the next login.
     fn per_output_cameras(&self) -> BTreeMap<String, SessionOutput> {
         let mut outputs = BTreeMap::new();
