@@ -186,6 +186,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None if backend_name == "udev" => driftwm::session::default_session_path(),
         None => None,
     };
+    // A nested instance would overwrite the host session's file and delete it
+    // at exit.
+    data.state_file.dir = if backend_name == "udev" {
+        state::state_file_dir()
+    } else {
+        None
+    };
     data.load_session();
 
     // Initialize backend BEFORE setting WAYLAND_DISPLAY.
@@ -446,7 +453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // stopped the loop has already dispatched whatever client disconnects came
     // with it, so a rebuild would serialize a drained stage over a good file
     // (see `DriftWm::session_store_mark_dirty`).
-    state::remove_state_file();
+    data.remove_state_file();
 
     run_result?;
     Ok(())

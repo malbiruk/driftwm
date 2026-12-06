@@ -322,7 +322,8 @@ For read-only polling (status bars, scripts), driftwm also writes a throttled
 (~10 Hz) snapshot to `$XDG_RUNTIME_DIR/driftwm/state` — one `key=value` per
 line. Reading that file avoids a socket round-trip when you only need to
 observe; when you'd rather be pushed than poll, use
-[`subscribe`](#subscribing-to-changes) instead.
+[`subscribe`](#subscribing-to-changes) instead. A nested instance does not
+write the file; tools inside it use `msg state` or `msg subscribe`.
 
 | Key                                             | Value                                                          |
 | ----------------------------------------------- | -------------------------------------------------------------- |

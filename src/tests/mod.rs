@@ -65,6 +65,7 @@ mod layer_hide_focus;
 mod layer_map_focus;
 mod layer_popup_focus;
 mod layer_resize;
+mod nested_state_file;
 mod opacity;
 mod outer_gap;
 mod pass_mouse;

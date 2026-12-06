@@ -63,6 +63,9 @@ pub struct StateFileBaseline {
     /// active output, so switching outputs must dirty them even when no camera
     /// moved.
     pub active_output: Option<String>,
+    /// Where the file lives; `None` writes and removes nothing, as in a nested
+    /// instance that must leave its host session's file alone.
+    pub dir: Option<std::path::PathBuf>,
 }
 
 impl StateFileBaseline {
@@ -77,6 +80,7 @@ impl StateFileBaseline {
             fullscreen: Vec::new(),
             canvas_layers: Vec::new(),
             active_output: None,
+            dir: None,
         }
     }
 }
@@ -583,12 +587,6 @@ impl DriftWm {
         let vp = self.get_viewport_size();
         let (cx, cy) = driftwm::canvas::viewport_center(self.camera(), z, vp);
 
-        let Some(dir) = state_file_dir() else { return };
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
-        let path = dir.join("state");
-        let tmp = dir.join("state.tmp");
         // no separate dirty field: layout_short follows the active XKB group, so the
         // layout-dirty check covers it (except two layouts sharing a display name).
         let layout_short = crate::ipc::active_layout_short(self);
@@ -649,8 +647,22 @@ impl DriftWm {
 
         // Update content caches only after a successful atomic rename, so a
         // transient FS error gets retried on the next call instead of being
-        // silently swallowed.
-        if driftwm::session::write_private(&tmp, &path, content.as_bytes(), false).is_ok() {
+        // silently swallowed. With no directory there is nothing to retry:
+        // the caches advance so the dirty flags settle.
+        let written = match &self.state_file.dir {
+            Some(dir) => {
+                std::fs::create_dir_all(dir).is_ok()
+                    && driftwm::session::write_private(
+                        &dir.join("state.tmp"),
+                        &dir.join("state"),
+                        content.as_bytes(),
+                        false,
+                    )
+                    .is_ok()
+            }
+            None => true,
+        };
+        if written {
             self.state_file.layer_count = layers.len();
             for output in self.space.outputs() {
                 let os = output_state(output);
@@ -701,17 +713,19 @@ fn per_output_camera_lines(
     )
 }
 
-fn state_file_dir() -> Option<std::path::PathBuf> {
+pub fn state_file_dir() -> Option<std::path::PathBuf> {
     std::env::var("XDG_RUNTIME_DIR")
         .ok()
         .map(|d| std::path::PathBuf::from(d).join("driftwm"))
 }
 
-/// Remove the state file on compositor exit.
-pub fn remove_state_file() {
-    if let Some(dir) = state_file_dir() {
-        let _ = std::fs::remove_file(dir.join("state"));
-        let _ = std::fs::remove_file(dir.join("state.tmp"));
+impl DriftWm {
+    /// Remove the state file on compositor exit.
+    pub fn remove_state_file(&self) {
+        if let Some(dir) = &self.state_file.dir {
+            let _ = std::fs::remove_file(dir.join("state"));
+            let _ = std::fs::remove_file(dir.join("state.tmp"));
+        }
     }
 }
 
