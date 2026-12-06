@@ -26,9 +26,9 @@ use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
-use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::WlDataOffer;
-use wayland_client::protocol::wl_data_source::WlDataSource;
+use wayland_client::protocol::wl_data_source::{self, WlDataSource};
 use wayland_client::protocol::wl_display::WlDisplay;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
@@ -168,6 +168,9 @@ pub struct State {
     /// Surface-local position carried by every `wl_touch` down and motion this
     /// client has received, with its touch id, oldest first.
     pub touch_positions: Vec<(TouchEvent, i32, (f64, f64))>,
+    /// Touch id and serial of every `wl_touch.down` this client has received,
+    /// oldest first: the serial is what it cites to start a drag.
+    pub touch_down_serials: Vec<(i32, u32)>,
     /// Every `idled`/`resumed` this client's idle notifications have received,
     /// oldest first.
     pub idle_events: Vec<IdleEvent>,
@@ -212,6 +215,12 @@ pub struct State {
     /// Every `wl_data_device` enter, leave and drop this client's data device
     /// has received, oldest first.
     pub data_device_events: Vec<DataDeviceEvent>,
+    /// Surface-local position carried by every `wl_data_device` enter and
+    /// motion this client has received, oldest first.
+    pub data_device_positions: Vec<(f64, f64)>,
+    /// Every `cancelled` and `dnd_drop_performed` the sources of this client's
+    /// drags have received, oldest first.
+    pub data_source_events: Vec<DataSourceEvent>,
     /// Every `default_mode` the KDE decoration manager has announced, oldest
     /// first.
     pub kde_default_modes: Vec<org_kde_kwin_server_decoration_manager::Mode>,
@@ -413,6 +422,13 @@ pub enum DataDeviceEvent {
     Enter { surface: WlSurface },
     Leave,
     Drop,
+}
+
+/// How a drag this client started ended, as its `wl_data_source` hears it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataSourceEvent {
+    Cancelled,
+    DropPerformed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -634,6 +650,7 @@ impl Client {
             touch_events: Vec::new(),
             touch_ids: Vec::new(),
             touch_positions: Vec::new(),
+            touch_down_serials: Vec::new(),
             idle_events: Vec::new(),
             constraint_events: Vec::new(),
             pointer_positions: Vec::new(),
@@ -647,6 +664,8 @@ impl Client {
             tablet_down_serial: None,
             pointer_enter_serial: None,
             data_device_events: Vec::new(),
+            data_device_positions: Vec::new(),
+            data_source_events: Vec::new(),
             kde_default_modes: Vec::new(),
             kde_decoration_modes: Vec::new(),
             preferred_scales: Vec::new(),
@@ -1053,12 +1072,32 @@ impl Client {
 
     /// Start dragging a `text/plain` source out of `origin`, citing `serial`.
     pub fn start_drag(&mut self, origin: &WlSurface, serial: u32) {
+        self.start_drag_with_icon(origin, None, serial);
+    }
+
+    /// [`Client::start_drag`] with `icon` as the drag icon. The source offers
+    /// a copy, which every drop target of this client accepts.
+    pub fn start_drag_with_icon(
+        &mut self,
+        origin: &WlSurface,
+        icon: Option<&WlSurface>,
+        serial: u32,
+    ) {
         let manager = self.state.data_device_manager.as_ref().unwrap();
         let source = manager.create_data_source(&self.qh, ());
         source.offer("text/plain".to_owned());
+        source.set_actions(DndAction::Copy);
         let device = self.state.data_device.as_ref().unwrap();
-        device.start_drag(Some(&source), origin, None, serial);
+        device.start_drag(Some(&source), origin, icon, serial);
         self.connection.flush().unwrap();
+    }
+
+    /// A surface with no role yet, for a drag icon.
+    pub fn create_icon_surface(&mut self) -> WlSurface {
+        let compositor = self.state.compositor.as_ref().unwrap();
+        let surface = compositor.create_surface(&self.qh, ());
+        self.connection.flush().unwrap();
+        surface
     }
 
     /// `wl_pointer.set_cursor` with no surface — the client hides the cursor —
@@ -2537,6 +2576,9 @@ impl Dispatch<WlTouch, ()> for State {
             wl_touch::Event::Cancel => (TouchEvent::Cancel, None),
             _ => unreachable!(),
         };
+        if let wl_touch::Event::Down { serial, id, .. } = event {
+            state.touch_down_serials.push((id, serial));
+        }
         if let wl_touch::Event::Down { id, x, y, .. } | wl_touch::Event::Motion { id, x, y, .. } =
             event
         {
@@ -3118,13 +3160,24 @@ impl Dispatch<WlDataDeviceManager, ()> for State {
 
 impl Dispatch<WlDataSource, ()> for State {
     fn event(
-        _state: &mut Self,
+        state: &mut Self,
         _proxy: &WlDataSource,
-        _event: <WlDataSource as wayland_client::Proxy>::Event,
+        event: <WlDataSource as wayland_client::Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_data_source::Event::Cancelled => {
+                state.data_source_events.push(DataSourceEvent::Cancelled);
+            }
+            wl_data_source::Event::DndDropPerformed => {
+                state
+                    .data_source_events
+                    .push(DataSourceEvent::DropPerformed);
+            }
+            _ => (),
+        }
     }
 }
 
@@ -3150,10 +3203,25 @@ impl Dispatch<WlDataDevice, ()> for State {
         _qhandle: &QueueHandle<Self>,
     ) {
         match event {
-            wl_data_device::Event::Enter { surface, .. } => {
+            wl_data_device::Event::Enter {
+                serial,
+                surface,
+                x,
+                y,
+                id,
+            } => {
+                // Accepted, or a drag over this client could never end in a drop.
+                if let Some(offer) = id {
+                    offer.accept(serial, Some("text/plain".to_owned()));
+                    offer.set_actions(DndAction::Copy, DndAction::Copy);
+                }
                 state
                     .data_device_events
                     .push(DataDeviceEvent::Enter { surface });
+                state.data_device_positions.push((x, y));
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                state.data_device_positions.push((x, y));
             }
             wl_data_device::Event::Leave => state.data_device_events.push(DataDeviceEvent::Leave),
             wl_data_device::Event::Drop => state.data_device_events.push(DataDeviceEvent::Drop),
