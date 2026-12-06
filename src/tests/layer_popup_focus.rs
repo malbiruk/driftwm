@@ -1466,7 +1466,8 @@ fn an_exclusive_bar_yields_the_keyboard_to_a_window_that_goes_fullscreen_over_it
     );
     let bar_root = layer_root_on(&output);
     let game_surface = map_window(&mut f, gid, "game", (800, 600));
-    let game = server_surface(&window_by_app_id(&mut f, "game").unwrap());
+    let game_window = window_by_app_id(&mut f, "game").unwrap();
+    let game = server_surface(&game_window);
     assert_eq!(
         keyboard_focus(&mut f),
         Some(bar_root.clone()),
@@ -1477,6 +1478,11 @@ fn an_exclusive_bar_yields_the_keyboard_to_a_window_that_goes_fullscreen_over_it
     f.double_roundtrip(gid);
     adopt_last_configure(&mut f, gid, &game_surface);
     tick_until_settled(&mut f);
+    assert_eq!(
+        f.state().stage.fullscreen_output_of(&game_window),
+        Some("HEADLESS-1"),
+        "test setup bug: the window must be fullscreen over the bar"
+    );
     assert_eq!(
         keyboard_focus(&mut f),
         Some(game),
@@ -2005,8 +2011,15 @@ size = [200, 150]
         !window_and_menu.contains(Point::from(OUTSIDE)),
         "test setup bug: the outside point must miss the pinned window and its menu"
     );
+    // Left of the window, on the menu: a pick missing the menu finds canvas
+    // here, not the menu's own parent.
+    let overhang = (pin.x - 50.0, pin.y + 25.0);
+    assert!(
+        overhang.0 >= 0.0 && overhang.1 >= 0.0,
+        "test setup bug: the menu's overhang must be on screen, got {overhang:?}"
+    );
 
-    click_at(&mut f, &device, (pin.x + 50.0, pin.y + 25.0));
+    click_at(&mut f, &device, overhang);
     f.double_roundtrip(id);
     assert!(
         menu_open(&mut f, id, &menu),
@@ -2026,7 +2039,19 @@ size = [200, 150]
 
 #[test]
 fn hovering_from_a_windows_menu_onto_another_clients_window_keeps_the_menu_open() {
-    let mut f = Fixture::new();
+    hover_from_a_windows_menu_onto_another_clients_window(Fixture::new());
+}
+
+/// The same with hover focus on, where the hover must not move the keyboard
+/// off the menu's window while its grab lives.
+#[test]
+fn hovering_from_a_windows_menu_with_focus_follows_mouse_keeps_the_menu_open() {
+    hover_from_a_windows_menu_onto_another_clients_window(Fixture::with_config(config(
+        "focus_follows_mouse = true\n",
+    )));
+}
+
+fn hover_from_a_windows_menu_onto_another_clients_window(mut f: Fixture) {
     f.add_output(1, (1920, 1080));
     let other_id = f.add_client();
     let id = f.add_client();
@@ -2056,6 +2081,10 @@ fn hovering_from_a_windows_menu_onto_another_clients_window_keeps_the_menu_open(
     assert!(
         menu_open(&mut f, id, &menu),
         "hovering onto another client's window must leave the menu open"
+    );
+    assert!(
+        f.state().seat.get_pointer().unwrap().is_grabbed(),
+        "the menu's pointer grab must stay installed"
     );
 
     f.client(id).popup(&menu).destroy();

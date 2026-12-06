@@ -288,12 +288,20 @@ fn a_closing_menu_ends_its_own_keyboard_grab_and_no_other() {
     keyboard.unset_grab(f.state());
 
     let menu = open_grabbed_popup(&mut f, id, &parent, 2);
-    f.client(id).popup(&menu).destroy();
-    f.double_roundtrip(id);
+    assert_eq!(
+        grab_is_popups(&mut f),
+        Some(true),
+        "test setup bug: the second menu must hold the keyboard grab"
+    );
+    // Read before any focus recompute: one reaching the ended grab would unset
+    // it there whether or not the teardown did.
+    f.state().tear_down_popup_grab();
     assert!(
         !keyboard.is_grabbed(),
         "the menu's own keyboard grab must end with it"
     );
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
 }
 
 #[test]
