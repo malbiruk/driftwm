@@ -80,13 +80,12 @@ it screen-sized regardless of zoom level).
 The two velocities are the view's average speed over the last 50 ms, measured
 on each output from the frames it draws, so a move reads the same at any
 refresh rate, and a steady one whatever rate the input device sends its events
-at. A move from rest is averaged from the moment it starts, so it reads from its
-first frame. When the view stops, they ease down
-to exactly zero over that same time, and stay zero until the view moves again.
-A view that jumps in one frame, such as a bookmark jump with
-`camera_speed = 1`, reads as a short burst of speed.
-`u_camera` is the viewport's top-left, so a zoom anchored anywhere else moves
-it too: `u_camera_velocity` is non-zero during a zoom, not only during a pan.
+at. They read from the first frame of a move; when the view stops they ease
+down to exactly zero over those 50 ms and stay zero until it moves again. A
+view that jumps in one frame, such as a bookmark jump with `camera_speed = 1`,
+reads as a short burst of speed. `u_camera` is the viewport's top-left, so a
+zoom anchored anywhere else moves it too: `u_camera_velocity` is non-zero
+during a zoom, not only during a pan.
 
 Both are signed, in the sense of `u_camera` and `u_zoom`: `u_camera_velocity.x`
 is positive while the view travels right across the canvas and `.y` while it

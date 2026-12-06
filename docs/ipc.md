@@ -67,11 +67,10 @@ a fullscreen video the first time it writes. Reading is always safe; `camera` an
 output layout: the one outputs advertise their positions in and slurp prints, in
 logical pixels from the layout's origin with Y pointing down. `cursor` also
 names the output the pointer is on, and its position and output read the same
-on the lock screen. Its `--json` reply adds `canvas`: the pointer's point on the
-canvas, Y-up like the positions above, so a script can put something where the
-pointer is. `camera` takes the numbers as they are, `move` once rounded to
-whole numbers. The lock screen covers the canvas, so `canvas` is left out while
-the session is locked.
+on the lock screen. Its `--json` reply adds `canvas`, the pointer's point on the
+canvas, Y-up like the positions above: `camera` takes it as is, `move` once
+rounded to whole numbers. The lock screen covers the canvas, so `canvas` is
+left out while the session is locked.
 
 ### Sizes and the visual frame
 
@@ -127,9 +126,9 @@ A [suspended window](session.md) — the compositor-drawn stand-in left behind b
 its own `id` and `suspended: true`. `focus`, `move`, `resize`,
 `relaunch-command`, and `close` (which dismisses the stand-in rather than asking
 a nonexistent client to close) take that id like any window's;
-`suspend <selector>` turns a live window into a stand-in (a window driftwm
-cannot relaunch is closed instead), and `relaunch <selector>` starts its app
-again.
+`suspend <selector>` turns a live window into a stand-in without focusing it
+first (a window driftwm cannot relaunch is closed instead), and
+`relaunch <selector>` starts its app again.
 
 When a live client and a stand-in share an `app_id`, an app_id selector resolves
 to the **live client** — target the stand-in by its `id`. `relaunch` is the

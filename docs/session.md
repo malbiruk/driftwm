@@ -176,9 +176,10 @@ A slow app still lands each window in its own slot, even one that ignores the
 activation token: until a launch is answered, the next window of that app to
 open takes its stand-in. Dialogs (a window with a parent) and modal windows
 are passed over, so one the app shows while another of its windows is still
-starting leaves the slot to that window. A window of the same app that you open yourself while its
-relaunch is still starting takes the slot instead, and the app's own windows
-each land one slot further along, the last one as a new window.
+starting leaves the slot to that window. A window of the same app that you
+open yourself while its relaunch is still starting takes the slot instead, and
+the app's own windows each land one slot further along, the last one as a new
+window.
 
 Some apps don't suit it; give each one a rule with `restore_windows = true`:
 
@@ -216,6 +217,10 @@ on by default; with it off, every output starts at its centered camera.
 The flag is read at launch, so flipping it mid-session takes effect on the next
 launch, not immediately. (Cameras are always saved regardless, so turning it on
 later restores what your session had.)
+
+A monitor that is unplugged and plugged back in returns to the view it was left
+at, whatever this flag says. Its view is saved as well, so with the flag on it
+also comes back there after the next login.
 
 ## `restore_bookmarks`
 
@@ -255,7 +260,7 @@ dialogs are passed over. Where that process owns no such window (a widget) or
 several (a single-instance terminal), the request is refused: pick the window
 with `--id`. X11 windows all report xwayland-satellite as their client process,
 so ancestry never finds one: run from inside an X11 app, the command can land
-on the window the app was started from, so pass `--id` there.
+on the window the app was started from. Pass `--id` there.
 
 `--label` keeps a short name with the command:
 
@@ -277,16 +282,15 @@ line relaunches. A stand-in too short for two lines shows the name alone.
 The command and its label ride along everywhere the window does: they are saved
 in the session file for open windows, kept on the stand-in when the window is
 suspended or closed, and handed to the window that answers the relaunch (unless
-the app set its own command by then). That is usually the window that takes
-the stand-in's slot. When the app answers with a window that is already
-fullscreen, pinned, a widget or a dialog, the stand-in is dismissed instead and
-that window gets them. The activation token is
-still passed in the environment, and the `app_id` fallback still
-matches the new window for apps that ignore it. A window with no `.desktop`
-entry becomes a stand-in on its command alone, named by its `app_id`; one with
-neither closes for real. A session file entry whose command is empty (a hand
-edit) still restores its window, which then relaunches from its `.desktop`
-entry if it has one; the next save drops the empty command.
+the app set its own command by then). That window usually takes the stand-in's
+slot; one that is already fullscreen, pinned, a widget or a dialog gets them
+while the stand-in is dismissed. The activation token is still passed in the
+environment, and the `app_id` fallback still matches the new window for apps
+that ignore it. A window with no `.desktop` entry becomes a stand-in on its
+command alone, named by its `app_id`; one with neither closes for real. A
+session file entry whose command is empty (a hand edit) still restores its
+window, which then relaunches from its `.desktop` entry if it has one; the next
+save drops the empty command.
 
 The command is run as you, from the compositor's environment — anything that can
 reach the IPC socket (mode `0600`) can already run commands through `exec`, so
@@ -335,8 +339,9 @@ stand-in by, in order:
 - **The 5-second fallback window is a capture hazard.** While a relaunch is
   pending, any window of that `app_id` but a dialog can be captured into the
   stand-in's rect — one you launched by hand, or the answer to a second pending
-  relaunch of the same app (multiple relaunches match first-come, first-served by spawn order).
-  The window that was meant for the slot then places itself normally.
+  relaunch of the same app (multiple relaunches match first-come, first-served
+  by spawn order). The window that was meant for the slot then places itself
+  normally.
 - **An app that reports a different `app_id` on relaunch** than it was
   suspended under only adopts via the activation token — the identity
   fallback won't recognize it as the same app.

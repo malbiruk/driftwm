@@ -337,11 +337,11 @@ A `decoration = "none"` widget has no title bar to grab, so move it with the
 `move-window` mouse binding (`alt+drag` by default) and resize it with the
 compositor-side resize margin (`[mouse] resize_on_border`, default on).
 
-Movable widgets snap the way windows do — to each other. A dragged widget docks to
-the widget beside it and pulls its adjacent widgets along as a cluster; it never
-magnetises to an application window, and a window never magnetises to a widget. An
-immovable widget is still a fine thing to snap *to* — aligning a panel to the bar
-it sits against is the point — it just never joins the cluster being dragged.
+Movable widgets snap to other widgets the way windows snap to windows: a dragged
+widget docks to the widget beside it and pulls its adjacent widgets along as a
+cluster. Widgets and application windows never snap to each other. An immovable
+widget can still be snapped *to*, such as the bar a panel sits against, but it
+never joins the cluster being dragged.
 
 Like any widget move, a drag lasts for the session: widgets never enter the
 session store, so the rule's `position` is where the window lands on the next
