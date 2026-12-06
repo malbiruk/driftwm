@@ -230,6 +230,9 @@ impl PointerTarget<DriftWm> for FocusTarget {
 impl TouchTarget<DriftWm> for FocusTarget {
     fn down(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, event: &TouchDownEvent) {
         data.touch_state.frame_owed = true;
+        // Every down a client gets passes here, at once or from the hold-back.
+        data.touch_state
+            .record_down_serial(event.slot, event.serial);
         <WlSurface as TouchTarget<DriftWm>>::down(&self.0, seat, data, event);
     }
 

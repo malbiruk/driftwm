@@ -3,8 +3,9 @@
 //! the window gets its down only then; the serial it cites from that down must
 //! still be the one the touch grab holds, or no drag can start from a
 //! touchscreen. That serial outlives its finger, so a drag starts only while
-//! its finger is the one finger down, and never under a lock. The drag offers
-//! itself to whatever lies under its finger, and its icon is drawn there.
+//! the finger whose down a client got with it is the one finger down and no
+//! gesture has claimed it, and never under a lock. The drag offers itself to
+//! whatever lies under its finger, and its icon is drawn there.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use super::input_backend::{
 };
 use super::session_lock::confirm_lock;
 use super::touch_output::{left_panel, two_panels};
-use super::{Fixture, config, map_window, park_view, window_by_app_id};
+use super::{Fixture, config, give_ssd, map_window, park_view, window_by_app_id};
 use crate::grabs::TouchGestureGrab;
 use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
@@ -584,10 +585,37 @@ fn a_drag_while_a_second_finger_is_down_is_refused() {
     s.assert_refused();
 }
 
-/// A third finger makes the sequence a system gesture, which cancels it for
-/// the window; the first finger's serial still names the grab.
+/// A new finger lands while the first lifts, and takes its slot. The first
+/// finger's serial still names the grab, but the one finger down is not the
+/// finger it was minted for.
 #[test]
-fn a_drag_from_a_sequence_a_gesture_claimed_is_refused() {
+fn a_drag_citing_a_finger_whose_slot_a_new_finger_took_is_refused() {
+    let mut s = scene(Config::default());
+    touch_down(&mut s.f, ON_A, 0);
+    touch_down(&mut s.f, ON_A + Point::from((40.0, 0.0)), 1);
+    touch_up(&mut s.f, 0);
+    s.f.roundtrip(s.a);
+    let serial = s.down_serial(0);
+    touch_down(&mut s.f, ON_A + Point::from((80.0, 0.0)), 0);
+    touch_up(&mut s.f, 1);
+    s.f.roundtrip(s.a);
+    assert_ne!(
+        s.down_serial(0),
+        serial,
+        "precondition: the new finger reached the window in the first one's slot"
+    );
+
+    s.start_drag(serial);
+
+    s.assert_refused();
+}
+
+/// A third finger makes the sequence a system gesture, which cancels it for
+/// the window. Once the other two lift, the first finger is the one finger
+/// down again and its serial still names the grab, but the finger is the
+/// gesture's.
+#[test]
+fn a_drag_from_the_last_finger_of_a_claimed_gesture_is_refused() {
     let mut s = scene(Config::default());
     touch_down(&mut s.f, ON_A, 0);
     s.past_holdback();
@@ -602,10 +630,59 @@ fn a_drag_from_a_sequence_a_gesture_claimed_is_refused() {
             .contains(&TouchEvent::Cancel),
         "precondition: the gesture took the sequence from the window"
     );
+    touch_up(&mut s.f, 1);
+    touch_up(&mut s.f, 2);
 
     s.start_drag(serial);
 
     s.assert_refused();
+}
+
+/// A finger on a pinned window's title bar moves the window, and focuses it
+/// with the finger's serial, the one the move grab holds. The window never got
+/// the finger's down, so a drag citing that focus must leave the move alone.
+#[test]
+fn a_drag_citing_the_focus_a_pinned_title_bar_touch_gave_is_refused() {
+    let mut s = scene(Config::default());
+    let window = window_by_app_id(&mut s.f, "a").unwrap();
+    give_ssd(&mut s.f, &window);
+    s.f.state().pin_window(&window).unwrap();
+    // The bar is 25px tall, above the window's top edge at A_AT.
+    touch_down(&mut s.f, Point::from((200.0, 88.0)), 0);
+    s.f.roundtrip(s.a);
+    let serial =
+        s.f.client(s.a)
+            .state
+            .keyboard_enter_serial
+            .expect("precondition: the touch focused a");
+    let grab_serial =
+        s.f.state()
+            .seat
+            .get_touch()
+            .unwrap()
+            .with_grab(|serial, _| u32::from(serial));
+    assert_eq!(
+        grab_serial,
+        Some(serial),
+        "precondition: the move grab holds the serial a was focused with"
+    );
+    let pinned_at = |f: &mut Fixture| f.state().stage.pin_of(&window).unwrap().screen_pos;
+    let before = pinned_at(&mut s.f);
+
+    s.start_drag(serial);
+    s.finger_to(ON_B);
+
+    assert_eq!(
+        s.f.client(s.a).state.data_source_events,
+        [DataSourceEvent::Cancelled],
+        "the refused drag's source must be cancelled"
+    );
+    assert_eq!(s.b_drag_events(), [], "no window may be offered a drop");
+    assert_ne!(
+        pinned_at(&mut s.f),
+        before,
+        "the finger must still move the window"
+    );
 }
 
 /// The lock screen's own finger installs a touch grab holding its serial; a

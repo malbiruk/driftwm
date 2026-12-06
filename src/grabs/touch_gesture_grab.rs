@@ -509,7 +509,12 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     serial: event.serial,
                     time: event.time,
                 }),
-                Decision::Discard => data.discard_touch_holdback(),
+                // Every claim discards first. The claimed fingers are the
+                // gesture's now, so none of them may start a drag.
+                Decision::Discard => {
+                    data.discard_touch_holdback();
+                    data.touch_state.forget_down_serials();
+                }
                 // Escalation from app-forwarding to a system gesture: revoke the app's
                 // in-flight touch sequence so it sees no dangling points. smithay's touch
                 // cancel skips any slot already framed (current >= pending) — i.e. every

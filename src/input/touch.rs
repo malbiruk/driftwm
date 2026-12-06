@@ -149,10 +149,18 @@ pub struct TouchState {
     /// touchscreens' first fingers would both be slot 0 and collide in every
     /// slot-keyed map here and in smithay's `TouchHandle`.
     seat_slots: HashMap<(String, TouchSlot), TouchSlot>,
-    /// Output and screen point of each live finger by seat slot, as of its
-    /// last down or motion. Screen, not canvas: the camera can move under a
-    /// finger that holds still.
-    fingers: HashMap<TouchSlot, (Output, Point<f64, Logical>)>,
+    /// Each live finger by seat slot.
+    fingers: HashMap<TouchSlot, Finger>,
+}
+
+struct Finger {
+    output: Output,
+    /// As of the finger's last down or motion. Screen, not canvas: the camera
+    /// can move under a finger that holds still.
+    screen: Point<f64, Logical>,
+    /// The serial a client got this finger's down with, until a gesture
+    /// claims the sequence: the one serial a drag from this finger may cite.
+    down_serial: Option<Serial>,
 }
 
 impl TouchState {
@@ -203,13 +211,45 @@ impl TouchState {
         Some(seat_slot)
     }
 
-    pub fn set_finger(&mut self, slot: TouchSlot, output: &Output, screen: Point<f64, Logical>) {
-        self.fingers.insert(slot, (output.clone(), screen));
+    pub fn land_finger(&mut self, slot: TouchSlot, output: &Output, screen: Point<f64, Logical>) {
+        let finger = Finger {
+            output: output.clone(),
+            screen,
+            down_serial: None,
+        };
+        self.fingers.insert(slot, finger);
+    }
+
+    pub fn move_finger(&mut self, slot: TouchSlot, output: &Output, screen: Point<f64, Logical>) {
+        if let Some(finger) = self.fingers.get_mut(&slot) {
+            finger.output = output.clone();
+            finger.screen = screen;
+        }
     }
 
     /// Where the finger in seat slot `slot` is: its output and screen point.
-    pub fn finger(&self, slot: TouchSlot) -> Option<&(Output, Point<f64, Logical>)> {
-        self.fingers.get(&slot)
+    pub fn finger(&self, slot: TouchSlot) -> Option<(&Output, Point<f64, Logical>)> {
+        self.fingers
+            .get(&slot)
+            .map(|finger| (&finger.output, finger.screen))
+    }
+
+    pub fn record_down_serial(&mut self, slot: TouchSlot, serial: Serial) {
+        if let Some(finger) = self.fingers.get_mut(&slot) {
+            finger.down_serial = Some(serial);
+        }
+    }
+
+    pub fn forget_down_serials(&mut self) {
+        for finger in self.fingers.values_mut() {
+            finger.down_serial = None;
+        }
+    }
+
+    /// The serial a client got the down of the one finger down with, if
+    /// exactly one is and no gesture has claimed it.
+    pub fn only_finger_down_serial(&self) -> Option<Serial> {
+        self.fingers.get(&self.only_seat_slot()?)?.down_serial
     }
 
     /// Seat slot of the one finger down, if exactly one is.
@@ -616,7 +656,7 @@ impl DriftWm {
         let slot = self
             .touch_state
             .claim_seat_slot(event.device().id(), event.slot());
-        self.touch_state.set_finger(slot, &output, screen_pos);
+        self.touch_state.land_finger(slot, &output, screen_pos);
         let time = Event::time_msec(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
@@ -982,7 +1022,7 @@ impl DriftWm {
             self.cursor.hidden_by_touch = true;
         }
         let screen_pos = super::event_screen_pos::<I, _>(&output, output_geo.size, &event);
-        self.touch_state.set_finger(slot, &output, screen_pos);
+        self.touch_state.move_finger(slot, &output, screen_pos);
         let (camera, zoom) = {
             let os = output_state(&output);
             (os.camera, os.zoom)
