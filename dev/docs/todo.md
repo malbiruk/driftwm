@@ -99,6 +99,34 @@ Everything below is worth doing only if that bump is far off.
   not. A drag-and-drop gets that `up` once its finger lifts and the drag is
   gone (`on_touch_up`); one cancelled while the finger stays down (a lock, a
   hardware cancel) still leaves the point open.
+- **Only libinput's cancels release a removed touchscreen's fingers.**
+  `DeviceRemoved` does nothing for touch: the seat slots of fingers still down
+  when a touchscreen goes are released by the `TOUCH_CANCEL` libinput posts for
+  each of them first (see `smithay-api.md`), on unplug and suspend alike. A
+  slot leaked any other way stays claimed for good, and the one-finger gate on
+  touch drags then refuses every later drag.
+- **The hold-back's no-timer fallback never returns.** When the event loop
+  refuses the flush deadline's timer, `hold_touch_event` flushes at once
+  through the public touch handle, but it runs inside the gesture grab's
+  `down`, which holds that handle's mutex. Reachable only if inserting a timer
+  fails; a flush through the grab's inner handle, as a lift does, would close
+  it.
+- **Upstream: a refused `start_drag` leaves its source waiting.** smithay
+  denies a drag whose serial names no grab
+  (`wayland/selection/data_device/device.rs`) without telling the source, so
+  the toolkit waits for a `cancelled` that never comes (GTK4 keeps the dragged
+  item faded). A touch drag is refused that way when a finger already rests on
+  another client, so the grab holds that finger's serial, and a second finger
+  drags in the app; and when the request arrives after the last finger's lift
+  has ended the grab. The denial calls no handler, so driftwm cannot answer it;
+  smithay should cancel the source.
+- **Upstream: a drag with no data source sends another client motion, drop and
+  leave without enter.** `DnDGrab::update_focus` (`input/dnd/grab.rs`) records
+  the surface under the drag as its focus whatever `enter` did, and
+  `WlSurface`'s `enter` sends nothing to another client's surface when there is
+  no source to offer; the later `motion`, `drop` and `leave` reach that client
+  all the same. Pointer drags do it too; a touch drag reaches it because the
+  drag is offered to the surface under its finger.
 - **Upstream: `wl_seat.get_touch` panics on a slot focused with no stored
   serial.** A new `wl_touch` replays a `down` for every slot focused on its
   client, indexing `last_down` by the slot (`wayland/seat/touch.rs`,

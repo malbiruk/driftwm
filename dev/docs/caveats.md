@@ -42,7 +42,7 @@ On real hardware (udev backend), the compositor owns all input devices via libin
 
 `SERIAL_COUNTER.next_serial()` generates unique serials for input events. Reusing or going backwards breaks client-side validation. Always generate a fresh serial per event.
 
-One exception: a held-back touch down (withheld up to 40 ms per landing finger, or until a lift, while a multi-finger gesture may still claim the sequence) is sent with the serial of the moment it happened, not a fresh one, because the touch grab and drag admission are keyed on that serial. Input serials are only ever compared for equality, so an older serial arriving after newer events breaks nothing. Replayed ups still get fresh serials.
+One exception: a held-back touch down (withheld while a multi-finger gesture may still claim the sequence) is sent with the serial minted when its finger landed, not a fresh one, because the touch grab, and so drag admission, is keyed on that serial. driftwm and smithay compare input serials for equality only (smithay orders configure serials, never input ones), so the late serial breaks nothing on the compositor side. A client sees it still newer than every serial sent before the finger landed; only those minted while the down was held are newer, and the hold ends at a lift or 40 ms after the last finger landed. Replayed ups get fresh serials.
 
 ## We lie to clients about being tiled
 
