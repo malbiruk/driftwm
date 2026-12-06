@@ -245,6 +245,57 @@ fn a_submenu_grabs_after_a_key_moved_the_focus_onto_its_menu() {
     );
 }
 
+/// The keyboard grab a closing menu ends is its own only: one an input method
+/// installed in its place since stays, while the menu's own grab goes with
+/// the menu.
+#[test]
+fn a_closing_menu_ends_its_own_keyboard_grab_and_no_other() {
+    use smithay::desktop::PopupKeyboardGrab;
+    use smithay::wayland::input_method::InputMethodKeyboardGrab;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", (400, 300));
+    let keyboard = f.state().seat.get_keyboard().unwrap();
+    let grab_is_popups = |f: &mut Fixture| {
+        f.state()
+            .seat
+            .get_keyboard()
+            .unwrap()
+            .with_grab(|_, g| g.is::<PopupKeyboardGrab<crate::state::DriftWm>>())
+    };
+
+    let menu = open_grabbed_popup(&mut f, id, &parent, 1);
+    assert_eq!(
+        grab_is_popups(&mut f),
+        Some(true),
+        "test setup bug: the menu must hold the keyboard grab"
+    );
+    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+    keyboard.set_grab(f.state(), InputMethodKeyboardGrab::default(), serial);
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+    assert!(
+        f.state().popup_grab.is_none(),
+        "test setup bug: the menu's grab must be torn down"
+    );
+    assert_eq!(
+        grab_is_popups(&mut f),
+        Some(false),
+        "the input method's keyboard grab must survive the menu's teardown"
+    );
+    keyboard.unset_grab(f.state());
+
+    let menu = open_grabbed_popup(&mut f, id, &parent, 2);
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+    assert!(
+        !keyboard.is_grabbed(),
+        "the menu's own keyboard grab must end with it"
+    );
+}
+
 #[test]
 fn a_popup_grab_from_a_window_without_the_keyboard_is_refused() {
     let mut f = Fixture::new();

@@ -5,7 +5,7 @@
 //! `focus.rs` is the type half ([`FocusTarget`] and its smithay trait impls);
 //! this is the decision half.
 
-use smithay::desktop::{PopupPointerGrab, PopupUngrabStrategy, Window};
+use smithay::desktop::{PopupKeyboardGrab, PopupPointerGrab, PopupUngrabStrategy, Window};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::seat::WaylandFocus;
@@ -233,8 +233,13 @@ impl DriftWm {
             return;
         };
         g.grab.ungrab(PopupUngrabStrategy::All);
-        if g.has_keyboard_grab {
-            self.seat.get_keyboard().unwrap().unset_grab(self);
+        // An input method grabbing the keyboard replaces the menu's grab
+        // outright, and that one is not ours to end either.
+        let keyboard = self.seat.get_keyboard().unwrap();
+        if g.has_keyboard_grab
+            && keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<DriftWm>>()) == Some(true)
+        {
+            keyboard.unset_grab(self);
         }
         self.loop_handle.insert_idle(move |data| {
             // A whole dispatch can run before this fires and install a grab of
