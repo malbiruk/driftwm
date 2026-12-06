@@ -42,6 +42,8 @@ On real hardware (udev backend), the compositor owns all input devices via libin
 
 `SERIAL_COUNTER.next_serial()` generates unique serials for input events. Reusing or going backwards breaks client-side validation. Always generate a fresh serial per event.
 
+One exception: a held-back touch down (withheld up to 40 ms per landing finger, or until a lift, while a multi-finger gesture may still claim the sequence) is sent with the serial of the moment it happened, not a fresh one, because the touch grab and drag admission are keyed on that serial. Input serials are only ever compared for equality, so an older serial arriving after newer events breaks nothing. Replayed ups still get fresh serials.
+
 ## We lie to clients about being tiled
 
 driftwm sets all four `xdg_toplevel` Tiled states on every CSD window, even though no window is ever actually tiled — driftwm is a floating compositor. We clip client shadow ourselves regardless (via the `corner_clip` shader), so Tiled is **not** load-bearing for shadow suppression. What it actually buys is corner-radius uniformity: GTK/libadwaita/Chromium drop their own rounded corners on seeing Tiled, so our clip arc is the only one visible. Without Tiled, a client that rounds to 8 px inside our 10 px clip shows a subtle double-curve.

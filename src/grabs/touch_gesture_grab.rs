@@ -331,6 +331,7 @@ impl TouchGestureGrab {
                     slot,
                     focus,
                     location,
+                    serial,
                     time,
                 } => handle.down(
                     data,
@@ -338,7 +339,7 @@ impl TouchGestureGrab {
                     &DownEvent {
                         slot,
                         location,
-                        serial: SERIAL_COUNTER.next_serial(),
+                        serial,
                         time,
                     },
                 ),
@@ -505,6 +506,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     slot: event.slot,
                     focus: focus.clone(),
                     location: event.location,
+                    serial: event.serial,
                     time: event.time,
                 }),
                 Decision::Discard => data.discard_touch_holdback(),

@@ -25,7 +25,7 @@ use smithay::{
         input::Device as LibinputDevice,
         wayland_protocols::xdg::shell::server::xdg_toplevel,
     },
-    utils::{IsAlive, Logical, Point, SERIAL_COUNTER},
+    utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{compositor::get_parent, seat::WaylandFocus},
 };
 
@@ -44,6 +44,9 @@ pub enum HeldTouchEvent {
         slot: TouchSlot,
         focus: Option<(FocusTarget, Point<f64, Logical>)>,
         location: Point<f64, Logical>,
+        /// Minted at the hardware down and replayed as is: the touch grab and
+        /// drag admission are keyed on it.
+        serial: Serial,
         time: u32,
     },
     Motion {
@@ -401,6 +404,7 @@ impl DriftWm {
                     slot,
                     focus,
                     location,
+                    serial,
                     time,
                 } => touch.down(
                     self,
@@ -408,7 +412,7 @@ impl DriftWm {
                     &DownEvent {
                         slot,
                         location,
-                        serial: SERIAL_COUNTER.next_serial(),
+                        serial,
                         time,
                     },
                 ),

@@ -98,6 +98,7 @@ mod suspend_flows;
 mod suspended;
 mod tablet;
 mod toggle_decoration;
+mod touch_drag;
 mod touch_layer_chrome;
 mod touch_output;
 mod trackpad_send_events;
