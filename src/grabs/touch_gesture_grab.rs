@@ -509,7 +509,8 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     serial: event.serial,
                     time: event.time,
                 }),
-                // Claimed fingers belong to the gesture and may not start a drag.
+                // Every claim discards first. Claimed fingers belong to the
+                // gesture and may not start a drag.
                 Decision::Discard => {
                     data.discard_touch_holdback();
                     data.touch_state.forget_down_serials();

@@ -165,11 +165,13 @@ impl WaylandDndGrabHandler for DriftWm {
                 let slot = start_data.slot;
                 // smithay admits a touch drag on the serial alone, but a touch
                 // grab keeps its serial after its finger is gone, its slot
-                // reused or its sequence claimed by a gesture, and a serial
-                // does not identify a finger (an xdg move keeps the start
-                // finger of the grab it replaces). So require the one finger
-                // down, with a down a client got under this serial. A locked
-                // session passes both but must not look for drop targets.
+                // reused or its sequence claimed by a gesture. So the grab's
+                // own start finger must be the one finger down, and that
+                // finger's down must have reached a client under this serial.
+                // The serial alone does not name the finger: an xdg move takes
+                // whatever serial its client cites but keeps the start finger
+                // of the grab it replaces. A locked session passes both but
+                // must not look for drop targets.
                 if self.session_lock.is_locked()
                     || self.touch_state.only_seat_slot() != Some(slot)
                     || self.touch_state.down_serial(slot) != Some(serial)

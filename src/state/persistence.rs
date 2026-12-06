@@ -799,11 +799,14 @@ mod tests {
             state_file_dir_for("udev", runtime()),
             Some(std::path::PathBuf::from("/run/user/1000/driftwm"))
         );
-        assert_eq!(
-            state_file_dir_for("winit", runtime()),
-            None,
-            "a nested instance must leave the session's file alone"
-        );
+        // The binary runs winit for any backend name but exactly "udev".
+        for nested in ["winit", "x11", "Udev"] {
+            assert_eq!(
+                state_file_dir_for(nested, runtime()),
+                None,
+                "a nested instance ({nested}) must leave the session's file alone"
+            );
+        }
         assert_eq!(state_file_dir_for("udev", None), None);
     }
 

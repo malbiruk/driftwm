@@ -1,7 +1,8 @@
 //! Drag-and-drop started by a finger. A held-back down must reach the window
 //! with the serial the touch grab holds, or no drag can start. That serial
-//! outlives its finger, so a drag starts only for the one finger down, whose
-//! down a client got under it, unclaimed by a gesture, and never under a lock.
+//! outlives its finger and does not name one, so a drag starts only while the
+//! grab's own finger is the one finger down, a client got that finger's down
+//! under the serial, and no gesture has claimed it; and never under a lock.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -1032,10 +1033,12 @@ fn after_a_lock_cancelled_a_touch_drag_a_tap_and_a_new_drag_work() {
     s.assert_drag_over();
 }
 
-/// A hardware cancel right after a drag's motion: the revoke of the unframed
-/// motion is what reaches the drag first.
+/// A hardware cancel between a drag's motion and that motion's frame. The
+/// revoke of the unframed motion and the grab's teardown each end the drag
+/// the same way on their own, so this checks the outcome, not which of the
+/// two reaches the drag first.
 #[test]
-fn a_hardware_cancel_ends_a_touch_drag_with_a_frame_owed() {
+fn a_hardware_cancel_before_a_drags_motion_is_framed_ends_the_drag() {
     let mut s = scene(Config::default());
     s.drag_over_b();
     touch_motion(&mut s.f, ON_B + Point::from((20.0, 0.0)), 0);
@@ -1107,8 +1110,9 @@ fn a_held_back_finger_drags_with_no_data_source() {
     assert_eq!(ups, 1, "the touch point must end once: {ids:?}");
 }
 
-/// Refused like a drag with a source. There is no source to tell, so the
-/// client learns it from the finger it keeps.
+/// Refused like a drag with a source. With no source to cancel, the refusal
+/// shows only as no icon and no offer to any window: an admitted drag would
+/// give the window the finger's motion and lift too.
 #[test]
 fn a_drag_with_no_data_source_while_a_second_finger_is_down_is_refused() {
     let mut s = scene(Config::default());
@@ -1189,6 +1193,14 @@ fn a_drag_whose_client_goes_away_ends_when_its_finger_moves() {
     s.drag_over_b_from_a_client_that_goes_away();
 
     touch_motion(&mut s.f, ON_B + Point::from((20.0, 0.0)), 0);
+    s.f.roundtrip(s.b);
+    assert_eq!(drag_slot(&mut s.f), None, "the motion must end the drag");
+    assert_eq!(
+        s.b_drag_events(),
+        [s.b_enter(), DataDeviceEvent::Leave],
+        "the motion must leave the window under the finger"
+    );
+
     touch_up(&mut s.f, 0);
     s.f.state().frame_touch_if_owed();
 
