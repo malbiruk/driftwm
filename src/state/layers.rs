@@ -62,31 +62,58 @@ pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     layer.cached_state().last_acked.is_some()
 }
 
-/// [`layer_is_mapped`] as the previous commit [`layer_just_mapped`] saw left
-/// it: smithay merges a commit into the layer's state before the commit
-/// handler runs, so the state before it is gone by then.
-struct LayerWasMapped(AtomicBool);
+/// [`layer_is_mapped`] as [`layer_just_mapped`] saw the layer's role: smithay
+/// merges a commit into the layer's state before the commit handler runs, so
+/// the state before it is gone by then, and a hide resets the role to look
+/// like one that never mapped.
+#[derive(Default)]
+struct LayerWasMapped {
+    at_last_commit: AtomicBool,
+    since_role_created: AtomicBool,
+}
 
 /// Whether the commit being handled mapped `layer`: its first buffer, or the
 /// first after a hide. Each call records the state the next one compares
-/// against, so it has to see every commit of the layer. A child surface's
-/// commit leaves the layer's state alone and never reads as a map, and a role
-/// re-created on the same surface starts with a bufferless commit, which
-/// clears what the old role left.
+/// against and [`layer_never_mapped`] reads, so it has to see every commit of
+/// the layer. A child surface's commit leaves the layer's state alone and
+/// never reads as a map.
 pub(crate) fn layer_just_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     let mapped = layer_is_mapped(layer);
     let was_mapped = smithay::wayland::compositor::with_states(layer.wl_surface(), |states| {
         states
             .data_map
-            .insert_if_missing_threadsafe(|| LayerWasMapped(AtomicBool::new(false)));
-        states
-            .data_map
-            .get::<LayerWasMapped>()
-            .unwrap()
-            .0
-            .swap(mapped, Ordering::Relaxed)
+            .insert_if_missing_threadsafe(LayerWasMapped::default);
+        let record = states.data_map.get::<LayerWasMapped>().unwrap();
+        record
+            .since_role_created
+            .fetch_or(mapped, Ordering::Relaxed);
+        record.at_last_commit.swap(mapped, Ordering::Relaxed)
     });
     mapped && !was_mapped
+}
+
+/// Whether no commit of `layer`'s role has had a buffer yet. Exclusive focus
+/// needs it to tell a launcher's first, bufferless commit, which takes the
+/// keyboard, from a hidden layer's fresh initial commit, which waits for its
+/// next map: smithay leaves the two looking the same.
+pub(crate) fn layer_never_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
+    smithay::wayland::compositor::with_states(layer.wl_surface(), |states| {
+        !states
+            .data_map
+            .get::<LayerWasMapped>()
+            .is_some_and(|record| record.since_role_created.load(Ordering::Relaxed))
+    })
+}
+
+/// Forget what earlier layer roles on `surface` mapped, so a role taken anew
+/// on it counts as never mapped, even after the last one only hid.
+pub(crate) fn reset_layer_map_record(surface: &WlSurface) {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        if let Some(record) = states.data_map.get::<LayerWasMapped>() {
+            record.at_last_commit.store(false, Ordering::Relaxed);
+            record.since_role_created.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Whether `surface`'s layer role has yet to be sent its initial configure. A
@@ -260,7 +287,8 @@ impl DriftWm {
     }
 
     /// The keyboard interactivity `surface` asks for, `None` if it is no
-    /// layer. An unmapped layer asks for no keyboard.
+    /// layer. An unmapped layer asks for no keyboard; exclusive focus reads a
+    /// layer that has never mapped on its own.
     pub(crate) fn layer_interactivity(
         &self,
         surface: &WlSurface,

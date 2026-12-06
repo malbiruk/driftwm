@@ -767,10 +767,10 @@ fn a_window_opening_after_an_on_demand_layer_mapped_takes_the_keyboard() {
 }
 
 /// evdev code of A, which nothing binds.
-const KEY_A: u32 = 30;
+pub(super) const KEY_A: u32 = 30;
 
 /// Press and release A, and return the key events each of `ids` got.
-fn type_a(f: &mut Fixture, ids: [ClientId; 2]) -> [Vec<KeyboardEvent>; 2] {
+pub(super) fn type_a(f: &mut Fixture, ids: [ClientId; 2]) -> [Vec<KeyboardEvent>; 2] {
     for id in ids {
         f.client(id).drain_keyboard_events();
     }

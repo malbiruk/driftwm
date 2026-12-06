@@ -1,8 +1,11 @@
 //! A layer surface hidden by a null-buffer commit, the way a drop-down
 //! terminal hides while keeping its layer-shell role. smithay resets the role
 //! on that commit, and the client sends its whole state again in a bufferless
-//! commit before it shows. Until a buffer is back, the layer holds no keyboard,
-//! and it is owed no configure until that fresh initial commit.
+//! commit before it shows. After a hide the layer holds no keyboard until a
+//! buffer is back, and it is owed no configure until that fresh initial commit.
+//! A layer that has never mapped differs: an exclusive one holds the keyboard
+//! from its first commit, so a launcher gets the keys typed before its first
+//! frame.
 
 use driftwm::config::BTN_LEFT;
 use smithay::utils::{Point, SERIAL_COUNTER};
@@ -11,8 +14,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     Anchor, KeyboardInteractivity,
 };
 
-use super::client::{ClientId, LayerConfigureProps};
+use super::client::{ClientId, KeyboardEvent, LayerConfigureProps};
 use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
+use super::layer_map_focus::{KEY_A, type_a};
 use super::{
     Fixture, config, keyboard_focus, map_window, pointer_focus, server_surface, window_by_app_id,
 };
@@ -135,27 +139,97 @@ pub(super) fn focused_window(
 }
 
 #[test]
-fn an_exclusive_layer_takes_no_keyboard_before_its_first_buffer() {
+fn an_exclusive_layer_takes_the_keyboard_from_its_first_commit() {
+    for layer in [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        focused_window(&mut f, id);
+
+        let props = drop_down(layer, KeyboardInteractivity::Exclusive);
+        let surface = create_layer(&mut f, id, "drop-down", props);
+        let root = screen_layer_root(&mut f);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(root.clone()),
+            "the {layer:?} layer takes the keyboard at its bufferless first commit"
+        );
+
+        show(&mut f, id, &surface);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(root),
+            "the {layer:?} layer keeps the keyboard once it shows"
+        );
+    }
+}
+
+/// The keys typed between a launcher's first commit and its first frame reach
+/// the launcher, not the window it opens over.
+#[test]
+fn typing_before_an_exclusive_layers_first_buffer_reaches_the_layer() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let id = f.add_client();
-    let a = focused_window(&mut f, id);
+    let wid = f.add_client();
+    let lid = f.add_client();
+    focused_window(&mut f, wid);
 
-    let props = drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive);
-    let layer = create_layer(&mut f, id, "drop-down", props);
-    assert_eq!(
-        keyboard_focus(&mut f),
-        Some(a),
-        "a layer with no buffer yet must leave the keyboard on the window"
+    create_layer(
+        &mut f,
+        lid,
+        "launcher",
+        drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive),
     );
+    let a = vec![
+        KeyboardEvent::Key {
+            key: KEY_A,
+            state: 1,
+        },
+        KeyboardEvent::Key {
+            key: KEY_A,
+            state: 0,
+        },
+    ];
+    assert_eq!(
+        type_a(&mut f, [wid, lid]),
+        [vec![], a],
+        "typing before the layer's first buffer must reach the layer and not the window"
+    );
+}
 
-    show(&mut f, id, &layer);
-    let root = screen_layer_root(&mut f);
-    assert_eq!(
-        keyboard_focus(&mut f),
-        Some(root),
-        "the exclusive layer takes the keyboard with its first buffer"
-    );
+/// A role taken anew on a surface the last role mapped, whether that role was
+/// still shown or had hidden, takes the keyboard at its bufferless first commit.
+#[test]
+fn an_exclusive_layer_role_recreated_on_its_surface_takes_the_keyboard_from_its_first_commit() {
+    for hidden in [false, true] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let a = focused_window(&mut f, id);
+        let props = drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive);
+        let surface = create_layer(&mut f, id, "drop-down", props);
+        show(&mut f, id, &surface);
+        if hidden {
+            hide(&mut f, id, &surface);
+            assert_eq!(
+                keyboard_focus(&mut f),
+                Some(a),
+                "test setup bug: the hidden layer must leave the window the keyboard"
+            );
+        }
+
+        let layer = f
+            .client(id)
+            .recreate_layer(&surface, None, Layer::Overlay, "drop-down");
+        layer.set_configure_props(props);
+        layer.commit();
+        f.double_roundtrip(id);
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(screen_layer_root(&mut f)),
+            "the new role must take the keyboard at its bufferless first commit (old role hidden: {hidden})"
+        );
+    }
 }
 
 /// On every layer, since an exclusive layer takes the keyboard on any of the

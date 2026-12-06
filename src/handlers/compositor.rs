@@ -576,6 +576,10 @@ impl DriftWm {
             return false;
         };
 
+        // For the record exclusive focus reads below: a canvas layer claims no
+        // on-demand focus as it maps, so the answer itself goes unused.
+        crate::state::layer_just_mapped(&self.canvas_layers[idx].surface);
+
         // First commit: resolve position once surface size is known. Through the
         // same converter `layer_inventory` reports with, so a rule's position and
         // the position read back describe one rect.

@@ -92,6 +92,9 @@ impl WlrLayerShellHandler for DriftWm {
                 guard.current().anchor = Anchor::empty();
             }
         });
+        // The new role has never mapped, whatever the last one on this surface
+        // did, a role that only hid included.
+        crate::state::reset_layer_map_record(surface.wl_surface());
 
         // Resolve output: use requested output or fall back to the first available
         let resolved_output = output
