@@ -569,9 +569,13 @@ impl DriftWm {
 
     /// A client's (or a taskbar's) maximize request. Ignored for a fullscreen
     /// window: its fit membership waits out the fullscreen, so a fit now would
-    /// run on the parked window under it.
+    /// run on the parked window under it. The request is still answered with a
+    /// configure, as xdg-shell has it, carrying the state unchanged.
     pub fn decoration_fit(&mut self, window: &Window) {
         if self.is_window_fullscreen(window) {
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.send_configure();
+            }
             return;
         }
         if self.config.decoration_fit_snapped {
@@ -581,10 +585,13 @@ impl DriftWm {
         }
     }
 
-    /// The unmaximize counterpart of [`Self::decoration_fit`], ignored for a
-    /// fullscreen window alike.
+    /// The unmaximize counterpart of [`Self::decoration_fit`], ignored (and
+    /// answered) for a fullscreen window alike.
     pub fn decoration_unfit(&mut self, window: &Window) {
         if self.is_window_fullscreen(window) {
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.send_configure();
+            }
             return;
         }
         if self.config.decoration_fit_snapped {

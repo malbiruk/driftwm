@@ -259,10 +259,36 @@ fn leave_fullscreen(
     f.double_roundtrip(id);
 }
 
+/// Send `request` and return the states of every configure it was answered
+/// with, along with the states of the configure before it.
+fn answer_to(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+    request: fn(&super::client::Window),
+) -> (
+    Vec<wayland_protocols::xdg::shell::client::xdg_toplevel::State>,
+    Vec<Vec<wayland_protocols::xdg::shell::client::xdg_toplevel::State>>,
+) {
+    let window = f.client(id).window(surface);
+    let seen = window.configures_received.len();
+    let before = window.configures_received.last().unwrap().1.states.clone();
+    request(window);
+    f.double_roundtrip(id);
+    let answers = f.client(id).window(surface).configures_received[seen..]
+        .iter()
+        .map(|(_, configure)| configure.states.clone())
+        .collect();
+    (before, answers)
+}
+
 /// A maximize request on a fullscreen window is ignored: no fit runs under
-/// it, and the exit lands it windowed.
+/// it, the configure that answers it changes no state, and the exit lands it
+/// windowed.
 #[test]
 fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
+    use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -270,13 +296,18 @@ fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
     enter_fullscreen(&mut f, id, &surface, &window);
     let parked = f.state().stage.position_of(&window);
 
-    f.client(id).window(&surface).set_maximized();
-    f.double_roundtrip(id);
+    let (before, answers) = answer_to(&mut f, id, &surface, |w| w.set_maximized());
 
-    let configures = f.client(id).window(&surface).format_recent_configures();
     assert!(
-        !configures.contains("Maximized"),
-        "a fullscreen window must not be configured maximized, got:\n{configures}"
+        !answers.is_empty(),
+        "the request must be answered with a configure"
+    );
+    assert!(
+        answers.iter().all(|states| *states == before
+            && states.contains(&State::Fullscreen)
+            && !states.contains(&State::Maximized)),
+        "the answer must leave the states as they were (fullscreen, not maximized): \
+         before {before:?}, got {answers:?}"
     );
     assert!(
         !f.state().stage.is_fit(&window),
@@ -300,9 +331,12 @@ fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
 }
 
 /// An unmaximize request on a fit window gone fullscreen is ignored too:
-/// nothing moves, and the exit returns it to its fit.
+/// nothing moves, the configure that answers it changes no state, and the
+/// exit returns it to its fit.
 #[test]
 fn an_unmaximize_request_on_a_fullscreen_fit_window_is_ignored() {
+    use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -315,13 +349,17 @@ fn an_unmaximize_request_on_a_fullscreen_fit_window_is_ignored() {
     enter_fullscreen(&mut f, id, &surface, &window);
     let parked = f.state().stage.position_of(&window);
 
-    f.client(id).window(&surface).unset_maximized();
-    f.double_roundtrip(id);
+    let (before, answers) = answer_to(&mut f, id, &surface, |w| w.unset_maximized());
 
-    let configures = f.client(id).window(&surface).format_recent_configures();
     assert!(
-        configures.lines().all(|line| line.contains("Fullscreen")),
-        "a fullscreen window must only be configured fullscreen, got:\n{configures}"
+        !answers.is_empty(),
+        "the request must be answered with a configure"
+    );
+    assert!(
+        answers
+            .iter()
+            .all(|states| *states == before && states.contains(&State::Fullscreen)),
+        "the answer must leave the states as they were: before {before:?}, got {answers:?}"
     );
     assert_eq!(
         f.state().stage.position_of(&window),
@@ -983,12 +1021,11 @@ fn unfill_after_a_plain_fullscreen_exit_drops_the_stale_recenter() {
 /// maximize requests both skip a fullscreen window, so the unfit is called
 /// directly: the drop guards the exit should anything else come to owe a
 /// recenter across a fullscreen. The client then unfullscreens, still without
-/// acking: the geometry
-/// it commits is the fit-era size the entry saved, so the exit takes the
-/// equal-size branch and restores the position outright. Left untouched, the
-/// unfit's recenter survives, lies inert while the committed size is unchanged,
-/// then fires on the next differing-size commit — a resize — and discards both
-/// the exit's placement and the drag in between.
+/// acking: the geometry it commits is the fit-era size the entry saved, so the
+/// exit takes the equal-size branch and restores the position outright. Left
+/// untouched, the unfit's recenter survives, lies inert while the committed
+/// size is unchanged, then fires on the next differing-size commit — a resize
+/// — and discards both the exit's placement and the drag in between.
 #[test]
 fn fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport() {
     let mut f = Fixture::new();
