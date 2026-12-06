@@ -13,7 +13,6 @@ use std::time::Duration;
 use driftwm::config::{BTN_LEFT, Config};
 use smithay::backend::input::TouchSlot;
 use smithay::input::dnd::DnDGrab;
-use smithay::input::touch::TouchDownGrab;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::utils::{Logical, Point};
@@ -23,12 +22,12 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use super::client::{ClientId, DataDeviceEvent, DataSourceEvent, LayerConfigureProps, TouchEvent};
 use super::input_backend::{
     FakeDevice, pointer_relative_motion, pointer_to, press, touch_down, touch_down_screen_at,
-    touch_down_screen_from, touch_motion, touch_motion_screen_from, touch_up, touch_up_from,
+    touch_down_screen_from, touch_motion, touch_motion_screen_at, touch_motion_screen_from,
+    touch_up, touch_up_from,
 };
 use super::session_lock::confirm_lock;
 use super::touch_output::{left_panel, two_panels};
 use super::{Fixture, config, give_ssd, map_window, park_view, window_by_app_id};
-use crate::grabs::TouchGestureGrab;
 use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
 const A_AT: Point<i32, Logical> = Point::new(100, 100);
@@ -148,31 +147,40 @@ impl Scene {
         );
     }
 
-    /// The drag `a` asked for was refused: its source is cancelled, its icon
-    /// is not kept, and the gesture grab it would have replaced is still live.
-    fn assert_refused(&mut self) {
-        assert_eq!(drag_slot(&mut self.f), None, "no drag may start");
+    /// The drag `a` asked for was refused: its source is cancelled at once and
+    /// no icon is drawn, and the finger in `slot` moving over `b` and lifting
+    /// there offers no window a drop. Returns the touch events `a` got from
+    /// that motion and lift.
+    fn assert_refused(&mut self, slot: u32) -> Vec<(TouchEvent, i32)> {
         assert_eq!(
             self.f.client(self.a).state.data_source_events,
             [DataSourceEvent::Cancelled],
             "the refused drag's source must be cancelled"
         );
-        assert!(
-            self.f.state().dnd_icon.is_none(),
+        let output = self.f.state().active_output().unwrap();
+        assert_eq!(
+            self.f.state().touch_drag_icon_at(&output, 1.0),
+            None,
             "a refused drag must leave no icon to draw"
         );
-        let gesture = self
-            .f
-            .state()
-            .seat
-            .get_touch()
-            .unwrap()
-            .with_grab(|_, grab| grab.is::<TouchGestureGrab>());
-        assert_eq!(
-            gesture,
-            Some(true),
-            "the gesture grab must be left in place"
-        );
+        let seen = self.f.client(self.a).state.touch_ids.len();
+        touch_motion(&mut self.f, ON_B, slot);
+        self.f.state().frame_touch_if_owed();
+        self.f.double_roundtrip(self.b);
+        touch_up(&mut self.f, slot);
+        self.f.state().frame_touch_if_owed();
+        self.f.roundtrip(self.b);
+        self.f.roundtrip(self.a);
+        for id in [self.a, self.b] {
+            let events = &self.f.client(id).state.data_device_events;
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, DataDeviceEvent::Enter { .. })),
+                "no window may be offered a drop: {events:?}"
+            );
+        }
+        self.f.client(self.a).state.touch_ids[seen..].to_vec()
     }
 }
 
@@ -295,6 +303,13 @@ fn a_drags_lift_ends_the_touch_point_it_started_from() {
         ids.last(),
         Some(&(TouchEvent::Up, 0)),
         "the window must see its touch point end: {ids:?}"
+    );
+    let ups = ids.iter().filter(|e| **e == (TouchEvent::Up, 0)).count();
+    assert_eq!(ups, 1, "the touch point must end once: {ids:?}");
+    assert!(
+        s.f.client(s.b).state.touch_events.is_empty(),
+        "the window dropped on gets no touch event from the drag: {:?}",
+        s.f.client(s.b).state.touch_events
     );
 
     touch_down(&mut s.f, ON_A, 0);
@@ -469,6 +484,10 @@ fn a_touch_drags_icon_stays_under_its_finger() {
         None,
         "nor does the icon go to the mouse"
     );
+    assert!(
+        f.state().pointer_drag_icon().is_none(),
+        "the pointer, shown again, must not draw the touch drag's icon"
+    );
 
     output_state(&out1).camera = Point::from((200.0, 300.0));
     assert_eq!(
@@ -504,9 +523,15 @@ fn a_pointer_drags_icon_is_not_drawn_at_a_finger() {
 
     s.start_drag(serial);
 
-    let icon = s.f.state().dnd_icon.as_ref().map(|i| i.touch_slot);
-    assert_eq!(icon, Some(None), "a pointer drag's icon follows no finger");
-    assert_eq!(s.f.state().touch_drag_icon_at(&output, 1.0), None);
+    assert!(
+        s.f.state().pointer_drag_icon().is_some(),
+        "the pointer must draw its own drag's icon"
+    );
+    assert_eq!(
+        s.f.state().touch_drag_icon_at(&output, 1.0),
+        None,
+        "no finger may draw it"
+    );
 }
 
 /// A second finger that comes and goes mid-drag takes neither the drag nor
@@ -569,7 +594,11 @@ fn a_drag_citing_a_lifted_finger_is_refused() {
 
     s.start_drag(serial);
 
-    s.assert_refused();
+    assert_eq!(
+        s.assert_refused(1),
+        [(TouchEvent::Motion, 1), (TouchEvent::Up, 1)],
+        "the window must keep the finger still down"
+    );
 }
 
 #[test]
@@ -582,7 +611,11 @@ fn a_drag_while_a_second_finger_is_down_is_refused() {
 
     s.start_drag(serial);
 
-    s.assert_refused();
+    assert_eq!(
+        s.assert_refused(0),
+        [(TouchEvent::Motion, 0), (TouchEvent::Up, 0)],
+        "the window must keep the finger"
+    );
 }
 
 /// A new finger lands while the first lifts, and takes its slot. The first
@@ -607,7 +640,11 @@ fn a_drag_citing_a_finger_whose_slot_a_new_finger_took_is_refused() {
 
     s.start_drag(serial);
 
-    s.assert_refused();
+    assert_eq!(
+        s.assert_refused(0),
+        [(TouchEvent::Motion, 0), (TouchEvent::Up, 0)],
+        "the window must keep the new finger"
+    );
 }
 
 /// A third finger makes the sequence a system gesture, which cancels it for
@@ -635,7 +672,11 @@ fn a_drag_from_the_last_finger_of_a_claimed_gesture_is_refused() {
 
     s.start_drag(serial);
 
-    s.assert_refused();
+    assert_eq!(
+        s.assert_refused(0),
+        [],
+        "the finger must stay the gesture's"
+    );
 }
 
 /// A finger on a pinned window's title bar moves the window, and focuses it
@@ -670,18 +711,12 @@ fn a_drag_citing_the_focus_a_pinned_title_bar_touch_gave_is_refused() {
     let before = pinned_at(&mut s.f);
 
     s.start_drag(serial);
-    s.finger_to(ON_B);
 
-    assert_eq!(
-        s.f.client(s.a).state.data_source_events,
-        [DataSourceEvent::Cancelled],
-        "the refused drag's source must be cancelled"
-    );
-    assert_eq!(s.b_drag_events(), [], "no window may be offered a drop");
+    assert_eq!(s.assert_refused(0), [], "the window never had the finger");
     assert_ne!(
         pinned_at(&mut s.f),
         before,
-        "the finger must still move the window"
+        "the finger must still have moved the window"
     );
 }
 
@@ -707,24 +742,34 @@ fn a_drag_from_the_lock_screen_is_refused() {
         .expect("precondition: the finger landed on the lock screen")
         .1;
 
-    f.client(locker).start_drag(&lock_surface, serial);
+    let icon = f.client(locker).create_icon_surface();
+    f.client(locker)
+        .start_drag_with_icon(&lock_surface, Some(&icon), serial);
     f.roundtrip(locker);
 
-    assert_eq!(drag_slot(&mut f), None, "no drag may start under a lock");
     assert_eq!(
         f.client(locker).state.data_source_events,
         [DataSourceEvent::Cancelled],
         "the refused drag's source must be cancelled"
     );
-    let finger_grab = f
-        .state()
-        .seat
-        .get_touch()
-        .unwrap()
-        .with_grab(|_, grab| grab.is::<TouchDownGrab<DriftWm>>());
     assert_eq!(
-        finger_grab,
-        Some(true),
-        "the lock screen's finger must keep its grab"
+        f.state().touch_drag_icon_at(&output, 1.0),
+        None,
+        "a refused drag must leave no icon to draw"
+    );
+    let seen = f.client(locker).state.touch_ids.len();
+    touch_motion_screen_at(&mut f, ON_B, 0, 1100);
+    touch_up(&mut f, 0);
+    f.state().frame_touch_if_owed();
+    f.roundtrip(locker);
+    assert_eq!(
+        f.client(locker).state.touch_ids[seen..],
+        [(TouchEvent::Motion, 0), (TouchEvent::Up, 0)],
+        "the lock screen must keep its finger"
+    );
+    assert_eq!(
+        f.client(locker).state.data_device_events,
+        [],
+        "nothing may be offered a drop"
     );
 }

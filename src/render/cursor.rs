@@ -61,6 +61,14 @@ impl crate::state::DriftWm {
                 .into(),
         )
     }
+
+    /// The drag icon the pointer draws, if any: a pointer drag's, never a
+    /// touch drag's, which stays under its finger.
+    pub(crate) fn pointer_drag_icon(&self) -> Option<&crate::state::DndIcon> {
+        self.dnd_icon
+            .as_ref()
+            .filter(|icon| icon.touch_slot.is_none() && icon.surface.alive())
+    }
 }
 
 /// The pointer cursor, and a pointer drag's icon at it.
@@ -142,10 +150,7 @@ fn build_pointer_elements(
 
     // Drag-and-drop icon. `offset` is the accumulated `wl_surface.attach` delta
     // in the icon's logical pixels — apply it before scale-conversion to physical.
-    if let Some(ref icon) = state.dnd_icon
-        && icon.touch_slot.is_none()
-        && icon.surface.alive()
-    {
+    if let Some(icon) = state.pointer_drag_icon() {
         let pos: Point<i32, Physical> = (
             (physical_pos.x + icon.offset.x as f64 * scale) as i32,
             (physical_pos.y + icon.offset.y as f64 * scale) as i32,
