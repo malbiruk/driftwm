@@ -543,12 +543,11 @@ fn send_map_configure(
         });
     }
 
-    // Sync Tiled hint. Skip for widgets (explicit
-    // pos/size) and `None` mode (truly bare); otherwise
-    // Tiled tells GTK et al. to drop their own shadow /
-    // rounded corners since we draw uniform chrome.
-    let skip_tiled =
-        rule.is_some_and(|r| r.is_widget()) || matches!(effective, DecorationMode::None);
+    // Tiled makes clients drop their own corners and shadow for
+    // our chrome, and stop rounding an interactive resize to
+    // their own steps (foot's cell steps). `decoration = "none"`
+    // stays bare: nothing is drawn around it.
+    let skip_tiled = matches!(effective, DecorationMode::None);
     if skip_tiled {
         unset_tiled_states(toplevel);
     } else {

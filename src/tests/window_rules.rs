@@ -2,6 +2,7 @@
 //! engine has its own unit suite; these drive a real client through the
 //! commit path and assert the applied effect server-side or configure-side.
 
+use super::client::Configure;
 use super::{
     Fixture, config, is_activated, keyboard_focus, map_window, server_surface, window_by_app_id,
 };
@@ -665,16 +666,134 @@ fn all_configures(
     f.client(id).window(surface).format_recent_configures()
 }
 
-/// A widget has an explicit position and size and is not tiled by the
-/// compositor, so none of its configures carries the Tiled states a plain
-/// window gets.
+/// Every configure the client has seen so far, as data. Drains like
+/// [`all_configures`].
+fn collected_configures(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    surface: &wayland_client::protocol::wl_surface::WlSurface,
+) -> Vec<Configure> {
+    f.client(id)
+        .window(surface)
+        .recent_configures()
+        .cloned()
+        .collect()
+}
+
+fn is_tiled(configure: &Configure) -> bool {
+    use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+    [
+        State::TiledLeft,
+        State::TiledRight,
+        State::TiledTop,
+        State::TiledBottom,
+    ]
+    .iter()
+    .all(|s| configure.states.contains(s))
+}
+
+fn has_tiled_state(configure: &Configure) -> bool {
+    use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+    configure.states.iter().any(|s| {
+        matches!(
+            s,
+            State::TiledLeft | State::TiledRight | State::TiledTop | State::TiledBottom
+        )
+    })
+}
+
+/// Map a window by hand so its title can arrive with the first sized commit.
+fn map_window_titled_late(
+    f: &mut Fixture,
+    id: super::client::ClientId,
+    app_id: &str,
+    title: &str,
+    size: (u16, u16),
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id(app_id);
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_title(title);
+    window.set_size(size.0, size.1);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
+/// A widget is told it is tiled like any window, so its client drops its own
+/// corners and shadow for driftwm's chrome; `"movable"` and fixed alike.
 #[test]
-fn widget_rule_window_is_never_told_it_is_tiled() {
+fn fixed_and_movable_widgets_are_told_they_are_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "fixed"
+widget = true
+
+[[window_rules]]
+app_id = "movable"
+widget = "movable"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let fixed = map_window(&mut f, id, "fixed", (200, 100));
+    let movable = map_window(&mut f, id, "movable", (200, 100));
+
+    let fixed_configures = collected_configures(&mut f, id, &fixed);
+    let movable_configures = collected_configures(&mut f, id, &movable);
+    assert!(
+        is_tiled(fixed_configures.last().unwrap()),
+        "{fixed_configures:?}"
+    );
+    assert!(
+        is_tiled(movable_configures.last().unwrap()),
+        "{movable_configures:?}"
+    );
+}
+
+/// A widget with a `size` rule ends on a tiled configure, and every configure
+/// that carries a size carries the rule's size.
+#[test]
+fn sized_widget_ends_tiled_at_the_rule_size() {
     let mut f = Fixture::with_config(config(
         r#"
 [[window_rules]]
 app_id = "widget"
 widget = true
+size = [320, 240]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let surface = map_window(&mut f, id, "widget", (200, 100));
+    super::adopt_last_configure(&mut f, id, &surface);
+    f.double_roundtrip(id);
+
+    let configures = collected_configures(&mut f, id, &surface);
+    assert!(is_tiled(configures.last().unwrap()), "{configures:?}");
+    for c in configures.iter().filter(|c| c.size != (0, 0)) {
+        assert_eq!(c.size, (320, 240), "{configures:?}");
+    }
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    assert_eq!(widget.geometry().size, (320, 240).into());
+}
+
+/// An explicit non-none decoration on a movable widget does not undo Tiled.
+#[test]
+fn movable_widget_with_server_decoration_is_told_it_is_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+decoration = "server"
 "#,
     ));
     f.add_output(1, (1920, 1080));
@@ -682,11 +801,102 @@ widget = true
 
     let surface = map_window(&mut f, id, "widget", (200, 100));
 
-    let configures = all_configures(&mut f, id, &surface);
+    let configures = collected_configures(&mut f, id, &surface);
+    assert!(is_tiled(configures.last().unwrap()), "{configures:?}");
+}
+
+/// A widget whose rule only matches once its title arrives is still told it is
+/// tiled in its final configure.
+#[test]
+fn widget_matched_late_by_title_is_told_it_is_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+title = "ready"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let surface = map_window_titled_late(&mut f, id, "late", "ready", (200, 100));
+
+    let configures = collected_configures(&mut f, id, &surface);
+    assert!(is_tiled(configures.last().unwrap()), "{configures:?}");
+}
+
+/// `decoration = "none"` stays bare on a widget, sized or not.
+#[test]
+fn decoration_none_widgets_are_never_told_they_are_tiled() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "plain"
+widget = true
+decoration = "none"
+
+[[window_rules]]
+app_id = "sized"
+widget = true
+decoration = "none"
+size = [320, 240]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let plain = map_window(&mut f, id, "plain", (200, 100));
+    let sized = map_window(&mut f, id, "sized", (200, 100));
+    super::adopt_last_configure(&mut f, id, &sized);
+    f.double_roundtrip(id);
+
+    let plain_configures = collected_configures(&mut f, id, &plain);
+    let sized_configures = collected_configures(&mut f, id, &sized);
     assert!(
-        !configures.contains("Tiled"),
-        "a widget must not be configured tiled, got:\n{configures}"
+        !plain_configures.iter().any(has_tiled_state),
+        "{plain_configures:?}"
     );
+    assert!(
+        !sized_configures.iter().any(has_tiled_state),
+        "{sized_configures:?}"
+    );
+}
+
+/// `msg resize` on a movable widget keeps its Tiled states, so a client does
+/// not round the new size to its own steps.
+#[test]
+fn ipc_resize_of_a_movable_widget_keeps_it_tiled() {
+    use crate::ipc::dispatch;
+    use crate::ipc::protocol::{Request, WindowSelector};
+
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = "movable"
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "widget", (200, 100));
+    let widget = window_by_app_id(&mut f, "widget").unwrap();
+    let widget_id = f.state().stage.id_of(&widget).unwrap().0;
+    collected_configures(&mut f, id, &surface);
+
+    let reply = dispatch(
+        Request::Resize {
+            window: Some(WindowSelector::Id(widget_id)),
+            to: Some((400, 200)),
+        },
+        f.state(),
+    );
+    f.double_roundtrip(id);
+
+    assert!(reply.is_ok(), "{reply:?}");
+    let configures = collected_configures(&mut f, id, &surface);
+    let last = configures.last().expect("the resize configured the client");
+    assert_eq!(last.size, (400, 200));
+    assert!(is_tiled(last), "{configures:?}");
 }
 
 /// `decoration = "none"` is a bare window: the compositor draws nothing around
