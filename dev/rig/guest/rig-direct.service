@@ -1,0 +1,22 @@
+[Unit]
+Description=driftwm on tty1, started directly
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service rig-login.service
+
+[Service]
+User=drift
+# PAMName + TTYPath make pam_systemd register an active seat0 session on
+# tty1, which libseat's logind backend needs to hand out DRM and input fds.
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=driftwm
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/local/bin/driftwm --backend udev

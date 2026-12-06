@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# No window and nothing sent: what the compositor costs while it waits.
+# Usage: idle-empty --setup [--hw], then idle-empty SECONDS [--hw].
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+s_setup() {
+    s_need jq
+    s_empty
+    s_view 0 0 1
+}
+
+case $phase in
+    setup) in_session s_setup ;;
+    timed) in_session s_idle "$seconds" 0 ;;
+esac

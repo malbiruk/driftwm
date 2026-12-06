@@ -1,0 +1,25 @@
+#!/bin/bash
+# A host session that died must not leave a VM running on the host for good.
+STAMP=/run/rig/last-command
+LIMIT=$((30 * 60))
+# A command still running counts as use: a long `rig input --serve` or
+# `rig logs -f` touches the stamp only when it starts. Each command runs as
+# a child of the admin user's sshd-session, owned by root (bash execs the
+# lone sudo); the ssh control master opens no session and has no child.
+# sshd does not signal a child without a pty when its channel closes, so a
+# child older than the longest host timeout (`rig input --serve`, 14400 s)
+# has lost its host side and does not count.
+running_command() {
+    local pids
+    pids=$(pgrep -d, -u rig -x sshd-session) || return 1
+    ps -o etimes= --ppid "$pids" | awk '$1 < 14400' | grep -q .
+}
+
+while sleep 60; do
+    running_command && touch "$STAMP"
+    last=$(stat -c %Y "$STAMP" 2>/dev/null || echo 0)
+    if (($(date +%s) - last > LIMIT)); then
+        logger -t rig "no rig command for 30 minutes, powering off"
+        systemctl poweroff
+    fi
+done

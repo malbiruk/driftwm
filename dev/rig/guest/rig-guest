@@ -1,0 +1,277 @@
+#!/bin/bash
+# The guest side of dev/rig/rig. The host runs it as root through sudo, read
+# straight from the read-only share, for every rig command.
+set -euo pipefail
+
+SESSION_USER=drift
+SESSION_HOME=/home/$SESSION_USER
+SESSION_UID=$(id -u "$SESSION_USER")
+RUNTIME_DIR=/run/user/$SESSION_UID
+SHARE=/mnt/rig
+RIG_RUN=/run/rig
+BIN=/usr/local/bin/driftwm
+RECORD_DIR=/tmp/rig-record
+
+mkdir -p "$RIG_RUN" /var/lib/rig
+# The idle guard powers the guest off once this goes stale.
+touch "$RIG_RUN/last-command"
+
+die() {
+    echo "rig-guest: $*" >&2
+    exit 1
+}
+
+active_mode() {
+    local mode
+    for mode in direct login; do
+        if systemctl -q is-active "rig-$mode.service"; then
+            echo "$mode"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# A compositor holds the lock beside its socket; a socket left by one that
+# died does not count.
+live_wayland_display() {
+    local socket
+    for socket in "$RUNTIME_DIR"/wayland-*; do
+        [[ -S $socket ]] || continue
+        if ! flock -n "$socket.lock" true 2>/dev/null; then
+            basename "$socket"
+            return 0
+        fi
+    done
+    return 1
+}
+
+wayland_display() {
+    case $(active_mode || true) in
+        login)
+            systemctl --user -M "$SESSION_USER@" show-environment 2>/dev/null |
+                sed -n 's/^WAYLAND_DISPLAY=//p'
+            ;;
+        direct) live_wayland_display || true ;;
+    esac
+}
+
+session_env() {
+    local display
+    display=$(wayland_display)
+    SESSION_ENV=(HOME="$SESSION_HOME" USER="$SESSION_USER" LOGNAME="$SESSION_USER"
+        SHELL=/bin/bash PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TERM=xterm-256color
+        XDG_RUNTIME_DIR="$RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME_DIR/bus"
+        XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=driftwm)
+    [[ -n $display ]] && SESSION_ENV+=(WAYLAND_DISPLAY="$display")
+    return 0
+}
+
+# Runs as the session user with no PAM stack in between, so a rig command
+# never opens a login session of its own; that would keep the user manager
+# alive across a relogin. Clients go in a slice a restart reaps; the input
+# devices live in their own, so one set outlasts many sessions.
+as_session_user() {
+    local slice=$1 command=$2
+    session_env
+    cd "$SESSION_HOME"
+    exec systemd-run --quiet --collect --scope --expand-environment=no \
+        --slice="$slice" -- \
+        setpriv --reuid="$SESSION_USER" --regid="$SESSION_USER" --init-groups -- \
+        env -i "${SESSION_ENV[@]}" bash -c "$command"
+}
+
+# Same, for the helper's own checks: no scope, output captured.
+probe() {
+    session_env
+    setpriv --reuid="$SESSION_USER" --regid="$SESSION_USER" --init-groups -- \
+        env -i "${SESSION_ENV[@]}" bash -c "$1"
+}
+
+wait_ready() {
+    local deadline=$((SECONDS + ${1:-30}))
+    while ((SECONDS < deadline)); do
+        if active_mode >/dev/null && probe 'driftwm msg state' >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    systemctl --no-pager --lines=0 status rig-direct.service rig-login.service >&2 || true
+    journalctl -b --no-pager -t driftwm -t driftwm-session -n 30 >&2 || true
+    die "driftwm did not answer within ${1:-30} s"
+}
+
+wait_inactive() {
+    local unit=$1 deadline=$((SECONDS + $2))
+    while systemctl -q is-active "$unit"; do
+        ((SECONDS < deadline)) || die "$unit is still active after $2 s"
+        sleep 0.1
+    done
+}
+
+user_manager_up() {
+    systemctl -q is-active "user@$SESSION_UID.service"
+}
+
+stop_session() {
+    if systemctl -q is-active rig-login.service; then
+        # The wrapper waits on the user unit and runs its shutdown target
+        # when that ends; stopping the system unit alone would orphan the
+        # compositor.
+        if user_manager_up; then
+            systemctl --user -M "$SESSION_USER@" stop driftwm.service || true
+        fi
+        wait_inactive rig-login.service 30
+    fi
+    systemctl stop rig-direct.service rig-login.service
+    systemctl stop rig-clients.slice 2>/dev/null || true
+    # A recorder was a client: it went with the slice.
+    rm -rf "$RECORD_DIR"
+}
+
+clean_state() {
+    rm -rf "$SESSION_HOME/.local/state/driftwm" "$RUNTIME_DIR/driftwm/state"
+}
+
+cmd_setup() {
+    install -m644 "$SHARE"/guest/*.service /etc/systemd/system/
+    install -Dm755 "$SHARE/guest/rig-idle" /usr/local/libexec/rig-idle
+    # The layout `make install` produces.
+    install -Dm755 /mnt/resources/driftwm-session /usr/local/bin/driftwm-session
+    install -Dm644 /mnt/resources/driftwm.desktop /usr/local/share/wayland-sessions/driftwm.desktop
+    install -Dm644 /mnt/resources/driftwm-portals.conf \
+        /usr/local/share/xdg-desktop-portal/driftwm-portals.conf
+    install -Dm644 /mnt/resources/driftwm.service /usr/local/lib/systemd/user/driftwm.service
+    install -Dm644 /mnt/resources/driftwm-shutdown.target \
+        /usr/local/lib/systemd/user/driftwm-shutdown.target
+    restorecon -R /usr/local /etc/systemd/system 2>/dev/null || true
+    systemctl daemon-reload
+    if user_manager_up; then
+        systemctl --user -M "$SESSION_USER@" daemon-reload
+    fi
+    install -d -o "$SESSION_USER" -g "$SESSION_USER" "$SESSION_HOME/.config" \
+        "$SESSION_HOME/.config/driftwm"
+    modprobe uinput
+    setfacl -m "u:$SESSION_USER:rw" /dev/uinput
+    systemctl start rig-idle.service
+}
+
+cmd_install_bin() {
+    local want=${1:?install-bin needs the sha256} got
+    install -m755 /mnt/drop/driftwm "$BIN.new"
+    restorecon "$BIN.new" 2>/dev/null || true
+    mv -f "$BIN.new" "$BIN"
+    got=$(sha256sum "$BIN" | cut -d' ' -f1)
+    [[ $got == "$want" ]] || die "copied binary hashes to $got, expected $want"
+    echo "$got" >/var/lib/rig/driftwm.sha256
+    logger -t rig "installed driftwm, sha256 $got"
+}
+
+cmd_start() {
+    local mode=${1:?start needs direct or login} keep=0
+    [[ $mode == direct || $mode == login ]] || die "start: mode is direct or login"
+    [[ ${2:-} == --keep-state ]] && keep=1
+    stop_session
+    ((keep)) || clean_state
+    systemctl start "rig-$mode.service"
+    wait_ready 30
+    cp /var/lib/rig/driftwm.sha256 "$RIG_RUN/session.sha256"
+    logger -t rig "started a $mode session on driftwm $(cat "$RIG_RUN/session.sha256")"
+}
+
+# A real logout and login: the user unit stops, the wrapper runs its
+# shutdown target and exits, the user manager and $XDG_RUNTIME_DIR go with
+# the last session, then a new login starts. The disk keeps what driftwm
+# saved, which is what session restore reads.
+cmd_relogin() {
+    systemctl -q is-active rig-login.service || die "relogin needs a login session: rig restart --login"
+    systemctl --user -M "$SESSION_USER@" stop driftwm.service
+    wait_inactive rig-login.service 30
+    wait_inactive "user@$SESSION_UID.service" 60
+    systemctl stop rig-clients.slice 2>/dev/null || true
+    systemctl start rig-login.service
+    wait_ready 30
+    cp /var/lib/rig/driftwm.sha256 "$RIG_RUN/session.sha256"
+    logger -t rig "logged in again on driftwm $(cat "$RIG_RUN/session.sha256")"
+}
+
+# A one-pixel camera move and back: wf-recorder writes nothing until a frame
+# arrives, and after SIGINT it waits for one more before it finishes.
+nudge_frame() {
+    probe 'set -- $(driftwm msg --json state |
+            python3 -c "import json, sys; print(*json.load(sys.stdin)[\"Ok\"][\"State\"][\"camera\"])")
+        driftwm msg camera -- "$(python3 -c "print($1 + 1)")" "$2" >/dev/null
+        sleep 0.2
+        driftwm msg camera -- "$1" "$2" >/dev/null
+        sleep 0.2' || true
+}
+
+cmd_record_start() {
+    local name=${1:?record-start needs a name} output=${2:?record-start needs an output}
+    kill -0 "$(cat "$RECORD_DIR/pid" 2>/dev/null)" 2>/dev/null && die "a recording is running"
+    rm -rf "$RECORD_DIR"
+    install -d -o "$SESSION_USER" -g "$SESSION_USER" "$RECORD_DIR"
+    echo "$name" >"$RECORD_DIR/name"
+    (as_session_user rig-clients.slice "setsid -f bash -c 'echo \$\$ > $RECORD_DIR/pid
+            exec wf-recorder -y -o $output -f $RECORD_DIR/$name > $RECORD_DIR/log 2>&1'
+        for i in \$(seq 50); do [ -s $RECORD_DIR/pid ] && break; sleep 0.05; done")
+    # wf-recorder exits at once on a bad output.
+    sleep 0.5
+    if ! kill -0 "$(cat "$RECORD_DIR/pid" 2>/dev/null)" 2>/dev/null; then
+        local log
+        log=$(cat "$RECORD_DIR/log" 2>/dev/null)
+        rm -rf "$RECORD_DIR"
+        die "wf-recorder did not start on $output: $log"
+    fi
+}
+
+cmd_record_stop() {
+    local pid i
+    pid=$(cat "$RECORD_DIR/pid" 2>/dev/null) || die "nothing is recording"
+    nudge_frame
+    kill -INT "$pid" 2>/dev/null || true
+    for ((i = 0; i < 50; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        ((i % 10 == 9)) && nudge_frame
+        sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        local log
+        kill -KILL "$pid"
+        log=$(cat "$RECORD_DIR/log")
+        rm -rf "$RECORD_DIR"
+        die "wf-recorder did not finish: $log"
+    fi
+    rm -f "$RECORD_DIR/pid"
+    cat "$RECORD_DIR/name"
+}
+
+cmd_status() {
+    echo "session: $(active_mode || echo none)"
+    echo "wayland display: $(wayland_display)"
+    echo "installed: $(cat /var/lib/rig/driftwm.sha256 2>/dev/null || echo none)"
+    echo "session started from: $(cat "$RIG_RUN/session.sha256" 2>/dev/null || echo none)"
+}
+
+main() {
+    local command=${1:?rig-guest needs a command}
+    shift
+    case $command in
+        setup) cmd_setup "$@" ;;
+        install-bin) cmd_install_bin "$@" ;;
+        start) cmd_start "$@" ;;
+        relogin) cmd_relogin ;;
+        status) cmd_status ;;
+        session-hash) cat "$RIG_RUN/session.sha256" ;;
+        record-start) cmd_record_start "$@" ;;
+        record-stop) cmd_record_stop ;;
+        record-file) cat "$RECORD_DIR/${1:?record-file needs a name}" ;;
+        record-clean) rm -rf "$RECORD_DIR" ;;
+        sh) as_session_user rig-clients.slice "${1:?sh needs a command}" ;;
+        input) as_session_user rig-input.slice "exec python3 $SHARE/input.py $(printf '%q ' "$@")" ;;
+        logs) exec journalctl -b --no-pager -t driftwm -t driftwm-session -t rig "$@" ;;
+        *) die "unknown command $command" ;;
+    esac
+}
+
+main "$@"

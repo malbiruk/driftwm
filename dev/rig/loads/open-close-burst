@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Terminals opened ten at a time beside a few resting ones, each moved to a
+# slot of its own, then closed by id and waited for gone, over and over.
+# The render loop parks between bursts, by design. Usage: open-close-burst
+# --setup [--hw], then open-close-burst SECONDS [--hw]. RIG_LOAD_WINDOWS (4)
+# sets the resting windows, RIG_LOAD_BURST (10) the burst.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+resting=$(env_count RIG_LOAD_WINDOWS 4)
+burst=$(env_count RIG_LOAD_BURST 10)
+
+# s_setup RESTING X1 Y1 ...: the resting windows' points, then the slots'.
+# The zoom shows the slots too, at the resting windows' size.
+s_setup() {
+    local resting=$1 size zoom
+    shift
+    s_need foot footclient jq ss setsid awk
+    s_foot_server
+    s_open rig-load- "$resting"
+    s_place "$S_DEADLINE" rig-load- "${@:1:2 * resting}"
+    size=$(s_state | jq -r '.Ok.State.windows[] | select(.app_id == "rig-load-1") | "\(.size[0]) \(.size[1])"')
+    # shellcheck disable=SC2086
+    zoom=$(s_fit_zoom 0 0 $size "$@")
+    echo "setup: $resting windows placed; zoom $zoom shows them and $(($# / 2 - resting)) slots of ${size/ /x}"
+    s_view 0 0 "$zoom"
+}
+
+# s_gone END ID...: until no window has one of the ids.
+s_gone() {
+    local end=$1 ids left
+    shift
+    ids=$(printf '%s\n' "$@" | jq -sc .)
+    while :; do
+        left=$(s_state | jq --argjson ids "$ids" '[.Ok.State.windows[].id | select(IN($ids[]))] | length')
+        ((left > 0)) || return 0
+        (($(s_now) < end)) || s_fail "$left of the $# closed windows are still there"
+        sleep 0.05
+    done
+}
+
+# s_timed SECONDS RESTING BURST X1 Y1 ...: a burst every time the last one
+# is gone, while SECONDS last and the phase has time left for a whole burst.
+# A window that maps can move the view, so each burst starts from the
+# setup's, at rest. Each burst's line gives its start in seconds into the
+# phase, which the capture starts about a second before.
+s_timed() {
+    local seconds=$1 resting=$2 burst=$3 start budget size zoom end n=0 t0 t1 t2 before after view id
+    start=$(s_now)
+    shift 3
+    budget=$(((10 + burst) * 1000000))
+    s_need foot footclient jq ss setsid awk
+    s_find rig-load- "$resting"
+    s_foot_server
+    size=$(s_state | jq -r '.Ok.State.windows[] | select(.app_id == "rig-load-1") | "\(.size[0]) \(.size[1])"')
+    # shellcheck disable=SC2086
+    zoom=$(s_fit_zoom 0 0 $size "$@")
+    s_cost_begin
+    end=$(($(s_now) + seconds * 1000000))
+    while (($(s_now) < end && $(s_now) + budget < S_DEADLINE)); do
+        n=$((n + 1))
+        s_view 0 0 "$zoom" >/dev/null
+        before=$(s_state | jq '.Ok.State.windows | length')
+        view=$(s_view_now)
+        t0=$(s_now)
+        s_open rig-burst- "$burst"
+        s_place $((t0 + budget)) rig-burst- "${@:2 * resting + 1}"
+        t1=$(s_now)
+        s_find rig-burst- "$burst"
+        for id in "${IDS[@]}"; do
+            driftwm msg close --id "$id" >/dev/null
+        done
+        s_gone $((t0 + budget)) "${IDS[@]}"
+        t2=$(s_now)
+        after=$(s_state | jq '.Ok.State.windows | length')
+        echo "burst $n at $(s_fixed $((t0 - start)) 1000000 1) s: $before windows before, $burst placed in $(((t1 - t0) / 1000)) ms," \
+            "closed and gone in $(((t2 - t1) / 1000)) ms, $after after; $view before, $(s_view_now) after"
+    done
+    s_cost_end
+    ((n > 0)) || s_fail "no burst fits in $seconds s"
+}
+
+# The resting windows two to a row, 900 x 600 apart around the origin; the
+# slots five to a row, 850 apart, rows alternately above and below them.
+points() {
+    local cols=$((resting < 2 ? 1 : 2)) rows=$(((resting + 1) / 2)) top i k m y
+    top=$(((rows - 1) * 300))
+    POINTS=()
+    for ((i = 0; i < resting; i++)); do
+        POINTS+=($((i % cols * 900 - (cols - 1) * 450)) $((top - i / cols * 600)))
+    done
+    for ((i = 0; i < burst; i++)); do
+        k=$((i / 5))
+        m=$((burst - k * 5 < 5 ? burst - k * 5 : 5))
+        y=$((top + 600 * (k / 2 + 1)))
+        ((k % 2 == 0)) || y=$((-y))
+        POINTS+=($((i % 5 * 850 - (m - 1) * 425)) "$y")
+    done
+}
+
+points
+case $phase in
+    setup) in_session s_setup "$resting" "${POINTS[@]}" ;;
+    timed) in_session s_timed "$seconds" "$resting" "$burst" "${POINTS[@]}" ;;
+esac

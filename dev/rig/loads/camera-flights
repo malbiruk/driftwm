@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Camera flights and zooms over a canvas of a dozen windows, driven through
+# `driftwm msg` inside the session. Usage: camera-flights --setup [--hw],
+# then camera-flights SECONDS [--hw] (rig profile runs both; --hw drives
+# the real-hardware target). RIG_LOAD_WINDOWS (12) sets the windows.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+windows=$(env_count RIG_LOAD_WINDOWS 12)
+
+# s_flights SECONDS X1 Y1 ...: the camera to each window 0.6 s apart, then
+# a zoom out, a zoom-to-fit and back to 1, 0.8 s each, for SECONDS.
+s_flights() {
+    local end i flights=0 rounds=0
+    end=$(($(s_now) + $1 * 1000000))
+    shift
+    local -a xy=("$@")
+    s_need jq
+    s_find rig-load- $((${#xy[@]} / 2))
+    s_cost_begin
+    while (($(s_now) < end)); do
+        for ((i = 0; i < ${#xy[@]}; i += 2)); do
+            (($(s_now) < end)) || break
+            driftwm msg camera -- "${xy[i]}" "${xy[i + 1]}" >/dev/null
+            flights=$((flights + 1))
+            sleep 0.6
+        done
+        driftwm msg zoom 0.4 >/dev/null
+        sleep 0.8
+        driftwm msg action zoom-to-fit >/dev/null
+        sleep 0.8
+        driftwm msg zoom 1 >/dev/null
+        sleep 0.8
+        rounds=$((rounds + 1))
+    done
+    s_cost_end
+    echo "$flights flights and $rounds rounds of zoom 0.4, zoom-to-fit and zoom 1"
+}
+
+grid "$windows" 4
+case $phase in
+    setup) in_session s_setup_grid "${GRID[@]}" ;;
+    timed) in_session s_flights "$seconds" "${GRID[@]}" ;;
+esac

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Three terminals far apart, one of them resized through `driftwm msg`
+# every 0.15 s in turn, between two sizes many cells apart, with the camera
+# at rest. Usage: msg-resize --setup [--hw], then msg-resize SECONDS [--hw].
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+# 1500 px apart, the big size leaves 340 px between frames: far past the
+# snap distance (24 screen px) and the gap (12), so a resize never snaps a
+# neighbour or moves it.
+centres=(-1500 0 0 0 1500 0)
+small=(560 360)
+big=(1160 760)
+# Each resize starts a geometry animation, and the terminal commits at the
+# new size some frames later: with one every 150 ms, a 20 s profile in the
+# VM had no frame interval of 100 ms or more (the longest 40 ms), so the
+# loop never idles.
+period_ms=150
+
+# s_setup BIG_W BIG_H X1 Y1 ...: the zoom shows every window at the big size.
+s_setup() {
+    local w=$1 h=$2 zoom
+    shift 2
+    s_need foot footclient jq ss setsid awk
+    s_foot_server
+    s_open rig-load- $(($# / 2))
+    s_place "$S_DEADLINE" rig-load- "$@"
+    zoom=$(s_fit_zoom 0 0 "$w" "$h" "$@")
+    echo "setup: $(($# / 2)) windows placed; zoom $zoom shows them at ${w}x$h"
+    s_view 0 0 "$zoom"
+}
+
+# s_layout: "camera X Y zoom Z" and the windows' centres, by index.
+s_layout() {
+    s_state | jq -r '.Ok.State | "\(.camera[0]) \(.camera[1]) \(.zoom)"'
+    s_windows rig-load- | sort -n | awk '{ s = s (NR > 1 ? " " : "") $3 " " $4 } END { print s }'
+}
+
+# s_timed SECONDS PERIOD_MS COUNT SMALL_W SMALL_H BIG_W BIG_H: each window
+# goes big on its first turn, small on its next, and so on. A refused resize
+# or a view that moved fails the phase once it has reported: the capture is
+# not of the scene asked for.
+s_timed() {
+    local seconds=$1 period=$(($2 * 1000)) count=$3 end next k=0 refused=0 first= out
+    local before after sizes last= since now i drift view
+    local -a wh=("$6 $7" "$4 $5")
+    s_need jq awk
+    s_find rig-load- "$count"
+    before=$(s_layout)
+    s_cost_begin
+    end=$(($(s_now) + seconds * 1000000))
+    next=$(s_now)
+    while ((next < end)); do
+        # shellcheck disable=SC2086
+        if ! out=$(driftwm msg resize --id "${IDS[k % count + 1]}" -- ${wh[k / count % 2]} 2>&1); then
+            refused=$((refused + 1))
+            [[ -n $first ]] || first=$out
+        fi
+        k=$((k + 1))
+        next=$((next + period))
+        s_sleep_until "$next"
+    done
+    s_cost_end
+    echo "$k resizes, one every $((period / 1000)) ms; $refused refused${first:+, the first with: $first}"
+    # A terminal commits whole cells, some frames after the request.
+    while :; do
+        sizes=
+        for ((i = 1; i <= count; i++)); do
+            sizes+="$(driftwm msg resize --id "${IDS[i]}" | tr ' ' x) "
+        done
+        now=$(s_now)
+        if [[ $sizes != "$last" ]]; then
+            last=$sizes since=$now
+        elif ((now - since >= 500000)); then
+            break
+        fi
+        ((now < S_DEADLINE)) || s_fail "the sizes did not settle; last read $sizes"
+        sleep 0.1
+    done
+    after=$(s_layout)
+    echo "sizes read back: ${sizes% }"
+    echo "before: camera and zoom $(head -n 1 <<<"$before"); centres $(tail -n 1 <<<"$before")"
+    echo "after:  camera and zoom $(head -n 1 <<<"$after"); centres $(tail -n 1 <<<"$after")"
+    # Whole cells around a kept centre can move it by a pixel.
+    drift=$(awk -v a="$(tail -n 1 <<<"$before")" -v b="$(tail -n 1 <<<"$after")" 'BEGIN {
+        n = split(a, x, " "); split(b, y, " ")
+        for (i = 1; i <= n; i++) { d = x[i] - y[i]; if (d < 0) d = -d; if (d > m) m = d }
+        printf "%d px at most (%s the 2 px a cell can take)", m, m <= 2 ? "within" : "PAST"
+    }')
+    [[ $(head -n 1 <<<"$before") == "$(head -n 1 <<<"$after")" ]] && view=unchanged || view=CHANGED
+    echo "centres moved by $drift; camera and zoom $view"
+    ((refused == 0)) || s_fail "$refused of $k resizes were refused"
+    [[ $view == unchanged ]] || s_fail "the camera or zoom changed during the run"
+}
+
+case $phase in
+    setup) in_session s_setup "${big[@]}" "${centres[@]}" ;;
+    timed) in_session s_timed "$seconds" "$period_ms" $((${#centres[@]} / 2)) "${small[@]}" "${big[@]}" ;;
+esac

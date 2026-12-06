@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Sixty terminals in a grid seen from as far out as the zoom goes: pans
+# across them with every window in view, then in to 1 and out again, with
+# no pause long enough for the render loop to park. Usage: zoom-out --setup
+# [--hw], then zoom-out SECONDS [--hw]. RIG_LOAD_WINDOWS (60) sets the
+# windows, ten to a row.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+windows=$(env_count RIG_LOAD_WINDOWS 60)
+# In the VM with the sixty windows up, a zoom between the far end and 1
+# landed 290 to 520 ms after it was sent, a pan to a corner at the far end
+# 490 to 560 ms: each next step comes sooner. The way in to 1 only has to
+# move; the way out is followed until it nears the far end, as a corner pan
+# before that would take windows out of view.
+pan_ms=250
+hold_ms=200
+
+# s_billionths ZOOM: S_ZOOM is ZOOM, a plain decimal as `msg zoom` prints
+# it, in billionths: bash has no floating point, and a tool to compare
+# would be one more process per read.
+s_billionths() {
+    [[ $1 =~ ^([0-9]+)(\.([0-9]*))?$ ]] || s_fail "msg zoom printed $1, not a plain decimal"
+    local frac=${BASH_REMATCH[3]}000000000
+    S_ZOOM=$((10#${BASH_REMATCH[1]} * 1000000000 + 10#${frac:0:9}))
+}
+
+# s_near ZOOM: until the zoom reads within 5 % of ZOOM. `msg zoom` with no
+# level prints the live zoom, mid-flight too, and costs the compositor far
+# less than `state`, which would put its own price into the capture. A
+# read every 20 ms is enough: the zoom's flight keeps the frames coming.
+# The wait is a read on S_TICK, a pipe that never has data, so it starts
+# no process.
+s_near() {
+    local reading lo hi now next wait
+    s_billionths "$1"
+    lo=$((S_ZOOM * 95 / 100)) hi=$((S_ZOOM * 105 / 100))
+    next=${EPOCHREALTIME//[!0-9]/}
+    while :; do
+        reading=$(driftwm msg zoom)
+        s_billionths "$reading"
+        ((S_ZOOM < lo || S_ZOOM > hi)) || return 0
+        now=${EPOCHREALTIME//[!0-9]/}
+        ((now < S_DEADLINE)) || s_fail "the zoom did not come within 5 % of $1; last read $reading"
+        next=$((next + 20000))
+        if ((next > now)); then
+            printf -v wait '0.%06d' $((next - now))
+            read -rt "$wait" -u "$S_TICK" _ || true
+        else
+            next=$now
+        fi
+    done
+}
+
+# s_timed SECONDS COUNT PAN_MS HOLD_MS: `zoom 0.001` answers with the far
+# end, half the zoom-to-fit of every window; the pan range keeps the
+# windows' box in view there.
+s_timed() {
+    local seconds=$1 count=$2 pan=$(($3 * 1000)) hold=$(($4 * 1000))
+    local size frames zc plan w h bw bh cx cy rx ry end next i cycles=0 t longest=0
+    local -a route
+    s_need jq awk
+    s_find rig-load- "$count"
+    size=$(s_state | jq -r '.Ok.State.outputs[0].size | "\(.[0]) \(.[1])"')
+    frames=$(s_windows rig-load-)
+    zc=$(driftwm msg zoom 0.001)
+    plan=$(awk -v size="$size" -v zc="$zc" '
+        {
+            l = $3 - $5 / 2; r = $3 + $5 / 2; b = $4 - $6 / 2; t = $4 + $6 / 2
+            if (NR == 1 || l < L) L = l
+            if (NR == 1 || r > R) R = r
+            if (NR == 1 || b < B) B = b
+            if (NR == 1 || t > T) T = t
+        }
+        END {
+            split(size, o, " ")
+            cx = (L + R) / 2; cy = (B + T) / 2
+            rx = 0.8 * (o[1] / 2 / zc - (R - L) / 2); ry = 0.8 * (o[2] / 2 / zc - (T - B) / 2)
+            printf "%d %d %d %d %.1f %.1f %.1f %.1f\n", o[1], o[2], R - L, T - B, cx, cy, rx, ry
+            printf "%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f\n",
+                cx + rx, cy + ry, cx - rx, cy + ry, cx - rx, cy - ry, cx + rx, cy - ry, cx, cy
+        }' <<<"$frames")
+    { read -r w h bw bh cx cy rx ry; read -ra route; } <<<"$plan"
+    echo "output ${w}x$h, windows' box ${bw}x$bh around ($cx, $cy), zoom 0.001 clamped to $zc," \
+        "pan range +-$rx +-$ry"
+    awk -v rx="$rx" -v ry="$ry" 'BEGIN { exit !(rx > 0 && ry > 0) }' ||
+        s_fail "no room to pan at zoom $zc: the windows' box fills the view"
+    exec {S_TICK}<> <(:)
+    s_cost_begin
+    end=$(($(s_now) + seconds * 1000000))
+    next=$(s_now)
+    while ((next < end)); do
+        next=$(s_now)
+        s_near "$zc"
+        t=$(s_now)
+        ((t - next <= longest)) || longest=$((t - next))
+        next=$t
+        for ((i = 0; i < ${#route[@]}; i += 2)); do
+            driftwm msg camera -- "${route[i]}" "${route[i + 1]}" >/dev/null
+            next=$((next + pan))
+            s_sleep_until "$next"
+        done
+        driftwm msg zoom 1 >/dev/null
+        next=$((next + hold))
+        s_sleep_until "$next"
+        driftwm msg zoom 0.001 >/dev/null
+        cycles=$((cycles + 1))
+    done
+    s_cost_end
+    echo "$cycles cycles of four corners, the centre, zoom 1 and back;" \
+        "the zoom out came within 5 % of $zc in $((longest / 1000)) ms at most"
+}
+
+grid "$windows" 10
+case $phase in
+    setup) in_session s_setup_grid "${GRID[@]}" ;;
+    timed) in_session s_timed "$seconds" "$windows" "$pan_ms" "$hold_ms" ;;
+esac

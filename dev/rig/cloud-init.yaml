@@ -1,0 +1,54 @@
+#cloud-config
+# The rig guest, baked once by `rig provision`. Everything that changes more
+# often lives in guest/ and is installed on every boot, so editing this file
+# is the only thing that asks for a new provision.
+#
+# `rig provision` replaces @ADMIN_KEY@ and appends the pinned ssh host key.
+
+hostname: driftwm-rig
+ssh_pwauth: false
+users:
+  # ssh lands here. The session user never logs in over ssh: that would keep
+  # its user manager alive and a relogin would not be a real logout.
+  - name: rig
+    groups: [wheel]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "@ADMIN_KEY@"
+  - name: drift
+    shell: /bin/bash
+    lock_passwd: true
+
+# Packages go in through runcmd rather than the packages module so a failed
+# install stops the script before the success marker that `rig provision`
+# looks for on the serial console.
+runcmd:
+  - - sh
+    - -ec
+    - |
+      dnf -y upgrade
+      dnf -y install \
+        mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-gles \
+        libinput libinput-utils libseat libxkbcommon xkeyboard-config \
+        libdisplay-info libwacom kernel-modules acl \
+        adwaita-cursor-theme dejavu-sans-fonts dejavu-sans-mono-fonts \
+        foot wev grim wf-recorder gtk4-devel-tools python3 \
+        python3-pytest kbd alacritty wlr-randr jq swaylock waybar wl-clipboard kitty \
+        xorg-x11-server-Xwayland xwayland-satellite SDL3 python3-xlib \
+        libX11 libXext libXi libXfixes libXcursor libXrandr libXScrnSaver \
+        xset xinput xprop xev xdpyinfo
+      # The input device is handed to whichever session is in front, as on
+      # a desktop that has a gamepad or remote-input package installed.
+      echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+        > /etc/udev/rules.d/70-rig-uinput.rules
+      systemctl set-default multi-user.target
+      # Runs have no network; these would only retry and fail in the background.
+      systemctl mask dnf-makecache.timer
+      touch /etc/cloud/cloud-init.disabled
+      echo rig-provision-ok > /dev/ttyS0
+
+power_state:
+  mode: poweroff
+  condition: true

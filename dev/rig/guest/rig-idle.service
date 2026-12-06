@@ -1,0 +1,5 @@
+[Unit]
+Description=Power the rig guest off when no rig command has arrived for 30 minutes
+
+[Service]
+ExecStart=/usr/local/libexec/rig-idle

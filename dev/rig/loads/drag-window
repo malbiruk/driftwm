@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# A terminal dragged with alt and the left button along the middle row of
+# the camera-flights grid, past two windows and back, then dropped beside
+# the row's end, through the input tool. Usage: drag-window --setup, then
+# drag-window SECONDS.
+# rig-hw: no (it needs injected input)
+# rig-setup: yes
+#
+# It relies on the default `"alt+left" = "move-window"` under
+# [mouse.on-window], and [snap] at its defaults (distance 24 screen px, gap
+# 12, break_force 32): the window snaps to each edge it passes and breaks
+# free. The drop aims between the gap and the snap's reach, a little high,
+# so a gap of exactly 12 and a level row can only come from the snap. Each
+# drag is one op list, grab to release, on one long-lived input tool. Its
+# legs are raw counts, as pointer motion here is 1:1, and its one re-aim
+# comes right before the drop, where the window stops anyway. The capture's
+# first seconds are the input devices appearing and settling.
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+vm_only
+
+# The pointer's way along the row, as canvas x: from left of the row's end
+# window to past the second one. The zoom keeps it 150 px inside the
+# output, out of the edge-pan zone (100 px).
+back_x=-2250
+far_x=250
+margin_px=150
+leg_ms=500
+
+s_setup() {
+    local back=$1 far=$2 margin=$3 size zoom
+    shift 3
+    s_need foot footclient jq ss setsid awk
+    s_empty
+    s_foot_server
+    s_open rig-load- $(($# / 2))
+    s_open rig-drag- 1
+    s_place "$S_DEADLINE" rig-load- "$@"
+    s_place "$S_DEADLINE" rig-drag- "$back" 0
+    size=$(s_state | jq -r '.Ok.State.outputs[0].size | "\(.[0]) \(.[1])"')
+    zoom=$(awk -v size="$size" -v span=$((far - back)) -v m="$margin" 'BEGIN {
+        split(size, o, " "); z = (o[1] - 2 * m) / span; printf "%.4f\n", z < 1 ? z : 1 }')
+    echo "setup: $(($# / 2)) windows and the dragged one placed; zoom $zoom keeps the drag $margin px inside the output"
+    if awk -v z="$zoom" 'BEGIN { exit !(z < 0.5) }'; then
+        echo "setup: zoom $zoom is below interact_min (0.5): windows are picked, an alt drag still moves them"
+    fi
+    s_view $(((back + far) / 2)) 0 "$zoom"
+}
+
+# s_check BACK_X FAR_X: the scene there, and "aim ID LAND_X LAND_Y FIRST OUT
+# BACK LAND RESET CAMERA_X CAMERA_Y": the drop point beside rig-load-5, the
+# row's left end, a little high, and the raw x counts of the legs: out from
+# where the window is and from where the snap leaves it, back, down to the
+# drop, and from the drop onto the snapped centre.
+s_check() {
+    local back=$1 far=$2 zoom drag neighbour camera
+    s_need jq awk
+    s_find rig-load- 12
+    s_find rig-drag- 1
+    read -r zoom camera <<<"$(s_state | jq -r '.Ok.State | "\(.zoom) \(.camera[0]) \(.camera[1])"')"
+    drag=$(s_windows rig-drag- | awk '{ print $2, $3, $5 }')
+    neighbour=$(s_windows rig-load- | awk '$1 == 5 { print $3, $4, $5 }')
+    echo "before: $(s_view_now)"
+    awk -v z="$zoom" -v d="$drag" -v n="$neighbour" -v back="$back" -v far="$far" -v c="$camera" '
+        function count(canvas) { return sprintf("%.0f", canvas * z) }
+        BEGIN {
+            split(d, w, " "); split(n, m, " ")
+            snap = m[1] - m[3] / 2 - 12 - w[3] / 2
+            land = m[1] - m[3] / 2 - (12 + 24 / z) / 2 - w[3] / 2
+            printf "aim %d %.1f %.1f %s %s %s %s %s %s\n", w[1], land, 8 / z, count(far - w[2]),
+                count(far - snap), count(far - back), count(land - back), count(snap - land), c
+        }'
+}
+
+# s_report CAMERA_X CAMERA_Y: where the drops left the window, and a
+# failure when the camera moved from where it was: an edge pan, so the
+# drags ran over a scene that was not the one asked for.
+s_report() {
+    local camera="$1 $2" now
+    s_need jq awk
+    s_find rig-drag- 1
+    {
+        s_windows rig-drag-
+        s_windows rig-load- | awk '$1 == 5'
+    } | awk '{ l[NR] = $3 - $5 / 2; r[NR] = $3 + $5 / 2; t[NR] = $4 + $6 / 2; x[NR] = $3; y[NR] = $4 }
+        END {
+            printf "after: rig-drag-1 at (%s, %s), %s px left of rig-load-5 (the snap gap is 12),", x[1], y[1], l[2] - r[1]
+            printf " top edges %s px apart\n", t[1] - t[2]
+        }'
+    echo "after: $(s_view_now)"
+    now=$(s_state | jq -r '.Ok.State.camera | map(tostring) | join(" ")')
+    [[ $now == "$camera" ]] || s_fail "the camera MOVED from ($camera) to ($now): an edge pan"
+    echo "camera unchanged: no edge pan"
+}
+
+grid 12 4
+case $phase in
+    setup) in_session s_setup "$back_x" "$far_x" "$margin_px" "${GRID[@]}" ;;
+    timed)
+        aim=$(in_session_brief s_check "$back_x" "$far_x")
+        grep -v '^aim ' <<<"$aim" || true
+        read -r _ id land_x land_y first out back land reset camera_x camera_y < <(grep '^aim ' <<<"$aim") || true
+        # They go into op lists, where a word missing or out of place would
+        # shift the rest.
+        whole='^-?[0-9]+$' number='^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$'
+        [[ $id =~ ^[0-9]+$ && $first =~ $whole && $out =~ $whole && $back =~ $whole && $land =~ $whole &&
+            $reset =~ $whole && $land_x =~ $number && $land_y =~ $number && $camera_x =~ $number &&
+            $camera_y =~ $number ]] || load_fail "no aim of whole counts and numbers in the session's output: $aim"
+        steps=$((leg_ms / 8))
+        # The pointer steps 8 px up for the drop and back down after it,
+        # onto the window's snapped centre, so every drag grabs the window
+        # at its centre, as the first does.
+        rest="move -$back 0 --steps $steps --ms $leg_ms , move $land -8 --steps 25 --ms 200"
+        rest+=" , goto-canvas $land_x $land_y , up left , key-up leftalt , move $reset 8"
+        input_open $((seconds + 60))
+        # One list per drag, until the clock has outrun the cost sample.
+        cost_start "$seconds"
+        end=$(($(s_now) + (seconds + 1) * 1000000))
+        input_send 30 "goto-window $id , key-down leftalt , down left , move $first 0 --steps $steps --ms $leg_ms , $rest"
+        drags=1
+        while (($(s_now) < end)); do
+            input_send 30 "key-down leftalt , down left , move $out 0 --steps $steps --ms $leg_ms , $rest"
+            drags=$((drags + 1))
+        done
+        echo "$drags drags, out to $far_x, back to $back_x and down at ($land_x, $land_y)"
+        cost_wait
+        input_close
+        in_session_brief s_report "$camera_x" "$camera_y"
+        ;;
+esac

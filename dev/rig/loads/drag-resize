@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# A terminal resized with alt and the right button by its bottom-right
+# corner, out and back for the whole run and out at the end, through the
+# input tool. Usage: drag-resize --setup, then drag-resize SECONDS.
+# rig-hw: no (it needs injected input)
+# rig-setup: yes
+#
+# It relies on the default `"alt+right" = "resize-window-snapped"` under
+# [mouse.on-window]; the corner that moves follows the quadrant the pointer
+# grabs in. One grab lasts the whole run, one op list per out-and-back on
+# one long-lived input tool. The legs are raw counts, as pointer motion here
+# is 1:1, the same both ways, so nothing re-aims after the grab. The
+# capture's first seconds are the input devices appearing and settling.
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+vm_only
+
+# Where the frame's top-left sits on the output, and how far its
+# bottom-right corner stays from the output's right and bottom edges at
+# its biggest: past the edge-pan zone (100 px).
+corner=(200 150)
+inside=(250 200)
+leg_ms=500
+
+# s_setup LEFT TOP: the terminal with its top-left at (LEFT, TOP) of the
+# output, at zoom 1 with the camera on the origin.
+s_setup() {
+    local left=$1 top=$2 place id x y
+    s_need foot footclient jq ss setsid
+    s_empty
+    s_foot_server
+    s_open rig-load- 1
+    s_place "$S_DEADLINE" rig-load- 0 0
+    place=$(s_state | jq -r --argjson l "$left" --argjson t "$top" '.Ok.State
+        | (.outputs[0].size) as [$w, $h] | .windows[] | select(.app_id == "rig-load-1")
+        | "\(.id) \($l + .size[0] / 2 - $w / 2 | round) \($h / 2 - $t - .size[1] / 2 | round)"')
+    read -r id x y <<<"$place"
+    driftwm msg move --id "$id" -- "$x" "$y" >/dev/null
+    echo "setup: rig-load-1 placed at ($x, $y), its top-left at ($left, $top) on the output"
+    s_view 0 0 1
+}
+
+# s_frame ID: "size WxH, top-left (X, Y)", the size as the client committed
+# it, read back.
+s_frame() {
+    echo "size $(driftwm msg resize --id "$1" | tr ' ' x), top-left $(s_state | jq -r --argjson id "$1" '.Ok.State.windows[]
+        | select(.id == $id) | "(\(.position[0] - .size[0] / 2), \(.position[1] + .size[1] / 2))"')"
+}
+
+# s_check RIGHT BOTTOM: the terminal there, and "aim ID GRAB_X GRAB_Y OUT_X
+# OUT_Y DX DY CAMERA_X CAMERA_Y SIZE": the canvas point it is grabbed at
+# (0.8 of the way to its bottom-right), the point that leaves its corner
+# RIGHT and BOTTOM px inside the output, the raw counts between them
+# (pointer motion here is 1:1, the zoom 1), and its size as WxH.
+s_check() {
+    local right=$1 bottom=$2 frame size
+    s_need jq awk
+    s_find rig-load- 1
+    frame=$(s_frame "${IDS[1]}")
+    echo "before: $frame, $(s_view_now)"
+    size=${frame%%,*}
+    s_state | jq -r --argjson r "$right" --argjson b "$bottom" --arg size "${size#size }" '.Ok.State
+        | (.outputs[0].size) as [$w, $h] | .camera as [$cx, $cy] | .zoom as $z
+        | .windows[] | select(.app_id == "rig-load-1")
+        | (.position[0] - .size[0] / 2) as $left | (.position[1] + .size[1] / 2) as $top
+        | [$left + 0.8 * .size[0], $top - 0.8 * .size[1]] as [$gx, $gy]
+        | [$cx + ($w / 2 - $r) / $z - 0.2 * .size[0], $cy - ($h / 2 - $b) / $z + 0.2 * .size[1]] as [$ox, $oy]
+        | "aim \(.id) \($gx) \($gy) \($ox) \($oy) \(($ox - $gx) * $z | round)"
+          + " \(($gy - $oy) * $z | round) \($cx) \($cy) \($size)"'
+}
+
+# s_report ID CAMERA_X CAMERA_Y SIZE: the frame after the run, which fails
+# when the camera moved from where it was, an edge pan, or the frame is
+# still SIZE, its size before: the run ends out, so a drag that took hold
+# leaves it bigger.
+s_report() {
+    local camera="$2 $3" frame now
+    s_need jq
+    frame=$(s_frame "$1")
+    echo "after: $frame, $(s_view_now)"
+    now=$(s_state | jq -r '.Ok.State.camera | map(tostring) | join(" ")')
+    [[ $now == "$camera" ]] || s_fail "the camera MOVED from ($camera) to ($now): an edge pan"
+    echo "camera unchanged: no edge pan"
+    [[ ${frame%%,*} != "size $4" ]] || s_fail "the size is still $4: the drag resized nothing"
+}
+
+case $phase in
+    setup) in_session s_setup "${corner[@]}" ;;
+    timed)
+        aim=$(in_session_brief s_check "${inside[@]}")
+        grep -v '^aim ' <<<"$aim" || true
+        read -r _ id grab_x grab_y out_x out_y dx dy camera_x camera_y size < <(grep '^aim ' <<<"$aim")
+        # Bash arithmetic runs what an index in the text says.
+        [[ $dx =~ ^-?[0-9]+$ && $dy =~ ^-?[0-9]+$ ]] || load_fail "no whole counts in the session's aim: $aim"
+        [[ $size =~ ^[0-9]+x[0-9]+$ ]] || load_fail "no size in the session's aim: $aim"
+        ((dx >= 100 && dy >= 50)) ||
+            load_fail "the terminal has no room to grow ($dx x $dy px): restart the compositor and run $load_name --setup"
+        steps=$((leg_ms / 8))
+        out="move $dx $dy --steps $steps --ms $leg_ms"
+        input_open $((seconds + 60))
+        cost_start "$seconds"
+        end=$(($(s_now) + (seconds + 1) * 1000000))
+        input_send 30 "goto-window $id 0.8 0.8 , key-down leftalt , down right , $out"
+        legs=1
+        # Held across lists; each ends out, the way the run ends.
+        while (($(s_now) < end)); do
+            input_send 30 "move -$dx -$dy --steps $steps --ms $leg_ms , $out"
+            legs=$((legs + 2))
+        done
+        input_send 15 "up right , key-up leftalt"
+        echo "$legs legs between ($grab_x, $grab_y) and ($out_x, $out_y), ending out"
+        cost_wait
+        input_close
+        in_session_brief s_report "$id" "$camera_x" "$camera_y" "$size"
+        ;;
+esac

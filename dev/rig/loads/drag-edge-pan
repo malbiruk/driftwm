@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# A window dragged in circles, then held at the right edge so the canvas
+# pans under it, through the input tool. Usage: drag-edge-pan SECONDS.
+# rig-hw: no (it needs injected input)
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+vm_only
+[[ $phase == timed ]] || { echo "drag-edge-pan has no setup phase: drag-edge-pan SECONDS" >&2; exit 2; }
+
+# s_open_drag: a terminal rig-load-drag, and its id once `state` lists it.
+s_open_drag() {
+    local id
+    s_need foot jq setsid
+    setsid -f foot --app-id rig-load-drag </dev/null >/dev/null 2>&1
+    while :; do
+        id=$(s_state | jq -r 'first(.Ok.State.windows[] | select(.app_id == "rig-load-drag") | .id) // empty')
+        [[ -z $id ]] || break
+        (($(s_now) < S_DEADLINE)) || s_fail "rig-load-drag did not appear"
+        sleep 0.1
+    done
+    echo "$id"
+}
+
+id=$(in_session_brief s_open_drag)
+[[ $id =~ ^[0-9]+$ ]] || load_fail "no window id for rig-load-drag: $id"
+
+# alt+left drags the window: a loop around the screen, then a stretch with
+# the pointer in the edge zone, which pans the canvas, then back.
+pass="goto-window $id , key-down leftalt , down left"
+pass+=" , move 400 0 --steps 40 --ms 500 , move 0 300 --steps 40 --ms 500"
+pass+=" , move -400 0 --steps 40 --ms 500 , move 0 -300 --steps 40 --ms 500"
+pass+=" , goto 1880 540 , sleep 2 , goto 960 540 , up left , key-up leftalt"
+
+input_open $((seconds + 60))
+cost_start "$seconds"
+end=$(($(s_now) + seconds * 1000000))
+while (($(s_now) < end)); do
+    input_send 60 "$pass"
+done
+cost_wait
+input_close

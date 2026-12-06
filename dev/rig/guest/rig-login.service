@@ -1,0 +1,20 @@
+[Unit]
+Description=driftwm-session on tty1, the way a display manager starts it
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service rig-direct.service
+
+[Service]
+User=drift
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=driftwm-session
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/local/bin/driftwm-session

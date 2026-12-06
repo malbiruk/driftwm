@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# The idle-windows scene plus one terminal printing the time once a second,
+# and nothing sent: what one small redraw a second costs. Usage: idle-clock
+# --setup [--hw], then idle-clock SECONDS [--hw]. RIG_LOAD_WINDOWS (12)
+# sets the windows besides the clock.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+idle_scene 1

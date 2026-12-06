@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# A terminal printing without pause below the camera-flights grid, and
+# camera flights that keep it at least partly in view, each next target
+# sent before the flight in progress lands, so a redrawing client and a
+# moving camera share every frame. Usage: busy-client --setup [--hw], then
+# busy-client SECONDS [--hw]. RIG_LOAD_WINDOWS (12) sets the grid's windows.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+windows=$(env_count RIG_LOAD_WINDOWS 12)
+# In the VM with the busy terminal up, an 800 px hop landed 386 to 548 ms
+# after its target was sent, a 450 px one 376 to 519 ms: a target every
+# 220 ms keeps every flight in the air.
+period_ms=220
+# The targets, as offsets from the busy terminal. With a 1920 x 1080 view
+# at zoom 1 and a 700 x 525 terminal, every one keeps a corner of it of 510
+# x 350 px or more in view.
+hops=(0 0 800 0 800 450 0 450 -800 450 -800 0)
+
+s_setup() {
+    local busy_x=$1 busy_y=$2
+    shift 2
+    s_need foot footclient jq ss setsid yes
+    s_foot_server
+    s_open rig-load- $(($# / 2))
+    s_open rig-busy- 1 yes 'the quick brown fox jumps over the lazy dog'
+    s_place "$S_DEADLINE" rig-load- "$@"
+    s_place "$S_DEADLINE" rig-busy- "$busy_x" "$busy_y"
+    echo "setup: $(($# / 2)) windows and a busy one placed"
+    s_view "$busy_x" "$busy_y" 1
+}
+
+# s_timed SECONDS PERIOD_MS COUNT X1 Y1 ...
+s_timed() {
+    s_need jq
+    s_find rig-load- "$3"
+    s_find rig-busy- 1
+    s_cost_begin
+    s_fly "$1" "$2" "${@:4}"
+    s_cost_end
+}
+
+grid "$windows" 4
+# Below the grid's last row, as idle_scene's slot, wherever RIG_LOAD_WINDOWS
+# ends the grid.
+busy=(0 $((GRID[${#GRID[@]} - 1] - 700)))
+targets=()
+for ((i = 0; i < ${#hops[@]}; i += 2)); do
+    targets+=($((busy[0] + hops[i])) $((busy[1] + hops[i + 1])))
+done
+case $phase in
+    setup) in_session s_setup "${busy[@]}" "${GRID[@]}" ;;
+    timed) in_session s_timed "$seconds" "$period_ms" "$windows" "${targets[@]}" ;;
+esac

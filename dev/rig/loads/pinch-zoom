@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# The sixty windows of many-windows zoomed out and back in without pause by
+# a three-finger pinch, through the input tool. Usage: pinch-zoom --setup,
+# then pinch-zoom SECONDS. RIG_LOAD_WINDOWS (60) sets the windows.
+# rig-hw: no (it needs injected input)
+# rig-setup: yes
+#
+# It relies on the default `"3-finger-pinch" = "zoom"` under
+# [gestures.anywhere], which zooms about the pointer over a window as over
+# the canvas. The run drives the touchpad alone, no key, button or pointer
+# motion, so setup puts the grid's centre under the pointer wherever it is.
+# The fingers land once and pinch for the whole run, so every frame follows
+# a gesture update. From zoom 0.7 the pinch swings it between about 0.5 and
+# 0.8, clear of the ceiling at 1, where frames would stop changing. The
+# capture's first seconds are the input devices appearing and settling.
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+vm_only
+
+windows=$(env_count RIG_LOAD_WINDOWS 60)
+zoom=0.7
+# At its narrowest the fingers are 60 % of their spread apart.
+amplitude=0.4
+period_ms=1600
+
+# s_setup ZOOM X1 Y1 ...: the grid at ZOOM, its centre, the canvas origin,
+# under the pointer. The cursor reply's screen position is in both builds.
+s_setup() {
+    local zoom=$1 cursor camera
+    shift
+    s_setup_grid "$@"
+    cursor=$(driftwm msg --json cursor)
+    echo "setup: the pointer at $(jq -r '.Ok.Cursor | "(\(.x), \(.y))"' <<<"$cursor") on the output"
+    camera=$({
+        echo "$cursor"
+        s_state
+    } | jq -rs --argjson z "$zoom" '(.[0].Ok.Cursor) as $c | (.[1].Ok.State.outputs[0].size) as [$w, $h]
+        | "\(-($c.x - $w / 2) / $z) \(($c.y - $h / 2) / $z)"')
+    s_view $camera "$zoom"
+}
+
+# s_check COUNT: the grid is there.
+s_check() {
+    s_need jq awk
+    s_find rig-load- "$1"
+    echo "before: $(s_view_now)"
+}
+
+# s_cost_zoom SECONDS ZOOM: the cost line over SECONDS, with the zoom read
+# five times along it, and a failure when every reading is within 1 % of
+# ZOOM, the zoom before the pinch: a gesture libinput reads as something
+# else zooms nothing. The pinch ends at its full spread, where it began, so
+# the zoom after it says nothing.
+s_cost_zoom() {
+    local seconds=$1 zoom=$2 t0 i
+    local -a readings=()
+    s_cost_begin
+    t0=$(s_now)
+    for ((i = 1; i <= 5; i++)); do
+        s_sleep_until $((t0 + seconds * 1000000 * i / 6))
+        readings+=("$(driftwm msg zoom)")
+    done
+    s_sleep_until $((t0 + seconds * 1000000))
+    s_cost_end
+    echo "zoom during the pinch: ${readings[*]}, from $zoom"
+    awk -v z="$zoom" 'BEGIN { for (i = 1; i < ARGC; i++) if (ARGV[i] > 1.01 * z || ARGV[i] < 0.99 * z) exit 0; exit 1 }' \
+        "${readings[@]}" || s_fail "every zoom read during the pinch is within 1 % of $zoom: the pinch zoomed nothing"
+}
+
+s_after() {
+    echo "after: $(s_view_now)"
+}
+
+grid "$windows" 10
+case $phase in
+    setup) in_session s_setup "$zoom" "${GRID[@]}" ;;
+    timed)
+        before=$(in_session_brief s_check "$windows")
+        echo "$before"
+        start=${before##* zoom }
+        [[ $start =~ ^[0-9]+(\.[0-9]+)?$ ]] || load_fail "no zoom in the session's reading: $before"
+        input_open $((seconds + 60))
+        # The first pad op makes the touchpad; a hold longer than a tap
+        # leaves it settled without clicking.
+        input_send 15 "pad-hold 3 0.4"
+        # The pinch outlasts the cost sample on both ends.
+        cost_start "$seconds" s_cost_zoom "$start"
+        input_send $((seconds + 20)) "pad-wave pinch 3 $amplitude $period_ms --seconds $((seconds + 2))"
+        echo "$INPUT_LINES"
+        cost_wait
+        input_close
+        in_session_brief s_after
+        ;;
+esac

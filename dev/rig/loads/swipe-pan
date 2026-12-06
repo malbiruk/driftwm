@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# The sixty windows of many-windows panned back and forth without pause by
+# a three-finger swipe, through the input tool. Usage: swipe-pan --setup,
+# then swipe-pan SECONDS. RIG_LOAD_WINDOWS (60) sets the windows.
+# rig-hw: no (it needs injected input)
+# rig-setup: yes
+#
+# It relies on the default `"3-finger-swipe" = "pan-viewport"` under
+# [gestures.anywhere], which pans over a window as over the canvas. The
+# fingers land once and sway for the whole run, so every frame follows a
+# gesture update. The capture's first seconds are the input devices
+# appearing and settling.
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+vm_only
+
+windows=$(env_count RIG_LOAD_WINDOWS 60)
+# Three fingers in a row have 31 mm either way on the pad. At its turns the
+# sway is slowest; a shorter period keeps them brief.
+amplitude_mm=25
+period_ms=1200
+
+# s_check COUNT: the grid is there.
+s_check() {
+    s_need jq
+    s_find rig-load- "$1"
+    echo "before: $(s_view_now)"
+}
+
+# s_after BEFORE: the view now. The wave starts mid-sway and ends at a turn,
+# so a camera still where BEFORE had it was never panned.
+s_after() {
+    local after
+    after=$(s_view_now)
+    echo "after: $after"
+    [[ ${after% zoom *} != "${1% zoom *}" ]] || s_fail "the camera did not move from ${1% zoom *}: the swipe panned nothing"
+}
+
+grid "$windows" 10
+case $phase in
+    setup) in_session s_setup_grid "${GRID[@]}" ;;
+    timed)
+        before=$(in_session_brief s_check "$windows")
+        echo "$before"
+        input_open $((seconds + 60))
+        # The first pad op makes the touchpad; a hold longer than a tap
+        # leaves it settled without clicking.
+        input_send 15 "pad-hold 3 0.4"
+        # The sway outlasts the cost sample on both ends.
+        cost_start "$seconds"
+        input_send $((seconds + 20)) "pad-wave swipe 3 $amplitude_mm $period_ms --seconds $((seconds + 2))"
+        echo "$INPUT_LINES"
+        cost_wait
+        input_close
+        in_session_brief s_after "${before#before: }"
+        ;;
+esac

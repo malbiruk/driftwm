@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Sixty terminals in a grid, and camera flights across it with each next
+# target sent before the flight in progress lands, so the render loop never
+# parks. Usage: many-windows --setup [--hw], then many-windows SECONDS
+# [--hw]. RIG_LOAD_WINDOWS (60) sets the windows, ten to a row.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+windows=$(env_count RIG_LOAD_WINDOWS 60)
+columns=10
+# In the VM with the sixty windows up, a hop to a neighbour landed 325 to
+# 360 ms after its target was sent: a target every 220 ms keeps every
+# flight in the air.
+period_ms=220
+
+# s_timed SECONDS PERIOD_MS COUNT X1 Y1 ...
+s_timed() {
+    s_need jq
+    s_find rig-load- "$3"
+    s_cost_begin
+    s_fly "$1" "$2" "${@:4}"
+    s_cost_end
+}
+
+# The grid row by row, every other row backwards, then the same way back:
+# every hop is to a neighbour.
+route() {
+    local count=$((${#GRID[@]} / 2)) r i
+    local -a order=() row
+    for ((r = 0; r * columns < count; r++)); do
+        row=()
+        for ((i = r * columns; i < count && i < (r + 1) * columns; i++)); do
+            if ((r % 2)); then row=("$i" "${row[@]}"); else row+=("$i"); fi
+        done
+        order+=("${row[@]}")
+    done
+    for ((i = ${#order[@]} - 2; i > 0; i--)); do
+        order+=("${order[i]}")
+    done
+    ROUTE=()
+    for i in "${order[@]}"; do
+        ROUTE+=("${GRID[2 * i]}" "${GRID[2 * i + 1]}")
+    done
+}
+
+grid "$windows" "$columns"
+case $phase in
+    setup) in_session s_setup_grid "${GRID[@]}" ;;
+    timed)
+        route
+        in_session s_timed "$seconds" "$period_ms" "$windows" "${ROUTE[@]}"
+        ;;
+esac

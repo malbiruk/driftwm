@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# A dozen terminals at rest, all on screen, and nothing sent: what the
+# compositor costs while windows sit still. Usage: idle-windows --setup
+# [--hw], then idle-windows SECONDS [--hw]. RIG_LOAD_WINDOWS (12) sets the
+# windows.
+# rig-hw: yes
+# rig-setup: yes
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.bash"
+
+idle_scene 0

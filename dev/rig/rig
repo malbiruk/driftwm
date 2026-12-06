@@ -1,0 +1,760 @@
+#!/usr/bin/env bash
+# The driftwm VM rig: runs the compositor on its real udev, libinput and DRM
+# path inside a QEMU/KVM guest and drives it from here. dev/docs/rig.md has
+# the how-to and the rules.
+set -euo pipefail
+
+# The image is a fixed compose, so its hash is pinned here rather than read
+# from a checksum file served by the same mirror.
+FEDORA=43-1.6
+IMAGE_SHA256=846574c8a97cd2d8dc1f231062d73107cc85cbbbda56335e264a46e3a6c8ab2f
+FEDORA_RELEASE=${FEDORA%%-*}
+IMAGE=Fedora-Cloud-Base-Generic-$FEDORA.x86_64.qcow2
+IMAGE_URL=https://download.fedoraproject.org/pub/fedora/linux/releases/$FEDORA_RELEASE/Cloud/x86_64/images
+
+RIG=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+REPO=$(cd "$RIG/../.." && pwd)
+STATE=${XDG_CACHE_HOME:-$HOME/.cache}/driftwm-rig
+RUN=$STATE/run
+NAME=driftwm-rig
+CPUS=${RIG_CPUS:-4}
+MEMORY_MB=${RIG_MEMORY_MB:-4096}
+HEADS_MAX=2
+# Tracy's default port, and qemu's virtual display rate the analyzer judges
+# frames against.
+TRACY_PORT=8086
+REFRESH_HZ=75
+GUEST_HELPER="sudo bash /mnt/rig/guest/rig-guest"
+
+die() {
+    echo "rig: $*" >&2
+    exit 1
+}
+
+say() {
+    echo "rig: $*" >&2
+}
+
+low() {
+    nice -n 19 ionice -c 3 "$@"
+}
+
+now_ms() {
+    echo $(($(date +%s%N) / 1000000))
+}
+
+usage() {
+    cat <<'EOF'
+usage: rig COMMAND [ARGS]
+
+  doctor                     check KVM and every host tool
+  provision                  download Fedora and bake the guest image (network)
+  up [--heads N] [--bin PATH]
+                             boot the VM and start driftwm (direct mode)
+  status                     exit 0 when a rig VM is up, and describe it;
+                             clears a run whose VM has gone
+  restart [--login] [--keep-state]
+                             a fresh compositor; clears saved session state
+                             unless --keep-state
+  relogin                    log out and in again (login mode); the disk keeps
+                             what the session saved
+  sh CMD...                  run CMD in the guest as the session user
+  sh --root CMD...           ... or as root
+  msg ARGS...                driftwm msg ARGS in the guest
+  input OPS... | input --serve
+                             injected input in the guest (dev/rig/input.py)
+  shot NAME [--head N]       screenshot from outside the guest (NAME.png or
+                             NAME.ppm) into the artifacts directory
+  record start NAME [--head N] | record stop
+                             a video of a head, made in the guest
+  head I WxH|off             plug or unplug display I while driftwm runs
+  logs [JOURNALCTL ARGS]     the compositor's journal in the guest
+  test [--bin PATH] [PYTEST ARGS]
+                             run dev/rig/scenarios; boots a VM when none is up
+                             and stops only a VM it booted
+  profile LOAD [--seconds N] [--bin PATH]
+                             a Tracy capture of a profiled build (default
+                             target/release/driftwm) on the default config,
+                             under a load named from dev/rig/loads/, and its
+                             analysis; the load's setup phase, when it has
+                             one, runs first, outside the capture
+  down                       stop the VM and remove everything the run left
+
+Environment: RIG_CPUS (4) and RIG_MEMORY_MB (4096) size the VM; RIG_TIMEOUT
+overrides the timeout of sh, msg, input and logs in seconds; RIG_ARTIFACTS is
+where shot and record write (target/rig/manual); RIG_TEST_TIMEOUT bounds a
+whole test run (3600); RIG_SETUP_TIMEOUT a load's setup phase (300).
+dev/docs/rig.md has the rest.
+EOF
+}
+
+# The VM is ours only when the pidfile names a live qemu that carries our
+# exact -name: a stale pidfile or another VM never counts.
+vm_pid() {
+    local pid args i
+    pid=$(cat "$RUN/qemu.pid" 2>/dev/null) || return 1
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    mapfile -d '' args <"/proc/$pid/cmdline" 2>/dev/null || return 1
+    [[ ${args[0]:-} == *qemu-system-x86_64 ]] || return 1
+    for ((i = 0; i + 1 < ${#args[@]}; i++)); do
+        if [[ ${args[i]} == -name && ${args[i + 1]} == "$NAME" ]]; then
+            echo "$pid"
+            return 0
+        fi
+    done
+    return 1
+}
+
+provision_hash() {
+    {
+        cat "$RIG/cloud-init.yaml" "$STATE/id_rig.pub" "$STATE/guest_host_ed25519.pub" 2>/dev/null || true
+        echo "$IMAGE"
+    } | sha256sum | cut -d' ' -f1
+}
+
+check_image() {
+    [[ -f $STATE/img/provisioned.qcow2 && -f $STATE/img/provisioned.hash ]] ||
+        die "no guest image: run rig provision"
+    [[ $(cat "$STATE/img/provisioned.hash") == "$(provision_hash)" ]] ||
+        die "the guest image is older than dev/rig/cloud-init.yaml: run rig provision"
+}
+
+# SSH is the ssh command line up to the destination; ARGS go just before it.
+# ssh keeps the first value it is given for an option, so the master and
+# its clients cannot share a ControlMaster setting.
+ssh_base() {
+    SSH=(ssh -F /dev/null -i "$STATE/id_rig" -p "$(cat "$RUN/ssh.port")"
+        -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no
+        -o ForwardX11=no -o ClearAllForwardings=yes -o PermitLocalCommand=no
+        -o BatchMode=yes -o HostKeyAlias="$NAME" -o HostKeyAlgorithms=ssh-ed25519
+        -o UserKnownHostsFile="$STATE/known_hosts" -o GlobalKnownHostsFile=/dev/null
+        -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no
+        -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
+        -o ControlPath="$RUN/ssh.ctl" "$@" rig@127.0.0.1)
+}
+
+# Run a shell command line in the guest as the admin user.
+guest() {
+    local seconds=$1
+    shift
+    ssh_base -o ControlMaster=no
+    # --foreground: a plain timeout runs its command in a process group of
+    # its own, out of the terminal's reach, so Ctrl-C would not stop it.
+    timeout --foreground -k 5 "$seconds" "${SSH[@]}" "$*"
+}
+
+# Run the guest helper with ARGS quoted for the guest's shell.
+helper() {
+    local seconds=$1
+    shift
+    guest "$seconds" "$GUEST_HELPER $(printf '%q ' "$@")"
+}
+
+# up, down, provision, test and profile take this lock, so two of them never
+# share or rebuild one VM under each other. The daemons up starts must not
+# inherit it: they would hold it for as long as the VM runs.
+lock() {
+    [[ -n ${RIG_LOCKED-} ]] && return
+    mkdir -p "$STATE"
+    exec 9>>"$STATE/lock"
+    flock -n 9 || die "another rig up, down, provision, test or profile is running"
+    RIG_LOCKED=1
+}
+
+# The shares serve the rig files of the checkout that booted the VM: a
+# command from another checkout would run that one's input.py, probe.py and
+# rig-guest, not its own.
+check_checkout() {
+    local booted
+    booted=$(cat "$RUN/repo" 2>/dev/null) || die "booted from an unknown checkout: rig down first"
+    [[ $booted == "$REPO" ]] || die "booted from $booted: rig down first"
+}
+
+need_vm() {
+    vm_pid >/dev/null || die "no rig VM is up: rig up"
+    check_checkout
+}
+
+start_ssh_master() {
+    ssh_base -o ControlMaster=yes -o ControlPersist=yes
+    timeout --foreground -k 2 15 "${SSH[@]}" -f -N </dev/null >>"$RUN/ssh-master.log" 2>&1 9>&-
+}
+
+qmp() {
+    timeout --foreground -k 2 30 python3 "$RIG/qmp.py" "$RUN/qmp.sock" "$@"
+}
+
+free_port() {
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+
+cmd_doctor() {
+    local missing=0
+    check() {
+        if eval "$2" >/dev/null 2>&1; then
+            printf '  ok       %s\n' "$1"
+        else
+            printf '  MISSING  %s  (%s)\n' "$1" "$3"
+            missing=1
+        fi
+    }
+    echo "host:"
+    check "KVM (/dev/kvm read-write)" '[[ -r /dev/kvm && -w /dev/kvm ]]' "enable virtualization; add yourself to the kvm group"
+    check "qemu-system-x86_64" 'command -v qemu-system-x86_64' "qemu-system-x86-core"
+    check "qemu virtio-gpu-pci" 'qemu-system-x86_64 -device help | grep -q "\"virtio-gpu-pci\""' "qemu-device-display-virtio-gpu-pci"
+    check "qemu D-Bus display" 'qemu-system-x86_64 -display help | grep -qx dbus' "qemu-ui-dbus"
+    check "qemu-img" 'command -v qemu-img' "qemu-img"
+    check "xorriso" 'command -v xorriso' "xorriso"
+    check "dbus-daemon" 'command -v dbus-daemon' "dbus-daemon"
+    check "gdbus" 'command -v gdbus' "glib2"
+    check "ssh, ssh-keygen" 'command -v ssh && command -v ssh-keygen' "openssh-clients"
+    check "curl" 'command -v curl' "curl"
+    check "python3" 'command -v python3' "python3"
+    check "pytest" 'python3 -m pytest --version' "python3-pytest"
+    check "invariant TSC (for Tracy)" 'grep -qw nonstop_tsc /proc/cpuinfo' "a CPU with an invariant TSC"
+    echo "profiling (optional):"
+    check "tracy-capture" 'tracy_tool capture' "build it: dev/docs/profiling.md"
+    check "tracy-csvexport" 'tracy_tool csvexport' "build it: dev/docs/profiling.md"
+    echo "state: $STATE"
+    if [[ -f $STATE/img/provisioned.qcow2 ]]; then
+        if [[ $(cat "$STATE/img/provisioned.hash" 2>/dev/null) == "$(provision_hash)" ]]; then
+            echo "  guest image: current"
+        else
+            echo "  guest image: STALE (rig provision)"
+        fi
+    else
+        echo "  guest image: none (rig provision)"
+    fi
+    if vm_pid >/dev/null; then echo "  VM: up"; else echo "  VM: down"; fi
+    return "$missing"
+}
+
+cmd_provision() {
+    mkdir -p "$STATE/img"
+    chmod 700 "$STATE"
+    lock
+    vm_pid >/dev/null && die "a rig VM is up: rig down first"
+    if [[ ! -f $STATE/img/$IMAGE ]]; then
+        say "downloading $IMAGE"
+        (
+            cd "$STATE/img"
+            low curl -fsSLo "$IMAGE.part" "$IMAGE_URL/$IMAGE"
+            echo "$IMAGE_SHA256  $IMAGE.part" | sha256sum -c --quiet || die "checksum mismatch for $IMAGE"
+            mv "$IMAGE.part" "$IMAGE"
+        )
+    fi
+    [[ -f $STATE/id_rig ]] || ssh-keygen -q -t ed25519 -N '' -C driftwm-rig -f "$STATE/id_rig" </dev/null
+    if [[ ! -f $STATE/guest_host_ed25519 ]]; then
+        ssh-keygen -q -t ed25519 -N '' -C driftwm-rig-guest -f "$STATE/guest_host_ed25519" </dev/null
+    fi
+    echo "$NAME $(cut -d' ' -f1-2 "$STATE/guest_host_ed25519.pub")" >"$STATE/known_hosts"
+
+    local seed=$STATE/seed hash
+    hash=$(provision_hash)
+    rm -rf "$seed"
+    mkdir -p "$seed"
+    printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$NAME" "${hash:0:12}" "$NAME" >"$seed/meta-data"
+    {
+        sed "s|@ADMIN_KEY@|$(cat "$STATE/id_rig.pub")|" "$RIG/cloud-init.yaml"
+        echo "ssh_genkeytypes: []"
+        echo "ssh_keys:"
+        echo "  ed25519_private: |"
+        sed 's/^/    /' "$STATE/guest_host_ed25519"
+        echo "  ed25519_public: $(cat "$STATE/guest_host_ed25519.pub")"
+    } >"$seed/user-data"
+    xorriso -as mkisofs -quiet -output "$seed/seed.iso" -volid cidata -joliet -rock \
+        "$seed/user-data" "$seed/meta-data" </dev/null 2>"$STATE/xorriso.log" ||
+        die "building the seed failed: $(cat "$STATE/xorriso.log")"
+
+    # What a VM that went down by itself (the idle guard, a crash) left.
+    cmd_down >/dev/null 2>&1 || true
+    mkdir -p "$RUN"
+    rm -f "$STATE/img/provisioned.qcow2" "$STATE/img/provisioned.hash"
+    qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$STATE/img/provisioning.qcow2" 20G
+    say "baking the guest image (about five minutes; serial log: $RUN/serial.log)"
+    local t0 status=0
+    t0=$(now_ms)
+    # No -daemonize: qemu exits when cloud-init powers the guest off. This
+    # boot alone has an unrestricted network, for dnf.
+    low timeout --foreground -k 10 1800 qemu-system-x86_64 -name "$NAME" -nodefaults \
+        -enable-kvm -cpu host -smp "$CPUS" -m "$MEMORY_MB" \
+        -drive file="$STATE/img/provisioning.qcow2",if=virtio \
+        -drive file="$seed/seed.iso",if=virtio,media=cdrom,readonly=on \
+        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+        -display none -serial file:"$RUN/serial.log" -pidfile "$RUN/qemu.pid" </dev/null || status=$?
+    cp "$RUN/serial.log" "$STATE/provision-serial.log" 2>/dev/null || : >"$STATE/provision-serial.log"
+    rm -rf "$seed" "$RUN"
+    if [[ $status != 0 ]] || ! grep -aq '^rig-provision-ok' "$STATE/provision-serial.log"; then
+        rm -f "$STATE/img/provisioning.qcow2"
+        die "provisioning failed (qemu exit $status); see $STATE/provision-serial.log"
+    fi
+    mv "$STATE/img/provisioning.qcow2" "$STATE/img/provisioned.qcow2"
+    echo "$hash" >"$STATE/img/provisioned.hash"
+    say "provisioned in $((($(now_ms) - t0) / 1000)) s"
+}
+
+resolve_bin() {
+    local bin=${1:-$REPO/target/debug/driftwm}
+    [[ -f $bin && -x $bin ]] || die "no driftwm binary at $bin: build it (dev/docs/rig.md) or pass --bin"
+    readlink -f "$bin"
+}
+
+# Hand a binary to the guest through the drop share; the guest copies it out
+# of the share, so a later rebuild can never be served stale.
+drop_bin() {
+    local bin=$1 sha
+    sha=$(sha256sum "$bin" | cut -d' ' -f1)
+    cp --reflink=auto "$bin" "$RUN/drop/driftwm.part"
+    mv -f "$RUN/drop/driftwm.part" "$RUN/drop/driftwm"
+    helper 180 install-bin "$sha" </dev/null
+}
+
+cmd_up() {
+    local heads=1 bin=""
+    while (($#)); do
+        case $1 in
+            --heads) heads=${2:?--heads needs a number}; shift 2 ;;
+            --bin) bin=${2:?--bin needs a path}; shift 2 ;;
+            *) die "up: unknown argument $1" ;;
+        esac
+    done
+    [[ $heads =~ ^[1-9]$ && $heads -le $HEADS_MAX ]] || die "up: --heads is 1 to $HEADS_MAX"
+    lock
+    vm_pid >/dev/null && die "a rig VM is already up: rig down first"
+    check_image
+    bin=$(resolve_bin "$bin")
+
+    UP_DONE=0
+    trap '[[ $UP_DONE == 1 ]] || { say "up failed, cleaning up"; cmd_down >/dev/null 2>&1 || true; }' EXIT
+    local t0
+    t0=$(now_ms)
+    # What a VM that went down by itself (the idle guard, a crash) left.
+    cmd_down >/dev/null 2>&1 || true
+    mkdir -p "$RUN/drop"
+    echo "$REPO" >"$RUN/repo"
+    chmod 700 "$STATE" "$RUN"
+    qemu-img create -q -f qcow2 -F qcow2 -b "$STATE/img/provisioned.qcow2" "$RUN/disk.qcow2" 20G
+    free_port >"$RUN/ssh.port"
+    free_port >"$RUN/tracy.port"
+
+    # A private bus for qemu's D-Bus display, which is what lets `rig head`
+    # plug a second connector while driftwm runs.
+    dbus-daemon --session --address="unix:path=$RUN/dbus.sock" --fork --print-pid \
+        >"$RUN/dbus.pid" </dev/null 9>&-
+
+    # restrict=on: the guest has no route out; only the forwards from the
+    # host's loopback in (ssh, Tracy) work.
+    # -smbios product: input.py refuses to run anywhere that lacks it.
+    low qemu-system-x86_64 -name "$NAME" -nodefaults \
+        -enable-kvm -cpu host,+invtsc -smp "$CPUS" -m "$MEMORY_MB" \
+        -smbios type=1,product="$NAME" \
+        -drive file="$RUN/disk.qcow2",if=virtio \
+        -netdev user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:"$(cat "$RUN/ssh.port")"-:22,hostfwd=tcp:127.0.0.1:"$(cat "$RUN/tracy.port")"-:$TRACY_PORT \
+        -device virtio-net-pci,netdev=n0 \
+        -virtfs local,path="$RIG",mount_tag=rig,security_model=none,readonly=on \
+        -virtfs local,path="$REPO/dev/scripts",mount_tag=scripts,security_model=none,readonly=on \
+        -virtfs local,path="$REPO/resources",mount_tag=resources,security_model=none,readonly=on \
+        -virtfs local,path="$RUN/drop",mount_tag=drop,security_model=none,readonly=on \
+        -vga none -device virtio-gpu-pci,id=video0,max_outputs="$HEADS_MAX",xres=1920,yres=1080 \
+        -display dbus,addr="unix:path=$RUN/dbus.sock" \
+        -qmp unix:"$RUN/qmp.sock",server=on,wait=off \
+        -serial file:"$RUN/serial.log" -pidfile "$RUN/qemu.pid" -daemonize </dev/null 9>&-
+
+    local i deadline=$((SECONDS + 120))
+    while :; do
+        vm_pid >/dev/null || die "qemu exited during boot; see $STATE/last-serial.log"
+        start_ssh_master && break
+        ((SECONDS < deadline)) || die "ssh did not come up in 120 s; see $STATE/last-serial.log"
+        sleep 1
+    done
+    say "ssh up after $(($(now_ms) - t0)) ms"
+
+    guest 60 'sudo bash -ec "
+        for tag in rig scripts resources drop; do
+            mkdir -p /mnt/\$tag
+            mount -t 9p -o trans=virtio,version=9p2000.L,ro,msize=1048576 \$tag /mnt/\$tag
+        done"' </dev/null
+    helper 120 setup </dev/null
+    drop_bin "$bin"
+    helper 60 start direct </dev/null
+    for ((i = 1; i < heads; i++)); do
+        cmd_head "$i" 1920x1080
+    done
+    UP_DONE=1
+    say "driftwm answering after $(($(now_ms) - t0)) ms"
+}
+
+cmd_status() {
+    local pid
+    if ! pid=$(vm_pid); then
+        # What a guest that powered itself off left behind, unless another
+        # rig command holds the lock and so owns the run: lock opens the file
+        # afresh, so a lock this process inherited (from a rig test) counts.
+        # An up that finished before the lock was taken owns it too.
+        if [[ -d $RUN ]]; then
+            (lock && ! vm_pid >/dev/null && cmd_down) >/dev/null 2>&1 || true
+        fi
+        echo "down"
+        return 1
+    fi
+    echo "up: qemu pid $pid, ssh port $(cat "$RUN/ssh.port")"
+    echo "booted from: $(cat "$RUN/repo" 2>/dev/null || echo "an unknown checkout")"
+    helper 30 status </dev/null
+}
+
+cmd_sh() {
+    local root=
+    [[ ${1-} == --root ]] && root=1 && shift
+    (($#)) || die "sh: give a command"
+    need_vm
+    if [[ $root ]]; then
+        guest "${RIG_TIMEOUT:-600}" "sudo bash -c $(printf %q "$*")"
+    else
+        helper "${RIG_TIMEOUT:-600}" sh "$*"
+    fi
+}
+
+cmd_msg() {
+    need_vm
+    helper "${RIG_TIMEOUT:-60}" sh "driftwm msg $(printf '%q ' "$@")" </dev/null
+}
+
+cmd_restart() {
+    local mode=direct keep=()
+    while (($#)); do
+        case $1 in
+            --login) mode=login ;;
+            --keep-state) keep=(--keep-state) ;;
+            *) die "restart: unknown argument $1" ;;
+        esac
+        shift
+    done
+    need_vm
+    helper 90 start "$mode" "${keep[@]}" </dev/null
+}
+
+cmd_relogin() {
+    need_vm
+    helper 150 relogin </dev/null
+}
+
+cmd_input() {
+    need_vm
+    if [[ " $* " == *" --serve "* ]]; then
+        helper "${RIG_TIMEOUT:-14400}" input "$@"
+    else
+        helper "${RIG_TIMEOUT:-300}" input "$@" </dev/null
+    fi
+}
+
+cmd_logs() {
+    need_vm
+    helper "${RIG_TIMEOUT:-600}" logs "$@" </dev/null
+}
+
+artifacts_dir() {
+    local dir=${RIG_ARTIFACTS:-$REPO/target/rig/manual}
+    mkdir -p "$dir"
+    readlink -f "$dir"
+}
+
+# NAME becomes part of a host path that qemu writes to, so it may only be a
+# bare file name.
+check_name() {
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ && $1 != *..* ]] ||
+        die "$2: NAME must be a bare file name (letters, digits, . _ -), not $1"
+}
+
+head_arg() {
+    [[ ${1:-} == --head ]] || { echo 0; return; }
+    [[ ${2:-} =~ ^[0-9]$ && $2 -lt $HEADS_MAX ]] || die "--head is 0 to $((HEADS_MAX - 1))"
+    echo "$2"
+}
+
+cmd_shot() {
+    local name=${1:?shot: give a NAME} head format path
+    shift
+    need_vm
+    check_name "$name" shot
+    head=$(head_arg "$@")
+    case $name in
+        *.ppm) format=ppm ;;
+        *.png) format=png ;;
+        *) name=$name.png format=png ;;
+    esac
+    path=$(artifacts_dir)/$name
+    qmp "$(python3 -c 'import json, sys
+print(json.dumps({"execute": "screendump", "arguments": {
+    "filename": sys.argv[1], "device": "video0", "head": int(sys.argv[2]), "format": sys.argv[3]}}))' \
+        "$path" "$head" "$format")" >/dev/null || die "screendump failed (is head $head plugged?)"
+    echo "$path"
+}
+
+cmd_record() {
+    local action=${1:?record: start NAME or stop} name head
+    need_vm
+    case $action in
+        start)
+            name=${2:?record start: give a NAME}
+            check_name "$name" record
+            shift 2
+            head=$(head_arg "$@")
+            [[ $name == *.mp4 ]] || name=$name.mp4
+            helper 30 record-start "$name" "Virtual-$((head + 1))" </dev/null
+            ;;
+        stop)
+            name=$(helper 60 record-stop </dev/null)
+            check_name "$name" record
+            helper 120 record-file "$name" </dev/null >"$(artifacts_dir)/$name"
+            helper 30 record-clean </dev/null
+            echo "$(artifacts_dir)/$name"
+            ;;
+        *) die "record: start NAME or stop" ;;
+    esac
+}
+
+cmd_head() {
+    local index=${1:?head: give a display index} size=${2:?head: give WxH or off} w h
+    need_vm
+    [[ $index =~ ^[0-9]$ && $index -lt $HEADS_MAX ]] || die "head: index is 0 to $((HEADS_MAX - 1))"
+    if [[ $size == off ]]; then
+        w=0 h=0
+    elif [[ $size =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]]; then
+        w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
+    else
+        die "head: size is WxH or off, not $size"
+    fi
+    # SetUIInfo(width_mm, height_mm, xoff, yoff, width, height): a size
+    # connects the head, 0x0 disconnects it.
+    timeout --foreground 10 gdbus call --address "unix:path=$RUN/dbus.sock" --dest org.qemu \
+        --object-path "/org/qemu/Display1/Console_$index" \
+        --method org.qemu.Display1.Console.SetUIInfo \
+        $((w / 4)) $((h / 4)) 0 0 "$w" "$h" >/dev/null </dev/null
+}
+
+# The Tracy tool NAME (capture, csvexport): $TRACY_<NAME>, then PATH, then
+# the from-source build dev/docs/profiling.md describes.
+tracy_tool() {
+    local var="TRACY_${1^^}" path
+    for path in "${!var-}" "$(command -v "tracy-$1")" "$HOME/tracy/$1/build/tracy-$1"; do
+        [[ -n $path && -x $path ]] && { echo "$path"; return; }
+    done
+    return 1
+}
+
+# A load's header says what it is: one of its first ten lines is exactly
+# "# MARKER: yes".
+load_says() {
+    head -n 10 "$1" | grep -qx "# $2: yes"
+}
+
+setup_limit() {
+    local limit=${RIG_SETUP_TIMEOUT:-300}
+    [[ $limit =~ ^[1-9][0-9]*$ ]] || die "RIG_SETUP_TIMEOUT takes a whole number of seconds, not $limit"
+    echo "$limit"
+}
+
+# run_setup LOAD DIR LIMIT [--hw]: start the load's setup phase, whose
+# output begins DIR/load.log. A plain timeout leads a process group of its
+# own, so ending SETUP_PID's group ends the setup with everything it
+# started. The load gets the limit too, to bound its work inside the
+# session by it.
+run_setup() {
+    local load=$1 dir=$2 limit=$3
+    shift 3
+    say "setup of $(basename "$load")"
+    RIG_SETUP_TIMEOUT=$limit RIG_ARTIFACTS=$dir timeout -k 5 "$limit" "$load" --setup "$@" \
+        >"$dir/load.log" 2>&1 </dev/null &
+    SETUP_PID=$!
+}
+
+# setup_ended STATUS LOAD LIMIT DIR: a failed or timed-out setup ends the
+# profile: the capture would be of a scene that is not there.
+setup_ended() {
+    local status=$1 load=$2 limit=$3 dir=$4
+    case $status in
+        0) ;;
+        124 | 137) die "the setup of $load timed out after $limit s (exit $status): see $dir/load.log" ;;
+        *) die "the setup of $load failed (exit $status): see $dir/load.log" ;;
+    esac
+}
+
+# load_limit SECONDS: rig's own bound on the timed phase. Every load ends
+# by itself and times every wait of its own, which together come to about
+# SECONDS + 200 for the gesture loads.
+load_limit() {
+    echo $(($1 + 300))
+}
+
+# load_ended STATUS LIMIT DIR: a load that ran out rig's limit hung.
+load_ended() {
+    local status=$1 limit=$2 dir=$3
+    case $status in
+        0) ;;
+        124 | 137) die "the load did not end within $limit s, so there is no summary: see $dir/load.log" ;;
+        *) die "the load failed (exit $status), so there is no summary: see $dir/load.log" ;;
+    esac
+}
+
+cmd_profile() {
+    local load=${1:?profile: give a LOAD, a name from dev/rig/loads/} seconds=20 bin= capture
+    local dir port i status=0 cstatus=0 cpid lpid first=0 limit outer
+    shift
+    while (($#)); do
+        case $1 in
+            --seconds) seconds=${2:?}; shift 2 ;;
+            --bin) bin=${2:?}; shift 2 ;;
+            *) die "profile: unknown argument $1" ;;
+        esac
+    done
+    [[ $seconds =~ ^[1-9][0-9]*$ ]] || die "profile: --seconds takes a whole number"
+    limit=$(setup_limit)
+    check_name "$load" profile
+    [[ -f $RIG/loads/$load && -x $RIG/loads/$load ]] || die "profile: no load $load in dev/rig/loads/"
+    load=$RIG/loads/$load
+    capture=$(tracy_tool capture) || die "no tracy-capture: build it as dev/docs/profiling.md says"
+    tracy_tool csvexport >/dev/null || die "no tracy-csvexport: build it as dev/docs/profiling.md says"
+    lock
+    need_vm
+    bin=$(resolve_bin "${bin:-$REPO/target/release/driftwm}")
+    dir=$REPO/target/rig/profile-$(date +%Y%m%d-%H%M%S)-$(basename "$load")
+    mkdir -p "$dir"
+
+    drop_bin "$bin"
+    # Defaults, whatever the last scenario left, so captures compare.
+    printf 'autostart = []\n' | helper 30 sh 'mkdir -p ~/.config/driftwm && cat > ~/.config/driftwm/config.toml'
+    helper 90 start direct </dev/null
+    # qemu accepts the forwarded connection whether or not the guest listens,
+    # and Tracy drops a connection made before its client is up.
+    for ((i = 0; i < 50; i++)); do
+        guest 10 "ss -Htln 'sport = :$TRACY_PORT' | grep -q ." </dev/null && break
+        sleep 0.2
+    done
+    ((i < 50)) || die "the build under test does not listen on Tracy's port: was it built with --features profile-with-tracy-ondemand?"
+
+    port=$(cat "$RUN/tracy.port")
+    cpid= lpid=
+    outer=$(load_limit "$seconds")
+    # The trap may run after this function's locals are gone. A load leads
+    # its own process group (timeout's), and the group goes with it.
+    trap '[[ -z ${cpid-} ]] || kill "$cpid" 2>/dev/null; [[ -z ${lpid-} ]] || kill -- "-$lpid" 2>/dev/null; true' EXIT
+    if load_says "$load" rig-setup; then
+        run_setup "$load" "$dir" "$limit"
+        lpid=$SETUP_PID
+        # A reaped pid can be handed out again: the trap must not kill it.
+        wait "$lpid" || status=$?
+        lpid=
+        setup_ended "$status" "$(basename "$load")" "$limit" "$dir"
+    fi
+    # -s counts from the first data; with none, capture waits for ever.
+    timeout -k 5 $((seconds + 60)) "$capture" -a 127.0.0.1 -p "$port" -o "$dir/capture.tracy" \
+        -s "$seconds" -f >"$dir/capture.log" 2>&1 &
+    cpid=$!
+    # The first capture after a boot is a warm-up: its render cost has come
+    # out about six times the next one's.
+    [[ -e $RUN/profiled ]] || first=1
+    sleep 1
+    say "load $(basename "$load") for $seconds s"
+    RIG_ARTIFACTS=$dir timeout -k 5 "$outer" "$load" "$seconds" >>"$dir/load.log" 2>&1 </dev/null &
+    lpid=$!
+    wait "$lpid" || status=$?
+    lpid=
+    load_ended "$status" "$outer" "$dir"
+    wait "$cpid" || cstatus=$?
+    cpid=
+    ((cstatus == 0)) || die "capture failed: $(tail -3 "$dir/capture.log")"
+    : >"$RUN/profiled"
+    trap - EXIT
+    TRACY_CSVEXPORT=$(tracy_tool csvexport) python3 "$REPO/dev/scripts/tracy_analyze.py" \
+        "$dir/capture.tracy" --refresh-hz "$REFRESH_HZ" --json "$dir/summary.json" | tee "$dir/summary.txt"
+    # load.log holds what the build under test printed too: no control
+    # character of it reaches the terminal.
+    LC_ALL=C grep -ax 'cost: [ -~]*' "$dir/load.log" | tee -a "$dir/summary.txt" || true
+    say "capture and summary: $dir"
+    ((first == 0)) || say "the first profile since rig up is a warm-up outlier: discard it and profile again"
+}
+
+cmd_test() {
+    local bin="" booted=0 status=0
+    if [[ ${1:-} == --bin ]]; then
+        bin=${2:?--bin needs a path}
+        shift 2
+    fi
+    bin=$(resolve_bin "$bin")
+    lock
+    local run
+    run=$REPO/target/rig/$(date +%Y%m%d-%H%M%S)
+    mkdir -p "$run"
+    if ! vm_pid >/dev/null; then
+        cmd_up --bin "$bin"
+        booted=1
+        trap 'cmd_down' EXIT
+    else
+        check_checkout
+        if [[ $(helper 30 session-hash </dev/null) != "$(sha256sum "$bin" | cut -d' ' -f1)" ]]; then
+            say "the running session is not $bin: installing it"
+            drop_bin "$bin"
+            helper 90 start direct </dev/null
+        fi
+    fi
+    say "artifacts: $run"
+    # tee -i outlives a Ctrl-C, so pytest's own teardown is still logged.
+    # RIG_TEST: a VM that goes down mid-run fails the scenarios, not skips them.
+    RIG_ARTIFACTS=$run RIG_TEST=1 PYTHONDONTWRITEBYTECODE=1 timeout --foreground -k 10 "${RIG_TEST_TIMEOUT:-3600}" \
+        python3 -m pytest -p no:cacheprovider "$RIG/scenarios" \
+        --junitxml="$run/junit.xml" "$@" 2>&1 | tee -i "$run/pytest.log" || status=${PIPESTATUS[0]}
+    helper 60 logs >"$run/journal.txt" 2>&1 </dev/null || true
+    ((booted)) || return "$status"
+    exit "$status"
+}
+
+cmd_down() {
+    local pid i
+    [[ -d $STATE ]] && lock
+    if pid=$(vm_pid); then
+        qmp '{"execute": "quit"}' >/dev/null 2>&1 || true
+        for ((i = 0; i < 50; i++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.2
+        done
+        # Once qemu has gone, its pid can name another process.
+        if pid=$(vm_pid); then kill -KILL "$pid" 2>/dev/null || true; fi
+    fi
+    if [[ -S $RUN/ssh.ctl ]]; then
+        timeout --foreground 5 ssh -F /dev/null -o ControlPath="$RUN/ssh.ctl" -O exit rig@127.0.0.1 >/dev/null 2>&1 || true
+    fi
+    if pid=$(cat "$RUN/dbus.pid" 2>/dev/null) && [[ $pid =~ ^[0-9]+$ ]] &&
+        tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF "unix:path=$RUN/dbus.sock"; then
+        kill "$pid" 2>/dev/null || true
+    fi
+    [[ -f $RUN/serial.log ]] && cp "$RUN/serial.log" "$STATE/last-serial.log"
+    rm -rf "$RUN"
+    say "down"
+}
+
+main() {
+    local command=${1:-}
+    (($#)) && shift
+    case $command in
+        doctor) cmd_doctor "$@" ;;
+        provision) cmd_provision "$@" ;;
+        up) cmd_up "$@" ;;
+        status) cmd_status "$@" ;;
+        sh) cmd_sh "$@" ;;
+        msg) cmd_msg "$@" ;;
+        restart) cmd_restart "$@" ;;
+        relogin) cmd_relogin "$@" ;;
+        input) cmd_input "$@" ;;
+        logs) cmd_logs "$@" ;;
+        shot) cmd_shot "$@" ;;
+        record) cmd_record "$@" ;;
+        head) cmd_head "$@" ;;
+        test) cmd_test "$@" ;;
+        profile) cmd_profile "$@" ;;
+        down) cmd_down "$@" ;;
+        "" | -h | --help | help) usage ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"
