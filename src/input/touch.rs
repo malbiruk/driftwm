@@ -1025,9 +1025,9 @@ impl DriftWm {
         if let Some(pc) = self.touch_state.pending_close.take() {
             if pc.slot == slot {
                 let still_inside = if let Some(name) = &pc.pinned_on {
-                    self.space.outputs().find(|o| o.name() == *name).is_some_and(|output| {
+                    self.output_by_name(name).is_some_and(|output| {
                         matches!(
-                            self.pinned_decoration_under_on(output, pc.last_screen),
+                            self.pinned_decoration_under_on(&output, pc.last_screen),
                             PinnedChrome::Hit(ref w, DecorationHit::CloseButton) if *w == pc.window
                         )
                     })
