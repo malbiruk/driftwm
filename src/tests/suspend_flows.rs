@@ -1473,6 +1473,51 @@ fn ipc_suspend_routes_to_suspend_action() {
     close_client(&mut f, id2);
 }
 
+/// A pinned window lands back on the canvas before its stand-in is made. When
+/// `msg suspend` names one that does not have focus, that landing must not
+/// take the active look off the window that does.
+#[test]
+fn ipc_suspend_of_an_unfocused_pinned_window_keeps_the_focused_one_active() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config_with(""));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let id = f.add_client();
+    let (surface, target) = map_at(&mut f, id, "myapp", (400, 300), (200, 200));
+    origin_view(&mut f);
+    f.state().pin_window(&target).unwrap();
+    let id2 = f.add_client();
+    map_window(&mut f, id2, "other", (200, 200));
+    let other = window_by_app_id(&mut f, "other").unwrap();
+    f.state()
+        .raise_and_focus(&other, SERIAL_COUNTER.next_serial());
+    assert!(
+        super::is_activated(&other) && f.state().is_pinned(&target),
+        "test setup bug: the focused window must be active and the target pinned"
+    );
+
+    let win_id = f.state().stage.id_of(&target).unwrap().0;
+    let reply = crate::ipc::dispatch(
+        Request::Suspend(Some(WindowSelector::Id(win_id))),
+        f.state(),
+    );
+    assert!(matches!(reply, Ok(Response::Ok)), "got {reply:?}");
+    assert!(
+        super::is_activated(&other),
+        "the focused window must stay active"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&other)),
+        "the focused window must keep the keyboard"
+    );
+
+    client_close(&mut f, id, &surface);
+    let sid = suspended_id(&mut f).expect("myapp converted");
+    f.state().dismiss_suspended(sid);
+    close_client(&mut f, id2);
+}
+
 /// Map `myapp`, let `hold` take the keyboard from it, then `msg suspend` it by
 /// id. The selector names the target, so the keyboard's owner has no say: the
 /// reply is Ok, the target alone is marked, and its close leaves its stand-in.
