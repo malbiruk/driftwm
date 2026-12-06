@@ -35,8 +35,8 @@ use super::{
 
 const TICK: Duration = Duration::from_millis(16);
 const MAX_TICKS: usize = 600;
-/// `TICK` in edge-pan speed units: one unit is 180 px/s.
-const TICK_SPEED_UNITS: f64 = TICK.as_secs_f64() * 180.0;
+/// Screen px one unit of edge-pan speed covers in one `TICK`.
+const PX_PER_UNIT_PER_TICK: f64 = TICK.as_secs_f64() * 180.0;
 
 /// evdev code for Super, the default `mod_key`.
 const KEY_LEFTMETA: u32 = 125;
@@ -2092,7 +2092,7 @@ fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
     assert!(shallow < at_edge, "{shallow} should be below {at_edge}");
     // Depth 0.05 of the zone at the default min 4 / max 10: 0.05 * (4 + 6 * 0.05^2).
     assert!(
-        (shallow - 0.20075 * TICK_SPEED_UNITS).abs() < 1e-9,
+        (shallow - 0.20075 * PX_PER_UNIT_PER_TICK).abs() < 1e-9,
         "shallow tick moved {shallow}"
     );
 }
@@ -2127,7 +2127,11 @@ fn bare_cursor_below_a_top_panel_pans_at_speed_max_across_the_band() {
     for y in [100.0, 101.0, 200.0, 299.0] {
         let moved = cursor_edge_pan_tick_below_a_panel((960.0, y));
         assert!(
-            approx(moved, Point::from((0.0, -10.0 * TICK_SPEED_UNITS)), 1e-9),
+            approx(
+                moved,
+                Point::from((0.0, -10.0 * PX_PER_UNIT_PER_TICK)),
+                1e-9
+            ),
             "at y {y} the camera moved {moved:?}"
         );
     }
@@ -2148,13 +2152,17 @@ fn bare_cursor_below_a_top_panel_still_ramps_at_the_bare_bottom_edge() {
     assert!(
         approx(
             shallow,
-            Point::from((0.0, 0.20075 * TICK_SPEED_UNITS)),
+            Point::from((0.0, 0.20075 * PX_PER_UNIT_PER_TICK)),
             1e-9
         ),
         "shallow tick moved {shallow:?}"
     );
     assert!(
-        approx(at_edge, Point::from((0.0, 10.0 * TICK_SPEED_UNITS)), 1e-9),
+        approx(
+            at_edge,
+            Point::from((0.0, 10.0 * PX_PER_UNIT_PER_TICK)),
+            1e-9
+        ),
         "edge tick moved {at_edge:?}"
     );
 }
@@ -2180,7 +2188,7 @@ fn bare_cursor_at_a_fractional_scale_ramps_at_the_bare_right_edge() {
     f.state().tick_viewports(TICK);
     let moved = f.state().camera().x - before;
     assert!(
-        (moved - 0.20075 * TICK_SPEED_UNITS).abs() < 1e-9,
+        (moved - 0.20075 * PX_PER_UNIT_PER_TICK).abs() < 1e-9,
         "shallow tick moved {moved}"
     );
 }
@@ -2211,7 +2219,7 @@ fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_in_speed_units() {
     assert!(
         approx(
             Point::from((after.x - before.x, after.y - before.y)),
-            Point::from((-2.75 * TICK_SPEED_UNITS, 0.0)),
+            Point::from((-2.75 * PX_PER_UNIT_PER_TICK, 0.0)),
             1e-9
         ),
         "camera moved by ({}, {})",

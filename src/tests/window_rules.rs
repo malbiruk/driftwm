@@ -753,6 +753,15 @@ widget = "movable"
         is_tiled(movable_configures.last().unwrap()),
         "{movable_configures:?}"
     );
+    // GTK lays out from the first configure it receives, the one sent at map.
+    assert!(
+        is_tiled(fixed_configures.first().unwrap()),
+        "{fixed_configures:?}"
+    );
+    assert!(
+        is_tiled(movable_configures.first().unwrap()),
+        "{movable_configures:?}"
+    );
 }
 
 /// The `size` rule's configure must not drop Tiled.
@@ -860,7 +869,7 @@ size = [320, 240]
     );
 }
 
-/// Without Tiled a client rounds the resized size to its own steps (foot).
+/// A `msg resize` configure keeps the widget tiled.
 #[test]
 fn ipc_resize_of_a_movable_widget_keeps_it_tiled() {
     use crate::ipc::dispatch;
