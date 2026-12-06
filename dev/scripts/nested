@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# Run a nested driftwm (--backend winit) inside the current Wayland session and
+# drive it over its IPC socket. dev/docs/nested.md has the how-to.
+#
+# Every `msg` is pinned to the nested instance through DRIFTWM_SOCKET: an
+# unpinned `driftwm msg` targets $WAYLAND_DISPLAY, which is the caller's own
+# session, so an action meant for the nest would land on the desktop when that
+# desktop is driftwm.
+set -euo pipefail
+shopt -s inherit_errexit
+
+REPO=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+BIN=${NESTED_BIN:-$REPO/target/debug/driftwm}
+STATE=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/driftwm-nested
+SOCKETS=$XDG_RUNTIME_DIR/driftwm
+# In each client's command line, so `down` can tell its clients from a process
+# that inherited a recorded pid.
+CLIENT_MARK=driftwm-nested-client
+
+die() {
+    echo "nested: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'EOF'
+usage: nested <command>
+  up | down                 start / stop the nested instance (down also stops its clients)
+  client <app_id>           start a terminal with this app_id in it, wait until it maps
+  wins | win <id> | id <a>  every window / one window / the id of an app_id
+  view | settle             camera and zoom now / once the view and the windows hold still
+  act <action> [args]       run a config action, settled
+  setview <x> <y> <zoom>    zoom, then park the camera, settled
+  focus <id>                focus a window, settled (focusing pans the camera)
+  shot <path>               canvas screenshot (driftwm msg screenshot)
+  msg <args>                driftwm msg, pinned to the nested instance, not settled
+
+NESTED_BIN  the driftwm binary (default: target/debug/driftwm of this checkout)
+NESTED_TERM foot or alacritty (default: the first one installed)
+EOF
+}
+
+# A stored pid can outlive its process and pass to an unrelated one, so a pid
+# counts as ours only while its command line still carries MARK.
+running() {
+    local pid=$1 mark=$2 cmdline
+    # An empty pid would read /proc//cmdline, the kernel's command line.
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    cmdline=$(tr '\0' ' ' 2>/dev/null </proc/"$pid"/cmdline) || return 1
+    [[ $cmdline == *"$mark"* ]]
+}
+
+# The listening Wayland socket keeps DISPLAY's lock file open, so a pid holding
+# it is the compositor serving DISPLAY, not whoever left an IPC socket behind.
+serves() {
+    local pid=$1 display=$2 lock fd
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    lock=$(readlink -f "$XDG_RUNTIME_DIR")/$display.lock
+    for fd in /proc/"$pid"/fd/*; do
+        if [[ $(readlink "$fd" 2>/dev/null) == "$lock" ]]; then return 0; fi
+    done
+    return 1
+}
+
+# TERM first, so the compositor removes its sockets; KILL only one that hangs.
+stop() {
+    local pid=$1 mark=$2
+    running "$pid" "$mark" || return 0
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..20}; do
+        running "$pid" "$mark" || return 0
+        sleep 0.25
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+}
+
+# Inode and path: a compositor killed hard leaves its IPC socket behind, and
+# the next instance on that display rebinds the same name.
+sockets() {
+    local s
+    for s in "$SOCKETS"/ipc-*.sock; do
+        if [[ -S $s ]]; then stat -c '%i %n' "$s" 2>/dev/null || true; fi
+    done | sort
+}
+
+pin() {
+    [[ -f $STATE/display ]] || die "nothing is up (nested up)"
+    local display parent pid caller=${WAYLAND_DISPLAY:-}
+    display=$(<"$STATE/display")
+    parent=$(<"$STATE/parent")
+    pid=$(<"$STATE/pid")
+    # WAYLAND_DISPLAY may be an absolute path; the socket's name is what counts.
+    if [[ $display == "${parent##*/}" || $display == "${caller##*/}" ]]; then
+        die "refusing: $display is the session up ran in or this command runs in, not a nested instance"
+    fi
+    running "$pid" "$STATE/config.toml" || die "the nested instance died; see $STATE/log"
+    serves "$pid" "$display" || die "refusing: pid $pid does not serve $display"
+    export DRIFTWM_SOCKET=$SOCKETS/ipc-$display.sock
+}
+
+cmd_msg() {
+    pin
+    "$BIN" msg "$@"
+}
+
+# The script's own reads, bounded: a compositor that stopped answering must not
+# hang the caller.
+query() {
+    local status=0
+    pin
+    timeout 10 "$BIN" msg "$@" || status=$?
+    ((status != 124)) || die "the nested instance did not answer within 10 s; see $STATE/log"
+    return "$status"
+}
+
+cmd_up() {
+    [[ -n ${WAYLAND_DISPLAY:-} ]] ||
+        die "WAYLAND_DISPLAY is not set: a nested instance opens as a window in a running Wayland session"
+    command -v jq >/dev/null || die "jq is not installed: the reads parse driftwm msg's JSON with it"
+    [[ -x $BIN ]] || die "no driftwm binary at $BIN: cargo build --bin driftwm, or set NESTED_BIN"
+    if [[ -f $STATE/pid ]]; then
+        if running "$(<"$STATE/pid")" "$STATE/config.toml"; then
+            die "already up on $(cat "$STATE/display" 2>/dev/null) (nested down first)"
+        fi
+        cmd_down >/dev/null
+    fi
+
+    mkdir -p -m 700 "$STATE"
+    # Without --config the instance would read the caller's own config and
+    # start a second copy of its autostart inside the nest.
+    echo 'autostart = []' >"$STATE/config.toml"
+    echo "$WAYLAND_DISPLAY" >"$STATE/parent"
+    local before pid path candidate display=
+    before=$(sockets)
+    "$BIN" --backend winit --config "$STATE/config.toml" >"$STATE/log" 2>&1 &
+    pid=$!
+    echo "$pid" >"$STATE/pid"
+
+    # The instance takes the next free wayland-N: its new IPC socket names it.
+    # Until the child execs, its command line is this script's, so liveness
+    # here is kill -0 (bash reaps its own child, so a dead one is gone).
+    for _ in {1..80}; do
+        while read -r _ path; do
+            candidate=${path##*/ipc-}
+            candidate=${candidate%.sock}
+            if serves "$pid" "$candidate"; then
+                display=$candidate
+                break 2
+            fi
+        done < <(comm -13 <(echo "$before") <(sockets))
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.25
+    done
+    if [[ -n $display ]] &&
+        ! DRIFTWM_SOCKET=$SOCKETS/ipc-$display.sock timeout 10 "$BIN" msg state >/dev/null 2>&1; then
+        display=
+    fi
+    if [[ -z $display ]]; then
+        # Not TERM: the compositor reads signals in its event loop, which a
+        # start that hangs may never reach.
+        kill -KILL "$pid" 2>/dev/null || true
+        rm -f "$STATE/pid" "$STATE/parent"
+        die "the instance did not come up; see $STATE/log"
+    fi
+    echo "$display" >"$STATE/display"
+    echo "up on $display (pid $pid, log $STATE/log)"
+}
+
+cmd_down() {
+    local pid
+    if [[ -f $STATE/clients ]]; then
+        while read -r pid; do
+            stop "$pid" "$CLIENT_MARK"
+        done <"$STATE/clients"
+    fi
+    if [[ -f $STATE/pid ]]; then
+        pid=$(<"$STATE/pid")
+        if running "$pid" "$STATE/config.toml"; then
+            stop "$pid" "$STATE/config.toml"
+            echo "stopped pid $pid"
+        fi
+    fi
+    rm -f "$STATE"/{pid,display,parent,clients,config.toml,log}
+    rmdir "$STATE" 2>/dev/null || true
+}
+
+cmd_view() {
+    query state --json | jq -r '.Ok.State | "\(.camera[0]) \(.camera[1]) \(.zoom)"'
+}
+
+cmd_wins() {
+    query state --json | jq -c '.Ok.State.windows[] | {id, app_id, position, size, is_focused}'
+}
+
+cmd_win() {
+    query state --json | jq -c --argjson i "$1" '.Ok.State.windows[] | select(.id == $i) | {position, size}'
+}
+
+cmd_id() {
+    query state --json | jq -r --arg a "$1" 'first(.Ok.State.windows[] | select(.app_id == $a) | .id) // empty'
+}
+
+# Camera, zoom and window geometry animate: a read taken right after an action
+# catches the tween, not where it lands.
+cmd_settle() {
+    local prev= cur
+    for _ in {1..80}; do
+        cur=$(query state --json |
+            jq -c '.Ok.State | {camera, zoom, windows: [.windows[] | {id, position, size, mode}]}')
+        if [[ $cur == "$prev" ]]; then
+            jq -r '"\(.camera[0]) \(.camera[1]) \(.zoom)"' <<<"$cur"
+            return
+        fi
+        prev=$cur
+        sleep 0.25
+    done
+    die "the view or a window still moves after 20 s"
+}
+
+cmd_client() {
+    local app_id=$1 term=${NESTED_TERM:-} t pid id
+    if [[ -z $term ]]; then
+        for t in foot alacritty; do
+            if command -v "$t" >/dev/null; then
+                term=$t
+                break
+            fi
+        done
+        [[ -n $term ]] || die "no terminal that sets its app_id: install foot or alacritty"
+    fi
+    # The app_id is the handle every later read keys on.
+    local -a argv
+    case $term in
+        foot) argv=(foot --app-id "$app_id" --title "$CLIENT_MARK") ;;
+        alacritty) argv=(alacritty --class "$app_id" --title "$CLIENT_MARK") ;;
+        *) die "NESTED_TERM=$term: only foot and alacritty are supported" ;;
+    esac
+    command -v "$term" >/dev/null || die "$term is not installed"
+    pin
+
+    WAYLAND_DISPLAY=$(<"$STATE/display") "${argv[@]}" >/dev/null 2>&1 &
+    pid=$!
+    echo "$pid" >>"$STATE/clients"
+    # Matched by pid too, so an earlier window with the same app_id does not
+    # pass for this one.
+    for _ in {1..80}; do
+        id=$(query state --json | jq -r --arg a "$app_id" --argjson p "$pid" \
+            'first(.Ok.State.windows[] | select(.app_id == $a and .pid == $p) | .id) // empty')
+        if [[ -n $id ]]; then
+            cmd_settle >/dev/null
+            echo "$app_id -> id $id"
+            return
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.25
+    done
+    die "$app_id never mapped ($term exited or took over 20 s; see $STATE/log)"
+}
+
+cmd_act() {
+    cmd_msg action "$@" >/dev/null
+    cmd_settle >/dev/null
+}
+
+# Zoom first: a zoom holds an anchor point still and drags the camera with it,
+# so a zoom after the camera move lands somewhere else.
+cmd_setview() {
+    cmd_msg zoom "$3" >/dev/null
+    cmd_settle >/dev/null
+    cmd_msg camera "$1" "$2" >/dev/null
+    cmd_settle >/dev/null
+}
+
+cmd_focus() {
+    cmd_msg focus --id "$1" >/dev/null
+    cmd_settle >/dev/null
+}
+
+cmd_shot() {
+    cmd_msg screenshot -o "$1" >/dev/null
+    echo "$1"
+}
+
+main() {
+    local cmd=${1-}
+    shift || true
+    case $cmd in
+        up | down | wins | view | settle) (($# == 0)) || { usage >&2; exit 2; } ;;
+        client | win | id | focus | shot) (($# == 1)) || { usage >&2; exit 2; } ;;
+        setview) (($# == 3)) || { usage >&2; exit 2; } ;;
+        act) (($# >= 1)) || { usage >&2; exit 2; } ;;
+        msg) ;;
+        "" | -h | --help | help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+    "cmd_$cmd" "$@"
+}
+
+main "$@"
