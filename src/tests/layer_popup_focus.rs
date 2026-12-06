@@ -872,6 +872,73 @@ fn a_tray_menu_swapped_for_another_bars_in_one_flush_is_honoured() {
     );
 }
 
+/// The swap above with menus that take the keyboard. Granting the second bar
+/// on-demand focus moves the keyboard off the first menu's root, which must
+/// not end the first menu's grab on the chain the second menu already holds:
+/// the second menu stays open, keeps the grab, and still closes on a click
+/// outside.
+#[test]
+fn a_keyboard_tray_menu_swapped_for_another_bars_in_one_flush_stays_open_and_closable() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let device = FakeDevice::mouse();
+
+    let bar1 = map_bar(&mut f, id);
+    let bar1_root = layer_root_on(&output);
+    let bar2 = map_bar(&mut f, id);
+    let bar2_root = smithay::desktop::layer_map_for_output(&output)
+        .layers()
+        .map(|l| l.wl_surface().clone())
+        .find(|s| *s != bar1_root)
+        .unwrap();
+    for bar in [&bar1, &bar2] {
+        set_interactivity(
+            &mut f,
+            id,
+            bar,
+            zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
+        );
+    }
+
+    let menu1 = open_grabbed_layer_popup(&mut f, id, &bar1, 1);
+    assert!(
+        f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| g.root == bar1_root && g.has_keyboard_grab),
+        "test setup bug: the first menu must hold the keyboard too"
+    );
+
+    f.client(id).popup(&menu1).destroy();
+    let menu2 = request_layer_popup_grab(&mut f, id, &bar2, 2);
+    let popup = f.client(id).popup(&menu2);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    assert!(
+        !f.client(id).popup(&menu2).popup_done,
+        "the second bar's menu must stay open"
+    );
+    assert!(
+        f.state()
+            .popup_grab
+            .as_ref()
+            .is_some_and(|g| g.root == bar2_root && !g.grab.has_ended()),
+        "the second bar's menu must hold a live grab"
+    );
+
+    pointer_to_screen(&mut f, &device, Point::from((300.0, 800.0)));
+    press(&mut f, &device, BTN_RIGHT);
+    release(&mut f, &device, BTN_RIGHT);
+    f.double_roundtrip(id);
+    assert!(
+        f.client(id).popup(&menu2).popup_done,
+        "a click outside must close the second bar's menu"
+    );
+}
+
 /// A bar destroyed under its open tray menu leaves a chain whose root is dead
 /// but whose menu lives, until the next pointer-focus pull ends it. A window's
 /// menu asking for a grab before that pull is dismissed, its client still

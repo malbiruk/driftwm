@@ -124,6 +124,14 @@ impl XdgShellHandler for DriftWm {
             return;
         }
 
+        // Another root's grab still recorded here holds no live popup, but its
+        // teardown ends the seat-wide chain: run it before this menu joins the
+        // chain, not from the focus change below, where it would end this
+        // menu's grab as it is born.
+        if self.popup_grab.as_ref().is_some_and(|g| g.root != root) {
+            self.tear_down_popup_grab();
+        }
+
         let popup_surface = kind.wl_surface().clone();
         let root_focus = FocusTarget(root.clone());
         let Ok(mut grab) = self.popups.grab_popup(root_focus, kind, &self.seat, serial) else {
