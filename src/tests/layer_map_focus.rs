@@ -4,7 +4,7 @@
 //! the user can see it and no exclusive layer or higher claim outranks it; every
 //! other layer still waits for a click.
 
-use driftwm::config::BTN_LEFT;
+use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Point, SERIAL_COUNTER};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
@@ -13,7 +13,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Keybo
 use crate::state::{FocusTarget, layer_is_mapped};
 
 use super::client::{ClientId, KeyboardEvent, LayerConfigureProps, PopupProps};
-use super::input_backend::{FakeDevice, click, key_press, key_release};
+use super::input_backend::{FakeDevice, click, key_press, key_release, pointer_to_screen, press};
 use super::layer_hide_focus::{
     create_layer, drop_down, focused_window, hide, on_demand_panel, show,
 };
@@ -23,8 +23,8 @@ use super::layer_popup_focus::{
 };
 use super::session_lock::confirm_lock;
 use super::{
-    Fixture, config, keyboard_focus, map_layer_popup_with, map_window, pointer_focus,
-    server_surface, window_by_app_id,
+    Fixture, adopt_last_configure, config, keyboard_focus, map_layer_popup_with, map_window,
+    pointer_focus, server_surface, tick_until_settled, window_by_app_id,
 };
 
 /// The 200×150 on-demand panel, on `layer`.
@@ -482,6 +482,64 @@ fn a_click_on_a_none_overlay_over_a_fullscreen_window_takes_the_keyboard_from_an
         keyboard_focus(&mut f),
         Some(game),
         "a click on a layer taking no keyboard over the fullscreen window must give it the keyboard"
+    );
+}
+
+/// A press held on a `Top` layer keeps the pointer on it after a window goes
+/// fullscreen over it, so a second press elsewhere still finds that layer
+/// under the pointer. The hidden layer gets no keyboard from it, and the press
+/// still drops a claim held elsewhere.
+#[test]
+fn a_press_while_a_press_is_held_on_a_layer_a_fullscreen_window_hides_gives_it_no_keyboard() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let device = FakeDevice::mouse();
+    let game_surface = map_window(&mut f, wid, "game", (800, 600));
+    let game = server_surface(&window_by_app_id(&mut f, "game").unwrap());
+    // Screen y 0-400, clear of the panels at y 465-615.
+    map_layer(
+        &mut f,
+        lid,
+        "osd",
+        drop_down(Layer::Overlay, KeyboardInteractivity::None),
+    );
+    map_layer(&mut f, lid, "panel", on_demand_panel());
+    let panel = layer_root(&mut f, "panel");
+
+    pointer_to_screen(&mut f, &device, Point::from((960.0, 540.0)));
+    press(&mut f, &device, BTN_LEFT);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(panel.clone()),
+        "test setup bug: the press must leave the layer the keyboard"
+    );
+    f.client(wid).window(&game_surface).set_fullscreen(None);
+    f.double_roundtrip(wid);
+    adopt_last_configure(&mut f, wid, &game_surface);
+    tick_until_settled(&mut f);
+    assert!(
+        f.state().is_output_fullscreen(&output) && f.state().layer_hidden_by_fullscreen(&panel),
+        "test setup bug: the fullscreen window must hide the layer"
+    );
+    map_layer(&mut f, lid, "launcher", on_demand_on(Layer::Overlay));
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(layer_root(&mut f, "launcher")),
+        "test setup bug: the overlay layer must take the keyboard as it maps"
+    );
+
+    pointer_to_screen(&mut f, &device, Point::from((300.0, 200.0)));
+    assert!(
+        f.state().pointer_over.is_layer() && pointer_focus(&mut f) == Some(panel.clone()),
+        "test setup bug: over the overlay, the held press must keep the pointer on the hidden layer"
+    );
+    press(&mut f, &device, BTN_RIGHT);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(game),
+        "the press must give the hidden layer nothing and drop the overlay's claim"
     );
 }
 

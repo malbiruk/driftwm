@@ -337,8 +337,8 @@ impl DriftWm {
     }
 
     /// On a click over a layer surface, grant it keyboard focus if it requests
-    /// `OnDemand`. A click elsewhere (passed `None` or a non-on-demand layer)
-    /// clears any existing on-demand focus.
+    /// `OnDemand`. A click elsewhere (passed `None`, a non-on-demand layer or
+    /// one a fullscreen window hides) clears any existing on-demand focus.
     pub fn focus_layer_if_on_demand(
         &mut self,
         surface: Option<WlSurface>,
@@ -361,8 +361,11 @@ impl DriftWm {
             }
         });
 
+        // A press held on a layer keeps the pointer on it once a fullscreen
+        // window hides it, so a hidden layer can still be passed here.
         if let Some(surface) = surface
             && self.layer_interactivity(&surface) == Some(KeyboardInteractivity::OnDemand)
+            && !self.layer_hidden_by_fullscreen(&surface)
         {
             if self.on_demand_layer.as_ref() != Some(&surface) {
                 self.on_demand_layer = Some(surface);
