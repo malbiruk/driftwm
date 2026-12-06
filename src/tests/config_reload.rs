@@ -65,7 +65,6 @@ fn a_nul_in_the_layout_at_startup_falls_back_to_us() {
     assert_eq!(f.state().config.keyboard_layout.layout, "us");
 }
 
-/// On reload the same layout keeps the one already in use.
 #[test]
 fn a_nul_in_the_layout_on_reload_keeps_the_previous_layout() {
     let mut f = Fixture::with_config(config("[input.keyboard]\nlayout = \"de\"\n"));

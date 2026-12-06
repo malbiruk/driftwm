@@ -554,8 +554,6 @@ fn a_parentless_dialog_turning_modal_takes_no_focus() {
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&other)));
 }
 
-/// A child toplevel with an xdg parent maps centred on that parent, whatever
-/// the placement mode would otherwise have chosen.
 #[test]
 fn a_child_toplevel_maps_centred_on_its_parent() {
     let mut f = Fixture::new();
@@ -591,8 +589,6 @@ fn frame_centre(f: &mut Fixture, app_id: &str) -> (f64, f64) {
     )
 }
 
-/// Under `window_placement = "cursor"` the new window's visual frame is centred
-/// on the pointer.
 #[test]
 fn cursor_placement_centres_the_frame_on_the_pointer() {
     let mut f = Fixture::with_config(config(r#"window_placement = "cursor""#));
@@ -606,8 +602,6 @@ fn cursor_placement_centres_the_frame_on_the_pointer() {
     assert_eq!(frame_centre(&mut f, "a"), (pointer.x, pointer.y));
 }
 
-/// A pointer too near the corner for the frame to fit around it is clamped: the
-/// frame sits flush in the usable area's top-left instead of hanging off it.
 #[test]
 fn cursor_placement_clamps_the_frame_into_the_usable_area() {
     let mut f = Fixture::with_config(config(r#"window_placement = "cursor""#));
@@ -669,8 +663,6 @@ reset_on_new_window = true
     assert_eq!(f.state().zoom(), 1.0);
 }
 
-/// Without the reset option the same zoomed-out cursor map stays put: no
-/// camera flight, and the zoom is left where the user had it.
 #[test]
 fn cursor_placement_zoomed_out_without_zoom_reset_stays_put() {
     let mut f = Fixture::with_config(config(r#"window_placement = "cursor""#));
@@ -716,8 +708,6 @@ title_bar_height = 30
     );
 }
 
-/// `zoom.reset_on_new_window` makes the map's navigation reset a zoomed-out view
-/// to zoom 1.
 #[test]
 fn a_map_resets_a_zoomed_out_view_when_zoom_reset_is_on() {
     let mut f = Fixture::with_config(config("[zoom]\nreset_on_new_window = true\n"));
@@ -731,8 +721,6 @@ fn a_map_resets_a_zoomed_out_view_when_zoom_reset_is_on() {
     assert_eq!(f.state().zoom(), 1.0);
 }
 
-/// By default the map's navigation leaves a zoomed-out view at the zoom the user
-/// chose.
 #[test]
 fn a_map_keeps_a_zoomed_out_view_when_zoom_reset_is_off() {
     let mut f = Fixture::new();
@@ -746,8 +734,6 @@ fn a_map_keeps_a_zoomed_out_view_when_zoom_reset_is_off() {
     assert_eq!(f.state().zoom(), 0.5);
 }
 
-/// The loading cursor an `exec` shows is cleared the moment a window arrives:
-/// both its timers and the cursor image itself.
 #[test]
 fn a_new_window_clears_the_exec_loading_cursor() {
     use smithay::input::pointer::{CursorIcon, CursorImageStatus};

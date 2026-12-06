@@ -1664,7 +1664,7 @@ fn mouse_none_unbinds_default_in_its_context() {
 
 #[test]
 fn mouse_none_leaves_the_same_key_in_other_contexts() {
-    // "mod+left" is an anywhere default; unbinding it in on-window is a no-op there.
+    // "mod+left" is an anywhere default.
     let toml_str = r#"
         [mouse.on-window]
         "mod+left" = "none"
@@ -1809,7 +1809,7 @@ fn gesture_none_unbinds_default_in_its_context() {
 
 #[test]
 fn gesture_none_leaves_the_same_key_in_other_contexts() {
-    // "3-finger-swipe" is an anywhere default; unbinding it in on-window is a no-op there.
+    // "3-finger-swipe" is an anywhere default.
     let toml_str = r#"
         [gestures.on-window]
         "3-finger-swipe" = "none"
@@ -1960,7 +1960,7 @@ fn touch_none_unbinds_default_in_its_context() {
 
 #[test]
 fn touch_none_leaves_the_same_key_in_other_contexts() {
-    // "3-finger-swipe" is an anywhere default; unbinding it in on-window is a no-op there.
+    // "3-finger-swipe" is an anywhere default.
     let toml_str = r#"
         [touch.on-window]
         "3-finger-swipe" = "none"

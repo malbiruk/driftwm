@@ -555,7 +555,6 @@ impl Default for TouchSettings {
 }
 
 impl TouchSettings {
-    /// The first per-device entry whose `name` pattern matches `device_name`.
     pub fn device_mapping_for(&self, device_name: &str) -> Option<&TouchDeviceMapping> {
         self.devices.iter().find(|d| d.name.matches(device_name))
     }
@@ -1115,16 +1114,12 @@ impl AppliedWindowRule {
         }
     }
 
-    /// True for either kind of widget.
     pub fn is_widget(&self) -> bool {
         self.widget.is_some()
     }
 
     /// True for a widget the user may not reposition or resize by hand — drags,
-    /// gestures, resize borders and keyboard nudges all decline it. A
-    /// `widget = "movable"` rule lifts that immunity while leaving every
-    /// other widget property (below-window stacking, no alt-tab, no navigation)
-    /// in place; a non-widget is never locked.
+    /// gestures, resize borders and keyboard nudges all decline it.
     pub fn widget_is_immovable(&self) -> bool {
         self.widget == Some(WidgetKind::Fixed)
     }

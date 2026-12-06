@@ -1123,7 +1123,7 @@ fn rescan_connectors(dev: &mut DeviceData, data: &mut DriftWm) {
             match scan_event {
                 // A connector can report connected before its modes are
                 // readable, so a changed mode list can be the first chance to
-                // light it. One already lit keeps its mode.
+                // light it.
                 DrmScanEvent::Connected {
                     connector,
                     crtc: Some(crtc),
@@ -1230,7 +1230,6 @@ struct KernelRoute {
     crtc: io::Result<Option<crtc::Handle>>,
 }
 
-/// Where the kernel routes each of the device's connectors.
 fn kernel_routes(drm: &DrmDevice) -> io::Result<Vec<KernelRoute>> {
     use smithay::reexports::drm::control::Device as ControlDevice;
     let res = ControlDevice::resource_handles(drm)?;
@@ -1597,11 +1596,9 @@ fn create_surface(
         );
     }
 
-    // The global is created only now, after every fallible setup step
-    // succeeded: a global made before a late failure would leak — no
-    // `SurfaceData` comes back, so no teardown path ever disables it, and
-    // clients would keep seeing a phantom monitor until the compositor
-    // restarts. Each retry scan would otherwise add another copy.
+    // Created only after every fallible step: a late failure returns no
+    // `SurfaceData`, so no teardown would ever disable the global, and clients
+    // would see a phantom monitor until restart, one more per retry scan.
     let global = output.create_global::<DriftWm>(dh);
     let mut surface = SurfaceData {
         compositor,

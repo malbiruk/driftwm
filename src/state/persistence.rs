@@ -548,9 +548,6 @@ impl DriftWm {
             pinned_sig != self.state_file.pinned || fullscreen_sig != self.state_file.fullscreen;
 
         let titles_dirty = window_titles_changed(&window_fps, &self.state_file.windows);
-        // The file's top-level camera and `StateInfo`'s per-output `active`
-        // flags follow the active output, so switching outputs dirties them
-        // even when no camera moved.
         let active_name = self.active_output().map(|o| o.name());
         let active_dirty = active_name != self.state_file.active_output;
         // Broadcast-only, like a title change (see `active_bookmark_dirty`).

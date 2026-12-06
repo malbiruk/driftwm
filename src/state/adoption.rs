@@ -608,8 +608,6 @@ impl DriftWm {
 
         self.cancel_pending_relaunch(sid);
 
-        // The adopting window inherits the stand-in's command unless the app has
-        // already set its own.
         if RelaunchCommand::get(window).is_none() {
             RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
         }

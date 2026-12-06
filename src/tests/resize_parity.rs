@@ -1083,9 +1083,8 @@ fn a_repeated_resize_request_leaves_the_running_resize_alone() {
     );
 }
 
-/// The move twin: a repeated move request mid-drag must not restart the move
-/// from the window's moved position, which would carry it the drag so far
-/// twice.
+/// A repeated move request mid-drag must not restart the move from the moved
+/// position, which would carry the window the drag so far twice.
 #[test]
 fn a_repeated_move_request_moves_the_window_by_the_pointer_once() {
     let mut f = Fixture::new();

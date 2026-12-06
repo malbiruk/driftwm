@@ -859,8 +859,7 @@ impl Config {
                     .iter()
                     .flatten()
                     .filter_map(|d| {
-                        // A nameless entry can never match anything; keeping
-                        // it would silently do nothing, so drop it like a
+                        // A nameless entry can never match, so drop it like a
                         // window rule with no criteria.
                         let Some(name) = d.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
                         else {

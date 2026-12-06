@@ -349,8 +349,6 @@ fn an_ext_capture_follows_the_buffers_offset_and_stride() {
     teardown(f, &output);
 }
 
-/// wlr `damage` answers `copy_with_damage` alone: a plain copy is told only
-/// that its frame is ready.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_wlr_frame_reports_damage_only_when_copied_with_damage() {

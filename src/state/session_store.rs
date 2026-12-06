@@ -785,8 +785,8 @@ impl DriftWm {
     /// Current per-output cameras, plus the durable entry of every output not
     /// mapped now: the view held for its reconnect (see
     /// `DriftWm::unplugged_cameras`), or the one the file held at startup for
-    /// an output not seen since. The runtime state file
-    /// drops an unmapped output; this one keeps it for the next login.
+    /// an output not seen since. The runtime state file drops an unmapped
+    /// output; this one keeps it for the next login.
     fn per_output_cameras(&self) -> BTreeMap<String, SessionOutput> {
         let mut outputs = BTreeMap::new();
         for output in self.space.outputs() {

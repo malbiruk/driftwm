@@ -980,8 +980,6 @@ mod tests {
         assert_eq!(info.windows[0].mode, WindowMode::Normal);
     }
 
-    /// A newer `driftwm msg` against a compositor that lists no gestures or
-    /// touch yet.
     #[test]
     fn bindings_reply_without_gesture_and_touch_lists_parses() {
         let old = r#"{"Ok":{"Bindings":{"mod_key":"super","keys":[],"taps":[],"mouse":[]}}}"#;

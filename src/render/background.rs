@@ -952,7 +952,7 @@ fn init_default_shader_bg(
     );
 }
 
-/// True if `src` reads either view-velocity uniform.
+/// True if `src` declares either view-velocity uniform.
 fn references_velocity(src: &str) -> bool {
     references_uniform(src, "vec2", "u_camera_velocity")
         || references_uniform(src, "float", "u_zoom_velocity")

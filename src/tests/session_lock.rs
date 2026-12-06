@@ -2517,8 +2517,6 @@ fn a_lock_surface_for_a_removed_output_does_not_evict_the_survivors_prompt() {
     );
 }
 
-/// The keyboard on the lock surface of a monitor being unplugged moves to the
-/// lock surface of one that stays.
 #[test]
 fn unplugging_the_monitor_whose_lock_surface_has_the_keyboard_moves_it_to_another() {
     let mut f = Fixture::new();
@@ -2542,8 +2540,8 @@ fn unplugging_the_monitor_whose_lock_surface_has_the_keyboard_moves_it_to_anothe
     assert_eq!(keyboard_focus(&mut f), Some(staying));
 }
 
-/// Guard: with the only monitor unplugged under a lock, the lock surface the
-/// locker makes for the monitor plugged in next takes the keyboard.
+/// The lock surface made for a monitor plugged in after the only one left takes
+/// the keyboard.
 #[test]
 fn the_lock_surface_for_a_monitor_plugged_in_after_the_last_one_left_takes_the_keyboard() {
     let mut f = Fixture::new();

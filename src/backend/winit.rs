@@ -154,7 +154,6 @@ pub fn init_winit(
             // --- Flush Wayland client messages before rendering ---
             data.display_handle.flush_clients().ok();
 
-            // --- Animations ---
             data.tick_all_animations();
             data.refresh_pointer_focus();
 

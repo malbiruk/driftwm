@@ -823,8 +823,6 @@ fn a_click_on_a_movable_widget_below_threshold_reaches_it() {
     );
 }
 
-/// A bare scroll over a movable widget below the threshold reaches the widget
-/// instead of panning the canvas.
 #[test]
 fn a_scroll_over_a_movable_widget_below_threshold_reaches_it() {
     let mut f = Fixture::with_config(config_pick_widgets());

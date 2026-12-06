@@ -630,7 +630,6 @@ pub fn compile_fill_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelProgr
 /// colour, anti-aliasing scale and alpha (floats as bits).
 pub type FillKey = (Size<i32, Logical>, [u32; 4], [u8; 4], u32, u32);
 
-/// A cached fill element and the key it was built for.
 pub type FillCacheEntry = (PixelShaderElement, FillKey);
 
 /// The fill element cached in `slot`: a solid `color` over `size`, its corners

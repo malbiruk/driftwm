@@ -3214,7 +3214,6 @@ impl PointerLog {
         frames
     }
 
-    /// Forget everything received so far.
     pub fn clear(&self) {
         *self.0.lock().unwrap() = PointerLogFrames::default();
     }

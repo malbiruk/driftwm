@@ -597,7 +597,6 @@ fn a_monitor_never_seen_before_starts_at_the_default_view() {
     assert_eq!(view(&fresh), (Point::from((-960.0, -540.0)), 1.0));
 }
 
-/// A monitor unplugged again comes back at the view it had the second time.
 #[test]
 fn a_monitor_unplugged_again_comes_back_at_its_latest_view() {
     let mut f = Fixture::new();

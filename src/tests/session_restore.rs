@@ -180,8 +180,6 @@ fn quit_serialize_round_trip() {
     }
 }
 
-/// A relaunch command set on a live window rides into the session file with
-/// its label, and back onto the stand-in the next boot materializes.
 #[test]
 fn relaunch_command_round_trips_through_the_session_file() {
     let tmp = TempDir::new();
@@ -1142,7 +1140,6 @@ fn an_unplugged_monitor_is_saved_at_its_last_view() {
     assert_eq!(view_of(&back), VIEW_B);
 }
 
-/// The same for a monitor the file did not list at login.
 #[test]
 fn a_monitor_first_seen_this_session_is_saved_after_its_unplug() {
     let tmp = TempDir::new();
@@ -1158,7 +1155,6 @@ fn a_monitor_first_seen_this_session_is_saved_after_its_unplug() {
     assert_eq!(saved_view(&path, "HEADLESS-2"), Some(VIEW_B));
 }
 
-/// A monitor unplugged mid-flight is saved at the view the flight lands on.
 #[test]
 fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
     let tmp = TempDir::new();
@@ -1192,8 +1188,6 @@ fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
     assert_eq!(saved_view(&path, "HEADLESS-2"), Some(landing));
 }
 
-/// Guard: a monitor never unplugged is saved at its live view and restored
-/// there.
 #[test]
 fn a_connected_monitor_is_saved_at_its_live_view() {
     let tmp = TempDir::new();
@@ -1247,8 +1241,6 @@ fn the_last_monitor_replaced_by_another_is_saved_at_its_last_view() {
     assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
 }
 
-/// The last monitor plugged back in is saved at the view its placeholder
-/// reached while it was away.
 #[test]
 fn the_last_monitor_plugged_back_in_is_saved_at_its_placeholders_view() {
     let tmp = TempDir::new();

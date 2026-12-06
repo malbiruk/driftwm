@@ -228,8 +228,6 @@ fn a_rule_holds_one_app_back_from_a_session_wide_relaunch() {
     dismiss_all(&mut f);
 }
 
-/// A rule "relaunch" relaunches just its app while the session keeps every
-/// other stand-in dormant.
 #[test]
 fn a_rule_relaunches_one_app_when_the_session_keeps_stand_ins() {
     let session_dir = TempDir::new();
@@ -331,9 +329,6 @@ fn assert_each_window_of_an_app_lands_in_its_own_slot(token_first: bool) {
     }
 }
 
-/// Several windows of one app relaunch one after another, so an app that shows
-/// its activation token before its first frame lands each window in its own
-/// stand-in's slot.
 #[test]
 fn windows_of_one_app_showing_the_token_first_each_land_in_their_own_slot() {
     assert_each_window_of_an_app_lands_in_its_own_slot(true);
@@ -347,8 +342,6 @@ fn windows_of_one_app_showing_the_token_late_each_land_in_their_own_slot() {
     assert_each_window_of_an_app_lands_in_its_own_slot(false);
 }
 
-/// A relaunch that never brings a window back gives up at its timeout, and the
-/// next stand-in of its app starts then instead of waiting forever.
 #[test]
 fn a_timed_out_relaunch_lets_the_next_stand_in_of_its_app_start() {
     let session_dir = TempDir::new();
@@ -383,8 +376,6 @@ fn a_timed_out_relaunch_lets_the_next_stand_in_of_its_app_start() {
     dismiss_all(&mut f);
 }
 
-/// A stand-in whose app can no longer be launched stays dormant without
-/// holding back the next stand-in of the same app.
 #[test]
 fn a_stand_in_with_nothing_to_launch_does_not_hold_back_its_app() {
     let session_dir = TempDir::new();
@@ -416,8 +407,6 @@ fn a_stand_in_with_nothing_to_launch_does_not_hold_back_its_app() {
     dismiss_all(&mut f);
 }
 
-/// Dismissing the stand-in whose relaunch is in flight hands the turn to the
-/// next stand-in of its app.
 #[test]
 fn dismissing_a_launching_stand_in_starts_the_next_of_its_app() {
     let session_dir = TempDir::new();
@@ -446,8 +435,6 @@ fn dismissing_a_launching_stand_in_starts_the_next_of_its_app() {
     dismiss_all(&mut f);
 }
 
-/// A queued stand-in the user relaunches by hand gets that one launch: once it
-/// ends, the start-up queue does not launch the stand-in a second time.
 #[test]
 fn a_queued_stand_in_relaunched_by_hand_is_not_launched_again_by_the_queue() {
     let session_dir = TempDir::new();
@@ -567,7 +554,6 @@ fn start_up_adoptions_keep_the_camera_and_only_the_focused_window_takes_focus() 
     client_close(&mut f, alpha_client, &alpha_surface);
 }
 
-/// `true` keeps restored stand-ins dormant: the session start launches nothing.
 #[test]
 fn stand_ins_restored_under_true_do_not_launch_at_start() {
     let session_dir = TempDir::new();
@@ -589,8 +575,6 @@ fn stand_ins_restored_under_true_do_not_launch_at_start() {
     dismiss_all(&mut f);
 }
 
-/// Turning "relaunch" on mid-session launches nothing: it acts on what the
-/// next session start restores, not on stand-ins already waiting.
 #[test]
 fn a_reload_to_relaunch_after_the_start_launches_nothing() {
     let session_dir = TempDir::new();
@@ -619,8 +603,6 @@ fn a_reload_to_relaunch_after_the_start_launches_nothing() {
     f.state().pending_mode_changes.clear();
 }
 
-/// A window suspended during the session waits for the user even under
-/// "relaunch": only what the session start restored relaunches by itself.
 #[test]
 fn a_stand_in_suspended_mid_session_is_not_relaunched_by_a_later_start() {
     let session_dir = TempDir::new();
@@ -649,7 +631,6 @@ fn a_stand_in_suspended_mid_session_is_not_relaunched_by_a_later_start() {
     dismiss_all(&mut f);
 }
 
-/// The live window holding `eid`, if one holds it.
 fn client_in(f: &mut Fixture, eid: ElementId) -> Option<Window> {
     f.state()
         .stage
@@ -904,7 +885,6 @@ fn assert_a_slow_window_under_a_rule_takes_its_slot(rule: &str, check: fn(&mut F
     client_close(&mut f, cid, &surface);
 }
 
-/// Under a `widget` rule the window takes its slot as a widget.
 #[test]
 fn a_slow_window_under_a_widget_rule_takes_its_slot_as_a_widget() {
     assert_a_slow_window_under_a_rule_takes_its_slot("widget = true", |_, window| {
@@ -912,8 +892,6 @@ fn a_slow_window_under_a_widget_rule_takes_its_slot_as_a_widget() {
     });
 }
 
-/// Under a `pinned_to_screen` rule the window takes its slot on the canvas,
-/// unpinned.
 #[test]
 fn a_slow_window_under_a_pin_rule_takes_its_slot_unpinned() {
     assert_a_slow_window_under_a_rule_takes_its_slot("pinned_to_screen = true", |f, window| {
@@ -921,7 +899,6 @@ fn a_slow_window_under_a_pin_rule_takes_its_slot_unpinned() {
     });
 }
 
-/// Under a `fullscreen` rule the window takes its slot windowed.
 #[test]
 fn a_slow_window_under_a_fullscreen_rule_takes_its_slot_windowed() {
     assert_a_slow_window_under_a_rule_takes_its_slot("fullscreen = true", |f, window| {
@@ -1019,8 +996,6 @@ fn a_dialog_opened_during_a_slow_start_up_relaunch_leaves_the_slot_to_the_apps_n
     client_close(&mut f, cid, &parent);
 }
 
-/// A modal dialog without a parent is no more the window a start-up relaunch is
-/// waiting for than one with a parent.
 #[test]
 fn a_parentless_modal_opened_during_a_slow_start_up_relaunch_leaves_the_slot_alone() {
     let session_dir = TempDir::new();

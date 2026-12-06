@@ -2039,8 +2039,6 @@ fn cursor_edge_pan_tick_at(x: f64) -> f64 {
     f.state().camera().x - before
 }
 
-/// The bare cursor eases into the pan: just inside the zone it moves the camera
-/// less than it does pressed against the edge.
 #[test]
 fn bare_cursor_edge_pan_is_slower_just_inside_the_zone_than_at_the_edge() {
     let shallow = cursor_edge_pan_tick_at(190.0).abs();
@@ -2314,8 +2312,6 @@ fn a_zero_length_tick_does_not_edge_pan() {
     assert_eq!(camera_x_travel(&mut f, &[Duration::ZERO]), 0.0);
 }
 
-/// The warp that keeps the pointer under the window follows the camera by the
-/// same delta, however the ticks are cut.
 #[test]
 fn window_drag_pointer_keeps_its_screen_position_across_uneven_ticks() {
     let mut f = window_drag_held_in_the_left_edge_zone();

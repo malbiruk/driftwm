@@ -719,9 +719,8 @@ impl DriftWm {
 /// `(surface, snap_rect)` for one window. Y-low includes title-bar height
 /// for SSD windows; the rect is inflated by border_width on all four sides
 /// so snap/cluster math operates on the visible footprint. `None` for
-/// unmapped / surfaceless windows, and for widgets unless `widgets` is set.
-/// `widgets` lifts the widget refusal for the widget layer's own snapping
-/// ([`DriftWm::snap_rects_for_layer`]).
+/// unmapped / surfaceless windows, and for widgets unless `widgets` is set
+/// (the widget layer's own snapping, [`DriftWm::snap_rects_for_layer`]).
 fn window_snap_rect(
     stage: &driftwm::stage::Stage<crate::state::StageWindow>,
     decorations: &HashMap<DecorationKey, WindowDecoration>,

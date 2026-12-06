@@ -309,8 +309,6 @@ fn toml_touch_timings_reject_negatives_with_a_warning() {
     );
 }
 
-// ── [[input.touch.devices]] per-device output overrides ─────────────────
-
 /// Each device entry resolves into a pattern + connector name, and a device
 /// that two entries match takes the earlier entry's output.
 #[test]
@@ -933,7 +931,6 @@ fn toml_session_restore_windows_unknown_name_warns_and_keeps_stand_ins() {
     );
 }
 
-/// Leaving the key out keeps restored windows as dormant stand-ins.
 #[test]
 fn toml_session_restore_windows_defaults_to_stand_ins() {
     assert_eq!(

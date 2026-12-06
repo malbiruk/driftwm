@@ -575,9 +575,8 @@ fn send_map_configure(
 /// raise or camera flight onto it, the reveal of a deferred adopt); callers add
 /// vetoes of their own. A `focus_on_open = false` window still takes focus
 /// later through normal interaction (hover with focus-follows-mouse, or a
-/// click). A queued
-/// fullscreen or maximize, and an adopt into a focused stand-in's slot, take
-/// the focus regardless.
+/// click). A queued fullscreen or maximize, and an adopt into a focused
+/// stand-in's slot, take the focus regardless.
 pub(super) fn may_focus_on_map(rule: Option<&AppliedWindowRule>) -> bool {
     rule.is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false))
 }

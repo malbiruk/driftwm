@@ -4103,9 +4103,6 @@ fn assert_an_immediate_adopt_drops_the_request(
     client_close(&mut f, cid, &surface);
 }
 
-/// A fullscreen the client queued before its first sized commit does not
-/// survive an immediate adopt: the window keeps the slot instead of applying it
-/// against the adopted rect later.
 #[test]
 fn an_immediate_adopt_drops_a_queued_fullscreen() {
     assert_an_immediate_adopt_drops_the_request(|f, cid, surface| {
@@ -4114,7 +4111,6 @@ fn an_immediate_adopt_drops_a_queued_fullscreen() {
     });
 }
 
-/// The maximize twin of the above.
 #[test]
 fn an_immediate_adopt_drops_a_queued_maximize() {
     assert_an_immediate_adopt_drops_the_request(|f, cid, surface| {
@@ -4171,7 +4167,6 @@ focus_on_open = false
     );
 }
 
-/// A widget is never focused, at a reveal or anywhere else.
 #[test]
 fn a_reveal_of_a_widget_takes_no_focus() {
     assert_a_revealed_window_takes_no_focus(
@@ -4277,8 +4272,6 @@ fn relaunch_uses_the_relaunch_command_over_the_desktop_entry() {
     f.state().dismiss_suspended(sid);
 }
 
-/// The command travels with its label as one value: onto the stand-in, and
-/// back onto the window that adopts its slot.
 #[test]
 fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
     let tmp = TempDir::new();
@@ -4405,8 +4398,6 @@ fn relaunch_command_set_over_ipc_survives_suspend_session_relaunch_and_adoption(
     client_close(&mut f, cid2, &surface);
 }
 
-/// A raw socket client can send a command with nothing to run. The request is
-/// refused, and the window keeps the command it already had.
 #[test]
 fn an_empty_relaunch_command_is_refused_and_the_old_one_kept() {
     let mut f = Fixture::with_config(Config::default());
@@ -4431,8 +4422,6 @@ fn an_empty_relaunch_command_is_refused_and_the_old_one_kept() {
     client_close(&mut f, cid, &surface);
 }
 
-/// The walk up the caller's ancestors passes over a process that owns no
-/// window.
 #[test]
 fn relaunch_command_without_a_selector_skips_ancestors_that_own_no_window() {
     let mut f = Fixture::with_config(Config::default());
@@ -4450,8 +4439,6 @@ fn relaunch_command_without_a_selector_skips_ancestors_that_own_no_window() {
     client_close(&mut f, cid, &surface);
 }
 
-/// Nothing says which of a single-instance app's windows the caller runs in,
-/// so the request is refused rather than landing on a guess.
 #[test]
 fn relaunch_command_refuses_to_guess_between_one_processs_windows() {
     let mut f = Fixture::with_config(Config::default());
@@ -4627,8 +4614,6 @@ fn an_empty_label_is_stored_as_none() {
     });
 }
 
-/// The stand-in draws the label, so the spaces around it go when it is set, and
-/// a label of only spaces is no label: it still clears, as an empty one does.
 #[test]
 fn a_label_is_trimmed_and_one_of_only_spaces_is_none() {
     on_a_live_window_and_a_stand_in(|f, id| {
@@ -4697,7 +4682,6 @@ fn a_window_that_cannot_adopt_still_inherits_the_relaunch_command() {
     );
 }
 
-/// As on an adopt, a command the app already set on the window wins.
 #[test]
 fn a_window_that_cannot_adopt_keeps_its_own_relaunch_command() {
     let own = relaunch_command(&["myapp", "--own"], None);

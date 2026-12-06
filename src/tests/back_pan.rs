@@ -108,7 +108,6 @@ fn grabbed(f: &mut Fixture) -> bool {
     f.state().seat.get_pointer().unwrap().is_grabbed()
 }
 
-/// Move the mouse `dx` screen px to the right.
 fn nudge(f: &mut Fixture, dx: f64) {
     pointer_relative_motion(f, &FakeDevice::mouse(), Point::from((dx, 0.0)));
 }
@@ -270,7 +269,6 @@ fn forward_drag_pans_with_either_code() {
     }
 }
 
-/// A Forward click under either code reaches the app whole.
 #[test]
 fn forward_click_reaches_the_client_with_either_code() {
     for button in [BTN_EXTRA, BTN_FORWARD] {
@@ -329,9 +327,6 @@ fn a_bare_move_drag_moves_the_window_the_whole_distance() {
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// The resize drags the edge the press landed on, even when the camera moves
-/// during the hold and carries the press point into another cell of the
-/// window.
 #[test]
 fn a_held_resize_drags_the_edge_it_was_pressed_on_after_the_camera_moves() {
     let (mut f, id, window) = browser("[mouse.on-window]\n\"middle\" = \"resize-window\"\n", 1.0);
@@ -358,7 +353,6 @@ fn a_held_resize_drags_the_edge_it_was_pressed_on_after_the_camera_moves() {
     );
 }
 
-/// Every drag action, bound bare over a window, leaves the click to the app.
 #[test]
 fn a_bare_drag_bindings_click_reaches_the_client() {
     for action in [
@@ -477,7 +471,6 @@ fn a_back_click_over_a_layer_reaches_it() {
     );
 }
 
-/// An `anywhere` pan applies over a layer, and its drag stays off the layer.
 #[test]
 fn a_back_drag_over_a_layer_pans_and_the_layer_never_hears_it() {
     let (mut f, _, _) = browser(BACK_PANS, 1.0);
@@ -491,8 +484,6 @@ fn a_back_drag_over_a_layer_pans_and_the_layer_never_hears_it() {
     assert_eq!(client_buttons(&mut f, layer), Vec::new());
 }
 
-/// Over a fullscreen window the press is held as over any other, and a click
-/// reaches the window with the output still fullscreen.
 #[test]
 fn a_back_click_on_a_fullscreen_window_reaches_it_and_keeps_it_fullscreen() {
     let (mut f, id, window) = browser(BACK_PANS, 1.0);
@@ -527,7 +518,6 @@ app_id = "browser"
 pass_mouse = ["back"]
 "#;
 
-/// A window claiming `back` gets the press as it happens, under either code.
 #[test]
 fn a_window_claiming_back_gets_the_press_at_once() {
     for button in [BTN_SIDE, BTN_BACK] {
@@ -663,7 +653,6 @@ fn a_left_click_still_picks_in_pick_mode() {
     assert_eq!(f.state().zoom_target(), Some(1.0), "the pick zooms in");
 }
 
-/// A left drag on a pick target still moves the window, not the camera.
 #[test]
 fn a_left_drag_still_moves_the_window_in_pick_mode() {
     let (mut f, _, window) = pick_mode(LEFT_AND_BACK_PAN);
@@ -708,8 +697,6 @@ fn a_back_drag_over_a_stand_in_pans() {
     f.state().dismiss_suspended(sid);
 }
 
-/// Left on a stand-in's bar drags the stand-in on the press, even with a
-/// bare viewport drag bound to left.
 #[test]
 fn a_left_press_on_a_stand_ins_bar_still_grabs_it_at_once() {
     let (mut f, sid) = stand_in(LEFT_AND_BACK_PAN, (650.0, 388.0));
@@ -761,8 +748,6 @@ fn closing_a_stand_in_over_a_window_sends_that_window_no_release() {
     );
 }
 
-/// A server title bar's close button takes the press; a release carried onto
-/// another window must not reach it.
 #[test]
 fn a_release_carried_off_a_server_close_button_reaches_no_window() {
     let mut f = Fixture::with_config(config(""));
@@ -911,7 +896,6 @@ const ALT_BACK_ZOOMS: &str = r#"
 "alt+back" = "zoom-out"
 "#;
 
-/// Alt down before the release: the plain click goes out, `alt+back` stays idle.
 #[test]
 fn a_modifier_pressed_during_the_hold_leaves_the_click_alone() {
     let (mut f, id, _) = browser(ALT_BACK_ZOOMS, 1.0);
@@ -928,7 +912,6 @@ fn a_modifier_pressed_during_the_hold_leaves_the_click_alone() {
     assert_eq!(f.state().zoom_target(), None, "alt+back did not run");
 }
 
-/// Alt down before the drag: it still pans, and `alt+back` stays idle.
 #[test]
 fn a_modifier_pressed_during_the_hold_leaves_the_drag_alone() {
     let (mut f, id, _) = browser(ALT_BACK_ZOOMS, 1.0);
@@ -992,8 +975,6 @@ fn a_bare_move_or_resize_press_on_a_fixed_widget_reaches_it_at_once() {
     }
 }
 
-/// A movable widget's press is held as a window's is, and a click reaches it
-/// whole.
 #[test]
 fn a_bare_move_or_resize_click_on_a_movable_widget_reaches_it() {
     for action in ["move-window", "resize-window"] {
@@ -1054,7 +1035,6 @@ fn a_bare_pan_click_on_a_widget_reaches_it() {
     }
 }
 
-/// Its drag pans, leaves the widget where it was, and never reaches it.
 #[test]
 fn a_bare_pan_drag_on_a_widget_pans_and_leaves_it_put() {
     for kind in [FIXED, MOVABLE] {
@@ -1070,8 +1050,6 @@ fn a_bare_pan_drag_on_a_widget_pans_and_leaves_it_put() {
     }
 }
 
-/// A movable pinned widget holds a bare move's press as any pin does, and a
-/// click reaches it whole.
 #[test]
 fn a_bare_move_click_on_a_movable_pinned_widget_reaches_it() {
     let (mut f, id, _) = pinned_by("move-window", &pinned_widget_rule("browser", MOVABLE));
@@ -1086,7 +1064,6 @@ fn a_bare_move_click_on_a_movable_pinned_widget_reaches_it() {
     );
 }
 
-/// Its drag moves the pin the whole distance, and the widget hears nothing.
 #[test]
 fn a_bare_move_drag_on_a_movable_pinned_widget_moves_the_pin_the_whole_distance() {
     let (mut f, id, window) = pinned_by("move-window", &pinned_widget_rule("browser", MOVABLE));
@@ -1105,8 +1082,6 @@ fn a_bare_move_drag_on_a_movable_pinned_widget_moves_the_pin_the_whole_distance(
     assert!(!grabbed(&mut f));
 }
 
-/// A fixed pinned widget takes a bare move's press at once, and the drag
-/// leaves the pin where it was.
 #[test]
 fn a_bare_move_press_on_a_fixed_pinned_widget_reaches_it_and_leaves_the_pin_put() {
     let (mut f, id, window) = pinned_by("move-window", &pinned_widget_rule("browser", FIXED));
@@ -1144,7 +1119,6 @@ fn a_bare_pan_click_on_a_pinned_widget_reaches_it() {
     }
 }
 
-/// Its drag pans and leaves the pin where it was.
 #[test]
 fn a_bare_pan_drag_on_a_pinned_widget_pans_and_leaves_the_pin_put() {
     for kind in [FIXED, MOVABLE] {
@@ -1165,8 +1139,6 @@ fn a_bare_pan_drag_on_a_pinned_widget_pans_and_leaves_the_pin_put() {
     }
 }
 
-/// A modifier pan over a fixed pinned widget starts on the press, as over a
-/// fixed canvas widget, and the widget hears nothing.
 #[test]
 fn a_modifier_pan_on_a_fixed_pinned_widget_pans_at_once() {
     let bindings = "[mouse.on-window]\n\"alt+middle\" = \"pan-viewport\"\n";
@@ -1304,8 +1276,7 @@ fn a_move_drag_leaving_fullscreen_over_a_movable_pinned_widget_moves_the_pin() {
     }
 }
 
-/// A fixed one leaves that drag nothing to move: neither the pin nor the
-/// window under it moves, and no client hears the button.
+/// A fixed one leaves that drag nothing to move.
 #[test]
 fn a_move_drag_leaving_fullscreen_over_a_fixed_pinned_widget_moves_nothing() {
     let (mut f, clients, browser, pin) = fullscreen_over_a_pinned_widget(FIXED);
@@ -1469,7 +1440,6 @@ fn two_outputs() -> (Fixture, ClientId, ClientId) {
     (f, id, neighbour_id)
 }
 
-/// Cross onto the second output, landing on its "neighbour" window.
 fn cross_to_neighbour(f: &mut Fixture, neighbour_id: ClientId) {
     nudge(f, 1900.0);
     f.double_roundtrip(neighbour_id);
@@ -2043,8 +2013,6 @@ fn a_pen_drag_on_a_fullscreen_window_reports_the_pen_in_the_restored_view() {
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// A bare move binding's drag leaves fullscreen and moves the window it
-/// pressed on by the whole distance travelled.
 #[test]
 fn a_bare_move_drag_on_a_fullscreen_window_leaves_it_and_moves_the_window() {
     let (mut f, id, window) = fullscreen_browser(MIDDLE_MOVES, 1.0);
@@ -2078,8 +2046,6 @@ fn a_mod_back_press_on_a_fullscreen_window_leaves_it_and_pans_at_once() {
     assert_eq!(client_buttons(&mut f, id), Vec::new());
 }
 
-/// A fullscreen window claiming `back` gets the press as it happens, and stays
-/// fullscreen.
 #[test]
 fn a_fullscreen_window_claiming_back_gets_the_press_at_once() {
     let (mut f, id, _) = fullscreen_browser(BROWSER_CLAIMS_BACK, 1.0);
@@ -2138,8 +2104,6 @@ fn overlay_under_pointer(f: &mut Fixture) -> ClientId {
     id
 }
 
-/// Over an Overlay on a fullscreen output the Back click is the overlay's,
-/// and the output stays fullscreen.
 #[test]
 fn a_back_click_on_an_overlay_over_a_fullscreen_window_reaches_the_overlay() {
     let (mut f, id, _) = fullscreen_browser(BACK_PANS, 1.0);
@@ -2155,7 +2119,6 @@ fn a_back_click_on_an_overlay_over_a_fullscreen_window_reaches_the_overlay() {
     assert!(f.state().is_fullscreen());
 }
 
-/// The drag leaves fullscreen and pans, and the overlay never hears it.
 #[test]
 fn a_back_drag_on_an_overlay_over_a_fullscreen_window_leaves_it_and_pans() {
     let (mut f, _, _) = fullscreen_browser(BACK_PANS, 1.0);

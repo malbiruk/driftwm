@@ -1500,7 +1500,6 @@ size = [400, 300]
     );
 }
 
-/// The layer-bar counterpart of the pinned-window case above.
 #[test]
 fn a_rejected_confined_move_onto_a_layer_bar_leaves_what_the_pointer_is_over_as_it_was() {
     let mut f = Fixture::new();

@@ -121,8 +121,7 @@ impl DriftWm {
             self.map_window(window.clone(), canvas, activate);
             // A zero-travel entry stays live and would chase the next move
             // (`msg move` right after `msg pin off`) into a slide; sub-pixel
-            // gaps are rounding, not travel. Inside the output guard because
-            // without an output there is no camera to convert with.
+            // gaps are rounding, not travel.
             let landed = self.window_screen_rect_on(window, &output);
             if let Some(screen) = pre_unpin
                 && landed.is_none_or(|landed| {

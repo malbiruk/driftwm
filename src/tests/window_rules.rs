@@ -638,7 +638,6 @@ fn a_subsurfaces_opaque_region_is_capped_independently() {
     );
 }
 
-/// A `fullscreen = true` rule sends the window into fullscreen as it first maps.
 #[test]
 fn fullscreen_rule_fullscreens_the_window_on_its_first_map() {
     let mut f = Fixture::with_config(config(

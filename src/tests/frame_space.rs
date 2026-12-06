@@ -569,7 +569,6 @@ app_id = "normal"
     );
     assert_widget_below(&mut f, &widget, &normal, "after the move");
 
-    // `msg resize` still refuses it; reading its size still answers.
     let resized = resize(
         &mut f,
         Some(WindowSelector::Id(widget_id)),
@@ -693,8 +692,7 @@ fn right_band(f: &mut Fixture, w: &Window) -> Point<f64, Logical> {
 }
 
 /// A borderless widget is sized by hand through the compositor's resize margin,
-/// so that band is where `widget = "movable"` shows up for a CSD window: it answers
-/// for a movable widget and stays inert over an immovable one.
+/// so that band is where `widget = "movable"` shows up for a CSD window.
 #[test]
 fn a_movable_widget_answers_to_its_resize_margin() {
     let mut f = Fixture::with_config(config(

@@ -69,8 +69,7 @@ impl DriftWm {
     /// snapped cluster follows the frame. The switch lives in the stored rule
     /// until the window closes. What outlives the window records it switched
     /// back, or as worn where [`Self::decoration_undo_plan`] refuses the way
-    /// back; a stand-in also takes it as worn when it closes pinned or under a
-    /// move or resize grab.
+    /// back.
     pub fn toggle_window_decoration(&mut self, window: &Window, mode: DecorationMode) {
         use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 

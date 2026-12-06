@@ -104,8 +104,6 @@ fn send(f: &mut Fixture, request: Request) {
     assert!(reply.is_ok(), "{reply:?}");
 }
 
-/// Without a relaunch command the stand-in draws only its name, centred where it
-/// always sat.
 #[test]
 fn no_command_draws_no_line_and_the_name_sits_alone() {
     if !fonts_loaded() {
@@ -122,8 +120,6 @@ fn no_command_draws_no_line_and_the_name_sits_alone() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A command without a label draws a line directly under the name, and the two
-/// are centred together as one block.
 #[test]
 fn command_without_label_stacks_a_line_under_the_name_as_one_centred_block() {
     if !fonts_loaded() {
@@ -154,7 +150,6 @@ fn command_without_label_stacks_a_line_under_the_name_as_one_centred_block() {
     f.state().dismiss_suspended(sid);
 }
 
-/// The line shows the label when there is one, instead of the command words.
 #[test]
 fn line_prefers_the_label_over_the_command_words() {
     if !fonts_loaded() {
@@ -172,7 +167,6 @@ fn line_prefers_the_label_over_the_command_words() {
     f.state().dismiss_suspended(sid);
 }
 
-/// Without a label the line is the command's words joined by single spaces.
 #[test]
 fn line_joins_the_command_words_with_one_space() {
     if !fonts_loaded() {
@@ -190,8 +184,6 @@ fn line_joins_the_command_words_with_one_space() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A command too long for the body is cut to fit rather than dropped or drawn
-/// past the padding.
 #[test]
 fn a_long_command_is_cut_to_the_padded_body_width() {
     if !fonts_loaded() {
@@ -215,8 +207,6 @@ fn a_long_command_is_cut_to_the_padded_body_width() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A body exactly tall enough for both lines draws the line; one pixel shorter
-/// leaves it out and the name back where it sits alone.
 #[test]
 fn line_is_left_out_when_the_body_is_one_pixel_too_short() {
     if !fonts_loaded() {
@@ -244,8 +234,6 @@ fn line_is_left_out_when_the_body_is_one_pixel_too_short() {
     f.state().dismiss_suspended(sid);
 }
 
-/// Clicking the name or the line under it relaunches; the rest of the body only
-/// focuses.
 #[test]
 fn clicking_the_line_relaunches_and_the_rest_of_the_body_does_not() {
     if !fonts_loaded() {
@@ -316,14 +304,11 @@ fn ipc_command_changes_re_raster_the_line() {
     ipc_re_rasters_at_scale(1.0);
 }
 
-/// As above at output scale 2, where the buffers are twice the logical size.
 #[test]
 fn ipc_command_changes_re_raster_the_line_at_scale_2() {
     ipc_re_rasters_at_scale(2.0);
 }
 
-/// The bytes of a frame show the line, and clearing the command gives the
-/// original frame back exactly.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn pixels_show_the_line_and_clearing_restores_the_frame() {
@@ -382,8 +367,6 @@ fn pixels_show_the_line_and_clearing_restores_the_frame() {
     assert!(before == after, "clearing the command restores the frame");
 }
 
-/// A line break inside a label draws as a space, not as a second line laid
-/// over the first.
 #[test]
 fn a_line_break_in_the_label_draws_as_a_space() {
     if !fonts_loaded() {

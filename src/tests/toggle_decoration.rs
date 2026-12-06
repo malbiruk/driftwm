@@ -190,7 +190,6 @@ fn a_toggled_window_looks_opened_with_the_mode_and_toggles_back() {
     }
 }
 
-/// Toggling to the mode a window is in sends it back to the one it opened with.
 #[test]
 fn toggling_to_the_mode_a_window_opened_with_changes_nothing() {
     for mode in &MODES {
@@ -350,7 +349,6 @@ fn fit_and_filled_windows_are_left_alone() {
     }
 }
 
-/// A widget's frame is its rule's, movable or not.
 #[test]
 fn widgets_are_left_alone() {
     for kind in ["true", "\"movable\""] {
@@ -497,7 +495,6 @@ fn the_cached_snap_rect_follows_the_frame() {
     }
 }
 
-/// `none` overrides a rule's own border width without losing it.
 #[test]
 fn going_back_restores_a_rules_own_border_width() {
     let (mut f, _, window) = window_under(&format!(
@@ -671,7 +668,6 @@ fn a_toggle_during_a_drag_does_nothing_and_works_after_the_release() {
     assert_docked(&mut f, &primary, &neighbour, "after the release");
 }
 
-/// A finger dragging a window holds the layout as a pointer drag does.
 #[test]
 fn a_toggle_during_a_touch_drag_does_nothing_and_works_after_the_lift() {
     let Stacked { mut f, p, n, .. } = n_docked_above_p("", false);
@@ -733,7 +729,6 @@ fn p_docked_below_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
     (f, id, w_surface, w, p)
 }
 
-/// A bar on `"p"` pushes `"w"` above it up.
 #[test]
 fn a_neighbour_above_follows_a_bar_the_window_gains() {
     let (mut f, _, _, w, p) = p_docked_below_w();
@@ -991,7 +986,6 @@ fn closing_a_fit_neighbour_a_toggle_pushed_brings_back_what_its_fit_pushed() {
     assert_eq!(window_position(&mut s.f, &s.p), s.docked);
 }
 
-/// The bar grows the frame upward, into a neighbour above.
 #[test]
 fn a_neighbour_above_follows_the_title_bar() {
     let (mut f, id) = fixture(&rule("primary", &DecorationMode::Server));
@@ -1007,7 +1001,6 @@ fn a_neighbour_above_follows_the_title_bar() {
     assert_neighbour_follows(&mut f, &primary, &neighbour, DecorationMode::Minimal);
 }
 
-/// The border moves the left and bottom edges too.
 #[test]
 fn neighbours_to_the_left_and_below_follow_the_border() {
     let (mut f, id) = fixture(&rule("primary", &DecorationMode::Minimal));
@@ -1028,7 +1021,6 @@ fn neighbours_to_the_left_and_below_follow_the_border() {
     }
 }
 
-/// The follow carries the whole chain, not only the window touching the frame.
 #[test]
 fn a_neighbour_of_a_neighbour_follows_the_border() {
     let (mut f, primary, near) = neighbour_to_the_right();

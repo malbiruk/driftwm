@@ -476,9 +476,6 @@ fn frame_of(f: &mut Fixture, element: &StageWindow) -> (f64, f64, f64, f64) {
     (r.x_low, r.y_low, r.x_high, r.y_high)
 }
 
-/// A relaunch command is enough to bring a window back, so one with no
-/// `.desktop` entry still suspends: the stand-in covers its footprint, is named
-/// by its app_id, and relaunching it runs the command.
 #[test]
 fn suspend_with_only_a_relaunch_command_leaves_a_stand_in_that_relaunches_it() {
     let tmp = TempDir::new();
@@ -520,8 +517,6 @@ fn suspend_with_only_a_relaunch_command_leaves_a_stand_in_that_relaunches_it() {
     f.state().dismiss_suspended(sid);
 }
 
-/// `suspend_on_close` converts a client's own close of a window that has a
-/// relaunch command but no `.desktop` entry.
 #[test]
 fn suspend_on_close_converts_a_window_with_only_a_relaunch_command() {
     let tmp = TempDir::new();
@@ -1473,9 +1468,6 @@ fn ipc_suspend_by_id_suspends_the_named_window_not_the_focused_one() {
     close_client(&mut f, id2);
 }
 
-/// `msg suspend <id>` of a window without focus leaves focus alone: the
-/// focused window keeps the keyboard and the active look, through the
-/// suspend and the close that converts the target.
 #[test]
 fn ipc_suspend_of_an_unfocused_window_leaves_focus_where_it_was() {
     let tmp = TempDir::new();
@@ -1522,8 +1514,6 @@ fn ipc_suspend_of_an_unfocused_window_leaves_focus_where_it_was() {
     close_client(&mut f, id2);
 }
 
-/// `msg suspend` of the focused window sends focus where its converting close
-/// does under the `suspend-window` binding: onto its stand-in.
 #[test]
 fn ipc_suspend_of_the_focused_window_hands_focus_to_its_stand_in() {
     let tmp = TempDir::new();
@@ -1744,8 +1734,6 @@ fn ipc_suspend_of_a_fullscreen_window_leaves_its_stand_in_at_its_windowed_rect()
     f.state().dismiss_suspended(sid);
 }
 
-/// Suspending one window leaves another's fullscreen alone, even on the
-/// output the suspend is asked from.
 #[test]
 fn ipc_suspend_leaves_another_windows_fullscreen_on_the_active_output() {
     let tmp = TempDir::new();

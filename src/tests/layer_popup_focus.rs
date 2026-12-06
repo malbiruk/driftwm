@@ -875,9 +875,7 @@ fn a_tray_menu_swapped_for_another_bars_in_one_flush_is_honoured() {
 
 /// The swap above with menus that take the keyboard. Granting the second bar
 /// on-demand focus moves the keyboard off the first menu's root, which must
-/// not end the first menu's grab on the chain the second menu already holds:
-/// the second menu stays open, keeps the grab, and still closes on a click
-/// outside.
+/// not end the first menu's grab on the chain the second menu already holds.
 #[test]
 fn a_keyboard_tray_menu_swapped_for_another_bars_in_one_flush_stays_open_and_closable() {
     let mut f = Fixture::new();
@@ -1072,7 +1070,6 @@ fn a_bar_hidden_behind_a_fullscreen_window_does_not_take_the_pointer_for_its_pop
     );
 }
 
-/// A bar hidden by a null buffer may not grab for a menu either.
 #[test]
 fn a_bar_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
     let mut f = Fixture::new();
@@ -1651,7 +1648,6 @@ fn window_at_600_400(
     (surface, window)
 }
 
-/// Alt-drag the window under screen `from` by `by`.
 fn alt_drag(f: &mut Fixture, device: &FakeDevice, from: Point<f64, Logical>, by: (f64, f64)) {
     pointer_to_screen(f, device, from);
     key_press(f, KEY_LEFTALT);
@@ -1694,7 +1690,6 @@ fn a_canvas_pan_dismisses_an_open_tray_menu() {
     f.double_roundtrip(id);
 }
 
-/// A window move takes the pointer from an open tray menu, and dismisses it.
 #[test]
 fn moving_a_window_dismisses_an_open_tray_menu() {
     let mut f = Fixture::new();
@@ -1723,8 +1718,6 @@ fn moving_a_window_dismisses_an_open_tray_menu() {
     f.double_roundtrip(bid);
 }
 
-/// A window's own menu goes too when the window is moved, and the keyboard
-/// the menu held returns to the window.
 #[test]
 fn moving_a_window_dismisses_its_own_menu_and_returns_it_the_keyboard() {
     let mut f = Fixture::new();
@@ -1862,8 +1855,7 @@ fn click_at(f: &mut Fixture, device: &FakeDevice, at: (f64, f64)) {
 }
 
 /// Presses inside a window's menu are the menu's, over the window and where
-/// the menu overhangs bare canvas alike: it stays open and its client gets
-/// each button.
+/// the menu overhangs bare canvas alike.
 #[test]
 fn presses_inside_a_windows_menu_keep_it_open_and_reach_its_client() {
     let mut f = Fixture::new();
@@ -1921,8 +1913,6 @@ fn a_press_on_the_menus_parent_window_leaves_the_menu_to_its_client() {
     f.double_roundtrip(id);
 }
 
-/// Scrolling a window's menu, over the window or over bare canvas, scrolls
-/// the menu and leaves it open.
 #[test]
 fn scrolling_inside_a_windows_menu_keeps_it_open() {
     let mut f = Fixture::new();
@@ -1951,8 +1941,6 @@ fn scrolling_inside_a_windows_menu_keeps_it_open() {
     f.double_roundtrip(id);
 }
 
-/// A submenu opened from a click in its menu leaves both open, and a press
-/// outside them both closes both.
 #[test]
 fn a_submenu_opened_by_the_pointer_stays_open_until_a_press_outside_closes_both() {
     let mut f = Fixture::new();
@@ -1991,8 +1979,7 @@ fn a_submenu_opened_by_the_pointer_stays_open_until_a_press_outside_closes_both(
     f.double_roundtrip(id);
 }
 
-/// A pinned window's menu lives in screen space with it: a press inside keeps
-/// it, a press outside closes it.
+/// A pinned window's menu lives in screen space with it.
 #[test]
 fn a_pinned_windows_menu_stays_open_for_a_press_inside_and_closes_for_one_outside() {
     let mut f = Fixture::with_config(config(
@@ -2037,8 +2024,6 @@ size = [200, 150]
     f.double_roundtrip(id);
 }
 
-/// The pointer crossing a window's menu and resting on another client's
-/// window, no button pressed, leaves the menu open.
 #[test]
 fn hovering_from_a_windows_menu_onto_another_clients_window_keeps_the_menu_open() {
     let mut f = Fixture::new();

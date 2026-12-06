@@ -419,14 +419,13 @@ fn fill_lands_content_at_the_outputs_margin(n: u8, gap: f64) {
     );
 }
 
-/// Fill on the first output stops at that output's own `outer_gap`.
 #[test]
 fn fill_stops_at_the_first_outputs_outer_gap() {
     fill_lands_content_at_the_outputs_margin(1, OUTPUT_1_GAP);
 }
 
-/// Fill on the second output stops at that output's own `outer_gap`, not the
-/// first's or `[snap]`'s, with a border outside the margin.
+/// The second output's gap, not the first's or `[snap]`'s; the border sits
+/// outside the margin.
 #[test]
 fn fill_stops_at_the_second_outputs_outer_gap() {
     fill_lands_content_at_the_outputs_margin(2, OUTPUT_2_GAP);
@@ -492,14 +491,12 @@ fn left_placement_parks_frame_at_the_outputs_inset(n: u8, gap: f64) {
     assert_eq!(frame.loc.x, usable.loc.x as f64 + gap - BORDER);
 }
 
-/// An edge `focus_placement` on the first output parks the frame at that
-/// output's `outer_gap` less the border.
+/// The frame parks at the output's `outer_gap` less the border.
 #[test]
 fn left_placement_parks_at_the_first_outputs_inset() {
     left_placement_parks_frame_at_the_outputs_inset(1, OUTPUT_1_GAP);
 }
 
-/// The same on the second output, whose `outer_gap` differs.
 #[test]
 fn left_placement_parks_at_the_second_outputs_inset() {
     left_placement_parks_frame_at_the_outputs_inset(2, OUTPUT_2_GAP);
@@ -519,13 +516,11 @@ fn resize_to_snap_stops_at_the_outputs_margin(n: u8, gap: f64) {
     assert_eq!(f64::from(width), 1920.0 - gap - 100.0);
 }
 
-/// Resize-to-snap toward the right edge of the first output stops at its margin.
 #[test]
 fn resize_to_snap_stops_at_the_first_outputs_margin() {
     resize_to_snap_stops_at_the_outputs_margin(1, OUTPUT_1_GAP);
 }
 
-/// The same on the second output.
 #[test]
 fn resize_to_snap_stops_at_the_second_outputs_margin() {
     resize_to_snap_stops_at_the_outputs_margin(2, OUTPUT_2_GAP);
@@ -553,13 +548,11 @@ fn focus_nearest_reveals_at_the_outputs_margin(n: u8, gap: f64) {
     );
 }
 
-/// Revealing a clipped window pans it in to the first output's margin.
 #[test]
 fn focus_nearest_reveals_at_the_first_outputs_margin() {
     focus_nearest_reveals_at_the_outputs_margin(1, OUTPUT_1_GAP);
 }
 
-/// The same on the second output.
 #[test]
 fn focus_nearest_reveals_at_the_second_outputs_margin() {
     focus_nearest_reveals_at_the_outputs_margin(2, OUTPUT_2_GAP);

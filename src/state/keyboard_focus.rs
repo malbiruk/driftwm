@@ -296,8 +296,7 @@ impl DriftWm {
             }
         }
         for output in self.space.outputs() {
-            // A fullscreen window hides every layer but Overlay on its output,
-            // and a layer the user cannot see must not hold the keyboard.
+            // A layer the user cannot see must not hold the keyboard.
             let layers: &[Layer] = if self.is_output_fullscreen(output) {
                 &[Layer::Overlay]
             } else {
