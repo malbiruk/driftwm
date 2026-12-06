@@ -3,9 +3,10 @@
 //! the window gets its down only then; the serial it cites from that down must
 //! still be the one the touch grab holds, or no drag can start from a
 //! touchscreen. That serial outlives its finger, so a drag starts only while
-//! the finger whose down a client got with it is the one finger down and no
-//! gesture has claimed it, and never under a lock. The drag offers itself to
-//! whatever lies under its finger, and its icon is drawn there.
+//! the grab's own finger is the one finger down, a client got that finger's
+//! down with the cited serial, and no gesture has claimed it; and never under
+//! a lock. The drag offers itself to whatever lies under its finger, and its
+//! icon is drawn there.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -787,6 +788,42 @@ fn a_drag_citing_the_focus_a_pinned_title_bar_touch_gave_is_refused() {
         pinned_at(&mut s.f),
         before,
         "the finger must still have moved the window"
+    );
+}
+
+/// A window asking to move off a touch grab names the new grab's serial
+/// itself, and the grab keeps the start finger of the one it replaces. With
+/// the first finger lifted, a move and a drag both citing the second finger's
+/// serial would leave the drag following the finger that is gone.
+#[test]
+fn a_drag_citing_the_serial_a_move_request_gave_another_fingers_grab_is_refused() {
+    let mut s = scene(Config::default());
+    touch_down(&mut s.f, ON_A, 0);
+    touch_down(&mut s.f, ON_A + Point::from((40.0, 0.0)), 1);
+    touch_up(&mut s.f, 0);
+    s.f.roundtrip(s.a);
+    let serial = s.down_serial(1);
+    let surface = s.a_surface.clone();
+    s.f.client(s.a).window(&surface).move_(serial);
+    s.f.roundtrip(s.a);
+    let grab_serial =
+        s.f.state()
+            .seat
+            .get_touch()
+            .unwrap()
+            .with_grab(|serial, _| u32::from(serial));
+    assert_eq!(
+        grab_serial,
+        Some(serial),
+        "precondition: the move grab holds the second finger's serial"
+    );
+
+    s.start_drag(serial);
+
+    assert_eq!(
+        s.assert_refused(1),
+        [(TouchEvent::Motion, 1), (TouchEvent::Up, 1)],
+        "the window must keep the finger still down"
     );
 }
 

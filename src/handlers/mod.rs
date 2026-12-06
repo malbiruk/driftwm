@@ -160,23 +160,27 @@ impl WaylandDndGrabHandler for DriftWm {
                 None
             }
             dnd::GrabType::Touch => {
+                let touch = seat.get_touch().unwrap();
+                let start_data = touch.grab_start_data().unwrap();
+                let slot = start_data.slot;
                 // smithay admits a touch drag on the serial alone, and a touch
                 // grab keeps its serial until the last finger lifts, by when
                 // its own finger may be gone, its slot reused, or its sequence
-                // claimed by a gesture; a title bar move even focuses its
-                // window with that serial. So the one finger down must be the
-                // one whose down a client got with it. The lock screen's
-                // finger passes that, but a drag from there would look for
-                // drop targets behind the lock.
+                // claimed by a gesture. Nor does the serial tie the grab to a
+                // finger: a pinned title bar move focuses its window with it,
+                // and an xdg move takes the serial its client cites but keeps
+                // the start finger of the grab it replaces. So the drag's
+                // finger must be the one finger down, and a client must have
+                // got its down with this serial. The lock screen's finger
+                // passes both, but a drag from there would look for drop
+                // targets behind the lock.
                 if self.session_lock.is_locked()
-                    || self.touch_state.only_finger_down_serial() != Some(serial)
+                    || self.touch_state.only_seat_slot() != Some(slot)
+                    || self.touch_state.down_serial(slot) != Some(serial)
                 {
                     source.cancel();
                     return;
                 }
-                let touch = seat.get_touch().unwrap();
-                let start_data = touch.grab_start_data().unwrap();
-                let slot = start_data.slot;
                 let grab = DnDGrab::new_touch(&self.display_handle, start_data, source, seat);
                 touch.set_grab(self, grab, serial);
                 Some(slot)

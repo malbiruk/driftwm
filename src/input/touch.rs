@@ -246,10 +246,10 @@ impl TouchState {
         }
     }
 
-    /// The serial a client got the down of the one finger down with, if
-    /// exactly one is and no gesture has claimed it.
-    pub fn only_finger_down_serial(&self) -> Option<Serial> {
-        self.fingers.get(&self.only_seat_slot()?)?.down_serial
+    /// The serial a client got the down of the finger in `slot` with, unless
+    /// a gesture has claimed it since.
+    pub fn down_serial(&self, slot: TouchSlot) -> Option<Serial> {
+        self.fingers.get(&slot)?.down_serial
     }
 
     /// Seat slot of the one finger down, if exactly one is.
