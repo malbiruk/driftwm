@@ -16,7 +16,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 
 use super::client::{ClientId, KeyboardEvent, LayerConfigureProps};
 use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
-use super::layer_map_focus::{KEY_A, type_a};
+use super::layer_map_focus::{KEY_A, layer_root, type_a};
+use super::layer_popup_focus::{fullscreen_game, set_interactivity};
+use super::session_lock::confirm_lock;
 use super::{
     Fixture, config, keyboard_focus, map_window, pointer_focus, server_surface, window_by_app_id,
 };
@@ -230,6 +232,237 @@ fn an_exclusive_layer_role_recreated_on_its_surface_takes_the_keyboard_from_its_
             "the new role must take the keyboard at its bufferless first commit (old role hidden: {hidden})"
         );
     }
+}
+
+#[test]
+fn an_exclusive_canvas_layer_takes_the_keyboard_from_its_first_commit() {
+    let mut f = Fixture::with_config(config(DROP_DOWN_ON_CANVAS));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    focused_window(&mut f, id);
+
+    let props = LayerConfigureProps {
+        size: Some((400, 300)),
+        kb_interactivity: Some(KeyboardInteractivity::Exclusive),
+        layer: Some(Layer::Overlay),
+        ..Default::default()
+    };
+    let surface = create_layer(&mut f, id, "drop-down", props);
+    assert_eq!(
+        f.state().canvas_layers.len(),
+        1,
+        "test setup bug: the rule must place the layer on the canvas"
+    );
+    let root = f.state().canvas_layers[0].surface.wl_surface().clone();
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root.clone()),
+        "the canvas layer takes the keyboard at its bufferless first commit"
+    );
+
+    show(&mut f, id, &surface);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(root),
+        "the canvas layer keeps the keyboard once it shows"
+    );
+}
+
+#[test]
+fn a_never_mapped_exclusive_layer_under_a_fullscreen_window_leaves_it_the_keyboard() {
+    for layer in [Layer::Top, Layer::Bottom, Layer::Background] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let game = fullscreen_game(&mut f, id);
+
+        create_layer(
+            &mut f,
+            id,
+            "drop-down",
+            drop_down(layer, KeyboardInteractivity::Exclusive),
+        );
+        assert_eq!(
+            keyboard_focus(&mut f),
+            Some(game),
+            "the {layer:?} layer is hidden under the fullscreen window and takes nothing"
+        );
+    }
+}
+
+#[test]
+fn a_never_mapped_exclusive_overlay_layer_takes_the_keyboard_over_a_fullscreen_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    fullscreen_game(&mut f, id);
+
+    create_layer(
+        &mut f,
+        id,
+        "drop-down",
+        drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(screen_layer_root(&mut f)),
+        "the overlay layer is drawn over the fullscreen window and takes the keyboard"
+    );
+}
+
+#[test]
+fn a_never_mapped_exclusive_layer_takes_the_keyboard_only_once_the_session_unlocks() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    focused_window(&mut f, id);
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    let lock_surface = confirm_lock(&mut f, locker, &output);
+
+    create_layer(
+        &mut f,
+        id,
+        "drop-down",
+        drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(lock_surface),
+        "the lock screen keeps the keyboard from a layer that has no buffer yet"
+    );
+
+    f.client(locker).unlock_session();
+    f.double_roundtrip(locker);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(screen_layer_root(&mut f)),
+        "the unlock hands the keyboard to the exclusive layer"
+    );
+}
+
+/// A launcher dismissed before its first frame tears its role down, then its
+/// surface.
+#[test]
+fn destroying_a_never_mapped_exclusive_layer_gives_the_keyboard_back_to_the_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let a = focused_window(&mut f, id);
+    let props = drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive);
+    let surface = create_layer(&mut f, id, "drop-down", props);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(screen_layer_root(&mut f)),
+        "test setup bug: the layer must hold the keyboard"
+    );
+
+    f.client(id).layer(&surface).layer_surface.destroy();
+    f.double_roundtrip(id);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a.clone()),
+        "destroying the role must hand the keyboard back to the window"
+    );
+
+    f.client(id).layer(&surface).surface.destroy();
+    f.double_roundtrip(id);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a),
+        "the window keeps the keyboard once the surface is gone too"
+    );
+}
+
+#[test]
+fn a_layer_switched_from_none_to_exclusive_before_its_first_buffer_takes_the_keyboard() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let a = focused_window(&mut f, id);
+    let surface = create_layer(
+        &mut f,
+        id,
+        "drop-down",
+        drop_down(Layer::Overlay, KeyboardInteractivity::None),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a),
+        "test setup bug: a layer asking for no keyboard must leave it to the window"
+    );
+
+    set_interactivity(&mut f, id, &surface, KeyboardInteractivity::Exclusive);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(screen_layer_root(&mut f)),
+        "the layer takes the keyboard once it asks for it exclusively"
+    );
+}
+
+#[test]
+fn an_on_demand_layer_mapping_under_a_never_mapped_exclusive_layer_claims_nothing() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let a = focused_window(&mut f, id);
+    let launcher = create_layer(
+        &mut f,
+        id,
+        "launcher",
+        drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive),
+    );
+    let launcher_root = layer_root(&mut f, "launcher");
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(launcher_root.clone()),
+        "test setup bug: the launcher must hold the keyboard"
+    );
+
+    let panel = create_layer(&mut f, id, "panel", on_demand_panel());
+    show(&mut f, id, &panel);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(launcher_root),
+        "the on-demand layer must leave the launcher the keyboard"
+    );
+
+    f.client(id).layer(&launcher).layer_surface.destroy();
+    f.double_roundtrip(id);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a),
+        "with the launcher gone the keyboard must go to the window, not the panel"
+    );
+}
+
+#[test]
+fn a_never_mapped_exclusive_layers_client_disconnecting_gives_the_keyboard_back_to_the_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let wid = f.add_client();
+    let lid = f.add_client();
+    let a = focused_window(&mut f, wid);
+    create_layer(
+        &mut f,
+        lid,
+        "launcher",
+        drop_down(Layer::Overlay, KeyboardInteractivity::Exclusive),
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(screen_layer_root(&mut f)),
+        "test setup bug: the launcher must hold the keyboard"
+    );
+
+    f.kill_client(lid);
+    f.pump(10);
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(a),
+        "the keyboard must go back to the window when the launcher's client dies"
+    );
 }
 
 /// On every layer, since an exclusive layer takes the keyboard on any of the

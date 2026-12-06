@@ -82,7 +82,7 @@ fn screen_layer(f: &mut Fixture, namespace: &str) -> smithay::desktop::LayerSurf
 }
 
 /// The server surface of the screen layer with `namespace`.
-fn layer_root(f: &mut Fixture, namespace: &str) -> WlSurface {
+pub(super) fn layer_root(f: &mut Fixture, namespace: &str) -> WlSurface {
     screen_layer(f, namespace).wl_surface().clone()
 }
 
