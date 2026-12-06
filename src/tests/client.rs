@@ -1099,6 +1099,15 @@ impl Client {
         self.connection.flush().unwrap();
     }
 
+    /// Start a drag with no data source out of `origin`, citing `serial`: a
+    /// drag the client keeps to its own surfaces, as a list reordering its
+    /// rows does.
+    pub fn start_local_drag(&mut self, origin: &WlSurface, icon: Option<&WlSurface>, serial: u32) {
+        let device = self.state.data_device.as_ref().unwrap();
+        device.start_drag(None, origin, icon, serial);
+        self.connection.flush().unwrap();
+    }
+
     /// A surface with no role yet, for a drag icon.
     pub fn create_icon_surface(&mut self) -> WlSurface {
         let compositor = self.state.compositor.as_ref().unwrap();
