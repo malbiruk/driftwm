@@ -189,6 +189,15 @@ impl TouchState {
         self.seat_slots.remove(&(device, slot))
     }
 
+    /// Seat slot of the one finger down, if exactly one is.
+    pub fn only_seat_slot(&self) -> Option<TouchSlot> {
+        let mut live = self.seat_slots.values();
+        match (live.next(), live.next()) {
+            (Some(&slot), None) => Some(slot),
+            _ => None,
+        }
+    }
+
     /// Output the touchscreen holding `slot` maps to, for code that only has
     /// the seat slot.
     pub fn output_of_seat_slot(&self, slot: TouchSlot) -> Option<&Output> {
