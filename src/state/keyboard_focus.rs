@@ -13,8 +13,8 @@ use smithay::wayland::seat::WaylandFocus;
 use driftwm::window_ext::WindowExt;
 
 use super::{
-    DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId, layer_is_mapped,
-    layer_never_mapped,
+    DriftWm, FocusIntent, FocusTarget, StageWindow, SuspendedId, layer_counts_for_exclusive_focus,
+    layer_is_mapped,
 };
 
 impl DriftWm {
@@ -280,11 +280,9 @@ impl DriftWm {
     }
 
     /// First layer surface (across outputs and canvas layers) that requests
-    /// `Exclusive` keyboard interactivity, in z-priority order. A layer counts
-    /// from its first commit, before it has a buffer, so a launcher gets the
-    /// keys typed before its first frame; a layer hidden by a null buffer
-    /// counts again only once it maps. On an output with a fullscreen window
-    /// only its Overlay layers count: the others are hidden under the window.
+    /// `Exclusive` keyboard interactivity, in z-priority order. On an output
+    /// with a fullscreen window only its Overlay layers count: the others are
+    /// hidden under the window.
     fn exclusive_layer_focus(&self) -> Option<FocusTarget> {
         use smithay::utils::IsAlive;
         use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
@@ -293,7 +291,7 @@ impl DriftWm {
             let cl = &self.canvas_layers[idx];
             let s = cl.surface.wl_surface();
             if s.alive()
-                && (layer_is_mapped(&cl.surface) || layer_never_mapped(&cl.surface))
+                && layer_counts_for_exclusive_focus(&cl.surface)
                 && cl.surface.cached_state().keyboard_interactivity
                     == KeyboardInteractivity::Exclusive
             {
@@ -315,7 +313,7 @@ impl DriftWm {
                     // so a sibling that is already dead can still be mapped here.
                     if surface.alive()
                         && s.alive()
-                        && (layer_is_mapped(&surface) || layer_never_mapped(&surface))
+                        && layer_counts_for_exclusive_focus(&surface)
                         && surface.cached_state().keyboard_interactivity
                             == KeyboardInteractivity::Exclusive
                     {
@@ -389,9 +387,8 @@ impl DriftWm {
     /// shows. Only a `Top` or `Overlay` layer claims, and only one no
     /// fullscreen window hides. Not while locked, where the unlock would hand
     /// it the keyboard, nor while an exclusive layer, on any output or the
-    /// canvas, holds the keyboard, one with no buffer yet included: the claim
-    /// would take it from the window the moment that layer goes. A claim held
-    /// on a higher layer stays.
+    /// canvas, holds the keyboard: the claim would take it from the window the
+    /// moment that layer goes. A claim held on a higher layer stays.
     pub(crate) fn claim_on_demand_layer_at_map(&mut self, layer: &smithay::desktop::LayerSurface) {
         use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 

@@ -58,8 +58,8 @@ pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget};
 pub use layers::CanvasLayer;
 pub(crate) use layers::{
-    layer_awaits_initial_commit, layer_is_mapped, layer_just_mapped, layer_never_mapped,
-    layer_owes_initial_configure, reset_layer_map_record,
+    layer_awaits_initial_commit, layer_counts_for_exclusive_focus, layer_is_mapped,
+    layer_just_mapped, layer_owes_initial_configure, reset_layer_map_record,
 };
 pub use map_pending::MapPending;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};

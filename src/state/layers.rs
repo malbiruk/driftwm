@@ -62,10 +62,9 @@ pub(crate) fn layer_is_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     layer.cached_state().last_acked.is_some()
 }
 
-/// [`layer_is_mapped`] as [`layer_just_mapped`] saw the layer's role: smithay
-/// merges a commit into the layer's state before the commit handler runs, so
-/// the state before it is gone by then, and a hide resets the role to look
-/// like one that never mapped.
+/// [`layer_is_mapped`] as [`layer_just_mapped`] saw it: smithay merges a commit
+/// into the layer's state before the commit handler runs, and a hide resets the
+/// role to look like one that never mapped.
 #[derive(Default)]
 struct LayerWasMapped {
     at_last_commit: AtomicBool,
@@ -74,8 +73,8 @@ struct LayerWasMapped {
 
 /// Whether the commit being handled mapped `layer`: its first buffer, or the
 /// first after a hide. Each call records the state the next one compares
-/// against and [`layer_never_mapped`] reads, so it has to see every commit of
-/// the layer. A child surface's commit leaves the layer's state alone and
+/// against and [`layer_counts_for_exclusive_focus`] reads, so it has to see every
+/// commit of the layer. A child surface's commit leaves the layer's state alone and
 /// never reads as a map.
 pub(crate) fn layer_just_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     let mapped = layer_is_mapped(layer);
@@ -92,11 +91,15 @@ pub(crate) fn layer_just_mapped(layer: &smithay::desktop::LayerSurface) -> bool 
     mapped && !was_mapped
 }
 
-/// Whether no commit of `layer`'s role has had a buffer yet. Exclusive focus
-/// needs it to tell a launcher's first, bufferless commit, which takes the
-/// keyboard, from a hidden layer's fresh initial commit, which waits for its
-/// next map: smithay leaves the two looking the same.
-pub(crate) fn layer_never_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
+/// Whether `layer` can hold the keyboard exclusively: it has a buffer, or its
+/// role has never had one. A launcher takes the keyboard from its first commit,
+/// before its first frame, while a layer hidden after mapping waits for its next
+/// map; smithay leaves the two looking the same, so the record tells them apart.
+pub(crate) fn layer_counts_for_exclusive_focus(layer: &smithay::desktop::LayerSurface) -> bool {
+    layer_is_mapped(layer) || layer_never_mapped(layer)
+}
+
+fn layer_never_mapped(layer: &smithay::desktop::LayerSurface) -> bool {
     smithay::wayland::compositor::with_states(layer.wl_surface(), |states| {
         !states
             .data_map
@@ -105,8 +108,8 @@ pub(crate) fn layer_never_mapped(layer: &smithay::desktop::LayerSurface) -> bool
     })
 }
 
-/// Forget what earlier layer roles on `surface` mapped, so a role taken anew
-/// on it counts as never mapped, even after the last one only hid.
+/// Forget what earlier roles on `surface` mapped, so a new role counts as never
+/// mapped even if the last one only hid.
 pub(crate) fn reset_layer_map_record(surface: &WlSurface) {
     smithay::wayland::compositor::with_states(surface, |states| {
         if let Some(record) = states.data_map.get::<LayerWasMapped>() {
@@ -287,8 +290,7 @@ impl DriftWm {
     }
 
     /// The keyboard interactivity `surface` asks for, `None` if it is no
-    /// layer. An unmapped layer asks for no keyboard; exclusive focus reads a
-    /// layer that has never mapped on its own.
+    /// layer. An unmapped layer asks for no keyboard.
     pub(crate) fn layer_interactivity(
         &self,
         surface: &WlSurface,

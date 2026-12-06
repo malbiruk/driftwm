@@ -1,11 +1,10 @@
 //! A layer surface hidden by a null-buffer commit, the way a drop-down
 //! terminal hides while keeping its layer-shell role. smithay resets the role
 //! on that commit, and the client sends its whole state again in a bufferless
-//! commit before it shows. After a hide the layer holds no keyboard until a
-//! buffer is back, and it is owed no configure until that fresh initial commit.
-//! A layer that has never mapped differs: an exclusive one holds the keyboard
-//! from its first commit, so a launcher gets the keys typed before its first
-//! frame.
+//! commit before it shows. Until a buffer is back, the layer holds no keyboard,
+//! and it is owed no configure until that fresh initial commit. A layer that
+//! has never mapped differs: an exclusive one holds the keyboard from its first
+//! commit.
 
 use driftwm::config::BTN_LEFT;
 use smithay::utils::{Point, SERIAL_COUNTER};
@@ -166,8 +165,6 @@ fn an_exclusive_layer_takes_the_keyboard_from_its_first_commit() {
     }
 }
 
-/// The keys typed between a launcher's first commit and its first frame reach
-/// the launcher, not the window it opens over.
 #[test]
 fn typing_before_an_exclusive_layers_first_buffer_reaches_the_layer() {
     let mut f = Fixture::new();
@@ -199,8 +196,6 @@ fn typing_before_an_exclusive_layers_first_buffer_reaches_the_layer() {
     );
 }
 
-/// A role taken anew on a surface the last role mapped, whether that role was
-/// still shown or had hidden, takes the keyboard at its bufferless first commit.
 #[test]
 fn an_exclusive_layer_role_recreated_on_its_surface_takes_the_keyboard_from_its_first_commit() {
     for hidden in [false, true] {
@@ -342,8 +337,6 @@ fn a_never_mapped_exclusive_layer_takes_the_keyboard_only_once_the_session_unloc
     );
 }
 
-/// A launcher dismissed before its first frame tears its role down, then its
-/// surface.
 #[test]
 fn destroying_a_never_mapped_exclusive_layer_gives_the_keyboard_back_to_the_window() {
     let mut f = Fixture::new();

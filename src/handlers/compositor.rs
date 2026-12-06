@@ -576,8 +576,8 @@ impl DriftWm {
             return false;
         };
 
-        // For the record exclusive focus reads below: a canvas layer claims no
-        // on-demand focus as it maps, so the answer itself goes unused.
+        // Records the commit for exclusive focus; the result is unused because
+        // a canvas layer claims no on-demand focus at map.
         crate::state::layer_just_mapped(&self.canvas_layers[idx].surface);
 
         // First commit: resolve position once surface size is known. Through the

@@ -92,8 +92,8 @@ impl WlrLayerShellHandler for DriftWm {
                 guard.current().anchor = Anchor::empty();
             }
         });
-        // The new role has never mapped, whatever the last one on this surface
-        // did, a role that only hid included.
+        // A role that only hid leaves a record that would hide the new role's
+        // first commit from exclusive focus.
         crate::state::reset_layer_map_record(surface.wl_surface());
 
         // Resolve output: use requested output or fall back to the first available
