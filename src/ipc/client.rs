@@ -135,7 +135,8 @@ pub enum Msg {
     ///
     /// The same conversion as the `suspend-window` action: the client goes away
     /// and a compositor-drawn stand-in holds its place, to be brought back with
-    /// `relaunch`, `Enter`, or a click.
+    /// `relaunch`, `Enter`, or a click. A window driftwm cannot relaunch is
+    /// closed instead.
     ///
     /// `--json` reply: `{"Ok":"Ok"}`.
     Suspend {
