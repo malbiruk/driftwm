@@ -625,6 +625,10 @@ mod harness {
 
     const OUTPUTS: [&str; 3] = ["OUT-0", "OUT-1", "OUT-2"];
     const GAP: f64 = 6.0;
+    /// Further from zero than any op sequence moves a window.
+    const NEAR_BASE: f64 = 1e6;
+    /// Where the grid is 1.2e-4 px and where it is half a pixel.
+    const FAR_OFFSETS: [f64; 2] = [1e12, 4e15];
     /// Matches `adjacent_side`'s tolerance.
     const EPS: f64 = 1.0;
 
@@ -793,6 +797,9 @@ mod harness {
         /// removed (production's `disconnected_outputs`); pins/fullscreen may
         /// still target it.
         placeholder: Option<String>,
+        /// Where the ops' canvas origin sits: every absolute coordinate an op
+        /// names, and the viewport it stands in for, is taken from here.
+        base: CanvasLoc,
     }
 
     /// Plain window footprint (no SSD bar / border in the model). Suspended
@@ -874,6 +881,11 @@ mod harness {
 
     impl Sim {
         fn new() -> Self {
+            Self::at(0.0)
+        }
+
+        /// A sim whose canvas origin sits at `(base, base)`.
+        fn at(base: f64) -> Self {
             Sim {
                 stage: Stage::new(),
                 windows: Vec::new(),
@@ -883,7 +895,69 @@ mod harness {
                 next_label: 0,
                 live: OUTPUTS.iter().map(|o| o.to_string()).collect(),
                 placeholder: None,
+                base: CanvasLoc::rounded(Point::from((base, base))),
             }
+        }
+
+        /// Everything the ops left on the stage and in the sim, each canvas
+        /// position read from the base, so a sim far out can be held to one
+        /// near the origin.
+        fn seen_from_base(&self) -> Vec<String> {
+            let base = self.base;
+            let label = |w: &TestWindow| w.label();
+            let mut pin_return: Vec<_> = self.pin_return.iter().collect();
+            pin_return.sort_by(|a, b| a.0.cmp(b.0));
+            let mut seen = vec![
+                format!(
+                    "z {:?}",
+                    self.stage.windows().map(label).collect::<Vec<_>>()
+                ),
+                format!(
+                    "history {:?}",
+                    self.stage
+                        .focus_history()
+                        .iter()
+                        .map(label)
+                        .collect::<Vec<_>>()
+                ),
+                format!("cycle {:?}", self.stage.cycle_state()),
+                format!("focused {:?}", self.focused.as_ref().map(label)),
+                format!("pin return {pin_return:?}"),
+            ];
+            for w in self.stage.windows() {
+                let fill = self.stage.fill_saved(w).map(|s| {
+                    let b = s.viewport_bounds;
+                    (
+                        s.pre_fill_position - base,
+                        s.pre_fill_size,
+                        (b.x_low - base.x(), b.x_high - base.x()),
+                        (b.y_low - base.y(), b.y_high - base.y()),
+                        s.filled_at - base,
+                    )
+                });
+                seen.push(format!(
+                    "{} {:?} at {:?} size {:?} restore {:?} fit {:?} fill {:?} pin {:?} \
+                     configures {:?}",
+                    w.label(),
+                    self.stage.id_of(w),
+                    self.stage.position_of(w).map(|at| at - base),
+                    StageElement::size(w),
+                    self.stage.restore_size(w),
+                    self.stage.fit_saved_size(w),
+                    fill,
+                    self.stage.pin_of(w),
+                    w.sent_configures(),
+                ));
+            }
+            for (output, entry) in self.stage.fullscreen_entries() {
+                seen.push(format!(
+                    "fullscreen on {output}: {} from {:?} at {:?}",
+                    entry.window.label(),
+                    entry.saved_location - base,
+                    entry.saved_size,
+                ));
+            }
+            seen
         }
 
         /// The output-choosing ops' equivalent of `space.outputs()`: the live
@@ -1077,12 +1151,13 @@ mod harness {
         /// here to exercise that half of the interface. Falls back to
         /// `(vx, vy)` when there's no eligible anchor or no fit.
         #[allow(clippy::mutable_key_type)]
-        fn auto_place(&self, new_w: i32, new_h: i32, vx: i32, vy: i32) -> (i32, i32) {
+        fn auto_place(&self, new_w: i32, new_h: i32, vx: i32, vy: i32) -> CanvasLoc {
+            let view = self.base + Point::from((vx, vy));
             let Some(anchor) = self.stage.focus_history().first().cloned() else {
-                return (vx, vy);
+                return view;
             };
             if !self.stage.contains(&anchor) {
-                return (vx, vy);
+                return view;
             }
 
             let mut rects: Vec<Rect> = Vec::new();
@@ -1122,7 +1197,7 @@ mod harness {
                 }
             }
             let Some(focused_idx) = focused_idx else {
-                return (vx, vy);
+                return view;
             };
 
             let Some((px, py)) = place_auto(
@@ -1131,10 +1206,10 @@ mod harness {
                 &eligible,
                 new_w as f64,
                 new_h as f64,
-                (vx as f64, vy as f64),
+                (view.x(), view.y()),
                 GAP,
             ) else {
-                return (vx, vy);
+                return view;
             };
 
             let placed = SnapRect {
@@ -1164,7 +1239,7 @@ mod harness {
                 "auto-placed window not adjacent to the anchor's cluster"
             );
 
-            (px.round() as i32, py.round() as i32)
+            CanvasLoc::rounded(Point::from((px, py)))
         }
 
         // TestWindow hashes by Rc pointer identity (stable under interior
@@ -1179,7 +1254,8 @@ mod harness {
                     win.set_size(Size::from((*w, *h)));
                     // new_toplevel: map + raise + enforce; focus comes later
                     // (first commit), modeled by RaiseAndFocus ops.
-                    self.stage.map(win.clone(), (*x, *y));
+                    self.stage
+                        .map(win.clone(), self.base + Point::from((*x, *y)));
                     self.stage.raise(&win);
                     self.stage.enforce_stacking();
                     self.windows.push(win);
@@ -1300,7 +1376,7 @@ mod harness {
                     let fresh = TestWindow::new(self.next_label);
                     self.next_label += 1;
                     fresh.set_size(StageElement::size(&target));
-                    self.stage.map(fresh.clone(), (0, 0));
+                    self.stage.map(fresh.clone(), self.base);
                     self.stage.raise(&fresh);
                     self.stage.enforce_stacking();
                     let fresh_id = self.stage.id_of(&fresh).unwrap();
@@ -1474,23 +1550,15 @@ mod harness {
                     }
                     let size = StageElement::size(&w);
                     let side = [Side::Right, Side::Left, Side::Bottom, Side::Top][side_sel % 4];
+                    let (w_f, h_f) = (f64::from(size.w), f64::from(size.h));
+                    // Whole edges and a whole gap: every sum is whole.
                     let pos = match side {
-                        Side::Right => {
-                            ((anchor_rect.x_high + GAP) as i32, anchor_rect.y_low as i32)
-                        }
-                        Side::Left => (
-                            (anchor_rect.x_low - GAP) as i32 - size.w,
-                            anchor_rect.y_low as i32,
-                        ),
-                        Side::Bottom => {
-                            (anchor_rect.x_low as i32, (anchor_rect.y_high + GAP) as i32)
-                        }
-                        Side::Top => (
-                            anchor_rect.x_low as i32,
-                            (anchor_rect.y_low - GAP) as i32 - size.h,
-                        ),
+                        Side::Right => (anchor_rect.x_high + GAP, anchor_rect.y_low),
+                        Side::Left => (anchor_rect.x_low - GAP - w_f, anchor_rect.y_low),
+                        Side::Bottom => (anchor_rect.x_low, anchor_rect.y_high + GAP),
+                        Side::Top => (anchor_rect.x_low, anchor_rect.y_low - GAP - h_f),
                     };
-                    self.stage.map(w, pos);
+                    self.stage.map(w, CanvasLoc::rounded(Point::from(pos)));
                 }
                 Op::Cycle { backward } => {
                     let focused = self.focused.clone();
@@ -1535,7 +1603,7 @@ mod harness {
                             .restore_size(&w)
                             .unwrap_or_else(|| StageElement::size(&w))
                     };
-                    let saved_location = self.stage.position_of(&w).unwrap_or_default();
+                    let saved_location = self.stage.position_of(&w).unwrap_or(self.base);
                     // Unpin into fullscreen; the exit restores the site.
                     if let Some(site) = self.stage.take_pin(&w) {
                         self.pin_return.insert(key.clone(), site);
@@ -1543,7 +1611,7 @@ mod harness {
                     self.stage
                         .set_fullscreen(&key, w.clone(), saved_location, saved_size);
                     w.enter_fullscreen_configure(Size::from((1920, 1080)));
-                    self.stage.map(w.clone(), (0, 0));
+                    self.stage.map(w.clone(), self.base);
                     self.stage.raise(&w);
                     self.stage.enforce_stacking();
                 }
@@ -1606,7 +1674,7 @@ mod harness {
                     if self.stage.is_fill(&w) {
                         self.stage.take_fill_saved(&w);
                     } else {
-                        let pos = self.stage.position_of(&w).unwrap_or_default();
+                        let pos = self.stage.position_of(&w).unwrap_or(self.base);
                         // A fill on a fit window inherits its pre-fit size and
                         // clears the fit, so `Op::ToggleFit`'s pre-fit-restore
                         // assertion must stop expecting a saved size here.
@@ -1624,10 +1692,10 @@ mod harness {
                                 pre_fill_position: pos,
                                 pre_fill_size: size,
                                 viewport_bounds: SnapRect {
-                                    x_low: 0.0,
-                                    x_high: 1920.0,
-                                    y_low: 0.0,
-                                    y_high: 1080.0,
+                                    x_low: self.base.x(),
+                                    x_high: self.base.x() + 1920.0,
+                                    y_low: self.base.y(),
+                                    y_high: self.base.y() + 1080.0,
                                 },
                                 viewport_output: "harness".to_string(),
                                 filled_at: pos,
@@ -1666,7 +1734,7 @@ mod harness {
                         return;
                     }
                     if self.stage.take_pin(&w).is_some() {
-                        let pos = self.stage.position_of(&w).unwrap_or_default();
+                        let pos = self.stage.position_of(&w).unwrap_or(self.base);
                         self.stage.map(w, pos);
                     } else {
                         let out = self.output_at(*output);
@@ -1727,7 +1795,7 @@ mod harness {
                     };
                     let rects = snap_rects(&self.stage);
                     let component = cluster::cluster_of(&w, &rects, GAP);
-                    let members: Vec<(TestWindow, Point<f64, Logical>)> = component
+                    let mut members: Vec<(TestWindow, Point<f64, Logical>)> = component
                         .iter()
                         .filter(|m| *m != &w)
                         .filter_map(|m| {
@@ -1736,6 +1804,9 @@ mod harness {
                                 .map(|p| (m.clone(), p - primary_pos))
                         })
                         .collect();
+                    // Each map raises, so a set's order would stack the members
+                    // differently from run to run.
+                    members.sort_by_key(|(m, _)| m.label());
                     let new_loc = primary_pos + Point::from((*dx, *dy));
                     // Members first, primary last — it stays on top of its
                     // own cluster (move_grab's ordering invariant).
@@ -1837,7 +1908,7 @@ mod harness {
                 }
             }
 
-            let members: Vec<(TestWindow, CanvasLoc, SnapRect)> = full
+            let mut members: Vec<(TestWindow, CanvasLoc, SnapRect)> = full
                 .iter()
                 .filter(|m| *m != &w)
                 .filter_map(|m| {
@@ -1846,6 +1917,9 @@ mod harness {
                     Some((m.clone(), pos, *rect))
                 })
                 .collect();
+            // In a set's order the shifts, and the stacking their maps leave,
+            // would differ from run to run.
+            members.sort_by_key(|(m, _, _)| m.label());
             let classifications: Vec<ResizeClassification> = members
                 .iter()
                 .map(|(m, _, rect)| ResizeClassification {
@@ -1890,6 +1964,8 @@ mod harness {
             };
 
             // Apply: members first, primary re-mapped last (apply_member_shifts).
+            let mut shifts: Vec<_> = shifts.into_iter().collect();
+            shifts.sort_by_key(|(i, _)| *i);
             for (i, (dx, dy)) in &shifts {
                 let (m, initial_pos, _) = &members[*i];
                 if !m.is_alive() {
@@ -2089,6 +2165,41 @@ mod harness {
             sim.stage.verify_invariants();
             sim.verify_outputs();
             sim.verify_suspended();
+        }
+
+        /// The same sequences around a base far out on each side, held after
+        /// every op to the run around a base near the origin on that side. The
+        /// near base keeps every position on its side of zero, where rounding
+        /// half away from zero translates.
+        #[test]
+        fn op_sequences_far_out_match_them_near_the_origin(
+            ops in proptest::collection::vec(op_strategy(), 1..80)
+        ) {
+            for side in [1.0, -1.0] {
+                let mut near = Sim::at(side * NEAR_BASE);
+                let mut far: Vec<Sim> = FAR_OFFSETS
+                    .iter()
+                    .map(|offset| Sim::at(side * (NEAR_BASE + offset)))
+                    .collect();
+                for op in &ops {
+                    near.apply(op);
+                    near.stage.verify_invariants();
+                    let expected = near.seen_from_base();
+                    for sim in &mut far {
+                        sim.apply(op);
+                        sim.stage.verify_invariants();
+                        sim.verify_outputs();
+                        sim.verify_suspended();
+                        prop_assert_eq!(
+                            sim.seen_from_base(),
+                            expected.clone(),
+                            "after {:?} at {:?}",
+                            op,
+                            sim.base
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -425,8 +425,8 @@ fn try_place(
                     continue; // Full pass would have returned this.
                 }
                 // par_lo ∈ [a, b] AND positive overlap with M.
-                let lo = a.max(m_par_lo - new_par_len + 1e-9);
-                let hi = b.min(m_par_hi - 1e-9);
+                let lo = a.max(just_above(m_par_lo - new_par_len));
+                let hi = b.min(just_below(m_par_hi));
                 if hi < lo {
                     continue;
                 }
@@ -447,6 +447,17 @@ fn try_place(
         Edge::Bottom | Edge::Top => (new_par_lo, new_perp_lo),
     };
     Some(pos)
+}
+
+/// `v` plus a margin that keeps a bound strict. Far out the 1e-9 margin is
+/// below the float grid and would round away, so it is at least one step.
+fn just_above(v: f64) -> f64 {
+    (v + 1e-9).max(v.next_up())
+}
+
+/// `v` minus the margin of [`just_above`].
+fn just_below(v: f64) -> f64 {
+    (v - 1e-9).min(v.next_down())
 }
 
 /// Complement of `forbidden` on the real line; overlapping inputs merge.
@@ -756,6 +767,24 @@ mod tests {
         ];
         let pos = place(&ws, 0, 100.0, 100.0, (1000.0, 100.0)).unwrap();
         assert_eq!(pos, (204.0, 50.0));
+    }
+
+    /// The right strip is free only above a blocker, up to where a new window
+    /// would just touch F's corner. That is no overlap, so the Right edge is
+    /// refused and the window goes below F: near the origin and far out.
+    #[test]
+    fn a_strip_that_only_reaches_the_corner_is_refused_far_out_too() {
+        let place_at = |base: f64| {
+            let ws = vec![
+                r(base, base, 200.0, 200.0),
+                r(base + 204.0, base + 4.0, 100.0, 2000.0),
+            ];
+            let vc = (base + 1000.0, base + 100.0);
+            let (x, y) = place(&ws, 0, 50.0, 100.0, vc).unwrap();
+            (x - base, y - base)
+        };
+        assert_eq!(place_at(0.0), (75.0, 204.0));
+        assert_eq!(place_at(1e12), (75.0, 204.0));
     }
 
     #[test]

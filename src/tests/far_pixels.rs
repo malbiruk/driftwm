@@ -55,8 +55,13 @@ fn at(origin: f64, x: f64, y: f64) -> CanvasLoc {
 /// A fixture with a renderer, its one output's camera at `origin` on x.
 /// `None` when this machine has no EGL.
 fn scene(origin: f64) -> Option<(Fixture, Output)> {
+    scene_under(TOML, origin)
+}
+
+/// [`scene`] under `toml`.
+fn scene_under(toml: &str, origin: f64) -> Option<(Fixture, Output)> {
     let renderer = gl::surfaceless_renderer("far pixels")?;
-    let mut f = Fixture::with_config(config(TOML));
+    let mut f = Fixture::with_config(config(toml));
     f.skip_baseline_check();
     let output = f.add_output(1, OUTPUT);
     gl::install(&mut f, renderer);
@@ -291,6 +296,42 @@ fn a_far_closing_window_fades_as_near_the_origin() {
     );
     let far = frame_at(FAR).unwrap();
     assert_same_pixels(&near, &far, "closing window");
+}
+
+/// Everything at once over the dot grid: a decorated window, a stand-in and
+/// the grid between them, the whole scene moved out by a whole number of the
+/// grid's 80 px periods.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_far_frame_of_chrome_a_stand_in_and_the_dot_grid_is_drawn_as_near_the_origin() {
+    let _gl = gl::lock();
+    assert_eq!(FAR % 80.0, 0.0, "test setup bug: FAR is whole dot periods");
+    let dot_grid = TOML.replace("type = \"none\"", "type = \"default\"");
+    let frame_at = |origin: f64| {
+        let (mut f, output) = scene_under(&dot_grid, origin)?;
+        map_ssd_window(&mut f, origin);
+        let stand_in = f.state().insert_suspended_for_test(
+            1,
+            at(origin, 530.0, 320.0),
+            Size::from((220, 160)),
+            "shown",
+            "Shown",
+        );
+        let frame = render_frame(&mut f, &output);
+        f.state().dismiss_suspended(stand_in);
+        teardown(f, &output);
+        Some(frame)
+    };
+    let Some(near) = frame_at(0.0) else {
+        return;
+    };
+    let colours: std::collections::HashSet<_> = near.pixels().collect();
+    assert!(
+        drawn_pixels(&near) == near.pixels().len() && colours.len() > 3,
+        "test setup bug: the grid covers the frame under the window and stand-in"
+    );
+    let far = frame_at(FAR).unwrap();
+    assert_same_pixels(&near, &far, "frame");
 }
 
 /// Where the grid is 16 px, a fitted window's title bar can only land a few
