@@ -164,15 +164,21 @@ it is alone again. No other window and no layer or lock surface is
 ever scanned out, and overlay planes stay off.
 
 **Which devices.** `probe_gfx` records a scan-out node per device
-(`DeviceGfx::scanout_node`, decided by `client_scanout_node`): the device's
-render node, when its graphics render in hardware and run on a render node of
-the device's own. A software renderer gets `None`, and so does a display
-controller that renders through another GPU (no render node of its own; it
-logs one info line). The exporter's import filter is that node, so a buffer
-from any other node, and every buffer under `None`, is composited. On a
-one-GPU machine the filter is the primary render node, which every client
-buffer carries. On a second GPU's outputs it is that GPU's node, which no
-client buffer carries, so they composite every client buffer.
+(`DeviceGfx::scanout_node`): the render node its graphics run on, whenever
+they render in hardware. A software renderer gets `None`: `dmabuf_imported`
+stamps every client buffer it adopts there with the primary render node, so a
+filter naming that node would hand the display buffers no hardware rendered.
+The exporter's import filter is the scan-out node, so a buffer from any other
+node, and every buffer under `None`, is composited. On a one-GPU machine the
+filter is the primary render node, which every client buffer carries. On a
+board whose display controller and GPU are separate devices (the display card
+has no render node; its graphics run on the GPU's), the filter is the GPU's
+render node, which is the primary and which every client buffer carries: the
+client buffer is handed to the display controller and goes on its plane when
+the kernel accepts it; otherwise the frame is composited. On the outputs of a
+second GPU whose render node is not the primary's, the filter is that GPU's
+node, which a client buffer carries only when its client names that GPU
+itself, so they composite every other client buffer.
 
 **Feedback.** Every client starts with the default feedback of the dmabuf
 global (primary render node, its import formats). On a device with a scan-out
@@ -187,9 +193,11 @@ tried and failed the test or the plane's formats, gets `scanout`; every other
 surface gets `render`. smithay sends a feedback only when it differs from the
 surface's current one, so a client sees scan-out tranches once it is
 fullscreen and tried for the plane, and gets the default back when it stops
-being a candidate. A second GPU's outputs build tranches with `Linear`
-modifiers only, but nothing selects them: no client buffer there passes the
-filter.
+being a candidate. The outputs of a device whose graphics run on a node other
+than the primary's build tranches with `Linear` modifiers only, which only a
+client that names that node itself can be sent: no other client buffer there
+passes the filter. A separate display controller rendering on the primary's
+node gets the full modifier set, like a one-GPU machine.
 
 **The refusal guard.** smithay marks a client buffer as failed only when the
 kernel answers EINVAL, and it skips the kernel test when the plane's
