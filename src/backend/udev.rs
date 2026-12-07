@@ -116,6 +116,9 @@ pub type MultiGpuRendererError<'render> = <MultiGpuRenderer<'render> as Renderer
 pub struct UdevRenderer {
     pub gpu_manager: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     pub primary_render_node: DrmNode,
+    /// KMS node of the device chosen at start-up to render (see
+    /// `is_primary_device`).
+    primary_kms_node: DrmNode,
     /// Render nodes of secondary GPUs currently registered on the manager
     /// (i.e. with an output attached). Empty in the common single-GPU and idle
     /// dGPU cases.
@@ -149,7 +152,8 @@ struct DeviceData {
     gfx: Option<DeviceGfx>,
     drm_scanner: DrmScanner,
     /// Failed bring-ups of a connector since the last success; bounds the
-    /// delayed rescans that retry it (see `scan_device_connectors`).
+    /// delayed rescans that retry it on a device other than the primary (see
+    /// `scan_device_connectors`).
     scan_retries: u8,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     /// Calloop token for this device's DRM (VBlank) event source; removed
@@ -187,7 +191,8 @@ struct SurfaceData {
     /// Re-applied on session resume. `Some(Some(ramp))` = set to ramp,
     /// `Some(None)` = reset to identity, `None` = nothing pending.
     pending_gamma_change: Option<Option<Vec<u16>>>,
-    /// Consecutive frame commits that failed since the last one that queued.
+    /// Consecutive frame commits that failed since the last one that queued,
+    /// counted on the outputs of devices other than the primary.
     /// A resume the kernel reports through no session event leaves the CRTC
     /// state (and possibly the present buffers) unusable, so commits keep
     /// failing until the surface is re-initialised; this walks the recovery
@@ -936,6 +941,7 @@ pub fn init_udev(
     data.backend = Some(Backend::Udev(Box::new(UdevRenderer {
         gpu_manager,
         primary_render_node,
+        primary_kms_node: opened[0].node,
         secondary_render_nodes,
         gfx_probes_in_flight: HashSet::new(),
         gfx_probe_sender,
@@ -1177,7 +1183,7 @@ pub fn init_udev(
                     return;
                 };
                 tracing::debug!("Udev device changed: {device_id:?}");
-                if !scan_device_connectors(data, &device) {
+                if !scan_device_connectors(data, &device) && !is_primary_device(data, node) {
                     // The kernel emits this change on resume, and it is the
                     // only suspend notification this seat gets (libseat reports
                     // no session pause for sleep). Re-read the surfaces before
@@ -1728,7 +1734,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
         // The scanner already recorded a failed connector as connected and
         // would never report it again (e.g. a dGPU still waking from runtime
         // suspend): forget its state and rescan shortly, a few times.
-        if retry && *scan_retries < 5 {
+        if retry && *scan_retries < 5 && !is_primary_device(data, kms_node) {
             *scan_retries += 1;
             *drm_scanner = DrmScanner::new();
             let device = device.clone();
@@ -1757,23 +1763,26 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
     saw_connector_event
 }
 
+/// Whether `kms_node` is the device chosen at start-up to render. Its outputs
+/// keep the plain failure handling — one retry of a rejected flip, the last
+/// frame left on screen, an output that failed to come up dark until it is
+/// re-plugged — so a machine with one GPU never runs the recovery machinery
+/// that exists for the outputs of other GPUs.
+fn is_primary_device(data: &DriftWm, kms_node: DrmNode) -> bool {
+    matches!(&data.backend, Some(Backend::Udev(udev)) if udev.primary_kms_node == kms_node)
+}
+
 /// Re-read the CRTC state of every surface on a device, without tearing the
 /// outputs down. The resume path the session notifier would have taken.
 fn reinit_device_surfaces(data: &mut DriftWm, device: &UdevDevice) {
     let mut dev = device.0.borrow_mut();
-    let DeviceData {
-        kms_node,
-        drm,
-        surfaces,
-        ..
-    } = &mut *dev;
+    let DeviceData { drm, surfaces, .. } = &mut *dev;
     if !drm.is_active() || surfaces.is_empty() {
         return;
     }
     tracing::info!("DRM device changed without a connector change; re-initialising output state");
-    let kms_node = *kms_node;
-    for (&crtc, surface) in surfaces.iter_mut() {
-        reset_surface_state(data, surface, (kms_node, crtc));
+    for surface in surfaces.values_mut() {
+        reset_surface_state(surface);
         surface.frame_failures = 0;
         data.redraws_needed.insert(surface.output.clone());
     }
@@ -2479,12 +2488,11 @@ fn report_fence_failure(output: &Output, what: &str, first: bool) {
 /// same reset `SessionEvent::ActivateSession` performs: `DrmSurface::reset_state`
 /// re-creates the mode property blob "which might got lost after suspend/resume"
 /// (smithay's words), and the next commit becomes a full modeset.
-fn reset_surface_state(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey) {
+fn reset_surface_state(surface: &mut SurfaceData) {
     tracing::info!(
         "output {}: re-initialising surface state",
         surface.output.name()
     );
-    data.frames_pending.remove(&key);
     if let Err(e) = surface.compositor.reset_state() {
         tracing::warn!(
             "output {}: failed to reset DRM surface state: {e}",
@@ -2502,11 +2510,11 @@ fn reset_surface_state(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcK
 /// commit then fails with EINVAL and the output stays frozen until the cable is
 /// re-plugged. Count consecutive failures, re-initialise the surface once they
 /// look systemic, and rebuild it if that doesn't take.
-fn on_frame_failure(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey) {
+fn on_frame_failure(data: &mut DriftWm, surface: &mut SurfaceData) {
     surface.frame_failures = surface.frame_failures.saturating_add(1);
     match frame_recovery(surface.frame_failures) {
         FrameRecovery::KeepTrying => {}
-        FrameRecovery::ResetState => reset_surface_state(data, surface, key),
+        FrameRecovery::ResetState => reset_surface_state(surface),
         FrameRecovery::Rebuild => {
             let now = data.start_time.elapsed();
             if surface
@@ -2520,7 +2528,10 @@ fn on_frame_failure(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey)
                 surface.rebuild_requested = true;
                 surface.last_rebuild_at = Some(now);
             } else {
+                // Re-marking here would keep a dead output composing every
+                // refresh; the next damage tries again instead.
                 surface.frame_failures = 0;
+                return;
             }
         }
     }
@@ -2684,6 +2695,9 @@ fn render_frame_inner(
             surface.compositor.reset_buffer_ages();
         }
     }
+
+    // Read before the backend is taken out below.
+    let on_primary_device = is_primary_device(data, key.0);
 
     // Take the backend out to split the borrow from state, then grab a
     // MultiRenderer for the whole frame. Same GPU: plain single_renderer.
@@ -2864,7 +2878,9 @@ fn render_frame_inner(
                     }
                     retry_dropped_lock_frame(data, output);
                     queue_estimated_vblank_timer(data, output, key);
-                    on_frame_failure(data, surface, key);
+                    if !on_primary_device {
+                        on_frame_failure(data, surface);
+                    }
                 }
             }
         }
@@ -2872,7 +2888,9 @@ fn render_frame_inner(
             tracing::warn!("Render frame error: {e:?}");
             retry_dropped_lock_frame(data, output);
             queue_estimated_vblank_timer(data, output, key);
-            on_frame_failure(data, surface, key);
+            if !on_primary_device {
+                on_frame_failure(data, surface);
+            }
         }
     }
 
