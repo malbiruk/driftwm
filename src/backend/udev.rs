@@ -58,7 +58,7 @@ use crate::backend::cvt;
 use crate::backend::gamma::{GammaProps, set_gamma_for_crtc_legacy};
 use crate::input::{PointerDevices, PointerMotionKind, pointer_motion_kind};
 use crate::state::{CrtcKey, DriftWm};
-use driftwm::config::{GpuScope, OutputMode as ConfigOutputMode};
+use driftwm::config::{GpuScope, OutputMode as ConfigOutputMode, RenderGpu};
 
 const SUPPORTED_COLOR_FORMATS: &[Fourcc] = &[
     Fourcc::Xrgb8888,
@@ -908,8 +908,7 @@ pub fn init_udev(
         return Err("No GPUs found".into());
     }
 
-    // 3. Open every usable GPU. The first that opens becomes the primary
-    // render GPU (candidate order puts the system primary first); the others'
+    // 3. Open the GPUs and choose the primary render GPU (below); the others'
     // outputs scan out primary-rendered buffers via an implicit PRIME copy.
 
     // Multi-GPU manager: one GLES renderer per render node, created lazily as
@@ -919,23 +918,27 @@ pub fn init_udev(
         GpuManager::new(GbmGlesBackend::with_context_priority(ContextPriority::High))
             .map_err(|e| format!("Failed to create GPU manager: {e}"))?;
 
-    // The configured render GPU is tried first; the first GPU whose graphics
-    // stack initialises becomes the primary. With `gpus = "render"` nothing
-    // else is opened, so other GPUs are never woken. Otherwise the remaining
-    // GPUs keep only their DRM fd open until an output needs them: an EGL
-    // context on an NVIDIA dGPU keeps it out of runtime suspend.
+    // A render GPU the config names is tried first and becomes the primary if
+    // its graphics initialise. Otherwise the primary is the first candidate
+    // (boot GPU first) that has a connected display and whose graphics
+    // initialise; one passed over is kept as a secondary. With `gpus =
+    // "render"` only the primary stays open. Otherwise the secondaries keep
+    // only their DRM fd open until an output needs them: an EGL context on an
+    // NVIDIA dGPU keeps it out of runtime suspend.
     let render_only = data.config.backend.gpus == GpuScope::RenderOnly;
     let (gpu_paths, unmatched) = super::gpu_select::order_candidates(
         gpu_paths,
         &data.config.backend.render_gpu,
         super::gpu_select::classify,
     );
+    let explicit = data.config.backend.render_gpu != RenderGpu::Auto && unmatched.is_none();
     if let Some(msg) = unmatched {
         tracing::warn!("{msg}");
     }
     let mut primary: Option<OpenedGpu> = None;
+    let mut primary_is_explicit = false;
     let mut secondary: Vec<OpenedGpu> = Vec::new();
-    for path in &gpu_paths {
+    for (i, path) in gpu_paths.iter().enumerate() {
         if primary.is_some() && render_only {
             break;
         }
@@ -943,8 +946,9 @@ pub fn init_udev(
             continue;
         };
         if primary.is_none() {
-            match init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd) {
-                Some(gfx) => {
+            let explicit_choice = explicit && i == 0;
+            if explicit_choice || gpu_has_connected_displays(&gpu.drm) {
+                if let Some(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd) {
                     tracing::info!(
                         "Primary render GPU: {} (render node {})",
                         gpu.node,
@@ -952,30 +956,52 @@ pub fn init_udev(
                     );
                     gpu.gfx = Some(gfx);
                     primary = Some(gpu);
+                    primary_is_explicit = explicit_choice;
                     continue;
                 }
-                None if render_only => continue,
-                None => {}
+            } else {
+                tracing::info!("{}: no connected displays, trying next GPU", path.display());
+            }
+            if render_only {
+                continue;
             }
         }
         tracing::info!("Secondary GPU: {}", path.display());
         secondary.push(gpu);
     }
     let Some(primary) = primary else {
-        return Err("No usable GPU found (are you running from a TTY?)".into());
+        return Err("No GPU with connected displays found (are you running from a TTY?)".into());
     };
-    let mut opened = vec![primary];
-    opened.extend(secondary);
-    let primary_gfx = opened[0].gfx.as_ref().unwrap();
+    let primary_gfx = primary.gfx.as_ref().unwrap();
     let primary_render_node = primary_gfx.render_node;
     let primary_render_formats = primary_gfx.render_formats.clone();
+
+    // A named render GPU may drive no display (a discrete GPU on a laptop).
+    // The GPU that does is brought up here rather than on a background
+    // thread, whose result would come back only after the output check at the
+    // end of start-up.
+    let mut secondary_render_nodes = HashSet::new();
+    if primary_is_explicit
+        && !gpu_has_connected_displays(&primary.drm)
+        && let Some(gpu) = secondary
+            .iter_mut()
+            .find(|gpu| gpu_has_connected_displays(&gpu.drm))
+        && let Some(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd)
+    {
+        if gfx.render_node != primary_render_node {
+            secondary_render_nodes.insert(gfx.render_node);
+        }
+        gpu.gfx = Some(gfx);
+    }
+    let mut opened = vec![primary];
+    opened.extend(secondary);
 
     // 4. Store renderer on state + create DMA-BUF global
     let (gfx_probe_sender, gfx_probe_channel) = channel::<GfxProbeResult>();
     data.backend = Some(Backend::Udev(Box::new(UdevRenderer {
         gpu_manager,
         primary_render_node,
-        secondary_render_nodes: HashSet::new(),
+        secondary_render_nodes,
         gfx_probes_in_flight: HashSet::new(),
         gfx_probe_sender,
     })));
@@ -1920,6 +1946,18 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
         &mut data.output_management_state,
         head_state,
     );
+}
+
+/// Quick check: does this DRM device have any connector in Connected state?
+fn gpu_has_connected_displays(drm: &DrmDevice) -> bool {
+    use smithay::reexports::drm::control::Device as ControlDevice;
+    let Ok(res) = ControlDevice::resource_handles(drm) else {
+        return false;
+    };
+    res.connectors().iter().any(|&handle| {
+        ControlDevice::get_connector(drm, handle, true)
+            .is_ok_and(|c| c.state() == connector::State::Connected)
+    })
 }
 
 /// A connector's kernel routing: `Ok(None)` when unrouted, `Err` when unreadable.

@@ -1168,7 +1168,7 @@ pub fn effective_decoration_mode<'a>(
 /// Which GPU composites frames on the udev backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum RenderGpu {
-    /// The system's boot GPU, falling back to any GPU that works.
+    /// The first GPU with a connected display, the system's boot GPU first.
     #[default]
     Auto,
     Integrated,

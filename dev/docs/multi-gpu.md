@@ -7,8 +7,8 @@ to the dGPU. Reference implementation: niri's `src/backend/tty.rs`.
 ## The model: render on one GPU, scan out on any
 
 driftwm never splits rendering across GPUs. Every frame for every output is
-composited on the **primary GPU** (the first usable GPU found at startup, its
-render node stored as `UdevRenderer::primary_render_node`). What varies per
+composited on the **primary GPU** (chosen at startup, see *Choosing the GPUs*;
+its render node stored as `UdevRenderer::primary_render_node`). What varies per
 output is *scanout*:
 
 - Output on the primary GPU: the composited buffer is scanned out directly.
@@ -159,14 +159,14 @@ the primary GPU immediately, overlapping it with the client's remaining work.
 
 ## Lazy secondary-GPU init and per-device CRTC keys
 
-- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup. Secondary GPUs keep just their DRM fd and connector scanner open; `init_gfx` runs when the first connector on them is connected, and the render node is removed from the `GpuManager` again once their last output disconnects. An idle NVIDIA dGPU can therefore runtime-suspend (check `/sys/bus/pci/devices/<addr>/power/runtime_status`). Hotplug detection on a runtime-suspended dGPU is driver-dependent.
+- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup (with one exception, under *Choosing the GPUs*). Secondary GPUs keep just their DRM fd and connector scanner open; `init_gfx` runs when the first connector on them is connected, and the render node is removed from the `GpuManager` again once their last output disconnects. An idle NVIDIA dGPU can therefore runtime-suspend (check `/sys/bus/pci/devices/<addr>/power/runtime_status`). Hotplug detection on a runtime-suspended dGPU is driver-dependent.
 - CRTC handles are only unique per device, so per-output bookkeeping (`frames_pending`, `fence_failures`, estimated-VBlank timers, lock-frame tracking) is keyed by `CrtcKey = (DrmNode, crtc::Handle)`.
 
 ## Choosing the GPUs (`[backend] render_gpu`, `gpus`)
 
-- `render_gpu` orders the candidates: `auto` keeps smithay's boot-GPU-first order, `integrated`/`discrete` classify each card from sysfs (`gpu_select::classify`, no device open), a path picks one card. The first candidate whose GLES renderer initialises is the primary; an unmatched setting logs and falls back to auto.
-- `gpus = "render"` stops after the primary: no other GPU is opened, `UdevEvent::Added` for other GPUs is ignored, so an unused dGPU is never touched (but its monitors stay dark). `gpus = "all"` also opens the rest, lazily (above).
-- dGPU-as-primary works the same way in reverse: the iGPU becomes a lazy secondary and the eDP panel scans out a PRIME copy.
+- `render_gpu` orders the candidates: `auto` keeps smithay's boot-GPU-first order, `integrated`/`discrete` classify each card from sysfs (`gpu_select::classify`, no device open), a path picks one card. A named choice becomes the primary if its GLES renderer initialises, connected display or not. Otherwise, as with `auto`, the primary is the first candidate that has a connected display and whose GLES renderer initialises; a candidate passed over stays open as a secondary under `gpus = "all"`. An unmatched setting logs and falls back to auto.
+- `gpus = "render"` stops after the primary: a candidate passed over on the way to it is closed again, no later one is opened, and `UdevEvent::Added` for other GPUs is ignored (their monitors stay dark). `gpus = "all"` also opens the rest, lazily (above).
+- dGPU-as-primary works the same way in reverse: the iGPU becomes a secondary and the eDP panel scans out a PRIME copy. When the named render GPU has no connected display, the first other GPU that has one gets its graphics at startup instead of lazily, so startup finds an output.
 - A secondary whose bring-up fails (dGPU still resuming, EGL error) has its connector scanner reset and is rescanned after 3 s, up to 5 times.
 - Screen capture on a secondary-GPU output recomposes on a primary-only renderer, and only while a capture is pending: `Bind`/`create_buffer` on a cross-GPU `MultiRenderer` target the scanout GPU, which cannot bind client buffers allocated on the render GPU.
 - `early_import` is skipped while any secondary render node is registered (smithay could pick the secondary as the import source and read back through system memory).
