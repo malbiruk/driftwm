@@ -346,7 +346,7 @@ fn overhanging_popup_keeps_parent_hit_testable() {
     let popup_surface = map_popup(&mut f, id, &parent);
 
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    let win_pos = f.state().stage.position_of(&window).unwrap();
+    let win_pos = f.state().stage.position_of_i32(&window).unwrap();
     // The default positioner (1×1 anchor rect at the parent's top-left
     // corner, no anchor/gravity) centers the popup on that corner, so most
     // of it overhangs up and to the left of the parent's own bbox.
@@ -405,7 +405,7 @@ fn popup_over_the_parents_resize_band_is_not_a_chrome_hit() {
     grow_popup(&mut f, id, &popup_surface, (200, 100));
 
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    let win_pos = f.state().stage.position_of(&window).unwrap();
+    let win_pos = f.state().stage.position_of_i32(&window).unwrap();
     // The default positioner centers the 200x100 popup on the parent's
     // top-left corner, so its right half laps over the parent's left band.
     let probe = pt(f64::from(win_pos.x) - 4.0, f64::from(win_pos.y) + 10.0);
@@ -442,7 +442,7 @@ fn resize_band_uncovered_by_the_popup_still_reports_chrome() {
     grow_popup(&mut f, id, &popup_surface, (200, 100));
 
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    let win_pos = f.state().stage.position_of(&window).unwrap();
+    let win_pos = f.state().stage.position_of_i32(&window).unwrap();
     // The popup is centered on the parent's top-left corner, so it reaches
     // 100px right of it; the opposite band is a full window width further on.
     let probe = pt(f64::from(win_pos.x) + 404.0, f64::from(win_pos.y) + 150.0);
@@ -490,7 +490,7 @@ fn a_windows_own_shadow_does_not_occlude_its_resize_band() {
         shadow,
         "test setup bug: the window must carry the shadow offset"
     );
-    let win_pos = f.state().stage.position_of(&window).unwrap();
+    let win_pos = f.state().stage.position_of_i32(&window).unwrap();
     let probe = pt(f64::from(win_pos.x) - 4.0, f64::from(win_pos.y) + 10.0);
 
     assert!(
@@ -577,7 +577,7 @@ fn binding_context_over_a_popup_covered_band_stays_on_window() {
     grow_popup(&mut f, id, &popup_surface, (200, 100));
 
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    let win_pos = f.state().stage.position_of(&window).unwrap();
+    let win_pos = f.state().stage.position_of_i32(&window).unwrap();
     let probe = pt(f64::from(win_pos.x) - 4.0, f64::from(win_pos.y) + 10.0);
 
     // Without this the context could ride the `decoration_under` disjunct — the
@@ -999,9 +999,7 @@ fn popup_constrains_against_non_active_parent_output() {
     let parent = map_window(&mut f, id, "parent", (400, 300));
     let window = window_by_app_id(&mut f, "parent").unwrap();
     // Place the parent inside output 2's viewport, near its right edge.
-    f.state()
-        .stage
-        .set_position(&window, Point::from((6000, 5000)));
+    f.state().stage.set_position(&window, (6000, 5000));
 
     let popup_surface = map_popup_with(
         &mut f,
@@ -1042,9 +1040,7 @@ fn popup_constrains_against_non_active_parent_output_zoomed() {
     let id = f.add_client();
     let parent = map_window(&mut f, id, "parent", (400, 300));
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    f.state()
-        .stage
-        .set_position(&window, Point::from((5400, 5100)));
+    f.state().stage.set_position(&window, (5400, 5100));
 
     let popup_surface = map_popup_with(
         &mut f,
@@ -1094,7 +1090,7 @@ fn popup_prefers_the_active_output_when_viewports_overlap() {
     let id = f.add_client();
     let parent = map_window(&mut f, id, "parent", (400, 300));
     let window = window_by_app_id(&mut f, "parent").unwrap();
-    f.state().stage.set_position(&window, Point::from((0, 0)));
+    f.state().stage.set_position(&window, (0, 0));
 
     let popup_surface = map_popup_with(
         &mut f,

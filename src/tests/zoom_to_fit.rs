@@ -206,15 +206,15 @@ fn fitting_snapped_out_of_fullscreen_still_pushes_its_neighbours() {
 
     // Borders are off by default, so the frame edges the expectations walk are
     // the content edges.
-    let loc = f.state().stage.position_of(&primary).unwrap();
+    let loc = f.state().stage.position_of_i32(&primary).unwrap();
     let size = crate::state::configured_window_size(&primary);
     assert_eq!(
-        f.state().stage.position_of(&right).unwrap(),
+        f.state().stage.position_of_i32(&right).unwrap(),
         Point::from((loc.x + size.w + gap, 300)),
         "the right neighbour tracks the fitted primary's right edge"
     );
     assert_eq!(
-        f.state().stage.position_of(&left).unwrap(),
+        f.state().stage.position_of_i32(&left).unwrap(),
         Point::from((loc.x - gap - side_w, 300)),
         "the left neighbour tracks the fitted primary's left edge"
     );
@@ -238,7 +238,7 @@ fn unfitting_snapped_out_of_fullscreen_still_pulls_the_neighbour_back() {
     super::adopt_last_configure(&mut f, id, &surface);
     settle(&mut f);
 
-    let fit_loc = f.state().stage.position_of(&primary).unwrap();
+    let fit_loc = f.state().stage.position_of_i32(&primary).unwrap();
     let fit_size = primary.geometry().size;
     map_window(&mut f, id, "neighbour", (300, 300));
     let neighbour = window_by_app_id(&mut f, "neighbour").unwrap();
@@ -255,10 +255,10 @@ fn unfitting_snapped_out_of_fullscreen_still_pulls_the_neighbour_back() {
     f.state().exit_fullscreen_on(&output);
     f.state().unfit_window_snapped(&primary);
 
-    let loc = f.state().stage.position_of(&primary).unwrap();
+    let loc = f.state().stage.position_of_i32(&primary).unwrap();
     let size = crate::state::configured_window_size(&primary);
     assert_eq!(
-        f.state().stage.position_of(&neighbour).unwrap(),
+        f.state().stage.position_of_i32(&neighbour).unwrap(),
         Point::from((loc.x + size.w + gap, fit_loc.y)),
         "the neighbour tracks the unfitted primary's right edge back in"
     );

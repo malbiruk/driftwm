@@ -127,7 +127,7 @@ pub(crate) fn drag_map_window(
     element: crate::state::StageWindow,
     pos: smithay::utils::Point<i32, smithay::utils::Logical>,
 ) {
-    if data.stage.position_of(&element) != Some(pos) {
+    if data.stage.position_of_i32(&element) != Some(pos) {
         data.end_element_animation(&element);
     }
     data.map_window(element, pos, false);

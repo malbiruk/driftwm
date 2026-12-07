@@ -312,7 +312,7 @@ impl DriftWm {
         W: StageElement,
         StageWindow: PartialEq<W>,
     {
-        let Some(loc) = self.stage.position_of(window) else {
+        let Some(loc) = self.stage.position_of_i32(window) else {
             return false;
         };
         driftwm::canvas::visible_fraction(
@@ -331,7 +331,7 @@ impl DriftWm {
         W: StageElement,
         StageWindow: PartialEq<W>,
     {
-        let Some(loc) = self.stage.position_of(window) else {
+        let Some(loc) = self.stage.position_of_i32(window) else {
             return false;
         };
         let os = output_state(output);

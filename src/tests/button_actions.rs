@@ -37,7 +37,7 @@ size = [400, 300]
 "#;
 
 fn center_of(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
-    let pos = f.state().stage.position_of(window).expect("staged");
+    let pos = f.state().stage.position_of_i32(window).expect("staged");
     let size = window.geometry().size;
     Point::from((
         pos.x as f64 + size.w as f64 / 2.0,

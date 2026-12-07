@@ -277,7 +277,7 @@ impl XdgShellHandler for DriftWm {
         let fullscreen_restore_rect = fs_output.as_ref().and_then(|output| {
             self.stage
                 .fullscreen_on(&output.name())
-                .map(|entry| Rectangle::new(entry.saved_location, entry.saved_size))
+                .map(|entry| Rectangle::new(entry.saved_location.to_i32_compat(), entry.saved_size))
         });
         // Also captured before the teardown: the close fade is placed in screen
         // space and has to start where the picture was drawn, which for a window
@@ -438,7 +438,7 @@ impl XdgShellHandler for DriftWm {
                         }
                         (Some(out), _) => {
                             let from = self.window_visual_center(window).unwrap_or_else(|| {
-                                let loc = self.stage.position_of(window).unwrap_or_default();
+                                let loc = self.stage.position_of_i32(window).unwrap_or_default();
                                 let size = window.geometry().size;
                                 Point::from((
                                     loc.x as f64 + size.w as f64 / 2.0,
@@ -514,7 +514,7 @@ impl XdgShellHandler for DriftWm {
                 );
                 return;
             }
-            let Some(initial_window_location) = self.stage.position_of(&window) else {
+            let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
                 return;
             };
             let Some(output) = self.active_output() else {
@@ -561,7 +561,7 @@ impl XdgShellHandler for DriftWm {
                 touch.set_grab(self, grab, serial);
                 return;
             }
-            let Some(initial_window_location) = self.stage.position_of(&window) else {
+            let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
                 return;
             };
             // The finger's own panel: other input can move the focused output
@@ -618,7 +618,7 @@ impl XdgShellHandler for DriftWm {
             return;
         }
 
-        let Some(initial_window_location) = self.stage.position_of(&window) else {
+        let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
             return;
         };
         let initial_window_size = window.geometry().size;
@@ -845,7 +845,7 @@ impl DriftWm {
                 // the canvas: when zoomed/panned, output_geo translated by window_loc
                 // describes a phantom screen far from the popup's anchor, and the
                 // positioner mis-flips the popup to "fit" it.
-                let window_loc = self.stage.position_of(window).unwrap_or_default();
+                let window_loc = self.stage.position_of_i32(window).unwrap_or_default();
                 let size = window.geometry().size;
                 let center = Point::from((
                     window_loc.x as f64 + size.w as f64 / 2.0,

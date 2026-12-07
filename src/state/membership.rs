@@ -68,7 +68,7 @@ impl DriftWm {
             .cloned()
             .collect();
         for window in &windows {
-            let Some(pos) = self.stage.position_of(window) else {
+            let Some(pos) = self.stage.position_of_i32(window) else {
                 continue;
             };
             // bbox_with_popups (not bbox): popup overhang past the toplevel must

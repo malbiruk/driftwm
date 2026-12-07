@@ -41,7 +41,7 @@ fn place(f: &mut Fixture, window: &Window, pos: Point<i32, Logical>) {
 
 /// Canvas-space center of `window`'s current geometry.
 fn window_center(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
-    let pos = f.state().stage.position_of(window).unwrap();
+    let pos = f.state().stage.position_of_i32(window).unwrap();
     let size = window.geometry().size;
     Point::from((
         pos.x as f64 + size.w as f64 / 2.0,
@@ -1612,7 +1612,7 @@ fn land_the_zoom_on(f: &mut Fixture, id: ClientId, decoy: &Window) {
     f.double_roundtrip(id);
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     let decoy_rect = Rectangle::new(
-        f.state().stage.position_of(decoy).unwrap().to_f64(),
+        f.state().stage.position_of_i32(decoy).unwrap().to_f64(),
         decoy.geometry().size.to_f64(),
     );
     assert!(

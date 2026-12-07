@@ -79,7 +79,7 @@ fn map_bar(f: &mut Fixture, shell: ClientId) -> ClientSurface {
 
 impl Scene {
     fn under_position(&mut self) -> Point<i32, Logical> {
-        self.f.state().stage.position_of(&self.under).unwrap()
+        self.f.state().stage.position_of_i32(&self.under).unwrap()
     }
 
     fn close_requested(&mut self) -> bool {

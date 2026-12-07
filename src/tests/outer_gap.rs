@@ -39,7 +39,7 @@ fn fit_and_adopt(
 /// `window`'s content rect (no chrome) in screen space, at the active
 /// output's current camera and zoom.
 fn content_screen_rect(f: &mut Fixture, window: &Window) -> Rectangle<f64, Logical> {
-    let loc = f.state().stage.position_of(window).unwrap();
+    let loc = f.state().stage.position_of_i32(window).unwrap();
     let size = window.geometry().size;
     let camera = f.state().camera();
     let zoom = f.state().zoom();
@@ -190,10 +190,10 @@ fn a_cluster_fit_covers_the_usable_area_whatever_the_outer_gap() {
     let usable = f.state().get_usable_area();
     let content = content_screen_rect(&mut f, &window);
     assert_rect_eq(content, usable, "content must span the usable area exactly");
-    let fitted = f.state().stage.position_of(&window).unwrap();
+    let fitted = f.state().stage.position_of_i32(&window).unwrap();
     let fitted_w = window.geometry().size.w;
     assert_eq!(
-        f.state().stage.position_of(&neighbour).unwrap().x,
+        f.state().stage.position_of_i32(&neighbour).unwrap().x,
         fitted.x + fitted_w + 2 * bw + gap,
         "the neighbour stays docked a gap off the fitted frame"
     );
@@ -458,7 +458,7 @@ fn fill_on_a_window_only_the_inactive_output_shows_stops_at_that_outputs_margin(
         let os = crate::state::output_state(&other);
         (os.camera, os.zoom)
     };
-    let loc = f.state().stage.position_of(&window).unwrap();
+    let loc = f.state().stage.position_of_i32(&window).unwrap();
     let size = window.geometry().size;
     let usable = f.state().usable_area_on(&other).to_f64();
     assert_eq!(

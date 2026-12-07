@@ -232,7 +232,7 @@ fn move_to_bookmark_places_the_focused_window_center() {
     f.state()
         .execute_action(&Action::MoveToBookmark("b".into()));
 
-    let loc = f.state().stage.position_of(&window).unwrap();
+    let loc = f.state().stage.position_of_i32(&window).unwrap();
     let (x, y) = driftwm::canvas::internal_to_rule(loc, window.geometry().size);
     assert_eq!((x, y), (300, -200));
 }
@@ -298,7 +298,7 @@ widget = "movable"
     f.state()
         .execute_action(&Action::MoveToBookmark("b".into()));
 
-    let loc = f.state().stage.position_of(&widget).unwrap();
+    let loc = f.state().stage.position_of_i32(&widget).unwrap();
     assert_eq!(
         driftwm::canvas::internal_to_rule(loc, widget.geometry().size),
         (300, -200),
@@ -332,7 +332,7 @@ fn move_to_bookmark_on_fullscreen_centers_the_windowed_size() {
     f.state()
         .execute_action(&Action::MoveToBookmark("fs".into()));
 
-    let loc = f.state().stage.position_of(&window).unwrap();
+    let loc = f.state().stage.position_of_i32(&window).unwrap();
     let expected = driftwm::canvas::rule_to_internal(300, -200, Size::from((400, 300)));
     assert_eq!(
         loc, expected,
@@ -348,10 +348,10 @@ fn move_to_bookmark_unset_name_is_a_no_op() {
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
 
-    let before = f.state().stage.position_of(&window).unwrap();
+    let before = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .execute_action(&Action::MoveToBookmark("nope".into()));
-    let after = f.state().stage.position_of(&window).unwrap();
+    let after = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(before, after);
 }
 

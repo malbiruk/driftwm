@@ -41,7 +41,7 @@ impl DriftWm {
         let Some(output) = output else {
             return Err("no output to pin to".to_string());
         };
-        let Some(loc) = self.stage.position_of(window) else {
+        let Some(loc) = self.stage.position_of_i32(window) else {
             return Err("window has no position".to_string());
         };
         let (camera, zoom) = {
@@ -191,7 +191,8 @@ impl DriftWm {
             )
             .0
             .to_i32_round();
-            self.stage.set_position(&window, canvas);
+            self.stage
+                .set_position(&window, driftwm::canvas::CanvasLoc::from_i32_compat(canvas));
         }
     }
 

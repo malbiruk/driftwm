@@ -314,7 +314,7 @@ pub(crate) fn compose_capture_elements(
         let window = match element {
             StageWindow::Client(w) => w,
             StageWindow::Suspended(s) => {
-                let Some(loc) = state.stage.position_of(element) else {
+                let Some(loc) = state.stage.position_of_i32(element) else {
                     continue;
                 };
                 let focused = state.gated_suspended_focus() == Some(s.id);
@@ -342,7 +342,7 @@ pub(crate) fn compose_capture_elements(
                 continue;
             }
         };
-        let Some(loc) = state.stage.position_of(window) else {
+        let Some(loc) = state.stage.position_of_i32(window) else {
             continue;
         };
         let geom_loc = window.geometry().loc;
@@ -573,7 +573,7 @@ pub fn compose_frame(
                 if output_fullscreen {
                     continue;
                 }
-                let Some(loc) = state.stage.position_of(element) else {
+                let Some(loc) = state.stage.position_of_i32(element) else {
                     continue;
                 };
                 let size = s.size.get();
@@ -632,7 +632,7 @@ pub fn compose_frame(
         if state.hidden_by_deferred_adopt(window) {
             continue;
         }
-        let Some(loc) = state.stage.position_of(window) else {
+        let Some(loc) = state.stage.position_of_i32(window) else {
             continue;
         };
         if output_fullscreen && !fullscreen_windows.contains(window) {
@@ -726,8 +726,8 @@ pub fn compose_frame(
             let (origin, content, scale) = match leaving {
                 Some(fs) => (
                     Point::from((
-                        fs.saved_location.x as f64 - world_camera.x,
-                        fs.saved_location.y as f64 - world_camera.y,
+                        fs.saved_location.to_i32_compat().x as f64 - world_camera.x,
+                        fs.saved_location.to_i32_compat().y as f64 - world_camera.y,
                     )),
                     fs.saved_size,
                     world_zoom,

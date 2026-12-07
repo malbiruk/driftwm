@@ -130,7 +130,7 @@ impl DriftWm {
         if self.element_under_interactive_grab(&StageWindow::Client(window.clone())) {
             return;
         }
-        let loc = self.stage.position_of(window).unwrap_or_default();
+        let loc = self.stage.position_of_i32(window).unwrap_or_default();
         if !self.canvas_rect_drawable(Rectangle::new(loc, StageElement::size(window))) {
             return;
         }
@@ -362,7 +362,7 @@ impl DriftWm {
             }
             Some(_) => None,
             None => {
-                let loc = self.stage.position_of(window)?;
+                let loc = self.stage.position_of_i32(window)?;
                 Some(canvas_to_screen(Rectangle::new(loc.to_f64(), size)))
             }
         }
@@ -395,7 +395,7 @@ impl DriftWm {
         element: &StageWindow,
     ) -> Option<Rectangle<f64, Logical>> {
         let id = self.stage.id_of(element)?;
-        let loc = self.stage.position_of(element)?;
+        let loc = self.stage.position_of_i32(element)?;
         Some(self.geometry_seed(id, loc, StageElement::size(element)))
     }
 
@@ -413,7 +413,7 @@ impl DriftWm {
         let Some(id) = self.stage.id_of(window) else {
             return;
         };
-        let old_loc = self.stage.position_of(window).unwrap_or_default();
+        let old_loc = self.stage.position_of_i32(window).unwrap_or_default();
         let seed = self.geometry_seed(id, old_loc, window.geometry().size);
         self.start_geometry_entry(
             &StageWindow::Client(window.clone()),
@@ -596,7 +596,7 @@ impl DriftWm {
         window: &StageWindow,
         centre_offset: Point<i32, Logical>,
     ) -> bool {
-        let Some(position) = self.stage.position_of(window) else {
+        let Some(position) = self.stage.position_of_i32(window) else {
             return false;
         };
         let parked = position - centre_offset;
@@ -748,13 +748,15 @@ impl DriftWm {
                     .stage
                     .pin_of(&element)
                     .map(|site| (site.screen_pos.to_f64(), self.output_name_drawable(name))),
-                Some((AnimSpace::Canvas, visual)) => self.stage.position_of(&element).map(|loc| {
-                    (
-                        loc.to_f64(),
-                        self.canvas_rect_drawable(visual.to_i32_round()),
-                    )
-                }),
-                None => self.stage.position_of(&element).map(|loc| {
+                Some((AnimSpace::Canvas, visual)) => {
+                    self.stage.position_of_i32(&element).map(|loc| {
+                        (
+                            loc.to_f64(),
+                            self.canvas_rect_drawable(visual.to_i32_round()),
+                        )
+                    })
+                }
+                None => self.stage.position_of_i32(&element).map(|loc| {
                     let rect = Rectangle::new(loc, StageElement::size(&element));
                     (loc.to_f64(), self.canvas_rect_drawable(rect))
                 }),
@@ -1080,7 +1082,7 @@ impl DriftWm {
                 .output_by_name(&site.output)
                 .map_or(1.0, |o| o.current_scale().fractional_scale()),
             None => {
-                let stage_pos = self.stage.position_of(window).unwrap_or_default();
+                let stage_pos = self.stage.position_of_i32(window).unwrap_or_default();
                 self.canvas_rect_render_scale(Rectangle::new(stage_pos, captured))
                     .unwrap_or(1.0)
             }
@@ -1234,7 +1236,7 @@ impl DriftWm {
             } else if let Some(site) = self.stage.pin_of(window) {
                 self.output_name_drawable(&site.output)
             } else {
-                let stage_pos = self.stage.position_of(window).unwrap_or_default();
+                let stage_pos = self.stage.position_of_i32(window).unwrap_or_default();
                 self.canvas_rect_drawable(Rectangle::new(stage_pos, geom_size))
             };
         if !drawable {
@@ -1342,7 +1344,7 @@ impl DriftWm {
                 chrome,
             )
         } else {
-            let stage_pos = self.stage.position_of(window).unwrap_or_default();
+            let stage_pos = self.stage.position_of_i32(window).unwrap_or_default();
             let window_origin = Point::from((
                 (stage_pos.x - geom_loc.x) as f64,
                 (stage_pos.y - geom_loc.y) as f64,
@@ -1446,7 +1448,7 @@ impl DriftWm {
         id: driftwm::stage::ElementId,
     ) -> Option<Rectangle<i32, Logical>> {
         let window = self.stage.window_by_id(id)?;
-        let loc = self.stage.position_of(window)?;
+        let loc = self.stage.position_of_i32(window)?;
         Some(Rectangle::new(
             loc,
             driftwm::stage::StageElement::size(window),

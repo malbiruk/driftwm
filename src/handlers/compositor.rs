@@ -792,7 +792,7 @@ impl DriftWm {
                     self.map_window(window.clone(), canvas, false);
                 }
             }
-        } else if let Some(current_pos) = self.stage.position_of(window) {
+        } else if let Some(current_pos) = self.stage.position_of_i32(window) {
             // `if let`, not an early return on `None`: the tail below has to run
             // whatever happens here, or `WaitingForLastCommit` is stranded and
             // every later commit re-runs the settle. The map stays unconditional
@@ -995,7 +995,7 @@ impl DriftWm {
             return;
         };
         let new_loc = Point::from((x, y));
-        if self.stage.position_of(window) == Some(new_loc) {
+        if self.stage.position_of_i32(window) == Some(new_loc) {
             return;
         }
         self.map_window(window.clone(), new_loc, false);

@@ -102,7 +102,7 @@ impl DriftWm {
             match entry.window {
                 StageWindow::Suspended(s) => {
                     if self
-                        .suspended_decoration_hit(s, entry.position, point)
+                        .suspended_decoration_hit(s, entry.position.to_i32_compat(), point)
                         .is_some()
                     {
                         return None;
@@ -115,7 +115,7 @@ impl DriftWm {
                     if entry.pinned || self.hidden_by_deferred_adopt(w) {
                         continue;
                     }
-                    let render_location = entry.position - w.geometry().loc;
+                    let render_location = entry.position.to_i32_compat() - w.geometry().loc;
                     let mut bbox = w.bbox_with_popups();
                     bbox.loc += render_location;
                     if bbox.to_f64().contains(point)
@@ -176,7 +176,9 @@ impl DriftWm {
             let element = entry.window;
             match element {
                 StageWindow::Suspended(s) => {
-                    let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) else {
+                    let Some(hit) =
+                        self.suspended_decoration_hit(s, entry.position.to_i32_compat(), pos)
+                    else {
                         continue;
                     };
                     let hit = HitKind::Decoration(hit);
@@ -189,7 +191,7 @@ impl DriftWm {
                     let Some(wl_surface) = w.wl_surface() else {
                         continue;
                     };
-                    let loc = entry.position;
+                    let loc = entry.position.to_i32_compat();
                     // Pinned windows hit-test in screen space, an off-output
                     // fullscreen window isn't visible here, and one awaiting a
                     // deferred adopt is not drawn at all. All three are skips,
@@ -386,7 +388,7 @@ impl DriftWm {
                 }
             }
 
-            let loc = entry.position;
+            let loc = entry.position.to_i32_compat();
 
             // element_location returns the geometry origin, but surface_under
             // expects coords relative to the surface origin (which includes
@@ -658,7 +660,9 @@ impl DriftWm {
         for entry in self.stage.entries().rev() {
             let window = match entry.window {
                 StageWindow::Suspended(s) => {
-                    if let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) {
+                    if let Some(hit) =
+                        self.suspended_decoration_hit(s, entry.position.to_i32_compat(), pos)
+                    {
                         return Some((DecoTarget::Suspended(s.clone()), hit));
                     }
                     // Outside this suspended window's frame — a lower element
@@ -687,7 +691,7 @@ impl DriftWm {
             if self.root_hidden_by_deferred_adopt(&wl_surface) {
                 continue;
             }
-            let loc = entry.position;
+            let loc = entry.position.to_i32_compat();
             let surface_origin = loc - window.geometry().loc;
             let local = pos - surface_origin.to_f64();
 
@@ -817,7 +821,7 @@ impl DriftWm {
         self.stage.entries().any(|entry| match entry.window {
             StageWindow::Suspended(s) => crate::decorations::resize_edge_at(
                 pos,
-                entry.position,
+                entry.position.to_i32_compat(),
                 s.size.get(),
                 self.config.decorations.title_bar_height,
                 border_width,
@@ -837,7 +841,8 @@ impl DriftWm {
                 {
                     return false;
                 }
-                self.resize_margin_hit_for(w, entry.position, pos).is_some()
+                self.resize_margin_hit_for(w, entry.position.to_i32_compat(), pos)
+                    .is_some()
             }
         })
     }

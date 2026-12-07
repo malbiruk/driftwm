@@ -316,7 +316,7 @@ fn a_geometry_loc_change_on_an_unfocused_window_still_repicks_focus() {
          tests nothing"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(Point::from((0, 0))),
         "A must still be at its original stage position — only its geometry \
          moved, or this scenario tests nothing"
@@ -345,7 +345,7 @@ fn a_confined_cursor_panned_by_warp_gets_the_corrected_point_on_the_next_pull() 
 
     let surface = map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    let pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let center = pos + Point::from((200.0, 150.0));
     pointer_to(&mut f, &device, center);
     f.roundtrip(id);
@@ -545,7 +545,7 @@ fn restore_fullscreen_view_leaves_the_client_seated_even_when_its_own_refresh_is
     );
 
     let true_origin =
-        (f.state().stage.position_of(&window).unwrap() - window.geometry().loc).to_f64();
+        (f.state().stage.position_of_i32(&window).unwrap() - window.geometry().loc).to_f64();
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     let expected_local = cursor - true_origin;
     assert_eq!(

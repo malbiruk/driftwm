@@ -219,7 +219,7 @@ impl DriftWm {
             // live on the canvas like any window, are `msg`-selectable by id,
             // and a focused one is reported like a focused client).
             if let Some(s) = window.suspended() {
-                let loc = self.stage.position_of(window).unwrap_or_default();
+                let loc = self.stage.position_of_i32(window).unwrap_or_default();
                 let chrome = self.element_chrome(window);
                 let (rx, ry) = driftwm::canvas::content_to_rule(loc, s.size.get(), chrome);
                 let size = chrome.frame_size(s.size.get());
@@ -267,7 +267,7 @@ impl DriftWm {
             if app_id.is_empty() {
                 continue;
             }
-            let loc = self.stage.position_of(window).unwrap_or_default();
+            let loc = self.stage.position_of_i32(window).unwrap_or_default();
             // window.geometry().size can flicker for some Chromium-class clients
             // (see fit.rs), causing the occasional spurious write.
             let chrome = self.element_chrome(window);

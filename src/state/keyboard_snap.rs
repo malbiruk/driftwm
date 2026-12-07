@@ -23,7 +23,7 @@ impl DriftWm {
         let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e)) else {
             return;
         };
-        let Some(loc) = self.stage.position_of(&element) else {
+        let Some(loc) = self.stage.position_of_i32(&element) else {
             return;
         };
 
@@ -115,7 +115,7 @@ impl DriftWm {
         if step == 0 {
             return 0;
         }
-        let center = self.stage.position_of(element).map(|loc| {
+        let center = self.stage.position_of_i32(element).map(|loc| {
             let size = self.placed_element_size(element);
             Point::from((
                 loc.x.saturating_add(size.w / 2),

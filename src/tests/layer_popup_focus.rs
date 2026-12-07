@@ -1710,7 +1710,7 @@ fn moving_a_window_dismisses_an_open_tray_menu() {
     f.double_roundtrip(bid);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((700, 450))),
         "the window must move with the drag"
     );
@@ -1745,7 +1745,7 @@ fn moving_a_window_dismisses_its_own_menu_and_returns_it_the_keyboard() {
     f.double_roundtrip(id);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((700, 450))),
         "the window must move with the drag"
     );

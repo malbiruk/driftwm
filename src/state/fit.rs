@@ -421,7 +421,7 @@ impl DriftWm {
         {
             return;
         }
-        let Some(old_loc) = self.stage.position_of(window) else {
+        let Some(old_loc) = self.stage.position_of_i32(window) else {
             return;
         };
         // Last configured, not last committed, for the same reason as
@@ -459,7 +459,7 @@ impl DriftWm {
         let Some(saved_size) = self.stage.fit_saved_size(window) else {
             return;
         };
-        let Some(old_loc) = self.stage.position_of(window) else {
+        let Some(old_loc) = self.stage.position_of_i32(window) else {
             return;
         };
         // Last configured, not last committed — the cluster deltas below must be
@@ -514,7 +514,7 @@ impl DriftWm {
         self.shift_cluster_around_primary(window, from, to);
         let pushed = old_member_locs
             .iter()
-            .any(|(member, old_loc)| self.stage.position_of(member) != Some(*old_loc));
+            .any(|(member, old_loc)| self.stage.position_of_i32(member) != Some(*old_loc));
         self.animate_cluster_shift(old_member_locs, waits_for);
         for member in &cluster_members {
             self.refresh_stable_snap_rect(member);
@@ -530,7 +530,7 @@ impl DriftWm {
     ) -> Vec<(StageWindow, Point<i32, Logical>)> {
         members
             .iter()
-            .filter_map(|m| Some((m.clone(), self.stage.position_of(m)?)))
+            .filter_map(|m| Some((m.clone(), self.stage.position_of_i32(m)?)))
             .collect()
     }
 
@@ -545,7 +545,7 @@ impl DriftWm {
         primary: Option<ElementId>,
     ) {
         for (member, old_loc) in old_locs {
-            if self.stage.position_of(&member) != Some(old_loc) {
+            if self.stage.position_of_i32(&member) != Some(old_loc) {
                 self.animate_element_move_from(&member, old_loc, primary);
             }
         }

@@ -509,7 +509,7 @@ fn provisional_position(output: (u16, u16), camera: (f64, f64)) -> Point<i32, Lo
     f.client(id).create_window();
     f.roundtrip(id);
     let window = f.state().stage.windows().next().cloned().unwrap();
-    f.state().stage.position_of(&window).unwrap()
+    f.state().stage.position_of_i32(&window).unwrap()
 }
 
 #[test]

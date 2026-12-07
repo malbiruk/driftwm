@@ -476,7 +476,7 @@ impl DriftWm {
             (p.x, p.y)
         } else if let Some(parent_surface) = window.parent_surface()
             && let Some(parent_win) = self.window_for_surface(&parent_surface)
-            && let Some(parent_loc) = self.stage.position_of(&parent_win)
+            && let Some(parent_loc) = self.stage.position_of_i32(&parent_win)
         {
             let parent_size = parent_win.geometry().size;
             (

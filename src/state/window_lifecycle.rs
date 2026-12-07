@@ -54,7 +54,10 @@ impl DriftWm {
         activate: bool,
     ) {
         let window = window.into();
-        self.stage.map(window.clone(), pos);
+        self.stage.map(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(pos),
+        );
         if activate {
             self.set_activated_exclusive(&window);
         }

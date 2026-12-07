@@ -289,7 +289,7 @@ fn map_window_with_limits(
 }
 
 fn window_position(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
-    f.state().stage.position_of(window).expect("staged")
+    f.state().stage.position_of_i32(window).expect("staged")
 }
 
 /// `widget` stacks below `window`, and where the two overlap the hit-test finds
@@ -601,7 +601,7 @@ fn fit_and_frame(
     let loc = f
         .state()
         .stage
-        .position_of(&StageWindow::Client(window.clone()))
+        .position_of_i32(&StageWindow::Client(window.clone()))
         .unwrap();
     f.state().with_output_state(|os| {
         os.camera = Point::from((loc.x as f64, loc.y as f64));
@@ -626,11 +626,12 @@ fn fit_and_frame(
 /// debug-asserts, so a test must not read the inventory (a `state` IPC request
 /// or `window_inventory()`) between seeding and the clearing entry point.
 fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
+    use driftwm::canvas::CanvasLoc;
     use driftwm::layout::snap::SnapRect;
     use driftwm::stage::FillSaved;
     use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
-    let loc = f.state().stage.position_of(window).expect("staged");
+    let loc = f.state().stage.position_of_i32(window).expect("staged");
     let size = window.geometry().size;
     f.state().stage.set_fit(window, size);
     // The viewport rect and its output only matter to the fill-view restore,
@@ -646,11 +647,11 @@ fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
     f.state().stage.set_fill(
         window,
         FillSaved {
-            pre_fill_position: loc,
+            pre_fill_position: CanvasLoc::from((loc.x, loc.y)),
             pre_fill_size: size,
             viewport_bounds: bounds,
             viewport_output: output,
-            filled_at: loc,
+            filled_at: CanvasLoc::from((loc.x, loc.y)),
         },
     );
     window
@@ -687,11 +688,11 @@ impl Edges {
 /// `PartialEq`.
 #[derive(Debug, PartialEq)]
 struct FillRecord {
-    pre_fill_position: Point<i32, Logical>,
+    pre_fill_position: driftwm::canvas::CanvasLoc,
     pre_fill_size: smithay::utils::Size<i32, Logical>,
     viewport_bounds: Edges,
     viewport_output: String,
-    filled_at: Point<i32, Logical>,
+    filled_at: driftwm::canvas::CanvasLoc,
 }
 
 impl FillRecord {
@@ -825,7 +826,7 @@ fn install_client_resize_grab(
     let initial_window_location = f
         .state()
         .stage
-        .position_of(&StageWindow::Client(window.clone()))
+        .position_of_i32(&StageWindow::Client(window.clone()))
         .unwrap();
     let initial_window_size = window.geometry().size;
 

@@ -331,7 +331,9 @@ fn left_edge_gesture_resize_keeps_a_client_right_edge_fixed() {
         adopt_last_configure(&mut f, id, &csurface);
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(Point::from((300, 300))),
             "the trackpad resize moved the left edge, leaving the right edge at 800"
         );
@@ -359,7 +361,9 @@ fn left_edge_gesture_resize_keeps_a_client_right_edge_fixed() {
         adopt_last_configure(&mut f, id, &csurface);
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(Point::from((300, 300))),
             "the touch resize anchors the right edge the same way"
         );

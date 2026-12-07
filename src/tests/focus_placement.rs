@@ -579,7 +579,7 @@ fn fit_window_ignores_focus_placement_and_still_fills_the_viewport() {
         "bottom edge on the usable edge"
     );
 
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let size = window.geometry().size;
     let content_center: Point<f64, Logical> = Point::from((
         pos.x as f64 + size.w as f64 / 2.0,

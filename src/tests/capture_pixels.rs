@@ -9,7 +9,7 @@
 //! takes [`gl::lock`] first.
 
 use smithay::output::Output;
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_shm::Format;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
@@ -530,7 +530,7 @@ fn persistent_shm_captures_stay_whole_across_incremental_frames() {
     let (w, h) = (i32::from(OUTPUT.0), i32::from(OUTPUT.1));
 
     let gradient = window_by_app_id(&mut f, "gradient").expect("the gradient window is mapped");
-    let origin = f.state().stage.position_of(&gradient).unwrap();
+    let origin = f.state().stage.position_of_i32(&gradient).unwrap();
     let dot_pixels = DOT_BGRA.repeat(usize::from(DOT) * usize::from(DOT));
     map_window_shm(
         &mut f,
@@ -560,7 +560,7 @@ fn persistent_shm_captures_stay_whole_across_incremental_frames() {
     let mut references = Vec::new();
     let (mut wlr_off, mut ext_off) = (Vec::new(), Vec::new());
     for round in 0..3 {
-        let at = Point::from((origin.x + 100 + 3 * round, origin.y + 100 + 2 * round));
+        let at = (origin.x + 100 + 3 * round, origin.y + 100 + 2 * round);
         f.state().stage.set_position(&dot, at);
         super::tick_until_settled(&mut f);
 

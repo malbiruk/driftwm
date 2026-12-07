@@ -465,7 +465,7 @@ fn a_touch_step_after_the_fullscreen_exit_settled_judges_the_live_frame() {
     f.state().exit_fullscreen();
     super::ack_with_size(&mut f, id, &a_surface, (600, 200));
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(Point::from((660, 440))),
         "precondition: a recentered at the size it took"
     );

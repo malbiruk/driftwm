@@ -103,7 +103,7 @@ fn window_under_pointer(f: &mut Fixture) -> (ClientId, Window) {
         os.camera_target = None;
         os.zoom_target = None;
     });
-    let loc = f.state().stage.position_of(&window).expect("staged");
+    let loc = f.state().stage.position_of_i32(&window).expect("staged");
     let center = Point::<f64, Logical>::from((
         loc.x as f64 + window.geometry().size.w as f64 / 2.0,
         loc.y as f64 + window.geometry().size.h as f64 / 2.0,
@@ -207,7 +207,7 @@ fn a_surface_that_came_under_the_pointer_gets_no_parting_delta() {
         os.camera_target = None;
         os.zoom_target = None;
     });
-    let loc = f.state().stage.position_of(&first).expect("staged");
+    let loc = f.state().stage.position_of_i32(&first).expect("staged");
     f.state()
         .map_window(StageWindow::Client(second.clone()), loc, true);
     lift(&mut f, clock);

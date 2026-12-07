@@ -148,7 +148,7 @@ fn center_of(
     f: &mut Fixture,
     window: &smithay::desktop::Window,
 ) -> Point<f64, smithay::utils::Logical> {
-    let pos = f.state().stage.position_of(window).unwrap();
+    let pos = f.state().stage.position_of_i32(window).unwrap();
     let size = window.geometry().size;
     Point::from((
         pos.x as f64 + size.w as f64 / 2.0,

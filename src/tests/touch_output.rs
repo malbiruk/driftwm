@@ -90,7 +90,7 @@ fn stand_in_between_panels() -> (Fixture, SuspendedId) {
 
 fn stand_in_position(f: &mut Fixture, sid: SuspendedId) -> Option<Point<i32, Logical>> {
     let s = f.state().find_suspended(sid).unwrap();
-    f.state().stage.position_of(&StageWindow::Suspended(s))
+    f.state().stage.position_of_i32(&StageWindow::Suspended(s))
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn a_touch_down_on_another_touchscreen_does_not_reroute_a_drag() {
 
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(STAND_IN_AT + Point::from((120, 60))),
         "a finger landing on the other touchscreen must not re-route this \
          drag through that screen's output"
@@ -652,7 +652,9 @@ fn a_close_pressed_before_a_reload_disables_touch_still_fires_on_its_lift() {
     touch_motion_screen_at(&mut f, pt(300.0, 78.0), 0, 2010);
     touch_up(&mut f, 0);
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(window)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(window)),
         Some(Point::from((100, 90))),
         "a title-bar drag after re-enabling must move the window"
     );
@@ -820,7 +822,9 @@ fn a_clients_touch_move_runs_on_the_fingers_output() {
     }
 
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(window)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(window)),
         Some(Point::from((120, 60))),
         "the window must follow the finger's travel"
     );
@@ -885,7 +889,9 @@ fn a_repeated_touch_move_request_moves_the_window_by_the_finger_once() {
     }
 
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(window)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(window)),
         Some(Point::from((120, 60))),
         "the window moves by the finger's travel, once"
     );

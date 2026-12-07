@@ -91,7 +91,7 @@ fn a_smaller_fullscreen_commit_is_centred_and_still_reads_as_covering_the_output
     ack_fullscreen_at(&mut f, id, &surface, (800, 600));
     tick_until_settled(&mut f);
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position - camera,
         Point::from((560, 240)),
@@ -145,7 +145,7 @@ fn a_compliant_fullscreen_commit_keeps_the_plain_park_with_a_zero_offset() {
 
     adopt_last_configure(&mut f, id, &surface);
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position, camera,
         "a client that takes the offered size stays parked, not centred"
@@ -183,7 +183,7 @@ fn an_unacked_fullscreen_commit_does_not_centre_the_window() {
         smithay::utils::Size::from((800, 600)),
         "precondition: the commit actually landed a new size"
     );
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position, camera,
         "an unacked commit must not move the window off the park"
@@ -213,7 +213,7 @@ fn a_fixed_size_client_that_re_commits_its_own_size_is_still_centred() {
 
     ack_fullscreen_at(&mut f, id, &surface, (800, 600));
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position - camera,
         Point::from((560, 240)),
@@ -264,7 +264,7 @@ fn centring_a_locked_game_carries_the_cursor_and_keeps_its_lock() {
     let surface = map_window(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
 
-    let position = f.state().stage.position_of(&window).unwrap().to_f64();
+    let position = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(
         &mut f,
         &FakeDevice::mouse(),
@@ -325,7 +325,7 @@ fn centring_a_game_locked_over_a_subsurface_carries_the_cursor() {
     let sub_surf = f.client(id).create_subsurface(&surface, (0, 0), (100, 100));
     f.double_roundtrip(id);
 
-    let position = f.state().stage.position_of(&window).unwrap().to_f64();
+    let position = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(
         &mut f,
         &FakeDevice::mouse(),
@@ -382,7 +382,7 @@ fn centring_a_confined_game_carries_the_cursor_and_keeps_its_confine() {
     let surface = map_window(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
 
-    let position = f.state().stage.position_of(&window).unwrap().to_f64();
+    let position = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(
         &mut f,
         &FakeDevice::mouse(),
@@ -468,7 +468,7 @@ fn centring_a_gently_shrinking_game_holds_the_locked_cursor_on_the_same_point() 
     // about where on it the cursor sits, and this scenario needs that exact.
     f.state().enter_fullscreen(&window, Some(output.clone()));
     f.double_roundtrip(id);
-    let parked = f.state().stage.position_of(&window).unwrap().to_f64();
+    let parked = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(&mut f, &FakeDevice::mouse(), parked + CURSOR_LOCAL);
     f.roundtrip(id);
     let _lock = f.client(id).lock_pointer(&surface);
@@ -511,7 +511,7 @@ fn centring_a_gently_shrinking_game_tells_a_confined_client_the_same_point() {
 
     f.state().enter_fullscreen(&window, Some(output.clone()));
     f.double_roundtrip(id);
-    let parked = f.state().stage.position_of(&window).unwrap().to_f64();
+    let parked = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(&mut f, &FakeDevice::mouse(), parked + CURSOR_LOCAL);
     f.roundtrip(id);
     let _confine = f.client(id).confine_pointer(&surface);
@@ -543,7 +543,7 @@ fn centring_a_gently_shrinking_game_tells_a_confined_client_the_same_point() {
 
 /// Where the window ended up, in canvas coordinates.
 fn centred_rect(f: &mut Fixture, window: &Window) -> Rectangle<f64, smithay::utils::Logical> {
-    let origin = f.state().stage.position_of(window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(window).unwrap().to_f64();
     let size = window.geometry().size;
     Rectangle::new(origin, (size.w as f64, size.h as f64).into())
 }
@@ -561,7 +561,7 @@ fn a_second_smaller_commit_re_centres_rather_than_stacking_offsets() {
     tick_until_settled(&mut f);
     commit_at(&mut f, id, &surface, (1000, 700));
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position - camera,
         Point::from((460, 190)),
@@ -586,7 +586,7 @@ fn exiting_fullscreen_from_a_centred_window_restores_the_pre_fullscreen_position
     let id = f.add_client();
     let surface = map_window(&mut f, id, "fs", (600, 400));
     let window = window_by_app_id(&mut f, "fs").unwrap();
-    let pre = f.state().stage.position_of(&window).expect("staged");
+    let pre = f.state().stage.position_of_i32(&window).expect("staged");
 
     f.state().enter_fullscreen(&window, Some(output.clone()));
     f.double_roundtrip(id);
@@ -604,7 +604,7 @@ fn exiting_fullscreen_from_a_centred_window_restores_the_pre_fullscreen_position
 
     f.state().exit_fullscreen_on(&output);
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(pre),
         "exit restores the exact pre-fullscreen position, not the centred one"
     );
@@ -620,7 +620,7 @@ fn an_oversized_fullscreen_commit_yields_a_zero_offset() {
 
     ack_fullscreen_at(&mut f, id, &surface, (2200, 1300));
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position, camera,
         "a commit bigger than the output is not offset at all"

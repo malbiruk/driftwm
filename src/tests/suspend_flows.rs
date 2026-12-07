@@ -140,7 +140,7 @@ fn explicit_suspend_converts_in_place() {
     // 400x300 rect the live window had.
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((500, 525)))
     );
     assert_eq!(s.size.get(), Size::from((400, 275)));
@@ -184,7 +184,7 @@ fn ssd_suspend_keeps_the_bar() {
     assert_eq!(f.state().window_ssd_bar(&elem), 25);
     // An SSD origin keeps its content rect; the bar sits above it, unshrunk.
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((500, 500)))
     );
     assert_eq!(s.size.get(), Size::from((400, 300)));
@@ -227,7 +227,7 @@ fn csd_suspend_yields_barred_stand_in_preserving_footprint() {
     assert_eq!(f.state().window_ssd_bar(&elem), 25, "it is barred like any");
     // The body shrank under the bar: position drops by the bar, height loses it.
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((500, 525)))
     );
     assert_eq!(s.size.get(), Size::from((400, 275)));
@@ -264,7 +264,7 @@ fn csd_suspend_clamps_body_shorter_than_the_bar() {
     assert_eq!(s.size.get().h, 1, "body clamps to 1px, not zero/negative");
     let elem = StageWindow::Suspended(s);
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((100, 100 + bar))),
         "the body still sits a full bar below the original top"
     );
@@ -294,7 +294,7 @@ fn suspending_a_window_past_the_stand_in_cap_leaves_a_capped_stand_in() {
     assert_eq!((frame.w, frame.h), (cap, cap));
     let bar = f.state().config.decorations.title_bar_height;
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(Point::from((100, 100 + bar)))
     );
     f.state().dismiss_suspended(sid);
@@ -416,7 +416,7 @@ fn suspend_on_close_of_fullscreen_uses_windowed_rect() {
     );
     let elem = StageWindow::Suspended(s);
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((200, 225))),
         "the stand-in body sits below the pre-fullscreen top by the bar"
     );
@@ -1207,7 +1207,7 @@ fn fill_action_on_suspended_focus_is_noop() {
     let elem = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let before_count = f.state().stage.windows().count();
     let before_size = f.state().find_suspended(sid).unwrap().size.get();
-    let before_pos = f.state().stage.position_of(&elem);
+    let before_pos = f.state().stage.position_of_i32(&elem);
 
     f.state().execute_action(&Action::FillWindow);
 
@@ -1217,7 +1217,7 @@ fn fill_action_on_suspended_focus_is_noop() {
         "stand-in not grown"
     );
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         before_pos,
         "stand-in not moved"
     );
@@ -1241,12 +1241,12 @@ fn suspend_clears_fill_state_through_adoption() {
 
     // A filled window: a saved pre-fill rect on its stage entry. The viewport
     // rect is a non-degenerate stand-in — the conversion clears the whole field.
-    let loc = f.state().stage.position_of(&target).unwrap();
+    let loc = f.state().stage.position_of_i32(&target).unwrap();
     let output = f.state().active_output().expect("output").name();
     f.state().stage.set_fill(
         &target,
         driftwm::stage::FillSaved {
-            pre_fill_position: Point::from((10, 10)),
+            pre_fill_position: driftwm::canvas::CanvasLoc::from((10, 10)),
             pre_fill_size: Size::from((100, 100)),
             viewport_bounds: driftwm::layout::snap::SnapRect {
                 x_low: 0.0,
@@ -1255,7 +1255,7 @@ fn suspend_clears_fill_state_through_adoption() {
                 y_high: 1080.0,
             },
             viewport_output: output,
-            filled_at: loc,
+            filled_at: driftwm::canvas::CanvasLoc::from((loc.x, loc.y)),
         },
     );
     assert!(f.state().stage.is_fill(&target));
@@ -2034,7 +2034,7 @@ fn suspend_on_close_converts_on_unmap_before_destroy() {
         assert!(!s.csd, "an SSD-origin stand-in records its origin");
         let elem = StageWindow::Suspended(s.clone());
         assert_eq!(
-            f.state().stage.position_of(&elem),
+            f.state().stage.position_of_i32(&elem),
             Some(Point::from((200, 200))),
             "the stand-in sits at the pre-unmap position"
         );
@@ -2180,7 +2180,7 @@ fn suspend_on_close_converts_on_client_crash() {
     // CSD body shrinks under the bar; the outer footprint is the crashed
     // window's (200,200) 400x300 rect.
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((200, 225))),
         "the stand-in sits at the crashed window's rect"
     );
@@ -2218,7 +2218,7 @@ fn suspend_mark_wins_over_unmap_before_destroy() {
     // The mark's (200,200) 400x300 rect drives the footprint; the CSD body then
     // shrinks under the bar (not a snapshot fallback).
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((200, 225))),
         "the stand-in sits at the mark's rect, not a snapshot fallback"
     );

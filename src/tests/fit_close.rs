@@ -43,7 +43,7 @@ fn client_close(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
 }
 
 fn position(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
-    f.state().stage.position_of(window).unwrap()
+    f.state().stage.position_of_i32(window).unwrap()
 }
 
 /// `primary` (400x300) with `neighbour` (300x300) docked a gap to its right.

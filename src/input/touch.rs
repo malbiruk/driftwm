@@ -531,7 +531,7 @@ impl DriftWm {
         snapped: bool,
     ) -> Option<ResizeGrab> {
         let element = self.draggable_element_under(origin)?;
-        let loc = self.stage.position_of(&element)?;
+        let loc = self.stage.position_of_i32(&element)?;
         let edges = edge_from_origin(origin, loc, element.geometry().size);
         let grab =
             self.build_touch_resize_grab(&element, edges, touch_start, output, slots, snapped)?;
@@ -557,7 +557,7 @@ impl DriftWm {
         slots: usize,
         snapped: bool,
     ) -> Option<ResizeGrab> {
-        let initial_window_location = self.stage.position_of(element)?;
+        let initial_window_location = self.stage.position_of_i32(element)?;
         let initial_window_size = element.geometry().size;
 
         let (window, wl_surface) = match element {
@@ -917,7 +917,7 @@ impl DriftWm {
         slots: usize,
         cluster: bool,
     ) -> Option<MoveGrab> {
-        let initial = self.stage.position_of(element)?;
+        let initial = self.stage.position_of_i32(element)?;
         let serial = SERIAL_COUNTER.next_serial();
         self.raise_and_focus_element(element, serial);
         // Moving re-anchors the element, invalidating any fill restore point.

@@ -451,7 +451,7 @@ impl DriftWm {
         };
         // Every bail comes before the raise + focus: a gesture that falls back
         // to pan must not leave a z-order and focus change behind.
-        let Some(initial_window_location) = self.stage.position_of(&element) else {
+        let Some(initial_window_location) = self.stage.position_of_i32(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {
@@ -535,7 +535,7 @@ impl DriftWm {
         };
         // Every bail comes before the raise + focus: a gesture that falls back
         // to pan must not leave a z-order and focus change behind.
-        let Some(initial_location) = self.stage.position_of(&element) else {
+        let Some(initial_location) = self.stage.position_of_i32(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {

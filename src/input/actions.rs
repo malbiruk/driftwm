@@ -11,7 +11,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 
 use crate::state::{DriftWm, HomeReturn, NavZoom, RevealPan, StageWindow};
-use driftwm::canvas::{self};
+use driftwm::canvas::{self, CanvasLoc};
 use driftwm::config::{Action, Direction, LayoutSwitch, Modifiers, SendEvents, TrackpadState};
 use driftwm::window_ext::WindowExt;
 
@@ -231,7 +231,7 @@ impl DriftWm {
             },
             Action::NudgeWindow(dir) => {
                 if let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e))
-                    && let Some(loc) = self.stage.position_of(&element)
+                    && let Some(loc) = self.stage.position_of_i32(&element)
                 {
                     let step = self.canvas_step(&element, self.config.nudge_step);
                     let (ux, uy) = dir.to_unit_vec();
@@ -467,7 +467,8 @@ impl DriftWm {
                         let element = StageWindow::Suspended(s.clone());
                         let loc =
                             canvas::rule_to_content(rx, ry, s.size.get(), self.suspended_chrome());
-                        self.stage.set_position(&element, loc);
+                        self.stage
+                            .set_position(&element, CanvasLoc::from_i32_compat(loc));
                         self.session_store_mark_dirty();
                     }
                     None => {}
@@ -497,7 +498,7 @@ impl DriftWm {
                         .windows()
                         .filter(|w| self.is_canvas_window(*w))
                         .map(|w| {
-                            let loc = self.stage.position_of(w).unwrap_or_default();
+                            let loc = self.stage.position_of_i32(w).unwrap_or_default();
                             let size = w.geometry().size;
                             (loc, size)
                         });
@@ -533,7 +534,7 @@ impl DriftWm {
                         .windows()
                         .filter(|w| cluster.contains(*w))
                         .map(|w| {
-                            let loc = self.stage.position_of(w).unwrap_or_default();
+                            let loc = self.stage.position_of_i32(w).unwrap_or_default();
                             let size = w.geometry().size;
                             (loc, size)
                         });

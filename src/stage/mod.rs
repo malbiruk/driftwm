@@ -16,7 +16,7 @@ mod tests;
 
 pub use element::StageElement;
 
-use crate::layout::cluster::translate_rect;
+use crate::canvas::CanvasLoc;
 use crate::layout::snap::SnapRect;
 use smithay::utils::{Logical, Point, Size};
 use std::collections::BTreeMap;
@@ -33,7 +33,7 @@ pub struct ElementId(pub u64);
 /// rather than the camera itself, and says there why the snapshot belongs here.
 pub struct FullscreenEntry<W> {
     pub window: W,
-    pub saved_location: Point<i32, Logical>,
+    pub saved_location: CanvasLoc,
     pub saved_size: Size<i32, Logical>,
     /// How far the window sits from the origin its fullscreen parked the
     /// viewport at, so a client that commits smaller than the output is centred
@@ -83,7 +83,7 @@ pub struct FitPush {
 /// than on `DriftWm`: `clear_fill` is a stage method and cannot reach a second
 /// half elsewhere, so each of its ~15 call sites would be a chance to desync.
 pub struct FillSaved {
-    pub pre_fill_position: Point<i32, Logical>,
+    pub pre_fill_position: CanvasLoc,
     pub pre_fill_size: Size<i32, Logical>,
     /// The output's usable area in canvas coords at fill time — the `bounds`
     /// `compute_fill_geometry` grew inside. Inverts to the camera+zoom the fill
@@ -97,13 +97,13 @@ pub struct FillSaved {
     /// Where the fill placed the window (`new_loc`) — the post-fill epoch, not
     /// `pre_fill_position`. The stored framing only describes the window at this
     /// position, so the restore rejects if it has moved.
-    pub filled_at: Point<i32, Logical>,
+    pub filled_at: CanvasLoc,
 }
 
 struct Entry<W> {
     window: W,
     id: ElementId,
-    position: Point<i32, Logical>,
+    position: CanvasLoc,
     /// `Some(pre-fit size)` while the window is fit to the viewport.
     fit_saved_size: Option<Size<i32, Logical>>,
     /// Set while fit by a snapped fit, which pushed its cluster.
@@ -124,7 +124,7 @@ struct Entry<W> {
 /// [`Stage::entries`].
 pub struct StageEntry<'a, W> {
     pub window: &'a W,
-    pub position: Point<i32, Logical>,
+    pub position: CanvasLoc,
     pub pinned: bool,
 }
 
@@ -177,8 +177,9 @@ impl<W: StageElement> Stage<W> {
     /// hit-tests walk this order, so one raised past a window would take that
     /// window's input. A first map lands on top, since the window rule that
     /// makes a widget is not resolved yet.
-    pub fn map(&mut self, window: impl Into<W>, position: Point<i32, Logical>) {
+    pub fn map(&mut self, window: impl Into<W>, position: impl Into<CanvasLoc>) {
         let window = window.into();
+        let position = position.into();
         if let Some(idx) = self.entries.iter().position(|e| e.window == window) {
             let mut entry = self.entries.remove(idx);
             entry.position = position;
@@ -285,11 +286,19 @@ impl<W: StageElement> Stage<W> {
         self.entry(window).is_some()
     }
 
-    pub fn position_of<Q>(&self, window: &Q) -> Option<Point<i32, Logical>>
+    pub fn position_of<Q>(&self, window: &Q) -> Option<CanvasLoc>
     where
         W: PartialEq<Q>,
     {
         self.entry(window).map(|e| e.position)
+    }
+
+    /// Migration shim for callers that still hold integer positions.
+    pub fn position_of_i32<Q>(&self, window: &Q) -> Option<Point<i32, Logical>>
+    where
+        W: PartialEq<Q>,
+    {
+        self.position_of(window).map(CanvasLoc::to_i32_compat)
     }
 
     pub fn id_of<Q>(&self, window: &Q) -> Option<ElementId>
@@ -466,7 +475,7 @@ impl<W: StageElement> Stage<W> {
         &mut self,
         output: &str,
         window: impl Into<W>,
-        saved_location: Point<i32, Logical>,
+        saved_location: CanvasLoc,
         saved_size: Size<i32, Logical>,
     ) {
         self.fullscreen.insert(
@@ -597,7 +606,7 @@ impl<W: StageElement> Stage<W> {
     }
 
     /// Mark `window` filled, saving what an unfill and the view restore need
-    /// (see [`FillSaved`]). Takes the struct so both `Point`s arrive named —
+    /// (see [`FillSaved`]). Takes the struct so both locations arrive named —
     /// positionally they are the same type and swapping them is silent.
     pub fn set_fill<Q>(&mut self, window: &Q, saved: FillSaved)
     where
@@ -643,21 +652,27 @@ impl<W: StageElement> Stage<W> {
 
     /// Move `window`'s fit push and fill records by `by` when a neighbour's
     /// frame pushes it. The pre-fill size and the output stay.
-    pub fn translate_fit_and_fill<Q>(&mut self, window: &Q, by: Point<i32, Logical>)
+    pub fn translate_fit_and_fill<Q>(&mut self, window: &Q, by: Point<f64, Logical>)
     where
         W: PartialEq<Q>,
     {
         let Some(e) = self.entry_mut(window) else {
             return;
         };
+        let shift = |r: &SnapRect| SnapRect {
+            x_low: r.x_low + by.x,
+            x_high: r.x_high + by.x,
+            y_low: r.y_low + by.y,
+            y_high: r.y_high + by.y,
+        };
         if let Some(push) = &mut e.fit_push {
-            push.fitted = translate_rect(&push.fitted, by.x, by.y);
-            push.home = translate_rect(&push.home, by.x, by.y);
+            push.fitted = shift(&push.fitted);
+            push.home = shift(&push.home);
         }
         if let Some(fill) = &mut e.fill_saved {
-            fill.pre_fill_position += by;
-            fill.filled_at += by;
-            fill.viewport_bounds = translate_rect(&fill.viewport_bounds, by.x, by.y);
+            fill.pre_fill_position = fill.pre_fill_position.moved_by(by);
+            fill.filled_at = fill.filled_at.moved_by(by);
+            fill.viewport_bounds = shift(&fill.viewport_bounds);
         }
     }
 
@@ -689,12 +704,12 @@ impl<W: StageElement> Stage<W> {
     /// Set an entry's canvas position in place — no z-order change (unlike
     /// [`Self::map`], which raises). Used by suspend conversion to seat the
     /// stand-in at the recorded rect without disturbing its slot.
-    pub fn set_position<Q>(&mut self, window: &Q, position: Point<i32, Logical>)
+    pub fn set_position<Q>(&mut self, window: &Q, position: impl Into<CanvasLoc>)
     where
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.position = position;
+            e.position = position.into();
         }
     }
 
@@ -755,6 +770,11 @@ impl<W: StageElement> Stage<W> {
     /// windows: a dead window may linger in the focus history until its
     /// destroy handler runs.
     pub fn verify_invariants(&self) {
+        let whole = |loc: CanvasLoc| {
+            [loc.x(), loc.y()]
+                .iter()
+                .all(|v| v.is_finite() && v.fract() == 0.0)
+        };
         for (i, e) in self.entries.iter().enumerate() {
             assert!(
                 !self.entries[i + 1..].iter().any(|o| o.window == e.window),
@@ -763,6 +783,11 @@ impl<W: StageElement> Stage<W> {
             assert!(
                 !self.entries[i + 1..].iter().any(|o| o.id == e.id),
                 "duplicate element id"
+            );
+            assert!(
+                whole(e.position),
+                "window position {:?} is not whole and finite",
+                e.position
             );
         }
 
@@ -796,6 +821,10 @@ impl<W: StageElement> Stage<W> {
                 "fullscreen window on {output} has empty saved geometry"
             );
             assert!(
+                whole(fs.saved_location),
+                "fullscreen window on {output} has a saved location that is not whole and finite"
+            );
+            assert!(
                 !seen_fullscreen.contains(&&fs.window),
                 "window fullscreen on more than one output"
             );
@@ -821,6 +850,10 @@ impl<W: StageElement> Stage<W> {
                     saved.viewport_bounds.x_high > saved.viewport_bounds.x_low
                         && saved.viewport_bounds.y_high > saved.viewport_bounds.y_low,
                     "fill window has an empty saved viewport rect"
+                );
+                assert!(
+                    whole(saved.pre_fill_position) && whole(saved.filled_at),
+                    "fill window has a saved position that is not whole and finite"
                 );
             }
             if e.pinned.is_some() {

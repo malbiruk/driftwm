@@ -601,7 +601,7 @@ impl DriftWm {
         for (window, saved) in windows.iter().zip(saved_live) {
             let has_focus = focused.as_ref() == Some(window);
             if let Some(s) = window.suspended() {
-                let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
+                let loc = self.stage.position_of_i32(window).unwrap_or_default() + offset(window);
                 let mut entry = suspended_entry(s, loc, self.suspended_chrome());
                 // `pending_focus` is `None` whenever anything holds focus, so
                 // the two sources can never flag two entries.
@@ -764,7 +764,7 @@ impl DriftWm {
             .and_then(|s| self.find_fullscreen_output_for_surface(&s))
             && let Some(entry) = self.stage.fullscreen_on(&output.name())
         {
-            return (entry.saved_location, entry.saved_size);
+            return (entry.saved_location.to_i32_compat(), entry.saved_size);
         }
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(output) = self.output_by_name(&site.output)
@@ -778,7 +778,7 @@ impl DriftWm {
                 .to_i32_round();
             return (canvas, window.geometry().size);
         }
-        let loc = self.stage.position_of(window).unwrap_or_default();
+        let loc = self.stage.position_of_i32(window).unwrap_or_default();
         (loc, window.geometry().size)
     }
 

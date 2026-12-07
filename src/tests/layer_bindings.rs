@@ -381,7 +381,7 @@ fn an_on_window_binding_does_not_fire_over_a_bar_covering_a_window() {
         Some(window.clone()),
         "precondition: the hidden window is the focused one"
     );
-    let before = f.state().stage.position_of(&window).expect("staged");
+    let before = f.state().stage.position_of_i32(&window).expect("staged");
 
     key_press(&mut f, KEY_LEFTALT);
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
@@ -398,7 +398,7 @@ fn an_on_window_binding_does_not_fire_over_a_bar_covering_a_window() {
     release(&mut f, &FakeDevice::mouse(), BTN_MIDDLE);
 
     assert_eq!(
-        f.state().stage.position_of(&window).expect("staged"),
+        f.state().stage.position_of_i32(&window).expect("staged"),
         before,
         "alt+left is an on-window binding, so it must not move the window under the bar"
     );

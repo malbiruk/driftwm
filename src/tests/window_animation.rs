@@ -203,7 +203,7 @@ fn open_entry_appears_on_first_sized_commit() {
         "a fresh map is an open entry, not a geometry chase"
     );
 
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     let v = f.state().animated_visual(eid, loc, size);
     assert_eq!(v.alpha, 0.0, "the open fade starts fully transparent");
@@ -242,7 +242,7 @@ fn open_is_suppressed_for_an_adopted_window() {
             .is_some(),
         "an adopted window gets a geometry hold, not an open scale+fade"
     );
-    let loc = f.state().stage.position_of(&adopted).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&adopted).unwrap().to_f64();
     let size = adopted.geometry().size.to_f64();
     assert_eq!(
         f.state().animated_visual(eid, loc, size).alpha,
@@ -275,7 +275,7 @@ fn a_second_action_mid_flight_keeps_the_visual_path_continuous() {
         .animate_window_move_from(&window, Point::from((400, 300)), None);
 
     let continuous_tick = |f: &mut Fixture| {
-        let target = f.state().stage.position_of(&window).unwrap().to_f64();
+        let target = f.state().stage.position_of_i32(&window).unwrap().to_f64();
         let before = f
             .state()
             .window_animations
@@ -477,7 +477,7 @@ fn an_unacked_request_is_bounded_by_both_deadlines() {
 
     let committed = window.geometry().size;
     let bigger = Size::from((committed.w + 300, committed.h + 300));
-    let seed = f.state().stage.position_of(&window).unwrap().to_f64();
+    let seed = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     f.state().animate_window_geometry(&window, bigger, None);
     f.state()
         .map_window(window.clone(), Point::from((700, 300)), false);
@@ -1490,7 +1490,7 @@ fn unfill_animates_straight_to_the_restored_rect() {
         .map_window(window.clone(), Point::from((600, 400)), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
-    let restored_pos = f.state().stage.position_of(&window).unwrap();
+    let restored_pos = f.state().stage.position_of_i32(&window).unwrap();
 
     // Fill, let the client catch up, and drain the fill animation.
     f.state().fill_window(&window);
@@ -1498,14 +1498,14 @@ fn unfill_animates_straight_to_the_restored_rect() {
     super::adopt_last_configure(&mut f, id, &surface);
     f.double_roundtrip(id);
     tick_until_settled(&mut f);
-    let fill_pos = f.state().stage.position_of(&window).unwrap();
+    let fill_pos = f.state().stage.position_of_i32(&window).unwrap();
     let fill_size = window.geometry().size;
     assert_ne!(fill_pos, restored_pos, "the fill moved the window");
 
     f.state().unfill_window(&window);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(restored_pos),
         "unfill applies the restored position immediately, so the chase has one \
          target — not the fill position with a deferred jump"
@@ -1558,7 +1558,7 @@ fn adoption_holds_the_adopted_rect_until_the_client_catches_up() {
 
     let adopted = window_by_app_id(&mut f, "myapp").expect("the window adopted the slot");
     let eid = element_id(&mut f, &adopted);
-    let pos = f.state().stage.position_of(&adopted).unwrap();
+    let pos = f.state().stage.position_of_i32(&adopted).unwrap();
 
     let visual = f
         .state()
@@ -1628,7 +1628,7 @@ fn a_growing_resize_freezes_rather_than_magnifying() {
 
     // Frozen at the seed: same size as before the action, and drawn 1:1.
     let committed = window.geometry().size.to_f64();
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let v = f.state().animated_visual(eid, loc, committed);
     assert!(
         f.state().window_animations.start_held(eid),
@@ -1707,7 +1707,7 @@ fn the_hold_deadline_release_stays_capped() {
     // back toward the live size.
     let after_endpoint = after_start + PAST_HOLD;
     let committed = window.geometry().size.to_f64();
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let mut released = false;
     for _ in 0..MAX_TICKS {
         if !f.state().window_animations.is_active() {
@@ -1764,7 +1764,7 @@ fn a_position_only_retarget_keeps_a_frozen_resize_frozen() {
     let generation = f.state().window_animations.generation_of(eid);
 
     // Nudge it while frozen.
-    let from = f.state().stage.position_of(&window).unwrap();
+    let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
     f.state().animate_window_move_from(&window, from, None);
@@ -1816,7 +1816,7 @@ fn repeated_nudges_never_extend_a_freeze() {
     // Key repeat: a nudge every 50ms as the clock walks toward the deadline.
     for step in 1..=4 {
         let now = base + Duration::from_millis(50 * step);
-        let from = f.state().stage.position_of(&window).unwrap();
+        let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
             .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
         f.state().animate_window_move_from(&window, from, None);
@@ -1878,7 +1878,7 @@ fn repeated_nudges_never_extend_an_endpoint_hold() {
     // Key repeat: a nudge every 100ms, each re-converging on the requested rect.
     for step in 1..=4 {
         let now = parked + Duration::from_millis(100 * step);
-        let from = f.state().stage.position_of(&window).unwrap();
+        let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
             .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
         f.state().animate_window_move_from(&window, from, None);
@@ -1931,7 +1931,7 @@ fn a_position_only_retarget_keeps_an_adopted_slot_stretching() {
 
     let adopted = window_by_app_id(&mut f, "myapp").expect("adopted the slot");
     let eid = element_id(&mut f, &adopted);
-    let from = f.state().stage.position_of(&adopted).unwrap();
+    let from = f.state().stage.position_of_i32(&adopted).unwrap();
 
     // Slide it while the slot hold is still outstanding.
     f.state()
@@ -1939,7 +1939,7 @@ fn a_position_only_retarget_keeps_an_adopted_slot_stretching() {
     f.state().animate_window_move_from(&adopted, from, None);
 
     let committed = adopted.geometry().size.to_f64();
-    let loc = f.state().stage.position_of(&adopted).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&adopted).unwrap().to_f64();
     let v = f.state().animated_visual(eid, loc, committed);
     assert!(
         !v.cap_content,
@@ -2007,7 +2007,7 @@ fn a_late_commit_after_the_deadline_clears_staleness() {
     f.state().tick_window_animations_at(TICK, after_endpoint);
     f.state().tick_window_animations_at(TICK, after_endpoint);
     let committed = window.geometry().size.to_f64();
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let released = f
         .state()
         .window_animations
@@ -2171,7 +2171,7 @@ fn a_frozen_resize_renders_uncapped_at_its_seed_ratio() {
 
     // A seed twice the committed size, as a fullscreen enter at zoom 2 produces.
     let committed = window.geometry().size.to_f64();
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let seed = Rectangle::new(loc, Size::from((committed.w * 2.0, committed.h * 2.0)));
     f.state().begin_geometry_animation_seeded(
         &window,
@@ -2288,7 +2288,7 @@ fn a_frozen_fullscreen_exit_keeps_its_fullscreen_chrome() {
         "but the picture on screen is still the fullscreen one, so no chrome"
     );
 
-    let from = f.state().stage.position_of(&window).unwrap();
+    let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
     f.state().animate_window_move_from(&window, from, None);
@@ -2341,7 +2341,7 @@ fn a_nudge_mid_shrink_does_not_re_fade_the_chrome() {
          ({before})"
     );
 
-    let from = f.state().stage.position_of(&window).unwrap();
+    let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), Point::from((from.x + 100, from.y)), false);
     f.state().animate_window_move_from(&window, from, None);
@@ -4065,7 +4065,7 @@ fn a_resize_drag_ends_the_entry_it_fights() {
     );
 
     // The user grabs the right edge before it lands.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let grab_at = Point::from((pos.x as f64 + 390.0, pos.y as f64 + 150.0));
     assert!(f.state().try_start_gesture_resize(grab_at, false));
     assert_eq!(
@@ -4134,7 +4134,7 @@ fn a_stand_in_drag_ends_the_entry_it_fights() {
         "the first moving motion ended the slide it was fighting"
     );
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((960, 220))),
         "and the stand-in tracks the finger from its stage position"
     );
@@ -4164,7 +4164,7 @@ fn a_drag_interrupting_a_fit_still_lands_its_parked_pan() {
     );
 
     // The user drags the window inside the freeze.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let grab_at = Point::from((pos.x as f64 + 100.0, pos.y as f64 + 100.0));
     assert!(f.state().try_start_gesture_move(grab_at, false));
     motion(&mut f, grab_at + Point::from((50.0, 20.0)));
@@ -4206,7 +4206,7 @@ fn a_fit_lands_its_parked_pan_on_a_commit_under_a_grab_on_its_own_window() {
         "precondition: the fit parked its pan behind the freeze"
     );
 
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let grab_at = Point::from((pos.x as f64 + 100.0, pos.y as f64 + 100.0));
     assert!(f.state().try_start_gesture_move(grab_at, false));
     assert!(
@@ -4442,7 +4442,7 @@ fn a_move_motion_that_does_not_move_the_window_leaves_the_entry_alone() {
 
     motion(&mut f, grab_at + Point::from((0.4, 0.4)));
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((900, 200))),
         "precondition: sub-pixel motion truncates back to the same position"
     );
@@ -4485,7 +4485,7 @@ fn a_resize_motion_that_does_not_resize_the_window_leaves_the_entry_alone() {
         "precondition: the nudge armed a chase"
     );
 
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let grab_at = Point::from((pos.x as f64 + 390.0, pos.y as f64 + 150.0));
     assert!(f.state().try_start_gesture_resize(grab_at, false));
 
@@ -4552,7 +4552,7 @@ fn a_cluster_drag_ends_the_entry_a_member_fights() {
 
     motion(&mut f, grab_at + Point::from((100.0, 50.0)));
     assert_eq!(
-        f.state().stage.position_of(&member),
+        f.state().stage.position_of_i32(&member),
         Some(Point::from((900 + gap, 350))),
         "precondition: the drag repositioned the member"
     );
@@ -4608,7 +4608,7 @@ fn a_cluster_resize_ends_the_entry_a_shifted_member_fights() {
 
     motion(&mut f, grab_at + Point::from((100.0, 0.0)));
     assert_eq!(
-        f.state().stage.position_of(&member),
+        f.state().stage.position_of_i32(&member),
         Some(Point::from((900 + gap, 300))),
         "precondition: the cascade shifted the member"
     );
@@ -4672,7 +4672,7 @@ fn parked_follower(f: &mut Fixture) -> ParkedFollower {
         "precondition: the primary's resize froze it"
     );
 
-    let seed = f.state().stage.position_of(&follower).unwrap();
+    let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state()
         .map_window(follower.clone(), Point::from((1200, 300)), false);
     f.state()
@@ -4715,7 +4715,7 @@ fn a_snapped_fits_pushed_neighbour_waits_for_the_fitting_windows_freeze() {
     let neid = element_id(&mut f, &neighbour);
     tick_until_settled(&mut f);
 
-    let pre_shift = f.state().stage.position_of(&neighbour).unwrap();
+    let pre_shift = f.state().stage.position_of_i32(&neighbour).unwrap();
 
     f.state().fit_window_snapped(&primary);
     assert!(
@@ -4772,7 +4772,7 @@ fn an_unfits_pushed_neighbour_waits_for_the_unfitting_windows_freeze() {
         "precondition: the primary is fit"
     );
 
-    let fit_pos = f.state().stage.position_of(&primary).unwrap();
+    let fit_pos = f.state().stage.position_of_i32(&primary).unwrap();
     let fit_size = primary.geometry().size;
     map_window(&mut f, id, "neighbour", (300, 300));
     let neighbour = window_by_app_id(&mut f, "neighbour").unwrap();
@@ -4784,7 +4784,7 @@ fn an_unfits_pushed_neighbour_waits_for_the_unfitting_windows_freeze() {
     let neid = element_id(&mut f, &neighbour);
     tick_until_settled(&mut f);
 
-    let pre_shift = f.state().stage.position_of(&neighbour).unwrap();
+    let pre_shift = f.state().stage.position_of_i32(&neighbour).unwrap();
 
     f.state().unfit_window_snapped(&primary);
     assert!(
@@ -4943,7 +4943,7 @@ fn a_parked_follower_keeps_fading_in() {
     f.state()
         .map_window(follower.clone(), Point::from((900, 300)), false);
     let feid = element_id(&mut f, &follower);
-    let seed = f.state().stage.position_of(&follower).unwrap();
+    let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state()
         .map_window(follower.clone(), Point::from((1200, 300)), false);
     f.state()
@@ -5005,7 +5005,7 @@ fn a_follower_advances_immediately_when_the_named_entry_never_freezes() {
     let feid = element_id(&mut f, &follower);
     tick_until_settled(&mut f);
 
-    let seed = f.state().stage.position_of(&follower).unwrap();
+    let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state()
         .map_window(follower.clone(), Point::from((1200, 300)), false);
     f.state()
@@ -5292,7 +5292,7 @@ fn a_snapped_fit_slides_a_stand_in_cluster_member_and_lands_it_at_its_stage_posi
     );
     let element = standin_element(&mut f, sid);
     let neid = f.state().stage.id_of(&element).unwrap();
-    let pre_shift = f.state().stage.position_of(&element).unwrap();
+    let pre_shift = f.state().stage.position_of_i32(&element).unwrap();
 
     f.state().fit_window_snapped(&primary);
     assert!(
@@ -5316,7 +5316,7 @@ fn a_snapped_fit_slides_a_stand_in_cluster_member_and_lands_it_at_its_stage_posi
     super::adopt_last_configure(&mut f, id, &psurface);
     tick_until_settled(&mut f);
 
-    let final_pos = f.state().stage.position_of(&element).unwrap();
+    let final_pos = f.state().stage.position_of_i32(&element).unwrap();
     assert_ne!(
         final_pos, pre_shift,
         "precondition: the shift actually pushed it"
@@ -5534,7 +5534,7 @@ fn pinning_at_zoom_half_grows_from_the_pre_toggle_rect_to_the_pin_site() {
         .state()
         .with_output_state(|os| (os.camera, os.zoom))
         .unwrap();
-    let canvas_loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let canvas_loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let canvas_size = window.geometry().size.to_f64();
     let pre_toggle = Rectangle::new(
         Point::from((
@@ -5660,7 +5660,7 @@ fn pin_toggle_at_zoom_one_is_visually_a_no_op() {
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
 
-    let canvas_loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let canvas_loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
 
     f.state().execute_action(&Action::TogglePinToScreen);
     assert!(f.state().is_pinned(&window), "the window pinned");
@@ -5845,7 +5845,7 @@ fn a_window_that_opens_into_fullscreen_never_reports_the_output_visually_fullscr
         f.state().window_animations.start_held(eid),
         "frozen, waiting for the fullscreen-sized commit"
     );
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert_eq!(
         f.state().animated_visual(eid, loc, size).alpha,
@@ -5868,7 +5868,7 @@ fn a_window_that_opens_into_fullscreen_never_reports_the_output_visually_fullscr
         f.state().is_output_visually_fullscreen(&output),
         "only once the fade lands"
     );
-    let final_loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let final_loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let final_size = window.geometry().size.to_f64();
     assert_eq!(
         f.state().animated_visual(eid, final_loc, final_size).alpha,
@@ -5982,7 +5982,7 @@ fn a_window_mapped_already_at_output_size_fades_in_without_freezing() {
     );
     // Not held, so — unlike a frozen entry — this one actually advances.
     f.state().tick_window_animations(TICK);
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert!(
         f.state().animated_visual(eid, loc, size).alpha > 0.0,
@@ -6015,12 +6015,12 @@ fn a_client_that_self_maximizes_during_map_fades_in_at_the_fit_rect() {
         .window_animations
         .geometry_visual_rect(eid)
         .unwrap();
-    let fit_loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let fit_loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     assert_eq!(
         seeded.loc, fit_loc,
         "seeded already at the fit's destination, not the placement rect"
     );
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert_eq!(
         f.state().animated_visual(eid, loc, size).alpha,
@@ -6031,7 +6031,7 @@ fn a_client_that_self_maximizes_during_map_fades_in_at_the_fit_rect() {
     super::adopt_last_configure(&mut f, id, &surface);
     tick_until_settled(&mut f);
     assert!(f.state().stage.is_fit(&window));
-    let final_loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let final_loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let final_size = window.geometry().size.to_f64();
     let settled = f.state().animated_visual(eid, final_loc, final_size);
     assert_eq!(settled.alpha, 1.0, "fully faded in");
@@ -6058,7 +6058,7 @@ fn an_open_into_fullscreen_fade_degrades_at_the_start_hold_deadline_if_never_ack
         f.state().window_animations.start_held(eid),
         "still frozen, nothing acked"
     );
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert_eq!(
         f.state().animated_visual(eid, loc, size).alpha,
@@ -6100,7 +6100,7 @@ fn a_window_fullscreened_mid_open_keeps_its_grow_leg() {
     for _ in 0..5 {
         f.state().tick_window_animations(TICK);
     }
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     let mid_open = f.state().animated_visual(eid, loc, size);
     assert!(
@@ -6148,7 +6148,7 @@ fn a_fullscreen_enter_over_a_drawn_open_fade_hands_its_chrome_over() {
     for _ in 0..5 {
         f.state().tick_window_animations(TICK);
     }
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert!(
         f.state().animated_visual(eid, loc, size).alpha < 1.0,
@@ -6203,7 +6203,7 @@ fn an_inherited_open_fade_clears_when_it_lands() {
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
     let eid = element_id(&mut f, &window);
-    let from = f.state().stage.position_of(&window).unwrap();
+    let from = f.state().stage.position_of_i32(&window).unwrap();
 
     // Part-way through the open fade, before it has landed.
     for _ in 0..3 {
@@ -6221,7 +6221,7 @@ fn an_inherited_open_fade_clears_when_it_lands() {
         f.state().window_animations.has_open_fade(eid),
         "the chase took the open fade over instead of destroying it"
     );
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert!(
         f.state().animated_visual(eid, loc, size).alpha < 1.0,
@@ -6315,7 +6315,7 @@ fn a_fullscreen_exit_mid_open_fade_stamps_no_cover() {
 
     super::adopt_last_configure(&mut f, id, &surface);
     f.state().tick_window_animations(TICK);
-    let loc = f.state().stage.position_of(&window).unwrap().to_f64();
+    let loc = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let size = window.geometry().size.to_f64();
     assert!(
         f.state().animated_visual(eid, loc, size).alpha < 1.0,

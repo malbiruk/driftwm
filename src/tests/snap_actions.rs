@@ -1309,7 +1309,7 @@ fn a_stand_in_resizes_and_moves_to_snap_like_a_client() {
     // side.
     act(&mut f, Action::MoveToSnap(Direction::Right));
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((1412, 100))),
         "the stand-in's bar sits above its body, so the horizontal stop is a client's"
     );
@@ -1403,7 +1403,7 @@ fn a_stand_in_moves_down_by_its_frame_and_lands_its_body_below_the_bar() {
     // Frame 75..400 (a 25 px bar) docks its bottom at 988: origin 663, body
     // 25 lower.
     assert_eq!(
-        f.state().stage.position_of(&elem),
+        f.state().stage.position_of_i32(&elem),
         Some(Point::from((100, 688)))
     );
 

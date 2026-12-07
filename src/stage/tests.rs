@@ -2,13 +2,14 @@ use smithay::utils::{Point, Size};
 
 use super::mock::TestWindow;
 use super::{ElementId, FitPush, PinnedSite, Stage, StageElement, subtree_raise_order};
+use crate::canvas::CanvasLoc;
 use crate::layout::snap::SnapRect;
 
 fn stage_with(n: u64) -> (Stage<TestWindow>, Vec<TestWindow>) {
     let mut stage = Stage::new();
     let windows: Vec<TestWindow> = (0..n).map(TestWindow::new).collect();
     for (i, w) in windows.iter().enumerate() {
-        stage.map(w.clone(), Point::from((i as i32 * 10, 0)));
+        stage.map(w.clone(), (i as i32 * 10, 0));
     }
     (stage, windows)
 }
@@ -29,9 +30,12 @@ fn map_inserts_on_top_and_remap_raises() {
     let (mut stage, windows) = stage_with(3);
     assert_eq!(z_labels(&stage), vec![0, 1, 2]);
 
-    stage.map(windows[0].clone(), Point::from((50, 50)));
+    stage.map(windows[0].clone(), (50, 50));
     assert_eq!(z_labels(&stage), vec![1, 2, 0]);
-    assert_eq!(stage.position_of(&windows[0]), Some(Point::from((50, 50))));
+    assert_eq!(
+        stage.position_of(&windows[0]),
+        Some(CanvasLoc::from((50, 50)))
+    );
     stage.verify_invariants();
 }
 
@@ -41,15 +45,18 @@ fn remapping_a_widget_raises_it_among_the_widgets_only() {
     windows[0].set_widget(true);
     windows[1].set_widget(true);
 
-    stage.map(windows[0].clone(), Point::from((50, 50)));
+    stage.map(windows[0].clone(), (50, 50));
     assert_eq!(
         z_labels(&stage),
         vec![1, 0, 2, 3],
         "past the widget above it, and no further than the first window"
     );
-    assert_eq!(stage.position_of(&windows[0]), Some(Point::from((50, 50))));
+    assert_eq!(
+        stage.position_of(&windows[0]),
+        Some(CanvasLoc::from((50, 50)))
+    );
 
-    stage.map(windows[2].clone(), Point::from((60, 60)));
+    stage.map(windows[2].clone(), (60, 60));
     assert_eq!(
         z_labels(&stage),
         vec![1, 0, 3, 2],
@@ -98,10 +105,10 @@ fn map_assigns_stable_unique_ids() {
     assert_ne!(id0, id1);
 
     // Remapping keeps the id; a fresh window gets a new one.
-    stage.map(windows[0].clone(), Point::from((5, 5)));
+    stage.map(windows[0].clone(), (5, 5));
     assert_eq!(stage.id_of(&windows[0]), Some(id0));
     let w = TestWindow::new(99);
-    stage.map(w.clone(), Point::from((0, 0)));
+    stage.map(w.clone(), (0, 0));
     assert!(stage.id_of(&w).unwrap() > id1);
 }
 
@@ -117,14 +124,14 @@ fn window_by_id_looks_up_by_stable_id() {
 
     // Ids survive a raise and a re-map (position change).
     stage.raise(&windows[0]);
-    stage.map(windows[1].clone(), Point::from((7, 7)));
+    stage.map(windows[1].clone(), (7, 7));
     assert_eq!(stage.window_by_id(id0), Some(&windows[0]));
     assert_eq!(stage.window_by_id(id1), Some(&windows[1]));
 
     // A remapped window (removed, then mapped again) gets a fresh id, and the
     // old id no longer resolves.
     stage.remove(&windows[0]);
-    stage.map(windows[0].clone(), Point::from((0, 0)));
+    stage.map(windows[0].clone(), (0, 0));
     let new_id = stage.id_of(&windows[0]).unwrap();
     assert_ne!(new_id, id0);
     assert_eq!(stage.window_by_id(id0), None);
@@ -156,7 +163,7 @@ fn remove_purges_everywhere_and_clamps_cycle() {
     stage.set_fullscreen(
         "DP-1",
         windows[0].clone(),
-        Point::from((0, 0)),
+        CanvasLoc::from((0, 0)),
         Size::from((100, 100)),
     );
     stage.remove(&windows[0]);
@@ -266,7 +273,7 @@ fn cycle_skips_fullscreen_windows() {
     stage.set_fullscreen(
         "DP-1",
         windows[1].clone(),
-        Point::from((0, 0)),
+        CanvasLoc::from((0, 0)),
         Size::from((100, 100)),
     );
     let target = cycle_step(&mut stage, false).unwrap();
@@ -282,13 +289,13 @@ fn cycle_all_fullscreen_yields_none() {
     stage.set_fullscreen(
         "DP-1",
         windows[0].clone(),
-        Point::from((0, 0)),
+        CanvasLoc::from((0, 0)),
         Size::from((100, 100)),
     );
     stage.set_fullscreen(
         "DP-2",
         windows[1].clone(),
-        Point::from((0, 0)),
+        CanvasLoc::from((0, 0)),
         Size::from((100, 100)),
     );
     assert!(cycle_step(&mut stage, false).is_none());
@@ -366,7 +373,7 @@ fn enforce_stacking_pushes_widgets_down_and_fullscreen_up() {
     stage.set_fullscreen(
         "DP-1",
         windows[1].clone(),
-        Point::from((0, 0)),
+        CanvasLoc::from((0, 0)),
         Size::from((100, 100)),
     );
 
@@ -444,7 +451,7 @@ fn fullscreen_round_trip() {
     stage.set_fullscreen(
         "DP-1",
         w.clone(),
-        Point::from((10, 20)),
+        CanvasLoc::from((10, 20)),
         Size::from((640, 480)),
     );
 
@@ -456,7 +463,7 @@ fn fullscreen_round_trip() {
 
     let entry = stage.take_fullscreen("DP-1").unwrap();
     assert_eq!(entry.window, *w);
-    assert_eq!(entry.saved_location, Point::from((10, 20)));
+    assert_eq!(entry.saved_location, CanvasLoc::from((10, 20)));
     assert_eq!(entry.saved_size, Size::from((640, 480)));
     assert!(!stage.has_fullscreen());
 }
@@ -490,7 +497,7 @@ fn replace_preserves_index_id_and_entry_state() {
     assert_eq!(z_labels(&stage), vec![0, 99, 2]);
     assert_eq!(stage.id_of(&new), Some(id));
     assert!(!stage.contains(old));
-    assert_eq!(stage.position_of(&new), Some(Point::from((10, 0))));
+    assert_eq!(stage.position_of(&new), Some(CanvasLoc::from((10, 0))));
     assert_eq!(stage.restore_size(&new), Some(Size::from((640, 480))));
     assert!(stage.is_fit(&new));
     stage.verify_invariants();
@@ -533,7 +540,7 @@ fn adoption_compound_keeps_slot_and_discards_fresh_id() {
     let id = stage.id_of(&suspended).unwrap();
 
     let fresh = TestWindow::new(10);
-    stage.map(fresh.clone(), Point::from((500, 500)));
+    stage.map(fresh.clone(), (500, 500));
     let fresh_id = stage.id_of(&fresh).unwrap();
 
     stage.remove(&fresh);
@@ -543,7 +550,7 @@ fn adoption_compound_keeps_slot_and_discards_fresh_id() {
     // fresh entry's id is gone for good (ids are never reused).
     assert_eq!(z_labels(&stage), vec![0, 10, 2]);
     assert_eq!(stage.id_of(&fresh), Some(id));
-    assert_eq!(stage.position_of(&fresh), Some(Point::from((10, 0))));
+    assert_eq!(stage.position_of(&fresh), Some(CanvasLoc::from((10, 0))));
     assert_eq!(stage.window_by_id(fresh_id), None);
     stage.verify_invariants();
 }
@@ -608,6 +615,7 @@ mod harness {
     use smithay::utils::{Logical, Point, Size};
     use std::collections::{HashMap, HashSet};
 
+    use crate::canvas::CanvasLoc;
     use crate::layout::auto_placement::{Rect, place_auto};
     use crate::layout::cluster::{self, ResizeClassification, Side};
     use crate::layout::snap::SnapRect;
@@ -796,10 +804,10 @@ mod harness {
         let pos = stage.position_of(w)?;
         let size = StageElement::size(w);
         Some(SnapRect {
-            x_low: pos.x as f64,
-            x_high: (pos.x + size.w) as f64,
-            y_low: pos.y as f64,
-            y_high: (pos.y + size.h) as f64,
+            x_low: pos.x(),
+            x_high: pos.x() + size.w as f64,
+            y_low: pos.y(),
+            y_high: pos.y() + size.h as f64,
         })
     }
 
@@ -1088,8 +1096,8 @@ mod harness {
                 let size = StageElement::size(win);
                 let idx = rects.len();
                 rects.push(Rect {
-                    x: pos.x as f64,
-                    y: pos.y as f64,
+                    x: pos.x(),
+                    y: pos.y(),
                     w: size.w as f64,
                     h: size.h as f64,
                 });
@@ -1105,10 +1113,10 @@ mod harness {
                     eligible_rects.push((
                         win.clone(),
                         SnapRect {
-                            x_low: pos.x as f64,
-                            x_high: (pos.x + size.w) as f64,
-                            y_low: pos.y as f64,
-                            y_high: (pos.y + size.h) as f64,
+                            x_low: pos.x(),
+                            x_high: pos.x() + size.w as f64,
+                            y_low: pos.y(),
+                            y_high: pos.y() + size.h as f64,
                         },
                     ));
                 }
@@ -1171,7 +1179,7 @@ mod harness {
                     win.set_size(Size::from((*w, *h)));
                     // new_toplevel: map + raise + enforce; focus comes later
                     // (first commit), modeled by RaiseAndFocus ops.
-                    self.stage.map(win.clone(), Point::from((*x, *y)));
+                    self.stage.map(win.clone(), (*x, *y));
                     self.stage.raise(&win);
                     self.stage.enforce_stacking();
                     self.windows.push(win);
@@ -1183,7 +1191,7 @@ mod harness {
                     self.next_label += 1;
                     win.set_size(Size::from((*w, *h)));
                     let pos = self.auto_place(*w, *h, *vx, *vy);
-                    self.stage.map(win.clone(), Point::from(pos));
+                    self.stage.map(win.clone(), pos);
                     self.stage.raise(&win);
                     self.stage.enforce_stacking();
                     self.windows.push(win);
@@ -1292,7 +1300,7 @@ mod harness {
                     let fresh = TestWindow::new(self.next_label);
                     self.next_label += 1;
                     fresh.set_size(StageElement::size(&target));
-                    self.stage.map(fresh.clone(), Point::from((0, 0)));
+                    self.stage.map(fresh.clone(), (0, 0));
                     self.stage.raise(&fresh);
                     self.stage.enforce_stacking();
                     let fresh_id = self.stage.id_of(&fresh).unwrap();
@@ -1482,7 +1490,7 @@ mod harness {
                             (anchor_rect.y_low - GAP) as i32 - size.h,
                         ),
                     };
-                    self.stage.map(w, Point::from(pos));
+                    self.stage.map(w, pos);
                 }
                 Op::Cycle { backward } => {
                     let focused = self.focused.clone();
@@ -1535,7 +1543,7 @@ mod harness {
                     self.stage
                         .set_fullscreen(&key, w.clone(), saved_location, saved_size);
                     w.enter_fullscreen_configure(Size::from((1920, 1080)));
-                    self.stage.map(w.clone(), Point::from((0, 0)));
+                    self.stage.map(w.clone(), (0, 0));
                     self.stage.raise(&w);
                     self.stage.enforce_stacking();
                 }
@@ -1719,7 +1727,7 @@ mod harness {
                     };
                     let rects = snap_rects(&self.stage);
                     let component = cluster::cluster_of(&w, &rects, GAP);
-                    let members: Vec<(TestWindow, Point<i32, Logical>)> = component
+                    let members: Vec<(TestWindow, Point<f64, Logical>)> = component
                         .iter()
                         .filter(|m| *m != &w)
                         .filter_map(|m| {
@@ -1732,7 +1740,7 @@ mod harness {
                     // Members first, primary last — it stays on top of its
                     // own cluster (move_grab's ordering invariant).
                     for (m, off) in &members {
-                        self.stage.map(m.clone(), new_loc + *off);
+                        self.stage.map(m.clone(), new_loc.moved_by(*off));
                     }
                     self.stage.map(w.clone(), new_loc);
 
@@ -1829,7 +1837,7 @@ mod harness {
                 }
             }
 
-            let members: Vec<(TestWindow, Point<i32, Logical>, SnapRect)> = full
+            let members: Vec<(TestWindow, CanvasLoc, SnapRect)> = full
                 .iter()
                 .filter(|m| *m != &w)
                 .filter_map(|m| {

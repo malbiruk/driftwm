@@ -4,6 +4,7 @@
 //! `decoration` rule wears, so most scenarios compare against a reference
 //! window opened that way.
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::{
     Action, BTN_LEFT, DecorationMode, applied_rule, effective_corner_radius,
     effective_decoration_mode, effective_shadow_enabled,
@@ -72,7 +73,7 @@ fn look(f: &mut Fixture, window: &Window) -> Look {
         &decorations.default_mode,
     );
     let chrome = state.element_chrome(window);
-    let loc = state.stage.position_of(window).expect("staged");
+    let loc = state.stage.position_of_i32(window).expect("staged");
     let size = window.geometry().size;
     let frame_insets = state
         .snap_rect_for(&StageWindow::Client(window.clone()))
@@ -537,7 +538,7 @@ fn map_frame_at(
 /// Move `window` so its frame's top-left lands at `corner`.
 fn place_frame_at(f: &mut Fixture, window: &Window, corner: impl FnOnce(&SnapRect) -> (f64, f64)) {
     let rect = frame(f, window);
-    let loc = f.state().stage.position_of(window).unwrap();
+    let loc = f.state().stage.position_of_i32(window).unwrap();
     let (x, y) = corner(&rect);
     let to = Point::from((
         loc.x + (x - rect.x_low) as i32,
@@ -583,7 +584,7 @@ fn assert_neighbour_follows(
 ) {
     let content = |f: &mut Fixture| {
         (
-            f.state().stage.position_of(primary),
+            f.state().stage.position_of_i32(primary),
             primary.geometry().size,
         )
     };
@@ -633,15 +634,15 @@ fn a_toggle_during_a_drag_does_nothing_and_works_after_the_release() {
     let state = |f: &mut Fixture| {
         (
             look(f, &primary),
-            f.state().stage.position_of(&primary),
-            f.state().stage.position_of(&neighbour),
+            f.state().stage.position_of_i32(&primary),
+            f.state().stage.position_of_i32(&neighbour),
         )
     };
     focus(&mut f, &primary);
     // Bring the pair on screen for the pointer to reach.
     f.state().execute_action(&Action::CenterWindow);
     settle(&mut f);
-    let loc = f.state().stage.position_of(&primary).unwrap();
+    let loc = f.state().stage.position_of_i32(&primary).unwrap();
     let on_primary = Point::from((f64::from(loc.x + 200), f64::from(loc.y + 150)));
     let mouse = FakeDevice::mouse();
     pointer_to(&mut f, &mouse, on_primary);
@@ -733,13 +734,13 @@ fn p_docked_below_w() -> (Fixture, ClientId, ClientSurface, Window, Window) {
 fn a_neighbour_above_follows_a_bar_the_window_gains() {
     let (mut f, _, _, w, p) = p_docked_below_w();
     focus(&mut f, &p);
-    let before = f.state().stage.position_of(&w);
+    let before = f.state().stage.position_of_i32(&w);
 
     toggle(&mut f, &DecorationMode::Server);
     tick_until_settled(&mut f);
 
     assert_eq!(look(&mut f, &p), reference(&DecorationMode::Server));
-    assert_ne!(f.state().stage.position_of(&w), before, "pushed up");
+    assert_ne!(f.state().stage.position_of_i32(&w), before, "pushed up");
     assert_docked(&mut f, &w, &p, "after");
 }
 
@@ -829,8 +830,9 @@ fn unfilling_a_pushed_neighbour_restores_its_size_where_the_push_left_it() {
 
     act_and_settle(&mut s.f, s.id, &s.w_surface, &Action::FillWindow);
 
+    let at = window_position(&mut s.f, &s.w);
     assert_eq!(
-        (window_position(&mut s.f, &s.w), s.w.geometry().size),
+        (CanvasLoc::from((at.x, at.y)), s.w.geometry().size),
         (
             s.filled.pre_fill_position + s.pushed_by,
             s.filled.pre_fill_size
@@ -1080,11 +1082,11 @@ fn n_docked_above(
     tick_until_settled(&mut f);
     assert_docked(&mut f, &p, &n, "precondition");
     if toggled {
-        let before = f.state().stage.position_of(&n);
+        let before = f.state().stage.position_of_i32(&n);
         toggle(&mut f, &DecorationMode::Minimal);
         tick_until_settled(&mut f);
         assert_ne!(
-            f.state().stage.position_of(&n),
+            f.state().stage.position_of_i32(&n),
             before,
             "precondition: the neighbour followed the toggle"
         );
@@ -1147,11 +1149,11 @@ fn converted(mut s: Stacked, close: impl FnOnce(&mut Stacked)) -> Converted {
     let element = StageWindow::Suspended(stand_in.clone());
     let converted = Converted {
         stand_in: Rectangle::new(
-            f.state().stage.position_of(&element).unwrap(),
+            f.state().stage.position_of_i32(&element).unwrap(),
             stand_in.size.get(),
         ),
         csd: stand_in.csd,
-        neighbour: f.state().stage.position_of(&s.n),
+        neighbour: f.state().stage.position_of_i32(&s.n),
         stack: f
             .state()
             .stage
@@ -1253,7 +1255,7 @@ fn a_stand_in_keeps_the_windows_place_in_the_stack() {
     let cover_then_close = |s: &mut Stacked| {
         map_window(&mut s.f, s.id, "x", (300, 200));
         let x = window_by_app_id(&mut s.f, "x").unwrap();
-        let over_p = s.f.state().stage.position_of(&s.p).unwrap() + Point::from((200, 150));
+        let over_p = s.f.state().stage.position_of_i32(&s.p).unwrap() + Point::from((200, 150));
         s.f.state()
             .map_window(StageWindow::Client(x), over_p, false);
         client_close(&mut s.f, s.id, &s.p_surface);
@@ -1450,7 +1452,7 @@ fn a_pin_closing_into_a_stand_in_is_captured_as_worn() {
     let mut s = n_docked_above_p(SUSPEND_ON_CLOSE, true);
     s.f.state().execute_action(&Action::TogglePinToScreen);
     assert!(s.f.state().is_pinned(&s.p), "precondition: pinned");
-    let neighbour = s.f.state().stage.position_of(&s.n);
+    let neighbour = s.f.state().stage.position_of_i32(&s.n);
 
     let converted = converted(s, |s| client_close(&mut s.f, s.id, &s.p_surface));
 
@@ -1476,7 +1478,7 @@ fn a_fit_or_filled_toggled_window_closing_into_a_stand_in_is_captured_as_worn() 
         let mut before_close = None;
 
         let converted = converted(s, |s| {
-            before_close = s.f.state().stage.position_of(&s.n);
+            before_close = s.f.state().stage.position_of_i32(&s.n);
             client_close(&mut s.f, s.id, &s.p_surface);
         });
 

@@ -117,7 +117,7 @@ fn an_under_filling_fullscreen_window_still_conceals_the_canvas() {
     f.double_roundtrip(id);
     tick_until_settled(&mut f);
 
-    let position = f.state().stage.position_of(&window).expect("staged");
+    let position = f.state().stage.position_of_i32(&window).expect("staged");
     assert_eq!(
         position - camera,
         Point::from((560, 240)),

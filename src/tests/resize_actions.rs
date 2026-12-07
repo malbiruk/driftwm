@@ -330,12 +330,12 @@ size = [320, 240]
         !f.state().is_canvas_window(&window),
         "precondition: a pinned window holds no canvas rect"
     );
-    let before = f.state().stage.position_of(&window);
+    let before = f.state().stage.position_of_i32(&window);
     let configures = configure_count(&mut f, id, &surface);
 
     step(&mut f, Action::GrowWindow(Direction::Right));
 
-    assert_eq!(f.state().stage.position_of(&window), before);
+    assert_eq!(f.state().stage.position_of_i32(&window), before);
     assert_eq!(configure_count(&mut f, id, &surface), configures);
 
     // The pin is what silenced the step: the same window on the canvas takes it.
@@ -759,7 +759,7 @@ fn a_stand_in_shrink_stops_at_the_chrome_floor() {
         Size::from((120, 130))
     );
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((410, 300))),
         "the floor granted 10px of the 20px step, and the left edge walked only that far"
     );

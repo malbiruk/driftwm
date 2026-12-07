@@ -616,7 +616,7 @@ impl DriftWm {
             return false;
         };
         let element = StageWindow::Client(window.clone());
-        let Some(position) = self.stage.position_of(&element) else {
+        let Some(position) = self.stage.position_of_i32(&element) else {
             return false;
         };
         let destination = if let Some(output) = self.find_fullscreen_output_for_surface(&root) {

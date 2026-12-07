@@ -104,7 +104,7 @@ fn suspended_in_order(
         .windows()
         .filter_map(|w| {
             let s = w.suspended()?;
-            let pos = stage.position_of(w).unwrap_or_default();
+            let pos = stage.position_of_i32(w).unwrap_or_default();
             Some((s.clone(), pos))
         })
         .collect()

@@ -610,7 +610,7 @@ fn a_stand_in_resize_clamps_marks_the_store_and_bumps_blur() {
          shorter than the frame the reply echoes"
     );
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((540, 300 + (300 - (120 - bar)) / 2))),
         "the stand-in keeps its center"
     );

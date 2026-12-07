@@ -17,6 +17,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT, Direction};
 
 use crate::state::StageWindow;
@@ -97,7 +98,7 @@ fn pen_tip_down_focuses_the_window_under_it() {
     let id = f.add_client();
     map_window(&mut f, id, "pen-target", (400, 300));
     let window = window_by_app_id(&mut f, "pen-target").expect("mapped");
-    let pos = f.state().stage.position_of(&window).expect("staged");
+    let pos = f.state().stage.position_of_i32(&window).expect("staged");
     let at = Point::from((f64::from(pos.x) + 200.0, f64::from(pos.y) + 150.0));
 
     let device = pen_in_proximity(&mut f, at);
@@ -119,7 +120,7 @@ fn pen_motion_records_what_it_delivered() {
     let id = f.add_client();
     map_window(&mut f, id, "pen-target", (400, 300));
     let window = window_by_app_id(&mut f, "pen-target").expect("mapped");
-    let pos = f.state().stage.position_of(&window).expect("staged");
+    let pos = f.state().stage.position_of_i32(&window).expect("staged");
     let at = Point::from((f64::from(pos.x) + 200.0, f64::from(pos.y) + 150.0));
 
     let device = pen_in_proximity(&mut f, at);
@@ -394,7 +395,7 @@ fn a_pen_stroke_delivers_every_motion_to_a_pointer_only_client() {
     let id = f.add_client();
     map_window(&mut f, id, "canvas", (800, 600));
     let window = window_by_app_id(&mut f, "canvas").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
 
     let start = origin + Point::from((100.0, 100.0));
     let device = pen_in_proximity(&mut f, start);
@@ -455,7 +456,7 @@ fn tablet_client_with_window(
     f.double_roundtrip(id);
     f.client(id).state.pointer_positions.clear();
     let window = window_by_app_id(f, "canvas").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     (id, surface, origin)
 }
 
@@ -1080,7 +1081,7 @@ fn a_tablet_client_binding_late_still_gets_proximity() {
     let id = f.add_client();
     let surface = map_window(&mut f, id, "canvas", (800, 600));
     let window = window_by_app_id(&mut f, "canvas").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
 
     let at = origin + Point::from((100.0, 100.0));
     pen_in_proximity(&mut f, at);
@@ -1122,10 +1123,8 @@ fn another_tablet_client_with_window(
     f.client(id).get_tablet_seat();
     f.double_roundtrip(id);
     let window = window_by_app_id(f, app_id).unwrap();
-    f.state()
-        .stage
-        .set_position(&window, Point::from((450, -150)));
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    f.state().stage.set_position(&window, (450, -150));
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let covers = pen_at.x >= origin.x
         && pen_at.x < origin.x + 300.0
         && pen_at.y >= origin.y
@@ -1169,11 +1168,11 @@ fn a_tablet_client_can_start_a_move_from_its_pen_tip() {
 
     f.client(id).window(&surface).move_(serial);
     f.roundtrip(id);
-    let before = f.state().stage.position_of(&window).unwrap();
+    let before = f.state().stage.position_of_i32(&window).unwrap();
     pen_to(&mut f, &device, at + Point::from((60.0, 40.0)));
 
     assert_eq!(
-        f.state().stage.position_of(&window).unwrap(),
+        f.state().stage.position_of_i32(&window).unwrap(),
         before + Point::from((60, 40)),
         "the window must follow the pen while its tip is down"
     );
@@ -1181,11 +1180,11 @@ fn a_tablet_client_can_start_a_move_from_its_pen_tip() {
     // The move belongs to the stroke: once the tip lifts the pen is just
     // hovering, and a window that kept following it would be unplaceable.
     pen_tip_up(&mut f, &device);
-    let released = f.state().stage.position_of(&window).unwrap();
+    let released = f.state().stage.position_of_i32(&window).unwrap();
     pen_to(&mut f, &device, at + Point::from((200.0, 120.0)));
 
     assert_eq!(
-        f.state().stage.position_of(&window).unwrap(),
+        f.state().stage.position_of_i32(&window).unwrap(),
         released,
         "a hovering pen must not keep dragging the window"
     );
@@ -1232,14 +1231,14 @@ fn another_client_cannot_start_a_move_from_the_pens_serial() {
     let (other, other_surface, _) = another_tablet_client_with_window(&mut f, "other", at);
     let (device, serial) = pen_tip_down_on_tablet_client(&mut f, id, at);
     let other_window = window_by_app_id(&mut f, "other").unwrap();
-    let before = f.state().stage.position_of(&other_window).unwrap();
+    let before = f.state().stage.position_of_i32(&other_window).unwrap();
 
     f.client(other).window(&other_surface).move_(serial);
     f.roundtrip(other);
     pen_to(&mut f, &device, at + Point::from((60.0, 40.0)));
 
     assert_eq!(
-        f.state().stage.position_of(&other_window).unwrap(),
+        f.state().stage.position_of_i32(&other_window).unwrap(),
         before,
         "a window not under the pen must not follow it"
     );
@@ -1338,7 +1337,7 @@ fn proximity_out_keeps_a_pointer_only_clients_cursor() {
     let id = f.add_client();
     map_window(&mut f, id, "canvas", (800, 600));
     let window = window_by_app_id(&mut f, "canvas").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let at = origin + Point::from((100.0, 100.0));
     let device = pen_in_proximity(&mut f, at);
     pen_to(&mut f, &device, at);
@@ -1410,7 +1409,7 @@ fn a_tablet_client_cannot_turn_a_bound_pen_drag_into_a_move() {
     let at = origin + Point::from((100.0, 100.0));
     key_press(&mut f, KEY_LEFTMETA);
     let (device, serial) = pen_tip_down_on_tablet_client(&mut f, id, at);
-    let before = f.state().stage.position_of(&window).unwrap();
+    let before = f.state().stage.position_of_i32(&window).unwrap();
     let camera = f.state().camera();
 
     f.client(id).window(&surface).move_(serial);
@@ -1418,7 +1417,7 @@ fn a_tablet_client_cannot_turn_a_bound_pen_drag_into_a_move() {
     pen_to(&mut f, &device, at + Point::from((60.0, 40.0)));
 
     assert_eq!(
-        f.state().stage.position_of(&window).unwrap(),
+        f.state().stage.position_of_i32(&window).unwrap(),
         before,
         "the client must not take the binding's drag for a window move"
     );
@@ -1513,9 +1512,7 @@ fn a_tip_pressing_on_another_client_does_not_lend_it_the_tips_serial() {
     let plain = f.add_client();
     map_window(&mut f, plain, "plain", (300, 300));
     let plain_window = window_by_app_id(&mut f, "plain").unwrap();
-    f.state()
-        .stage
-        .set_position(&plain_window, Point::from((450, -150)));
+    f.state().stage.set_position(&plain_window, (450, -150));
     let device = pen_in_proximity(&mut f, at);
     pen_to(&mut f, &device, at);
     pointer_to(&mut f, &FakeDevice::mouse(), Point::from((600.0, 0.0)));
@@ -1566,9 +1563,10 @@ fn a_held_tip_replayed_under_the_mouse_does_not_lend_the_tips_serial() {
     map_top_layer(&mut f, bar, "bar", (400, 300), None);
     let at = to_canvas(&mut f, Point::from((757.0, 540.0)));
     let window = window_by_app_id(&mut f, "canvas").unwrap();
-    f.state()
-        .stage
-        .set_position(&window, (at - Point::from((100.0, 100.0))).to_i32_round());
+    f.state().stage.set_position(
+        &window,
+        CanvasLoc::rounded(at - Point::from((100.0, 100.0))),
+    );
     let device = pen_in_proximity(&mut f, at);
     pen_to(&mut f, &device, at);
 

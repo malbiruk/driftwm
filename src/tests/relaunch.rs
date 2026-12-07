@@ -200,7 +200,7 @@ fn token_adopt_pre_first_commit_preserves_slot_id_and_geometry() {
         "z-slot preserved"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "seated at the suspended position"
     );
@@ -270,7 +270,7 @@ fn token_adopt_of_csd_stand_in_reassembles_full_geometry() {
     let adopted = window_by_app_id(&mut f, "myapp").expect("relaunched window adopted the slot");
     // Positioned a bar above the body; sized to the full window (body + bar).
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500 - bar))),
         "adopt seats the CSD window a bar above the stand-in body"
     );
@@ -321,7 +321,7 @@ fn token_adopt_of_csd_stand_in_uses_bar_height_at_adopt_time() {
     let adopted = window_by_app_id(&mut f, "myapp").expect("relaunched window adopted the slot");
     // Positioned/sized using the CURRENT bar (40), not the default (25).
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500 - 40))),
         "adopt used the bar height at adopt time"
     );
@@ -471,7 +471,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_beside_a_neighbor() {
 
     let adopted = mapped_client(&mut f, "myapp").expect("adopted");
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "precondition: the adopt seated the window in the stand-in's slot"
     );
@@ -487,7 +487,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_beside_a_neighbor() {
     f.double_roundtrip(cid);
 
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "a stale pre-adopt frame must not reflow the window out of the slot"
     );
@@ -501,7 +501,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_beside_a_neighbor() {
     f.double_roundtrip(cid);
 
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "the settled window keeps the slot"
     );
@@ -548,7 +548,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_without_a_neighbor() {
     f.double_roundtrip(cid);
 
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "a lone adopted window rides out the straggler in its slot"
     );
@@ -560,7 +560,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_without_a_neighbor() {
     f.double_roundtrip(cid);
 
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "and settles there"
     );
@@ -669,7 +669,7 @@ fn an_adopted_window_that_jumps_size_without_settling_keeps_the_slot() {
     let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
     present_token(&mut f, cid, &existing, token);
     assert_eq!(
-        f.state().stage.position_of(&win),
+        f.state().stage.position_of_i32(&win),
         Some(Point::from((slot_x, slot_y))),
         "precondition: the token adopted the open window into the stand-in's slot"
     );
@@ -682,7 +682,7 @@ fn an_adopted_window_that_jumps_size_without_settling_keeps_the_slot() {
     f.double_roundtrip(cid);
 
     assert_eq!(
-        f.state().stage.position_of(&win),
+        f.state().stage.position_of_i32(&win),
         Some(Point::from((slot_x, slot_y))),
         "the jump must not drag the window back beside its pre-adopt neighbor"
     );
@@ -775,7 +775,7 @@ fn token_adopt_post_first_commit_focuses_adopted_window() {
         "ElementId preserved"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((700, 300))),
         "relocated onto the suspended rect"
     );
@@ -834,7 +834,7 @@ fn already_open_same_app_window_is_adopted() {
         "took the stand-in's ElementId"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect"
     );
@@ -967,7 +967,7 @@ fn adopt_of_an_already_fit_window_clears_the_client_maximized_state() {
 
     let adopted = window_by_app_id(&mut f, "myapp").expect("adopted");
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "precondition: adopt seated the window at the stand-in's slot"
     );
@@ -1038,7 +1038,7 @@ fn adopt_drops_an_owed_fit_exit_recenter_so_it_cannot_pull_the_window_out_of_the
 
     let adopted = window_by_app_id(&mut f, "myapp").expect("adopted");
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((1400, 900))),
         "precondition: adopt seated the window at the stand-in's slot"
     );
@@ -1049,7 +1049,7 @@ fn adopt_drops_an_owed_fit_exit_recenter_so_it_cannot_pull_the_window_out_of_the
     settle_resize(&mut f, cid, &surface, (400, 300));
 
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((1400, 900))),
         "the adopt configure's own settle must not re-map the window out of the stand-in's slot"
     );
@@ -1100,7 +1100,7 @@ fn later_token_rehomes_an_already_adopted_window() {
         "took stand-in #2's ElementId"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((900, 600))),
         "rehomed onto stand-in #2's rect"
     );
@@ -1148,7 +1148,7 @@ fn identity_fallback_adopts_fifo_within_window() {
     let w1 = f.state().stage.window_by_id(e1).unwrap().clone();
     assert!(w1.client().is_some(), "sid1's slot now holds a live window");
     assert_eq!(
-        f.state().stage.position_of(&w1),
+        f.state().stage.position_of_i32(&w1),
         Some(Point::from((100, 100)))
     );
 
@@ -1157,7 +1157,7 @@ fn identity_fallback_adopts_fifo_within_window() {
     let w2 = f.state().stage.window_by_id(e2).unwrap().clone();
     assert!(w2.client().is_some(), "sid2's slot now holds a live window");
     assert_eq!(
-        f.state().stage.position_of(&w2),
+        f.state().stage.position_of_i32(&w2),
         Some(Point::from((900, 600)))
     );
 
@@ -1190,7 +1190,7 @@ fn identity_fallback_expiry_yields_normal_placement() {
     let surface = map_window(&mut f, cid, "myapp", (300, 200));
     let mapped = mapped_client(&mut f, "myapp").expect("the window mapped");
     assert_ne!(
-        f.state().stage.position_of(&mapped),
+        f.state().stage.position_of_i32(&mapped),
         Some(Point::from((200, 200))),
         "the expired fallback did not capture the window"
     );
@@ -1296,7 +1296,7 @@ fn late_token_does_not_adopt_a_widget_window() {
     let cid = f.add_client();
     let widget = map_window(&mut f, cid, "myapp", (300, 200));
     let widget_win = window_by_app_id(&mut f, "myapp").unwrap();
-    let pos_before = f.state().stage.position_of(&widget_win);
+    let pos_before = f.state().stage.position_of_i32(&widget_win);
 
     // A suspended stand-in of the same app is relaunched.
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
@@ -1307,7 +1307,7 @@ fn late_token_does_not_adopt_a_widget_window() {
     present_token(&mut f, cid, &widget, token);
 
     assert_eq!(
-        f.state().stage.position_of(&widget_win),
+        f.state().stage.position_of_i32(&widget_win),
         pos_before,
         "the widget was not relocated"
     );
@@ -1355,7 +1355,7 @@ fn late_token_does_not_adopt_a_dialog() {
     dwin.ack_last_and_commit();
     f.double_roundtrip(cid);
     let dialog_win = window_by_app_id(&mut f, "dialog").unwrap();
-    let pos_before = f.state().stage.position_of(&dialog_win);
+    let pos_before = f.state().stage.position_of_i32(&dialog_win);
 
     // A suspended stand-in of the app is relaunched; the dialog forwards the token.
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
@@ -1364,7 +1364,7 @@ fn late_token_does_not_adopt_a_dialog() {
     present_token(&mut f, cid, &dsurface, token);
 
     assert_eq!(
-        f.state().stage.position_of(&dialog_win),
+        f.state().stage.position_of_i32(&dialog_win),
         pos_before,
         "the dialog was not relocated"
     );
@@ -1502,7 +1502,7 @@ fn mid_move_grab_defers_adoption_then_adopts_when_it_ends() {
     let cid = f.add_client();
     let existing = map_window(&mut f, cid, "myapp", (300, 200));
     let win = window_by_app_id(&mut f, "myapp").unwrap();
-    let pos_before = f.state().stage.position_of(&win);
+    let pos_before = f.state().stage.position_of_i32(&win);
 
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
     let susp = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -1517,7 +1517,7 @@ fn mid_move_grab_defers_adoption_then_adopts_when_it_ends() {
 
     // Defer, not adopt: the window stayed put, the stand-in and pending survive.
     assert_eq!(
-        f.state().stage.position_of(&win),
+        f.state().stage.position_of_i32(&win),
         pos_before,
         "the window was not teleported out from under its grab"
     );
@@ -1548,7 +1548,7 @@ fn mid_move_grab_defers_adoption_then_adopts_when_it_ends() {
         "took the stand-in's ElementId"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect after the grab cleared"
     );
@@ -1629,7 +1629,7 @@ fn first_commit_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
         "took the stand-in's ElementId"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect after the grab cleared"
     );
@@ -1672,7 +1672,7 @@ fn token_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
     let cid = f.add_client();
     let existing = map_window(&mut f, cid, "myapp", (300, 200));
     let win = window_by_app_id(&mut f, "myapp").unwrap();
-    let pos_before = f.state().stage.position_of(&win);
+    let pos_before = f.state().stage.position_of_i32(&win);
 
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
     let susp = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -1685,7 +1685,7 @@ fn token_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
     present_token(&mut f, cid, &existing, token);
 
     assert_eq!(
-        f.state().stage.position_of(&win),
+        f.state().stage.position_of_i32(&win),
         pos_before,
         "the window was not teleported into the dragged slot"
     );
@@ -1715,7 +1715,7 @@ fn token_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
         "took the stand-in's ElementId"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect after the grab cleared"
     );
@@ -1801,7 +1801,7 @@ fn a_token_re_presented_under_the_grab_stays_one_deferred_adopt() {
     let cid = f.add_client();
     let existing = map_window(&mut f, cid, "myapp", (300, 200));
     let win = window_by_app_id(&mut f, "myapp").unwrap();
-    let pos_before = f.state().stage.position_of(&win);
+    let pos_before = f.state().stage.position_of_i32(&win);
 
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
     let susp = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -1819,7 +1819,7 @@ fn a_token_re_presented_under_the_grab_stays_one_deferred_adopt() {
         "the re-presented token replaced the stash rather than stacking a second entry"
     );
     assert_eq!(
-        f.state().stage.position_of(&win),
+        f.state().stage.position_of_i32(&win),
         pos_before,
         "neither presentation teleported the window out from under its grab"
     );
@@ -1949,7 +1949,7 @@ fn assert_a_deferred_first_commit_adopt_wins(case: DeferredAdoptCase) {
         "took the stand-in's slot — nothing dismissed it at the flush"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect the user dragged it to"
     );
@@ -2222,7 +2222,7 @@ fn an_adopt_deferred_by_a_client_resize_lands_when_the_resize_settles() {
         "took the stand-in's ElementId once the resize settled"
     );
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "relocated onto the stand-in rect"
     );
@@ -2957,7 +2957,7 @@ fn the_loser_of_a_two_window_race_is_revealed_where_it_stands() {
         "the token holder took the stand-in's slot"
     );
     assert_eq!(
-        f.state().stage.position_of(&loser),
+        f.state().stage.position_of_i32(&loser),
         Some(Point::from((2000, 2000))),
         "the orphan kept the placement it was given"
     );
@@ -3025,7 +3025,10 @@ fn a_hidden_adopt_cannot_fullscreen_before_it_is_revealed() {
         .map(|fs| (fs.saved_location, fs.saved_size));
     assert_eq!(
         restores,
-        Some((Point::from((800, 500)), Size::from((400, 300)))),
+        Some((
+            driftwm::canvas::CanvasLoc::from((800, 500)),
+            Size::from((400, 300))
+        )),
         "and the rect its exit restores is the stand-in's — a fullscreen \
          entered ahead of the adopt saves the holding placement instead, and \
          then reads as policy's own, so the adopt drops the stand-in rather \
@@ -3511,7 +3514,7 @@ fn a_reveal_does_not_unhide_the_entry_still_waiting_behind_it() {
 
     let adopted = mapped_client(&mut f, "one").expect("the released adopt landed");
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((800, 500))),
         "precondition: the release drained its own entry into the stand-in's slot"
     );
@@ -4018,7 +4021,7 @@ fn an_adopt_that_beats_the_flush_ends_the_hiding_itself() {
         "the adopt dropped the entry that was hiding its own window"
     );
     assert_eq!(
-        f.state().stage.position_of(&hidden),
+        f.state().stage.position_of_i32(&hidden),
         Some(Point::from((5000, 5000))),
         "precondition: it took the stand-in's slot"
     );
@@ -4089,7 +4092,7 @@ fn assert_an_immediate_adopt_drops_the_request(
     assert!(!f.state().is_window_fullscreen(&adopted));
     assert!(!f.state().stage.is_fit(&adopted));
     assert_eq!(
-        f.state().stage.position_of(&adopted),
+        f.state().stage.position_of_i32(&adopted),
         Some(Point::from((500, 500))),
         "kept the stand-in's rect"
     );

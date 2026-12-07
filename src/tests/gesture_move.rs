@@ -132,7 +132,9 @@ fn swipe_move_lands_client_and_stand_in_alike() {
         }
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(EXPECTED),
             "the client landed at the natural drag destination"
         );
@@ -157,7 +159,7 @@ fn swipe_move_lands_client_and_stand_in_alike() {
 
         let s = f.state().find_suspended(sid).unwrap();
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Suspended(s)),
+            f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
             Some(EXPECTED),
             "the stand-in landed at the same destination as the client"
         );
@@ -194,7 +196,9 @@ widget = true
         "no move grab was installed over the widget"
     );
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(widget)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(widget)),
         Some(INITIAL),
         "the widget stayed put"
     );
@@ -285,7 +289,7 @@ size = [320, 240]
         "the swipe started on the pin's own title bar, so the pin moves"
     );
     assert_eq!(
-        f.state().stage.position_of(&beneath),
+        f.state().stage.position_of_i32(&beneath),
         Some(origin),
         "the window drawn behind the pin stays put"
     );
@@ -315,7 +319,9 @@ fn touch_gesture_move_lands_client_and_stand_in_alike() {
         }
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(EXPECTED),
             "the client followed the finger"
         );
@@ -340,7 +346,7 @@ fn touch_gesture_move_lands_client_and_stand_in_alike() {
 
         let s = f.state().find_suspended(sid).unwrap();
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Suspended(s)),
+            f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
             Some(EXPECTED),
             "the stand-in followed the finger to the same destination"
         );
@@ -514,7 +520,9 @@ widget = true
         "the touch gesture stops at the widget too"
     );
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(client)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(client)),
         Some(INITIAL),
         "the client behind the widget never moved"
     );
@@ -567,12 +575,12 @@ widget = true
         "the touch gesture stops at the fixed widget too"
     );
     assert_eq!(
-        f.state().stage.position_of(&movable),
+        f.state().stage.position_of_i32(&movable),
         Some(INITIAL),
         "the movable widget beneath it never moved"
     );
     assert_eq!(
-        f.state().stage.position_of(&fixed),
+        f.state().stage.position_of_i32(&fixed),
         Some(fixed_at),
         "the fixed widget never moved"
     );
@@ -585,7 +593,7 @@ widget = true
     motion(&mut f, pt(350.0, 250.0));
     end_swipe(&mut f);
     assert_ne!(
-        f.state().stage.position_of(&movable),
+        f.state().stage.position_of_i32(&movable),
         Some(INITIAL),
         "the movable widget followed the pointer"
     );
@@ -630,7 +638,7 @@ widget = "movable"
         motion(&mut f, m);
     }
     assert_eq!(
-        f.state().stage.position_of(&widget_element),
+        f.state().stage.position_of_i32(&widget_element),
         Some(EXPECTED),
         "the widget followed the pointer"
     );
@@ -684,7 +692,7 @@ widget = "movable"
         touch_motion(&mut f, m);
     }
     assert_eq!(
-        f.state().stage.position_of(&widget_element),
+        f.state().stage.position_of_i32(&widget_element),
         Some(EXPECTED),
         "the widget followed the finger to the same destination a window would"
     );
@@ -715,12 +723,14 @@ fn swipe_move_over_a_stand_in_drags_it_not_the_client_beneath() {
 
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(EXPECTED),
         "the stand-in took the drag"
     );
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Client(client)),
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Client(client)),
         Some(INITIAL),
         "the client beneath it stayed put"
     );
@@ -812,7 +822,7 @@ fn touch_bar_drag_moves_a_stand_in() {
     touch_motion(&mut f, bar + pt(120.0, 60.0));
 
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(INITIAL + Point::from((120, 60))),
         "the stand-in followed the finger from its bar"
     );

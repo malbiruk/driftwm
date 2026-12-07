@@ -261,7 +261,7 @@ position = [0, 0]
     // ...and the position rule from the second matching rule lands on map:
     // rule (0, 0) is the window center, so top-left = (-250, -200).
     let mapped = window_by_app_id(&mut f, "merge-1").unwrap();
-    let pos = f.state().stage.position_of(&mapped).unwrap();
+    let pos = f.state().stage.position_of_i32(&mapped).unwrap();
     assert_eq!(pos, smithay::utils::Point::from((-250, -200)));
 }
 

@@ -96,7 +96,7 @@ fn cursor_holds_still_under_a_pointer_lock() {
     let surface = map_window(&mut f, id, "game", (800, 600));
     let window = window_by_app_id(&mut f, "game").unwrap();
     let center =
-        f.state().stage.position_of(&window).unwrap().to_f64() + Point::from((400.0, 300.0));
+        f.state().stage.position_of_i32(&window).unwrap().to_f64() + Point::from((400.0, 300.0));
     pointer_to(&mut f, &FakeDevice::mouse(), center);
     let _lock = f.client(id).lock_pointer(&surface);
     f.double_roundtrip(id);

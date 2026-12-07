@@ -54,7 +54,7 @@ fn suspended_body_does_not_leak_to_window_beneath() {
     map_window(&mut f, id, "beneath", (400, 300));
     let client = window_by_app_id(&mut f, "beneath").unwrap();
     origin_view(&mut f);
-    let pos = f.state().stage.position_of(&client).unwrap();
+    let pos = f.state().stage.position_of_i32(&client).unwrap();
 
     // Suspended window directly over the client, same rect, raised on top.
     let sid =
@@ -294,7 +294,7 @@ fn suspended_body_occludes_gesture_hit_tests_and_focus_center() {
     map_window(&mut f, id, "beneath", (400, 300));
     let client = window_by_app_id(&mut f, "beneath").unwrap();
     origin_view(&mut f);
-    let cpos = f.state().stage.position_of(&client).unwrap();
+    let cpos = f.state().stage.position_of_i32(&client).unwrap();
 
     // A stand-in overlapping the client but offset, raised on top.
     let spos = Point::from((cpos.x + 100, cpos.y + 50));
@@ -1738,7 +1738,7 @@ fn group_move_carries_stand_in_without_membership_leak() {
     f.state().map_window(StageWindow::Client(a), new_a, true);
 
     assert_eq!(
-        f.state().stage.position_of(&standin),
+        f.state().stage.position_of_i32(&standin),
         Some(new_a + Point::from((400 + gap, 0))),
         "the stand-in rode along with the group"
     );
@@ -1807,7 +1807,7 @@ fn group_move_on_stand_in_carries_cluster_partner() {
     let before = f
         .state()
         .stage
-        .position_of(&StageWindow::Client(client.clone()))
+        .position_of_i32(&StageWindow::Client(client.clone()))
         .unwrap();
 
     // Drag by (+100, +50); the client partner rides the same delta.
@@ -1821,7 +1821,7 @@ fn group_move_on_stand_in_carries_cluster_partner() {
     let after = f
         .state()
         .stage
-        .position_of(&StageWindow::Client(client.clone()))
+        .position_of_i32(&StageWindow::Client(client.clone()))
         .unwrap();
     assert_eq!(
         after - before,
@@ -1883,7 +1883,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let before = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(client.clone()))
+            .position_of_i32(&StageWindow::Client(client.clone()))
             .unwrap();
         let event = MotionEvent {
             location: pt(800.0, 450.0),
@@ -1894,7 +1894,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let after = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(client.clone()))
+            .position_of_i32(&StageWindow::Client(client.clone()))
             .unwrap();
         assert_eq!(
             after.x - before.x,
@@ -1946,7 +1946,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let before = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(client.clone()))
+            .position_of_i32(&StageWindow::Client(client.clone()))
             .unwrap();
         let event = MotionEvent {
             location: pt(800.0, 450.0),
@@ -1957,7 +1957,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let after = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(client.clone()))
+            .position_of_i32(&StageWindow::Client(client.clone()))
             .unwrap();
         assert_eq!(
             after, before,

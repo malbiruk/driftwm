@@ -126,7 +126,7 @@ impl DriftWm {
         let element = StageWindow::Client(window.clone());
         let frames = self
             .snap_rect_for(&element)
-            .zip(self.stage.position_of(window))
+            .zip(self.stage.position_of_i32(window))
             .map(|(old_rect, loc)| {
                 let content = Rectangle::new(loc, window.geometry().size);
                 let new_rect = self.frame_with(content, shows_bar, applied.as_ref(), rule.as_ref());
@@ -418,7 +418,7 @@ impl DriftWm {
     /// exit describes the restored window rather than the viewport the client is
     /// still reporting.
     pub fn window_visual_center(&self, window: &Window) -> Option<Point<f64, Logical>> {
-        let loc = self.stage.position_of(window)?;
+        let loc = self.stage.position_of_i32(window)?;
         let size = configured_window_size(window);
         let bar = self.window_ssd_bar(window) as f64;
         Some(visual_frame_center(loc, size, bar))

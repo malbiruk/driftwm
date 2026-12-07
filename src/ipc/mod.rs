@@ -786,13 +786,15 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             let chrome = state.element_chrome(&element);
             return match to {
                 None => {
-                    let loc = state.stage.position_of(&element).unwrap_or_default();
+                    let loc = state.stage.position_of_i32(&element).unwrap_or_default();
                     let (x, y) = driftwm::canvas::content_to_rule(loc, size, chrome);
                     Ok(Response::Position { x, y })
                 }
                 Some((x, y)) => {
                     let loc = driftwm::canvas::rule_to_content(x, y, size, chrome);
-                    state.stage.set_position(&element, loc);
+                    state
+                        .stage
+                        .set_position(&element, driftwm::canvas::CanvasLoc::from_i32_compat(loc));
                     // A stand-in's canvas position is durable — coalesce the
                     // write like a pointer/touch drag does.
                     state.session_store_mark_dirty();
@@ -809,7 +811,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             // Committed geometry, matching what `msg state` and the state file
             // derive a position from, so the two can't disagree mid-settle.
             let size = window.geometry().size;
-            let loc = state.stage.position_of(&window).unwrap_or_default();
+            let loc = state.stage.position_of_i32(&window).unwrap_or_default();
             // The read arm answers before the canvas guard below, so it is the one
             // `move` path a fullscreen window — which wears no chrome — reaches.
             let chrome = state.reported_chrome(&window);
@@ -913,7 +915,7 @@ fn cmd_resize(
     let (width, height) =
         crate::state::resize_constraints(&element, chrome).clamp(requested.w, requested.h);
     let current = state.requested_element_size(&element);
-    let loc = state.stage.position_of(&element).unwrap_or_default();
+    let loc = state.stage.position_of_i32(&element).unwrap_or_default();
     // Center-preserving: half the size delta off each axis. Chrome is a constant
     // offset across the resize, so holding the frame's center is the same
     // arithmetic as holding the content's and needs no term of its own.
@@ -1366,7 +1368,7 @@ fn window_visual_rect(
     state: &DriftWm,
     window: &smithay::desktop::Window,
 ) -> Option<Rectangle<i32, Logical>> {
-    let loc = state.stage.position_of(window)?;
+    let loc = state.stage.position_of_i32(window)?;
     let size = window.geometry().size;
     if size.w <= 0 || size.h <= 0 {
         return None;

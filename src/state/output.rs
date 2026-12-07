@@ -43,7 +43,7 @@ impl DriftWm {
         if let Some(site) = self.stage.pin_of(window) {
             return self.output_by_name(&site.output);
         }
-        let loc = self.stage.position_of(window)?;
+        let loc = self.stage.position_of_i32(window)?;
         let size = window.size();
         let center: Point<f64, Logical> = Point::from((
             loc.x as f64 + size.w as f64 / 2.0,
@@ -423,7 +423,7 @@ impl DriftWm {
         camera: Point<f64, Logical>,
         zoom: f64,
     ) -> Option<(Point<f64, Logical>, f64)> {
-        let loc = self.stage.position_of(window)?;
+        let loc = self.stage.position_of_i32(window)?;
         let geom_loc = window.geometry().loc;
         // A fullscreen window is visible only on its own output. For any other
         // output — and for the off-screen capture pass (`output == None`) — it

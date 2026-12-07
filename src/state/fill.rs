@@ -8,7 +8,7 @@ use smithay::{
 
 use super::{DriftWm, StageWindow, output_state};
 use crate::grabs::SizeConstraints;
-use driftwm::canvas::{MAX_ZOOM, ScreenPos, screen_to_canvas};
+use driftwm::canvas::{CanvasLoc, MAX_ZOOM, ScreenPos, screen_to_canvas};
 use driftwm::config;
 use driftwm::layout::snap::SnapRect;
 use driftwm::stage::FillSaved;
@@ -85,7 +85,7 @@ impl DriftWm {
         // reports the viewport — a seed already spanning the whole usable area
         // with nothing to grow into.
         let cur_size = super::configured_window_size(window);
-        let cur_loc = self.stage.position_of(window)?;
+        let cur_loc = self.stage.position_of_i32(window)?;
         let current = super::fit::snap_rect_at(cur_loc, cur_size, bar, bw);
         let inflate = |v: i32, extra: i32| -> f64 { if v > 0 { (v + extra) as f64 } else { 0.0 } };
         let constraints = SizeConstraints::for_window(window);
@@ -169,7 +169,7 @@ impl DriftWm {
         let saved_size = pre_fit_size
             .or_else(|| self.stage.restore_size(window))
             .unwrap_or_else(|| window.geometry().size);
-        let Some(saved_pos) = self.stage.position_of(window) else {
+        let Some(saved_pos) = self.stage.position_of_i32(window) else {
             return;
         };
         // The pre-fit size against the fit rect's top-left describes no rect the
@@ -197,11 +197,11 @@ impl DriftWm {
         self.stage.set_fill(
             window,
             FillSaved {
-                pre_fill_position: saved_pos,
+                pre_fill_position: CanvasLoc::from_i32_compat(saved_pos),
                 pre_fill_size: saved_size,
                 viewport_bounds,
                 viewport_output,
-                filled_at: new_loc,
+                filled_at: CanvasLoc::from_i32_compat(new_loc),
             },
         );
         // The fill above inherited the pre-fit size as its own restore point and
@@ -234,7 +234,8 @@ impl DriftWm {
         // Visual center of the saved geometry; the settle completion re-derives
         // the loc from it via `frame_loc_for_center`.
         let bar = self.window_ssd_bar(window) as f64;
-        let target_center = super::visual_frame_center(pre_fill_position, pre_fill_size, bar);
+        let target_center =
+            super::visual_frame_center(pre_fill_position.to_i32_compat(), pre_fill_size, bar);
 
         self.animate_window_geometry(window, pre_fill_size, None);
         self.send_size_configure(window, pre_fill_size);
@@ -246,7 +247,7 @@ impl DriftWm {
         // `fill_window` cached is stale, so refresh.
         self.establish_exit_placement(
             &StageWindow::Client(window.clone()),
-            pre_fill_position,
+            pre_fill_position.to_i32_compat(),
             pre_fill_size,
             target_center,
             true,
@@ -296,7 +297,7 @@ impl DriftWm {
         // vacated. Position only: a client that resizes itself
         // keeps its fill view, since the restored camera still frames the same
         // canvas region.
-        if self.stage.position_of(window) != Some(saved.filled_at) {
+        if self.stage.position_of_i32(window) != Some(saved.filled_at.to_i32_compat()) {
             return None;
         }
 

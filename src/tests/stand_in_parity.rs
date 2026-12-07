@@ -118,7 +118,9 @@ fn plain_drag_moves_client_and_stand_in_alike() {
         }
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(expected),
             "the client lands at the natural drag destination"
         );
@@ -140,7 +142,7 @@ fn plain_drag_moves_client_and_stand_in_alike() {
 
         let s = f.state().find_suspended(sid).unwrap();
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Suspended(s)),
+            f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
             Some(expected),
             "the stand-in lands at the same destination as the client"
         );
@@ -338,7 +340,7 @@ fn suspended_drag_teleports_and_reanchors_on_the_new_output() {
 
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(Point::from((5100, 5150))),
         "the stand-in re-anchors under the cursor on the new output"
     );
@@ -394,7 +396,7 @@ fn suspended_drag_parks_over_a_fullscreen_output() {
 
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(Point::from((400, 300))),
         "a drag over a fullscreen output freezes the stand-in in place"
     );
@@ -541,7 +543,9 @@ fn nudge_moves_client_and_stand_in_alike() {
             .execute_action(&Action::NudgeWindow(Direction::Right));
 
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Client(window)),
+            f.state()
+                .stage
+                .position_of_i32(&StageWindow::Client(window)),
             Some(expected),
             "the client steps by nudge_step"
         );
@@ -570,7 +574,7 @@ fn nudge_moves_client_and_stand_in_alike() {
 
         let s = f.state().find_suspended(sid).unwrap();
         assert_eq!(
-            f.state().stage.position_of(&StageWindow::Suspended(s)),
+            f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
             Some(expected),
             "the stand-in steps by the same nudge_step"
         );
@@ -606,7 +610,7 @@ fn nudge_marks_the_session_store_dirty_for_live_and_stand_in() {
     let before = f
         .state()
         .stage
-        .position_of(&StageWindow::Client(window.clone()))
+        .position_of_i32(&StageWindow::Client(window.clone()))
         .unwrap();
 
     f.state()
@@ -614,7 +618,7 @@ fn nudge_marks_the_session_store_dirty_for_live_and_stand_in() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(before + Point::from((20, 0))),
         "precondition: the client nudge ran"
     );
@@ -675,7 +679,7 @@ fn zoom_to_fit_snapped_fires_from_a_focused_stand_in() {
     let gap = f.state().config.snap_gap;
     let stand_in_rect = f.state().snap_rect_for(&stand_in).unwrap();
     let client_rect = f.state().snap_rect_for(&client).unwrap();
-    let loc = f.state().stage.position_of(&client).unwrap();
+    let loc = f.state().stage.position_of_i32(&client).unwrap();
     let offset = Point::from((
         (stand_in_rect.x_high + gap - client_rect.x_low).round() as i32,
         (stand_in_rect.y_low - client_rect.y_low).round() as i32,

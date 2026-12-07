@@ -471,7 +471,11 @@ fn map_shadowed_window(f: &mut Fixture) -> smithay::utils::Rectangle<i32, smitha
     map_window_shm(f, client, "pixels", (304, 204), (304, 204), &pixels);
     super::tick_until_settled(f);
     let window = super::window_by_app_id(f, "pixels").expect("the window mapped");
-    let loc = f.state().stage.position_of(&window).expect("on the stage");
+    let loc = f
+        .state()
+        .stage
+        .position_of_i32(&window)
+        .expect("on the stage");
     let mut frame = smithay::utils::Rectangle::new(loc, window.geometry().size);
     frame.loc -= (2, 2).into();
     frame.size += (4, 4).into();

@@ -232,7 +232,7 @@ impl DriftWm {
         &self,
         window: &Window,
     ) -> Option<smithay::utils::Rectangle<i32, Logical>> {
-        let pos = self.stage.position_of(window)?;
+        let pos = self.stage.position_of_i32(window)?;
         let mut bbox = window.bbox_with_popups();
         bbox.loc += pos - window.geometry().loc;
         Some(bbox)

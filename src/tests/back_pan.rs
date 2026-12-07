@@ -118,7 +118,7 @@ fn click(f: &mut Fixture, button: u32) {
 }
 
 fn window_pos(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
-    f.state().stage.position_of(window).expect("staged")
+    f.state().stage.position_of_i32(window).expect("staged")
 }
 
 #[test]

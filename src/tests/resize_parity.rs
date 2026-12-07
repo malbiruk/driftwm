@@ -28,6 +28,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::{BTN_LEFT, Config};
 use wayland_client::protocol::wl_surface::WlSurface as WlClientSurface;
 
@@ -204,7 +205,7 @@ fn suspended_top_left_corner_resize_keeps_opposite_corner_fixed() {
     let pos = f
         .state()
         .stage
-        .position_of(&StageWindow::Suspended(s.clone()))
+        .position_of_i32(&StageWindow::Suspended(s.clone()))
         .unwrap();
     let size = s.size.get();
     assert_eq!(
@@ -595,7 +596,7 @@ fn client_resize_configures_repositions_and_settles() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(Point::from((300, 300))),
         "the ack/commit repositions the left edge so the right edge stays fixed"
     );
@@ -663,7 +664,7 @@ fn a_top_left_resize_holds_its_opposite_edges_across_every_commit() {
         let pos = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(window.clone()))
+            .position_of_i32(&StageWindow::Client(window.clone()))
             .unwrap();
         assert_eq!(
             (
@@ -685,7 +686,7 @@ fn a_top_left_resize_holds_its_opposite_edges_across_every_commit() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(Point::from((200, 150))),
         "the settle commit at an unchanged size leaves the window where the drag left it"
     );
@@ -742,7 +743,7 @@ fn client_dead_mid_resize_stops_cascade_and_cleans_up() {
     let after_first = f
         .state()
         .stage
-        .position_of(&StageWindow::Suspended(n.clone()))
+        .position_of_i32(&StageWindow::Suspended(n.clone()))
         .unwrap();
     assert_eq!(
         after_first,
@@ -758,7 +759,7 @@ fn client_dead_mid_resize_stops_cascade_and_cleans_up() {
     let after_death = f
         .state()
         .stage
-        .position_of(&StageWindow::Suspended(n.clone()))
+        .position_of_i32(&StageWindow::Suspended(n.clone()))
         .unwrap();
     assert_eq!(
         after_death, after_first,
@@ -863,8 +864,9 @@ fn a_filled_neighbour_pushed_by_a_wavering_drag_unfills_where_the_push_left_it()
     f.double_roundtrip(id);
     adopt_last_configure(&mut f, id, &n_surface);
 
+    let at = window_position(&mut f, &n);
     assert_eq!(
-        (window_position(&mut f, &n), n.geometry().size),
+        (CanvasLoc::from((at.x, at.y)), n.geometry().size),
         (filled.pre_fill_position + moved, filled.pre_fill_size)
     );
 }
@@ -1059,7 +1061,7 @@ fn a_repeated_resize_request_leaves_the_running_resize_alone() {
         let pos = f
             .state()
             .stage
-            .position_of(&StageWindow::Client(window.clone()))
+            .position_of_i32(&StageWindow::Client(window.clone()))
             .unwrap();
         assert_eq!(
             (
@@ -1077,7 +1079,7 @@ fn a_repeated_resize_request_leaves_the_running_resize_alone() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(Point::from((200, 150))),
         "the release leaves the window where a single request's drag does"
     );
@@ -1126,7 +1128,7 @@ fn a_repeated_move_request_moves_the_window_by_the_pointer_once() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(Point::from((500, 360))),
         "the window moves by the pointer's travel, once"
     );
@@ -1469,7 +1471,7 @@ fn a_client_requested_resize_measures_the_drag_through_the_camera_and_zoom() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Client(window.clone())),
+            .position_of_i32(&StageWindow::Client(window.clone())),
         Some(Point::from((370, 280))),
     );
     release(&mut f);

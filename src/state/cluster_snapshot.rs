@@ -2,6 +2,7 @@
 //! plus per-member offsets / classifications for the motion loop. Only reads
 //! `stage`, `decorations`, and `config.snap_gap`.
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 use smithay::{
     desktop::Window,
@@ -180,7 +181,7 @@ impl ClusterResizeSnapshot {
                 continue;
             };
             let new_pos = m.initial_pos + Point::from((*dx, *dy));
-            let old_pos = stage.position_of(&element);
+            let old_pos = stage.position_of_i32(&element);
             if old_pos != Some(new_pos) {
                 moved.push(element.clone());
             }
@@ -190,7 +191,7 @@ impl ClusterResizeSnapshot {
                 && old != new_pos
             {
                 let by = new_pos - old;
-                stage.translate_fit_and_fill(&element, by);
+                stage.translate_fit_and_fill(&element, by.to_f64());
                 if let Some(owed) = element
                     .wl_surface()
                     .and_then(|s| pending_recenter.get_mut(&s.id()))
@@ -198,13 +199,13 @@ impl ClusterResizeSnapshot {
                     owed.target_center += by.to_f64();
                 }
             }
-            stage.map(element, new_pos);
+            stage.map(element, CanvasLoc::from_i32_compat(new_pos));
         }
 
         if !shifts.is_empty()
-            && let Some(cur) = stage.position_of(primary)
+            && let Some(cur) = stage.position_of_i32(primary)
         {
-            stage.map(primary.clone(), cur);
+            stage.map(primary.clone(), CanvasLoc::from_i32_compat(cur));
         }
         moved
     }
@@ -461,7 +462,7 @@ impl DriftWm {
             StageWindow::Suspended(s) => {
                 let chrome = self.suspended_chrome();
                 Some(super::fit::snap_rect_at(
-                    self.stage.position_of(w)?,
+                    self.stage.position_of_i32(w)?,
                     s.size.get(),
                     chrome.bar,
                     chrome.border,
@@ -541,7 +542,7 @@ impl DriftWm {
             if &m == window {
                 continue;
             }
-            let Some(pos) = self.stage.position_of(&m) else {
+            let Some(pos) = self.stage.position_of_i32(&m) else {
                 continue;
             };
             let offset = pos - primary_pos;
@@ -677,7 +678,7 @@ impl DriftWm {
             if &m == window {
                 continue;
             }
-            let Some(initial_pos) = self.stage.position_of(&m) else {
+            let Some(initial_pos) = self.stage.position_of_i32(&m) else {
                 continue;
             };
             let Some(initial_rect) = rect_of.get(&m).copied() else {
@@ -733,7 +734,7 @@ fn window_snap_rect(
     if !widgets && applied.as_ref().is_some_and(|r| r.is_widget()) {
         return None;
     }
-    let loc = stage.position_of(w)?;
+    let loc = stage.position_of_i32(w)?;
     let size = w.geometry().size;
     let bar = if decorations.contains_key(&DecorationKey::Surface(surface.id())) {
         decoration_config.title_bar_height
@@ -807,7 +808,7 @@ mod tests {
         // Alive: the stand-in is on the stage, so its Right-axis classification
         // yields the static shift.
         let mut stage: Stage<StageWindow> = Stage::new();
-        stage.map(stand_in(1), Point::from((0, 0)));
+        stage.map(stand_in(1), (0, 0));
         let shifts = snapshot_with_shifted_member(1).compute_shifts(&stage, 100, 0, 8.0);
         assert_eq!(
             shifts.get(&0),

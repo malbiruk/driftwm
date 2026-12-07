@@ -157,7 +157,7 @@ widget = "movable"
 
     alt_right_drag(&mut f, pt(250.0, 150.0), pt(350.0, 150.0));
     assert_eq!(
-        f.state().stage.position_of(&panel),
+        f.state().stage.position_of_i32(&panel),
         Some(Point::from((400 + gap, 0))),
         "test setup bug: the resize must push the snapped widget along"
     );

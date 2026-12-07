@@ -64,14 +64,14 @@ fn shadowed_window(f: &mut Fixture, id: ClientId) -> (WlSurface, Point<f64, Logi
         SHADOW,
         "the window must carry the shadow offset, or this scenario tests nothing"
     );
-    let position = f.state().stage.position_of(&window).unwrap();
+    let position = f.state().stage.position_of_i32(&window).unwrap();
     (surface, (position - SHADOW).to_f64())
 }
 
 /// Put the pointer over the window's center, where a constraint on it can arm.
 fn point_at_window_center(f: &mut Fixture, id: ClientId) {
     let window = window_by_app_id(f, "game").unwrap();
-    let position = f.state().stage.position_of(&window).unwrap().to_f64();
+    let position = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(
         f,
         &FakeDevice::mouse(),
@@ -343,7 +343,7 @@ fn a_csd_client_dropping_its_shadow_on_fullscreen_is_corrected_on_its_own_commit
     );
 
     let true_origin =
-        (f.state().stage.position_of(&window).unwrap() - window.geometry().loc).to_f64();
+        (f.state().stage.position_of_i32(&window).unwrap() - window.geometry().loc).to_f64();
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     let expected_local = cursor - true_origin;
 
@@ -415,7 +415,7 @@ fn a_lock_recreated_after_the_cursor_left_does_not_arm() {
     // so a hand-picked constant lands *inside* the window and the warp keeps the
     // lock it is supposed to drop.
     let window = window_by_app_id(&mut f, "game").unwrap();
-    let above_left = f.state().stage.position_of(&window).unwrap().to_f64();
+    let above_left = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     f.state()
         .warp_pointer(above_left - Point::from((100.0, 100.0)));
     assert!(
@@ -1094,7 +1094,7 @@ fn destroying_the_subsurface_under_a_locked_cursor_releases_the_lock() {
         .client(id)
         .create_subsurface(&surface, (700, 100), (300, 100));
     f.double_roundtrip(id);
-    let position = f.state().stage.position_of(&window).unwrap().to_f64();
+    let position = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(
         &mut f,
         &FakeDevice::mouse(),

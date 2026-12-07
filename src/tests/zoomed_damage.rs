@@ -64,7 +64,11 @@ fn damage_of_two_frames(
     super::tick_until_settled(&mut f);
 
     let window = window_by_app_id(&mut f, "opaque").expect("the window mapped");
-    let loc = f.state().stage.position_of(&window).expect("on the stage");
+    let loc = f
+        .state()
+        .stage
+        .position_of_i32(&window)
+        .expect("on the stage");
     let centre = Point::<f64, Logical>::from((
         f64::from(loc.x) + f64::from(WINDOW.0) / 2.0,
         f64::from(loc.y) + f64::from(WINDOW.1) / 2.0,

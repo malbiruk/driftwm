@@ -81,6 +81,16 @@ impl CanvasLoc {
         }
         Self::rounded(self.to_f64() + delta)
     }
+
+    /// Migration shim for callers that still hold integer positions.
+    pub fn to_i32_compat(self) -> Point<i32, Logical> {
+        Point::from((self.x as i32, self.y as i32))
+    }
+
+    /// Migration shim for callers that still hold integer positions.
+    pub fn from_i32_compat(p: Point<i32, Logical>) -> Self {
+        Self::from((p.x, p.y))
+    }
 }
 
 impl From<(i32, i32)> for CanvasLoc {

@@ -259,7 +259,7 @@ pub fn post_render(state: &mut crate::state::DriftWm, output: &Output) {
     let visible_rect = canvas::visible_canvas_rect(camera.to_i32_round(), viewport_size, zoom);
 
     for window in state.stage.windows().filter_map(|w| w.client()) {
-        let Some(loc) = state.stage.position_of(window) else {
+        let Some(loc) = state.stage.position_of_i32(window) else {
             continue;
         };
         let geom_loc = window.geometry().loc;

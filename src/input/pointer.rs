@@ -585,7 +585,8 @@ impl DriftWm {
                                 if !is_widget {
                                     self.arm_click_navigate(&window, pos, button, true);
                                 }
-                                let Some(initial_window_location) = self.stage.position_of(&window)
+                                let Some(initial_window_location) =
+                                    self.stage.position_of_i32(&window)
                                 else {
                                     return;
                                 };
@@ -1049,7 +1050,7 @@ impl DriftWm {
         self.cancel_pick();
         match target {
             PickTarget::Client(window) => {
-                let Some(initial_window_location) = self.stage.position_of(&window) else {
+                let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
                     return false;
                 };
                 let Some(output) = self.active_output() else {
@@ -1210,7 +1211,7 @@ impl DriftWm {
             } => {
                 self.raise_and_focus(&window, serial);
 
-                let Some(initial_window_location) = self.stage.position_of(&window) else {
+                let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
                     return false;
                 };
                 let Some(output) = self.active_output() else {
@@ -1400,7 +1401,7 @@ impl DriftWm {
         let gone = held
             .drag
             .window()
-            .is_some_and(|w| !w.alive() || self.stage.position_of(w).is_none());
+            .is_some_and(|w| !w.alive() || self.stage.position_of_i32(w).is_none());
         let pin_flipped = match &held.drag {
             BindingDrag::Move { window, .. } => self.stage.pin_of(window).is_some(),
             BindingDrag::PinnedMove(window) => self.stage.pin_of(window).is_none(),
@@ -1433,7 +1434,7 @@ impl DriftWm {
         want_cluster: bool,
     ) -> bool {
         let element = StageWindow::Suspended(s.clone());
-        let Some(origin) = self.stage.position_of(&element) else {
+        let Some(origin) = self.stage.position_of_i32(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {
@@ -1476,7 +1477,7 @@ impl DriftWm {
         want_cluster: bool,
     ) {
         let element = StageWindow::Suspended(s.clone());
-        let Some(origin) = self.stage.position_of(&element) else {
+        let Some(origin) = self.stage.position_of_i32(&element) else {
             return;
         };
         let Some(output) = self.active_output() else {
@@ -1745,7 +1746,7 @@ impl DriftWm {
         explicit_edge: Option<xdg_toplevel::ResizeEdge>,
         want_cluster: bool,
     ) -> bool {
-        let Some(initial_window_location) = self.stage.position_of(window) else {
+        let Some(initial_window_location) = self.stage.position_of_i32(window) else {
             return false;
         };
         let initial_window_size = window.geometry().size;
@@ -1836,7 +1837,7 @@ impl DriftWm {
             let screen_pos = canvas_to_screen(CanvasPos(pos), camera, zoom).0;
             return Some(edges_from_position(screen_pos, sp, size));
         }
-        let location = self.stage.position_of(window)?;
+        let location = self.stage.position_of_i32(window)?;
         Some(edges_from_position(pos, location, size))
     }
 

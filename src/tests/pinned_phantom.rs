@@ -135,7 +135,7 @@ fn pin_then_zoom(
     map_window(f, id, "pin", (400, 300));
     let pin = window_by_app_id(f, "pin").unwrap();
     let site = f.state().stage.pin_of(&pin).unwrap().screen_pos;
-    let phantom = f.state().stage.position_of(&pin).unwrap();
+    let phantom = f.state().stage.position_of_i32(&pin).unwrap();
     // Pins re-anchor on camera moves only, so zooming alone strands the entry.
     f.state().with_output_state(|os| os.zoom = 2.0);
     (pin, site, phantom)
@@ -398,7 +398,7 @@ fn binding_context_in_the_phantom_band_is_on_canvas_after_a_resync() {
     let id = f.add_client();
     let (pin, site, _) = pin_then_zoom(&mut f, id);
     resync_pins(&mut f);
-    let phantom = f.state().stage.position_of(&pin).unwrap();
+    let phantom = f.state().stage.position_of_i32(&pin).unwrap();
 
     // Three-quarters across the phantom rect: still inside it, but well past
     // the half that the window's real screen extent accounts for.
@@ -479,7 +479,7 @@ fn a_click_in_the_phantom_band_focuses_the_window_really_there_after_a_resync() 
     let id = f.add_client();
     let (pin, site, _) = pin_then_zoom(&mut f, id);
     resync_pins(&mut f);
-    let phantom = f.state().stage.position_of(&pin).unwrap();
+    let phantom = f.state().stage.position_of_i32(&pin).unwrap();
 
     map_window(&mut f, id, "under", (400, 300));
     let under = window_by_app_id(&mut f, "under").unwrap();
@@ -715,7 +715,7 @@ fn alt_left_on_a_pins_title_bar_moves_the_pin_not_the_window_behind() {
         "alt+left on the pin's own title bar drags the pin"
     );
     assert_eq!(
-        f.state().stage.position_of(&beneath),
+        f.state().stage.position_of_i32(&beneath),
         Some(origin),
         "the window drawn behind the pin stays put"
     );
@@ -983,7 +983,7 @@ fn a_touch_move_from_a_pins_border_moves_the_pin_not_the_window_behind() {
         "the drag began on the pin's own border, so the pin moves"
     );
     assert_eq!(
-        f.state().stage.position_of(&beneath),
+        f.state().stage.position_of_i32(&beneath),
         Some(origin),
         "the window drawn behind the pin stays put"
     );
@@ -1214,7 +1214,7 @@ fn a_swipe_move_from_a_pins_popup_moves_the_pin_not_the_window_behind() {
         "the swipe started on the pin's own popup, so the pin moves"
     );
     assert_eq!(
-        f.state().stage.position_of(&beneath),
+        f.state().stage.position_of_i32(&beneath),
         Some(origin),
         "the window drawn behind the popup stays put"
     );
@@ -1373,13 +1373,13 @@ fn a_tap_on_a_pinned_resize_band_does_not_move_the_window_beneath() {
         "test setup bug: the canvas walk must have a drag-start answer ready here"
     );
 
-    let before = f.state().stage.position_of(&window).unwrap();
+    let before = f.state().stage.position_of_i32(&window).unwrap();
 
     touch_down(&mut f, canvas_probe, 0);
     touch_motion(&mut f, pt(canvas_probe.x + 40.0, canvas_probe.y + 40.0), 0);
 
     assert_eq!(
-        f.state().stage.position_of(&window).unwrap(),
+        f.state().stage.position_of_i32(&window).unwrap(),
         before,
         "the pin's resize band must not start a touch move on the window beneath"
     );

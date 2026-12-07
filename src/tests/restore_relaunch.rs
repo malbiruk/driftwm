@@ -148,7 +148,7 @@ fn slots(f: &mut Fixture) -> Vec<(SuspendedId, ElementId, Point<i32, Logical>)> 
         .windows()
         .filter_map(|w| {
             let s = w.suspended()?;
-            Some((s.id, stage.id_of(w)?, stage.position_of(w)?))
+            Some((s.id, stage.id_of(w)?, stage.position_of_i32(w)?))
         })
         .collect()
 }
@@ -160,7 +160,7 @@ fn client_at(f: &mut Fixture, eid: ElementId) -> Option<Point<i32, Logical>> {
         .windows()
         .filter(|w| w.client().is_some())
         .find(|w| stage.id_of(*w) == Some(eid))
-        .and_then(|w| stage.position_of(w))
+        .and_then(|w| stage.position_of_i32(w))
 }
 
 /// Under "relaunch", every window open at the last save relaunches once when

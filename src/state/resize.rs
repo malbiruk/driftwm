@@ -257,7 +257,7 @@ impl DriftWm {
             Some(_) => self.placed_element_size(element),
             None => self.requested_element_size(element),
         };
-        if size == previous && self.stage.position_of(element) == Some(loc) {
+        if size == previous && self.stage.position_of_i32(element) == Some(loc) {
             return;
         }
 
@@ -289,7 +289,8 @@ impl DriftWm {
         if raise {
             self.map_window(element.clone(), loc, false);
         } else {
-            self.stage.set_position(element, loc);
+            self.stage
+                .set_position(element, driftwm::canvas::CanvasLoc::from_i32_compat(loc));
         }
 
         match element {
@@ -454,7 +455,7 @@ impl DriftWm {
     /// it and its size still reads as an answer to what it was asked for.
     /// Anything else — a nudge, a drag, a self-resize — voids it.
     fn step_start_rect(&self, element: &StageWindow) -> Option<StepStart> {
-        let loc = self.stage.position_of(element)?;
+        let loc = self.stage.position_of_i32(element)?;
         let size = self.placed_element_size(element);
         // Nothing of ours outstanding: a stand-in, or a size some other path
         // configured, which owns its own placement.

@@ -56,7 +56,7 @@ fn cursor_on_a_window(f: &mut Fixture) -> Scene {
     let surface = map_window(f, id, "w", (400, 300));
     settle(f);
     let window = window_by_app_id(f, "w").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     pointer_to(f, &FakeDevice::mouse(), origin + Point::from((100.0, 80.0)));
     let log = f.client(id).relative_pointer_log();
     f.roundtrip(id);
@@ -82,7 +82,7 @@ fn cursor_on_a_window_before_any_device_motion(f: &mut Fixture) -> Scene {
     let surface = map_window(f, id, "w", (400, 300));
     settle(f);
     let window = window_by_app_id(f, "w").unwrap();
-    let origin = f.state().stage.position_of(&window).unwrap().to_f64();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let pointer = f.state().seat.get_pointer().unwrap();
     pointer.set_location(origin + Point::from((100.0, 80.0)));
     let log = f.client(id).relative_pointer_log();
@@ -371,7 +371,8 @@ fn a_pan_grab_under_a_pen_sends_the_client_that_takes_its_tool_no_motion() {
     f.double_roundtrip(id);
     settle(&mut f);
     let window = window_by_app_id(&mut f, "canvas").unwrap();
-    let at = f.state().stage.position_of(&window).unwrap().to_f64() + Point::from((100.0, 100.0));
+    let at =
+        f.state().stage.position_of_i32(&window).unwrap().to_f64() + Point::from((100.0, 100.0));
     pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((1.0, 1.0)));
     let pen = FakeDevice::tablet();
     tablet_added(&mut f, &pen);

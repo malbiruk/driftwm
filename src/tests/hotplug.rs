@@ -34,7 +34,7 @@ fn window_survives_output_removal() {
 
     assert_eq!(f.state().stage.windows().count(), 1);
     assert!(window_by_app_id(&mut f, "app").is_some());
-    assert!(f.state().stage.position_of(&window).is_some());
+    assert!(f.state().stage.position_of_i32(&window).is_some());
     assert_eq!(
         f.state().output_for_window(&window).map(|o| o.name()),
         Some(out1.name())
@@ -137,14 +137,14 @@ fn last_output_removal_leaves_placeholder() {
 
     map_window(&mut f, id, "app", (400, 300));
     let window = window_by_app_id(&mut f, "app").unwrap();
-    let pos_before = f.state().stage.position_of(&window).unwrap();
+    let pos_before = f.state().stage.position_of_i32(&window).unwrap();
 
     f.remove_output(&out1);
 
     assert!(f.state().disconnected_outputs.contains("HEADLESS-1"));
     assert!(f.state().active_output().is_some());
     assert_eq!(f.state().stage.windows().count(), 1);
-    assert_eq!(f.state().stage.position_of(&window), Some(pos_before));
+    assert_eq!(f.state().stage.position_of_i32(&window), Some(pos_before));
 
     // Reconnect with a fresh name: the placeholder retires and the window
     // re-homes onto the new output.

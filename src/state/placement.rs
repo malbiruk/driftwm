@@ -217,7 +217,7 @@ impl DriftWm {
             if widget || is_fs || self.is_pinned(w) || self.hidden_by_deferred_adopt(w) {
                 continue;
             }
-            let Some(loc) = self.stage.position_of(w) else {
+            let Some(loc) = self.stage.position_of_i32(w) else {
                 continue;
             };
             let size = w.geometry().size;
@@ -300,8 +300,8 @@ impl DriftWm {
             .map_or(0, |s| self.window_border_width(&s)) as f64;
         let fs_bar = self.window_ssd_bar(&fs.window);
         let anchor_rect = driftwm::layout::auto_placement::Rect {
-            x: fs.saved_location.x as f64 - fs_bw,
-            y: (fs.saved_location.y - fs_bar) as f64 - fs_bw,
+            x: fs.saved_location.to_i32_compat().x as f64 - fs_bw,
+            y: (fs.saved_location.to_i32_compat().y - fs_bar) as f64 - fs_bw,
             w: fs.saved_size.w as f64 + 2.0 * fs_bw,
             h: (fs.saved_size.h + fs_bar) as f64 + 2.0 * fs_bw,
         };
@@ -321,7 +321,7 @@ impl DriftWm {
             if widget || self.is_window_fullscreen(w) || self.is_pinned(w) {
                 continue;
             }
-            let Some(loc) = self.stage.position_of(w) else {
+            let Some(loc) = self.stage.position_of_i32(w) else {
                 continue;
             };
             let size = w.geometry().size;
@@ -364,8 +364,8 @@ impl DriftWm {
         // home so it doesn't overlap where that window restores to on exit.
         let gap = self.config.snap_gap.round() as i32;
         Some((
-            fs.saved_location.x,
-            fs.saved_location.y + fs.saved_size.h + gap,
+            fs.saved_location.to_i32_compat().x,
+            fs.saved_location.to_i32_compat().y + fs.saved_size.h + gap,
         ))
     }
 
@@ -378,7 +378,7 @@ impl DriftWm {
                 w != skip
                     && self
                         .stage
-                        .position_of(w)
+                        .position_of_i32(w)
                         .is_some_and(|loc| (loc.x - pos.0).abs() <= 2 && (loc.y - pos.1).abs() <= 2)
             });
             if !dominated {

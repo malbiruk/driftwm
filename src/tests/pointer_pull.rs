@@ -56,7 +56,7 @@ fn setup_grabbed_popup_over_stationary_cursor(
     let parent_pos = f
         .state()
         .stage
-        .position_of(&parent_window)
+        .position_of_i32(&parent_window)
         .unwrap()
         .to_f64();
 
@@ -192,7 +192,7 @@ fn a_grabless_popup_mapping_under_a_stationary_cursor_takes_focus_and_hands_it_b
     let parent_pos = f
         .state()
         .stage
-        .position_of(&parent_window)
+        .position_of_i32(&parent_window)
         .unwrap()
         .to_f64();
 
@@ -295,7 +295,7 @@ fn fit_window_snapped_shoves_a_stationary_cursor_resting_on_the_snapped_neighbou
     f.state().execute_action(&Action::FitWindowSnapped);
     f.roundtrip(id);
 
-    let b_pos_after = f.state().stage.position_of(&b).unwrap();
+    let b_pos_after = f.state().stage.position_of_i32(&b).unwrap();
     assert_ne!(
         b_pos_after, b_loc,
         "test setup bug: the fit must actually shove B, or this scenario \
@@ -337,7 +337,7 @@ fn nudge_window_delivers_the_new_local_point_to_a_stationary_cursor() {
 
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    let pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let cursor = pos + Point::from((150.0, 120.0));
     pointer_to(&mut f, &device, cursor);
     f.roundtrip(id);
@@ -354,7 +354,7 @@ fn nudge_window_delivers_the_new_local_point_to_a_stationary_cursor() {
     f.roundtrip(id);
 
     let step = f64::from(f.state().config.nudge_step);
-    let new_pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let new_pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     assert_eq!(
         new_pos,
         pos + Point::from((step, 0.0)),
@@ -386,7 +386,7 @@ fn ipc_move_delivers_the_new_local_point_to_a_stationary_cursor() {
 
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    let pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let cursor = pos + Point::from((100.0, 80.0));
     pointer_to(&mut f, &device, cursor);
     f.roundtrip(id);
@@ -412,7 +412,7 @@ fn ipc_move_delivers_the_new_local_point_to_a_stationary_cursor() {
     .unwrap();
     f.roundtrip(id);
 
-    let new_pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let new_pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     assert_ne!(
         new_pos, pos,
         "test setup bug: the move must actually relocate the window"
@@ -441,7 +441,7 @@ fn a_pen_resting_on_a_nudged_window_gets_the_new_local_point() {
 
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    let pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let at = pos + Point::from((200.0, 150.0));
 
     let device = FakeDevice::tablet();
@@ -460,7 +460,7 @@ fn a_pen_resting_on_a_nudged_window_gets_the_new_local_point() {
         .execute_action(&Action::NudgeWindow(Direction::Right));
     f.roundtrip(id);
 
-    let new_pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let new_pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     let expected_local = at - new_pos;
     assert_eq!(
         f.client(id).state.pointer_positions.len(),
@@ -700,7 +700,7 @@ fn a_window_that_left_a_stationary_cursor_under_an_open_menu_is_not_re_entered_o
     let bystander_pos = f
         .state()
         .stage
-        .position_of(&bystander_window)
+        .position_of_i32(&bystander_window)
         .unwrap()
         .to_f64();
     let (_parent_window, _parent_pos, _cursor, popup_surface) =
@@ -773,7 +773,7 @@ fn a_window_that_leaves_in_the_dismissing_dispatch_is_not_re_entered_either() {
     let bystander_pos = f
         .state()
         .stage
-        .position_of(&bystander_window)
+        .position_of_i32(&bystander_window)
         .unwrap()
         .to_f64();
     let (_parent_window, _parent_pos, _cursor, popup_surface) =
@@ -827,7 +827,7 @@ fn a_persistent_confine_arms_once_its_region_is_reset_around_the_parked_cursor()
 
     let surface = map_window(&mut f, id, "w", (800, 600));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    let pos = f.state().stage.position_of(&window).unwrap().to_f64();
+    let pos = f.state().stage.position_of_i32(&window).unwrap().to_f64();
 
     let cursor = pos + Point::from((10.0, 10.0));
     pointer_to(&mut f, &device, cursor);

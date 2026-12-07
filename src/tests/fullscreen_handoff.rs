@@ -24,7 +24,7 @@ fn settled_rect(
     f.double_roundtrip(id);
     settle(f);
     let window = window_by_app_id(f, app_id).expect("window still mapped");
-    let pos = f.state().stage.position_of(&window).expect("staged");
+    let pos = f.state().stage.position_of_i32(&window).expect("staged");
     (pos, window.geometry().size)
 }
 

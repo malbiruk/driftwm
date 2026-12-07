@@ -67,7 +67,10 @@ impl DriftWm {
             .wl_surface()
             .and_then(|s| self.find_fullscreen_output_for_surface(&s))?;
         let entry = self.stage.fullscreen_on(&output.name())?;
-        Some(Rectangle::new(entry.saved_location, entry.saved_size))
+        Some(Rectangle::new(
+            entry.saved_location.to_i32_compat(),
+            entry.saved_size,
+        ))
     }
 
     /// The `suspend-window` action: close the focused window but arrange for a
@@ -129,7 +132,7 @@ impl DriftWm {
         // window was fullscreen, else the current windowed geometry — the fit
         // / current visual size wins, restore size dropped.
         let rect = restore_rect.unwrap_or_else(|| {
-            let loc = self.stage.position_of(window).unwrap_or_default();
+            let loc = self.stage.position_of_i32(window).unwrap_or_default();
             Rectangle::new(loc, window.geometry().size)
         });
         self.suspend_marks.insert(
@@ -411,7 +414,7 @@ impl DriftWm {
         window: &Window,
         surface: &WlSurface,
     ) -> Rectangle<i32, Logical> {
-        let loc = self.stage.position_of(window).unwrap_or_default();
+        let loc = self.stage.position_of_i32(window).unwrap_or_default();
         let live = window.geometry().size;
 
         let stable = self.stable_snap_rects.get(&surface.id()).map(|r| {
@@ -525,7 +528,10 @@ impl DriftWm {
         self.stage.clear_restore_size(window);
         self.stage.clear_fill(window);
         self.stage.take_pin(window);
-        self.stage.set_position(window, body.loc);
+        self.stage.set_position(
+            window,
+            driftwm::canvas::CanvasLoc::from_i32_compat(body.loc),
+        );
         self.stage.replace(window, new_element);
 
         if was_focused {

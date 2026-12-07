@@ -8,6 +8,7 @@ use smithay::{
 use super::window_animation::{AnimSpace, ContentPolicy, GeometryRole};
 use super::{DriftWm, FocusTarget, StageWindow};
 use crate::input::constraint::{deactivate_constraint, find_constraint};
+use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 
 impl DriftWm {
@@ -153,7 +154,7 @@ impl DriftWm {
         self.drop_owed_recenter(window);
 
         let viewport_size = super::output_logical_size(&output);
-        let saved_location = self.stage.position_of(window).unwrap_or_default();
+        let saved_location = self.stage.position_of_i32(window).unwrap_or_default();
         // The pre-fullscreen visual footprint, and the pin site if any, so the
         // entry animation can grow from where the window actually was.
         let windowed_size = window.geometry().size;
@@ -209,8 +210,12 @@ impl DriftWm {
         // Unpin into the fullscreen viewport; exit_fullscreen_on re-pins.
         let saved_pinned = self.stage.take_pin(window);
 
-        self.stage
-            .set_fullscreen(&output.name(), window.clone(), saved_location, saved_size);
+        self.stage.set_fullscreen(
+            &output.name(),
+            window.clone(),
+            CanvasLoc::from_i32_compat(saved_location),
+            saved_size,
+        );
         if window.geometry().size != viewport_size {
             self.stage
                 .set_fullscreen_awaiting_size(&output.name(), Some(window.geometry().size));
@@ -414,7 +419,7 @@ impl DriftWm {
         let parked_zoom = super::output_state(output).zoom;
         let parked_loc = self
             .stage
-            .position_of(&entry.window)
+            .position_of_i32(&entry.window)
             .unwrap_or_else(|| parked_camera.to_i32_round());
         let cur_screen: Option<(Point<f64, Logical>, Size<f64, Logical>)> =
             self.stage.id_of(&entry.window).map(|id| {
@@ -435,10 +440,11 @@ impl DriftWm {
 
         // Restore the window's position; the camera and zoom follow below.
         let bar = self.window_ssd_bar(&entry.window) as f64;
-        let target_center = super::visual_frame_center(entry.saved_location, entry.saved_size, bar);
+        let target_center =
+            super::visual_frame_center(entry.saved_location.to_i32_compat(), entry.saved_size, bar);
         self.establish_exit_placement(
             &entry.window,
-            entry.saved_location,
+            entry.saved_location.to_i32_compat(),
             entry.saved_size,
             target_center,
             false,
@@ -649,13 +655,14 @@ impl DriftWm {
             return;
         }
         let element = StageWindow::Client(window.clone());
-        let Some(position) = self.stage.position_of(&element) else {
+        let Some(position) = self.stage.position_of_i32(&element) else {
             return;
         };
         // Back out the offset the position already carries to recover the park,
         // the same way the parked-camera predicate does.
         let centred = position - stored + offset;
-        self.stage.set_position(&element, centred);
+        self.stage
+            .set_position(&element, CanvasLoc::from_i32_compat(centred));
         self.stage
             .set_fullscreen_centre_offset(&output.name(), offset);
 

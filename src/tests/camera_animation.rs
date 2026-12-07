@@ -573,7 +573,7 @@ fn a_camera_flight_does_not_move_the_window_a_move_grab_just_took() {
     }
 
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((400, 300))),
         "a motionless mouse dragged nothing"
     );
@@ -1100,7 +1100,7 @@ fn a_camera_flight_armed_after_a_move_grab_still_carries_the_window() {
     );
     motion(&mut f, grab_at);
     assert_eq!(
-        f.state().stage.position_of(&element),
+        f.state().stage.position_of_i32(&element),
         Some(Point::from((400, 300))),
         "precondition: the grab itself moved nothing"
     );
@@ -1115,7 +1115,7 @@ fn a_camera_flight_armed_after_a_move_grab_still_carries_the_window() {
         travelled > 100.0,
         "precondition: the flight moved the camera a long way, not a hair"
     );
-    let position = f.state().stage.position_of(&element).unwrap();
+    let position = f.state().stage.position_of_i32(&element).unwrap();
     assert!(
         (position.x as f64 - (400.0 + travelled)).abs() <= 1.0,
         "the held window rode the camera to {travelled}, landing at {position:?}"

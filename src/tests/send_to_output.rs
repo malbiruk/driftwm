@@ -332,7 +332,7 @@ fn stand_in_moves_to_target_output() {
     assert_eq!(
         f.state()
             .stage
-            .position_of(&StageWindow::Suspended(s.clone())),
+            .position_of_i32(&StageWindow::Suspended(s.clone())),
         Some(Point::from((5440, 5210 + bar / 2))),
         "the stand-in centers on the target output's usable area"
     );
@@ -372,7 +372,7 @@ fn stand_in_send_to_output_single_output_is_noop() {
 
     let s = f.state().find_suspended(sid).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&StageWindow::Suspended(s)),
+        f.state().stage.position_of_i32(&StageWindow::Suspended(s)),
         Some(Point::from((400, 300))),
         "a single output leaves the stand-in in place"
     );

@@ -1,7 +1,7 @@
 //! Exact configure sequences as the client sees them — the desync class where
 //! a toolkit acks one configure while the compositor already believes another.
 
-use driftwm::canvas::Chrome;
+use driftwm::canvas::{CanvasLoc, Chrome};
 use driftwm::config::{Action, BTN_LEFT, Config, DecorationMode, Direction};
 use smithay::input::pointer::MotionEvent;
 use smithay::reexports::wayland_server::Resource;
@@ -76,7 +76,7 @@ fn center_screen_of(
     camera: Point<f64, Logical>,
     zoom: f64,
 ) -> Point<f64, Logical> {
-    let loc = f.state().stage.position_of(window).unwrap();
+    let loc = f.state().stage.position_of_i32(window).unwrap();
     let size = window.geometry().size;
     screen_pos_of(
         Point::from((
@@ -145,7 +145,7 @@ fn grow_reflows_off_a_stand_in_neighbor() {
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let standin_frame = f.state().visual_frame_rect(&standin).unwrap();
 
-    let before = f.state().stage.position_of(&a_elem).unwrap();
+    let before = f.state().stage.position_of_i32(&a_elem).unwrap();
 
     // "a" grows past the stand-in (a font bump would do this): a spontaneous
     // CSD resize larger than its settled width, colliding with the neighbor.
@@ -156,7 +156,7 @@ fn grow_reflows_off_a_stand_in_neighbor() {
     f.double_roundtrip(id);
 
     // The grow reflowed "a" off the stand-in instead of overlapping it.
-    let after = f.state().stage.position_of(&a_elem).unwrap();
+    let after = f.state().stage.position_of_i32(&a_elem).unwrap();
     assert_ne!(after, before, "the grown window relocated off the stand-in");
     let a_after = f.state().visual_frame_rect(&a_elem).unwrap();
     let overlaps = a_after.x_low < standin_frame.x_high
@@ -294,7 +294,7 @@ fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
     let id = f.add_client();
     let (surface, window) = map_fs(&mut f, id);
     enter_fullscreen(&mut f, id, &surface, &window);
-    let parked = f.state().stage.position_of(&window);
+    let parked = f.state().stage.position_of_i32(&window);
 
     let (before, answers) = answer_to(&mut f, id, &surface, |w| w.set_maximized());
 
@@ -314,7 +314,7 @@ fn a_maximize_request_on_a_fullscreen_window_is_ignored() {
         "no fit may run under the fullscreen"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         parked,
         "the parked window must not move"
     );
@@ -347,7 +347,7 @@ fn an_unmaximize_request_on_a_fullscreen_fit_window_is_ignored() {
         "test setup bug: the window must be fit"
     );
     enter_fullscreen(&mut f, id, &surface, &window);
-    let parked = f.state().stage.position_of(&window);
+    let parked = f.state().stage.position_of_i32(&window);
 
     let (before, answers) = answer_to(&mut f, id, &surface, |w| w.unset_maximized());
 
@@ -362,7 +362,7 @@ fn an_unmaximize_request_on_a_fullscreen_fit_window_is_ignored() {
         "the answer must leave the states as they were: before {before:?}, got {answers:?}"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         parked,
         "the parked window must not move"
     );
@@ -496,12 +496,12 @@ fn fast_fit_unfit_does_not_teleport_window_on_next_resize() {
     adopt_last_configure(&mut f, id, &surface);
 
     // The user drags the window elsewhere.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let center = pt(pos.x as f64 + 400.0, pos.y as f64 + 300.0);
     assert!(f.state().try_start_gesture_move(center, false));
     motion(&mut f, center + pt(100.0, 30.0));
     end_swipe(&mut f);
-    let dragged_to = f.state().stage.position_of(&window).unwrap();
+    let dragged_to = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         dragged_to,
         pos + Point::from((100, 30)),
@@ -517,7 +517,7 @@ fn fast_fit_unfit_does_not_teleport_window_on_next_resize() {
     end_swipe(&mut f);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(dragged_to),
         "the resize must not teleport the window back toward the unfit's center"
     );
@@ -602,12 +602,12 @@ fn unfit_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_
     adopt_last_configure(&mut f, id, &surface);
 
     // The user drags the window elsewhere.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let center = pt(pos.x as f64 + 960.0, pos.y as f64 + 540.0);
     assert!(f.state().try_start_gesture_move(center, false));
     motion(&mut f, center + pt(100.0, 30.0));
     end_swipe(&mut f);
-    let dragged_to = f.state().stage.position_of(&window).unwrap();
+    let dragged_to = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         dragged_to,
         pos + Point::from((100, 30)),
@@ -623,7 +623,7 @@ fn unfit_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_
     end_swipe(&mut f);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(dragged_to),
         "the resize must not teleport the window back toward the fullscreen exit's stale center"
     );
@@ -726,12 +726,12 @@ fn unfill_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does
     adopt_last_configure(&mut f, id, &surface);
 
     // The user drags the window elsewhere.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let center = pt(pos.x as f64 + 960.0, pos.y as f64 + 540.0);
     assert!(f.state().try_start_gesture_move(center, false));
     motion(&mut f, center + pt(100.0, 30.0));
     end_swipe(&mut f);
-    let dragged_to = f.state().stage.position_of(&window).unwrap();
+    let dragged_to = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         dragged_to,
         pos + Point::from((100, 30)),
@@ -747,7 +747,7 @@ fn unfill_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does
     end_swipe(&mut f);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(dragged_to),
         "the resize must not teleport the window back toward the fullscreen exit's stale center"
     );
@@ -790,7 +790,7 @@ fn a_fill_between_a_resize_release_and_its_settle_keeps_its_placement() {
 
     let filled = Point::from((12, 12));
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(filled),
         "the settle must compensate from the filled position, not restore the grab start"
     );
@@ -832,7 +832,7 @@ fn a_fill_between_a_top_left_resize_release_and_its_settle_keeps_its_placement()
     f.double_roundtrip(id);
     adopt_last_configure(&mut f, id, &surface);
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((200, 100))),
         "precondition: the drag held the bottom-right corner still"
     );
@@ -850,7 +850,7 @@ fn a_fill_between_a_top_left_resize_release_and_its_settle_keeps_its_placement()
 
     let filled = Point::from((12, 12));
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(filled),
         "the fill owns both the size and the position, so the settle compensates \
          for nothing"
@@ -895,7 +895,7 @@ fn a_fullscreen_between_a_resize_release_and_its_settle_stays_on_its_output() {
     cw.set_fullscreen(None);
     f.double_roundtrip(id);
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((0, 0))),
         "precondition: the fullscreen placed the window on the output origin"
     );
@@ -906,7 +906,7 @@ fn a_fullscreen_between_a_resize_release_and_its_settle_stays_on_its_output() {
         "precondition: the client adopted the fullscreen configure"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((0, 0))),
         "the fullscreen owns the geometry, so the settle leaves the window on \
          the output instead of shifting it by the viewport's size"
@@ -983,12 +983,12 @@ fn unfill_after_a_plain_fullscreen_exit_drops_the_stale_recenter() {
     adopt_last_configure(&mut f, id, &surface);
 
     // The user drags the window elsewhere.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let center = pt(pos.x as f64 + 200.0, pos.y as f64 + 40.0);
     assert!(f.state().try_start_gesture_move(center, false));
     motion(&mut f, center + pt(100.0, 30.0));
     end_swipe(&mut f);
-    let dragged_to = f.state().stage.position_of(&window).unwrap();
+    let dragged_to = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         dragged_to,
         pos + Point::from((100, 30)),
@@ -1004,7 +1004,7 @@ fn unfill_after_a_plain_fullscreen_exit_drops_the_stale_recenter() {
     end_swipe(&mut f);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(dragged_to),
         "the resize must not teleport the window back toward the fullscreen exit's stale center"
     );
@@ -1087,12 +1087,12 @@ fn fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport
     adopt_last_configure(&mut f, id, &surface);
 
     // The user drags the window elsewhere.
-    let pos = f.state().stage.position_of(&window).unwrap();
+    let pos = f.state().stage.position_of_i32(&window).unwrap();
     let center = pt(pos.x as f64 + 948.0, pos.y as f64 + 528.0);
     assert!(f.state().try_start_gesture_move(center, false));
     motion(&mut f, center + pt(100.0, 30.0));
     end_swipe(&mut f);
-    let dragged_to = f.state().stage.position_of(&window).unwrap();
+    let dragged_to = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         dragged_to,
         pos + Point::from((100, 30)),
@@ -1108,7 +1108,7 @@ fn fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport
     end_swipe(&mut f);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(dragged_to),
         "the resize must not teleport the window back toward the unfit's stale center"
     );
@@ -1240,7 +1240,7 @@ fn unfit_settles_on_the_untruncated_center() {
     f.state().toggle_fit_window(&window);
     f.double_roundtrip(id);
     adopt_last_configure(&mut f, id, &surface);
-    let fit_pos = f.state().stage.position_of(&window).unwrap();
+    let fit_pos = f.state().stage.position_of_i32(&window).unwrap();
     let (fit_w, fit_h) = f
         .client(id)
         .window(&surface)
@@ -1264,7 +1264,7 @@ fn unfit_settles_on_the_untruncated_center() {
     f.double_roundtrip(id);
 
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((
             (center_x - 400.0) as i32,
             (center_y - 300.0) as i32
@@ -1311,7 +1311,7 @@ fn fullscreen_exit_restores_the_filled_rect_and_unfill_still_goes_home() {
     f.double_roundtrip(id);
     adopt_last_configure(&mut f, id, &surface);
     let filled = (
-        f.state().stage.position_of(&window).unwrap(),
+        f.state().stage.position_of_i32(&window).unwrap(),
         window.geometry().size,
     );
     assert_ne!(
@@ -1333,7 +1333,7 @@ fn fullscreen_exit_restores_the_filled_rect_and_unfill_still_goes_home() {
 
     assert_eq!(
         (
-            f.state().stage.position_of(&window).unwrap(),
+            f.state().stage.position_of_i32(&window).unwrap(),
             window.geometry().size
         ),
         filled,
@@ -1351,7 +1351,7 @@ fn fullscreen_exit_restores_the_filled_rect_and_unfill_still_goes_home() {
     assert!(!f.state().stage.is_fill(&window));
     assert_eq!(
         (
-            f.state().stage.position_of(&window).unwrap(),
+            f.state().stage.position_of_i32(&window).unwrap(),
             window.geometry().size
         ),
         pre_fill,
@@ -1382,7 +1382,7 @@ fn fullscreen_exit_restores_the_filled_rect_when_it_beats_the_fill_ack() {
         f.state().stage.is_fill(&window),
         "precondition: the fill ran"
     );
-    let filled_loc = f.state().stage.position_of(&window).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         window.geometry().size,
         Size::from((800, 600)),
@@ -1402,7 +1402,7 @@ fn fullscreen_exit_restores_the_filled_rect_when_it_beats_the_fill_ack() {
     // `fill_grows_to_usable_minus_outer_gap` pins.
     assert_eq!(
         (
-            f.state().stage.position_of(&window).unwrap(),
+            f.state().stage.position_of_i32(&window).unwrap(),
             window.geometry().size
         ),
         (filled_loc, Size::from((1896, 1056))),
@@ -1436,7 +1436,7 @@ fn fullscreen_exit_restores_the_fit_rect_when_it_beats_the_fit_ack() {
 
     f.state().fit_window(&window);
     assert!(f.state().stage.is_fit(&window), "precondition: the fit ran");
-    let fit_loc = f.state().stage.position_of(&window).unwrap();
+    let fit_loc = f.state().stage.position_of_i32(&window).unwrap();
     assert_eq!(
         window.geometry().size,
         Size::from((800, 600)),
@@ -1455,7 +1455,7 @@ fn fullscreen_exit_restores_the_fit_rect_when_it_beats_the_fit_ack() {
     // default CSD window — the same rect the fit configured.
     assert_eq!(
         (
-            f.state().stage.position_of(&window).unwrap(),
+            f.state().stage.position_of_i32(&window).unwrap(),
             window.geometry().size
         ),
         (fit_loc, Size::from((1920, 980))),
@@ -1498,7 +1498,7 @@ fn fill_round_trip_restores_size_and_position() {
 
     let surface = map_settled(&mut f, id, "fill", (800, 600));
     let window = window_by_app_id(&mut f, "fill").unwrap();
-    let pre_pos = f.state().stage.position_of(&window).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&window).unwrap();
     let pre_size = window.geometry().size;
 
     // Fill, then let the client adopt the filled size as a real client would.
@@ -1529,7 +1529,7 @@ fn fill_round_trip_restores_size_and_position() {
 
     assert!(!f.state().stage.is_fill(&window));
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(pre_pos),
         "unfill must restore the exact pre-fill position"
     );
@@ -1550,13 +1550,13 @@ fn fill_stops_at_neighbor() {
     // growth regardless of the axis order fill picks.
     f.state()
         .map_window(b.clone(), Point::from((500, -528)), false);
-    let b_loc = f.state().stage.position_of(&b).unwrap();
+    let b_loc = f.state().stage.position_of_i32(&b).unwrap();
 
     f.state().toggle_fill_window(&a);
     f.double_roundtrip(id);
 
     let gap = f.state().config.snap_gap as i32;
-    let a_loc = f.state().stage.position_of(&a).unwrap();
+    let a_loc = f.state().stage.position_of_i32(&a).unwrap();
     let (w, _h) = f
         .client(id)
         .window(&a_surface)
@@ -1588,13 +1588,13 @@ fn fill_shrinks_out_of_overlap_with_neighbor() {
         .map_window(b.clone(), Point::from((500, -528)), false);
     f.state()
         .map_window(a.clone(), Point::from((300, 0)), false);
-    let b_loc = f.state().stage.position_of(&b).unwrap();
+    let b_loc = f.state().stage.position_of_i32(&b).unwrap();
 
     f.state().toggle_fill_window(&a);
     f.double_roundtrip(id);
 
     let gap = f.state().config.snap_gap as i32;
-    let a_loc = f.state().stage.position_of(&a).unwrap();
+    let a_loc = f.state().stage.position_of_i32(&a).unwrap();
     let (w, _h) = f
         .client(id)
         .window(&a_surface)
@@ -1648,7 +1648,7 @@ fn fill_on_fit_window_with_a_neighbor_fires() {
         client_sees_maximized(&mut f, id, &a_surface),
         "precondition: the fit told the client it is maximized"
     );
-    let fit_loc = f.state().stage.position_of(&a).unwrap();
+    let fit_loc = f.state().stage.position_of_i32(&a).unwrap();
     let fit_size = crate::state::configured_window_size(&a);
 
     // A wall inside the fit rect's left half, spanning most of its height:
@@ -1666,8 +1666,8 @@ fn fill_on_fit_window_with_a_neighbor_fires() {
     f.double_roundtrip(id);
 
     let gap = f.state().config.snap_gap as i32;
-    let a_loc = f.state().stage.position_of(&a).unwrap();
-    let b_loc = f.state().stage.position_of(&b).unwrap();
+    let a_loc = f.state().stage.position_of_i32(&a).unwrap();
+    let b_loc = f.state().stage.position_of_i32(&b).unwrap();
     let b_w = b.geometry().size.w;
     let (w, _h) = f
         .client(id)
@@ -1715,13 +1715,13 @@ fn fill_on_lone_fit_window_with_settled_camera_is_inert() {
         client_sees_maximized(&mut f, id, &surface),
         "precondition: the fit told the client it is maximized"
     );
-    let before_loc = f.state().stage.position_of(&window).unwrap();
+    let before_loc = f.state().stage.position_of_i32(&window).unwrap();
     let before_size = crate::state::configured_window_size(&window);
 
     f.state().fill_window(&window);
     f.double_roundtrip(id);
 
-    assert_eq!(f.state().stage.position_of(&window), Some(before_loc));
+    assert_eq!(f.state().stage.position_of_i32(&window), Some(before_loc));
     assert_eq!(crate::state::configured_window_size(&window), before_size);
     assert!(
         f.state().stage.is_fit(&window),
@@ -1750,13 +1750,13 @@ fn fill_on_lone_odd_fit_window_with_settled_camera_is_inert() {
 
     fit_and_settle(&mut f, &window, id, &surface);
     assert!(f.state().stage.is_fit(&window), "precondition: fit");
-    let before_loc = f.state().stage.position_of(&window).unwrap();
+    let before_loc = f.state().stage.position_of_i32(&window).unwrap();
     let before_size = crate::state::configured_window_size(&window);
 
     f.state().fill_window(&window);
     f.double_roundtrip(id);
 
-    assert_eq!(f.state().stage.position_of(&window), Some(before_loc));
+    assert_eq!(f.state().stage.position_of_i32(&window), Some(before_loc));
     assert_eq!(crate::state::configured_window_size(&window), before_size);
     assert!(
         f.state().stage.is_fit(&window),
@@ -1782,10 +1782,10 @@ fn unfill_after_fill_on_fit_restores_the_pre_fit_rect() {
         .map_window(a.clone(), Point::from((400, 300)), false);
     // The fit preserves the visual center, so the restore point the fill
     // derives from the fit rect is this position again.
-    let pre_fit_loc = f.state().stage.position_of(&a).unwrap();
+    let pre_fit_loc = f.state().stage.position_of_i32(&a).unwrap();
 
     fit_and_settle(&mut f, &a, id, &a_surface);
-    let fit_loc = f.state().stage.position_of(&a).unwrap();
+    let fit_loc = f.state().stage.position_of_i32(&a).unwrap();
     f.client(id).window(&a_surface).format_recent_configures();
 
     // A neighbor inside the fit rect forces a real (non-no-op) fill, whatever
@@ -1822,7 +1822,7 @@ fn unfill_after_fill_on_fit_restores_the_pre_fit_rect() {
          size, got:\n{configures}"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(pre_fit_loc),
         "and the pre-fit position, not the fit rect's corner"
     );
@@ -1907,7 +1907,7 @@ fn fill_at_zoom_and_pan_uses_canvas_space_usable_area() {
         "fill must configure the canvas-space free size, got:\n{configures}"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((5012, 5012))),
         "fill must map the window at the gap-inset canvas top-left"
     );
@@ -1954,7 +1954,7 @@ fn fill_on_ssd_window_round_trips_bar_and_border() {
         "fill must deflate the frame by border and bar, got:\n{configures}"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((12, 37))),
         "fill loc must offset the content by border and bar"
     );
@@ -1992,7 +1992,7 @@ fn fit_on_ssd_window_subtracts_the_border_from_the_target_size() {
         "fit must deflate the target by border and bar, got:\n{configures}"
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(Point::from((-160, 73))),
         "fit loc must offset the content by border and bar"
     );
@@ -2041,7 +2041,7 @@ fn fill_records_settled_footprint() {
     win.attach_new_buffer();
     win.ack_last_and_commit();
     f.double_roundtrip(id);
-    let filled_loc = f.state().stage.position_of(&a).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
 
     // The settled footprint is the filled frame, not the stale pre-fill rect.
     let a_id = super::server_surface(&a).id();
@@ -2061,7 +2061,7 @@ fn fill_records_settled_footprint() {
     f.double_roundtrip(id);
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(filled_loc),
         "a redraw commit after clear_fill must not translate the filled window"
     );
@@ -2140,7 +2140,7 @@ fn center_window_restores_a_filled_windows_view() {
     let id = f.add_client();
     let (a, _a_surface, fill_camera, fill_zoom) = fill_beside_left_neighbor(&mut f, id);
 
-    let filled_loc = f.state().stage.position_of(&a).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
     let filled_loc = Point::from((filled_loc.x as f64, filled_loc.y as f64));
     let fill_screen = screen_pos_of(filled_loc, fill_camera, fill_zoom);
 
@@ -2380,7 +2380,7 @@ fn a_usable_area_change_falls_back_to_centering() {
     f.skip_baseline_check();
     let id = f.add_client();
     let (a, _a_surface, fill_camera, _fill_zoom) = fill_beside_left_neighbor(&mut f, id);
-    let filled_loc = f.state().stage.position_of(&a).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
 
     map_top_panel(&mut f, id, 100);
     assert_eq!(
@@ -2396,7 +2396,7 @@ fn a_usable_area_change_falls_back_to_centering() {
     // window, `filled_at` would reject first and this would silently stop
     // exercising the aspect check while still passing.
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(filled_loc),
         "precondition: the arrange left the window where the fill did"
     );
@@ -2464,7 +2464,7 @@ fn a_moved_but_still_filled_window_falls_back_to_centering() {
 
     // Relocate on the stage directly, as the fullscreen restore floor does —
     // no `clear_fill` on that path.
-    let filled_loc = f.state().stage.position_of(&a).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
     f.state()
         .map_window(a.clone(), filled_loc + Point::from((300, 200)), false);
     assert!(
@@ -2529,7 +2529,7 @@ fn focus_center_restores_a_filled_windows_view() {
     // Pan off the fill view but not off the window, so the pointer can still
     // rest on it the way `focus-center` requires.
     park_view(&mut f, fill_camera + Point::from((300.0, 200.0)), fill_zoom);
-    let loc = f.state().stage.position_of(&a).unwrap();
+    let loc = f.state().stage.position_of_i32(&a).unwrap();
     let size = a.geometry().size;
     f.state().warp_pointer(Point::from((
         loc.x as f64 + size.w as f64 / 2.0,
@@ -2565,7 +2565,7 @@ fn a_pick_restores_a_filled_windows_view() {
     f.skip_baseline_check();
     let id = f.add_client();
     let (a, _a_surface, fill_camera, fill_zoom) = fill_beside_left_neighbor(&mut f, id);
-    let filled_loc = f.state().stage.position_of(&a).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
 
     park_view(&mut f, Point::from((4000.0, -3000.0)), 0.3);
     let press = Point::from((filled_loc.x as f64 + 10.0, filled_loc.y as f64 + 10.0));
@@ -2622,13 +2622,13 @@ fn a_pick_onto_a_sub_threshold_fill_still_leaves_pick_mode() {
     adopt_last_configure(&mut f, id, &surface);
 
     park_view(&mut f, Point::from((4000.0, -3000.0)), 0.3);
-    let filled_loc = f.state().stage.position_of(&window).unwrap();
+    let filled_loc = f.state().stage.position_of_i32(&window).unwrap();
     // Pins which guard does the rejecting: a lost fill or a `filled_at` mismatch
     // would reject the restore before the threshold is ever consulted, and the
     // assertion below would pass without exercising it.
     assert_eq!(
         f.state().stage.fill_saved(&window).map(|s| s.filled_at),
-        Some(filled_loc),
+        Some(CanvasLoc::from((filled_loc.x, filled_loc.y))),
         "precondition: the window is still filled, and where the fill put it"
     );
     let press = Point::from((filled_loc.x as f64 + 10.0, filled_loc.y as f64 + 10.0));
@@ -2693,7 +2693,7 @@ fn fullscreen_round_trip_restores_position() {
 
     let surface = map_settled(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
-    let pre_pos = f.state().stage.position_of(&window).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&window).unwrap();
 
     // Fullscreen, then adopt the fullscreen size as a real client would.
     let cw = f.client(id).window(&surface);
@@ -2709,7 +2709,7 @@ fn fullscreen_round_trip_restores_position() {
 
     assert!(!f.state().stage.is_fullscreen(&window));
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         Some(pre_pos),
         "fullscreen round-trip must restore the exact pre-fullscreen position"
     );
@@ -2739,7 +2739,7 @@ fn fullscreen_exit_straggler_keeps_position() {
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
     f.state()
         .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
-    let pre_pos = f.state().stage.position_of(&a).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
     let window = f.client(id).window(&a_surface);
@@ -2763,7 +2763,7 @@ fn fullscreen_exit_straggler_keeps_position() {
     adopt_last_configure(&mut f, id, &a_surface);
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(pre_pos),
         "a straggler fullscreen-sized commit must not relocate the exiting window"
     );
@@ -2794,7 +2794,7 @@ fn fullscreen_exit_early_ack_straggler_keeps_position() {
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
     f.state()
         .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
-    let pre_pos = f.state().stage.position_of(&a).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
     let window = f.client(id).window(&a_surface);
@@ -2821,7 +2821,7 @@ fn fullscreen_exit_early_ack_straggler_keeps_position() {
     f.double_roundtrip(id);
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(pre_pos),
         "a stale-sized frame committed after an early ack must not relocate the exiting window"
     );
@@ -2843,7 +2843,7 @@ fn fullscreen_exit_early_ack_straggler_keeps_position() {
     f.double_roundtrip(id);
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(pre_pos),
         "the exiting window must settle back at its pre-fullscreen position"
     );
@@ -2873,7 +2873,7 @@ fn fullscreen_exit_settles_at_client_chosen_size_recentered() {
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
     f.state()
         .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
-    let pre_pos = f.state().stage.position_of(&a).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
     let window = f.client(id).window(&a_surface);
@@ -2902,7 +2902,7 @@ fn fullscreen_exit_settles_at_client_chosen_size_recentered() {
     f.double_roundtrip(id);
 
     let pre_exit_center = (pre_pos.x as f64 + 400.0, pre_pos.y as f64 + 300.0);
-    let settled_pos = f.state().stage.position_of(&a).unwrap();
+    let settled_pos = f.state().stage.position_of_i32(&a).unwrap();
     let settled_center = (settled_pos.x as f64 + 350.0, settled_pos.y as f64 + 250.0);
     assert!(
         (settled_center.0 - pre_exit_center.0).abs() <= 2.0
@@ -2916,7 +2916,7 @@ fn fullscreen_exit_settles_at_client_chosen_size_recentered() {
     window.commit();
     f.double_roundtrip(id);
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(settled_pos),
         "a repeat commit at the settled size must leave the position unchanged"
     );
@@ -2946,7 +2946,7 @@ fn refullscreen_during_exit_settle_keeps_return_position() {
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
     f.state()
         .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
-    let pre_pos = f.state().stage.position_of(&a).unwrap();
+    let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
     let window = f.client(id).window(&a_surface);
@@ -2990,7 +2990,7 @@ fn refullscreen_during_exit_settle_keeps_return_position() {
     adopt_last_configure(&mut f, id, &a_surface);
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(pre_pos),
         "the mid-settle re-fullscreen must not corrupt the saved return position"
     );
@@ -3065,7 +3065,7 @@ fn fullscreen_during_fill_exit_settle_stays_at_camera_origin() {
     assert!(f.state().stage.is_fullscreen(&a));
     let origin = f.state().camera().to_i32_round();
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(origin),
         "a fullscreen window must stay parked at its camera origin, not be \
          recentered by a leftover fill-exit settle"
@@ -3433,7 +3433,7 @@ fn ipc_move_mid_fullscreen_exit_settle_lands_where_asked() {
     );
     assert!(matches!(reply, Ok(Response::Position { x: 1000, y: -500 })));
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3458,7 +3458,7 @@ fn ipc_move_mid_fullscreen_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3506,7 +3506,7 @@ fn ipc_move_after_a_client_chosen_settle_uses_committed_size() {
     assert!(matches!(reply, Ok(Response::Position { x: 1000, y: -500 })));
 
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3554,7 +3554,7 @@ fn ipc_move_mid_settle_lands_where_asked_with_ssd() {
         "the settle used the same bar this test read"
     );
     let expected = rule_point_loc(1000, -500, Size::from((700, 500)), chrome);
-    let landed = f.state().stage.position_of(&a).unwrap();
+    let landed = f.state().stage.position_of_i32(&a).unwrap();
     assert_eq!(landed.x, expected.x);
     // The frame is 525 tall here, so its center sits on a half pixel and the
     // settle's truncation can land one above the direct map — the residual
@@ -3598,7 +3598,7 @@ fn move_to_bookmark_mid_fit_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3641,7 +3641,7 @@ fn move_to_bookmark_mid_fill_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3726,14 +3726,14 @@ fn ipc_move_refuses_pinned_and_fullscreen_windows() {
         f.state().stage.is_fullscreen(&a),
         "precondition: fullscreen"
     );
-    let parked = f.state().stage.position_of(&a);
+    let parked = f.state().stage.position_of_i32(&a);
 
     assert!(
         move_it(&mut f).is_err(),
         "a fullscreen window refuses the move"
     );
     assert_eq!(
-        f.state().stage.position_of(&a),
+        f.state().stage.position_of_i32(&a),
         parked,
         "and stays parked at its camera origin"
     );
@@ -3783,7 +3783,7 @@ fn ipc_move_refuses_a_window_that_is_not_placed_yet() {
     ));
     let early = window_by_app_id(&mut f, "early").unwrap();
     assert_eq!(
-        f.state().stage.position_of(&early),
+        f.state().stage.position_of_i32(&early),
         Some(rule_point_loc(
             640,
             480,

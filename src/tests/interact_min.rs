@@ -855,7 +855,7 @@ fn alt_drag_moves_a_movable_widget_below_threshold() {
     let (_id, widget) = map_client_with_id_at(&mut f, "movable", (500, 400));
     f.state().set_zoom(0.3);
     clear_targets(&mut f);
-    let before = f.state().stage.position_of(&widget).unwrap();
+    let before = f.state().stage.position_of_i32(&widget).unwrap();
 
     key_press(&mut f, KEY_LEFTALT);
     pointer_to(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0));
@@ -865,7 +865,7 @@ fn alt_drag_moves_a_movable_widget_below_threshold() {
     key_release(&mut f, KEY_LEFTALT);
 
     assert_ne!(
-        f.state().stage.position_of(&widget).unwrap(),
+        f.state().stage.position_of_i32(&widget).unwrap(),
         before,
         "alt+left moved the widget"
     );

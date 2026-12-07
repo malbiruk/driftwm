@@ -111,7 +111,7 @@ decoration = "server"
     let window = window_by_app_id(&mut f, "term").unwrap();
     f.state()
         .map_window(window.clone(), Point::from((100, 200)), false);
-    let before = f.state().stage.position_of(&window);
+    let before = f.state().stage.position_of_i32(&window);
 
     // Same rect as `window_inventory_reports_the_visual_frame` above, read
     // through `msg move` instead of `msg state` — a distinct call site
@@ -126,7 +126,7 @@ decoration = "server"
         Ok(Response::Position { x: 300, y: -337 })
     );
     assert_eq!(
-        f.state().stage.position_of(&window),
+        f.state().stage.position_of_i32(&window),
         before,
         "writing back exactly what was read must not move the window"
     );
@@ -257,7 +257,7 @@ decoration = "server"
     let window = window_by_app_id(&mut f, "term").unwrap();
     let target = ScreenshotTarget::Window { window: None };
 
-    let loc = f.state().stage.position_of(&window).unwrap();
+    let loc = f.state().stage.position_of_i32(&window).unwrap();
     let reach = 4 + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
     let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
     assert_eq!(
@@ -271,7 +271,7 @@ decoration = "server"
     f.state().enter_fullscreen(&window, Some(output.clone()));
     f.double_roundtrip(id);
     super::adopt_last_configure(&mut f, id, &surface);
-    let loc = f.state().stage.position_of(&window).unwrap();
+    let loc = f.state().stage.position_of_i32(&window).unwrap();
     let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
     assert_eq!(region, Rectangle::new(loc, (1920, 1080).into()));
 
@@ -530,7 +530,7 @@ app_id = "normal"
     assert_widget_below(&mut f, &widget, &normal, "before the move");
 
     let widget_id = f.state().stage.id_of(&widget).unwrap().0;
-    let placed = f.state().stage.position_of(&widget).unwrap();
+    let placed = f.state().stage.position_of_i32(&widget).unwrap();
 
     // Manual moves decline the widget. Aimed clear of the window, so the picks
     // answer for the widget and not for the window over it.
@@ -563,7 +563,7 @@ app_id = "normal"
     // And the widget sits there: a 200x100 frame centered on (500, -250) Y-up
     // has its top-left at (400, 200).
     assert_eq!(
-        f.state().stage.position_of(&widget),
+        f.state().stage.position_of_i32(&widget),
         Some(Point::from((400, 200))),
         "the move landed the widget on the requested point"
     );
@@ -659,7 +659,7 @@ app_id = "normal"
 
     // And so do the pickers the plain widget stopped, aimed clear of the
     // window so they answer for the widget.
-    let loc = f.state().stage.position_of(&widget_element).unwrap();
+    let loc = f.state().stage.position_of_i32(&widget_element).unwrap();
     let clear = Point::from((loc.x as f64 + 10.0, loc.y as f64 + 10.0));
     assert_eq!(
         f.state().draggable_element_under(clear),
@@ -673,7 +673,7 @@ app_id = "normal"
     motion(&mut f, clear + Point::from((20.0, 10.0)));
     end_grab(&mut f);
     assert_eq!(
-        f.state().stage.position_of(&widget_element),
+        f.state().stage.position_of_i32(&widget_element),
         Some(loc + Point::from((20, 10))),
         "the drag moved the widget"
     );
@@ -683,7 +683,7 @@ app_id = "normal"
 /// Mid-height of a window's right-hand resize band: four pixels outside its
 /// content rect, so inside the eight-pixel margin the compositor drags by.
 fn right_band(f: &mut Fixture, w: &Window) -> Point<f64, Logical> {
-    let loc = f.state().stage.position_of(w).unwrap();
+    let loc = f.state().stage.position_of_i32(w).unwrap();
     let size = w.geometry().size;
     Point::from((
         loc.x as f64 + size.w as f64 + 4.0,
@@ -773,7 +773,7 @@ decoration = "server"
         .map_window(StageWindow::Client(nailed.clone()), nailed_at, false);
 
     let title_bar = |f: &mut Fixture, w: &Window| {
-        let loc = f.state().stage.position_of(w).unwrap();
+        let loc = f.state().stage.position_of_i32(w).unwrap();
         Point::from((loc.x as f64 + 40.0, loc.y as f64 - 6.0))
     };
     let movable_bar = title_bar(&mut f, &movable);
@@ -794,12 +794,12 @@ decoration = "server"
     }
 
     assert_ne!(
-        f.state().stage.position_of(&movable),
+        f.state().stage.position_of_i32(&movable),
         Some(movable_at),
         "a movable widget follows the finger"
     );
     assert_eq!(
-        f.state().stage.position_of(&nailed),
+        f.state().stage.position_of_i32(&nailed),
         Some(nailed_at),
         "an immovable widget stays where its rule put it"
     );
@@ -851,7 +851,7 @@ decoration = "server"
     pointer_to(&mut f, &mouse, Point::from((1200.0, 500.0)));
     release(&mut f, &mouse, BTN_LEFT);
     key_release(&mut f, KEY_LEFTALT);
-    let dragged = f.state().stage.position_of(&widget).unwrap();
+    let dragged = f.state().stage.position_of_i32(&widget).unwrap();
     assert_ne!(dragged, widget_at, "setup: alt+left dragged the widget");
     assert!(
         !is_activated(&widget),
@@ -867,7 +867,7 @@ decoration = "server"
     touch_motion(&mut f, Point::from((bar.x + 120.0, bar.y + 60.0)), 0);
     touch_up(&mut f, 0);
     assert_ne!(
-        f.state().stage.position_of(&widget),
+        f.state().stage.position_of_i32(&widget),
         Some(dragged),
         "setup: the finger dragged the widget's title bar"
     );

@@ -143,7 +143,7 @@ pass_mouse = ["alt+wheel-down"]
 
 /// Canvas-space center of `window`'s current geometry.
 fn center_of(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
-    let pos = f.state().stage.position_of(window).expect("staged");
+    let pos = f.state().stage.position_of_i32(window).expect("staged");
     let size = window.geometry().size;
     Point::from((
         pos.x as f64 + size.w as f64 / 2.0,
@@ -195,7 +195,7 @@ fn aim_and_hold(f: &mut Fixture, held: u32, at: Point<f64, Logical>) {
 
 /// The middle of `window`'s SSD title bar, which sits above its geometry.
 fn title_bar_point(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
-    let loc = f.state().stage.position_of(window).expect("staged");
+    let loc = f.state().stage.position_of_i32(window).expect("staged");
     let bar = f.state().config.decorations.title_bar_height as f64;
     Point::from((
         loc.x as f64 + window.geometry().size.w as f64 / 2.0,
@@ -220,7 +220,7 @@ fn window_under_pointer(f: &mut Fixture, held: u32) -> (ClientId, Window) {
 fn a_claimed_drag_reaches_the_client_and_leaves_the_window_put() {
     let mut f = Fixture::with_config(config(CLAIM_ALT_LEFT));
     let (id, window) = window_under_pointer(&mut f, KEY_LEFTALT);
-    let before = f.state().stage.position_of(&window).expect("staged");
+    let before = f.state().stage.position_of_i32(&window).expect("staged");
 
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     let dragged = center_of(&mut f, &window) + Point::from((100.0, 0.0));
@@ -232,7 +232,7 @@ fn a_claimed_drag_reaches_the_client_and_leaves_the_window_put() {
         "the app owns alt+left, so it must see the press"
     );
     assert_eq!(
-        f.state().stage.position_of(&window).expect("staged"),
+        f.state().stage.position_of_i32(&window).expect("staged"),
         before,
         "the drag belongs to the app, so the window must not move"
     );
@@ -244,14 +244,14 @@ fn a_claimed_drag_reaches_the_client_and_leaves_the_window_put() {
 fn an_unclaimed_drag_moves_the_window_and_stays_off_the_wire() {
     let mut f = Fixture::new();
     let (id, window) = window_under_pointer(&mut f, KEY_LEFTALT);
-    let before = f.state().stage.position_of(&window).expect("staged");
+    let before = f.state().stage.position_of_i32(&window).expect("staged");
 
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     let dragged = center_of(&mut f, &window) + Point::from((100.0, 0.0));
     motion(&mut f, dragged);
 
     assert_ne!(
-        f.state().stage.position_of(&window).expect("staged"),
+        f.state().stage.position_of_i32(&window).expect("staged"),
         before,
         "alt+left is the move binding when nothing claims it"
     );
@@ -585,7 +585,7 @@ fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
         "alt+left on the pin's own margin is the pin's move binding"
     );
     assert_eq!(
-        f.state().stage.position_of(&app),
+        f.state().stage.position_of_i32(&app),
         Some(origin),
         "the window drawn behind the pin stays put"
     );

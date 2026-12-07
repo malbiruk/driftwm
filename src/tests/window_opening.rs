@@ -119,7 +119,7 @@ position = [100, 200]
     );
 
     let mapped = f.state().stage.windows().next().cloned().unwrap();
-    let pos = f.state().stage.position_of(&mapped).unwrap();
+    let pos = f.state().stage.position_of_i32(&mapped).unwrap();
     // Rule (100, 200) names the window CENTER in Y-up canvas coords; internal
     // top-left = (100 - 640/2, -200 - 480/2). Literal on purpose: computing it
     // via rule_to_internal would track a semantics regression instead of
@@ -238,7 +238,7 @@ decoration = "server"
     f.double_roundtrip(id);
 
     let mapped = window_by_app_id(&mut f, "pos-rule").unwrap();
-    let pos = f.state().stage.position_of(&mapped).unwrap();
+    let pos = f.state().stage.position_of_i32(&mapped).unwrap();
     // Rule (100, -50) names the FRAME's center, Y-up. The frame recovers to
     // exactly 400×300 (392+2×4, 267+25+2×4); frame top-left =
     // (100 - 400/2, 50 - 300/2) = (-100, -100). Content top-left steps in by
@@ -566,12 +566,12 @@ fn a_child_toplevel_maps_centred_on_its_parent() {
     let _dialog = map_dialog(&mut f, id, "child", Some(&p_toplevel));
 
     let child = window_by_app_id(&mut f, "child").unwrap();
-    let parent_loc = f.state().stage.position_of(&parent).unwrap();
+    let parent_loc = f.state().stage.position_of_i32(&parent).unwrap();
     // The 300×200 child's centre sits on the 800×600 parent's: top-left is
     // (800 - 300) / 2 = 250 right and (600 - 200) / 2 = 200 down. Literal on
     // purpose.
     assert_eq!(
-        f.state().stage.position_of(&child).unwrap(),
+        f.state().stage.position_of_i32(&child).unwrap(),
         parent_loc + Point::from((250, 200))
     );
 }
@@ -701,9 +701,9 @@ title_bar_height = 30
 
     let first = window_by_app_id(&mut f, "first").unwrap();
     let second = window_by_app_id(&mut f, "second").unwrap();
-    let first_loc = f.state().stage.position_of(&first).unwrap();
+    let first_loc = f.state().stage.position_of_i32(&first).unwrap();
     assert_eq!(
-        f.state().stage.position_of(&second).unwrap(),
+        f.state().stage.position_of_i32(&second).unwrap(),
         first_loc + Point::from((30, 30))
     );
 }
