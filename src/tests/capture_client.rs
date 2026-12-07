@@ -1,7 +1,8 @@
 //! Test-client side of the two screen-capture protocols, wlr-screencopy and
-//! ext-image-copy-capture. The managers are bound through a registry of their
-//! own, so a scenario opts in with [`Client::bind_capture_globals`] and every
-//! other client stays as it was.
+//! ext-image-copy-capture, with the ext foreign-toplevel list that names the
+//! windows an ext session can capture. The managers are bound through a
+//! registry of their own, so a scenario opts in with
+//! [`Client::bind_capture_globals`] and every other client stays as it was.
 
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
@@ -13,7 +14,12 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle, WEnum};
+use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
+    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
+    ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
+};
 use wayland_protocols::ext::image_capture_source::v1::client::{
+    ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
     ext_image_capture_source_v1::ExtImageCaptureSourceV1,
     ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
 };
@@ -33,10 +39,16 @@ use super::client::{Client, State, shm_file};
 pub struct CaptureGlobals {
     pub screencopy: Option<ZwlrScreencopyManagerV1>,
     pub output_sources: Option<ExtOutputImageCaptureSourceManagerV1>,
+    pub toplevel_sources: Option<ExtForeignToplevelImageCaptureSourceManagerV1>,
     pub image_copy: Option<ExtImageCopyCaptureManagerV1>,
+    /// Every window the foreign-toplevel list announced.
+    pub toplevels: Vec<ExtForeignToplevelHandleV1>,
 }
 
 pub type Globals = Arc<Mutex<CaptureGlobals>>;
+
+/// The app_id a foreign-toplevel handle announced.
+type ToplevelAppId = Arc<Mutex<Option<String>>>;
 
 /// What the compositor said about one wlr frame or ext session/frame.
 #[derive(Default, Debug)]
@@ -166,6 +178,43 @@ impl Client {
         (session, record)
     }
 
+    /// An ext-image-copy-capture session on the window the foreign-toplevel
+    /// list announced with `app_id`. Its buffer constraints arrive on the next
+    /// roundtrip.
+    pub fn ext_toplevel_capture_session(
+        &mut self,
+        globals: &Globals,
+        app_id: &str,
+    ) -> (ExtImageCopyCaptureSessionV1, Record) {
+        let globals = globals.lock().unwrap();
+        let toplevel = globals
+            .toplevels
+            .iter()
+            .find(|t| {
+                t.data::<ToplevelAppId>()
+                    .is_some_and(|id| id.lock().unwrap().as_deref() == Some(app_id))
+            })
+            .unwrap_or_else(|| panic!("no foreign toplevel with app_id {app_id}"));
+        let sources = globals
+            .toplevel_sources
+            .as_ref()
+            .expect("ext toplevel capture sources bound");
+        let manager = globals
+            .image_copy
+            .as_ref()
+            .expect("ext-image-copy-capture bound");
+        let source = sources.create_source(toplevel, &self.qh, ());
+        let record = Record::default();
+        let session = manager.create_session(
+            &source,
+            ext_image_copy_capture_manager_v1::Options::empty(),
+            &self.qh,
+            record.clone(),
+        );
+        source.destroy();
+        (session, record)
+    }
+
     pub fn ext_capture(
         &mut self,
         session: &ExtImageCopyCaptureSessionV1,
@@ -202,6 +251,11 @@ impl Dispatch<WlRegistry, Globals> for State {
         else {
             return;
         };
+        if interface == ExtForeignToplevelListV1::interface().name {
+            let version = version.min(ExtForeignToplevelListV1::interface().version);
+            let _: ExtForeignToplevelListV1 = registry.bind(name, version, qh, globals.clone());
+            return;
+        }
         let mut globals = globals.lock().unwrap();
         if interface == ZwlrScreencopyManagerV1::interface().name {
             let version = version.min(ZwlrScreencopyManagerV1::interface().version);
@@ -209,9 +263,47 @@ impl Dispatch<WlRegistry, Globals> for State {
         } else if interface == ExtOutputImageCaptureSourceManagerV1::interface().name {
             let version = version.min(ExtOutputImageCaptureSourceManagerV1::interface().version);
             globals.output_sources = Some(registry.bind(name, version, qh, ()));
+        } else if interface == ExtForeignToplevelImageCaptureSourceManagerV1::interface().name {
+            let version =
+                version.min(ExtForeignToplevelImageCaptureSourceManagerV1::interface().version);
+            globals.toplevel_sources = Some(registry.bind(name, version, qh, ()));
         } else if interface == ExtImageCopyCaptureManagerV1::interface().name {
             let version = version.min(ExtImageCopyCaptureManagerV1::interface().version);
             globals.image_copy = Some(registry.bind(name, version, qh, ()));
+        }
+    }
+}
+
+impl Dispatch<ExtForeignToplevelListV1, Globals> for State {
+    fn event(
+        _state: &mut Self,
+        _list: &ExtForeignToplevelListV1,
+        event: ext_foreign_toplevel_list_v1::Event,
+        globals: &Globals,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } = event {
+            globals.lock().unwrap().toplevels.push(toplevel);
+        }
+    }
+
+    wayland_client::event_created_child!(State, ExtForeignToplevelListV1, [
+        ext_foreign_toplevel_list_v1::EVT_TOPLEVEL_OPCODE => (ExtForeignToplevelHandleV1, ToplevelAppId::default()),
+    ]);
+}
+
+impl Dispatch<ExtForeignToplevelHandleV1, ToplevelAppId> for State {
+    fn event(
+        _state: &mut Self,
+        _toplevel: &ExtForeignToplevelHandleV1,
+        event: ext_foreign_toplevel_handle_v1::Event,
+        app_id: &ToplevelAppId,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let ext_foreign_toplevel_handle_v1::Event::AppId { app_id: id } = event {
+            *app_id.lock().unwrap() = Some(id);
         }
     }
 }
@@ -318,6 +410,7 @@ macro_rules! no_events {
 no_events!(
     ZwlrScreencopyManagerV1,
     ExtOutputImageCaptureSourceManagerV1,
+    ExtForeignToplevelImageCaptureSourceManagerV1,
     ExtImageCaptureSourceV1,
     ExtImageCopyCaptureManagerV1
 );

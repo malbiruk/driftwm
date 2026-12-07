@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use smithay::output::Output;
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::Element;
+use smithay::output::{Output, OutputModeSource};
 use smithay::reexports::wayland_protocols::ext::image_copy_capture::v1::server::{
     ext_image_copy_capture_cursor_session_v1, ext_image_copy_capture_frame_v1,
     ext_image_copy_capture_manager_v1, ext_image_copy_capture_session_v1,
@@ -12,7 +14,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
-use smithay::utils::{Physical, Size};
+use smithay::utils::{Physical, Scale, Size, Transform};
 use smithay::wayland::image_capture_source::ImageCaptureSource;
 
 use ext_image_copy_capture_cursor_session_v1::ExtImageCopyCaptureCursorSessionV1;
@@ -41,6 +43,15 @@ pub struct PendingCapture {
     pub buffer_size: Size<i32, Physical>,
 }
 
+/// A parked frame the rate cap lets through, for the render loop to judge
+/// against what its capture would render now
+/// ([`ImageCopyCaptureState::promote_if_changed`]).
+pub struct DueFrame {
+    session: ExtImageCopyCaptureSessionV1,
+    pub kind: PendingCaptureKind,
+    pub paint_cursors: bool,
+}
+
 /// Per-session state stored by the compositor.
 struct SessionData {
     source: SourceKind,
@@ -52,6 +63,11 @@ struct SessionData {
     has_captured_once: bool,
     /// Last promotion time, for `max_capture_fps` rate-limiting.
     last_frame_time: Option<Duration>,
+    /// What this session's frames last showed, so a parked frame is promoted
+    /// only when there is something new to deliver. Per session, not per
+    /// source: one session being served must not use up another's change.
+    /// `None` until a frame is delivered, and again after one fails.
+    damage_tracker: Option<OutputDamageTracker>,
 }
 
 struct WaitingFrame {
@@ -90,6 +106,30 @@ fn capture_due_in(
     }
 }
 
+/// Whether `elements` changed since `tracker` last saw them, judged on a `size`
+/// buffer at `scale` and `transform`; `tracker` holds them afterwards. A
+/// tracker built for other geometry is replaced, and a new one has seen
+/// nothing, so everything has changed for it.
+fn content_changed<E: Element>(
+    tracker: &mut Option<OutputDamageTracker>,
+    size: Size<i32, Physical>,
+    scale: Scale<f64>,
+    transform: Transform,
+    elements: &[E],
+) -> bool {
+    let mode = OutputModeSource::Static {
+        size,
+        scale,
+        transform,
+    };
+    let tracker = match tracker {
+        Some(tracker) if *tracker.mode() == mode => tracker,
+        slot => slot.insert(OutputDamageTracker::new(size, scale, transform)),
+    };
+    // Age 1: only what changed since the previous call counts.
+    !matches!(tracker.damage_output(1, elements), Ok((None, _)))
+}
+
 impl ImageCopyCaptureState {
     pub fn new<D, F>(display: &DisplayHandle, filter: F) -> Self
     where
@@ -111,43 +151,151 @@ impl ImageCopyCaptureState {
         }
     }
 
-    /// Promote waiting frames for `output`. A session whose last frame is
-    /// newer than `min_interval` is held back; the returned delay is the
-    /// soonest one of those becomes due, so the caller can wake the loop then
-    /// instead of waiting for unrelated damage.
-    pub fn promote_waiting_frames(
-        &mut self,
+    /// Parked frames of `output`'s sessions that the rate cap lets through at
+    /// `now`, and how long until the soonest one it holds back comes due, so
+    /// the caller can wake the loop then instead of waiting for unrelated
+    /// damage.
+    pub fn due_output_frames(
+        &self,
         output: &Output,
-        pending: &mut Vec<PendingCapture>,
         now: Duration,
         min_interval: Option<Duration>,
-    ) -> Option<Duration> {
+    ) -> (Vec<DueFrame>, Option<Duration>) {
+        self.due_frames(now, min_interval, |source| match source {
+            SourceKind::Output(o) if o == output => Some(PendingCaptureKind::Output(o.clone())),
+            _ => None,
+        })
+    }
+
+    /// [`Self::due_output_frames`] for the sessions capturing a window.
+    pub fn due_toplevel_frames(
+        &self,
+        now: Duration,
+        min_interval: Option<Duration>,
+    ) -> (Vec<DueFrame>, Option<Duration>) {
+        self.due_frames(now, min_interval, |source| match source {
+            SourceKind::Toplevel { surface, .. } if surface.is_alive() => {
+                Some(PendingCaptureKind::Toplevel(surface.clone()))
+            }
+            _ => None,
+        })
+    }
+
+    fn due_frames(
+        &self,
+        now: Duration,
+        min_interval: Option<Duration>,
+        kind_of: impl Fn(&SourceKind) -> Option<PendingCaptureKind>,
+    ) -> (Vec<DueFrame>, Option<Duration>) {
+        let mut due = Vec::new();
         let mut retry = None;
-        for (_session_obj, session) in &mut self.sessions {
-            if session.stopped {
+        for (session_obj, session) in &self.sessions {
+            if session.stopped || session.waiting_frame.is_none() {
                 continue;
             }
-            let SourceKind::Output(ref session_output) = session.source else {
+            let Some(kind) = kind_of(&session.source) else {
                 continue;
             };
-            if session_output != output || session.waiting_frame.is_none() {
-                continue;
-            }
             if let Some(delay) = capture_due_in(session.last_frame_time, now, min_interval) {
                 retry = Some(retry.map_or(delay, |r: Duration| r.min(delay)));
                 continue;
             }
-            let waiting = session.waiting_frame.take().unwrap();
-            session.last_frame_time = Some(now);
-            pending.push(PendingCapture {
-                frame: waiting.frame,
-                buffer: waiting.buffer,
-                kind: PendingCaptureKind::Output(output.clone()),
+            due.push(DueFrame {
+                session: session_obj.clone(),
+                kind,
                 paint_cursors: session.paint_cursors,
-                buffer_size: session.buffer_size,
             });
         }
-        retry
+        (due, retry)
+    }
+
+    /// Promote `due`'s frame if `elements`, what its capture would render now
+    /// at `scale` and `transform`, changed since the frames of its session
+    /// last showed. The session's tracker holds `elements` afterwards either
+    /// way, so a change that renders while no frame is parked still counts
+    /// against the frame delivered before it.
+    pub fn promote_if_changed<E: Element>(
+        &mut self,
+        due: DueFrame,
+        elements: &[E],
+        scale: Scale<f64>,
+        transform: Transform,
+        now: Duration,
+    ) -> Option<PendingCapture> {
+        let (_, session) = self.sessions.iter_mut().find(|(s, _)| *s == due.session)?;
+        if !content_changed(
+            &mut session.damage_tracker,
+            session.buffer_size,
+            scale,
+            transform,
+            elements,
+        ) {
+            return None;
+        }
+        let waiting = session.waiting_frame.take()?;
+        session.last_frame_time = Some(now);
+        Some(PendingCapture {
+            frame: waiting.frame,
+            buffer: waiting.buffer,
+            kind: due.kind,
+            paint_cursors: session.paint_cursors,
+            buffer_size: session.buffer_size,
+        })
+    }
+
+    /// Give the session of a delivered `frame` a tracker holding what it
+    /// rendered, if it has none: its first frame is delivered without being
+    /// judged, and the second must still wait for a change. A judged frame's
+    /// session already holds what it was judged on.
+    pub fn frame_rendered<E: Element>(
+        &mut self,
+        frame: &ExtImageCopyCaptureFrameV1,
+        elements: &[E],
+        scale: Scale<f64>,
+        transform: Transform,
+    ) {
+        if let Some(session) = self.session_of(frame)
+            && session.damage_tracker.is_none()
+        {
+            content_changed(
+                &mut session.damage_tracker,
+                session.buffer_size,
+                scale,
+                transform,
+                elements,
+            );
+        }
+    }
+
+    /// Forget what the session of a failed `frame` was shown, so its next
+    /// frame is delivered whether or not anything changed.
+    pub fn frame_failed(&mut self, frame: &ExtImageCopyCaptureFrameV1) {
+        if let Some(session) = self.session_of(frame) {
+            session.damage_tracker = None;
+        }
+    }
+
+    fn session_of(&mut self, frame: &ExtImageCopyCaptureFrameV1) -> Option<&mut SessionData> {
+        let session_obj = frame
+            .data::<Mutex<CaptureFrameData>>()?
+            .lock()
+            .ok()?
+            .session
+            .clone();
+        self.sessions
+            .iter_mut()
+            .find(|(s, _)| *s == session_obj)
+            .map(|(_, session)| session)
+    }
+
+    /// Whether a session capturing the window `surface` has a frame parked,
+    /// which a commit of that window owes a pass to judge.
+    pub fn has_parked_toplevel_frame(&self, surface: &WlSurface) -> bool {
+        self.sessions.iter().any(|(_, session)| {
+            !session.stopped
+                && session.waiting_frame.is_some()
+                && matches!(&session.source, SourceKind::Toplevel { surface: s, .. } if s == surface)
+        })
     }
 
     /// Mark a session's active frame as completed.
@@ -197,59 +345,6 @@ impl ImageCopyCaptureState {
         });
     }
 
-    /// Promote waiting toplevel-capture frames to pending captures. Toplevel
-    /// captures have no damage tracking, so absent a `min_interval` cap they
-    /// promote on every render; `min_interval` rate-limits them, parking a
-    /// too-recent session's frame for a later render.
-    pub fn promote_waiting_toplevel_frames(
-        &mut self,
-        pending: &mut Vec<PendingCapture>,
-        now: Duration,
-        min_interval: Option<Duration>,
-    ) -> Option<Duration> {
-        let mut retry = None;
-        for (_session_obj, session) in &mut self.sessions {
-            if session.stopped {
-                continue;
-            }
-            let SourceKind::Toplevel { ref surface, .. } = session.source else {
-                continue;
-            };
-            if !surface.is_alive() || session.waiting_frame.is_none() {
-                continue;
-            }
-            if let Some(delay) = capture_due_in(session.last_frame_time, now, min_interval) {
-                retry = Some(retry.map_or(delay, |r: Duration| r.min(delay)));
-                continue;
-            }
-            let waiting = session.waiting_frame.take().unwrap();
-            session.last_frame_time = Some(now);
-            pending.push(PendingCapture {
-                frame: waiting.frame,
-                buffer: waiting.buffer,
-                kind: PendingCaptureKind::Toplevel(surface.clone()),
-                paint_cursors: session.paint_cursors,
-                buffer_size: session.buffer_size,
-            });
-        }
-        retry
-    }
-
-    /// Whether a session is waiting for a frame of `output` (including ones the
-    /// rate cap is holding back), so the render loop knows capture work exists.
-    pub fn has_waiting_frame(&self, output: &Output) -> bool {
-        self.sessions.iter().any(|(_, session)| {
-            if session.stopped || session.waiting_frame.is_none() {
-                return false;
-            }
-            match session.source {
-                SourceKind::Output(ref o) => o == output,
-                SourceKind::Toplevel { .. } => true,
-                SourceKind::Destroyed => false,
-            }
-        })
-    }
-
     /// Clean up dead sessions.
     pub fn cleanup(&mut self) {
         self.sessions.retain(|(s, _)| s.is_alive());
@@ -262,10 +357,10 @@ pub trait ImageCopyCaptureHandler {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState;
     fn capture_frame(&mut self, capture: PendingCapture);
 
-    /// Ask the render loop to run a pass that can fulfil `kind`'s waiting
-    /// frame. Unlike wlr-screencopy's `copy_with_damage`, this protocol pulls:
-    /// the client asks for the current contents and waits for `ready`, so a
-    /// frame must not be withheld until the source happens to change.
+    /// Ask the render loop for a pass that judges `kind`'s parked frame. The
+    /// frame waits for the source to change since its session's last frame,
+    /// and that change may already have rendered while nothing was parked, so
+    /// waiting for the next one would withhold it.
     fn wake_capture(&mut self, kind: &PendingCaptureKind) {
         let _ = kind;
     }
@@ -405,6 +500,7 @@ where
                         waiting_frame: None,
                         has_captured_once: false,
                         last_frame_time: None,
+                        damage_tracker: None,
                     },
                 ));
             }
@@ -584,8 +680,8 @@ where
                     }
                 };
 
-                // First capture: render immediately. Subsequent: wait for damage
-                // (output) or wait for next frame (toplevel).
+                // First capture: render immediately. Later ones wait for what
+                // the session captures to change.
                 if !session_data.has_captured_once {
                     let capture = PendingCapture {
                         frame: frame.clone(),
@@ -596,8 +692,6 @@ where
                     };
                     state.capture_frame(capture);
                 } else {
-                    // The client pulls: park the frame and make sure a render
-                    // pass runs to fulfil it, whether or not the source changed.
                     let parked = {
                         let cap_state = state.image_copy_capture_state();
                         let session_entry = cap_state
