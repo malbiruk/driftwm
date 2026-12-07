@@ -482,7 +482,7 @@ driftwm msg debug-counters
 
 Print internal collection sizes for leak diagnosis (unstable keys).
 
-Keys are internal field names and change between releases; don't script against them. A window/surface/client-keyed count should return to its idle baseline once the windows and clients that raised it are gone (output-keyed counters follow output lifetimes instead and can persist across hotplug).
+Keys are internal field names and change between releases; don't script against them. A window/surface/client-keyed count should return to its idle baseline once the windows and clients that raised it are gone (output-keyed counters follow output lifetimes instead and can persist across hotplug; `direct_scanout_outputs` counts the outputs showing a client buffer directly).
 
 `--json` reply: `{"Ok":{"DebugCounters":{"decorations":2,"stage_entries":2}}}`.
 
