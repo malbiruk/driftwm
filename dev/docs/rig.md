@@ -193,6 +193,8 @@ dev/rig/rig --hw doctor
 be free and above logind's `NAutoVTs`; `--max-run` defaults to `3h`. `install`
 creates the user `driftrig`, the unit, a watch unit that stops the run when the
 foreground VT leaves the rig's, and a sudoers file for the `--for` user.
+A machine set up from an earlier copy keeps working, and takes up a newer
+copy's changes at its next `install`, which rewrites only what differs.
 `plan` and `install` first check the commands the setup runs, the paths its
 files name, the merged `/usr` and systemd's version, and list on one line
 whatever is missing; `install` stops there. On a system other than Fedora

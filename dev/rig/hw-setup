@@ -88,6 +88,9 @@ dev/docs/rig.md has the rest.
 EOF
 }
 
+# The helpers run as root, on systemd's PATH for services, which starts with
+# /usr/local directories that nothing here checks: each takes the setup's
+# own PATH first.
 text_session_pre() {
     cat <<'EOF'
 #!/bin/bash
@@ -95,6 +98,7 @@ text_session_pre() {
 # rig's VT, but only away from the owner's session, a greeter or a login
 # prompt, and remembers where it came from. Usage: session-pre N OWNER
 set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 N=$1
 OWNER=$2
 LOG=/var/log/driftwm-rig/driftwm.log
@@ -176,6 +180,7 @@ text_session_post() {
 # stops the rest (a full log included), and a TERM goes straight to the
 # screen. Usage: session-post N
 set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 N=$1
 RIG_USER=driftrig
 RUN=/run/driftwm-rig
@@ -282,6 +287,7 @@ text_session_watch() {
 # 8 s, whoever asked for it, ends with a SIGKILL of the build.
 # Usage: session-watch N MAX_SECONDS
 set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 N=$1
 MAX=$2
 UNIT=driftwm-rig.service
