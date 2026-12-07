@@ -1255,7 +1255,8 @@ pub(crate) fn resolve_screenshot_region(
     match target {
         ScreenshotTarget::Viewport => {
             let output = state.active_output().ok_or("no active output to capture")?;
-            Ok((crate::state::output_viewport_rect(&output), None))
+            let viewport = crate::state::output_viewport_rect(&output).to_f64();
+            Ok((driftwm::canvas::rect_i32_compat(viewport), None))
         }
         ScreenshotTarget::Window { window } => {
             // A selector resolving only to a stand-in captures its chrome in

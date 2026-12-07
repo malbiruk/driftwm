@@ -214,26 +214,38 @@ fn zoom_to_fit_padding_is_viewport_px_not_canvas_px() {
 
 #[test]
 fn visible_canvas_rect_at_zoom_one() {
-    let camera = Point::<i32, Logical>::from((100, 200));
+    let camera = Point::<f64, Logical>::from((100.0, 200.0));
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     let rect = visible_canvas_rect(camera, viewport, 1.0);
     // loc = camera, size = ceil(viewport/zoom) + 2
-    assert_eq!(rect.loc.x, 100);
-    assert_eq!(rect.loc.y, 200);
-    assert_eq!(rect.size.w, 1922);
-    assert_eq!(rect.size.h, 1082);
+    assert_eq!(rect.loc.x, 100.0);
+    assert_eq!(rect.loc.y, 200.0);
+    assert_eq!(rect.size.w, 1922.0);
+    assert_eq!(rect.size.h, 1082.0);
 }
 
 #[test]
 fn visible_canvas_rect_at_zoom_half() {
-    let camera = Point::<i32, Logical>::from((0, 0));
+    let camera = Point::<f64, Logical>::from((0.0, 0.0));
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     let rect = visible_canvas_rect(camera, viewport, 0.5);
     // visible_w = 1920/0.5 = 3840, +2 = 3842
-    assert_eq!(rect.loc.x, 0);
-    assert_eq!(rect.loc.y, 0);
-    assert_eq!(rect.size.w, 3842);
-    assert_eq!(rect.size.h, 2162);
+    assert_eq!(rect.loc.x, 0.0);
+    assert_eq!(rect.loc.y, 0.0);
+    assert_eq!(rect.size.w, 3842.0);
+    assert_eq!(rect.size.h, 2162.0);
+}
+
+#[test]
+fn visible_canvas_rect_far_out_is_the_near_rect_translated() {
+    let viewport = Size::<i32, Logical>::from((1920, 1080));
+    let shift = 1e12;
+    // Ties on both axes: the origin rounds away from zero on either side of it.
+    let near = visible_canvas_rect(cam(100.5, -200.5), viewport, 0.7);
+    let far = visible_canvas_rect(cam(shift + 100.5, -shift - 200.5), viewport, 0.7);
+    assert_eq!(near.loc, cam(101.0, -201.0));
+    assert_eq!(far.loc, cam(shift + 101.0, -shift - 201.0));
+    assert_eq!(far.size, near.size);
 }
 
 // --- all_windows_bbox tests ---

@@ -806,10 +806,8 @@ impl DriftWm {
             let os = output_state(&output);
             (os.camera, os.zoom)
         };
-        Some(driftwm::canvas::visible_canvas_rect(
-            camera.to_i32_round(),
-            output_logical_size(&output),
-            zoom,
+        Some(driftwm::canvas::rect_i32_compat(
+            driftwm::canvas::visible_canvas_rect(camera, output_logical_size(&output), zoom),
         ))
     }
 

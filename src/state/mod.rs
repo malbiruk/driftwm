@@ -94,7 +94,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point, Rectangle, Serial, Size},
+    utils::{Logical, Point, Serial, Size},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
@@ -144,7 +144,7 @@ use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use crate::input::{PointerDevices, PointerMotionKind};
-use driftwm::canvas::{MomentumState, ViewVelocity};
+use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -598,6 +598,10 @@ pub struct OutputState {
     /// when no new pointer motion arrives.
     pub edge_pan_delay: Option<EdgePanDelay>,
     pub last_rendered_camera: Point<f64, Logical>,
+    /// The whole-pixel camera this output was last synced at, which window
+    /// membership places the output at. Written only by `output_connected`
+    /// and `update_output_from_camera`.
+    pub synced_camera: CanvasLoc,
     /// Physical arrangement in layout space: (0,0) for single output,
     /// from config for multi-monitor.
     pub layout_position: Point<i32, Logical>,
@@ -647,6 +651,7 @@ pub fn init_output_state(
             edge_pan_screen_pos: None,
             edge_pan_delay: None,
             last_rendered_camera: Point::from((f64::NAN, f64::NAN)),
+            synced_camera: CanvasLoc::default(),
             layout_position,
             home_return: None,
             fullscreen_return: None,
@@ -699,13 +704,13 @@ pub fn output_logical_size(output: &Output) -> Size<i32, Logical> {
 /// `window_render_transform`'s canvas branch and the isolated-capture bypass
 /// both use it, so they can't diverge.
 pub fn canvas_render_loc(
-    loc: Point<i32, Logical>,
+    loc: CanvasLoc,
     geom_loc: Point<i32, Logical>,
     camera: Point<f64, Logical>,
 ) -> Point<f64, Logical> {
     Point::from((
-        loc.x as f64 - geom_loc.x as f64 - camera.x,
-        loc.y as f64 - geom_loc.y as f64 - camera.y,
+        loc.x() - geom_loc.x as f64 - camera.x,
+        loc.y() - geom_loc.y as f64 - camera.y,
     ))
 }
 
@@ -727,14 +732,14 @@ pub fn output_state(output: &Output) -> MutexGuard<'_, OutputState> {
 /// zoom`, so it spans `size / zoom` canvas units from the camera. Single source
 /// of truth for the bare-`screenshot` region and the capture wallpaper anchor,
 /// which must agree or the wallpaper crop misaligns.
-pub fn output_viewport_rect(output: &Output) -> Rectangle<i32, Logical> {
+pub fn output_viewport_rect(output: &Output) -> CanvasRect {
     let (camera, zoom) = {
         let os = output_state(output);
         (os.camera, os.zoom)
     };
     let size = output_logical_size(output);
-    Rectangle::new(
-        camera.to_i32_round(),
+    CanvasRect::new(
+        CanvasLoc::rounded(camera),
         Size::<i32, Logical>::from((
             (size.w as f64 / zoom).round() as i32,
             (size.h as f64 / zoom).round() as i32,

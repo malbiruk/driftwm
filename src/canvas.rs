@@ -555,20 +555,31 @@ pub fn active_bookmark(
     Some(best_name.to_owned())
 }
 
-/// The canvas rectangle visible at the current camera + zoom.
-/// Used to cull windows outside the viewport for `render_elements_for_region`.
-///
-/// `camera_i32` must be `camera.to_i32_round()` — the same rounding used by
-/// `update_output_from_camera` — so that element position offsets match the
-/// output mapping used for input hit-testing.
+/// The canvas rectangle an output shows at `camera` + `zoom`, for culling and
+/// redraw scoping. Its origin is the camera rounded to the nearest whole pixel
+/// (ties away from zero), the same rounding `update_output_from_camera` syncs
+/// each output at.
 pub fn visible_canvas_rect(
-    camera_i32: Point<i32, Logical>,
+    camera: Point<f64, Logical>,
     viewport_size: Size<i32, Logical>,
     zoom: f64,
-) -> Rectangle<i32, Logical> {
-    let w = (viewport_size.w as f64 / zoom).ceil() as i32 + 2;
-    let h = (viewport_size.h as f64 / zoom).ceil() as i32 + 2;
-    Rectangle::new(camera_i32, (w, h).into())
+) -> Rectangle<f64, Logical> {
+    let w = (viewport_size.w as f64 / zoom).ceil() + 2.0;
+    let h = (viewport_size.h as f64 / zoom).ceil() + 2.0;
+    Rectangle::new(
+        Point::from((camera.x.round(), camera.y.round())),
+        Size::from((w, h)),
+    )
+}
+
+/// `r` with its location and its size each rounded half away from zero, apart
+/// from each other: smithay's `Rectangle::to_i32_round`, without leaving f64.
+pub fn round_loc_and_size(mut r: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    r.loc.x = r.loc.x.round();
+    r.loc.y = r.loc.y.round();
+    r.size.w = r.size.w.round();
+    r.size.h = r.size.h.round();
+    r
 }
 
 /// Bounding box of all windows. Returns None if the iterator is empty.
@@ -1239,6 +1250,18 @@ mod tests {
         assert_eq!(grid_step(-p52 / 2.0), 0.5);
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(grid_step(v), f64::INFINITY);
+        }
+    }
+
+    #[test]
+    fn round_loc_and_size_matches_smithays_integer_rounding() {
+        for t in TIES.into_iter().chain([0.3, -0.7, 7.9]) {
+            let r = Rectangle::new(pt(t, -t), Size::from((t.abs() + 0.5, t.abs() + 0.2)));
+            assert_eq!(
+                round_loc_and_size(r),
+                r.to_i32_round::<i32>().to_f64(),
+                "{t}"
+            );
         }
     }
 

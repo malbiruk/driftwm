@@ -294,7 +294,8 @@ pub(crate) fn compose_capture_elements(
     let zoom = 1.0;
     let output_scale = dpi_scale;
     let scale = Scale::from(dpi_scale);
-    let visible_rect = canvas::visible_canvas_rect(camera.to_i32_round(), viewport_logical, zoom);
+    let visible_rect =
+        canvas::rect_i32_compat(canvas::visible_canvas_rect(camera, viewport_logical, zoom));
 
     let focused_window = state.focus_root_window();
 
@@ -383,7 +384,11 @@ pub(crate) fn compose_capture_elements(
         // target renders at its real stage position regardless of kind — the
         // same position the capture region was derived from, so the two agree.
         let render_loc = if isolate.is_some() {
-            crate::state::canvas_render_loc(loc, geom_loc, camera)
+            crate::state::canvas_render_loc(
+                canvas::CanvasLoc::from_i32_compat(loc),
+                geom_loc,
+                camera,
+            )
         } else {
             let Some((render_loc, _)) = state.window_render_transform(window, None, camera, zoom)
             else {
@@ -539,7 +544,8 @@ pub fn compose_frame(
     }
 
     let viewport_size = crate::state::output_logical_size(output);
-    let visible_rect = canvas::visible_canvas_rect(camera.to_i32_round(), viewport_size, zoom);
+    let visible_rect =
+        canvas::rect_i32_compat(canvas::visible_canvas_rect(camera, viewport_size, zoom));
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
 
@@ -579,7 +585,8 @@ pub fn compose_frame(
                 let size = s.size.get();
                 let bbox = suspended::cull_rect(&state.config.decorations, s, loc);
                 let element_id = state.stage.id_of(element);
-                if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
+                let cull = state.window_cull_rect(element_id, bbox.to_f64());
+                if !visible_rect.overlaps(canvas::rect_i32_compat(cull)) {
                     continue;
                 }
                 // A stand-in's entry is position-only, so the whole slide lives
@@ -671,7 +678,8 @@ pub fn compose_frame(
         let mut bbox = window.bbox_with_popups();
         bbox.loc += loc - geom_loc;
         let bbox = chrome.reach_around(bbox);
-        if !visible_rect.overlaps(state.window_cull_rect(element_id, bbox)) {
+        let cull = state.window_cull_rect(element_id, bbox.to_f64());
+        if !visible_rect.overlaps(canvas::rect_i32_compat(cull)) {
             continue;
         }
 
@@ -1370,8 +1378,11 @@ fn build_output_outline_elements(
         let (other_camera, other_zoom) = state.world_view(other);
         let other_size = crate::state::output_logical_size(other);
 
-        let other_canvas =
-            canvas::visible_canvas_rect(other_camera.to_i32_round(), other_size, other_zoom);
+        let other_canvas = canvas::rect_i32_compat(canvas::visible_canvas_rect(
+            other_camera,
+            other_size,
+            other_zoom,
+        ));
 
         // Transform to screen coords on *this* output.
         let screen_x = ((other_canvas.loc.x as f64 - camera.x) * zoom) as i32;

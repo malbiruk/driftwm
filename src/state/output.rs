@@ -5,7 +5,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 
-use driftwm::canvas::{ScreenPos, clamp_to_output};
+use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
 use driftwm::stage::StageElement;
 
@@ -57,12 +57,9 @@ impl DriftWm {
             let os = output_state(output);
             (os.camera, os.zoom)
         };
-        let visible = driftwm::canvas::visible_canvas_rect(
-            camera.to_i32_round(),
-            output_logical_size(output),
-            zoom,
-        );
-        visible.contains(Point::from((point.x as i32, point.y as i32)))
+        let visible =
+            driftwm::canvas::visible_canvas_rect(camera, output_logical_size(output), zoom);
+        visible.contains(CanvasLoc::truncated(point).to_f64())
     }
 
     /// First output whose viewport shows the canvas point. Callers that have a
@@ -223,7 +220,11 @@ impl DriftWm {
         }
 
         // Map at the potentially-restored camera.
-        let effective_camera = output_state(output).camera;
+        let effective_camera = {
+            let mut os = output_state(output);
+            os.synced_camera = CanvasLoc::rounded(os.camera);
+            os.camera
+        };
         self.space
             .map_output(output, effective_camera.to_i32_round());
         self.recompute_decoration_scale();
@@ -421,7 +422,7 @@ impl DriftWm {
         camera: Point<f64, Logical>,
         zoom: f64,
     ) -> Option<(Point<f64, Logical>, f64)> {
-        let loc = self.stage.position_of_i32(window)?;
+        let loc = self.stage.position_of(window)?;
         let geom_loc = window.geometry().loc;
         // A fullscreen window is visible only on its own output. For any other
         // output — and for the off-screen capture pass (`output == None`) — it
@@ -550,11 +551,19 @@ impl DriftWm {
     pub fn update_output_from_camera(&mut self) {
         let mut changed = false;
         for output in self.space.outputs().cloned().collect::<Vec<_>>() {
-            let cam = output_state(&output).camera.to_i32_round();
-            if self.space.output_geometry(&output).map(|g| g.loc) != Some(cam) {
-                changed = true;
-            }
-            self.space.map_output(&output, cam);
+            // An output with no mode has no geometry, and counts as changed on
+            // every sync.
+            let has_geometry = self.space.output_geometry(&output).is_some();
+            let camera = {
+                let mut os = output_state(&output);
+                let synced = CanvasLoc::rounded(os.camera);
+                if !has_geometry || os.synced_camera != synced {
+                    changed = true;
+                }
+                os.synced_camera = synced;
+                os.camera
+            };
+            self.space.map_output(&output, camera.to_i32_round());
         }
         if changed {
             self.sync_pinned_locs();
@@ -598,6 +607,7 @@ mod tests {
             edge_pan_screen_pos: None,
             edge_pan_delay: None,
             last_rendered_camera: Point::from(camera),
+            synced_camera: CanvasLoc::default(),
             layout_position: Point::from(layout_position),
             home_return: None,
             fullscreen_return: None,

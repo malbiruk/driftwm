@@ -43,17 +43,19 @@ impl DriftWm {
             // that output. A resolved window always returns: when visible on no
             // output it marks nothing, rather than falling through to the
             // `mark_all_dirty` path and redrawing every output for it.
-            let margin = self.config.decorations.title_bar_height
-                + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32;
+            let margin = f64::from(
+                self.config.decorations.title_bar_height
+                    + driftwm::config::DecorationConfig::SHADOW_RADIUS.ceil() as i32,
+            );
             let mut chrome_bbox = win_bbox;
             chrome_bbox.loc.x -= margin;
             chrome_bbox.loc.y -= margin;
-            chrome_bbox.size.w += 2 * margin;
-            chrome_bbox.size.h += 2 * margin;
+            chrome_bbox.size.w += 2.0 * margin;
+            chrome_bbox.size.h += 2.0 * margin;
             for output in self.space.outputs() {
                 let (cam, zoom) = {
                     let os = output_state(output);
-                    (os.camera.to_i32_round(), os.zoom)
+                    (os.camera, os.zoom)
                 };
                 let viewport = output_logical_size(output);
                 let visible = driftwm::canvas::visible_canvas_rect(cam, viewport, zoom);
@@ -72,16 +74,16 @@ impl DriftWm {
             .iter()
             .find(|cl| cl.surface.wl_surface() == &root)
             .and_then(|cl| {
-                let pos = cl.position?.to_i32_compat();
-                let mut bbox = cl.surface.bbox_with_popups();
-                bbox.loc += pos;
+                let pos = cl.position?;
+                let mut bbox = cl.surface.bbox_with_popups().to_f64();
+                bbox.loc += pos.to_f64();
                 Some(bbox)
             });
         if let Some(widget_bbox) = widget_bbox {
             for output in self.space.outputs() {
                 let (cam, zoom) = {
                     let os = output_state(output);
-                    (os.camera.to_i32_round(), os.zoom)
+                    (os.camera, os.zoom)
                 };
                 let viewport = output_logical_size(output);
                 let visible = driftwm::canvas::visible_canvas_rect(cam, viewport, zoom);
@@ -231,10 +233,10 @@ impl DriftWm {
     pub(crate) fn window_bbox_with_popups(
         &self,
         window: &Window,
-    ) -> Option<smithay::utils::Rectangle<i32, Logical>> {
-        let pos = self.stage.position_of_i32(window)?;
-        let mut bbox = window.bbox_with_popups();
-        bbox.loc += pos - window.geometry().loc;
+    ) -> Option<smithay::utils::Rectangle<f64, Logical>> {
+        let pos = self.stage.position_of(window)?;
+        let mut bbox = window.bbox_with_popups().to_f64();
+        bbox.loc += (pos - window.geometry().loc).to_f64();
         Some(bbox)
     }
 }

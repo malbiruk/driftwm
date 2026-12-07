@@ -282,10 +282,15 @@ fn wallpaper_dest(
     let output = state
         .space
         .outputs()
-        .find(|o| crate::state::output_viewport_rect(o).contains(center))
+        .find(|o| {
+            driftwm::canvas::rect_i32_compat(crate::state::output_viewport_rect(o).to_f64())
+                .contains(center)
+        })
         .cloned()
         .or_else(|| state.active_output())?;
-    Some(crate::state::output_viewport_rect(&output))
+    Some(driftwm::canvas::rect_i32_compat(
+        crate::state::output_viewport_rect(&output).to_f64(),
+    ))
 }
 
 fn textured_shader_bg(

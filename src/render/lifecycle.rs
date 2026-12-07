@@ -256,7 +256,8 @@ pub fn post_render(state: &mut crate::state::DriftWm, output: &Output) {
         (os.camera, os.zoom)
     };
     let viewport_size = crate::state::output_logical_size(output);
-    let visible_rect = canvas::visible_canvas_rect(camera.to_i32_round(), viewport_size, zoom);
+    let visible_rect =
+        canvas::rect_i32_compat(canvas::visible_canvas_rect(camera, viewport_size, zoom));
 
     for window in state.stage.windows().filter_map(|w| w.client()) {
         let Some(loc) = state.stage.position_of_i32(window) else {

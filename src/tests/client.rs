@@ -235,6 +235,9 @@ pub struct State {
     /// as `(surface, scale in 120ths)`, oldest first. Empty until
     /// [`Client::get_fractional_scale`] runs for a surface.
     pub preferred_scales: Vec<(WlSurface, u32)>,
+    /// Every `wl_surface.enter` (true) and `leave` (false) this client has
+    /// received, with the surface and output, oldest first.
+    pub surface_output_events: Vec<(WlSurface, WlOutput, bool)>,
 
     /// The token string from the most recent `xdg_activation_token_v1.done`.
     pub activation_token: Option<String>,
@@ -677,6 +680,7 @@ impl Client {
             kde_default_modes: Vec::new(),
             kde_decoration_modes: Vec::new(),
             preferred_scales: Vec::new(),
+            surface_output_events: Vec::new(),
             activation_token: None,
             ext_workspace: ExtWorkspace::default(),
         };
@@ -1036,6 +1040,23 @@ impl Client {
             .iter()
             .filter(|(s, _)| s == surface)
             .map(|(_, scale)| *scale)
+            .collect()
+    }
+
+    /// Names of the outputs `surface` has been entered on and not left since.
+    pub fn outputs_of(&self, surface: &WlSurface) -> Vec<String> {
+        let mut on: Vec<&WlOutput> = Vec::new();
+        for (s, output, entered) in &self.state.surface_output_events {
+            if s != surface {
+                continue;
+            }
+            on.retain(|o| *o != output);
+            if *entered {
+                on.push(output);
+            }
+        }
+        on.into_iter()
+            .map(|o| self.state.outputs[o].clone())
             .collect()
     }
 
@@ -2347,16 +2368,24 @@ impl Dispatch<ZwlrLayerShellV1, ()> for State {
 
 impl Dispatch<WlSurface, ()> for State {
     fn event(
-        _state: &mut Self,
-        _proxy: &WlSurface,
+        state: &mut Self,
+        proxy: &WlSurface,
         event: <WlSurface as wayland_client::Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
         match event {
-            wl_surface::Event::Enter { .. } => (),
-            wl_surface::Event::Leave { .. } => (),
+            wl_surface::Event::Enter { output } => {
+                state
+                    .surface_output_events
+                    .push((proxy.clone(), output, true));
+            }
+            wl_surface::Event::Leave { output } => {
+                state
+                    .surface_output_events
+                    .push((proxy.clone(), output, false));
+            }
             wl_surface::Event::PreferredBufferScale { .. } => (),
             wl_surface::Event::PreferredBufferTransform { .. } => (),
             _ => unreachable!(),

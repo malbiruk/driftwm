@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use smithay::utils::{IsAlive, Point, Rectangle, SERIAL_COUNTER};
+use smithay::utils::{IsAlive, Point, SERIAL_COUNTER};
 
 use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, NavZoom, StageWindow, SuspendedId, SuspendedWindow};
@@ -115,7 +115,8 @@ impl DriftWm {
             .map(|r| driftwm::canvas::CanvasLoc::rounded(r.loc));
         if self.backend.is_some()
             && let Some(loc) = loc
-            && self.canvas_rect_drawable(Rectangle::new(loc.to_i32_compat(), s.size.get()))
+            && self
+                .canvas_rect_drawable(driftwm::canvas::CanvasRect::new(loc, s.size.get()).to_f64())
         {
             let focused = self.gated_suspended_focus() == Some(id);
             self.standin_fades.push(crate::render::StandInFade {

@@ -3305,7 +3305,7 @@ fn a_close_bake_never_rasterizes_below_logical_resolution() {
     let mut f = Fixture::new();
     let output = f.add_output(1, (1920, 1080));
     reset_view(&mut f);
-    let rect = Rectangle::new(Point::from((100, 100)), Size::from((400, 300)));
+    let rect = Rectangle::new(Point::from((100, 100)), Size::from((400, 300))).to_f64();
 
     f.state().with_output_state(|os| os.zoom = 0.5);
     f.state().update_output_from_camera();
@@ -3329,7 +3329,8 @@ fn a_close_bake_never_rasterizes_below_logical_resolution() {
         "above the floor the rect's render scale is used as-is"
     );
 
-    let off_screen = Rectangle::new(Point::from((100_000, 100_000)), Size::from((400, 300)));
+    let off_screen =
+        Rectangle::new(Point::from((100_000, 100_000)), Size::from((400, 300))).to_f64();
     assert_eq!(
         f.state().flatten_scale_for_canvas_rect(off_screen),
         1.0,
@@ -5277,7 +5278,7 @@ fn a_stand_ins_slide_is_not_culled_when_its_target_leaves_every_viewport() {
     f.state()
         .animate_element_move_from(&element, canvas_loc(seed), None);
 
-    let bbox = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
+    let bbox = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200))).to_f64();
     assert!(
         !f.state().canvas_rect_drawable(bbox),
         "precondition: the live target has left every viewport"
@@ -5336,7 +5337,7 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
         driftwm::canvas::CanvasLoc::from((1500, 200)),
         None,
     );
-    let destination = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
+    let destination = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200))).to_f64();
     assert!(
         !f.state().canvas_rect_drawable(destination),
         "precondition: the slide is headed off every viewport"
@@ -5352,8 +5353,9 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
         "the re-aim carried the picture forward instead of jumping it to either end"
     );
     assert!(
-        f.state()
-            .canvas_rect_drawable(Rectangle::new(departing.to_i32_round(), (300, 200).into())),
+        f.state().canvas_rect_drawable(
+            Rectangle::new(departing.to_i32_round::<i32>(), (300, 200).into()).to_f64()
+        ),
         "so the dismiss fades it instead of skipping it as undrawable"
     );
 }

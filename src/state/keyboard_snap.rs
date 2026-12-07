@@ -127,11 +127,11 @@ impl DriftWm {
         let active = self.active_output().filter(|output| {
             let (camera, zoom) = self.landing_view_on(output);
             let view = driftwm::canvas::visible_canvas_rect(
-                camera.to_i32_round(),
+                camera,
                 super::output_logical_size(output),
                 zoom,
             );
-            center.is_some_and(|c| view.contains(c.to_i32_compat()))
+            center.is_some_and(|c| view.contains(c.to_f64()))
         });
         let zoom = active
             .or_else(|| self.output_for_window(element))
