@@ -93,13 +93,13 @@ fn wait_if_unexportable<R: DriftRenderer>(
     }
 }
 
-/// Re-dirty the capture target once a rate-capped frame comes due. Output
-/// captures need that output rendered; toplevel captures drain from any
-/// output's pass, so every output is marked.
+/// Re-dirty `output` once a rate-capped frame comes due. An output capture
+/// needs that output rendered; a toplevel capture drains from any output's
+/// pass, so the output whose pass held it back is enough.
 fn schedule_capture_retry(
     state: &mut crate::state::DriftWm,
     delay: std::time::Duration,
-    output: Option<Output>,
+    output: Output,
 ) {
     use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
     let timer = Timer::from_duration(delay);
@@ -107,12 +107,7 @@ fn schedule_capture_retry(
         state
             .loop_handle
             .insert_source(timer, move |_, _, data: &mut crate::state::DriftWm| {
-                match &output {
-                    Some(output) => {
-                        data.redraws_needed.insert(output.clone());
-                    }
-                    None => data.mark_all_dirty(),
-                }
+                data.redraws_needed.insert(output.clone());
                 TimeoutAction::Drop
             });
 }
@@ -144,9 +139,11 @@ pub struct CaptureWork {
 
 /// Report the capture work pending for `output`'s pass: an ext capture
 /// promoted or first, a wlr copy, or a window capture first or parked and due.
-/// When there is none, a window capture the rate cap holds back gets its retry
-/// scheduled here, since the pass then runs nothing that would; a pass with
-/// work runs [`render_toplevel_captures`], which schedules it.
+/// When there is none, a window capture the rate cap holds back gets another
+/// pass of `output` scheduled here, since this pass then runs nothing that
+/// would. A pass with work leaves that to [`render_toplevel_captures`], which
+/// runs only when the primary renderer is available; without one, the pass
+/// captures nothing and schedules no retry.
 pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) -> CaptureWork {
     use driftwm::protocols::image_copy_capture::PendingCaptureKind;
 
@@ -173,7 +170,7 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
         && !work.toplevel
         && let Some(delay) = retry
     {
-        schedule_capture_retry(state, delay, None);
+        schedule_capture_retry(state, delay, output.clone());
     }
     work
 }
@@ -215,7 +212,7 @@ pub fn promote_output_captures<R: DriftRenderer>(
             .image_copy_capture_state
             .due_output_frames(output, timestamp, min_interval);
     if let Some(delay) = retry {
-        schedule_capture_retry(state, delay, Some(output.clone()));
+        schedule_capture_retry(state, delay, output.clone());
     }
     if due.is_empty() {
         return;
@@ -813,12 +810,13 @@ fn toplevel_capture_elements<R: DriftRenderer>(
 /// Renders the client surface tree at scale 1, with the window's geometry
 /// origin at (0,0) — no SSD chrome, no shadow.
 ///
-/// Invoked from each output's render path. The first call delivers the
-/// sessions' first frames; every call judges the parked frames that are due,
-/// building the window's elements for each, and delivers those whose window
-/// changed since its session's frames last showed it. A frame the rate cap
-/// holds back gets a pass scheduled for when it comes due, since the window
-/// may not change again to ask for one.
+/// Invoked from each output's render path, `output` being the one drawn. The
+/// first call delivers the sessions' first frames; every call judges the
+/// parked frames that are due, building the window's elements for each, and
+/// delivers those whose window changed since its session's frames last showed
+/// it. A frame the rate cap holds back gets another pass of `output` scheduled
+/// for when it comes due, since the window may not change again to ask for
+/// one.
 ///
 /// Note: `paint_cursors` is silently ignored for toplevel captures —
 /// compositing the cursor onto a window-relative buffer requires intersecting
@@ -827,6 +825,7 @@ fn toplevel_capture_elements<R: DriftRenderer>(
 pub fn render_toplevel_captures<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,
+    output: &Output,
 ) where
     OutputRenderElements<R>: RenderElement<R>,
 {
@@ -852,7 +851,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
         .image_copy_capture_state
         .due_toplevel_frames(timestamp, min_interval);
     if let Some(delay) = retry {
-        schedule_capture_retry(state, delay, None);
+        schedule_capture_retry(state, delay, output.clone());
     }
     if first.is_empty() && due.is_empty() {
         return;
