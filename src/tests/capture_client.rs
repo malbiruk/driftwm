@@ -2,7 +2,7 @@
 //! ext-image-copy-capture, with the ext foreign-toplevel list that names the
 //! windows an ext session can capture. The managers are bound through a
 //! registry of their own, so a scenario opts in with
-//! [`Client::bind_capture_globals`] and every other client stays as it was.
+//! [`Client::bind_capture_globals`] and other clients are unaffected.
 
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt as _;
