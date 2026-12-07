@@ -839,10 +839,11 @@ pub fn init_udev(
             .map_err(|e| format!("Failed to create GPU manager: {e}"))?;
 
     // A render GPU the config names is tried first and becomes the primary if
-    // its graphics initialise. Otherwise the primary is the first candidate
-    // (boot GPU first) that has a connected display and whose graphics
-    // initialise in hardware; one passed over is kept as a secondary. Only
-    // when none does is software rendering accepted, for the primary alone.
+    // its graphics initialise in hardware. Otherwise the primary is the first
+    // candidate (boot GPU first) that has a connected display and whose
+    // graphics initialise in hardware; one passed over is kept as a secondary.
+    // Only when no candidate with a connected display renders in hardware is
+    // software rendering accepted, for the primary alone.
     // With `gpus = "render"` only the primary stays open. Otherwise the
     // secondaries keep only their DRM fd open until an output needs them: an
     // EGL context on an NVIDIA dGPU keeps it out of runtime suspend.
@@ -1749,7 +1750,8 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                         .is_some_and(|g| g.render_node == released)
                 });
             if !shared {
-                // Last output gone: drop the renderer so the dGPU can idle.
+                // Last output gone: release the rendering context. A monitor
+                // plugged in later creates it again.
                 tracing::info!("{kms_node}: no outputs left, releasing render node {released}");
                 udev.gpu_manager.as_mut().remove_node(&released);
                 let _ = udev.gpu_manager.devices();
@@ -2584,7 +2586,6 @@ fn frame_recovery(consecutive_failures: u8) -> FrameRecovery {
 /// keeping the `Output` and its `wl_output` global so clients see no disconnect.
 /// Returns `false` without touching the surface if the connector is gone or the
 /// rebuild fails — a hotplug still recovers those normally.
-#[allow(clippy::too_many_arguments)]
 fn rebuild_surface_compositor(
     data: &mut DriftWm,
     drm: &mut DrmDevice,

@@ -46,10 +46,11 @@ fallback).
   takes no import filter (`NodeFilter::None`), which vetoes direct scanout of
   client buffers: every client surface is composited.
 
-All GPUs are opened at startup (`open_gpu` → `attach_gpu`); `UdevEvent::Added`
-/ `Removed` add and remove whole devices at runtime, each with its own VBlank
-event source. Connector hotplug within a device is a separate, per-device
-scan (`scan_device_connectors`).
+With `gpus = "all"`, all GPUs are opened at startup (`open_drm` →
+`attach_gpu`), and `UdevEvent::Added` / `Removed` add and remove whole devices
+at runtime, each with its own VBlank event source; `gpus = "render"` keeps
+only the primary (see *Choosing the GPUs*). Connector hotplug within a device
+is a separate, per-device scan (`scan_device_connectors`).
 
 If the *primary* GPU disappears, there is no promotion of a new primary (niri
 behaves the same): surviving outputs go dark until restart. `gpu_removed`
@@ -134,12 +135,12 @@ when a frame draws it.
 
 ## Lazy secondary-GPU init and per-device CRTC keys
 
-- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup (with one exception, under *Choosing the GPUs*). Secondary GPUs keep just their DRM fd and connector scanner open; `init_gfx` runs when the first connector on them is connected, and the render node is removed from the `GpuManager` again once their last output disconnects. Only that rendering context is lazy: every secondary is still opened at startup, and its connectors are read then and on every display change event. Whether an idle dGPU runtime-suspends shows in `/sys/bus/pci/devices/<addr>/power/runtime_status`. Hotplug detection on a runtime-suspended dGPU is driver-dependent.
+- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup (with one exception, under *Choosing the GPUs*). Secondary GPUs keep just their DRM fd and connector scanner open. When the first connector on them is connected, `probe_gfx` runs on a worker thread, then `register_gfx` on the event loop; the render node is removed from the `GpuManager` again once their last output disconnects. Only that rendering context is lazy: every secondary is still opened at startup, and its connectors are read then and on every display change event. Whether an idle dGPU runtime-suspends shows in `/sys/bus/pci/devices/<addr>/power/runtime_status`. Hotplug detection on a runtime-suspended dGPU is driver-dependent.
 - CRTC handles are only unique per device, so per-output bookkeeping (`frames_pending`, `fence_failures`, estimated-VBlank timers, lock-frame tracking) is keyed by `CrtcKey = (DrmNode, crtc::Handle)`.
 
 ## Choosing the GPUs (`[backend] render_gpu`, `gpus`)
 
-- `render_gpu` orders the candidates: `auto` keeps smithay's boot-GPU-first order, `integrated`/`discrete` classify each card from sysfs (`gpu_select::classify`, no device open), a path picks one card. A named choice becomes the primary if its GLES renderer initialises, connected display or not. Otherwise, as with `auto`, the primary is the first candidate that has a connected display and whose GLES renderer initialises; a candidate passed over stays open as a secondary under `gpus = "all"`. A GPU that renders in software is passed over too; only when no candidate renders in hardware does the first one refused for that become the primary, with a warning. A secondary never renders in software. An unmatched setting logs and falls back to auto.
+- `render_gpu` orders the candidates: `auto` keeps smithay's boot-GPU-first order, `integrated`/`discrete` classify each card from sysfs (`gpu_select::classify`, no device open), a path picks one card. A named choice becomes the primary if its GLES renderer initialises in hardware, connected display or not. Otherwise, as with `auto`, the primary is the first candidate that has a connected display and whose GLES renderer initialises; a candidate passed over stays open as a secondary under `gpus = "all"`. A GPU that renders in software is passed over too; only when no candidate with a connected display renders in hardware does the first one refused for that become the primary, with a warning. A secondary never renders in software. An unmatched setting logs and falls back to auto.
 - `gpus = "render"` stops after the primary: a candidate passed over on the way to it is closed again, no later one is opened, and `UdevEvent::Added` for other GPUs is ignored (their monitors stay dark). `gpus = "all"` also opens the rest, lazily (above).
 - dGPU-as-primary works the same way in reverse: the iGPU becomes a secondary and the eDP panel scans out a PRIME copy. When the named render GPU has no connected display, the first other GPU that has one gets its graphics at startup instead of lazily, so startup finds an output.
 - A secondary whose bring-up fails (dGPU still resuming, EGL error) has its connector scanner reset and is rescanned after 3 s, up to 5 times. One whose probe finds only software rendering is not retried: it logs one warning, and its connectors start no further probe until the device is removed and added again (`DeviceData::software_only`).
