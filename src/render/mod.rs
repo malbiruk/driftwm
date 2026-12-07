@@ -43,8 +43,8 @@ pub use elements::{
 };
 pub use error_bar::ErrorBarCache;
 pub use lifecycle::{
-    post_render, refresh_ext_workspaces, refresh_foreign_toplevels, send_dmabuf_feedbacks,
-    send_frame_callbacks_fallback, take_presentation_feedback, update_primary_scanout_output,
+    post_render, refresh_ext_workspaces, refresh_foreign_toplevels, send_frame_callbacks_fallback,
+    take_presentation_feedback, update_primary_scanout_output,
 };
 pub use renderer::{AsGlesRenderer, DriftRenderer};
 pub use screenshot::capture_region_to_png;

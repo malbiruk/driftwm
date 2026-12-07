@@ -11,7 +11,6 @@ use smithay::{
     backend::{
         allocator::{
             Format, Fourcc, Modifier,
-            format::FormatSet,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
@@ -47,9 +46,8 @@ use smithay::{
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
-    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
+    wayland::dmabuf::DmabufFeedbackBuilder,
 };
-use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
@@ -141,8 +139,7 @@ struct GfxProbeResult {
 }
 
 struct DeviceData {
-    /// This device's KMS (primary) node — the key in `DriftWm::udev_devices`,
-    /// and the allocation target advertised in scanout dmabuf-feedback tranches.
+    /// This device's KMS (primary) node — the key in `DriftWm::udev_devices`.
     kms_node: DrmNode,
     drm: DrmDevice,
     drm_fd: DrmDeviceFd,
@@ -190,9 +187,6 @@ struct SurfaceData {
     /// Re-applied on session resume. `Some(Some(ramp))` = set to ramp,
     /// `Some(None)` = reset to identity, `None` = nothing pending.
     pending_gamma_change: Option<Option<Vec<u16>>>,
-    /// Per-surface dmabuf feedback sent to clients shown on this output.
-    /// `None` if building it failed — clients fall back to the default global.
-    dmabuf_feedback: Option<SurfaceDmabufFeedback>,
     /// Consecutive frame commits that failed since the last one that queued.
     /// A resume the kernel reports through no session event leaves the CRTC
     /// state (and possibly the present buffers) unusable, so commits keep
@@ -205,94 +199,6 @@ struct SurfaceData {
     /// When the last rebuild attempt started, so a dead connector doesn't get a
     /// fresh swapchain every few frames.
     last_rebuild_at: Option<Duration>,
-}
-
-/// Per-surface dmabuf feedback. `render` steers clients toward the primary
-/// render node; `scanout` adds scanout-flagged tranches targeting this
-/// output's KMS device so a fullscreen client allocates buffers its
-/// DrmCompositor can promote to a plane. Which one a surface receives is
-/// decided per frame from its render-element state (see
-/// `render::send_dmabuf_feedbacks`).
-pub struct SurfaceDmabufFeedback {
-    pub render: DmabufFeedback,
-    pub scanout: DmabufFeedback,
-}
-
-fn surface_dmabuf_feedback(
-    compositor: &GbmDrmCompositor,
-    primary_formats: FormatSet,
-    primary_render_node: DrmNode,
-    surface_render_node: DrmNode,
-    surface_kms_node: DrmNode,
-) -> Result<SurfaceDmabufFeedback, std::io::Error> {
-    let surface = compositor.surface();
-    let planes = surface.planes();
-
-    let primary_plane_formats = surface.plane_info().formats.clone();
-    let primary_or_overlay_plane_formats = primary_plane_formats
-        .iter()
-        .chain(planes.overlay.iter().flat_map(|p| p.formats.iter()))
-        .copied()
-        .collect::<FormatSet>();
-
-    // Limit scanout tranches to formats we can also render from, so a buffer
-    // that fails the scanout test still has a composite fallback path.
-    let mut primary_scanout_formats = primary_plane_formats
-        .intersection(&primary_formats)
-        .copied()
-        .collect::<Vec<_>>();
-    let mut primary_or_overlay_scanout_formats = primary_or_overlay_plane_formats
-        .intersection(&primary_formats)
-        .copied()
-        .collect::<Vec<_>>();
-
-    // Cross-GPU scanout is only reliable with Linear buffers: iGPU+dGPU pairs
-    // can share non-Linear modifiers on paper yet scan out glitched frames
-    // (same workaround as another smithay-based compositor).
-    if surface_render_node != primary_render_node {
-        primary_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
-        primary_or_overlay_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
-    }
-
-    tracing::info!(
-        "dmabuf feedback for {surface_kms_node}: {} plane formats, {} render-node formats, \
-         scanout tranches {} + {}",
-        primary_plane_formats.iter().count(),
-        primary_formats.iter().count(),
-        primary_scanout_formats.len(),
-        primary_or_overlay_scanout_formats.len(),
-    );
-
-    let builder = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), primary_formats);
-
-    // Prefer primary-plane-only formats over primary-or-overlay: overlay
-    // planes are disabled in render_frame, so this raises the chance a
-    // client's buffer lands in the tranche that can actually scan out.
-    let scanout = builder
-        .clone()
-        .add_preference_tranche(
-            surface_kms_node.dev_id(),
-            TrancheFlags::Scanout,
-            primary_scanout_formats,
-            4u32..=6,
-        )
-        .add_preference_tranche(
-            surface_kms_node.dev_id(),
-            TrancheFlags::Scanout,
-            primary_or_overlay_scanout_formats,
-            4u32..=6,
-        )
-        .build()?;
-
-    // On the primary node the render path can scan out too — reuse the
-    // scanout feedback to avoid advertising duplicate tranches.
-    let render = if surface_render_node == primary_render_node {
-        scanout.clone()
-    } else {
-        builder.build()?
-    };
-
-    Ok(SurfaceDmabufFeedback { render, scanout })
 }
 
 /// Opaque handle to udev backend device data, stored in
@@ -677,7 +583,6 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                         drm,
                         gbm,
                         render_formats,
-                        render_node,
                         kms_node,
                         crtc,
                         surface,
@@ -1745,17 +1650,9 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     // handler, so active_output() never observes a gap.
                     let saved = data.saved_camera_state();
                     let dh = data.display_handle.clone();
-                    if let Some(sd) = create_surface(
-                        drm,
-                        gbm,
-                        render_formats,
-                        render_node,
-                        kms_node,
-                        &connector,
-                        crtc,
-                        &dh,
-                        data,
-                    ) {
+                    if let Some(sd) =
+                        create_surface(drm, gbm, render_formats, &connector, crtc, &dh, data)
+                    {
                         surfaces.insert(crtc, sd);
                         let new_output = surfaces[&crtc].output.clone();
                         data.output_connected(&new_output, &saved);
@@ -1952,9 +1849,9 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
         if render_node == udev.primary_render_node {
             // We can't render without the primary GPU (no promotion of a new
             // primary — surviving outputs go dark until it returns or restart).
-            // Withdraw what advertised the dead node so new clients don't
-            // allocate on it: the dmabuf global (delayed destroy, like output
-            // globals) and every surviving surface's dmabuf feedback.
+            // Withdraw the dmabuf global, which advertised the dead node, so new
+            // clients don't allocate on it (delayed destroy, like output
+            // globals).
             tracing::error!(
                 "Primary render GPU {render_node} removed — rendering is unavailable \
                  until restart"
@@ -1973,11 +1870,6 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
             }
             data.render_device = None;
             data.render_dmabuf_formats = None;
-            for device in data.udev_devices.values() {
-                for surface in device.0.borrow_mut().surfaces.values_mut() {
-                    surface.dmabuf_feedback = None;
-                }
-            }
         }
         udev.gpu_manager.as_mut().remove_node(&render_node);
         udev.secondary_render_nodes.remove(&render_node);
@@ -2219,7 +2111,6 @@ fn build_compositor(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
-    render_node: DrmNode,
     drm_surface: smithay::backend::drm::DrmSurface,
     crtc: crtc::Handle,
     mode: control::Mode,
@@ -2229,15 +2120,12 @@ fn build_compositor(
         gbm.clone(),
         GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
     );
-    // The exporter's import filter must name this device's render node:
-    // client buffers allocated there can go to a KMS plane directly
-    // (`NodeFilter::None` would veto direct scanout entirely).
     match DrmCompositor::new(
         output,
         drm_surface,
         None,
         allocator.clone(),
-        GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+        GbmFramebufferExporter::new(gbm.clone(), None.into()),
         SUPPORTED_COLOR_FORMATS.iter().copied(),
         render_formats.iter().copied(),
         drm.cursor_size(),
@@ -2268,7 +2156,7 @@ fn build_compositor(
                 fallback_surface,
                 None,
                 allocator,
-                GbmFramebufferExporter::new(gbm.clone(), render_node.into()),
+                GbmFramebufferExporter::new(gbm.clone(), None.into()),
                 SUPPORTED_COLOR_FORMATS.iter().copied(),
                 fallback_formats,
                 drm.cursor_size(),
@@ -2284,46 +2172,11 @@ fn build_compositor(
     }
 }
 
-/// Dmabuf feedback for a freshly built compositor, or `None` when the primary
-/// renderer isn't available to describe its formats.
-fn surface_dmabuf_feedback_for(
-    state: &mut DriftWm,
-    compositor: &GbmDrmCompositor,
-    render_node: DrmNode,
-    kms_node: DrmNode,
-    connector_name: &str,
-) -> Option<SurfaceDmabufFeedback> {
-    let Some(Backend::Udev(udev)) = state.backend.as_mut() else {
-        return None;
-    };
-    let primary_render_node = udev.primary_render_node;
-    let Ok(renderer) = udev.gpu_manager.single_renderer(&primary_render_node) else {
-        return None;
-    };
-    let primary_formats = renderer.dmabuf_formats();
-    drop(renderer);
-    match surface_dmabuf_feedback(
-        compositor,
-        primary_formats,
-        primary_render_node,
-        render_node,
-        kms_node,
-    ) {
-        Ok(f) => Some(f),
-        Err(e) => {
-            tracing::warn!("Failed to build dmabuf feedback for {connector_name}: {e}");
-            None
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
-    render_node: DrmNode,
-    kms_node: DrmNode,
     connector: &connector::Info,
     crtc: crtc::Handle,
     dh: &smithay::reexports::wayland_server::DisplayHandle,
@@ -2427,7 +2280,6 @@ fn create_surface(
         drm,
         gbm,
         render_formats,
-        render_node,
         drm_surface,
         crtc,
         mode,
@@ -2441,9 +2293,6 @@ fn create_surface(
              drmModeCrtcSetGamma ioctl. Driver may not expose GAMMA_LUT/GAMMA_LUT_SIZE properties."
         );
     }
-
-    let dmabuf_feedback =
-        surface_dmabuf_feedback_for(state, &compositor, render_node, kms_node, &connector_name);
 
     // Created only after every fallible step: a late failure returns no
     // `SurfaceData`, so no teardown would ever disable the global, and clients
@@ -2459,7 +2308,6 @@ fn create_surface(
         global,
         gamma_props,
         pending_gamma_change: None,
-        dmabuf_feedback,
         frame_failures: 0,
         rebuild_requested: false,
         last_rebuild_at: None,
@@ -2707,7 +2555,6 @@ fn rebuild_surface_compositor(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
-    render_node: DrmNode,
     kms_node: DrmNode,
     crtc: crtc::Handle,
     surface: &mut SurfaceData,
@@ -2737,7 +2584,6 @@ fn rebuild_surface_compositor(
         drm,
         gbm,
         render_formats,
-        render_node,
         drm_surface,
         crtc,
         mode,
@@ -2751,8 +2597,6 @@ fn rebuild_surface_compositor(
     surface.compositor = compositor;
     surface.frame_failures = 0;
     surface.rebuild_requested = false;
-    surface.dmabuf_feedback =
-        surface_dmabuf_feedback_for(data, &surface.compositor, render_node, kms_node, &name);
 
     // The rebuild's first commit is a full modeset, which resets the CRTC gamma.
     if let Some(ramp) = surface.pending_gamma_change.take() {
@@ -2962,14 +2806,6 @@ fn render_frame_inner(
     match render_result {
         Ok(render_result) => {
             crate::render::update_primary_scanout_output(data, output, &render_result.states);
-            if let Some(surface_feedback) = surface.dmabuf_feedback.as_ref() {
-                crate::render::send_dmabuf_feedbacks(
-                    data,
-                    output,
-                    surface_feedback,
-                    &render_result.states,
-                );
-            }
             let feedback =
                 crate::render::take_presentation_feedback(data, output, &render_result.states);
             let queue_result = {

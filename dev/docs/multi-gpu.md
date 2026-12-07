@@ -43,8 +43,8 @@ fallback).
   with the last of them.
 - `SurfaceData` (one per active CRTC) owns the `GbmDrmCompositor`, whose
   allocator and framebuffer exporter target *that device's* GBM. The exporter
-  is created with the device's render node as import filter — required for
-  direct scanout of client buffers (a `NodeFilter::None` silently vetoes it).
+  takes no import filter (`NodeFilter::None`), which vetoes direct scanout of
+  client buffers: every client surface is composited.
 
 All GPUs are opened at startup (`open_gpu` → `attach_gpu`); `UdevEvent::Added`
 / `Removed` add and remove whole devices at runtime, each with its own VBlank
@@ -54,8 +54,8 @@ scan (`scan_device_connectors`).
 If the *primary* GPU disappears, there is no promotion of a new primary (niri
 behaves the same): surviving outputs go dark until restart. `gpu_removed`
 still tears down cleanly — the dmabuf global is disabled and destroyed on a
-delay, per-surface feedbacks are cleared so nothing keeps advertising the
-dead node, and the render node is dropped from the GPU manager.
+delay so nothing keeps advertising the dead node, and the render node is
+dropped from the GPU manager.
 
 ## The renderer abstraction (`DriftRenderer`)
 
@@ -69,9 +69,9 @@ GLES renderer/frame of the *render* GPU.
 
 Elements split into two families:
 
-- **Scanout candidates** (client content: `WaylandSurfaceRenderElement<R>`,
-  `MemoryRenderBufferRenderElement<R>`) stay generic over `R`, so the
-  `DrmCompositor` on a secondary GPU can still promote them to planes.
+- **Client content** (`WaylandSurfaceRenderElement<R>`,
+  `MemoryRenderBufferRenderElement<R>`) stays generic over `R`. Client
+  buffers are never scanned out directly (see the exporter above).
 - **Gles-only effects** (shader backgrounds, shadows, borders, blur textures,
   tile chunks) only implement `RenderElement<GlesRenderer>`. They are adapted
   with `GlesBridge<E>` (`render/bridge.rs`) or a hand-written
@@ -118,30 +118,10 @@ consequences:
   the target GPU's `GlesRenderer`, so there is currently no correct way to run
   it for a secondary-GPU output. Windows on such outputs render without blur.
 
-## Per-surface dmabuf feedback
+## Client buffers
 
-Besides the default dmabuf global (primary render node), each output surface
-builds a `SurfaceDmabufFeedback { render, scanout }` (`surface_dmabuf_feedback`
-in udev.rs):
-
-- `render` steers allocation to the primary render node — right for anything
-  that will be composited.
-- `scanout` adds `TrancheFlags::Scanout` tranches targeting the output's KMS
-  device, listing plane formats intersected with the primary's render formats
-  (so a buffer that fails the scanout test still has a composite path).
-  Primary-plane-only formats come first, then primary-or-overlay. For
-  cross-GPU outputs only `Linear` modifiers are kept — nominally shared tiled
-  modifiers scan out glitched across devices (same workaround as niri).
-
-After each successful frame, `render::send_dmabuf_feedbacks` routes one of the
-two to every surface whose primary scanout output is this output, choosing via
-smithay's `select_dmabuf_feedback`: surfaces that were promoted to (or tried
-for) direct scanout get `scanout`, everyone else gets `render`. smithay dedups
-sends by content, so clients only see changes. In practice a client sees the
-scanout tranches appear once it goes fullscreen and the compositor first
-attempts to put it on a plane — a composited cursor drawn on top blocks that,
-so on outputs with `disable_hardware_cursor` the promotion only happens while
-the cursor is elsewhere.
+Clients get only the default dmabuf feedback of the dmabuf global, which
+names the primary render node.
 
 To keep the copy off the hot path, `Backend::early_import` runs on every
 surface commit (`CompositorHandler::commit`) and starts the buffer import on
@@ -150,12 +130,6 @@ the primary GPU immediately, overlapping it with the client's remaining work.
 ## Debugging notes
 
 - driftwm's tracing goes to **stdout**; capture logs with `> log 2>&1`.
-- At output creation, an info log prints the feedback tranche sizes:
-  `dmabuf feedback for cardN: X plane formats, Y render-node formats, scanout
-  tranches A + B`. `0 + 0` means the plane/render format intersection broke.
-- To watch a client receive scanout tranches:
-  `WAYLAND_DEBUG=1 mpv --fs … 2>&1 | grep -E "tranche|main_device"` — look
-  for `tranche_flags(1)` bursts after going fullscreen.
 
 ## Lazy secondary-GPU init and per-device CRTC keys
 
