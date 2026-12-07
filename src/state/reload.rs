@@ -74,6 +74,13 @@ impl DriftWm {
                     mods.num_lock = num_lock;
                     keyboard.set_modifier_state(mods);
                 }
+                // smithay sends the reset modifiers only with a keymap whose
+                // text changed, and before Num Lock is restored above. A
+                // virtual keyboard's keymap survives an unchanged one, so put
+                // the seat's back first or its modifiers land on the wrong keymap.
+                let seat = self.seat.clone();
+                driftwm::protocols::virtual_keyboard::restore_seat_keymap(self, &seat);
+                keyboard.advertise_modifier_state(self);
             }
         }
         if new_config.autostart != self.config.autostart {

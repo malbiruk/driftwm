@@ -20,7 +20,7 @@ const KEY_EQUAL: u32 = 13;
 const KEY_B: u32 = 48;
 const KEY_Y: u32 = 21;
 
-fn compile_keymap(layout: &str) -> xkb::Keymap {
+pub(super) fn compile_keymap(layout: &str) -> xkb::Keymap {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     xkb::Keymap::new_from_names(
         &context,

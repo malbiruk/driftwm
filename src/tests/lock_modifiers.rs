@@ -2,8 +2,11 @@
 //! advertised on its own, or the client keeps typing with the old lock state
 //! until the next forwarded modifier change.
 
+use smithay::input::keyboard::xkb;
+
 use super::client::{ClientId, KeyboardEvent};
 use super::input_backend::{key_press, key_release};
+use super::virtual_keyboard::compile_keymap;
 use super::{Fixture, config, map_window};
 
 /// evdev codes, the space `key_press` reports in.
@@ -43,6 +46,15 @@ fn last_modifiers(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
 
 fn last_locked(f: &mut Fixture, id: ClientId) -> Option<u32> {
     last_modifiers(f, id).map(|(_, locked)| locked)
+}
+
+fn keymaps_received(f: &mut Fixture, id: ClientId) -> usize {
+    f.roundtrip(id);
+    f.client(id)
+        .keyboard_events()
+        .iter()
+        .filter(|e| matches!(e, KeyboardEvent::Keymap(_)))
+        .count()
 }
 
 fn modifiers_events(f: &mut Fixture, id: ClientId) -> usize {
@@ -114,4 +126,83 @@ fn an_unbound_caps_lock_reaches_the_client_with_the_lock_on() {
 
     assert!(key_events(&mut f, id) > 0, "the key itself is forwarded");
     assert_eq!(last_locked(&mut f, id).map(|m| m & LOCK), Some(LOCK));
+}
+
+#[test]
+fn a_layout_reload_leaves_the_client_with_num_lock_on() {
+    let (mut f, id) = focused_client("[input.keyboard]\nlayout = \"us\"\nnum_lock = true\n");
+
+    f.state()
+        .reload_config_from_contents("[input.keyboard]\nlayout = \"de\"\n");
+
+    assert_eq!(last_locked(&mut f, id).map(|m| m & MOD2), Some(MOD2));
+    // The reload queues a mode change for the headless output; nothing here
+    // applies it, and the teardown leak check counts it.
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
+fn a_layout_reload_with_an_identical_keymap_keeps_the_client_in_step_with_the_lock_keys() {
+    let (mut f, id) = focused_client("[input.keyboard]\nnum_lock = false\n");
+    key_press(&mut f, KEY_CAPSLOCK);
+    key_release(&mut f, KEY_CAPSLOCK);
+    assert_eq!(last_locked(&mut f, id).map(|m| m & LOCK), Some(LOCK));
+    f.client(id).drain_keyboard_events();
+
+    f.state()
+        .reload_config_from_contents("[input.keyboard]\nnum_lock = false\nmodel = \"pc105\"\n");
+
+    assert_eq!(
+        keymaps_received(&mut f, id),
+        0,
+        "precondition: the new layout compiles to the keymap the client holds"
+    );
+    let keyboard = f.state().seat.get_keyboard().unwrap();
+    assert_eq!(
+        last_locked(&mut f, id),
+        Some(keyboard.modifier_state().serialized.locked)
+    );
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
+fn a_virtual_key_after_an_identical_keymap_reload_still_decodes_under_its_own_keymap_and_shift() {
+    let (mut f, a) = focused_client("");
+    let b = f.add_client();
+    let vk = f.client(b).create_virtual_keyboard();
+    let keymap = compile_keymap("de");
+    let text = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+    f.client(b).virtual_keyboard_keymap(&vk, &text);
+    let shift = 1u32 << keymap.mod_get_index(xkb::MOD_NAME_SHIFT);
+    f.client(b).virtual_keyboard_modifiers(&vk, shift);
+    f.client(b).virtual_keyboard_key(&vk, 1, KEY_Z, true);
+    f.client(b).virtual_keyboard_key(&vk, 2, KEY_Z, false);
+    f.roundtrip(b);
+    f.roundtrip(a);
+
+    f.state()
+        .reload_config_from_contents("[input.keyboard]\nmodel = \"pc105\"\n");
+    f.state().pending_mode_changes.clear();
+    f.roundtrip(a);
+    f.client(a).drain_keyboard_events();
+
+    f.client(b).virtual_keyboard_key(&vk, 3, KEY_Z, true);
+    f.roundtrip(b);
+    f.roundtrip(a);
+
+    let events = f.client(a).drain_keyboard_events();
+    let key = events
+        .iter()
+        .position(|e| matches!(e, KeyboardEvent::Key { .. }))
+        .expect("the virtual key reaches the client");
+    let modifiers = events[..key].iter().rposition(|e| {
+        matches!(e, KeyboardEvent::Modifiers { mods_depressed, .. } if *mods_depressed == shift)
+    });
+    let keymap_sent = events[..key]
+        .iter()
+        .position(|e| *e == KeyboardEvent::Keymap(text.clone()));
+    assert!(
+        matches!((keymap_sent, modifiers), (Some(k), Some(m)) if k < m),
+        "the virtual keymap, then its Shift, must precede the key: {events:?}"
+    );
 }
