@@ -1585,9 +1585,10 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
             }
         };
         let mut retry = false;
-        // Read once for the whole scan: each output's first frame below can
-        // rewrite the runtime state file before the next connector reads it.
-        let saved = data.saved_camera_state();
+        // Read just before the scan creates its first output and kept for the
+        // rest of the scan: each output's first frame below can rewrite the
+        // runtime state file before the next connector reads it.
+        let mut saved = None;
         for scan_event in scan_result {
             saw_connector_event = true;
             let modes_changed = matches!(scan_event, DrmScanEvent::Changed { .. });
@@ -1683,12 +1684,13 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     // create_surface — the sequence is synchronous within this
                     // handler, so active_output() never observes a gap.
                     let dh = data.display_handle.clone();
+                    let saved = saved.get_or_insert_with(|| data.saved_camera_state());
                     if let Some(sd) =
                         create_surface(drm, gbm, render_formats, &connector, crtc, &dh, data)
                     {
                         surfaces.insert(crtc, sd);
                         let new_output = surfaces[&crtc].output.clone();
-                        data.output_connected(&new_output, &saved);
+                        data.output_connected(&new_output, saved);
                         data.active_outputs.insert(new_output);
                         let surface = surfaces.get_mut(&crtc).unwrap();
                         render_frame(data, surface, (kms_node, crtc), render_node);
