@@ -1,4 +1,5 @@
 use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::ExportMem;
 use smithay::backend::renderer::element::RenderElement;
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::output::Output;
@@ -43,15 +44,15 @@ fn capture_min_interval(max_fps: u32) -> Option<std::time::Duration> {
     (max_fps > 0).then(|| std::time::Duration::from_secs_f64(1.0 / max_fps as f64))
 }
 
-/// Run `complete` only once the GPU has actually finished writing the capture
-/// target.
+/// Run `complete` once the GPU has finished writing the capture target, where
+/// the render's fence can tell: when its exported fd becomes readable.
 ///
-/// An EGL fence is a *server-side* wait: `Renderer::wait` inserts it into the GL
-/// command stream and returns immediately, so completing a capture right after
-/// it hands the client a buffer the GPU is still filling (observed as torn
-/// rows/black bands in a stream). Defer the completion to the fence fd becoming
-/// readable; without a fence the work is already ordered and completing now is
-/// correct.
+/// An EGL fence wait is *server-side*: `Renderer::wait` inserts it into the GL
+/// command stream and returns, so completing a capture right after it can hand
+/// the client a buffer the GPU is still filling (seen as torn rows or black
+/// bands in a stream). Without an exported fd the completion runs now: with no
+/// fence the work is already ordered, and a fence that cannot be exported has
+/// had the caller's [`wait_if_unexportable`].
 fn complete_after_sync(
     state: &mut crate::state::DriftWm,
     sync: smithay::backend::renderer::sync::SyncPoint,
@@ -59,27 +60,35 @@ fn complete_after_sync(
 ) {
     use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
 
-    if !sync.contains_fence() {
+    let Some(fd) = sync.export() else {
         complete(state);
         return;
+    };
+    let mut complete = Some(complete);
+    let _ = state.loop_handle.insert_source(
+        Generic::new(fd, Interest::READ, Mode::OneShot),
+        move |_, _, data: &mut crate::state::DriftWm| {
+            if let Some(complete) = complete.take() {
+                complete(data);
+            }
+            Ok(PostAction::Remove)
+        },
+    );
+}
+
+/// `Renderer::wait` on a fence [`complete_after_sync`] cannot defer to. It
+/// orders later GL work after the capture's render, blocking only where the
+/// driver cannot wait server-side, but does not tell when the client's read of
+/// the buffer is safe.
+fn wait_if_unexportable<R: DriftRenderer>(
+    renderer: &mut R,
+    sync: &smithay::backend::renderer::sync::SyncPoint,
+) -> Result<(), R::Error> {
+    if sync.contains_fence() && !sync.is_exportable() {
+        renderer.wait(sync)
+    } else {
+        Ok(())
     }
-    if let Some(fd) = sync.export() {
-        let mut complete = Some(complete);
-        let _ = state.loop_handle.insert_source(
-            Generic::new(fd, Interest::READ, Mode::OneShot),
-            move |_, _, data: &mut crate::state::DriftWm| {
-                if let Some(complete) = complete.take() {
-                    complete(data);
-                }
-                Ok(PostAction::Remove)
-            },
-        );
-        return;
-    }
-    // A fence that cannot be exported as an fd: block rather than let the
-    // client read a half-rendered buffer.
-    let _ = sync.wait();
-    complete(state);
 }
 
 /// Re-dirty the capture target once a rate-capped frame comes due. Output
@@ -256,6 +265,10 @@ pub fn render_screencopy<R: DriftRenderer>(
                     &use_elements,
                 ) {
                     Ok(sync) => {
+                        if let Err(e) = wait_if_unexportable(renderer, &sync) {
+                            tracing::warn!("screencopy: dmabuf sync wait failed: {e:?}");
+                            continue; // screencopy Drop sends failed()
+                        }
                         stamp_capture_submit(
                             &mut state.render.capture_state,
                             &capture_key,
@@ -296,10 +309,14 @@ pub fn render_screencopy<R: DriftRenderer>(
                     cs,
                 );
                 match result {
-                    Ok(bytes) => {
-                        let copied =
-                            copy_to_shm(wl_buffer, size, &[wl_shm::Format::Xrgb8888], &bytes)
-                                .is_ok();
+                    Ok(mapping) => {
+                        let copied = renderer
+                            .map_texture(&mapping)
+                            .map_err(|e| tracing::warn!("screencopy: map_texture failed: {e:?}"))
+                            .is_ok_and(|bytes| {
+                                copy_to_shm(wl_buffer, size, &[wl_shm::Format::Xrgb8888], bytes)
+                                    .is_ok()
+                            });
                         if copied {
                             stamp_capture_submit(
                                 &mut state.render.capture_state,
@@ -365,7 +382,7 @@ fn render_to_offscreen<R: DriftRenderer, E: RenderElement<R>>(
     opaque_clear: bool,
     elements: &[E],
     capture_state: Option<&mut crate::state::CaptureOutputState>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+) -> Result<<R as ExportMem>::TextureMapping, Box<dyn std::error::Error>> {
     use smithay::backend::renderer::Offscreen;
     use smithay::backend::renderer::damage::OutputDamageTracker;
     use smithay::backend::renderer::gles::GlesTexture;
@@ -399,18 +416,14 @@ fn render_to_offscreen<R: DriftRenderer, E: RenderElement<R>>(
         // one frame old; a growing age makes smithay keep and walk every frame's damage.
         cs.age = 1;
 
-        let mapping =
-            renderer.copy_framebuffer(&target, Rectangle::from_size(buffer_size), format)?;
-        Ok(renderer.map_texture(&mapping)?.to_vec())
+        Ok(renderer.copy_framebuffer(&target, Rectangle::from_size(buffer_size), format)?)
     } else {
         let mut texture: GlesTexture =
             Offscreen::<GlesTexture>::create_buffer(renderer, format, buffer_size)?;
         let mut target = renderer.bind(&mut texture)?;
         let mut damage_tracker = OutputDamageTracker::new(size, scale, transform);
         let _ = damage_tracker.render_output(renderer, &mut target, 0, elements, clear)?;
-        let mapping =
-            renderer.copy_framebuffer(&target, Rectangle::from_size(buffer_size), format)?;
-        Ok(renderer.map_texture(&mapping)?.to_vec())
+        Ok(renderer.copy_framebuffer(&target, Rectangle::from_size(buffer_size), format)?)
     }
 }
 
@@ -428,7 +441,7 @@ pub(crate) fn render_elements_to_rgba<R: DriftRenderer>(
 where
     OutputRenderElements<R>: RenderElement<R>,
 {
-    render_to_offscreen(
+    let mapping = render_to_offscreen(
         renderer,
         size,
         scale,
@@ -438,7 +451,11 @@ where
         elements,
         None,
     )
-    .map_err(|e| format!("offscreen render failed: {e:?}"))
+    .map_err(|e| format!("offscreen render failed: {e:?}"))?;
+    let bytes = renderer
+        .map_texture(&mapping)
+        .map_err(|e| format!("map_texture failed: {e:?}"))?;
+    Ok(bytes.to_vec())
 }
 
 /// Render elements directly into a client-provided DMA-BUF (zero CPU copies).
@@ -561,10 +578,16 @@ pub fn render_capture_frames<R: DriftRenderer>(
                 opaque_clear,
                 &use_elements,
             ) {
-                Ok(s) => {
-                    sync = Some(s);
-                    Ok(())
-                }
+                Ok(s) => match wait_if_unexportable(renderer, &s) {
+                    Ok(()) => {
+                        sync = Some(s);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        tracing::warn!("capture: dmabuf sync wait failed: {e:?}");
+                        Err(FailureReason::Unknown)
+                    }
+                },
                 Err(e) => {
                     tracing::warn!("capture: dmabuf render failed: {e:?}");
                     Err(FailureReason::Unknown)
@@ -595,7 +618,13 @@ pub fn render_capture_frames<R: DriftRenderer>(
                 cs,
             );
             match result {
-                Ok(bytes) => copy_capture_to_shm(&capture.buffer, capture.buffer_size, &bytes),
+                Ok(mapping) => match renderer.map_texture(&mapping) {
+                    Ok(bytes) => copy_capture_to_shm(&capture.buffer, capture.buffer_size, bytes),
+                    Err(e) => {
+                        tracing::warn!("capture: map_texture failed: {e:?}");
+                        Err(FailureReason::Unknown)
+                    }
+                },
                 Err(e) => {
                     tracing::warn!("capture: offscreen render failed: {e:?}");
                     Err(FailureReason::Unknown)
@@ -777,10 +806,16 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 false,
                 &elems_refs,
             ) {
-                Ok(s) => {
-                    sync = Some(s);
-                    Ok(())
-                }
+                Ok(s) => match wait_if_unexportable(renderer, &s) {
+                    Ok(()) => {
+                        sync = Some(s);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        tracing::warn!("toplevel capture: dmabuf sync wait failed: {e:?}");
+                        Err(FailureReason::Unknown)
+                    }
+                },
                 Err(e) => {
                     tracing::warn!("toplevel capture: dmabuf render failed: {e:?}");
                     Err(FailureReason::Unknown)
@@ -809,7 +844,13 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 &elems_refs,
                 cs,
             ) {
-                Ok(bytes) => copy_capture_to_shm(&capture.buffer, capture.buffer_size, &bytes),
+                Ok(mapping) => match renderer.map_texture(&mapping) {
+                    Ok(bytes) => copy_capture_to_shm(&capture.buffer, capture.buffer_size, bytes),
+                    Err(e) => {
+                        tracing::warn!("toplevel capture: map_texture failed: {e:?}");
+                        Err(FailureReason::Unknown)
+                    }
+                },
                 Err(e) => {
                     tracing::warn!("toplevel capture: offscreen render failed: {e:?}");
                     Err(FailureReason::Unknown)
