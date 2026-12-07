@@ -198,10 +198,10 @@ copy's changes at its next `install`, which rewrites only what differs.
 `plan` and `install` first check the commands the setup runs, the paths its
 files name, the merged `/usr` and systemd's version, and list on one line
 whatever is missing; `install` stops there. On a system other than Fedora
-they say so on one line. `rig --hw doctor` checks grim, alacritty, foot, jq,
-pytest and ss; a scenario that needs another program skips when it is
-missing, naming it. `sudo /usr/local/sbin/driftwm-rig-setup remove` stops the
-units and removes all of it, reporting `gone` or `LEFT` per item; with
+they say so on one line. `rig --hw doctor` checks grim, alacritty, foot,
+kitty, jq, pytest and ss; a scenario that needs another program skips when it
+is missing, naming it. `sudo /usr/local/sbin/driftwm-rig-setup remove` stops
+the units and removes all of it, reporting `gone` or `LEFT` per item; with
 anything `LEFT` it exits non-zero, so run it again.
 
 ### Daily commands
@@ -233,6 +233,13 @@ first, `msg state` second, pixels third. The `test_hw_*.py` scenarios, and
 any other marked `hw`, run only with `--hw`. The others run when they need no
 injected input, virtual heads, relogin, recording or QEMU's screenshot; the
 rest skip with their reason.
+The scan-out scenarios run kitty, which hides the pointer resting over it: a
+pointer drawn into the frame, as where the display controller has no cursor
+plane, keeps the window off the primary plane, so scan-out under a pointer
+that shows is not asserted: they fail with their own message, "the pointer
+still shows", when the client does not hide it. Where the pointer is drawn
+into the frame, the shared-memory scenario's count of 0 proves nothing: the
+pointer alone keeps it there.
 `RIG_SOURCES` names a checkout's root for the scenarios that read `extras/`
 and `docs/`, so `--hw test` can run from a copied tree.
 

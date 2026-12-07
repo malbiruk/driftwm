@@ -670,6 +670,7 @@ hw_doctor() {
     check "grim" '[[ -x /usr/bin/grim ]]' "grim"
     check "alacritty for $HW_USER" 'rig_has alacritty' "alacritty"
     check "foot for $HW_USER" 'rig_has foot' "foot"
+    check "kitty for $HW_USER" 'rig_has kitty' "kitty"
     check "jq" 'command -v jq' "jq"
     check "pytest" 'python3 -m pytest --version' "pytest for python3"
     check "ss" 'command -v ss' "ss, from iproute2"

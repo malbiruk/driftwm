@@ -128,6 +128,19 @@ def foot(app_id, background, *command):
             *(command or ("sleep", "600"))]
 
 
+def kitty(app_id, background, *command):
+    """argv for a kitty window, a GL client that hides a resting pointer itself,
+    half a second after it last entered or moved.
+    confirm_os_window_close=0: a window that runs a command counts as busy.
+    kitty reopens at the size of the last window it closed, fullscreen too, so
+    remember_window_size=no and a cache directory of its own; it sits under the
+    session user's runtime directory, as kitty fails on one another user made."""
+    return ["sh", "-c", 'KITTY_CACHE_DIRECTORY="$XDG_RUNTIME_DIR/rig-kitty" exec kitty "$@"',
+            "kitty", "--config", "NONE", "--class", app_id, "-o", f"background=#{background}",
+            "-o", "mouse_hide_wait=0.5", "-o", "confirm_os_window_close=0",
+            "-o", "remember_window_size=no", *(command or ("sleep", "600"))]
+
+
 def merge(base, override):
     """Deep-merge `override` into a copy of `base`; a None value deletes."""
     out = copy.deepcopy(base)
@@ -623,7 +636,7 @@ class Rig:
                 pass
         # Children a closed window leaves, and clients that ignore a close;
         # never the compositor.
-        self.sh("pkill -x alacritty; pkill -x foot; pkill -x wev; true", check=False)
+        self.sh("pkill -x alacritty; pkill -x foot; pkill -x kitty; pkill -x wev; true", check=False)
         self.wait_for(lambda: not open_windows(), "every window gone", timeout=10,
                       error=WaitTimeout)
         self.msg("camera", "--", 0, 0)
@@ -634,13 +647,13 @@ class Rig:
         """What a failed scenario leaves for triage."""
         where = self.artifacts / re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
         where.mkdir(parents=True, exist_ok=True)
+        for shot_name, data in self.recent_shots:
+            (where / shot_name).write_bytes(data)
         if self.hw:
             for file, args in (("state.json", ["msg", "--json", "state"]),
                                ("log.txt", ["logs", "-n", "300"])):
                 out = self.run(*args, check=False)
                 (where / file).write_text(out.stdout + out.stderr)
-            for shot_name, data in self.recent_shots:
-                (where / shot_name).write_bytes(data)
             shot = self.run("shot", f"failure-{time.monotonic_ns()}.png", "--output", self.output,
                             check=False)
             if shot.returncode == 0:
