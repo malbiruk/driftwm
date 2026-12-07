@@ -182,7 +182,8 @@ struct DeviceGfx {
     /// on the primary GPU — when the nodes differ, via an implicit PRIME copy.
     render_node: DrmNode,
     /// The render node whose client buffers this device's outputs may put on a
-    /// plane directly (see `client_scanout_node`); `None` composites every one.
+    /// plane directly: `render_node`, or `None` under a software renderer,
+    /// which composites every one.
     scanout_node: Option<DrmNode>,
     render_formats: Vec<Format>,
 }
@@ -1526,11 +1527,10 @@ fn probe_gfx(
     // to advertise that GPU's render node to clients (`zwp_linux_dmabuf_v1`
     // feedback, xdph-wlr) so they don't crash trying to use the
     // display-only node.
-    let own_render_node = node.node_with_type(NodeType::Render).and_then(|n| n.ok());
     let render_node = EGLDevice::device_for_display(&egl_display)
         .ok()
         .and_then(|d| d.try_get_render_node().ok().flatten())
-        .or(own_render_node)
+        .or_else(|| node.node_with_type(NodeType::Render).and_then(|n| n.ok()))
         .unwrap_or_else(|| {
             tracing::warn!(
                 "could not resolve a DRM render node; falling back to KMS node {node:?} \
@@ -1538,13 +1538,10 @@ fn probe_gfx(
             );
             node
         });
-    let scanout_node = client_scanout_node(software, own_render_node, render_node);
-    if scanout_node.is_none() && !software {
-        tracing::info!(
-            "{node}: its graphics run on {render_node}, not on a render node of its own; \
-             client buffers on its outputs are always composited"
-        );
-    }
+    // Under a software renderer `dmabuf_imported` stamps the client buffers it
+    // adopts with the primary render node, so a filter naming that node would
+    // hand the display buffers no hardware rendered.
+    let scanout_node = (!software).then_some(render_node);
 
     // Drop the probe context before handing the GBM device to the GPU
     // manager, which creates its own EGL display + GLES renderer for the
@@ -1557,18 +1554,6 @@ fn probe_gfx(
         scanout_node,
         render_formats,
     })
-}
-
-/// The render node whose client buffers a device's outputs may scan out, if
-/// any. Only graphics that run in hardware on the device's own render node
-/// qualify: a display controller driven by another GPU, and a software
-/// renderer, keep compositing every client buffer.
-fn client_scanout_node<N: PartialEq>(
-    software: bool,
-    own_render_node: Option<N>,
-    render_node: N,
-) -> Option<N> {
-    (!software && own_render_node.as_ref() == Some(&render_node)).then_some(render_node)
 }
 
 /// Register an already-probed GBM device's render node with the GPU manager
@@ -3625,35 +3610,6 @@ mod tests {
         assert!(rejected(&FrameError::DrmError(DrmError::TestFailed(crtc))));
         assert!(!rejected(&FrameError::EmptyFrame));
         assert!(!rejected(&FrameError::DrmError(DrmError::DeviceInactive)));
-    }
-
-    #[test]
-    fn a_one_gpu_laptop_scans_out_from_its_render_node() {
-        assert_eq!(
-            client_scanout_node(false, Some("renderD128"), "renderD128"),
-            Some("renderD128")
-        );
-    }
-
-    #[test]
-    fn a_second_hardware_gpu_scans_out_from_its_own_render_node() {
-        assert_eq!(
-            client_scanout_node(false, Some("renderD129"), "renderD129"),
-            Some("renderD129")
-        );
-    }
-
-    #[test]
-    fn a_display_controller_driven_by_another_gpu_composites() {
-        assert_eq!(client_scanout_node(false, None, "renderD128"), None);
-    }
-
-    #[test]
-    fn a_software_renderer_composites() {
-        assert_eq!(
-            client_scanout_node(true, Some("renderD128"), "renderD128"),
-            None
-        );
     }
 
     #[test]
