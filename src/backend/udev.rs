@@ -921,10 +921,11 @@ pub fn init_udev(
     // A render GPU the config names is tried first and becomes the primary if
     // its graphics initialise. Otherwise the primary is the first candidate
     // (boot GPU first) that has a connected display and whose graphics
-    // initialise; one passed over is kept as a secondary. With `gpus =
-    // "render"` only the primary stays open. Otherwise the secondaries keep
-    // only their DRM fd open until an output needs them: an EGL context on an
-    // NVIDIA dGPU keeps it out of runtime suspend.
+    // initialise in hardware; one passed over is kept as a secondary. Only
+    // when none does is software rendering accepted, for the primary alone.
+    // With `gpus = "render"` only the primary stays open. Otherwise the
+    // secondaries keep only their DRM fd open until an output needs them: an
+    // EGL context on an NVIDIA dGPU keeps it out of runtime suspend.
     let render_only = data.config.backend.gpus == GpuScope::RenderOnly;
     let (gpu_paths, unmatched) = super::gpu_select::order_candidates(
         gpu_paths,
@@ -938,6 +939,10 @@ pub fn init_udev(
     let mut primary: Option<OpenedGpu> = None;
     let mut primary_is_explicit = false;
     let mut secondary: Vec<OpenedGpu> = Vec::new();
+    // The first candidate refused only because it renders in software, with
+    // its place among the secondaries and whether it was the named choice:
+    // the primary of last resort.
+    let mut software: Option<(usize, bool, OpenedGpu)> = None;
     for (i, path) in gpu_paths.iter().enumerate() {
         if primary.is_some() && render_only {
             break;
@@ -948,16 +953,23 @@ pub fn init_udev(
         if primary.is_none() {
             let explicit_choice = explicit && i == 0;
             if explicit_choice || gpu_has_connected_displays(&gpu.drm) {
-                if let Some(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd) {
-                    tracing::info!(
-                        "Primary render GPU: {} (render node {})",
-                        gpu.node,
-                        gfx.render_node
-                    );
-                    gpu.gfx = Some(gfx);
-                    primary = Some(gpu);
-                    primary_is_explicit = explicit_choice;
-                    continue;
+                match init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd, false) {
+                    Ok(gfx) => {
+                        tracing::info!(
+                            "Primary render GPU: {} (render node {})",
+                            gpu.node,
+                            gfx.render_node
+                        );
+                        gpu.gfx = Some(gfx);
+                        primary = Some(gpu);
+                        primary_is_explicit = explicit_choice;
+                        continue;
+                    }
+                    Err(GfxError::Software) if software.is_none() => {
+                        software = Some((secondary.len(), explicit_choice, gpu));
+                        continue;
+                    }
+                    Err(_) => {}
                 }
             } else {
                 tracing::info!("{}: no connected displays, trying next GPU", path.display());
@@ -969,9 +981,27 @@ pub fn init_udev(
         tracing::info!("Secondary GPU: {}", path.display());
         secondary.push(gpu);
     }
+    if primary.is_none()
+        && let Some((_, explicit_choice, mut gpu)) = software.take()
+        && let Ok(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd, true)
+    {
+        tracing::warn!(
+            "No GPU renders in hardware; rendering in software on {}",
+            gpu.node
+        );
+        gpu.gfx = Some(gfx);
+        primary = Some(gpu);
+        primary_is_explicit = explicit_choice;
+    }
     let Some(primary) = primary else {
         return Err("No GPU with connected displays found (are you running from a TTY?)".into());
     };
+    if let Some((at, _, gpu)) = software
+        && !render_only
+    {
+        tracing::info!("Secondary GPU: {}", gpu.node);
+        secondary.insert(at, gpu);
+    }
     let primary_gfx = primary.gfx.as_ref().unwrap();
     let primary_render_node = primary_gfx.render_node;
     let primary_render_formats = primary_gfx.render_formats.clone();
@@ -986,7 +1016,7 @@ pub fn init_udev(
         && let Some(gpu) = secondary
             .iter_mut()
             .find(|gpu| gpu_has_connected_displays(&gpu.drm))
-        && let Some(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd)
+        && let Ok(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd, false)
     {
         if gfx.render_node != primary_render_node {
             secondary_render_nodes.insert(gfx.render_node);
@@ -1344,15 +1374,24 @@ fn open_drm(session: &mut LibSeatSession, path: &Path) -> Option<OpenedGpu> {
     })
 }
 
+/// Why a GPU's graphics did not come up; every failure is logged where it
+/// happens.
+enum GfxError {
+    /// The EGL device renders in software, which the caller did not allow.
+    Software,
+    Failed,
+}
+
 /// Create the GBM device, probe EGL and register the render node with the GPU
-/// manager. Returns `None` (with a log line) on failure.
+/// manager.
 fn init_gfx(
     gpu_manager: &mut GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     node: DrmNode,
     drm_fd: &DrmDeviceFd,
-) -> Option<DeviceGfx> {
-    let gbm = probe_gfx(node, drm_fd)?;
-    register_gfx(gpu_manager, node, gbm)
+    allow_software: bool,
+) -> Result<DeviceGfx, GfxError> {
+    let gbm = probe_gfx(node, drm_fd, allow_software)?;
+    register_gfx(gpu_manager, node, gbm).ok_or(GfxError::Failed)
 }
 
 /// The slow half of GPU bring-up: open GBM, create an EGL display/context and
@@ -1362,12 +1401,16 @@ fn init_gfx(
 /// where the time goes (power-up, and on NVIDIA a GSP firmware reload), which
 /// is why `scan_device_connectors` runs it off the main thread instead of
 /// blocking rendering/input on every other output while it waits.
-fn probe_gfx(node: DrmNode, drm_fd: &DrmDeviceFd) -> Option<DeviceGfx> {
+fn probe_gfx(
+    node: DrmNode,
+    drm_fd: &DrmDeviceFd,
+    allow_software: bool,
+) -> Result<DeviceGfx, GfxError> {
     let gbm = match GbmDevice::new(drm_fd.clone()) {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!("{node}: failed to create GBM device ({e})");
-            return None;
+            return Err(GfxError::Failed);
         }
     };
 
@@ -1375,12 +1418,13 @@ fn probe_gfx(node: DrmNode, drm_fd: &DrmDeviceFd) -> Option<DeviceGfx> {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!("{node}: failed to create EGL display ({e})");
-            return None;
+            return Err(GfxError::Failed);
         }
     };
-    if EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software()) {
+    if !allow_software && EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software())
+    {
         tracing::warn!("{node}: software EGL device, skipping");
-        return None;
+        return Err(GfxError::Software);
     }
     // High priority lets the compositor's composite preempt a
     // GPU-saturating client (shader compile, screen-share encode) instead
@@ -1391,7 +1435,7 @@ fn probe_gfx(node: DrmNode, drm_fd: &DrmDeviceFd) -> Option<DeviceGfx> {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("{}: failed to create EGL context ({e})", node);
-            return None;
+            return Err(GfxError::Failed);
         }
     };
     let render_formats: Vec<Format> = egl_context
@@ -1445,7 +1489,7 @@ fn probe_gfx(node: DrmNode, drm_fd: &DrmDeviceFd) -> Option<DeviceGfx> {
     // render node (avoids two high-priority contexts on the same device).
     drop(egl_context);
 
-    Some(DeviceGfx {
+    Ok(DeviceGfx {
         gbm,
         render_node,
         render_formats,
@@ -1668,7 +1712,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                             let sender = udev.gfx_probe_sender.clone();
                             let probe_drm_fd = drm_fd.clone();
                             std::thread::spawn(move || {
-                                let gfx = probe_gfx(kms_node, &probe_drm_fd);
+                                let gfx = probe_gfx(kms_node, &probe_drm_fd, false).ok();
                                 let _ = sender.send(GfxProbeResult {
                                     node: kms_node,
                                     gfx,

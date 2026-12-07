@@ -8,7 +8,7 @@ use crate::state::{DriftWm, FocusIntent, FocusTarget};
 use driftwm::window_ext::WindowExt;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::{
-    backend::renderer::ImportDma,
+    backend::renderer::{ImportDma, multigpu::ApiDevice},
     input::{
         Seat, SeatHandler, SeatState,
         dnd::{self, DnDGrab},
@@ -245,14 +245,28 @@ impl DmabufHandler for DriftWm {
             notifier.failed();
             return;
         };
-        if backend
-            .with_renderer(|r| r.import_dmabuf(&dmabuf, None))
-            .is_some_and(|res| res.is_ok())
-        {
-            let _ = notifier.successful::<DriftWm>();
-        } else {
+        let Some(Ok(software)) =
+            backend.with_renderer(|r| r.import_dmabuf(&dmabuf, None).map(|_| r.is_software()))
+        else {
             notifier.failed();
+            return;
+        };
+        // At render time smithay imports a client buffer on the device its node
+        // names: with no node it passes over a software renderer, and a node no
+        // device has fails the import. Either way the window would never show.
+        if let crate::backend::Backend::Udev(udev) = backend {
+            let adopt = match dmabuf.node() {
+                None => software,
+                Some(node) => udev
+                    .gpu_manager
+                    .devices()
+                    .is_ok_and(|mut devices| devices.all(|d| *d.node() != node)),
+            };
+            if adopt {
+                dmabuf.set_node(udev.primary_render_node);
+            }
         }
+        let _ = notifier.successful::<DriftWm>();
     }
 }
 
