@@ -58,25 +58,4 @@ impl Backend {
             Backend::Udev(_) => panic!("the udev backend has no bare renderer"),
         }
     }
-
-    /// Start importing a committed surface's buffer on the primary GPU before
-    /// the next frame needs it, overlapping the import (and any cross-GPU copy)
-    /// with the client's remaining work instead of paying it at render time.
-    pub fn early_import(
-        &mut self,
-        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-    ) {
-        // With a secondary GPU registered, smithay may pick it as the import
-        // source for a buffer of unknown origin and read it back through
-        // system memory; the import then happens at render time on the right
-        // GPU instead.
-        if let Backend::Udev(udev) = self
-            && udev.secondary_render_nodes.is_empty()
-            && let Err(err) = udev
-                .gpu_manager
-                .early_import(udev.primary_render_node, surface)
-        {
-            tracing::warn!("early import failed: {err:?}");
-        }
-    }
 }
