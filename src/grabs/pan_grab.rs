@@ -8,7 +8,7 @@ use smithay::{
 };
 
 use crate::state::{DriftWm, output_logical_size, output_state};
-use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
+use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, grid_step, screen_to_canvas};
 
 /// Max squared screen-pixel distance for a press-release to count as a
 /// "click" (deselect) rather than a "drag" (pan). 5px → 25.
@@ -83,7 +83,15 @@ impl PointerGrab<DriftWm> for PanGrab {
         // A cursor that kept its screen spot (a camera or zoom tick's own warp,
         // or a push against the clamp) is no drag, and even a zero pan would end
         // whatever animation is running.
-        let held_still = screen_delta.x.abs() < WARP_NOISE && screen_delta.y.abs() < WARP_NOISE;
+        // Far out the cursor's canvas position rounds twice between two
+        // reads, once where this grab re-placed it and once in the warp, each
+        // by up to half a grid step at its own position. At a zoom of at most
+        // 1 that is at most one step in screen px, and in range it stays
+        // below WARP_NOISE.
+        let noise = |now: f64, before: f64| WARP_NOISE.max(grid_step(now.abs().max(before.abs())));
+        let held_still = screen_delta.x.abs()
+            < noise(event.location.x, self.last_clamped_location.x)
+            && screen_delta.y.abs() < noise(event.location.y, self.last_clamped_location.y);
         // drift_pan_on returns zero while fullscreen locks the camera; the grab
         // stays live regardless, so a fullscreen exit mid-drag resumes without a jump.
         let camera_delta = if held_still {

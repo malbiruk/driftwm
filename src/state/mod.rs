@@ -143,7 +143,7 @@ use smithay::reexports::drm::control::crtc;
 use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
-use crate::input::{PointerDevices, PointerMotionKind};
+use crate::input::{PointerDevices, PointerMotionKind, RelativeMotionCarry};
 use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 
@@ -1213,6 +1213,8 @@ pub struct DriftWm {
     /// [`DriftWm::dispatch_compositor_pointer_motion`]. A pen leaves it alone:
     /// a client that takes the tool gets no `wl_pointer` from the pen.
     pub last_device_motion: Option<PointerMotionKind>,
+    /// What the last relative motion lost to the canvas grid, for the next one.
+    pub relative_motion_carry: Option<RelativeMotionCarry>,
     /// The pointer devices in `input_devices` by kind, for the no-motion-yet
     /// decision. Kept by the udev backend only; the nested backend has none.
     pub pointer_devices: PointerDevices,

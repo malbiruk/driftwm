@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::surface_tree::focus_belongs_to_window;
 use driftwm::canvas::{
-    CanvasPos, ScreenPos, canvas_to_screen, closest_point_on_rect, leading_edge_camera,
+    CanvasPos, ScreenPos, canvas_to_screen, closest_point_on_rect, grid_step, leading_edge_camera,
     minimal_reveal_camera, screen_to_canvas,
 };
 use driftwm::layout::snap::SnapRect;
@@ -44,6 +44,13 @@ const ACTIVATION_ONSCREEN_THRESHOLD: f64 = f64::EPSILON;
 /// frame flush on an edge carries float rounding through the camera anchor,
 /// and a hair's overhang must not read as clipped.
 const IN_VIEW_NOISE: f64 = 1e-6;
+
+/// [`IN_VIEW_NOISE`] on the axis where the camera sits at `camera`. Far out
+/// the reveal camera and the pan that lands on it each round at the camera's
+/// grid step, a few steps all told; in range four steps stay below the floor.
+fn in_view_noise(camera: f64, zoom: f64) -> f64 {
+    IN_VIEW_NOISE.max(4.0 * zoom * grid_step(camera))
+}
 
 /// What a navigation does to the zoom it arrives at. The restore variant names
 /// its fallback rather than leaving it implied, so a call site picking a restore
@@ -172,7 +179,8 @@ impl DriftWm {
             return false;
         };
         let target = self.minimal_pan_camera(&output, element, frame, camera, zoom, pan);
-        (target.x - camera.x).abs().max((target.y - camera.y).abs()) * zoom > IN_VIEW_NOISE
+        (target.x - camera.x).abs() * zoom > in_view_noise(camera.x, zoom)
+            || (target.y - camera.y).abs() * zoom > in_view_noise(camera.y, zoom)
     }
 
     /// Where `output`'s camera goes from `camera` at `zoom` when it pans the
@@ -836,10 +844,11 @@ impl DriftWm {
         let screen_x_high = (rect.x_high - camera.x) * zoom;
         let screen_y_high = (rect.y_high - camera.y) * zoom;
 
-        let u_x_low = usable.loc.x as f64 - IN_VIEW_NOISE;
-        let u_y_low = usable.loc.y as f64 - IN_VIEW_NOISE;
-        let u_x_high = (usable.loc.x + usable.size.w) as f64 + IN_VIEW_NOISE;
-        let u_y_high = (usable.loc.y + usable.size.h) as f64 + IN_VIEW_NOISE;
+        let (noise_x, noise_y) = (in_view_noise(camera.x, zoom), in_view_noise(camera.y, zoom));
+        let u_x_low = usable.loc.x as f64 - noise_x;
+        let u_y_low = usable.loc.y as f64 - noise_y;
+        let u_x_high = (usable.loc.x + usable.size.w) as f64 + noise_x;
+        let u_y_high = (usable.loc.y + usable.size.h) as f64 + noise_y;
 
         screen_x_low >= u_x_low
             && screen_y_low >= u_y_low
@@ -860,8 +869,8 @@ impl DriftWm {
             return false;
         };
         let reveal = minimal_reveal_camera(&frame, camera, zoom, self.get_usable_area(), 0.0);
-        (reveal.x - camera.x).abs() * zoom <= IN_VIEW_NOISE
-            && (reveal.y - camera.y).abs() * zoom <= IN_VIEW_NOISE
+        (reveal.x - camera.x).abs() * zoom <= in_view_noise(camera.x, zoom)
+            && (reveal.y - camera.y).abs() * zoom <= in_view_noise(camera.y, zoom)
     }
 
     /// Does the window's snap rect intersect `output`'s usable area at that
@@ -1094,5 +1103,30 @@ impl DriftWm {
             && !self.is_pinned(window)
             && !self.is_window_fullscreen(window)
             && !self.hidden_by_deferred_adopt(window)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IN_VIEW_NOISE, in_view_noise};
+
+    #[test]
+    fn in_view_noise_is_the_floor_anywhere_in_range() {
+        for camera in [0.0, -12345.678, 1.05e9, -1.05e9, 2.1e9] {
+            for zoom in [1.0, 0.5, 0.001] {
+                assert_eq!(
+                    in_view_noise(camera, zoom),
+                    IN_VIEW_NOISE,
+                    "{camera} at {zoom}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn in_view_noise_far_out_is_a_few_grid_steps_on_screen() {
+        // The grid is 16 canvas px between 2^56 and 2^57.
+        assert_eq!(in_view_noise(1e17, 1.0), 64.0);
+        assert_eq!(in_view_noise(-1e17, 0.5), 32.0);
     }
 }

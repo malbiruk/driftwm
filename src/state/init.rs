@@ -417,6 +417,7 @@ impl DriftWm {
             last_pointer_delivery: None,
             last_pointer_under: None,
             last_device_motion: None,
+            relative_motion_carry: None,
             pointer_devices: PointerDevices::default(),
             armed_constraint: None,
             hover_viewport: None,

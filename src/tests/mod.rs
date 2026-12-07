@@ -38,6 +38,7 @@ mod exec_detect;
 mod ext_workspace;
 mod far_camera;
 mod far_pixels;
+mod far_robustness;
 mod fit_close;
 mod focus_center;
 mod focus_nearest;

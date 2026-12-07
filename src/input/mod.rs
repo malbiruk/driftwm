@@ -17,7 +17,8 @@ pub(crate) mod touch;
 
 pub(crate) use hit_test::{DecoTarget, HitKind, PinnedChrome};
 pub(crate) use motion::{
-    PointerDevices, PointerMotionKind, pointer_motion_kind, zero_relative_motion_armed,
+    PointerDevices, PointerMotionKind, RelativeMotionCarry, pointer_motion_kind,
+    zero_relative_motion_armed,
 };
 #[cfg(test)]
 pub(crate) use pointer_focus::PointerGrabKind;

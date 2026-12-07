@@ -376,10 +376,13 @@ impl DriftWm {
                         (loc.x() - pos.x()).abs() <= 2.0 && (loc.y() - pos.y()).abs() <= 2.0
                     })
             });
-            if !dominated {
+            // Far out a step can be finer than the float grid and leave the
+            // position where it was; walking on would never get anywhere.
+            let next = pos + Point::from((step, step));
+            if !dominated || next == pos {
                 break pos;
             }
-            pos += Point::from((step, step));
+            pos = next;
         }
     }
 }

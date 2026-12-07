@@ -316,7 +316,8 @@ pub enum Coverage {
 }
 
 /// How `frame` (output-local logical px) relates to `usable`, tolerating float
-/// noise — but nothing wider — per edge.
+/// noise — but nothing wider — per edge. `noise` is what the transform that
+/// placed `frame` can add on top of the floor, in the same px.
 ///
 /// A frame short by even a fraction of a pixel leaves a hairline of wallpaper
 /// along that edge, and square corners over a visible sliver read as a bug
@@ -325,8 +326,13 @@ pub enum Coverage {
 /// chrome straight back. [`Coverage::Overhang`] is kept apart from
 /// [`Coverage::Exact`] because chrome drawn past the usable edge lands under a
 /// panel or off the output rather than around the window.
-pub fn coverage(frame: Rectangle<f64, Logical>, usable: Rectangle<i32, Logical>) -> Coverage {
-    const NOISE: f64 = 1e-6;
+pub fn coverage(
+    frame: Rectangle<f64, Logical>,
+    usable: Rectangle<i32, Logical>,
+    noise: f64,
+) -> Coverage {
+    const FLOOR: f64 = 1e-6;
+    let noise = FLOOR.max(noise);
     let usable = usable.to_f64();
     // Per edge, how far the frame falls short of the usable area; negative
     // means it reaches past. NaN fails the `all` and reads as no coverage.
@@ -336,10 +342,10 @@ pub fn coverage(frame: Rectangle<f64, Logical>, usable: Rectangle<i32, Logical>)
         (usable.loc.x + usable.size.w) - (frame.loc.x + frame.size.w),
         (usable.loc.y + usable.size.h) - (frame.loc.y + frame.size.h),
     ];
-    if !shortfall.iter().all(|d| *d <= NOISE) {
+    if !shortfall.iter().all(|d| *d <= noise) {
         return Coverage::None;
     }
-    if shortfall.iter().any(|d| *d < -NOISE) {
+    if shortfall.iter().any(|d| *d < -noise) {
         return Coverage::Overhang;
     }
     Coverage::Exact
@@ -1829,7 +1835,8 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(0.0, 0.0, 1920.0, 1080.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::Exact
         );
@@ -1840,7 +1847,8 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(-10.0, -10.0, 1940.0, 1100.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::Overhang
         );
@@ -1850,12 +1858,12 @@ mod tests {
     fn coverage_is_exact_with_negligible_float_noise() {
         let usable = usable_rect(0, 0, 1920, 1080);
         assert_eq!(
-            coverage(frame_rect(1e-9, 0.0, 1920.0 - 1e-9, 1080.0), usable),
+            coverage(frame_rect(1e-9, 0.0, 1920.0 - 1e-9, 1080.0), usable, 0.0),
             Coverage::Exact,
             "a hair short is still flush"
         );
         assert_eq!(
-            coverage(frame_rect(-1e-9, 0.0, 1920.0 + 2e-9, 1080.0), usable),
+            coverage(frame_rect(-1e-9, 0.0, 1920.0 + 2e-9, 1080.0), usable, 0.0),
             Coverage::Exact,
             "a hair over is still flush"
         );
@@ -1866,7 +1874,8 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(-0.5, 0.0, 1920.5, 1080.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::Overhang
         );
@@ -1879,7 +1888,8 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(0.5, 0.0, 1919.5, 1080.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::None
         );
@@ -1889,22 +1899,22 @@ mod tests {
     fn coverage_is_none_when_exactly_one_pixel_short_on_each_edge() {
         let usable = usable_rect(0, 0, 1920, 1080);
         assert_eq!(
-            coverage(frame_rect(1.0, 0.0, 1919.0, 1080.0), usable),
+            coverage(frame_rect(1.0, 0.0, 1919.0, 1080.0), usable, 0.0),
             Coverage::None,
             "left edge a pixel short"
         );
         assert_eq!(
-            coverage(frame_rect(0.0, 1.0, 1920.0, 1079.0), usable),
+            coverage(frame_rect(0.0, 1.0, 1920.0, 1079.0), usable, 0.0),
             Coverage::None,
             "top edge a pixel short"
         );
         assert_eq!(
-            coverage(frame_rect(0.0, 0.0, 1919.0, 1080.0), usable),
+            coverage(frame_rect(0.0, 0.0, 1919.0, 1080.0), usable, 0.0),
             Coverage::None,
             "right edge a pixel short"
         );
         assert_eq!(
-            coverage(frame_rect(0.0, 0.0, 1920.0, 1079.0), usable),
+            coverage(frame_rect(0.0, 0.0, 1920.0, 1079.0), usable, 0.0),
             Coverage::None,
             "bottom edge a pixel short"
         );
@@ -1916,9 +1926,56 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(-10.0, 0.0, 1925.0, 1080.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::None
+        );
+    }
+
+    #[test]
+    fn coverage_tolerates_the_noise_it_is_given_and_nothing_wider() {
+        let usable = usable_rect(0, 0, 1920, 1080);
+        assert_eq!(
+            coverage(frame_rect(5.0, 0.0, 1915.0, 1080.0), usable, 0.0),
+            Coverage::None,
+            "test setup bug: five px short is a sliver"
+        );
+        assert_eq!(
+            coverage(frame_rect(5.0, 0.0, 1915.0, 1080.0), usable, 64.0),
+            Coverage::Exact,
+            "within the noise it is flush"
+        );
+        assert_eq!(
+            coverage(frame_rect(-9.0, 5.0, 1929.0, 1075.0), usable, 64.0),
+            Coverage::Exact,
+            "and so is a reach past an edge within it"
+        );
+        assert_eq!(
+            coverage(frame_rect(65.0, 0.0, 1855.0, 1080.0), usable, 64.0),
+            Coverage::None,
+            "past it the sliver shows"
+        );
+    }
+
+    #[test]
+    fn coverage_noise_below_the_floor_changes_nothing() {
+        let usable = usable_rect(0, 0, 1920, 1080);
+        assert_eq!(
+            coverage(
+                frame_rect(1e-5, 0.0, 1920.0 - 1e-5, 1080.0),
+                usable,
+                4.77e-7
+            ),
+            Coverage::None
+        );
+        assert_eq!(
+            coverage(
+                frame_rect(-1e-5, 0.0, 1920.0 + 2e-5, 1080.0),
+                usable,
+                4.77e-7
+            ),
+            Coverage::Overhang
         );
     }
 
@@ -1927,7 +1984,8 @@ mod tests {
         assert_eq!(
             coverage(
                 frame_rect(5000.0, 5000.0, 1920.0, 1080.0),
-                usable_rect(0, 0, 1920, 1080)
+                usable_rect(0, 0, 1920, 1080),
+                0.0
             ),
             Coverage::None
         );

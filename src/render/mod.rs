@@ -725,7 +725,7 @@ pub fn compose_frame(
             let leaving = (entering_fullscreen.as_ref() == Some(window))
                 .then(|| state.stage.fullscreen_on(&name))
                 .flatten();
-            let (origin, content, scale) = match leaving {
+            let (origin, content, scale, frame_camera) = match leaving {
                 Some(fs) => (
                     Point::from((
                         fs.saved_location.x() - world_camera.x,
@@ -733,13 +733,22 @@ pub fn compose_frame(
                     )),
                     fs.saved_size,
                     world_zoom,
+                    Some(world_camera),
                 ),
                 None => (
                     render_loc + geom_loc.to_f64(),
                     crate::state::configured_window_size(window),
                     zoom,
+                    (!is_pinned).then_some(view_camera),
                 ),
             };
+            // Far out the window and the camera that frames it each sit on the
+            // camera's float grid, a step or two off where flush would put
+            // them; in range four steps stay below the floor. A pin is placed
+            // in screen px and carries none of it.
+            let noise = frame_camera.map_or(0.0, |c| {
+                4.0 * scale * canvas::grid_step(c.x.abs().max(c.y.abs()))
+            });
             let frame = Rectangle::new(
                 Point::from(((origin.x - bw) * scale, (origin.y - bar - bw) * scale)),
                 Size::from((
@@ -747,7 +756,7 @@ pub fn compose_frame(
                     (content.h as f64 + bar + 2.0 * bw) * scale,
                 )),
             );
-            canvas::coverage(frame, usable)
+            canvas::coverage(frame, usable, noise)
         } else {
             canvas::Coverage::None
         };

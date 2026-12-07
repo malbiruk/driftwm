@@ -13,13 +13,35 @@ use super::constraint::{ConstraintKind, find_constraint};
 use super::{event_screen_pos, window_origin_for_surface};
 use crate::grabs::MoveGrab;
 use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_output_size};
-use driftwm::canvas::{ScreenPos, clamp_to_output, screen_to_canvas};
+use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, clamp_to_output, screen_to_canvas};
 use driftwm::config::HotCorner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PointerMotionKind {
     Relative,
     Absolute,
+}
+
+/// The part of a relative motion the canvas grid swallowed. Far out the
+/// pointer's canvas position rounds to steps wider than a slow stroke's
+/// deltas, which would each round back onto the same spot; the screen px left
+/// over ride into the next motion, as long as nothing else moved the pointer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RelativeMotionCarry {
+    canvas: Point<f64, Logical>,
+    remainder: Point<f64, Logical>,
+}
+
+/// Screen px below which a remainder is float noise, not a swallowed stroke.
+const CARRY_MIN: f64 = 1.0 / 64.0;
+
+/// `remainder` if it is worth carrying, else zero.
+fn carried(remainder: f64) -> f64 {
+    if remainder.abs() >= CARRY_MIN {
+        remainder
+    } else {
+        0.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -259,6 +281,7 @@ impl DriftWm {
         self.cursor.hidden_by_touch = false;
         self.pointer_pen = None;
         self.last_device_motion = Some(PointerMotionKind::Relative);
+        let carry = self.relative_motion_carry.take();
         // When locked, pointer only targets the lock surface
         if self.session_lock.is_locked() {
             let Some(output) = self.active_output() else {
@@ -350,12 +373,15 @@ impl DriftWm {
         let output_size = crate::state::output_logical_size(&cur_output);
 
         // Convert old canvas pos to screen pos, add layout_position → old layout pos
-        let old_screen = driftwm::canvas::canvas_to_screen(
+        let mut old_screen = driftwm::canvas::canvas_to_screen(
             driftwm::canvas::CanvasPos(old_canvas),
             cur_camera,
             cur_zoom,
         )
         .0;
+        if let Some(carry) = carry.filter(|c| c.canvas == old_canvas) {
+            old_screen += carry.remainder;
+        }
         let old_layout: Point<f64, smithay::utils::Logical> = Point::from((
             old_screen.x + cur_layout_pos.x as f64,
             old_screen.y + cur_layout_pos.y as f64,
@@ -403,7 +429,7 @@ impl DriftWm {
         };
 
         // Convert target-output-local screen pos to canvas via target's camera/zoom
-        let (target_camera, target_zoom) = {
+        let (mut target_camera, mut target_zoom) = {
             let os = crate::state::output_state(&target_output);
             (os.camera, os.zoom)
         };
@@ -476,10 +502,24 @@ impl DriftWm {
         if self.maybe_promote_held_press(canvas_pos) {
             // The promotion may have left fullscreen, moving the camera under
             // this motion.
-            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
+            (target_camera, target_zoom) = (self.camera(), self.zoom());
+            canvas_pos = screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
             under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
         }
+        let landed = canvas_to_screen(CanvasPos(canvas_pos), target_camera, target_zoom).0;
+        let remainder = Point::<f64, Logical>::from((
+            carried(screen_pos.x - landed.x),
+            carried(screen_pos.y - landed.y),
+        ));
         self.dispatch_pointer_motion(under.clone(), canvas_pos, serial, time);
+        // Only a cursor still where this motion put it: a grab that moved it
+        // (a pan holding its screen spot) has already spent the stroke.
+        if remainder != Point::from((0.0, 0.0)) && pointer.current_location() == canvas_pos {
+            self.relative_motion_carry = Some(RelativeMotionCarry {
+                canvas: canvas_pos,
+                remainder,
+            });
+        }
         pointer.relative_motion(
             self,
             under,
@@ -656,6 +696,23 @@ mod hot_corner_tests {
             Some(HotCorner::TopRight)
         );
         assert_eq!(latched, Some(HotCorner::TopRight));
+    }
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::carried;
+
+    #[test]
+    fn a_remainder_a_sixty_fourth_of_a_pixel_or_more_is_carried() {
+        assert_eq!(carried(1.0 / 64.0), 1.0 / 64.0);
+        assert_eq!(carried(-7.5), -7.5);
+    }
+
+    #[test]
+    fn float_noise_is_not_carried() {
+        assert_eq!(carried(1.0 / 128.0), 0.0);
+        assert_eq!(carried(-1.2e-7), 0.0);
     }
 }
 

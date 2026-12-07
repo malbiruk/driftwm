@@ -13,7 +13,7 @@ use std::path::Path;
 
 use image::RgbaImage;
 use smithay::output::Output;
-use smithay::utils::{Physical, Point, Scale, Size};
+use smithay::utils::{Logical, Physical, Point, Scale, Size};
 
 use driftwm::canvas::CanvasLoc;
 
@@ -23,7 +23,9 @@ use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
 use super::client::ClientId;
 use super::real::TempDir;
 use super::render_pixels::solid_bgra;
-use super::{Fixture, config, gl, map_window_shm, park_view, tick_until_settled, window_by_app_id};
+use super::{
+    Fixture, config, gl, map_window_shm, park_view, settle, tick_until_settled, window_by_app_id,
+};
 
 const FAR: f64 = 1e12;
 const OUTPUT: (u16, u16) = (800, 600);
@@ -289,4 +291,73 @@ fn a_far_closing_window_fades_as_near_the_origin() {
     );
     let far = frame_at(FAR).unwrap();
     assert_same_pixels(&near, &far, "closing window");
+}
+
+/// Where the grid is 16 px, a fitted window's title bar can only land a few
+/// px off flush with the top of the output. Its frame still counts as
+/// covering the output, so it sheds its shadow and rounded corners as it does
+/// near the origin, and no pixel is left half drawn.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_fitted_where_the_grid_is_coarse_sheds_its_chrome_as_near_the_origin() {
+    let _gl = gl::lock();
+    let frames_at = |origin: f64| {
+        let (mut f, output) = scene(origin)?;
+        let (id, surface) = map_ssd_window(&mut f, origin);
+        let window = window_by_app_id(&mut f, "ssd").unwrap();
+        // Far on both axes, so the bar's offset from the content rounds too.
+        let corner: Point<f64, Logical> = Point::from((origin, origin));
+        park_view(&mut f, corner, 1.0);
+        f.state().update_output_from_camera();
+        f.state().map_window(
+            window.clone(),
+            CanvasLoc::rounded(corner + Point::from((200.0, 150.0))),
+            false,
+        );
+        f.roundtrip(id);
+        tick_until_settled(&mut f);
+        let unfitted = render_frame(&mut f, &output);
+
+        f.state().fit_window(&window);
+        f.roundtrip(id);
+        let (w, h) = f
+            .client(id)
+            .window(&surface)
+            .configures_received
+            .last()
+            .unwrap()
+            .1
+            .size;
+        let pixels = solid_bgra(1, 1, [0x30, 0x60, 0xC0, 0xFF], false);
+        let client_window = f.client(id).window(&surface);
+        client_window.set_size(w as u16, h as u16);
+        client_window.attach_shm_buffer((1, 1), &pixels);
+        client_window.ack_last_and_commit();
+        f.double_roundtrip(id);
+        // The resize holds the fit's pan until it settles.
+        tick_until_settled(&mut f);
+        settle(&mut f);
+        let fitted = render_frame(&mut f, &output);
+        teardown(f, &output);
+        Some((unfitted, fitted))
+    };
+    let half_drawn = |img: &RgbaImage| img.pixels().filter(|p| p[3] > 0 && p[3] < 255).count();
+    let Some((unfitted, near)) = frames_at(0.0) else {
+        return;
+    };
+    assert!(
+        half_drawn(&unfitted) > 0,
+        "test setup bug: a floating window casts a soft shadow"
+    );
+    assert_eq!(
+        half_drawn(&near),
+        0,
+        "test setup bug: near the origin the fit sheds it"
+    );
+    let (_, far) = frames_at(1e17).unwrap();
+    assert!(
+        drawn_pixels(&far) > 0,
+        "test setup bug: the far fit is drawn"
+    );
+    assert_eq!(half_drawn(&far), 0);
 }
