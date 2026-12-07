@@ -664,6 +664,11 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **LibSeatSession needs `mut`** — `session.open()` requires mutable reference.
 - **Libinput `suspend()`/`resume()` take `&self`** (not `&mut self`) — clone is fine.
 - **Both Backend enum variants should be `Box`ed** — `WinitGraphicsBackend` ~6.5KB, `GlesRenderer` ~6.3KB. Clippy warns about variant size differences.
+- **`FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY` alone scans nothing out** (rev `4cf0b620`, `drm/compositor/mod.rs`): `try_assign_element` returns early unless the flags intersect `ALLOW_SCANOUT` = `PRIMARY | OVERLAY | CURSOR`, which leaves `_ANY` out. `_ANY` only drops the swapchain-format match in `try_assign_primary_plane`.
+- **Plane assignment is tested without `ALLOW_MODESET`** (`try_assign_plane` → `test_state(.., false)`), so a client buffer tried on a frame with a pending modeset fails, and `failed_planes.primary` is copied to the next frame's instance while its properties, plane snapshot and the primary plane's properties stay equal. Read the pending state with `compositor.surface().commit_pending()`.
+- **A failed commit marks the client buffer failed only for EINVAL** (`handle_flip`: `DrmError::Access` with EINVAL); any other errno marks nothing, and the kernel test is skipped when the new plane config `is_compatible` with the previous frame's.
+- **`GbmFramebufferExporter::new(gbm, filter)`**: `From<Option<DrmNode>> for NodeFilter`; `NodeFilter::None` refuses every client dmabuf (`can_add_framebuffer`), and an unmatched filter is `ExportBufferError::Unsupported`, which `select_dmabuf_feedback` reads as no reason (render feedback).
+- **`DmabufFeedback` equality short-circuits on `Arc::ptr_eq`**, and `create_global_with_default_feedback` stores a clone of the object passed in, which is what a surface without a `new_surface_feedback` override starts with.
 
 ### Multi-GPU (`renderer::multigpu`)
 

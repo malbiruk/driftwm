@@ -11,7 +11,8 @@ composited on the **primary GPU** (chosen at startup, see *Choosing the GPUs*;
 its render node stored as `UdevRenderer::primary_render_node`). What varies per
 output is *scanout*:
 
-- Output on the primary GPU: the composited buffer is scanned out directly.
+- Output on the primary GPU: the composited buffer is scanned out directly
+  (or a fullscreen window's own buffer, see *Client buffers*).
 - Output on another GPU: the frame is copied to a buffer allocated on that
   GPU's GBM device, and that copy is scanned out (**implicit PRIME**).
 
@@ -42,9 +43,10 @@ fallback).
   devices may share one render node; the GPU manager entry is only released
   with the last of them.
 - `SurfaceData` (one per active CRTC) owns the `GbmDrmCompositor`, whose
-  allocator and framebuffer exporter target *that device's* GBM. The exporter
-  takes no import filter (`NodeFilter::None`), which vetoes direct scanout of
-  client buffers: every client surface is composited.
+  allocator and framebuffer exporter target *that device's* GBM. The
+  exporter's import filter is the device's scan-out node (see *Client
+  buffers*); a device without one gets `NodeFilter::None`, which vetoes direct
+  scanout of client buffers there.
 
 With `gpus = "all"`, all GPUs are opened at startup (`open_drm` →
 `attach_gpu`), each with its own VBlank event source, and `UdevEvent::Added`
@@ -56,7 +58,8 @@ within a device is a separate, per-device scan (`scan_device_connectors`).
 If the *primary* GPU disappears, there is no promotion of a new primary (niri
 behaves the same): surviving outputs go dark until restart. `gpu_removed`
 still tears down cleanly — the dmabuf global is disabled and destroyed on a
-delay so nothing keeps advertising the dead node, and the render node is
+delay, per-surface feedbacks are cleared so no later frame sends one naming
+the dead node (this retracts nothing already sent), and the render node is
 dropped from the GPU manager.
 
 ## The renderer abstraction (`DriftRenderer`)
@@ -72,8 +75,9 @@ GLES renderer/frame of the *render* GPU.
 Elements split into two families:
 
 - **Client content** (`WaylandSurfaceRenderElement<R>`,
-  `MemoryRenderBufferRenderElement<R>`) stays generic over `R`. Client
-  buffers are never scanned out directly (see the exporter above).
+  `MemoryRenderBufferRenderElement<R>`) stays generic over `R`, so the
+  `DrmCompositor` can put a fullscreen window's buffer on the primary plane
+  (see *Client buffers*).
 - **Gles-only effects** (shader backgrounds, shadows, borders, blur textures,
   tile chunks) only implement `RenderElement<GlesRenderer>`. They are adapted
   with `GlesBridge<E>` (`render/bridge.rs`) or a hand-written
@@ -126,13 +130,89 @@ consequences:
 
 ## Client buffers
 
-Clients get only the default dmabuf feedback of the dmabuf global, which
-names the primary render node. A client buffer is imported on the primary GPU
-when a frame draws it.
+A client buffer is imported on the primary GPU when a frame draws it, which
+stamps it with the primary render node unless its client named another GPU
+itself. A frame may instead put it on the primary plane (direct scan-out), and
+only when `primary_plane_flags` in udev.rs says so:
+
+- `[backend] disable_direct_scanout` is off;
+- a fullscreen window conceals the output's canvas
+  (`fullscreen_conceals_canvas`, so not a window with a rule `opacity` below
+  1.0), and the frame is not a lock frame;
+- a client fullscreen window is drawn in the frame
+  (`visually_fullscreen_windows_on` is not empty): a suspended stand-in, or a
+  frozen exit picture whose window is gone, would leave an overlay surface or
+  a cursor as the last element;
+- no overlay-layer surface is mapped on the output: an opaque one covering the
+  output would be the last element in the window's place, and one drawn over
+  the window keeps it composited anyway;
+- the output has no refusal on record (below);
+- the DRM surface has no modeset pending (DPMS on, a VT return, a new mode).
+  smithay tests that frame's plane assignment without allowing the modeset, so
+  a client buffer tried there fails, and smithay keeps it marked as failed for
+  as long as the buffer's properties stay the same. That frame sends no dmabuf
+  feedback either, so the window's client is not switched to the default
+  feedback and back for one composited frame.
+
+Then both `ALLOW_PRIMARY_PLANE_SCANOUT` and `ALLOW_PRIMARY_PLANE_SCANOUT_ANY`
+go on; smithay tries no plane at all unless the flags hold one of
+`ALLOW_SCANOUT`, which `_ANY` alone is not. smithay puts the window's buffer on
+the plane only when it is the last element left to draw, so a fullscreen
+window drawn under anything else (a notification, the error bar, a cursor
+drawn into the frame) is composited, and is sent the default feedback until
+it is alone again. No other window and no layer or lock surface is
+ever scanned out, and overlay planes stay off.
+
+**Which devices.** `probe_gfx` records a scan-out node per device
+(`DeviceGfx::scanout_node`, decided by `client_scanout_node`): the device's
+render node, when its graphics render in hardware and run on a render node of
+the device's own. A software renderer gets `None`, and so does a display
+controller that renders through another GPU (no render node of its own; it
+logs one info line). The exporter's import filter is that node, so a buffer
+from any other node, and every buffer under `None`, is composited. On a
+one-GPU machine the filter is the primary render node, which every client
+buffer carries. On a second GPU's outputs it is that GPU's node, which no
+client buffer carries, so they composite every client buffer.
+
+**Feedback.** Every client starts with the default feedback of the dmabuf
+global (primary render node, its import formats). On a device with a scan-out
+node each output also builds `SurfaceDmabufFeedback { render, scanout }`
+(`surface_dmabuf_feedback`): `render` is the global's default feedback object
+itself, and `scanout` adds `TrancheFlags::Scanout` tranches targeting the
+output's KMS device, listing plane formats intersected with the primary's import
+formats, primary-plane-only ones first. After a rendered frame with no modeset
+`render::send_dmabuf_feedbacks` picks one per surface with smithay's
+`select_dmabuf_feedback`: a surface whose buffer went on the plane, or was
+tried and failed the test or the plane's formats, gets `scanout`; every other
+surface gets `render`. smithay sends a feedback only when it differs from the
+surface's current one, so a client sees scan-out tranches once it is
+fullscreen and tried for the plane, and gets the default back when it stops
+being a candidate. A second GPU's outputs build tranches with `Linear`
+modifiers only, but nothing selects them: no client buffer there passes the
+filter.
+
+**The refusal guard.** smithay marks a client buffer as failed only when the
+kernel answers EINVAL, and it skips the kernel test when the plane's
+properties match the previous frame's. Any other errno would have every later
+frame try the same buffer again and leave the output frozen on the last frame
+that landed. So when a commit with a client buffer on the primary plane fails,
+`SurfaceData::scanout_refused` is set, a warning names the output, and the
+output is redrawn at the next refresh, composited. The guard runs on every
+device; the flag stays set until the output's canvas is no longer concealed by
+a fullscreen window, or the session resumes.
 
 ## Debugging notes
 
 - driftwm's tracing goes to **stdout**; capture logs with `> log 2>&1`.
+- At output creation on a device with a scan-out node, an info log prints the
+  feedback tranche sizes: `dmabuf feedback for cardN: X plane formats, Y
+  render-node formats, scanout tranches A + B`. `0 + 0` means the plane/render
+  format intersection broke.
+- `driftwm msg debug-counters` reports `direct_scanout_outputs`, the number of
+  outputs whose frame on screen is a client buffer on the primary plane.
+- To watch a client receive scanout tranches:
+  `WAYLAND_DEBUG=1 mpv --fs … 2>&1 | grep -E "tranche|main_device"` — look
+  for `tranche_flags(1)` bursts after going fullscreen.
 
 ## Lazy secondary-GPU init and per-device CRTC keys
 

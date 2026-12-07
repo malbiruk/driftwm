@@ -678,7 +678,7 @@
 # #   export __GL_MaxFramesAllowed=1
 # #   export NVD_BACKEND=direct
 # # Multi-GPU (hybrid laptops: integrated + discrete). Restart required.
-# # Frames are always composited on ONE GPU (render_gpu); monitors wired to any
+# # Frames are composited on ONE GPU only (render_gpu); monitors wired to any
 # # other GPU show a copy of that frame. Another GPU gets a rendering context only
 # # while one of its monitors is plugged in; with gpus = "all" it is still opened,
 # # and its connectors read, at start-up and on display events.

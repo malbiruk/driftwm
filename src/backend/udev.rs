@@ -11,6 +11,7 @@ use smithay::{
     backend::{
         allocator::{
             Format, Fourcc, Modifier,
+            format::FormatSet,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
@@ -46,8 +47,9 @@ use smithay::{
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
-    wayland::dmabuf::DmabufFeedbackBuilder,
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
 };
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
@@ -126,6 +128,9 @@ pub struct UdevRenderer {
     /// Sends a finished background bring-up back to the main thread; cloned
     /// into each probe thread.
     gfx_probe_sender: Sender<GfxProbeResult>,
+    /// The feedback the dmabuf global was created with; every output's `render`
+    /// feedback is this same object.
+    default_dmabuf_feedback: DmabufFeedback,
 }
 
 /// Result of a secondary GPU's GBM/EGL bring-up, run off the main thread so a
@@ -138,7 +143,8 @@ struct GfxProbeResult {
 }
 
 struct DeviceData {
-    /// This device's KMS (primary) node — the key in `DriftWm::udev_devices`.
+    /// This device's KMS (primary) node — the key in `DriftWm::udev_devices`,
+    /// and the allocation target advertised in scanout dmabuf-feedback tranches.
     kms_node: DrmNode,
     drm: DrmDevice,
     drm_fd: DrmDeviceFd,
@@ -175,6 +181,9 @@ struct DeviceGfx {
     /// split-DRM systems without one). Outputs here scan out buffers rendered
     /// on the primary GPU — when the nodes differ, via an implicit PRIME copy.
     render_node: DrmNode,
+    /// The render node whose client buffers this device's outputs may put on a
+    /// plane directly (see `client_scanout_node`); `None` composites every one.
+    scanout_node: Option<DrmNode>,
     render_formats: Vec<Format>,
 }
 
@@ -193,6 +202,9 @@ struct SurfaceData {
     /// Re-applied on session resume. `Some(Some(ramp))` = set to ramp,
     /// `Some(None)` = reset to identity, `None` = nothing pending.
     pending_gamma_change: Option<Option<Vec<u16>>>,
+    /// Per-surface dmabuf feedback for clients shown on this output; `None` on a
+    /// device without a scan-out node or if building it failed.
+    dmabuf_feedback: Option<SurfaceDmabufFeedback>,
     /// Consecutive frame commits that failed since the last one that queued,
     /// counted on the outputs of devices other than the primary.
     /// A resume the kernel reports through no session event leaves the CRTC
@@ -209,6 +221,92 @@ struct SurfaceData {
     /// The last frame queued, or left standing by an empty one, put a client
     /// buffer on the primary plane. Counted by `debug-counters`.
     direct_scanout: bool,
+    /// A frame with a client buffer on the primary plane failed to queue (any
+    /// error but an empty frame). smithay remembers only an EINVAL refusal, so
+    /// without this every later frame would retry the same buffer and the output
+    /// would stay frozen. Holds until a fullscreen window stops concealing the
+    /// canvas, or the session resumes.
+    scanout_refused: bool,
+}
+
+/// `render` is the dmabuf global's default feedback; `scanout` adds
+/// scanout-flagged tranches targeting this output's KMS device so a fullscreen
+/// client allocates buffers that can be promoted to a plane. Which one a surface
+/// gets is picked per frame (see `render::send_dmabuf_feedbacks`).
+pub struct SurfaceDmabufFeedback {
+    pub render: DmabufFeedback,
+    pub scanout: DmabufFeedback,
+}
+
+fn surface_dmabuf_feedback(
+    compositor: &GbmDrmCompositor,
+    default_feedback: &DmabufFeedback,
+    primary_formats: FormatSet,
+    primary_render_node: DrmNode,
+    surface_render_node: DrmNode,
+    surface_kms_node: DrmNode,
+) -> Result<SurfaceDmabufFeedback, std::io::Error> {
+    let surface = compositor.surface();
+    let planes = surface.planes();
+
+    let primary_plane_formats = surface.plane_info().formats.clone();
+    let primary_or_overlay_plane_formats = primary_plane_formats
+        .iter()
+        .chain(planes.overlay.iter().flat_map(|p| p.formats.iter()))
+        .copied()
+        .collect::<FormatSet>();
+
+    // Limit scanout tranches to formats we can also render from, so a buffer
+    // that fails the scanout test still has a composite fallback path.
+    let mut primary_scanout_formats = primary_plane_formats
+        .intersection(&primary_formats)
+        .copied()
+        .collect::<Vec<_>>();
+    let mut primary_or_overlay_scanout_formats = primary_or_overlay_plane_formats
+        .intersection(&primary_formats)
+        .copied()
+        .collect::<Vec<_>>();
+
+    // Cross-GPU scanout is only reliable with Linear buffers: iGPU+dGPU pairs
+    // can share non-Linear modifiers on paper yet scan out glitched frames.
+    if surface_render_node != primary_render_node {
+        primary_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
+        primary_or_overlay_scanout_formats.retain(|f| f.modifier == Modifier::Linear);
+    }
+
+    tracing::info!(
+        "dmabuf feedback for {surface_kms_node}: {} plane formats, {} render-node formats, \
+         scanout tranches {} + {}",
+        primary_plane_formats.iter().count(),
+        primary_formats.iter().count(),
+        primary_scanout_formats.len(),
+        primary_or_overlay_scanout_formats.len(),
+    );
+
+    // Prefer primary-plane-only formats over primary-or-overlay: overlay
+    // planes are disabled in render_frame, so this raises the chance a
+    // client's buffer lands in the tranche that can actually scan out.
+    let scanout = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), primary_formats)
+        .add_preference_tranche(
+            surface_kms_node.dev_id(),
+            TrancheFlags::Scanout,
+            primary_scanout_formats,
+            4u32..=6,
+        )
+        .add_preference_tranche(
+            surface_kms_node.dev_id(),
+            TrancheFlags::Scanout,
+            primary_or_overlay_scanout_formats,
+            4u32..=6,
+        )
+        .build()?;
+
+    // The global's own feedback: a surface that is never a scan-out candidate
+    // keeps exactly what it was first sent, and the per-frame dedup is a
+    // pointer comparison.
+    let render = default_feedback.clone();
+
+    Ok(SurfaceDmabufFeedback { render, scanout })
 }
 
 /// Opaque handle to udev backend device data, stored in
@@ -596,6 +694,7 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         let Some(DeviceGfx {
             gbm,
             render_node,
+            scanout_node,
             render_formats,
         }) = gfx.as_ref()
         else {
@@ -615,6 +714,7 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                         drm,
                         gbm,
                         render_formats,
+                        *scanout_node,
                         kms_node,
                         crtc,
                         surface,
@@ -967,6 +1067,13 @@ pub fn init_udev(
     opened.extend(secondary);
 
     // 4. Store renderer on state + create DMA-BUF global
+    let formats = gpu_manager
+        .single_renderer(&primary_render_node)
+        .expect("primary renderer available at init")
+        .dmabuf_formats();
+    let default_feedback = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), formats)
+        .build()
+        .expect("failed to build dmabuf feedback");
     let (gfx_probe_sender, gfx_probe_channel) = channel::<GfxProbeResult>();
     data.backend = Some(Backend::Udev(Box::new(UdevRenderer {
         gpu_manager,
@@ -974,21 +1081,13 @@ pub fn init_udev(
         primary_kms_node: opened[0].node,
         gfx_probes_in_flight: HashSet::new(),
         gfx_probe_sender,
+        default_dmabuf_feedback: default_feedback.clone(),
     })));
-    let formats = data
-        .backend
-        .as_mut()
-        .unwrap()
-        .with_renderer(|r| r.dmabuf_formats())
-        .expect("primary renderer available at init");
     data.render_device = Some(primary_render_node.dev_id());
     // Capture clients allocate buffers we render INTO, so advertise the
     // render-target set (already CCS-filtered above) — not the wider
     // import set, which can include formats we can't bind as a target.
     data.render_dmabuf_formats = Some(primary_render_formats.iter().copied().collect());
-    let default_feedback = DmabufFeedbackBuilder::new(primary_render_node.dev_id(), formats)
-        .build()
-        .expect("failed to build dmabuf feedback");
     let dmabuf_global = data
         .dmabuf_state
         .create_global_with_default_feedback::<DriftWm>(&data.display_handle, &default_feedback);
@@ -1127,6 +1226,7 @@ pub fn init_udev(
                                 tracing::warn!("Failed to reset DRM surface state: {e}");
                             }
                             let _ = surface.compositor.frame_submitted();
+                            surface.scanout_refused = false;
                             if let Some(ramp) = surface.pending_gamma_change.take() {
                                 if apply_gamma(surface, drm, crtc, ramp.as_deref()).is_none() {
                                     tracing::warn!(
@@ -1375,8 +1475,8 @@ fn probe_gfx(
             return Err(GfxError::Failed);
         }
     };
-    if !allow_software && EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software())
-    {
+    let software = EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software());
+    if !allow_software && software {
         tracing::debug!("{node}: software EGL device, skipping");
         return Err(GfxError::Software);
     }
@@ -1426,10 +1526,11 @@ fn probe_gfx(
     // to advertise that GPU's render node to clients (`zwp_linux_dmabuf_v1`
     // feedback, xdph-wlr) so they don't crash trying to use the
     // display-only node.
+    let own_render_node = node.node_with_type(NodeType::Render).and_then(|n| n.ok());
     let render_node = EGLDevice::device_for_display(&egl_display)
         .ok()
         .and_then(|d| d.try_get_render_node().ok().flatten())
-        .or_else(|| node.node_with_type(NodeType::Render).and_then(|n| n.ok()))
+        .or(own_render_node)
         .unwrap_or_else(|| {
             tracing::warn!(
                 "could not resolve a DRM render node; falling back to KMS node {node:?} \
@@ -1437,6 +1538,13 @@ fn probe_gfx(
             );
             node
         });
+    let scanout_node = client_scanout_node(software, own_render_node, render_node);
+    if scanout_node.is_none() && !software {
+        tracing::info!(
+            "{node}: its graphics run on {render_node}, not on a render node of its own; \
+             client buffers on its outputs are always composited"
+        );
+    }
 
     // Drop the probe context before handing the GBM device to the GPU
     // manager, which creates its own EGL display + GLES renderer for the
@@ -1446,8 +1554,21 @@ fn probe_gfx(
     Ok(DeviceGfx {
         gbm,
         render_node,
+        scanout_node,
         render_formats,
     })
+}
+
+/// The render node whose client buffers a device's outputs may scan out, if
+/// any. Only graphics that run in hardware on the device's own render node
+/// qualify: a display controller driven by another GPU, and a software
+/// renderer, keep compositing every client buffer.
+fn client_scanout_node<N: PartialEq>(
+    software: bool,
+    own_render_node: Option<N>,
+    render_node: N,
+) -> Option<N> {
+    (!software && own_render_node.as_ref() == Some(&render_node)).then_some(render_node)
 }
 
 /// Register an already-probed GBM device's render node with the GPU manager
@@ -1695,6 +1816,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     let Some(DeviceGfx {
                         gbm,
                         render_node,
+                        scanout_node,
                         render_formats,
                     }) = gfx.as_ref()
                     else {
@@ -1708,9 +1830,17 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     // handler, so active_output() never observes a gap.
                     let dh = data.display_handle.clone();
                     let saved = saved.get_or_insert_with(|| data.saved_camera_state());
-                    if let Some(sd) =
-                        create_surface(drm, gbm, render_formats, &connector, crtc, &dh, data)
-                    {
+                    if let Some(sd) = create_surface(
+                        drm,
+                        gbm,
+                        render_formats,
+                        *scanout_node,
+                        kms_node,
+                        &connector,
+                        crtc,
+                        &dh,
+                        data,
+                    ) {
                         surfaces.insert(crtc, sd);
                         let new_output = surfaces[&crtc].output.clone();
                         data.output_connected(&new_output, saved);
@@ -1932,6 +2062,13 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
             }
             data.render_device = None;
             data.render_dmabuf_formats = None;
+            // Retracts nothing from clients: it only stops later frames from
+            // sending a feedback that names the dead node.
+            for device in data.udev_devices.values() {
+                for surface in device.0.borrow_mut().surfaces.values_mut() {
+                    surface.dmabuf_feedback = None;
+                }
+            }
         }
         udev.gpu_manager.as_mut().remove_node(&render_node);
         // Trigger re-enumeration so the manager actually drops the device.
@@ -2172,6 +2309,7 @@ fn build_compositor(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
+    scanout_node: Option<DrmNode>,
     drm_surface: smithay::backend::drm::DrmSurface,
     crtc: crtc::Handle,
     mode: control::Mode,
@@ -2181,12 +2319,14 @@ fn build_compositor(
         gbm.clone(),
         GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
     );
+    // The exporter's import filter: only buffers from the scan-out node may go
+    // to a plane directly; `None` allows none.
     match DrmCompositor::new(
         output,
         drm_surface,
         None,
         allocator.clone(),
-        GbmFramebufferExporter::new(gbm.clone(), None.into()),
+        GbmFramebufferExporter::new(gbm.clone(), scanout_node.into()),
         SUPPORTED_COLOR_FORMATS.iter().copied(),
         render_formats.iter().copied(),
         drm.cursor_size(),
@@ -2217,7 +2357,7 @@ fn build_compositor(
                 fallback_surface,
                 None,
                 allocator,
-                GbmFramebufferExporter::new(gbm.clone(), None.into()),
+                GbmFramebufferExporter::new(gbm.clone(), scanout_node.into()),
                 SUPPORTED_COLOR_FORMATS.iter().copied(),
                 fallback_formats,
                 drm.cursor_size(),
@@ -2233,11 +2373,49 @@ fn build_compositor(
     }
 }
 
+/// Dmabuf feedback for a freshly built compositor, or `None` on a device
+/// without a scan-out node or when the primary renderer isn't available to
+/// describe its formats.
+fn surface_dmabuf_feedback_for(
+    state: &mut DriftWm,
+    compositor: &GbmDrmCompositor,
+    scanout_node: Option<DrmNode>,
+    kms_node: DrmNode,
+    connector_name: &str,
+) -> Option<SurfaceDmabufFeedback> {
+    let scanout_node = scanout_node?;
+    let Some(Backend::Udev(udev)) = state.backend.as_mut() else {
+        return None;
+    };
+    let primary_render_node = udev.primary_render_node;
+    let Ok(renderer) = udev.gpu_manager.single_renderer(&primary_render_node) else {
+        return None;
+    };
+    let primary_formats = renderer.dmabuf_formats();
+    drop(renderer);
+    match surface_dmabuf_feedback(
+        compositor,
+        &udev.default_dmabuf_feedback,
+        primary_formats,
+        primary_render_node,
+        scanout_node,
+        kms_node,
+    ) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            tracing::warn!("Failed to build dmabuf feedback for {connector_name}: {e}");
+            None
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_surface(
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
+    scanout_node: Option<DrmNode>,
+    kms_node: DrmNode,
     connector: &connector::Info,
     crtc: crtc::Handle,
     dh: &smithay::reexports::wayland_server::DisplayHandle,
@@ -2341,6 +2519,7 @@ fn create_surface(
         drm,
         gbm,
         render_formats,
+        scanout_node,
         drm_surface,
         crtc,
         mode,
@@ -2354,6 +2533,9 @@ fn create_surface(
              drmModeCrtcSetGamma ioctl. Driver may not expose GAMMA_LUT/GAMMA_LUT_SIZE properties."
         );
     }
+
+    let dmabuf_feedback =
+        surface_dmabuf_feedback_for(state, &compositor, scanout_node, kms_node, &connector_name);
 
     // Created only after every fallible step: a late failure returns no
     // `SurfaceData`, so no teardown would ever disable the global, and clients
@@ -2369,10 +2551,12 @@ fn create_surface(
         global,
         gamma_props,
         pending_gamma_change: None,
+        dmabuf_feedback,
         frame_failures: 0,
         rebuild_requested: false,
         last_rebuild_at: None,
         direct_scanout: false,
+        scanout_refused: false,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
     // this one until a gamma client sets its own. A CRTC with no LUT has nothing
@@ -2613,11 +2797,13 @@ fn frame_recovery(consecutive_failures: u8) -> FrameRecovery {
 /// keeping the `Output` and its `wl_output` global so clients see no disconnect.
 /// Returns `false` without touching the surface if the connector is gone or the
 /// rebuild fails — a hotplug still recovers those normally.
+#[allow(clippy::too_many_arguments)]
 fn rebuild_surface_compositor(
     data: &mut DriftWm,
     drm: &mut DrmDevice,
     gbm: &GbmDevice<DrmDeviceFd>,
     render_formats: &[Format],
+    scanout_node: Option<DrmNode>,
     kms_node: DrmNode,
     crtc: crtc::Handle,
     surface: &mut SurfaceData,
@@ -2647,6 +2833,7 @@ fn rebuild_surface_compositor(
         drm,
         gbm,
         render_formats,
+        scanout_node,
         drm_surface,
         crtc,
         mode,
@@ -2661,6 +2848,8 @@ fn rebuild_surface_compositor(
     surface.frame_failures = 0;
     surface.rebuild_requested = false;
     surface.direct_scanout = false;
+    surface.dmabuf_feedback =
+        surface_dmabuf_feedback_for(data, &surface.compositor, scanout_node, kms_node, &name);
 
     // The rebuild's first commit is a full modeset, which resets the CRTC gamma.
     if let Some(ramp) = surface.pending_gamma_change.take() {
@@ -2839,10 +3028,24 @@ fn render_frame_inner(
     // Also skip cursor plane scanout when the cursor is dimmed: smithay's cursor plane
     // cache is keyed by element id + commit and ignores alpha, so a 1.0 → <1.0 change
     // reuses the previously-drawn opaque buffer. GPU compositing reapplies alpha.
-    let mut frame_flags = FrameFlags::empty();
-    if !data.config.backend.disable_direct_scanout {
-        frame_flags |= FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
+    let conceals_canvas = data.fullscreen_conceals_canvas(output);
+    if !conceals_canvas {
+        surface.scanout_refused = false;
     }
+    let fullscreen_window_drawn = !data.visually_fullscreen_windows_on(output).is_empty();
+    let overlay_layer_mapped = smithay::desktop::layer_map_for_output(output)
+        .layers_on(smithay::wayland::shell::wlr_layer::Layer::Overlay)
+        .any(crate::state::layer_is_mapped);
+    let modeset_pending = surface.compositor.surface().commit_pending();
+    let mut frame_flags = primary_plane_flags(
+        data.config.backend.disable_direct_scanout,
+        conceals_canvas,
+        fullscreen_window_drawn,
+        overlay_layer_mapped,
+        lock_frame,
+        surface.scanout_refused,
+        modeset_pending,
+    );
     if cursor_alpha >= 1.0 && !data.config.backend.disable_hardware_cursor {
         frame_flags |= FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
     }
@@ -2885,6 +3088,15 @@ fn render_frame_inner(
                 PrimaryPlaneElement::Element(_)
             );
             crate::render::update_primary_scanout_output(data, output, &render_result.states);
+            // Composited for one modeset frame only; feedback now would reallocate clients twice.
+            if !modeset_pending && let Some(surface_feedback) = surface.dmabuf_feedback.as_ref() {
+                crate::render::send_dmabuf_feedbacks(
+                    data,
+                    output,
+                    surface_feedback,
+                    &render_result.states,
+                );
+            }
             let feedback =
                 crate::render::take_presentation_feedback(data, output, &render_result.states);
             let queue_result = {
@@ -2930,6 +3142,18 @@ fn render_frame_inner(
                 Err(e) => {
                     tracing::warn!("Failed to queue frame: {e:?}");
                     surface.direct_scanout = false;
+                    if client_buffer_on_primary {
+                        surface.scanout_refused = true;
+                        tracing::warn!(
+                            "output {}: the kernel refused a client buffer on the primary plane; \
+                             its fullscreen window is composited from here on",
+                            output.name()
+                        );
+                        // The composited frame is what unfreezes the output, so it
+                        // comes at the next refresh even when the one-retry bound
+                        // for rejected flips is already spent.
+                        data.redraws_needed.insert(output.clone());
+                    }
                     if flip_rejected(&e) {
                         // Smithay advanced its damage and buffer ages before the
                         // commit failed and nothing rewinds them, so this frame's
@@ -3135,6 +3359,43 @@ where
         FrameError::DrmError(DrmError::TestFailed(_)) => true,
         FrameError::DrmError(DrmError::Access(a)) => is_einval(&a.source),
         _ => false,
+    }
+}
+
+/// The primary-plane flags of a frame: a client buffer may go on the plane only
+/// for a fullscreen window that conceals the canvas, outside a lock frame, while
+/// the output has no refusal on record, and never on a frame that carries a
+/// pending modeset. smithay tests that frame's plane assignment without allowing
+/// the modeset, so the test fails, and it keeps the buffer marked as failed for
+/// as long as the buffer's properties stay the same. Both flags or neither:
+/// smithay tries no plane unless the set holds one of its `ALLOW_SCANOUT` flags,
+/// which `_ANY` is not, and `_ANY` lets a buffer differ from the swapchain format.
+///
+/// smithay tries whichever element is left last. Under a cover that draws no
+/// client window (a suspended stand-in, or a frozen picture whose window is gone)
+/// that is an overlay surface or a cursor, and an opaque overlay surface covering
+/// the output takes the window's place. So the cover has to be a drawn client
+/// window, and no overlay-layer surface may be mapped on the output.
+fn primary_plane_flags(
+    disabled: bool,
+    fullscreen_conceals_canvas: bool,
+    fullscreen_window_drawn: bool,
+    overlay_layer_mapped: bool,
+    lock_frame: bool,
+    refused: bool,
+    modeset_pending: bool,
+) -> FrameFlags {
+    if !disabled
+        && fullscreen_conceals_canvas
+        && fullscreen_window_drawn
+        && !overlay_layer_mapped
+        && !lock_frame
+        && !refused
+        && !modeset_pending
+    {
+        FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+    } else {
+        FrameFlags::empty()
     }
 }
 
@@ -3364,6 +3625,64 @@ mod tests {
         assert!(rejected(&FrameError::DrmError(DrmError::TestFailed(crtc))));
         assert!(!rejected(&FrameError::EmptyFrame));
         assert!(!rejected(&FrameError::DrmError(DrmError::DeviceInactive)));
+    }
+
+    #[test]
+    fn a_one_gpu_laptop_scans_out_from_its_render_node() {
+        assert_eq!(
+            client_scanout_node(false, Some("renderD128"), "renderD128"),
+            Some("renderD128")
+        );
+    }
+
+    #[test]
+    fn a_second_hardware_gpu_scans_out_from_its_own_render_node() {
+        assert_eq!(
+            client_scanout_node(false, Some("renderD129"), "renderD129"),
+            Some("renderD129")
+        );
+    }
+
+    #[test]
+    fn a_display_controller_driven_by_another_gpu_composites() {
+        assert_eq!(client_scanout_node(false, None, "renderD128"), None);
+    }
+
+    #[test]
+    fn a_software_renderer_composites() {
+        assert_eq!(
+            client_scanout_node(true, Some("renderD128"), "renderD128"),
+            None
+        );
+    }
+
+    #[test]
+    fn only_a_concealing_fullscreen_window_with_nothing_against_it_may_scan_out() {
+        let allowed =
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
+        let none = FrameFlags::empty();
+        // (disabled, fullscreen conceals canvas, fullscreen window drawn,
+        //  overlay layer mapped, lock frame, refused, modeset pending)
+        let table = [
+            ((false, true, true, false, false, false, false), allowed),
+            ((true, true, true, false, false, false, false), none),
+            ((false, false, true, false, false, false, false), none),
+            ((false, true, false, false, false, false, false), none),
+            ((false, true, true, true, false, false, false), none),
+            ((false, true, true, false, true, false, false), none),
+            ((false, true, true, false, false, true, false), none),
+            ((false, true, true, false, false, false, true), none),
+        ];
+        for (inputs, flags) in table {
+            let (disabled, conceals, drawn, overlay, lock_frame, refused, modeset) = inputs;
+            assert_eq!(
+                primary_plane_flags(
+                    disabled, conceals, drawn, overlay, lock_frame, refused, modeset
+                ),
+                flags,
+                "{inputs:?}"
+            );
+        }
     }
 
     fn conn(n: u32) -> connector::Handle {
