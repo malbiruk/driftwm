@@ -18,8 +18,8 @@ use crate::state::output_state;
 use super::client::{ClientId, PopupProps};
 use super::input_backend::{key_press, key_release};
 use super::{
-    Fixture, config, first_popup_surface, keyboard_focus, map_layer_popup_with, map_popup,
-    map_popup_with, map_window, popups_tracked_on, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, config, first_popup_surface, keyboard_focus, map_layer_popup_with,
+    map_popup, map_popup_with, map_window, popups_tracked_on, server_surface, window_by_app_id,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {

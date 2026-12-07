@@ -24,8 +24,8 @@ use super::input_backend::{
     touch_cancel, touch_down, touch_motion, touch_up_event,
 };
 use super::{
-    Fixture, config, keyboard_focus, last_configured, map_window, server_surface, warnings_during,
-    window_by_app_id,
+    Fixture, PositionOfI32, config, keyboard_focus, last_configured, map_window, server_surface,
+    warnings_during, window_by_app_id,
 };
 
 /// Canvas-space center of `window`'s current geometry.

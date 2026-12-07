@@ -161,7 +161,7 @@ pub(super) fn build_canvas_layer_elements(
     output_scale: f64,
     camera: Point<f64, Logical>,
     zoom: f64,
-    visible_rect: Rectangle<i32, Logical>,
+    visible_rect: Rectangle<f64, Logical>,
 ) -> Vec<OutputRenderElements> {
     let scale: Scale<f64> = output_scale.into();
     let mut elements = Vec::new();
@@ -171,7 +171,7 @@ pub(super) fn build_canvas_layer_elements(
     for idx in state.canvas_layer_indices_sorted() {
         let (surface_id, inner_logical, physical_loc) = {
             let cl = &state.canvas_layers[idx];
-            let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat) else {
+            let Some(pos) = cl.position else {
                 continue;
             };
             let bbox = cl.surface.bbox();
@@ -182,13 +182,13 @@ pub(super) fn build_canvas_layer_elements(
             // would otherwise re-render and re-compose its output at full FPS.
             // Popups included, so a menu overhanging the widget body still
             // renders when only the menu is on-screen.
-            let mut canvas_bbox = cl.surface.bbox_with_popups();
-            canvas_bbox.loc += pos;
+            let mut canvas_bbox = cl.surface.bbox_with_popups().to_f64();
+            canvas_bbox.loc += pos.to_f64();
             if !visible_rect.overlaps(canvas_bbox) {
                 continue;
             }
-            let rel_x = pos.x as f64 - camera.x;
-            let rel_y = pos.y as f64 - camera.y;
+            let rel_x = pos.x() - camera.x;
+            let rel_y = pos.y() - camera.y;
             let physical_loc =
                 Point::<f64, Logical>::from((rel_x, rel_y)).to_physical_precise_round(output_scale);
             let inner_logical: Rectangle<f64, Logical> = Rectangle::new(

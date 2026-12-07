@@ -9,7 +9,9 @@ use std::path::Path;
 
 use image::RgbaImage;
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
+use smithay::utils::{Logical, Physical, Scale, Size};
+
+use driftwm::canvas::CanvasRect;
 
 use super::capture::render_elements_to_rgba;
 use super::capture_background::CaptureBackground;
@@ -40,7 +42,7 @@ pub struct Capture {
 pub fn capture_region_to_png(
     state: &mut crate::state::DriftWm,
     renderer: &mut GlesRenderer,
-    region: Rectangle<i32, Logical>,
+    region: CanvasRect,
     dpi_scale: f64,
     include_background: bool,
     isolate: Option<&crate::state::StageWindow>,
@@ -81,8 +83,8 @@ pub fn capture_region_to_png(
             // Virtual camera = region origin + this tile's pixel offset back in
             // canvas units, so the tile's top-left maps to (0,0) of its buffer.
             let tile_camera = smithay::utils::Point::<f64, Logical>::from((
-                region.loc.x as f64 + tx as f64 / dpi_scale,
-                region.loc.y as f64 + ty as f64 / dpi_scale,
+                region.loc.x() + tx as f64 / dpi_scale,
+                region.loc.y() + ty as f64 / dpi_scale,
             ));
             let tile_logical = Size::<i32, Logical>::from((
                 (tw as f64 / dpi_scale).ceil() as i32,

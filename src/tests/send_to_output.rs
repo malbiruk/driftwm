@@ -11,7 +11,7 @@ use driftwm::config::{Action, Direction};
 
 use crate::state::StageWindow;
 
-use super::{Fixture, config, map_window, window_by_app_id};
+use super::{Fixture, PositionOfI32, config, map_window, window_by_app_id};
 
 /// A fullscreen window re-fullscreens on the target output; the source output
 /// loses its fullscreen entry and the client sees a Fullscreen configure at the

@@ -36,8 +36,8 @@ use super::input_backend::{
 };
 use super::touch_output::{left_panel, right_panel, two_panels};
 use super::{
-    Fixture, give_ssd, keyboard_focus, map_top_layer, map_window, pointer_focus, server_surface,
-    warnings_during, window_by_app_id,
+    Fixture, PositionOfI32, give_ssd, keyboard_focus, map_top_layer, map_window, pointer_focus,
+    server_surface, warnings_during, window_by_app_id,
 };
 
 fn origin_view(f: &mut Fixture) {

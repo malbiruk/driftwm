@@ -16,7 +16,7 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::Zwl
 
 use super::capture_client::{CaptureBuffer, Record};
 use super::client::ClientId;
-use super::{Fixture, gl, map_window_shm, window_by_app_id};
+use super::{Fixture, PositionOfI32, gl, map_window_shm, window_by_app_id};
 
 const OUTPUT: (u16, u16) = (640, 400);
 /// Inside the window, away from the output's origin.

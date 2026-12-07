@@ -93,20 +93,20 @@ impl DrawnChrome {
     /// `bar_height` tall, above it, the border, and the shadow beyond that.
     pub(super) fn reach_around(
         self,
-        mut rect: Rectangle<i32, Logical>,
+        mut rect: Rectangle<f64, Logical>,
         bar_height: i32,
-    ) -> Rectangle<i32, Logical> {
+    ) -> Rectangle<f64, Logical> {
         let bar = if self.ssd_bar { bar_height } else { 0 };
         let shadow_pad = if self.shadow {
             DecorationConfig::SHADOW_RADIUS.ceil() as i32
         } else {
             0
         };
-        let pad = self.border_width + shadow_pad;
+        let (bar, pad) = (f64::from(bar), f64::from(self.border_width + shadow_pad));
         rect.loc.x -= pad;
         rect.loc.y -= bar + pad;
-        rect.size.w += 2 * pad;
-        rect.size.h += bar + 2 * pad;
+        rect.size.w += 2.0 * pad;
+        rect.size.h += bar + 2.0 * pad;
         rect
     }
 
@@ -447,7 +447,7 @@ impl WindowChrome {
 
     /// `rect` grown to everything the window's chrome reaches around it, judged
     /// on the frame: a window covering its output still occupies all of it.
-    pub(crate) fn reach_around(&self, rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    pub(crate) fn reach_around(&self, rect: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
         self.frame.reach_around(rect, self.bar_height)
     }
 
@@ -475,7 +475,7 @@ mod tests {
     use crate::state::SuspendedId;
     use driftwm::canvas::Coverage;
     use driftwm::config::{AppliedWindowRule, DecorationConfig, DecorationMode};
-    use smithay::utils::Rectangle;
+    use smithay::utils::{Logical, Rectangle};
 
     fn configured() -> DrawnChrome {
         DrawnChrome {
@@ -574,15 +574,16 @@ mod tests {
 
     #[test]
     fn the_reach_takes_the_bar_above_and_border_and_shadow_all_round() {
-        let rect = Rectangle::new((100, 200).into(), (300, 150).into());
+        let rect = Rectangle::<i32, Logical>::new((100, 200).into(), (300, 150).into()).to_f64();
         let shadow = DecorationConfig::SHADOW_RADIUS.ceil() as i32;
         let pad = 5 + shadow;
         assert_eq!(
             configured().reach_around(rect, 25),
-            Rectangle::new(
+            Rectangle::<i32, Logical>::new(
                 (100 - pad, 200 - 25 - pad).into(),
                 (300 + 2 * pad, 150 + 25 + 2 * pad).into()
             )
+            .to_f64()
         );
         let unbarred = DrawnChrome {
             ssd_bar: false,
@@ -591,7 +592,7 @@ mod tests {
         };
         assert_eq!(
             unbarred.reach_around(rect, 25),
-            Rectangle::new((95, 195).into(), (310, 160).into())
+            Rectangle::<i32, Logical>::new((95, 195).into(), (310, 160).into()).to_f64()
         );
         assert_eq!(DrawnChrome::NONE.reach_around(rect, 25), rect);
     }
@@ -666,7 +667,7 @@ mod tests {
     #[test]
     fn coverage_trims_what_is_drawn_but_not_the_frame_the_reach_is_judged_on() {
         let mut chrome = client(true, false);
-        let rect = Rectangle::new((0, 0).into(), (400, 300).into());
+        let rect = Rectangle::<i32, Logical>::new((0, 0).into(), (400, 300).into()).to_f64();
         let reach = chrome.reach_around(rect);
 
         chrome.cover(Coverage::Overhang);
@@ -681,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_fullscreen_window_wears_and_reaches_nothing_at_any_coverage() {
-        let rect = Rectangle::new((0, 0).into(), (400, 300).into());
+        let rect = Rectangle::<i32, Logical>::new((0, 0).into(), (400, 300).into()).to_f64();
         for coverage in [Coverage::None, Coverage::Exact, Coverage::Overhang] {
             let mut chrome = client(true, true);
             chrome.cover(coverage);

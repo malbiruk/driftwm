@@ -1342,10 +1342,7 @@ impl DriftWm {
             )
         } else {
             let stage_pos = self.stage.position_of(window).unwrap_or_default();
-            let window_origin = {
-                let pos = stage_pos.to_i32_compat();
-                Point::from(((pos.x - geom_loc.x) as f64, (pos.y - geom_loc.y) as f64))
-            };
+            let window_origin = (stage_pos - geom_loc).to_f64();
             let flatten_scale =
                 self.flatten_scale_for_canvas_rect(CanvasRect::new(stage_pos, geom_size).to_f64());
             crate::render::snapshot_canvas(
@@ -1397,7 +1394,7 @@ impl DriftWm {
             }
         }
         for fade in &self.standin_fades {
-            let rect = Rectangle::new(fade.loc, fade.suspended.size.get()).to_f64();
+            let rect = CanvasRect::new(fade.loc, fade.suspended.size.get()).to_f64();
             if visible.overlaps(rect) {
                 return true;
             }

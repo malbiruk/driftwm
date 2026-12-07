@@ -16,6 +16,7 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
+use driftwm::canvas::{CanvasLoc, CanvasRect};
 use driftwm::config::DecorationConfig;
 
 use crate::decorations::{DecorationKey, WindowDecoration};
@@ -187,13 +188,16 @@ pub(crate) fn ensure_label(
 pub(super) fn cull_rect(
     config: &DecorationConfig,
     s: &SuspendedWindow,
-    loc: Point<i32, Logical>,
-) -> Rectangle<i32, Logical> {
+    loc: CanvasLoc,
+) -> Rectangle<f64, Logical> {
     let reach = DrawnChrome {
         shadow: true,
         ..WindowChrome::stand_in(config, s.id).frame()
     };
-    reach.reach_around(Rectangle::new(loc, s.size.get()), config.title_bar_height)
+    reach.reach_around(
+        CanvasRect::new(loc, s.size.get()).to_f64(),
+        config.title_bar_height,
+    )
 }
 
 /// Emit the render elements for a suspended window into `target` (the
@@ -204,7 +208,7 @@ pub(super) fn cull_rect(
 pub(super) fn push_suspended_element(
     renderer: &mut GlesRenderer,
     s: &Rc<SuspendedWindow>,
-    loc: Point<i32, Logical>,
+    loc: CanvasLoc,
     focused: bool,
     launching: bool,
     alpha: f32,
@@ -225,8 +229,7 @@ pub(super) fn push_suspended_element(
 
     // Pre-zoom, output-relative logical origin (geometry loc is 0 for a
     // suspended window, and they're never pinned/fullscreen).
-    let render_loc: Point<f64, Logical> =
-        Point::from((loc.x as f64 - camera.x, loc.y as f64 - camera.y));
+    let render_loc: Point<f64, Logical> = loc.to_f64() - camera;
     let loc_phys: Point<i32, Physical> = render_loc.to_physical_precise_round(scale);
     // `None` keeps the opaque fast path when fully drawn; the adoption crossfade
     // passes alpha < 1 so the departing stand-in fades over the live window.

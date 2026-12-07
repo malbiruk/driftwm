@@ -8,7 +8,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use smithay::utils::{Logical, Rectangle};
+use driftwm::canvas::CanvasRect;
 
 use super::real::TempDir;
 use super::{Fixture, gl};
@@ -19,7 +19,7 @@ fn capture_to(f: &mut Fixture, path: &Path) -> Result<(), String> {
         .backend
         .take()
         .expect("the fixture has a renderer");
-    let region = Rectangle::<i32, Logical>::new((0, 0).into(), (32, 16).into());
+    let region = CanvasRect::new((0, 0).into(), (32, 16).into());
     let result = crate::render::capture_region_to_png(
         f.state(),
         backend.renderer(),

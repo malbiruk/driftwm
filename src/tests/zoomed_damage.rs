@@ -9,7 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Transform};
 
-use super::{Fixture, gl, map_window, window_by_app_id};
+use super::{Fixture, PositionOfI32, gl, map_window, window_by_app_id};
 
 const OUTPUT: (i32, i32) = (1920, 1080);
 const WINDOW: (u16, u16) = (400, 300);

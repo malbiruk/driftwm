@@ -22,7 +22,9 @@ use smithay::utils::{Point, Rectangle};
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, pointer_to};
-use super::{Fixture, adopt_last_configure, map_window, tick_until_settled, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, adopt_last_configure, map_window, tick_until_settled, window_by_app_id,
+};
 
 const TICK: Duration = Duration::from_millis(16);
 

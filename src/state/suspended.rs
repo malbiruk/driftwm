@@ -121,7 +121,7 @@ impl DriftWm {
             let focused = self.gated_suspended_focus() == Some(id);
             self.standin_fades.push(crate::render::StandInFade {
                 suspended: s.clone(),
-                loc: loc.to_i32_compat(),
+                loc,
                 launching,
                 focused,
                 shrink: self.config.effects.animation_scale,

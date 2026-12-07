@@ -81,16 +81,6 @@ impl CanvasLoc {
         }
         Self::rounded(self.to_f64() + delta)
     }
-
-    /// Migration shim for callers that still hold integer positions.
-    pub fn to_i32_compat(self) -> Point<i32, Logical> {
-        Point::from((self.x as i32, self.y as i32))
-    }
-
-    /// Migration shim for callers that still hold integer positions.
-    pub fn from_i32_compat(p: Point<i32, Logical>) -> Self {
-        Self::from((p.x, p.y))
-    }
 }
 
 impl From<(i32, i32)> for CanvasLoc {
@@ -155,7 +145,7 @@ impl CanvasRect {
 /// Largest magnitude `rel_i32` returns. The margin keeps later sums with a
 /// size (at most a visible rect at the zoom floor, well under 2^24) from
 /// overflowing i32.
-const REL_I32_BOUND: f64 = (i32::MAX - (1 << 24)) as f64;
+pub const REL_I32_BOUND: f64 = (i32::MAX - (1 << 24)) as f64;
 
 /// A camera-, window- or output-relative whole value as the i32 smithay wants,
 /// clamped so that adding sizes to it afterwards cannot overflow. NaN gives 0.
@@ -224,14 +214,6 @@ pub fn screen_space_origin(
     screen: ScreenPos,
 ) -> ScreenPos {
     ScreenPos(focus_loc - (canvas.0 - screen.0))
-}
-
-/// Migration shim for callers that still want an integer canvas rect.
-pub fn rect_i32_compat(r: Rectangle<f64, Logical>) -> Rectangle<i32, Logical> {
-    Rectangle::new(
-        Point::from((r.loc.x as i32, r.loc.y as i32)),
-        Size::from((r.size.w as i32, r.size.h as i32)),
-    )
 }
 
 /// Convert internal canvas coords (top-left origin, Y-down) to the user-facing

@@ -26,7 +26,7 @@ use super::input_backend::{
     touch_down_screen_from, touch_motion_screen_at, touch_motion_screen_from, touch_up,
     touch_up_from,
 };
-use super::{Fixture, canvas_loc, config, give_ssd, map_window, window_by_app_id};
+use super::{Fixture, PositionOfI32, canvas_loc, config, give_ssd, map_window, window_by_app_id};
 use crate::state::{StageWindow, SuspendedId};
 
 const STAND_IN_AT: Point<i32, Logical> = Point::new(400, 300);

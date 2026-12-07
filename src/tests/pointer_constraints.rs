@@ -27,7 +27,7 @@ use super::client::{ClientId, ConstraintEvent};
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, trackpad_scroll,
 };
-use super::{Fixture, TICK, config, map_top_layer, map_window, window_by_app_id};
+use super::{Fixture, PositionOfI32, TICK, config, map_top_layer, map_window, window_by_app_id};
 use crate::state::{PointerOver, StageWindow};
 
 const SHADOW: Point<i32, Logical> = Point::new(26, 23);

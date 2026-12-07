@@ -23,8 +23,9 @@ use crate::state::{
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, config, end_grab, install_client_resize_grab, last_configured, map_window, motion,
-    park_view, server_surface, tick_until_settled, window_by_app_id, window_position,
+    Fixture, PositionOfI32, config, end_grab, install_client_resize_grab, last_configured,
+    map_window, motion, park_view, server_surface, tick_until_settled, window_by_app_id,
+    window_position,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -420,7 +421,7 @@ fn a_move_to_bookmark_rounds_the_bookmark() {
     );
 }
 
-fn screenshot_origin(camera: (f64, f64), target: ScreenshotTarget) -> Point<i32, Logical> {
+fn screenshot_origin(camera: (f64, f64), target: ScreenshotTarget) -> CanvasLoc {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     park_view(&mut f, camera.into(), 1.0);
@@ -445,7 +446,7 @@ fn a_screen_region_screenshot_rounds_its_canvas_origin() {
             screenshot_origin((-1000.5, 0.5), region()),
             screenshot_origin((0.5, -1000.5), region())
         ],
-        [at(-901, 101), at(101, -901)]
+        [canvas_at(-901, 101), canvas_at(101, -901)]
     );
 }
 
@@ -453,7 +454,7 @@ fn a_screen_region_screenshot_rounds_its_canvas_origin() {
 fn a_viewport_screenshot_rounds_the_camera() {
     assert_eq!(
         screenshot_origin((-1000.5, 0.5), ScreenshotTarget::Viewport),
-        at(-1001, 1)
+        canvas_at(-1001, 1)
     );
 }
 

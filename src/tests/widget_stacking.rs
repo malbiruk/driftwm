@@ -10,7 +10,8 @@ use crate::state::StageWindow;
 
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::{
-    Fixture, adopt_last_configure, assert_widget_below, config, map_window, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, config, map_window,
+    window_by_app_id,
 };
 
 /// The evdev code `key_press` reports Alt as; `alt+right` is the default

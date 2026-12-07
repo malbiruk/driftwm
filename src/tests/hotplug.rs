@@ -15,7 +15,10 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 
 use super::client::{ClientId, LayerConfigureProps};
 use super::input_backend::{key_press, key_release};
-use super::{Fixture, TICK, config, keyboard_focus, map_window, server_surface, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, TICK, config, keyboard_focus, map_window, server_surface,
+    window_by_app_id,
+};
 
 /// A window on the surviving output keeps its stage entry when a different
 /// output is unplugged.

@@ -46,8 +46,8 @@ use super::input_backend::{
 };
 use super::popups::grow_popup;
 use super::{
-    Fixture, adopt_last_configure, canvas_loc, config, end_grab, give_ssd, is_activated, map_popup,
-    map_window, motion, server_surface, to_canvas, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, canvas_loc, config, end_grab, give_ssd,
+    is_activated, map_popup, map_window, motion, server_surface, to_canvas, window_by_app_id,
 };
 
 /// Every window here is 400x300 so a rect test needs only its origin.

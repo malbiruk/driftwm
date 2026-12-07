@@ -22,7 +22,8 @@ use super::input_backend::{
     wheel_notch_down,
 };
 use super::{
-    Fixture, canvas_loc, config, map_window, pointer_focus, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, canvas_loc, config, map_window, pointer_focus, server_surface,
+    window_by_app_id,
 };
 
 /// Super is the default `mod_key`, so it is what a `mod+…` claim needs held.

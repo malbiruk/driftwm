@@ -34,8 +34,8 @@ use super::input_backend::{
 };
 use super::popups::grow_popup;
 use super::{
-    Fixture, config, first_popup_surface, keyboard_focus, map_popup, map_top_layer, map_window,
-    pointer_focus, server_surface, to_canvas, window_by_app_id,
+    Fixture, PositionOfI32, config, first_popup_surface, keyboard_focus, map_popup, map_top_layer,
+    map_window, pointer_focus, server_surface, to_canvas, window_by_app_id,
 };
 
 /// evdev code of the left Super key, the default `mod_key`.

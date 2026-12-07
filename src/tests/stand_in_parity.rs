@@ -19,7 +19,9 @@ use crate::grabs::MoveGrab;
 use crate::state::{ClusterMember, StageWindow, output_state};
 
 use super::real::TempDir;
-use super::{Fixture, TICK, canvas_loc, config, is_activated, map_window, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, TICK, canvas_loc, config, is_activated, map_window, window_by_app_id,
+};
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
     Point::from((x, y))

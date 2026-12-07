@@ -9,8 +9,8 @@ use super::input_backend::{
     pointer_to, pointer_to_screen, press, relative_motion_event, release, tablet_added,
 };
 use super::{
-    Fixture, adopt_last_configure, canvas_loc, config, end_grab, give_ssd, keyboard_focus,
-    map_top_layer, map_window, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, canvas_loc, config, end_grab, give_ssd,
+    keyboard_focus, map_top_layer, map_window, server_surface, window_by_app_id,
 };
 use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};

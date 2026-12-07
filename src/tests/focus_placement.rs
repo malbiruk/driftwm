@@ -13,7 +13,9 @@ use driftwm::config::{Action, Direction, FocusPlacement};
 
 use crate::state::{NavZoom, StageWindow};
 
-use super::{Fixture, adopt_last_configure, config, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, adopt_last_configure, config, map_window, settle, window_by_app_id,
+};
 
 /// Park the viewport at `camera`/`zoom` with nothing in flight, so a later
 /// settle is a genuine journey rather than a no-op that happens to already

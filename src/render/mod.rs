@@ -85,7 +85,7 @@ pub(super) fn texel_src(texels: Size<i32, Physical>) -> Rectangle<f64, Logical> 
 /// per-fade mutable borrows. `focused`/`launching` are frozen at fade creation.
 struct FadeRender {
     suspended: std::rc::Rc<crate::state::SuspendedWindow>,
-    loc: Point<i32, Logical>,
+    loc: canvas::CanvasLoc,
     focused: bool,
     launching: bool,
     alpha: f32,
@@ -294,8 +294,7 @@ pub(crate) fn compose_capture_elements(
     let zoom = 1.0;
     let output_scale = dpi_scale;
     let scale = Scale::from(dpi_scale);
-    let visible_rect =
-        canvas::rect_i32_compat(canvas::visible_canvas_rect(camera, viewport_logical, zoom));
+    let visible_rect = canvas::visible_canvas_rect(camera, viewport_logical, zoom);
 
     let focused_window = state.focus_root_window();
 
@@ -315,7 +314,7 @@ pub(crate) fn compose_capture_elements(
         let window = match element {
             StageWindow::Client(w) => w,
             StageWindow::Suspended(s) => {
-                let Some(loc) = state.stage.position_of_i32(element) else {
+                let Some(loc) = state.stage.position_of(element) else {
                     continue;
                 };
                 let focused = state.gated_suspended_focus() == Some(s.id);
@@ -343,7 +342,7 @@ pub(crate) fn compose_capture_elements(
                 continue;
             }
         };
-        let Some(loc) = state.stage.position_of_i32(window) else {
+        let Some(loc) = state.stage.position_of(window) else {
             continue;
         };
         let geom_loc = window.geometry().loc;
@@ -368,8 +367,8 @@ pub(crate) fn compose_capture_elements(
             )
         };
 
-        let mut bbox = window.bbox_with_popups();
-        bbox.loc += loc - geom_loc;
+        let mut bbox = window.bbox_with_popups().to_f64();
+        bbox.loc += (loc - geom_loc).to_f64();
         let bbox = chrome.reach_around(bbox);
         if !visible_rect.overlaps(bbox) {
             continue;
@@ -384,11 +383,7 @@ pub(crate) fn compose_capture_elements(
         // target renders at its real stage position regardless of kind — the
         // same position the capture region was derived from, so the two agree.
         let render_loc = if isolate.is_some() {
-            crate::state::canvas_render_loc(
-                canvas::CanvasLoc::from_i32_compat(loc),
-                geom_loc,
-                camera,
-            )
+            crate::state::canvas_render_loc(loc, geom_loc, camera)
         } else {
             let Some((render_loc, _)) = state.window_render_transform(window, None, camera, zoom)
             else {
@@ -544,8 +539,7 @@ pub fn compose_frame(
     }
 
     let viewport_size = crate::state::output_logical_size(output);
-    let visible_rect =
-        canvas::rect_i32_compat(canvas::visible_canvas_rect(camera, viewport_size, zoom));
+    let visible_rect = canvas::visible_canvas_rect(camera, viewport_size, zoom);
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
 
@@ -579,14 +573,14 @@ pub fn compose_frame(
                 if output_fullscreen {
                     continue;
                 }
-                let Some(loc) = state.stage.position_of_i32(element) else {
+                let Some(loc) = state.stage.position_of(element) else {
                     continue;
                 };
                 let size = s.size.get();
                 let bbox = suspended::cull_rect(&state.config.decorations, s, loc);
                 let element_id = state.stage.id_of(element);
-                let cull = state.window_cull_rect(element_id, bbox.to_f64());
-                if !visible_rect.overlaps(canvas::rect_i32_compat(cull)) {
+                let cull = state.window_cull_rect(element_id, bbox);
+                if !visible_rect.overlaps(cull) {
                     continue;
                 }
                 // A stand-in's entry is position-only, so the whole slide lives
@@ -598,12 +592,12 @@ pub fn compose_frame(
                         let physical_zoom = output_scale * zoom;
                         WindowRenderAnimation {
                             origin: Point::from((
-                                (loc.x as f64 - camera.x) * physical_zoom,
-                                (loc.y as f64 - camera.y) * physical_zoom,
+                                (loc.x() - camera.x) * physical_zoom,
+                                (loc.y() - camera.y) * physical_zoom,
                             )),
                             offset: Point::from((
-                                (v.loc.x - loc.x as f64) * physical_zoom,
-                                (v.loc.y - loc.y as f64) * physical_zoom,
+                                (v.loc.x - loc.x()) * physical_zoom,
+                                (v.loc.y - loc.y()) * physical_zoom,
                             )),
                             scale: Scale::from(1.0),
                         }
@@ -639,7 +633,7 @@ pub fn compose_frame(
         if state.hidden_by_deferred_adopt(window) {
             continue;
         }
-        let Some(loc) = state.stage.position_of_i32(window) else {
+        let Some(loc) = state.stage.position_of(window) else {
             continue;
         };
         if output_fullscreen && !fullscreen_windows.contains(window) {
@@ -675,11 +669,11 @@ pub fn compose_frame(
         let is_focused = focused_window.as_ref() == Some(window);
         let has_ssd = chrome.frame().ssd_bar;
 
-        let mut bbox = window.bbox_with_popups();
-        bbox.loc += loc - geom_loc;
+        let mut bbox = window.bbox_with_popups().to_f64();
+        bbox.loc += (loc - geom_loc).to_f64();
         let bbox = chrome.reach_around(bbox);
-        let cull = state.window_cull_rect(element_id, bbox.to_f64());
-        if !visible_rect.overlaps(canvas::rect_i32_compat(cull)) {
+        let cull = state.window_cull_rect(element_id, bbox);
+        if !visible_rect.overlaps(cull) {
             continue;
         }
 
@@ -734,8 +728,8 @@ pub fn compose_frame(
             let (origin, content, scale) = match leaving {
                 Some(fs) => (
                     Point::from((
-                        fs.saved_location.to_i32_compat().x as f64 - world_camera.x,
-                        fs.saved_location.to_i32_compat().y as f64 - world_camera.y,
+                        fs.saved_location.x() - world_camera.x,
+                        fs.saved_location.y() - world_camera.y,
                     )),
                     fs.saved_size,
                     world_zoom,
@@ -1024,7 +1018,10 @@ pub fn compose_frame(
         let fades: Vec<FadeRender> = state
             .standin_fades
             .iter()
-            .filter(|f| visible_rect.overlaps(Rectangle::new(f.loc, f.suspended.size.get())))
+            .filter(|f| {
+                visible_rect
+                    .overlaps(canvas::CanvasRect::new(f.loc, f.suspended.size.get()).to_f64())
+            })
             .map(|f| {
                 let shrink = f.shrink_scale();
                 let size = f.suspended.size.get();
@@ -1032,8 +1029,8 @@ pub fn compose_frame(
                 // Shrink toward the centre of the frame the stand-in occupied
                 // (its body plus the bar strip above it).
                 let centre = Point::<f64, Physical>::from((
-                    (f.loc.x as f64 - camera.x + size.w as f64 / 2.0) * zoom * output_scale,
-                    (f.loc.y as f64 - camera.y - bar as f64 / 2.0 + size.h as f64 / 2.0)
+                    (f.loc.x() - camera.x + size.w as f64 / 2.0) * zoom * output_scale,
+                    (f.loc.y() - camera.y - bar as f64 / 2.0 + size.h as f64 / 2.0)
                         * zoom
                         * output_scale,
                 ));
@@ -1121,11 +1118,13 @@ pub fn compose_frame(
         build_output_outline_elements(state, renderer, output, camera, zoom, viewport_size)
     };
 
+    // The chunk caches do their index maths on an i32 viewport.
+    let chunk_viewport: Rectangle<i32, Logical> = visible_rect.to_i32_round();
     let bg_elements: Vec<OutputRenderElements> = if fullscreen_conceals {
         vec![]
     } else if let Some(cache) = state.render.cached_shader_chunks.get_mut(&output.name()) {
         cache
-            .render_elements(visible_rect, renderer, camera, zoom)
+            .render_elements(chunk_viewport, renderer, camera, zoom)
             .into_iter()
             .map(OutputRenderElements::TileBgChunk)
             .collect()
@@ -1135,8 +1134,8 @@ pub fn compose_frame(
         // sub-ms on M1, ~2-3ms on weak iGPUs — 8 keeps upload under ~25ms on
         // the slow path and drains a worker burst in one frame on fast
         // hardware. Coarser-LOD overlays + fallback plane cover undrained.
-        cache.ensure_visible_loaded(visible_rect, renderer, zoom, 8);
-        tile_chunks::chunk_render_elements(cache, visible_rect, camera, zoom)
+        cache.ensure_visible_loaded(chunk_viewport, renderer, zoom, 8);
+        tile_chunks::chunk_render_elements(cache, chunk_viewport, camera, zoom)
             .into_iter()
             .map(OutputRenderElements::TileBgChunk)
             .collect()
@@ -1378,20 +1377,26 @@ fn build_output_outline_elements(
         let (other_camera, other_zoom) = state.world_view(other);
         let other_size = crate::state::output_logical_size(other);
 
-        let other_canvas = canvas::rect_i32_compat(canvas::visible_canvas_rect(
-            other_camera,
-            other_size,
-            other_zoom,
-        ));
+        let other_canvas = canvas::visible_canvas_rect(other_camera, other_size, other_zoom);
 
         // Transform to screen coords on *this* output.
-        let screen_x = ((other_canvas.loc.x as f64 - camera.x) * zoom) as i32;
-        let screen_y = ((other_canvas.loc.y as f64 - camera.y) * zoom) as i32;
-        let screen_w = (other_canvas.size.w as f64 * zoom) as i32;
-        let screen_h = (other_canvas.size.h as f64 * zoom) as i32;
-
+        let screen = Rectangle::<f64, Logical>::new(
+            Point::from((
+                (other_canvas.loc.x - camera.x) * zoom,
+                (other_canvas.loc.y - camera.y) * zoom,
+            )),
+            Size::from((other_canvas.size.w * zoom, other_canvas.size.h * zoom)),
+        );
         let vp = Rectangle::from_size(viewport_size);
-        let outline_rect = Rectangle::new((screen_x, screen_y).into(), (screen_w, screen_h).into());
+        // Skipped in f64 first: an outline far off this view would not survive
+        // the i32 conversion below.
+        if !vp.to_f64().overlaps(screen) {
+            continue;
+        }
+        let outline_rect = Rectangle::new(
+            (screen.loc.x as i32, screen.loc.y as i32).into(),
+            (screen.size.w as i32, screen.size.h as i32).into(),
+        );
         if !vp.overlaps(outline_rect) {
             continue;
         }

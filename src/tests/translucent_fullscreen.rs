@@ -17,7 +17,7 @@ use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 
 use super::client::ClientId;
-use super::{Fixture, config, map_window, tick_until_settled, window_by_app_id};
+use super::{Fixture, PositionOfI32, config, map_window, tick_until_settled, window_by_app_id};
 
 /// A `[[window_rules]]` block seeding app_id `fs` with `opacity`, or no rule at
 /// all when `opacity` is `None`.

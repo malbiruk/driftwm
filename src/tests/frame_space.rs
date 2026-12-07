@@ -22,8 +22,8 @@ use super::input_backend::{
     touch_up,
 };
 use super::{
-    Fixture, adopt_last_configure, assert_widget_below, canvas_loc, config, end_grab, is_activated,
-    map_window, motion, settle, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, canvas_loc, config,
+    end_grab, is_activated, map_window, motion, settle, window_by_app_id,
 };
 
 /// The evdev code `key_press` reports Alt as; `alt+left` is the default
@@ -231,7 +231,7 @@ decoration = "server"
 #[test]
 fn a_window_screenshot_frames_its_chrome_unless_it_is_fullscreen() {
     use crate::ipc::protocol::ScreenshotTarget;
-    use smithay::utils::Rectangle;
+    use driftwm::canvas::CanvasRect;
 
     let mut f = Fixture::with_config(config(
         r#"
@@ -259,7 +259,7 @@ decoration = "server"
     let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
     assert_eq!(
         region,
-        Rectangle::new(
+        CanvasRect::new(
             (loc.x - reach, loc.y - 25 - reach).into(),
             (400 + 2 * reach, 300 + 25 + 2 * reach).into()
         )
@@ -270,7 +270,10 @@ decoration = "server"
     super::adopt_last_configure(&mut f, id, &surface);
     let loc = f.state().stage.position_of_i32(&window).unwrap();
     let (region, _) = crate::ipc::resolve_screenshot_region(&target, f.state()).unwrap();
-    assert_eq!(region, Rectangle::new(loc, (1920, 1080).into()));
+    assert_eq!(
+        region,
+        CanvasRect::new((loc.x, loc.y).into(), (1920, 1080).into())
+    );
 
     f.state().exit_fullscreen_on(&output);
 }

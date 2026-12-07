@@ -24,8 +24,8 @@ use super::input_backend::{
     touch_motion_screen_at, touch_up, trackpad_scroll, wheel_notch_down,
 };
 use super::{
-    Fixture, MAX_TICKS, TICK, adopt_last_configure, canvas_loc, config, give_ssd, is_activated,
-    keyboard_focus, map_window, server_surface, settle, to_canvas, window_by_app_id,
+    Fixture, MAX_TICKS, PositionOfI32, TICK, adopt_last_configure, canvas_loc, config, give_ssd,
+    is_activated, keyboard_focus, map_window, server_surface, settle, to_canvas, window_by_app_id,
 };
 
 const KEY_LEFTMETA: u32 = 125;

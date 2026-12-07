@@ -29,8 +29,8 @@ use super::input_backend::{
     touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
 };
 use super::{
-    Fixture, adopt_last_configure, config, end_grab, map_top_panel, map_window, motion,
-    tick_until_settled, window_by_app_id, window_position,
+    Fixture, PositionOfI32, adopt_last_configure, config, end_grab, map_top_panel, map_window,
+    motion, tick_until_settled, window_by_app_id, window_position,
 };
 
 const TICK: Duration = Duration::from_millis(16);

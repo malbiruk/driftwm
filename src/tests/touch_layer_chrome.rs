@@ -14,8 +14,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Ancho
 use super::client::{ClientId, TouchEvent};
 use super::input_backend::{touch_down_screen_at, touch_motion_screen_at, touch_up};
 use super::{
-    Fixture, canvas_loc, give_ssd, keyboard_focus, map_top_layer, map_window, park_view,
-    server_surface, window_by_app_id,
+    Fixture, PositionOfI32, canvas_loc, give_ssd, keyboard_focus, map_top_layer, map_window,
+    park_view, server_surface, window_by_app_id,
 };
 use crate::state::StageWindow;
 

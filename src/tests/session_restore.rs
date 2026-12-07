@@ -29,7 +29,7 @@ use crate::state::{
 
 use super::real::TempDir;
 use super::relaunch::{begin_window, finish_window};
-use super::{Fixture, TICK, config, map_window, server_surface, window_by_app_id};
+use super::{Fixture, PositionOfI32, TICK, config, map_window, server_surface, window_by_app_id};
 
 /// The default config with `[session].restore_windows` set as asked.
 fn config_restore(on: bool) -> Config {

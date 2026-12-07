@@ -16,8 +16,8 @@ use crate::state::StageWindow;
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, end_grab, install_client_resize_grab, map_window, motion,
-    park_view, settle, tick_until_settled, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, end_grab, install_client_resize_grab, map_window,
+    motion, park_view, settle, tick_until_settled, window_by_app_id,
 };
 
 /// Map `app_id` at `size` and park it at canvas `pos`.

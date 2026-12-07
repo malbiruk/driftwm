@@ -14,7 +14,7 @@ use crate::input::DecoTarget;
 use crate::state::{FocusIntent, FocusTarget, StageWindow, SuspendedId};
 
 use super::{
-    Fixture, canvas_loc, config, give_ssd, is_activated, map_window, server_surface,
+    Fixture, PositionOfI32, canvas_loc, config, give_ssd, is_activated, map_window, server_surface,
     window_by_app_id,
 };
 

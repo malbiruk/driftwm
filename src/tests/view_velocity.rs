@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use smithay::output::{Mode, Output};
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
+use smithay::utils::{Logical, Physical, Point, Scale, Size};
 use wayland_client::protocol::wl_shm::Format;
 
 use driftwm::config::{Action, Direction};
@@ -727,13 +727,13 @@ fn a_capture_leaves_the_sample_alone() {
         "the output capture shows the output's speed"
     );
 
-    let camera = output_state(&output).camera.to_i32_round();
+    let camera = driftwm::canvas::CanvasLoc::rounded(output_state(&output).camera);
     let shot = temp.path().join("canvas.png");
     let mut backend = f.state().backend.take().expect("renderer installed");
     let captured = crate::render::capture_region_to_png(
         f.state(),
         backend.renderer(),
-        Rectangle::new(camera, (64, 64).into()),
+        driftwm::canvas::CanvasRect::new(camera, (64, 64).into()),
         1.0,
         true,
         None,

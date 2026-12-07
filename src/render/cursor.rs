@@ -11,7 +11,7 @@ use smithay::utils::IsAlive;
 use smithay::utils::{Physical, Point, Scale};
 use smithay::wayland::compositor::with_states;
 
-use driftwm::canvas::{CanvasPos, canvas_to_screen};
+use driftwm::canvas::{CanvasPos, REL_I32_BOUND, canvas_to_screen};
 
 use super::elements::OutputRenderElements;
 
@@ -121,24 +121,27 @@ fn build_pointer_elements(
                     .map(|d| d.lock().unwrap().hotspot)
                     .unwrap_or_default()
             });
-            let pos: Point<i32, Physical> = (
-                (physical_pos.x - hotspot.x as f64 * scale) as i32,
-                (physical_pos.y - hotspot.y as f64 * scale) as i32,
-            )
-                .into();
-            let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
-                    renderer,
-                    surface,
-                    pos,
-                    Scale::from(1.0),
-                    alpha,
-                    Kind::Cursor,
-                );
-            elems
-                .into_iter()
-                .map(|e| OutputRenderElements::CursorSurface(e.into()))
-                .collect()
+            match element_loc(Point::from((
+                physical_pos.x - hotspot.x as f64 * scale,
+                physical_pos.y - hotspot.y as f64 * scale,
+            ))) {
+                Some(pos) => {
+                    let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                            renderer,
+                            surface,
+                            pos,
+                            Scale::from(1.0),
+                            alpha,
+                            Kind::Cursor,
+                        );
+                    elems
+                        .into_iter()
+                        .map(|e| OutputRenderElements::CursorSurface(e.into()))
+                        .collect()
+                }
+                None => vec![],
+            }
         }
         CursorImageStatus::Named(icon) => {
             build_xcursor_elements(state, renderer, physical_pos, icon.name(), scale, alpha)
@@ -147,16 +150,30 @@ fn build_pointer_elements(
 
     // Drag-and-drop icon. `offset` is the accumulated `wl_surface.attach` delta
     // in the icon's logical pixels — apply it before scale-conversion to physical.
-    if let Some(icon) = state.pointer_drag_icon() {
-        let pos: Point<i32, Physical> = (
-            (physical_pos.x + icon.offset.x as f64 * scale) as i32,
-            (physical_pos.y + icon.offset.y as f64 * scale) as i32,
-        )
-            .into();
+    if let Some(icon) = state.pointer_drag_icon()
+        && let Some(pos) = element_loc(Point::from((
+            physical_pos.x + icon.offset.x as f64 * scale,
+            physical_pos.y + icon.offset.y as f64 * scale,
+        )))
+    {
         result.extend(dnd_icon_elements(renderer, &icon.surface, pos, alpha));
     }
 
     result
+}
+
+/// Whether a cursor element at `p` can be handed to smithay. Past
+/// [`REL_I32_BOUND`] the pointer is far off this output's view, on another
+/// output, so it draws nothing here, and smithay's i32 sums with the element's
+/// size would overflow.
+fn placeable(p: Point<f64, Physical>) -> bool {
+    p.x.abs() <= REL_I32_BOUND && p.y.abs() <= REL_I32_BOUND
+}
+
+/// `p` as the whole physical point smithay places a surface element at, if
+/// [`placeable`].
+fn element_loc(p: Point<f64, Physical>) -> Option<Point<i32, Physical>> {
+    placeable(p).then(|| Point::from((p.x as i32, p.y as i32)))
 }
 
 fn dnd_icon_elements(
@@ -217,6 +234,9 @@ fn build_xcursor_elements(
     let hotspot = *hotspot;
 
     let pos = physical_pos - Point::from((hotspot.x as f64 * scale, hotspot.y as f64 * scale));
+    if !placeable(pos) {
+        return vec![];
+    }
     match MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         pos,

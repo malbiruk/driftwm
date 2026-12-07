@@ -19,8 +19,8 @@ use crate::state::StageWindow;
 
 use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
 use super::{
-    Fixture, assert_click_grab, canvas_loc, map_top_layer, map_window, pointer_focus,
-    server_surface, window_by_app_id,
+    Fixture, PositionOfI32, assert_click_grab, canvas_loc, map_top_layer, map_window,
+    pointer_focus, server_surface, window_by_app_id,
 };
 
 /// A layer surface that maps clear of the cursor and is destroyed must not

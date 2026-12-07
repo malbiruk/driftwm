@@ -293,14 +293,6 @@ impl<W: StageElement> Stage<W> {
         self.entry(window).map(|e| e.position)
     }
 
-    /// Migration shim for callers that still hold integer positions.
-    pub fn position_of_i32<Q>(&self, window: &Q) -> Option<Point<i32, Logical>>
-    where
-        W: PartialEq<Q>,
-    {
-        self.position_of(window).map(CanvasLoc::to_i32_compat)
-    }
-
     pub fn id_of<Q>(&self, window: &Q) -> Option<ElementId>
     where
         W: PartialEq<Q>,

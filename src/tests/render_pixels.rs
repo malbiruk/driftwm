@@ -16,7 +16,7 @@ use image::{Rgba, RgbaImage};
 use smithay::utils::{Physical, Scale, Size};
 
 use super::real::{TempDir, ipc_request};
-use super::{Fixture, gl, map_window_shm};
+use super::{Fixture, PositionOfI32, gl, map_window_shm};
 use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
 
 /// The ring colour every scenario configures, focused and unfocused alike — the
@@ -605,7 +605,7 @@ fn a_canvas_capture_beside_a_client_side_window_includes_its_shadow() {
     let frame = map_shadowed_window(&mut f);
 
     // A region starting 3px right of the frame, as a tile seam would cut it.
-    let region = smithay::utils::Rectangle::new(
+    let region = driftwm::canvas::CanvasRect::new(
         (frame.loc.x + frame.size.w + 3, frame.loc.y).into(),
         (40, frame.size.h).into(),
     );

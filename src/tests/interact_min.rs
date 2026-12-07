@@ -18,7 +18,7 @@ use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, click, key_press, key_release, pointer_to, press, release, trackpad_scroll,
 };
-use super::{Fixture, config, give_ssd, map_window, settle, window_by_app_id};
+use super::{Fixture, PositionOfI32, config, give_ssd, map_window, settle, window_by_app_id};
 
 /// The evdev code `key_press` reports Alt as, the modifier of the default
 /// `alt+left` move binding.

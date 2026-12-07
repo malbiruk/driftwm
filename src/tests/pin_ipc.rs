@@ -15,7 +15,8 @@ use crate::state::{AdoptOrigin, DeferredAdopt, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::{
-    Fixture, is_activated, map_window, server_surface, tick_until_settled, window_by_app_id,
+    Fixture, PositionOfI32, is_activated, map_window, server_surface, tick_until_settled,
+    window_by_app_id,
 };
 
 fn pin(f: &mut Fixture, window: Option<WindowSelector>, value: Option<bool>) -> Reply {

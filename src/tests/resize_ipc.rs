@@ -12,9 +12,10 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, ack_but_keep_size, adopt_last_configure, canvas_loc, client_sees_maximized, config,
-    configure_count, end_grab, install_client_resize_grab, last_configured, map_window,
-    map_window_with_limits, seed_fit_and_fill, server_surface, window_by_app_id, window_position,
+    Fixture, PositionOfI32, ack_but_keep_size, adopt_last_configure, canvas_loc,
+    client_sees_maximized, config, configure_count, end_grab, install_client_resize_grab,
+    last_configured, map_window, map_window_with_limits, seed_fit_and_fill, server_surface,
+    window_by_app_id, window_position,
 };
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Reply, Request, Response, WindowSelector};

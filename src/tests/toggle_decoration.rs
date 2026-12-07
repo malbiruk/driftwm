@@ -30,8 +30,9 @@ use super::input_backend::{
 };
 use super::real::TempDir;
 use super::{
-    FillRecord, FitPushRecord, Fixture, adopt_last_configure, canvas_loc, config, map_window,
-    park_view, server_surface, settle, tick_until_settled, window_by_app_id, window_position,
+    FillRecord, FitPushRecord, Fixture, PositionOfI32, adopt_last_configure, canvas_loc, config,
+    map_window, park_view, server_surface, settle, tick_until_settled, window_by_app_id,
+    window_position,
 };
 
 /// Every mode draws something different under this config: `none` drops the

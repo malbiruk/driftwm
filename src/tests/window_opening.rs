@@ -7,8 +7,8 @@ use smithay::utils::Point;
 use crate::state::StageWindow;
 
 use super::{
-    Fixture, adopt_last_configure, config, keyboard_focus, map_window, motion, server_surface,
-    settle, to_canvas, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, config, keyboard_focus, map_window, motion,
+    server_surface, settle, to_canvas, window_by_app_id,
 };
 
 /// One output, a plain toplevel. Captures the initial configure, then the

@@ -37,6 +37,7 @@ mod cycle_windows;
 mod exec_detect;
 mod ext_workspace;
 mod far_camera;
+mod far_pixels;
 mod fit_close;
 mod focus_center;
 mod focus_nearest;
@@ -173,6 +174,33 @@ fn config(toml: &str) -> Config {
 #[should_panic(expected = "test config warns")]
 fn config_helper_panics_on_a_warning() {
     config(r#"mod_key = "hyper""#);
+}
+
+/// A stage position as the integer point most scenarios compare against. They
+/// place windows at whole i32 positions; one that is not panics here rather
+/// than comparing a narrowed value.
+trait PositionOfI32 {
+    fn position_of_i32<Q>(&self, window: &Q) -> Option<Point<i32, Logical>>
+    where
+        crate::state::StageWindow: PartialEq<Q>;
+}
+
+impl PositionOfI32 for driftwm::stage::Stage<crate::state::StageWindow> {
+    fn position_of_i32<Q>(&self, window: &Q) -> Option<Point<i32, Logical>>
+    where
+        crate::state::StageWindow: PartialEq<Q>,
+    {
+        self.position_of(window).map(|loc| {
+            let narrow = |v: f64| {
+                assert!(
+                    v.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v),
+                    "stage position {loc:?} is not a whole i32 point"
+                );
+                v as i32
+            };
+            Point::from((narrow(loc.x()), narrow(loc.y())))
+        })
+    }
 }
 
 /// Drive real-time ticks until every window animation prunes, panicking on

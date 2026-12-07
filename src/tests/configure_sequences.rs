@@ -13,8 +13,8 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 use super::{
-    Fixture, TICK, adopt_last_configure, canvas_loc, client_sees_maximized, config, map_top_panel,
-    park_view, settle, window_by_app_id,
+    Fixture, PositionOfI32, TICK, adopt_last_configure, canvas_loc, client_sees_maximized, config,
+    map_top_panel, park_view, settle, window_by_app_id,
 };
 
 /// Pins fill's inset at 12, so the sizes these tests expect configured don't

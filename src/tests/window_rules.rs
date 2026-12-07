@@ -4,7 +4,8 @@
 
 use super::client::Configure;
 use super::{
-    Fixture, config, is_activated, keyboard_focus, map_window, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, config, is_activated, keyboard_focus, map_window, server_surface,
+    window_by_app_id,
 };
 
 #[test]

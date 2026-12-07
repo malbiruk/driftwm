@@ -32,8 +32,9 @@ use super::input_backend::{
     press, release, tablet_added,
 };
 use super::{
-    Fixture, assert_click_grab, canvas_loc, end_grab, first_popup_surface, keyboard_focus,
-    map_popup, map_top_layer, map_window, pointer_focus, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, assert_click_grab, canvas_loc, end_grab, first_popup_surface,
+    keyboard_focus, map_popup, map_top_layer, map_window, pointer_focus, server_surface,
+    window_by_app_id,
 };
 
 /// Map a parent window, park a stationary cursor where the default

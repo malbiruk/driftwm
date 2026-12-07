@@ -18,6 +18,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
 
+use driftwm::canvas::{CanvasLoc, round_loc_and_size};
 use driftwm::stage::ElementId;
 
 use crate::state::SuspendedWindow;
@@ -842,7 +843,7 @@ impl ClosingSnapshot {
 pub(crate) fn render_snapshots_for_output(
     snapshots: &[ClosingSnapshot],
     output_name: &str,
-    visible: Rectangle<i32, Logical>,
+    visible: Rectangle<f64, Logical>,
     camera: Point<f64, Logical>,
     zoom: f64,
     output_scale: f64,
@@ -851,7 +852,7 @@ pub(crate) fn render_snapshots_for_output(
         .iter()
         .filter(|s| {
             s.pinned.as_ref().map_or_else(
-                || visible.overlaps(s.canvas_rect.to_i32_round()),
+                || visible.overlaps(round_loc_and_size(s.canvas_rect)),
                 |(o, _)| o == output_name,
             )
         })
@@ -864,7 +865,7 @@ pub(crate) fn render_snapshots_for_output(
 /// `push_suspended_element` with a decreasing alpha, plus a shrink for a dismiss.
 pub(crate) struct StandInFade {
     pub suspended: Rc<SuspendedWindow>,
-    pub loc: Point<i32, Logical>,
+    pub loc: CanvasLoc,
     /// The stand-in's launching and focused states as displayed when the fade
     /// was created. Frozen because adoption ends the pending relaunch and moves
     /// focus off the stand-in: both feed the chrome cache keys, so resolving
@@ -1034,7 +1035,7 @@ mod standin_fade_tests {
                 driftwm::session::Origin::Explicit,
                 false,
             )),
-            loc: Point::from((0, 0)),
+            loc: CanvasLoc::from((0, 0)),
             launching: false,
             focused: false,
             shrink,

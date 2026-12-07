@@ -12,7 +12,8 @@ use smithay::utils::{Logical, Point};
 use super::input_backend::{FakeDevice, click};
 use super::real::TempDir;
 use super::{
-    Fixture, TICK, adopt_last_configure, config, is_activated, map_window, settle, window_by_app_id,
+    Fixture, PositionOfI32, TICK, adopt_last_configure, config, is_activated, map_window, settle,
+    window_by_app_id,
 };
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};

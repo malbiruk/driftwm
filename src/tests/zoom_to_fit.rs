@@ -8,7 +8,7 @@ use smithay::utils::{Logical, Point};
 
 use crate::state::StageWindow;
 
-use super::{Fixture, TICK, map_window, settle, window_by_app_id};
+use super::{Fixture, PositionOfI32, TICK, map_window, settle, window_by_app_id};
 
 /// Two windows far enough apart that fitting them needs a zoom well under 1.0.
 /// Focus ends on the right-hand one, so `center-nearest` left has a target.

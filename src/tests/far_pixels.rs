@@ -1,0 +1,292 @@
+//! A scene a long way past where an i32 saturates is drawn, culled, faded and
+//! screenshot exactly as the same scene near the origin. Each scenario builds
+//! its scene twice, with the camera and everything on the canvas shifted by
+//! `FAR` the second time, and compares the pixels.
+//!
+//! Every scene runs with `[background] type = "none"`, so nothing in a frame
+//! depends on the camera except what sits on the canvas, and whole frames are
+//! compared.
+//!
+//! `#[ignore]`d like the other GL scenarios; each takes [`gl::lock`] first.
+
+use std::path::Path;
+
+use image::RgbaImage;
+use smithay::output::Output;
+use smithay::utils::{Physical, Point, Scale, Size};
+
+use driftwm::canvas::CanvasLoc;
+
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
+
+use super::client::ClientId;
+use super::real::TempDir;
+use super::render_pixels::solid_bgra;
+use super::{Fixture, config, gl, map_window_shm, park_view, tick_until_settled, window_by_app_id};
+
+const FAR: f64 = 1e12;
+const OUTPUT: (u16, u16) = (800, 600);
+const WINDOW: (u16, u16) = (300, 200);
+
+const TOML: &str = "[background]\n\
+    type = \"none\"\n\
+    \n\
+    [decorations]\n\
+    default_mode = \"client\"\n\
+    border_width = 2\n\
+    border_color = \"#557799\"\n\
+    border_color_focused = \"#ee8833\"\n\
+    bg_color = \"#2a3f5f\"\n\
+    corner_radius = 9\n\
+    shadow = true\n\
+    \n\
+    [[window_rules]]\n\
+    app_id = \"ssd\"\n\
+    decoration = \"server\"\n";
+
+/// `(x, y)` past `origin` on the x axis.
+fn at(origin: f64, x: f64, y: f64) -> CanvasLoc {
+    CanvasLoc::rounded(Point::from((origin + x, y)))
+}
+
+/// A fixture with a renderer, its one output's camera at `origin` on x.
+/// `None` when this machine has no EGL.
+fn scene(origin: f64) -> Option<(Fixture, Output)> {
+    let renderer = gl::surfaceless_renderer("far pixels")?;
+    let mut f = Fixture::with_config(config(TOML));
+    f.skip_baseline_check();
+    let output = f.add_output(1, OUTPUT);
+    gl::install(&mut f, renderer);
+    park_view(&mut f, Point::from((origin, 0.0)), 1.0);
+    f.state().update_output_from_camera();
+    // Title bars and stand-in labels rasterize empty until the font scan lands.
+    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+    driftwm::text::warm_fonts(move || {
+        let _ = fonts_loaded.send(());
+    });
+    loaded
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the font scan finishes");
+    Some((f, output))
+}
+
+/// A server-decorated window at `(200, 150)` past `origin`.
+fn map_ssd_window(
+    f: &mut Fixture,
+    origin: f64,
+) -> (ClientId, wayland_client::protocol::wl_surface::WlSurface) {
+    let id = f.add_client();
+    let texels = (i32::from(WINDOW.0), i32::from(WINDOW.1));
+    let pixels = solid_bgra(texels.0, texels.1, [0x30, 0x60, 0xC0, 0xFF], false);
+    let surface = map_window_shm(f, id, "ssd", WINDOW, texels, &pixels);
+    let window = window_by_app_id(f, "ssd").unwrap();
+    // Mapping may have armed a flight toward the window.
+    park_view(f, Point::from((origin, 0.0)), 1.0);
+    f.state()
+        .map_window(window, at(origin, 200.0, 150.0), false);
+    f.roundtrip(id);
+    tick_until_settled(f);
+    (id, surface)
+}
+
+fn render_frame(f: &mut Fixture, output: &Output) -> RgbaImage {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    let refs: Vec<&crate::render::OutputRenderElements> = elements.iter().collect();
+    let size = (i32::from(OUTPUT.0), i32::from(OUTPUT.1));
+    let bytes = crate::render::render_elements_to_rgba(
+        backend.renderer(),
+        Size::<i32, Physical>::from(size),
+        Scale::from(1.0),
+        &refs,
+    );
+    f.state().backend = Some(backend);
+    RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes.unwrap()).unwrap()
+}
+
+/// How many elements `output`'s live frame is built from.
+fn element_count(f: &mut Fixture, output: &Output) -> usize {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let count =
+        crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new()).len();
+    f.state().backend = Some(backend);
+    count
+}
+
+fn screenshot(f: &mut Fixture, dir: &Path, name: &str, target: ScreenshotTarget) -> RgbaImage {
+    let path = dir.join(name);
+    let reply = dispatch(
+        Request::Screenshot {
+            target,
+            scale: 1.0,
+            path: path.to_string_lossy().into_owned(),
+        },
+        f.state(),
+    );
+    let Ok(Response::Screenshot { width, height, .. }) = reply else {
+        panic!("expected a Screenshot reply, got {reply:?}");
+    };
+    let img = image::open(&path).expect("open the capture").to_rgba8();
+    assert_eq!((img.width(), img.height()), (width, height));
+    img
+}
+
+fn teardown(mut f: Fixture, output: &Output) {
+    f.state().render.remove_output(&output.name());
+    gl::uninstall(&mut f);
+}
+
+fn assert_same_pixels(near: &RgbaImage, far: &RgbaImage, what: &str) {
+    assert_eq!(near.dimensions(), far.dimensions(), "{what}: image size");
+    let differing: Vec<_> = near
+        .enumerate_pixels()
+        .filter(|(x, y, p)| far.get_pixel(*x, *y) != *p)
+        .map(|(x, y, p)| (x, y, *p, *far.get_pixel(x, y)))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "{what}: {} pixels differ; first (x, y, near, far) = {:?}",
+        differing.len(),
+        differing.first()
+    );
+}
+
+fn drawn_pixels(img: &RgbaImage) -> usize {
+    img.pixels().filter(|p| p[3] > 0).count()
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_far_window_is_drawn_as_near_the_origin() {
+    let _gl = gl::lock();
+    let frame_at = |origin: f64| {
+        let (mut f, output) = scene(origin)?;
+        map_ssd_window(&mut f, origin);
+        let frame = render_frame(&mut f, &output);
+        teardown(f, &output);
+        Some(frame)
+    };
+    let Some(near) = frame_at(0.0) else {
+        return;
+    };
+    assert!(
+        drawn_pixels(&near) > 0,
+        "test setup bug: the window is drawn"
+    );
+    let far = frame_at(FAR).unwrap();
+    assert_same_pixels(&near, &far, "frame");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_far_screenshot_matches_one_near_the_origin() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let shots_at = |origin: f64, tag: &str| {
+        let (mut f, output) = scene(origin)?;
+        map_ssd_window(&mut f, origin);
+        let window = screenshot(
+            &mut f,
+            temp.path(),
+            &format!("{tag}-window.png"),
+            ScreenshotTarget::Window {
+                window: Some(WindowSelector::AppId("ssd".into())),
+            },
+        );
+        let viewport = screenshot(
+            &mut f,
+            temp.path(),
+            &format!("{tag}-viewport.png"),
+            ScreenshotTarget::Viewport,
+        );
+        teardown(f, &output);
+        Some((window, viewport))
+    };
+    let Some((near_window, near_viewport)) = shots_at(0.0, "near") else {
+        return;
+    };
+    assert!(
+        drawn_pixels(&near_window) > 0 && drawn_pixels(&near_viewport) > 0,
+        "test setup bug: both captures show the window"
+    );
+    let (far_window, far_viewport) = shots_at(FAR, "far").unwrap();
+    assert_same_pixels(&near_window, &far_window, "window screenshot");
+    assert_same_pixels(&near_viewport, &far_viewport, "viewport screenshot");
+}
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_far_stand_in_is_drawn_culled_and_faded_as_near_the_origin() {
+    let _gl = gl::lock();
+    let frames_at = |origin: f64| {
+        let (mut f, output) = scene(origin)?;
+        let shown = f.state().insert_suspended_for_test(
+            1,
+            at(origin, 100.0, 120.0),
+            Size::from((220, 160)),
+            "shown",
+            "Shown",
+        );
+        // Two viewports to the right: culled.
+        let away = f.state().insert_suspended_for_test(
+            2,
+            at(origin, 100.0 + 1600.0, 120.0),
+            Size::from((220, 160)),
+            "away",
+            "Away",
+        );
+        let elements = element_count(&mut f, &output);
+        let drawn = render_frame(&mut f, &output);
+        f.state().dismiss_suspended(shown);
+        for _ in 0..2 {
+            f.state().tick_window_animations(super::TICK);
+        }
+        assert_eq!(f.state().standin_fades.len(), 1, "the dismissal fades");
+        let fading = render_frame(&mut f, &output);
+        f.state().dismiss_suspended(away);
+        teardown(f, &output);
+        Some((elements, drawn, fading))
+    };
+    let Some((near_elements, near_drawn, near_fading)) = frames_at(0.0) else {
+        return;
+    };
+    assert!(
+        drawn_pixels(&near_drawn) > 0 && drawn_pixels(&near_fading) > 0,
+        "test setup bug: the stand-in and its fade are drawn"
+    );
+    let (far_elements, far_drawn, far_fading) = frames_at(FAR).unwrap();
+    assert_eq!(
+        far_elements, near_elements,
+        "the frame is built from the same elements, the stand-in out of view culled"
+    );
+    assert_same_pixels(&near_drawn, &far_drawn, "stand-in");
+    assert_same_pixels(&near_fading, &far_fading, "fading stand-in");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_far_closing_window_fades_as_near_the_origin() {
+    let _gl = gl::lock();
+    let frame_at = |origin: f64| {
+        let (mut f, output) = scene(origin)?;
+        let (id, surface) = map_ssd_window(&mut f, origin);
+        f.client(id).window(&surface).destroy();
+        f.roundtrip(id);
+        for _ in 0..2 {
+            f.state().tick_window_animations(super::TICK);
+        }
+        assert_eq!(f.state().closing_snapshots.len(), 1, "the close fades");
+        let frame = render_frame(&mut f, &output);
+        teardown(f, &output);
+        Some(frame)
+    };
+    let Some(near) = frame_at(0.0) else {
+        return;
+    };
+    assert!(
+        drawn_pixels(&near) > 0,
+        "test setup bug: the close is drawn"
+    );
+    let far = frame_at(FAR).unwrap();
+    assert_same_pixels(&near, &far, "closing window");
+}

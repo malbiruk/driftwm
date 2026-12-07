@@ -25,8 +25,9 @@ use crate::state::StageWindow;
 
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, assert_resize_entered, canvas_loc, client_sees_maximized,
-    config, fit_and_frame, map_window, seed_fit_and_fill, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, assert_resize_entered, canvas_loc,
+    client_sees_maximized, config, fit_and_frame, map_window, seed_fit_and_fill, server_surface,
+    window_by_app_id,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {

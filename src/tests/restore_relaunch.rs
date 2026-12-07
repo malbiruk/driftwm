@@ -16,8 +16,8 @@ use crate::state::{FocusTarget, SuspendedId};
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
-    Fixture, adopt_last_configure, keyboard_focus, map_window, server_surface, settle,
-    window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, keyboard_focus, map_window, server_surface,
+    settle, window_by_app_id,
 };
 
 const RELAUNCH: &str = r#""relaunch""#;

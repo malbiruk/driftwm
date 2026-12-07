@@ -36,9 +36,10 @@ use crate::grabs::ResizeState;
 use crate::state::{ClusterResizeSnapshot, FocusTarget, StageWindow};
 
 use super::{
-    FillRecord, Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized,
-    config, fit_and_frame, install_client_resize_grab, map_window, park_view, seed_fit_and_fill,
-    server_surface, tick_until_settled, to_canvas, window_by_app_id, window_position,
+    FillRecord, Fixture, PositionOfI32, adopt_last_configure, assert_resize_entered,
+    client_sees_maximized, config, fit_and_frame, install_client_resize_grab, map_window,
+    park_view, seed_fit_and_fill, server_surface, tick_until_settled, to_canvas, window_by_app_id,
+    window_position,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {

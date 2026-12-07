@@ -12,8 +12,9 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, MAX_TICKS, TICK, ack_but_keep_size, ack_with_size, config, configure_count, give_ssd,
-    last_configured, map_window, map_window_with_limits, settle, window_by_app_id, window_position,
+    Fixture, MAX_TICKS, PositionOfI32, TICK, ack_but_keep_size, ack_with_size, config,
+    configure_count, give_ssd, last_configured, map_window, map_window_with_limits, settle,
+    window_by_app_id, window_position,
 };
 use crate::state::StageWindow;
 use driftwm::config::{Action, Direction};

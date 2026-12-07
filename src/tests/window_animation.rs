@@ -34,8 +34,8 @@ use crate::state::{StageWindow, SuspendedId};
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, canvas_loc, config, end_grab, map_window, motion, tick_until_settled, ticks_to_settle,
-    window_by_app_id,
+    Fixture, PositionOfI32, canvas_loc, config, end_grab, map_window, motion, tick_until_settled,
+    ticks_to_settle, window_by_app_id,
 };
 
 const TICK: Duration = Duration::from_millis(16);

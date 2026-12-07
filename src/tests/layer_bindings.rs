@@ -17,7 +17,7 @@ use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_to_screen, press, release, trackpad_scroll,
     wheel_notch_down,
 };
-use super::{Fixture, TICK, config, map_window, to_canvas, window_by_app_id};
+use super::{Fixture, PositionOfI32, TICK, config, map_window, to_canvas, window_by_app_id};
 
 /// evdev codes, the space `key_press` reports in. Super is the default
 /// `mod_key`.

@@ -24,7 +24,7 @@ use crate::state::{ClusterResizeSnapshot, NavZoom, RelaunchCommand, StageWindow,
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, client_sees_maximized, config, end_grab,
+    Fixture, PositionOfI32, adopt_last_configure, client_sees_maximized, config, end_grab,
     install_client_resize_grab, is_activated, keyboard_focus, map_window, motion, server_surface,
     window_by_app_id,
 };

@@ -12,7 +12,7 @@ use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 
 use super::input_backend::{FakeDevice, pointer_relative_motion, pointer_to, pointer_to_screen};
-use super::{Fixture, config, map_window, window_by_app_id};
+use super::{Fixture, PositionOfI32, config, map_window, window_by_app_id};
 
 fn read_cursor(f: &mut Fixture) -> (f64, f64, String) {
     match dispatch(Request::Cursor, f.state()) {

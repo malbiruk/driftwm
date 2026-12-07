@@ -14,6 +14,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
+use driftwm::canvas::{CanvasLoc, CanvasRect, REL_I32_BOUND};
 use driftwm::config::{Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
@@ -913,26 +914,17 @@ fn cmd_resize(
     let (width, height) =
         crate::state::resize_constraints(&element, chrome).clamp(requested.w, requested.h);
     let current = state.requested_element_size(&element);
-    let loc = state.stage.position_of_i32(&element).unwrap_or_default();
+    let loc = state.stage.position_of(&element).unwrap_or_default();
     // Center-preserving: half the size delta off each axis. Chrome is a constant
     // offset across the resize, so holding the frame's center is the same
     // arithmetic as holding the content's and needs no term of its own.
-    let loc = Point::from((
-        loc.x + (current.w - width) / 2,
-        loc.y + (current.h - height) / 2,
-    ));
+    let loc = loc + Point::from(((current.w - width) / 2, (current.h - height) / 2));
     // Raise a client, as `move` does; leave a stand-in's z-order alone, as
     // `move` also does.
     let raise = matches!(element, StageWindow::Client(_));
     // Absolute: this rect is the whole answer, so there is no promise for a later
     // call to reconcile against.
-    state.resize_element_to(
-        &element,
-        Size::from((width, height)),
-        driftwm::canvas::CanvasLoc::from_i32_compat(loc),
-        raise,
-        None,
-    );
+    state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
     let echo = chrome.frame_size(Size::from((width, height)));
     Ok(Response::Size {
         width: echo.w,
@@ -1250,13 +1242,32 @@ fn cmd_screenshot(target: &ScreenshotTarget, scale: f64, path: &str, state: &mut
 pub(crate) fn resolve_screenshot_region(
     target: &ScreenshotTarget,
     state: &DriftWm,
-) -> Result<(Rectangle<i32, Logical>, Option<crate::state::StageWindow>), String> {
+) -> Result<(CanvasRect, Option<crate::state::StageWindow>), String> {
+    let (rect, isolate) = screenshot_target_rect(target, state)?;
+    // Refused before the rect narrows: the capture works in i32 sizes from here.
+    if rect.size.w > REL_I32_BOUND || rect.size.h > REL_I32_BOUND {
+        return Err(format!(
+            "region width and height must be at most {REL_I32_BOUND} canvas pixels"
+        ));
+    }
+    // Every target resolves to whole values, so the rounding is exact.
+    let region = CanvasRect::new(
+        CanvasLoc::rounded(rect.loc),
+        Size::from((rect.size.w as i32, rect.size.h as i32)),
+    );
+    Ok((region, isolate))
+}
+
+/// [`resolve_screenshot_region`]'s rect, before it is checked and narrowed.
+fn screenshot_target_rect(
+    target: &ScreenshotTarget,
+    state: &DriftWm,
+) -> Result<(Rectangle<f64, Logical>, Option<crate::state::StageWindow>), String> {
     use crate::state::StageWindow;
     match target {
         ScreenshotTarget::Viewport => {
             let output = state.active_output().ok_or("no active output to capture")?;
-            let viewport = crate::state::output_viewport_rect(&output).to_f64();
-            Ok((driftwm::canvas::rect_i32_compat(viewport), None))
+            Ok((crate::state::output_viewport_rect(&output).to_f64(), None))
         }
         ScreenshotTarget::Window { window } => {
             // A selector resolving only to a stand-in captures its chrome in
@@ -1278,7 +1289,7 @@ pub(crate) fn resolve_screenshot_region(
             // Union over every canvas element, stand-ins included — the capture
             // renders their chrome, so an all-suspended canvas must frame them,
             // not error "no windows to capture".
-            let mut acc: Option<Rectangle<i32, Logical>> = None;
+            let mut acc: Option<Rectangle<f64, Logical>> = None;
             for element in state.stage.windows() {
                 let r = match element {
                     StageWindow::Client(w) if state.is_canvas_window(w) => {
@@ -1301,11 +1312,11 @@ pub(crate) fn resolve_screenshot_region(
             // Frame the windows with `fit_padding` canvas units of margin.
             // `fit_padding` is defined as screen px at the fit zoom; applied in
             // canvas units it equals that px count only at `--scale 1`.
-            let pad = state.config.zoom_fit_padding.max(0.0).round() as i32;
+            let pad = state.config.zoom_fit_padding.max(0.0).round();
             Ok((
                 Rectangle::new(
-                    Point::<i32, Logical>::from((rect.loc.x - pad, rect.loc.y - pad)),
-                    Size::<i32, Logical>::from((rect.size.w + 2 * pad, rect.size.h + 2 * pad)),
+                    Point::from((rect.loc.x - pad, rect.loc.y - pad)),
+                    Size::from((rect.size.w + 2.0 * pad, rect.size.h + 2.0 * pad)),
                 ),
                 None,
             ))
@@ -1350,17 +1361,16 @@ pub(crate) fn resolve_screenshot_region(
                 if !crate::state::within_window_range(canvas_x, canvas_y) {
                     return Err("region lies past the canvas range".to_string());
                 }
-                let loc =
-                    Point::<i32, Logical>::from((canvas_x.round() as i32, canvas_y.round() as i32));
+                let loc = CanvasLoc::rounded(Point::from((canvas_x, canvas_y)));
                 let size = Size::<i32, Logical>::from((
                     (w as f64 / zoom).round() as i32,
                     (h as f64 / zoom).round() as i32,
                 ));
-                Ok((Rectangle::new(loc, size), None))
+                Ok((CanvasRect::new(loc, size).to_f64(), None))
             } else {
                 let size = Size::<i32, Logical>::from((w, h));
-                let loc = driftwm::canvas::rule_to_internal(x, y, size).to_i32_compat();
-                Ok((Rectangle::new(loc, size), None))
+                let loc = driftwm::canvas::rule_to_internal(x, y, size);
+                Ok((CanvasRect::new(loc, size).to_f64(), None))
             }
         }
     }
@@ -1372,8 +1382,8 @@ pub(crate) fn resolve_screenshot_region(
 fn window_visual_rect(
     state: &DriftWm,
     window: &smithay::desktop::Window,
-) -> Option<Rectangle<i32, Logical>> {
-    let loc = state.stage.position_of_i32(window)?;
+) -> Option<Rectangle<f64, Logical>> {
+    let loc = state.stage.position_of(window)?;
     let size = window.geometry().size;
     if size.w <= 0 || size.h <= 0 {
         return None;
@@ -1381,22 +1391,22 @@ fn window_visual_rect(
     let wl_surface = window.wl_surface()?;
     let chrome =
         crate::render::WindowChrome::resolve(state, &wl_surface, state.stage.is_fullscreen(window));
-    Some(chrome.reach_around(Rectangle::new(loc, size)))
+    Some(chrome.reach_around(CanvasRect::new(loc, size).to_f64()))
 }
 
-/// A `SnapRect` (f64 canvas bounds) as an integer `Rectangle`, for framing a
-/// suspended stand-in in a screenshot region.
-fn snap_rect_to_rect(r: driftwm::layout::snap::SnapRect) -> Rectangle<i32, Logical> {
-    let x = r.x_low.floor() as i32;
-    let y = r.y_low.floor() as i32;
+/// A `SnapRect` (f64 canvas bounds) rounded out to whole canvas pixels, for
+/// framing a suspended stand-in in a screenshot region.
+fn snap_rect_to_rect(r: driftwm::layout::snap::SnapRect) -> Rectangle<f64, Logical> {
+    let x = r.x_low.floor();
+    let y = r.y_low.floor();
     // Anchor and extent round outward independently so fractional bounds stay
     // covered (ceil of the difference can end short of x_high).
-    let w = (r.x_high.ceil() as i32 - x).max(1);
-    let h = (r.y_high.ceil() as i32 - y).max(1);
+    let w = (r.x_high.ceil() - x).max(1.0);
+    let h = (r.y_high.ceil() - y).max(1.0);
     Rectangle::new((x, y).into(), (w, h).into())
 }
 
-fn union_rect(a: Rectangle<i32, Logical>, b: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+fn union_rect(a: Rectangle<f64, Logical>, b: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
     let x0 = a.loc.x.min(b.loc.x);
     let y0 = a.loc.y.min(b.loc.y);
     let x1 = (a.loc.x + a.size.w).max(b.loc.x + b.size.w);

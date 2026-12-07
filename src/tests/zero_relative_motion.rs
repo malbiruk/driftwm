@@ -26,8 +26,8 @@ use super::input_backend::{
     pointer_relative_motion, pointer_to, press, release, tablet_added, trackpad_scroll,
 };
 use super::{
-    Fixture, MAX_TICKS, TICK, canvas_loc, config, map_window, park_view, pointer_focus,
-    server_surface, settle, window_by_app_id,
+    Fixture, MAX_TICKS, PositionOfI32, TICK, canvas_loc, config, map_window, park_view,
+    pointer_focus, server_surface, settle, window_by_app_id,
 };
 
 const ZERO: PointerLogEvent = PointerLogEvent::RelativeMotion {

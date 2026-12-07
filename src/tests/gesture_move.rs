@@ -19,7 +19,10 @@ use crate::decorations::DecorationHit;
 use crate::state::StageWindow;
 
 use super::real::TempDir;
-use super::{Fixture, canvas_loc, config, give_ssd, is_activated, map_window, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, canvas_loc, config, give_ssd, is_activated, map_window,
+    window_by_app_id,
+};
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
     Point::from((x, y))

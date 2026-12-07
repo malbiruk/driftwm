@@ -19,7 +19,8 @@ use crate::state::{RelaunchCommand, StageWindow, SuspendedId};
 use super::real::TempDir;
 use super::relaunch::begin_window;
 use super::{
-    Fixture, TICK, config, keyboard_focus, map_window, server_surface, settle, window_by_app_id,
+    Fixture, PositionOfI32, TICK, config, keyboard_focus, map_window, server_surface, settle,
+    window_by_app_id,
 };
 
 /// The default config plus an optional `[session]` / per-rule `suspend_on_close` body.
@@ -1899,11 +1900,11 @@ fn screenshot_all_frames_suspended_windows() {
             crate::ipc::resolve_screenshot_region(&ScreenshotTarget::All, f.state()).unwrap();
         assert!(isolate.is_none(), "an `all` capture composes every window");
         assert!(
-            region.loc.x <= -2000,
+            region.loc.x() <= -2000.0,
             "region reaches the live client at the left: {region:?}"
         );
         assert!(
-            region.loc.x + region.size.w >= 2300,
+            region.loc.x() + f64::from(region.size.w) >= 2300.0,
             "region reaches the stand-in at the right: {region:?}"
         );
 

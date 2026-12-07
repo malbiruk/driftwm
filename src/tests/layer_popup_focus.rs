@@ -22,8 +22,8 @@ use super::input_backend::{
 };
 use super::popups::{grow_popup, keyboard_enter_serial, open_grabbed_popup};
 use super::{
-    Fixture, adopt_last_configure, config, keyboard_focus, map_window, pointer_focus,
-    server_surface, tick_until_settled, to_canvas, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, config, keyboard_focus, map_window,
+    pointer_focus, server_surface, tick_until_settled, to_canvas, window_by_app_id,
 };
 
 /// evdev code of Super, the default `mod_key`.

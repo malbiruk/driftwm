@@ -11,10 +11,11 @@ use driftwm::canvas::CanvasLoc;
 use driftwm::config::BTN_LEFT;
 
 use crate::ipc::dispatch;
-use crate::ipc::protocol::{Request, WindowSelector};
+use crate::ipc::protocol::{Request, ScreenshotTarget, WindowSelector};
 
 use super::client::{ClientId, PopupProps};
 use super::input_backend::{FakeDevice, key_press, pointer_to, press, release};
+use super::real::TempDir;
 use super::{
     Fixture, assert_resize_entered, config, last_configured, map_popup_with, map_window, park_view,
     pointer_focus, server_surface, window_by_app_id,
@@ -264,5 +265,39 @@ fn a_popup_on_a_parent_a_far_way_off_screen_keeps_its_requested_place() {
         popup_with_parent_at(CanvasLoc::from((0, 0)), far_pt(0.0, 0.0)),
         (-100, -50),
         "a camera far past the parent"
+    );
+}
+
+#[test]
+fn an_all_screenshot_wider_than_the_i32_range_is_refused() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    map_window(&mut f, id, "left", (400, 300));
+    map_window(&mut f, id, "right", (400, 300));
+    let left = window_by_app_id(&mut f, "left").unwrap();
+    let right = window_by_app_id(&mut f, "right").unwrap();
+    // Each inside the i32 range, 3e9 apart.
+    f.state()
+        .map_window(left, CanvasLoc::from((-1_500_000_000, 0)), false);
+    f.state()
+        .map_window(right, CanvasLoc::from((1_500_000_000, 0)), false);
+
+    let temp = TempDir::new();
+    let reply = dispatch(
+        Request::Screenshot {
+            target: ScreenshotTarget::All,
+            scale: 1.0,
+            path: temp.path().join("all.png").to_string_lossy().into_owned(),
+        },
+        f.state(),
+    );
+    let Err(error) = reply else {
+        panic!("expected a refusal, got {reply:?}");
+    };
+    assert!(
+        error.starts_with("region width and height must be at most"),
+        "{error}"
     );
 }

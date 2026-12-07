@@ -13,8 +13,8 @@ use crate::state::{NavZoom, StageWindow};
 use driftwm::config::{Action, Direction};
 
 use super::{
-    Fixture, TICK, adopt_last_configure, config, last_configured, map_top_panel, map_window,
-    settle, tick_until_settled, window_by_app_id,
+    Fixture, PositionOfI32, TICK, adopt_last_configure, config, last_configured, map_top_panel,
+    map_window, settle, tick_until_settled, window_by_app_id,
 };
 
 /// Fit `window`, deliver the configure, ack it at the size the compositor

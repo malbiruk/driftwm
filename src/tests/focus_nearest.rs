@@ -17,7 +17,9 @@ use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, press, release,
     trackpad_swipe,
 };
-use super::{Fixture, TICK, client::ClientId, config, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, TICK, client::ClientId, config, map_window, settle, window_by_app_id,
+};
 
 const GAP_CONFIG: &str = "[snap]\nouter_gap = 20.0\n";
 const GAP: f64 = 20.0;

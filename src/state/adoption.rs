@@ -541,7 +541,7 @@ impl DriftWm {
             let focused = self.gated_suspended_focus() == Some(sid);
             self.standin_fades.push(crate::render::StandInFade {
                 suspended: s.clone(),
-                loc: pos.to_i32_compat(),
+                loc: pos,
                 launching,
                 focused,
                 // A representation exchange, not a close: alpha only.

@@ -20,7 +20,8 @@ use super::input_backend::{
     FakeDevice, key_press, pointer_to, press, release, trackpad_scroll, wheel_notch_down,
 };
 use super::{
-    Fixture, canvas_loc, config, give_ssd, map_window, motion, to_canvas, window_by_app_id,
+    Fixture, PositionOfI32, canvas_loc, config, give_ssd, map_window, motion, to_canvas,
+    window_by_app_id,
 };
 
 /// evdev codes, the space `key_press` reports in. Super is the default

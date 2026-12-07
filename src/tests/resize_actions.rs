@@ -9,8 +9,8 @@ use smithay::utils::{Point, SERIAL_COUNTER, Size};
 
 use super::real::TempDir;
 use super::{
-    Fixture, ack_but_keep_size, ack_with_size, adopt_last_configure, canvas_loc, config,
-    configure_count, end_grab, install_client_resize_grab, last_configured, map_window,
+    Fixture, PositionOfI32, ack_but_keep_size, ack_with_size, adopt_last_configure, canvas_loc,
+    config, configure_count, end_grab, install_client_resize_grab, last_configured, map_window,
     map_window_with_limits, window_by_app_id, window_position,
 };
 use crate::state::{ClusterResizeSnapshot, StageWindow};

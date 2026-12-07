@@ -21,6 +21,7 @@ use smithay::backend::renderer::gles::{
 };
 use smithay::utils::{Buffer, Logical, Point, Rectangle, Size};
 
+use driftwm::canvas::{CanvasRect, rel_i32};
 use driftwm::config::BackgroundKind;
 
 use super::OutputRenderElements;
@@ -54,7 +55,7 @@ pub(crate) enum CaptureBackground {
         texture: GlesTexture,
         tex_w: i32,
         tex_h: i32,
-        dest: Rectangle<i32, Logical>,
+        dest: CanvasRect,
     },
     /// A user shader sampling a texture (`type = "shader"` with a `texture`).
     TexturedShader {
@@ -71,7 +72,7 @@ impl CaptureBackground {
     pub(crate) fn prepare(
         state: &mut crate::state::DriftWm,
         renderer: &mut GlesRenderer,
-        region: Rectangle<i32, Logical>,
+        region: CanvasRect,
         include: bool,
     ) -> Self {
         if !include {
@@ -202,8 +203,8 @@ impl CaptureBackground {
                 // fractional `--scale`, so a multi-tile wallpaper may show a
                 // hairline seam (unlike the canvas-space shader/tile backgrounds).
                 let loc = Point::<i32, Logical>::from((
-                    (dest.loc.x as f64 - tile_camera.x).round() as i32,
-                    (dest.loc.y as f64 - tile_camera.y).round() as i32,
+                    rel_i32((dest.loc.x() - tile_camera.x).round()),
+                    rel_i32((dest.loc.y() - tile_camera.y).round()),
                 ));
                 let area = Rectangle::new(loc, dest.size);
                 let elem = TileShaderElement::new(
@@ -254,7 +255,7 @@ fn wallpaper_bg(
     state: &crate::state::DriftWm,
     renderer: &mut GlesRenderer,
     path: &str,
-    region: Rectangle<i32, Logical>,
+    region: CanvasRect,
 ) -> Option<CaptureBackground> {
     let shader = state.render.wallpaper_shader.clone()?;
     let dest = wallpaper_dest(state, region)?;
@@ -271,26 +272,19 @@ fn wallpaper_bg(
 /// The wallpaper's canvas footprint: the viewport rect of the output the capture
 /// region sits on (wallpaper is screen-fixed and fills that output), falling back
 /// to the active output.
-fn wallpaper_dest(
-    state: &crate::state::DriftWm,
-    region: Rectangle<i32, Logical>,
-) -> Option<Rectangle<i32, Logical>> {
-    let center = Point::<i32, Logical>::from((
-        region.loc.x + region.size.w / 2,
-        region.loc.y + region.size.h / 2,
-    ));
+fn wallpaper_dest(state: &crate::state::DriftWm, region: CanvasRect) -> Option<CanvasRect> {
+    let center = region.loc + Point::from((region.size.w / 2, region.size.h / 2));
     let output = state
         .space
         .outputs()
         .find(|o| {
-            driftwm::canvas::rect_i32_compat(crate::state::output_viewport_rect(o).to_f64())
-                .contains(center)
+            crate::state::output_viewport_rect(o)
+                .to_f64()
+                .contains(center.to_f64())
         })
         .cloned()
         .or_else(|| state.active_output())?;
-    Some(driftwm::canvas::rect_i32_compat(
-        crate::state::output_viewport_rect(&output).to_f64(),
-    ))
+    Some(crate::state::output_viewport_rect(&output))
 }
 
 fn textured_shader_bg(
