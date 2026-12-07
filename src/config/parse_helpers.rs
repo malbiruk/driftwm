@@ -528,6 +528,19 @@ pub(super) fn parse_window_rule(
     });
     let app_id = r.app_id.map(|s| parse_pattern(s, errors));
     let title = r.title.map(|s| parse_pattern(s, errors));
+    let position = r.position.and_then(|[x, y]| {
+        let limit = crate::canvas::POSITION_LIMIT;
+        let range = -limit..=limit;
+        if range.contains(&x) && range.contains(&y) {
+            Some((x, y))
+        } else {
+            collect_warn(
+                errors,
+                format!("config: window rule position must be within ±{limit}, got [{x}, {y}]"),
+            );
+            None
+        }
+    });
     let size = r.size.and_then(|[w, h]| {
         if w > 0 && h > 0 {
             Some((w, h))
@@ -571,7 +584,7 @@ pub(super) fn parse_window_rule(
     Some(WindowRule {
         app_id,
         title,
-        position: r.position.map(|[x, y]| (x, y)),
+        position,
         size,
         fullscreen: r.fullscreen,
         focus_on_open: r.focus_on_open,

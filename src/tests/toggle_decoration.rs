@@ -1702,7 +1702,7 @@ fn assert_saved_docked(entries: &[SessionEntry], trio: &Trio, gap: f64) {
 }
 
 /// What the file says of each window, by app id.
-fn saved_layout(entries: &[SessionEntry]) -> Vec<(String, [i32; 2], [i32; 2], bool)> {
+fn saved_layout(entries: &[SessionEntry]) -> Vec<(String, [i64; 2], [i32; 2], bool)> {
     let mut layout: Vec<_> = entries
         .iter()
         .map(|e| (e.app_id.clone(), e.position, e.size, e.csd))

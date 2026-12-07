@@ -155,8 +155,9 @@ impl DriftWm {
             .collect();
         // Drop entries with out-of-range geometry entirely — neither
         // materialized nor carried forward, so a hand-edit or a flipped byte
-        // that would panic `Size::from` (debug) or overflow `rule_to_internal`
-        // self-heals on the next write instead of crashing every startup.
+        // that would panic `Size::from` (debug) or place a window past
+        // `POSITION_LIMIT` self-heals on the next write instead of crashing
+        // every startup or landing off the exact grid.
         // Validated before the migration below, in the convention the numbers on
         // disk are actually in.
         let chrome = self.suspended_chrome();
@@ -922,16 +923,8 @@ fn clean_relaunch_command(mut entry: SessionEntry) -> SessionEntry {
     entry
 }
 
-/// The canvas range `msg camera` and bookmarks may point the view at.
-/// Navigating to a window can take it a little further, up to the windows'
-/// [`POSITION_LIMIT`], which a restored camera is checked against.
-pub(crate) const CAMERA_LIMIT: f64 = 1e9;
-
-/// The canvas range a window position may lie in, saved or requested: the
-/// camera's range plus headroom, so a window placed beside one at the camera's
-/// edge still survives a restore. Any two positions inside it stay an `i32`
-/// apart, so window-to-window math can't overflow.
-pub(crate) const POSITION_LIMIT: i32 = 1_050_000_000;
+// In the lib, where the config checks its own coordinates against them too.
+pub(crate) use driftwm::canvas::{CAMERA_LIMIT, POSITION_LIMIT};
 
 /// Whether a durable/runtime camera seed is safe to apply: finite components
 /// within a sane canvas range and a zoom inside the real zoom bounds. An
@@ -950,7 +943,8 @@ pub(crate) fn valid_canvas_point(x: f64, y: f64) -> bool {
 /// Whether a point lies in the windows' range: where navigating to a window
 /// can take the view.
 pub(crate) fn within_window_range(x: f64, y: f64) -> bool {
-    let limit = f64::from(POSITION_LIMIT);
+    // Exact: the limit is under 2^53.
+    let limit = POSITION_LIMIT as f64;
     x.is_finite() && y.is_finite() && x.abs() <= limit && y.abs() <= limit
 }
 
@@ -960,7 +954,8 @@ pub(crate) const MAX_BOOKMARKS: usize = 256;
 pub(crate) const MAX_BOOKMARK_NAME: usize = 256;
 
 /// Why bookmark `name` at `[x, y]` can't be held, if it can't. Config seeds
-/// are the user's own and stand outside these bounds.
+/// stand outside the name and count bounds; the config holds their coordinates
+/// to the same range as it loads them.
 fn bookmark_problem(name: &str, [x, y]: [f64; 2]) -> Option<String> {
     if name.len() > MAX_BOOKMARK_NAME {
         return Some(format!(
@@ -1018,7 +1013,7 @@ impl DriftWm {
 mod tests {
     use super::*;
 
-    fn geom_entry(size: [i32; 2], position: [i32; 2]) -> SessionEntry {
+    fn geom_entry(size: [i32; 2], position: [i64; 2]) -> SessionEntry {
         SessionEntry {
             id: 1,
             app_id: "app".into(),
@@ -1067,10 +1062,18 @@ mod tests {
             !valid_entry_geometry(&geom_entry([400, 300], [POSITION_LIMIT + 1, 0])),
             "a position past the limit is dropped"
         );
+        assert!(
+            !valid_entry_geometry(&geom_entry([400, 300], [0, -POSITION_LIMIT - 1])),
+            "on either axis and either side"
+        );
         assert!(!valid_entry_geometry(&geom_entry(
             [400, 300],
-            [0, i32::MIN]
+            [0, i64::MIN]
         )));
+        assert!(
+            valid_entry_geometry(&geom_entry([400, 300], [i32::MAX.into(), i32::MIN.into()])),
+            "the i32 ends are ordinary positions"
+        );
     }
 
     #[test]
@@ -1083,7 +1086,9 @@ mod tests {
         assert!(!valid_camera_seed(cam, f64::NAN));
         assert!(!valid_camera_seed(cam, 1000.0), "beyond MAX_ZOOM");
         assert!(!valid_camera_seed(Point::from((f64::NAN, 0.0)), 1.0));
-        assert!(!valid_camera_seed(Point::from((1e12, 0.0)), 1.0));
+        assert!(!valid_camera_seed(Point::from((1e16, 0.0)), 1.0));
+        assert!(!valid_camera_seed(Point::from((0.0, -1e16)), 1.0));
+        assert!(valid_camera_seed(Point::from((1e12, 0.0)), 1.0));
     }
 
     #[test]
@@ -1139,7 +1144,7 @@ mod tests {
         );
 
         // A centre inside the window range can still resolve past it.
-        let edge = -f64::from(POSITION_LIMIT);
+        let edge = -(POSITION_LIMIT as f64);
         let camera = CameraSeed::Center { x: edge, y: 0.0 }.resolve(0.5, logical);
         assert!(!valid_camera_seed(camera, 0.5));
     }

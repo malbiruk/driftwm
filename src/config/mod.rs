@@ -21,6 +21,7 @@ use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState};
 use smithay::utils::{Logical, Point};
 
+use crate::canvas::CAMERA_LIMIT;
 use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
@@ -1100,19 +1101,27 @@ impl Config {
         // Y-up values kept as-is (unlike anchors); conversion happens at use
         // sites. Absent section → corner defaults; explicit-empty → no seeds. A
         // non-finite coordinate (TOML accepts nan/inf) would serialize to JSON
-        // null and quarantine the whole session file, so drop it here.
+        // null and quarantine the whole session file, so drop it here, along
+        // with one past the range a typed camera target may name.
         let navigation_bookmarks: BTreeMap<String, [f64; 2]> = match raw.navigation.bookmarks {
             Some(map) => map
                 .into_iter()
                 .filter(|(name, [x, y])| {
-                    let ok = x.is_finite() && y.is_finite();
-                    if !ok {
+                    if !x.is_finite() || !y.is_finite() {
                         warn_and_collect!(
                             "config: [navigation.bookmarks] \"{name}\" has a non-finite \
                              coordinate, ignoring"
                         );
+                        return false;
                     }
-                    ok
+                    if x.abs() > CAMERA_LIMIT || y.abs() > CAMERA_LIMIT {
+                        warn_and_collect!(
+                            "config: [navigation.bookmarks] \"{name}\" must be within \
+                             ±{CAMERA_LIMIT:e}, ignoring"
+                        );
+                        return false;
+                    }
+                    true
                 })
                 .collect(),
             None => DEFAULT_BOOKMARKS
@@ -1294,14 +1303,21 @@ impl Config {
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|[x, y]| {
-                    let ok = x.is_finite() && y.is_finite();
-                    if !ok {
+                    if !x.is_finite() || !y.is_finite() {
                         warn_and_collect!(
                             "config: [navigation] anchors entry [{x}, {y}] has a non-finite \
                              coordinate, ignoring"
                         );
+                        return false;
                     }
-                    ok
+                    if x.abs() > CAMERA_LIMIT || y.abs() > CAMERA_LIMIT {
+                        warn_and_collect!(
+                            "config: [navigation] anchors entry [{x}, {y}] must be within \
+                             ±{CAMERA_LIMIT:e}, ignoring"
+                        );
+                        return false;
+                    }
+                    true
                 })
                 .map(|[x, y]| Point::from((x, -y)))
                 .collect(),

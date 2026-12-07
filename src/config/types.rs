@@ -929,7 +929,7 @@ pub struct WindowRule {
     /// Window title.
     pub title: Option<Pattern>,
     // ── One-time placement effects ────────────────────────────────────
-    pub position: Option<(i32, i32)>,
+    pub position: Option<(i64, i64)>,
     pub size: Option<(i32, i32)>,
     pub fullscreen: Option<bool>,
     /// `Some(false)` maps the window without focusing it or moving the camera
@@ -1022,7 +1022,7 @@ pub struct AppliedWindowRule {
     pub pass_keys: PassKeys,
     pub pass_mouse: PassMouse,
     /// Explicit window position requested by the matching rule(s).
-    pub position: Option<(i32, i32)>,
+    pub position: Option<(i64, i64)>,
     /// Explicit window size requested by the matching rule(s).
     pub size: Option<(i32, i32)>,
     pub border_width: Option<i32>,

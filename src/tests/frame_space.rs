@@ -30,7 +30,7 @@ use super::{
 /// `move-window` binding.
 const KEY_LEFTALT: u32 = 56;
 
-fn mv(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i32, i32)>) -> Reply {
+fn mv(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i64, i64)>) -> Reply {
     dispatch(Request::Move { window, to }, f.state())
 }
 

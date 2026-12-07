@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use smithay::utils::Point;
+
 use driftwm::config::Action;
 use driftwm::session::{self, SessionEnvelope};
 
@@ -24,7 +26,7 @@ fn set_bookmark(f: &mut Fixture, name: &str, to: (f64, f64)) -> crate::ipc::prot
     )
 }
 
-fn region(x: i32, y: i32, w: i32, h: i32) -> ScreenshotTarget {
+fn region(x: i64, y: i64, w: i32, h: i32) -> ScreenshotTarget {
     ScreenshotTarget::Region {
         x,
         y,
@@ -40,12 +42,16 @@ fn a_camera_target_past_the_canvas_range_is_refused() {
     f.add_output(1, (1920, 1080));
     let before = f.state().landing_view();
 
-    // Finite, but far past where f64 still resolves a pixel.
+    // Finite, but past where f64 still resolves every pixel.
     assert!(dispatch(Request::Camera(Some((1e17, 0.0))), f.state()).is_err());
-    assert!(dispatch(Request::Camera(Some((0.0, -2e9))), f.state()).is_err());
+    assert!(dispatch(Request::Camera(Some((0.0, -2e16))), f.state()).is_err());
     assert_eq!(f.state().landing_view(), before, "nothing moved");
 
     assert!(dispatch(Request::Camera(Some((1e9, -1e9))), f.state()).is_ok());
+    assert!(
+        dispatch(Request::Camera(Some((0.0, -2e9))), f.state()).is_ok(),
+        "past the i32 range is an ordinary target"
+    );
 }
 
 #[test]
@@ -55,7 +61,8 @@ fn a_bookmark_past_the_canvas_range_is_refused() {
 
     assert!(set_bookmark(&mut f, "far", (1e17, 0.0)).is_err());
     assert!(!f.state().bookmarks.contains_key("far"));
-    assert!(set_bookmark(&mut f, "edge", (-1e9, 1e9)).is_ok());
+    let limit = crate::state::CAMERA_LIMIT;
+    assert!(set_bookmark(&mut f, "edge", (-limit, limit)).is_ok());
 }
 
 #[test]
@@ -67,10 +74,12 @@ fn a_move_past_the_coordinate_range_is_refused() {
     let window = window_by_app_id(&mut f, "app").unwrap();
     let before = window_position(&mut f, &window);
 
+    let limit = crate::state::POSITION_LIMIT;
     for to in [
-        (i32::MAX, 0),
-        (0, i32::MIN),
-        (crate::state::POSITION_LIMIT + 1, 0),
+        (i64::MAX, 0),
+        (0, i64::MIN),
+        (limit + 1, 0),
+        (0, -limit - 1),
     ] {
         let reply = dispatch(
             Request::Move {
@@ -90,7 +99,16 @@ fn a_move_past_the_coordinate_range_is_refused() {
     let reply = dispatch(
         Request::Move {
             window: None,
-            to: Some((crate::state::POSITION_LIMIT, -crate::state::POSITION_LIMIT)),
+            to: Some((i32::MAX.into(), i32::MIN.into())),
+        },
+        f.state(),
+    );
+    assert!(reply.is_ok(), "the i32 ends are ordinary positions");
+
+    let reply = dispatch(
+        Request::Move {
+            window: None,
+            to: Some((limit, -limit)),
         },
         f.state(),
     );
@@ -129,9 +147,10 @@ fn a_screenshot_region_past_the_range_is_refused() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
 
+    let limit = crate::state::POSITION_LIMIT;
     for target in [
-        region(i32::MAX, 0, 100, 100),
-        region(0, i32::MIN, 100, 100),
+        region(limit + 1, 0, 100, 100),
+        region(0, -limit - 1, 100, 100),
         region(0, 0, 32768, 100),
         region(0, 0, 100, i32::MAX),
     ] {
@@ -140,21 +159,29 @@ fn a_screenshot_region_past_the_range_is_refused() {
             "{target:?} is refused"
         );
     }
-    assert!(
-        crate::ipc::resolve_screenshot_region(
-            &region(crate::state::POSITION_LIMIT, 0, 32767, 100),
-            f.state()
-        )
-        .is_ok()
-    );
+    for target in [
+        region(limit, 0, 32767, 100),
+        region(i32::MAX.into(), i32::MIN.into(), 100, 100),
+    ] {
+        assert!(
+            crate::ipc::resolve_screenshot_region(&target, f.state()).is_ok(),
+            "{target:?} is accepted"
+        );
+    }
 }
 
-/// A screen point in range lands, zoomed out, far past the canvas range.
+/// A screen point in range lands, zoomed out from a view panned by hand near the
+/// edge, past the canvas range.
 #[test]
 fn a_screen_region_landing_past_the_canvas_range_is_refused() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    f.state().with_output_state(|os| os.zoom = 0.4);
+    f.skip_baseline_check();
+    let near_edge = crate::state::POSITION_LIMIT as f64 - 1e6;
+    f.state().with_output_state(|os| {
+        os.zoom = 0.4;
+        os.camera = Point::from((near_edge, 0.0));
+    });
 
     let target = ScreenshotTarget::Region {
         x: 999_999_999,

@@ -68,8 +68,8 @@ pub enum Msg {
     /// `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
     #[command(allow_negative_numbers = true)]
     Move {
-        x: Option<i32>,
-        y: Option<i32>,
+        x: Option<i64>,
+        y: Option<i64>,
         /// Target this window id.
         #[arg(long)]
         id: Option<u64>,
@@ -606,17 +606,27 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
 /// Parse a region rectangle, accepting both `X Y W H` and slurp's native
 /// `X,Y WxH`. The comma and `x` separators are normalized to spaces, so
 /// `$(slurp)` drops in whether shell-quoted (one token) or not (two tokens).
-fn parse_region(tokens: &[String]) -> Result<(i32, i32, i32, i32), String> {
+fn parse_region(tokens: &[String]) -> Result<(i64, i64, i32, i32), String> {
     let normalized = tokens.join(" ").replace([',', 'x'], " ");
     let nums = normalized
         .split_whitespace()
-        .map(|t| t.parse::<i32>().map_err(|_| t.to_string()))
+        .enumerate()
+        .map(|(i, t)| {
+            // X and Y are canvas coordinates, W and H sizes.
+            let parsed = if (2..4).contains(&i) {
+                t.parse::<i32>().map(i64::from)
+            } else {
+                t.parse::<i64>()
+            };
+            parsed.map_err(|_| t.to_string())
+        })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|bad| {
             format!("region: '{bad}' is not an integer (expected X Y W H, or slurp's X,Y WxH)")
         })?;
     match nums.as_slice() {
-        [x, y, w, h] => Ok((*x, *y, *w, *h)),
+        // W and H parsed as i32 above.
+        [x, y, w, h] => Ok((*x, *y, *w as i32, *h as i32)),
         _ => Err(format!(
             "region needs 4 values (X Y W H, or slurp's X,Y WxH), got {}",
             nums.len()
@@ -1045,6 +1055,28 @@ mod tests {
                 id: None
             })
             .is_err()
+        );
+    }
+
+    /// Canvas coordinates on the command line are read as i64, so a number
+    /// past the i32 range reaches the compositor as typed, for it to judge.
+    #[test]
+    fn canvas_coordinates_parse_past_the_i32_range() {
+        let msg = parse_msg("driftwm msg move 9000000000000001 -9000000000000001").unwrap();
+        assert_eq!(
+            to_request(&msg).unwrap(),
+            Request::Move {
+                window: None,
+                to: Some((9_000_000_000_000_001, -9_000_000_000_000_001))
+            }
+        );
+        assert_eq!(
+            parse_region(&tokens("-9000000000000001 9000000000000001 300 400")).unwrap(),
+            (-9_000_000_000_000_001, 9_000_000_000_000_001, 300, 400)
+        );
+        assert!(
+            parse_region(&tokens("0 0 2147483648 400")).is_err(),
+            "a size stays an i32"
         );
     }
 

@@ -503,6 +503,96 @@ fn non_finite_anchor_is_dropped_with_warning() {
     );
 }
 
+/// Each config coordinate is held to its typed limit: the limit itself and a
+/// number just inside it load, one just past it warns and is ignored, and the
+/// rest of the config (the rule that held it, the keys after it) still loads.
+#[test]
+fn config_coordinates_past_their_typed_limits_warn_and_are_ignored() {
+    use crate::canvas::{CAMERA_LIMIT, POSITION_LIMIT};
+    let cam = CAMERA_LIMIT;
+    let pos = POSITION_LIMIT;
+    let toml_str = format!(
+        r#"
+        [navigation]
+        anchors = [[{cam:?}, {neg_cam:?}], [{cam_inside:?}, 0.0], [{cam_past:?}, 0.0], [0.0, {neg_cam_past:?}]]
+
+        [navigation.bookmarks]
+        "edge" = [{neg_cam:?}, {cam:?}]
+        "inside" = [{cam_inside:?}, 0.0]
+        "past" = [{cam_past:?}, 0.0]
+        "past-y" = [0.0, {neg_cam_past:?}]
+
+        [[window_rules]]
+        app_id = "edge"
+        position = [{pos}, {neg_pos}]
+
+        [[window_rules]]
+        app_id = "inside"
+        position = [{pos_inside}, 0]
+
+        [[window_rules]]
+        app_id = "past"
+        position = [{pos_past}, 0]
+        size = [400, 300]
+
+        [[window_rules]]
+        app_id = "past-y"
+        position = [0, {neg_pos_past}]
+
+        [zoom]
+        step = 2.0
+        "#,
+        neg_cam = -cam,
+        cam_inside = cam - 1.0,
+        cam_past = cam + 1.0,
+        neg_cam_past = -(cam + 1.0),
+        neg_pos = -pos,
+        pos_inside = pos - 1,
+        pos_past = pos + 1,
+        neg_pos_past = -(pos + 1),
+    );
+    let (config, warnings) = Config::from_toml_collect(&toml_str).unwrap();
+
+    assert_eq!(
+        config.nav_anchors,
+        vec![Point::from((cam, cam)), Point::from((cam - 1.0, 0.0))]
+    );
+    assert_eq!(
+        config.navigation_bookmarks.keys().collect::<Vec<_>>(),
+        ["edge", "inside"]
+    );
+    assert_eq!(config.navigation_bookmarks["edge"], [-cam, cam]);
+    assert_eq!(config.navigation_bookmarks["inside"], [cam - 1.0, 0.0]);
+
+    let positions: Vec<_> = config.window_rules.iter().map(|r| r.position).collect();
+    assert_eq!(
+        positions,
+        [Some((pos, -pos)), Some((pos - 1, 0)), None, None]
+    );
+    assert_eq!(
+        config.window_rules[2].size,
+        Some((400, 300)),
+        "the rule keeps what else it sets"
+    );
+    assert_eq!(config.zoom_step, 2.0, "keys after the rules still load");
+
+    for (needle, count) in [
+        ("anchors entry", 2),
+        ("[navigation.bookmarks]", 2),
+        ("window rule position", 2),
+    ] {
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.contains(needle) && w.contains("must be within"))
+                .count(),
+            count,
+            "{needle}: got {warnings:?}"
+        );
+    }
+    assert_eq!(warnings.len(), 6, "nothing else warns: {warnings:?}");
+}
+
 #[test]
 fn a_non_ascii_colour_warns_and_keeps_the_default() {
     let toml_str = "[decorations]\nborder_color = \"#a\u{441}\u{441}0\"\n";

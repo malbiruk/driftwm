@@ -44,7 +44,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// share session restore's [`crate::state::POSITION_LIMIT`].
 const SIZE_LIMIT: i32 = 32767;
 
-fn check_point(x: i32, y: i32) -> Result<(), String> {
+fn check_point(x: i64, y: i64) -> Result<(), String> {
     let limit = crate::state::POSITION_LIMIT;
     let range = -limit..=limit;
     if range.contains(&x) && range.contains(&y) {
@@ -774,7 +774,7 @@ fn element_by_selector(
     }
 }
 
-fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut DriftWm) -> Reply {
+fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut DriftWm) -> Reply {
     if let Some((x, y)) = to {
         check_point(x, y)?;
     }
@@ -1338,7 +1338,11 @@ fn screenshot_target_rect(
                 // slurp coords live in the output *layout* space (`current_location()`,
                 // what wl_output/xdg-output advertise), NOT the output's position in the
                 // canvas Space (which tracks the camera). Map through the output hit.
-                let point = Point::<i32, Logical>::from((x, y));
+                let layout_range = -i64::from(i32::MAX)..=i64::from(i32::MAX);
+                if !layout_range.contains(&x) || !layout_range.contains(&y) {
+                    return Err(format!("screen coordinates must be within ±{}", i32::MAX));
+                }
+                let point = Point::<i32, Logical>::from((x as i32, y as i32));
                 let output = state
                     .space
                     .outputs()
@@ -1354,8 +1358,8 @@ fn screenshot_target_rect(
                     let os = crate::state::output_state(&output);
                     (os.camera, os.zoom)
                 };
-                let canvas_x = camera.x + (x - layout_pos.x) as f64 / zoom;
-                let canvas_y = camera.y + (y - layout_pos.y) as f64 / zoom;
+                let canvas_x = camera.x + (x - i64::from(layout_pos.x)) as f64 / zoom;
+                let canvas_y = camera.y + (y - i64::from(layout_pos.y)) as f64 / zoom;
                 // Zoomed out, a screen point in range can land on the canvas
                 // far past it.
                 if !crate::state::within_window_range(canvas_x, canvas_y) {

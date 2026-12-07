@@ -3336,7 +3336,7 @@ fn owe_a_fill_exit_recenter(
 /// up here as a half-bar offset instead of cancelling out. Exact for the even
 /// sizes used below; an odd one would part company with the settle by the
 /// truncation `map_window_to_rule_point` documents.
-fn rule_point_loc(x: i32, y: i32, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
+fn rule_point_loc(x: i64, y: i64, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
     driftwm::canvas::rule_to_content(x, y, size, chrome)
 }
 

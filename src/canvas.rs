@@ -216,28 +216,60 @@ pub fn screen_space_origin(
     ScreenPos(focus_loc - (canvas.0 - screen.0))
 }
 
+/// The canvas range `msg camera` and bookmarks may point the view at, whether
+/// set, restored or seeded by the config, whose navigation anchors are held to
+/// it too. Navigating to a window can take the view a little further, up to
+/// the windows' [`POSITION_LIMIT`], which a restored camera is checked against.
+/// Hand motion is not capped.
+pub const CAMERA_LIMIT: f64 = 9e15;
+
+/// The canvas range a typed or restored window position may lie in: `msg
+/// move`, a screenshot region, a window rule's `position`, a restored session
+/// entry. The camera's range plus headroom, so a window placed beside one at
+/// the camera's edge still survives a restore, and just under 2^53, so every
+/// whole pixel inside it is an exact f64 and a position typed or restored lands
+/// on exactly that pixel. A window moved by hand past it is saved where it is
+/// and dropped at the next restore.
+pub const POSITION_LIMIT: i64 = 9_007_000_000_000_000;
+
+/// The rule-space core: the centre, Y-up, of a rect whose top-left is
+/// `(x, y)`. The size is halved as an i32, so an odd size truncates the same
+/// way in both directions. Saturates at the i64 ends.
+fn top_left_to_rule(x: i64, y: i64, size: Size<i32, Logical>) -> (i64, i64) {
+    (
+        x.saturating_add(i64::from(size.w / 2)),
+        y.saturating_add(i64::from(size.h / 2)).saturating_neg(),
+    )
+}
+
+/// Inverse of [`top_left_to_rule`].
+fn rule_to_top_left(x: i64, y: i64, size: Size<i32, Logical>) -> (i64, i64) {
+    (
+        x.saturating_sub(i64::from(size.w / 2)),
+        y.saturating_neg().saturating_sub(i64::from(size.h / 2)),
+    )
+}
+
 /// Convert internal canvas coords (top-left origin, Y-down) to the user-facing
 /// window-rule convention (center, Y-up) used by config rules, the state file, and IPC.
-/// A result past the i32 range saturates.
+/// A location moved by hand past the i64 range saturates.
 ///
 /// Chrome-blind: it converts whatever rect it is handed. Window callers want
 /// [`content_to_rule`], which inflates to the visual frame first.
 #[inline]
-pub fn internal_to_rule(loc: CanvasLoc, size: Size<i32, Logical>) -> (i32, i32) {
-    let x = loc.x() + f64::from(size.w / 2);
-    let y = -(loc.y() + f64::from(size.h / 2));
-    (x as i32, y as i32)
+pub fn internal_to_rule(loc: CanvasLoc, size: Size<i32, Logical>) -> (i64, i64) {
+    // A whole float converts exactly, and `as` saturates past the i64 ends.
+    top_left_to_rule(loc.x() as i64, loc.y() as i64, size)
 }
 
 /// Inverse of [`internal_to_rule`], and chrome-blind in the same way.
 /// [`rule_to_content`] is the window-shaped form.
 #[inline]
-pub fn rule_to_internal(x: i32, y: i32, size: Size<i32, Logical>) -> CanvasLoc {
-    // Whole numbers throughout, so the rounding is exact.
-    CanvasLoc::rounded(Point::from((
-        f64::from(x) - f64::from(size.w / 2),
-        -f64::from(y) - f64::from(size.h / 2),
-    )))
+pub fn rule_to_internal(x: i64, y: i64, size: Size<i32, Logical>) -> CanvasLoc {
+    let (left, top) = rule_to_top_left(x, y, size);
+    // Exact up to 2^53, which holds every accepted number; past it the
+    // nearest float.
+    CanvasLoc::new(left as f64, top as f64)
 }
 
 /// The compositor-drawn chrome around a window's content: the SSD title-bar
@@ -355,14 +387,14 @@ pub fn coverage(
 /// `size`: its visual frame's center, Y-up. The chrome-aware form of
 /// [`internal_to_rule`].
 #[inline]
-pub fn content_to_rule(loc: CanvasLoc, size: Size<i32, Logical>, chrome: Chrome) -> (i32, i32) {
+pub fn content_to_rule(loc: CanvasLoc, size: Size<i32, Logical>, chrome: Chrome) -> (i64, i64) {
     internal_to_rule(chrome.frame_loc(loc), chrome.frame_size(size))
 }
 
 /// Inverse of [`content_to_rule`]: the content top-left that puts a window of
 /// content `size` wearing `chrome` at the user-facing point `(x, y)`.
 #[inline]
-pub fn rule_to_content(x: i32, y: i32, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
+pub fn rule_to_content(x: i64, y: i64, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
     chrome.content_loc(rule_to_internal(x, y, chrome.frame_size(size)))
 }
 
@@ -374,17 +406,20 @@ fn saturate_i32(v: i64) -> i32 {
 /// A screen-pinned window's top-left screen position (output-relative, top-left
 /// origin, Y-down) for a window-rule `position` `(x, y)` — window center,
 /// output-center origin, Y-up — on an output of `output_size`. Callers clamp the
-/// result into the output. Inverse of [`screen_top_left_to_rule`].
+/// result into the output; a far rule position narrows through [`rel_i32`]
+/// first, so their chrome offsets cannot overflow. Inverse of
+/// [`screen_top_left_to_rule`].
 #[inline]
 pub fn rule_to_screen_top_left(
-    x: i32,
-    y: i32,
+    x: i64,
+    y: i64,
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
 ) -> Point<i32, Logical> {
-    let left = i64::from(output_size.w / 2) + i64::from(x) - i64::from(size.w / 2);
-    let top = i64::from(output_size.h / 2) - i64::from(y) - i64::from(size.h / 2);
-    Point::from((saturate_i32(left), saturate_i32(top)))
+    let (left, top) = rule_to_top_left(x, y, size);
+    let left = left.saturating_add(i64::from(output_size.w / 2));
+    let top = top.saturating_add(i64::from(output_size.h / 2));
+    Point::from((rel_i32(left as f64), rel_i32(top as f64)))
 }
 
 /// Inverse of [`rule_to_screen_top_left`]: a screen-pinned window's top-left
@@ -397,8 +432,11 @@ pub fn screen_top_left_to_rule(
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
 ) -> (i32, i32) {
-    let x = i64::from(screen_pos.x) - i64::from(output_size.w / 2) + i64::from(size.w / 2);
-    let y = i64::from(output_size.h / 2) - i64::from(screen_pos.y) - i64::from(size.h / 2);
+    let (x, y) = top_left_to_rule(
+        i64::from(screen_pos.x) - i64::from(output_size.w / 2),
+        i64::from(screen_pos.y) - i64::from(output_size.h / 2),
+        size,
+    );
     (saturate_i32(x), saturate_i32(y))
 }
 
@@ -1383,7 +1421,7 @@ mod tests {
         ] {
             let size = vp(size.0, size.1);
             let out = vp(out.0, out.1);
-            let screen = rule_to_screen_top_left(rule.0, rule.1, size, out);
+            let screen = rule_to_screen_top_left(rule.0.into(), rule.1.into(), size, out);
             assert_eq!(screen_top_left_to_rule(screen, size, out), rule);
         }
     }

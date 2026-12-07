@@ -340,7 +340,7 @@ pub(super) enum RestoreWindowsFile {
 pub(super) struct WindowRuleFile {
     pub app_id: Option<String>,
     pub title: Option<String>,
-    pub position: Option<[i32; 2]>,
+    pub position: Option<[i64; 2]>,
     pub size: Option<[i32; 2]>,
     pub fullscreen: Option<bool>,
     /// `false` — don't focus or navigate the camera to this window when it

@@ -288,6 +288,12 @@ impl PopupManager {
 `render_output()` → `Window::render_elements()` → `PopupManager::popups_for_surface()` →
 `render_elements_from_surface_tree()` per popup. Fully automatic — no compositor render code needed.
 
+### The positioner's constraint arithmetic is plain i32
+`PositionerState::get_unconstrained_geometry(target)` and its `compute_offsets` (`src/wayland/shell/xdg/mod.rs`)
+subtract and add the target rect's and the popup's `loc` and `size` as plain `i32`. The target must
+therefore be parent-relative and clamped (`rel_i32`) before it is handed over: a visible rect taken
+from a parent far off screen overflows there (a panic in debug).
+
 ### Never track_popup in WlrLayerShellHandler::new_popup
 The protocol flow for a popup on a layer surface is `xdg_surface.get_popup(None, positioner)` then
 `zwlr_layer_surface_v1.get_popup(xdg_popup)`. The first call fires `XdgShellHandler::new_popup` with
@@ -596,6 +602,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **`ClickGrab` follows a moving start focus** (`51dd62ee`, `c3a96c78`): while the pointer stays over the start surface, `motion` re-derives coordinates from the live focus; once it leaves, the last known location of that surface is used. `SeatHandler::click_grab()` / `touch_down_grab()` let a compositor substitute the implicit grabs.
 - **A `wl_pointer` bound while the pointer is over the client's surface gets `enter` immediately** (`b5b5573c`); a late `wl_touch` gets `down`, a late tablet tool `proximity_in`/`down`. Fixture enter counts shift for objects bound after the cursor arrived.
 - **`PointerHandle::relative_motion(data, focus, &RelativeMotionEvent)` (rev `4cf0b620`) overwrites `pending_focus` with `focus`**, the focus `unset_grab` with restore re-sends a motion to, then calls the grab's `relative_motion`. `PointerInternal::relative_motion` ignores its `focus` argument and delivers to the current focus only, and sends nothing when there is none. `RelativeMotionEvent { delta, delta_unaccel: Point<f64, Logical>, utime: u64 }` carries `utime` in microseconds. `ClickGrab`, `PopupPointerGrab` and driftwm's `forward_pointer_grab_methods!` forward `relative_motion` to the handle.
+- **Focus origins are absolute `Point<f64, Logical>`, and smithay subtracts in f64.** `PointerInternal::motion` (`input/pointer/mod.rs`) delivers `event.location - loc` for the `(focus, loc)` it is handed, and `TouchInternal` (`input/touch/mod.rs`) does `location -= *loc` the same way, so a canvas window's origin can go in as its absolute canvas point however far out it is; nothing there narrows to i32.
 - **`Time<Monotonic>::as_millis()` is `(as_micros() / 1000) as u32`**, which wraps after about 50 days, so a millisecond value times 1000 is not a microsecond stamp. `Event::time_msec` defaults to `(time() / 1000) as u32` and no backend overrides it.
 
 ### Trait Impls / Method Clashes

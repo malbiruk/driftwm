@@ -412,7 +412,7 @@ impl DriftWm {
         &mut self,
         window: &Window,
         output: &Output,
-        rule_position: Option<(i32, i32)>,
+        rule_position: Option<(i64, i64)>,
         size: Size<i32, Logical>,
         chrome: Chrome,
         activate: bool,

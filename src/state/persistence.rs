@@ -57,7 +57,7 @@ pub struct StateFileBaseline {
     pub fullscreen: Vec<(String, u64, String)>,
     /// Sorted `(namespace, position, size)` of canvas-positioned layers, for
     /// the same staleness detection as the pinned/fullscreen signatures.
-    pub canvas_layers: Vec<(String, [i32; 2], [i32; 2])>,
+    pub canvas_layers: Vec<(String, [i64; 2], [i32; 2])>,
     /// Name of the active output at the last state-file write. The file's
     /// top-level camera and `StateInfo`'s per-output `active` flags follow the
     /// active output, so switching outputs must dirty them even when no camera
@@ -446,7 +446,7 @@ impl DriftWm {
         let window_fps = self.window_inventory();
 
         let (layers, canvas_layer_infos) = self.layer_inventory();
-        let canvas_sig: Vec<(String, [i32; 2], [i32; 2])> = canvas_layer_infos
+        let canvas_sig: Vec<(String, [i64; 2], [i32; 2])> = canvas_layer_infos
             .iter()
             .map(|c| (c.app_id.clone(), c.position, c.size))
             .collect();

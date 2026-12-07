@@ -58,8 +58,8 @@ impl DriftWm {
     pub(crate) fn map_window_to_rule_point(
         &mut self,
         window: &Window,
-        x: i32,
-        y: i32,
+        x: i64,
+        y: i64,
         activate: bool,
     ) {
         // Moving re-anchors the window, invalidating any fill restore point.
@@ -86,7 +86,7 @@ impl DriftWm {
 
         if let Some(surface) = owed {
             // The rule point is the visual center outright — only the Y-up flip.
-            let center = Point::from((x as f64, -y as f64));
+            let center = Point::from((x as f64, -(y as f64)));
             if let Some(pending) = self.pending_recenter.get_mut(&surface.id()) {
                 pending.target_center = center;
             }

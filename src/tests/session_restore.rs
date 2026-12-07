@@ -1325,7 +1325,7 @@ fn a_center_seed_resolving_out_of_range_is_refused() {
         "HEADLESS-1".to_string(),
         (
             CameraSeed::Center {
-                x: -f64::from(crate::state::POSITION_LIMIT),
+                x: -(crate::state::POSITION_LIMIT as f64),
                 y: 0.0,
             },
             0.5,

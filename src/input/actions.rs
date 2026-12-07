@@ -435,7 +435,7 @@ impl DriftWm {
                     tracing::info!("no bookmark named '{name}' — set it with set-bookmark");
                     return;
                 };
-                let (rx, ry) = (x.round() as i32, y.round() as i32);
+                let (rx, ry) = (x.round() as i64, y.round() as i64);
                 match self.focused_element().filter(|e| !e.widget_is_immovable()) {
                     Some(StageWindow::Client(window)) => {
                         // Pinned/fullscreen windows live in screen space — no

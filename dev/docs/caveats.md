@@ -8,6 +8,16 @@ The stage (`src/stage/`) is the source of truth for the window list, z-order, po
 
 Per-window output membership (`wl_surface.enter`/`leave`) is driven by `DriftWm::refresh_window_outputs`, not by `Space`: fullscreen windows belong only to their home output, pinned windows only to their pin target, and virtual placeholder outputs (dead `wl_output` global) are never entered. New enter/leave paths must route through it — membership sent from anywhere else reintroduces the multi-output fullscreen leak (a game unfullscreens when another output's camera pans over its parked window).
 
+## Canvas positions are whole-number floats
+
+A window, stand-in or widget sits at a `CanvasLoc` (`src/canvas.rs`): two f64s holding whole numbers, finite by construction. f64 is exact for every whole number up to 2^53 (about 9e15) and only coarsens beyond it, so the canvas has no edge; past 2^53, positions snap to a grid that widens with distance (`grid_step`: 2 px at 1e16, 16 px at 1e17). What keeps that true:
+
+- **Every float-to-position conversion names its rounding**: `CanvasLoc::rounded` (nearest, ties away from zero) or `CanvasLoc::truncated`; `moved_by` applies a float delta and rounds. There is no other way from an f64 to a `CanvasLoc`.
+- **No absolute canvas coordinate lives in an integer.** Sizes are i32; a location is a `CanvasLoc` and the difference of two is a `Point<f64, Logical>`. A `Point<i32, Logical>` or `Rectangle<i32, Logical>` with a canvas origin overflows the moment a window is panned past 2^31.
+- **`rel_i32` at the smithay border.** Where smithay wants an i32 (popup constraint rects, output overlap rects, pin screen positions, screen-space animation seeds), make the value relative in f64 first — to the camera, the window or the output — and convert with `rel_i32`, which clamps short of the i32 ends so adding a size afterwards cannot overflow. Input focus origins are the exception: they go to smithay as absolute f64 (`smithay-api.md`).
+- **The wire is i64.** IPC, the state file, the session file and a window rule's `position` carry rule-convention numbers (`internal_to_rule` / `rule_to_internal`, chrome-aware `content_to_rule` / `rule_to_content`) as i64. Pin-to-screen positions are output-relative and stay i32.
+- **Typed numbers are capped, hand motion is not.** `msg camera`, bookmarks (set, restored or seeded by the config) and config anchors stay within `CAMERA_LIMIT` (9e15); `msg move`, a screenshot region, a window rule's `position`, and a restored session entry or camera within `POSITION_LIMIT` (9 007 000 000 000 000, under 2^53, so a typed number lands on exactly that pixel). A pan, drag or fling can take the view or a window past both; a window moved past `POSITION_LIMIT` is saved where it is and dropped at the next restore.
+
 ## Never block the event loop
 
 calloop is single-threaded. A 50ms DNS lookup, a slow file read, a stuck subprocess — anything that blocks the main thread freezes the entire compositor. All I/O must be async or offloaded.

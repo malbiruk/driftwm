@@ -58,7 +58,7 @@ pub enum Request {
         #[serde(default)]
         window: Option<WindowSelector>,
         #[serde(default)]
-        to: Option<(i32, i32)>,
+        to: Option<(i64, i64)>,
     },
     /// Resize or query a window. `window` `None` targets the focused window;
     /// `to` `None` reads the size instead of setting it. Dimensions are the
@@ -158,8 +158,8 @@ pub enum ScreenshotTarget {
     /// convention); with `from_screen`, `(x, y, w, h)` is an output-screen pixel
     /// rect (e.g. from `slurp`) mapped to the canvas via the active viewport.
     Region {
-        x: i32,
-        y: i32,
+        x: i64,
+        y: i64,
         w: i32,
         h: i32,
         from_screen: bool,
@@ -192,8 +192,8 @@ pub enum Response {
     Focused(Option<FocusedWindow>),
     /// Visible-frame center, Y-up coordinates.
     Position {
-        x: i32,
-        y: i32,
+        x: i64,
+        y: i64,
     },
     /// A window's visible frame size — content plus title bar and border. On a
     /// set this is what was *requested* of the client after clamping, not a size
@@ -367,7 +367,7 @@ pub struct WindowInfo {
     pub id: u64,
     pub app_id: String,
     pub title: String,
-    pub position: [i32; 2],
+    pub position: [i64; 2],
     pub size: [i32; 2],
     pub is_focused: bool,
     pub is_widget: bool,
@@ -425,7 +425,7 @@ pub struct OutputPinned {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CanvasLayerInfo {
     pub app_id: String,
-    pub position: [i32; 2],
+    pub position: [i64; 2],
     pub size: [i32; 2],
 }
 
@@ -902,6 +902,66 @@ mod tests {
 
         let parsed: Reply = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, locked);
+    }
+
+    /// Canvas positions cross the wire as i64: a number past the i32 range,
+    /// and its negative, come back exactly from a request, a reply and a state
+    /// snapshot, in both window and canvas-layer positions.
+    #[test]
+    fn canvas_positions_round_trip_far_past_i32() {
+        let far = 9_000_000_000_000_001_i64;
+        let request = Request::Move {
+            window: None,
+            to: Some((far, -far)),
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(
+            json.contains("[9000000000000001,-9000000000000001]"),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+        roundtrip(&Request::Screenshot {
+            target: ScreenshotTarget::Region {
+                x: -far,
+                y: far,
+                w: 640,
+                h: 480,
+                from_screen: false,
+            },
+            scale: 1.0,
+            path: "/abs/shot.png".into(),
+        });
+
+        let reply: Reply = Ok(Response::Position { x: far, y: -far });
+        assert_eq!(
+            serde_json::to_string(&reply).unwrap(),
+            r#"{"Ok":{"Position":{"x":9000000000000001,"y":-9000000000000001}}}"#
+        );
+        roundtrip(&reply);
+
+        let mut state = sample_state();
+        state.windows[0].position = [far, -far];
+        state.canvas_layers[0].position = [-far, far];
+        roundtrip(&state);
+    }
+
+    /// Today's small positions keep the exact text the docs show.
+    #[test]
+    fn small_positions_keep_their_wire_text() {
+        assert_eq!(
+            serde_json::to_string(&Ok::<_, String>(Response::Position { x: 100, y: 200 })).unwrap(),
+            r#"{"Ok":{"Position":{"x":100,"y":200}}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"Move":{"window":5,"to":[100,200]}}"#).unwrap(),
+            Request::Move {
+                window: Some(WindowSelector::Id(5)),
+                to: Some((100, 200)),
+            }
+        );
+        let json = serde_json::to_string(&sample_state()).unwrap();
+        assert!(json.contains(r#""position":[10,-20]"#), "{json}");
+        assert!(json.contains(r#""position":[0,200]"#), "{json}");
     }
 
     /// The documented `relaunch-command` shapes: an unset label is written as
