@@ -32,7 +32,7 @@ def read_ppm(data):
 
 def test_the_outside_screenshot_and_a_grim_of_the_same_frame_agree(rig):
     # A saturated background, so swapped colour channels show.
-    rig.client("rig-capture", "-o", "colors.background=c02060")
+    rig.client("rig-capture", "-o", rig.foot_background("c02060"))
     # The cursor parks in the bottom-right corner, which is left out: one
     # capture may draw it and the other not.
     rig.inp("goto 1919 1079")

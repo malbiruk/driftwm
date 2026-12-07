@@ -17,7 +17,7 @@ RULES = {"window_rules": [
 
 
 def red_foot(rig, app_id):
-    rig.sh(f"setsid -f foot --app-id {app_id} -o colors.background=ff0000 >/dev/null 2>&1")
+    rig.sh(f"setsid -f foot --app-id {app_id} -o {rig.foot_background('ff0000')} >/dev/null 2>&1")
 
 
 def pixel(image, x, y):

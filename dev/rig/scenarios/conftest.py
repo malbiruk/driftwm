@@ -61,6 +61,11 @@ BASE_CONFIG_HW = {
     "xwayland": {"enabled": False},
 }
 
+# foot's section for colours, new name first: foot renamed it and later
+# dropped the old name, and a section it does not know is an error line in
+# its window, with the default colours kept.
+FOOT_SECTIONS = ("colors-dark", "colors")
+
 # ERROR and WARN lines that mean a failed frame, modeset or shader.
 DENY = (
     "Failed to queue frame",
@@ -119,7 +124,7 @@ def alacritty(app_id, background, *command):
 
 def foot(app_id, background, *command):
     """argv for a foot window, a client that draws into shared memory."""
-    return ["foot", "--app-id", app_id, "-o", f"colors.background={background}",
+    return ["foot", "--app-id", app_id, "-o", Rig.current.foot_background(background),
             *(command or ("sleep", "600"))]
 
 
@@ -190,6 +195,9 @@ class Rig:
     """The running rig VM, or with `hw` the real-hardware run, as one test
     session sees it."""
 
+    # The test session's rig, for the argv helpers above, which are given none.
+    current = None
+
     def __init__(self, artifacts, hw=False):
         self.artifacts = artifacts
         self.hw = hw
@@ -197,6 +205,7 @@ class Rig:
         self._serve = None
         self._grabs = 0
         self._installed = {}
+        self.foot_section = None
         self.recent_shots = collections.deque(maxlen=3)
 
     def run(self, *args, stdin=None, timeout=60, check=True, text=True):
@@ -230,6 +239,32 @@ class Rig:
                 pytest.skip(f"{program} is not installed on this machine")
             pytest.fail(f"{program} is missing from the guest image, which dev/rig/cloud-init.yaml "
                         "installs: rig provision")
+
+    def foot_background(self, colour):
+        """foot's `-o` for a background colour, under the first of
+        FOOT_SECTIONS the installed foot takes, asked of it once per session.
+        `-c /dev/null`, because --check-config fails wherever it finds no
+        config file at all, whatever the override."""
+        if self.foot_section is None:
+            self.need("foot")
+            answer = self.sh(f"for s in {' '.join(FOOT_SECTIONS)}; do "
+                             "foot --check-config -c /dev/null -o $s.background=000000 "
+                             ">/dev/null 2>&1 && { echo $s; exit; }; echo $s $?; done; echo none")
+            token = answer.split()[-1:]
+            if token not in [[name] for name in (*FOOT_SECTIONS, "none")]:
+                raise RuntimeError(f"foot's colour section: {answer!r}")
+            self.foot_section = token[0]
+            if self.foot_section == "none":
+                exits = re.findall(rf"^({'|'.join(FOOT_SECTIONS)}) (\d+)$", answer, re.M)
+                self.foot_refusal = (
+                    f"foot --check-config accepted neither {' nor '.join(FOOT_SECTIONS)} as the "
+                    "section of a background colour (-c /dev/null -o SECTION.background=000000): "
+                    + ", ".join(f"exit status {code} for {name}" for name, code in exits))
+        if self.foot_section == "none":
+            if self.hw:
+                pytest.skip(self.foot_refusal)
+            pytest.fail(self.foot_refusal)
+        return f"{self.foot_section}.background={colour}"
 
     def sh_bytes(self, command, timeout=60):
         return self.run("sh", command, timeout=timeout, text=False).stdout
@@ -755,6 +790,12 @@ def pytest_collection_modifyitems(config, items):
                 reason="real-hardware scenario: run it with dev/rig/rig --hw test"))
 
 
+def pytest_terminal_summary(terminalreporter):
+    section = Rig.current and Rig.current.foot_section
+    if section and section != "none":
+        terminalreporter.write_line(f"foot takes its colours under [{section}]")
+
+
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item, call):
     report = yield
@@ -785,6 +826,7 @@ def rig_vm(request):
                      REPO / "target" / "rig" / time.strftime("pytest-%Y%m%d-%H%M%S"))
     artifacts.mkdir(parents=True, exist_ok=True)
     vm = Rig(artifacts, hw=hw)
+    Rig.current = vm
     if hw:
         vm.pick_output()
         vm.begin_log()
