@@ -394,9 +394,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // throttle` gate never fires.
     event_loop.handle().insert_source(
         smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
-        move |_, _, data: &mut DriftWm| {
+        |_, _, data: &mut DriftWm| {
             crate::render::send_frame_callbacks_fallback(data);
-            crate::xwayland::respawn_if_dead(data, export_to_session);
             smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
                 std::time::Duration::from_secs(1),
             )
