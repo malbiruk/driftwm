@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
+use std::ops::{Add, AddAssign, Sub, SubAssign};
 use std::time::{Duration, Instant};
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -19,6 +20,148 @@ pub struct ScreenPos(pub Point<f64, Logical>);
 /// A position in infinite canvas coordinates (absolute world position).
 #[derive(Debug, Clone, Copy)]
 pub struct CanvasPos(pub Point<f64, Logical>);
+
+/// A whole-pixel location on the canvas: where a window, stand-in or widget
+/// sits. Whole and finite by construction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CanvasLoc {
+    x: f64,
+    y: f64,
+}
+
+impl CanvasLoc {
+    /// The only way a value becomes a `CanvasLoc`. Mirrors what `as i32` does
+    /// (NaN -> 0, saturate) and folds -0.0 into 0.0 so `==` is total. Callers
+    /// pass whole values; rounding is theirs to name.
+    fn new(x: f64, y: f64) -> Self {
+        fn sanitise(v: f64) -> f64 {
+            if v.is_nan() {
+                0.0
+            } else if v == f64::INFINITY {
+                f64::MAX
+            } else if v == f64::NEG_INFINITY {
+                -f64::MAX
+            } else {
+                v + 0.0
+            }
+        }
+        Self {
+            x: sanitise(x),
+            y: sanitise(y),
+        }
+    }
+
+    pub fn x(self) -> f64 {
+        self.x
+    }
+
+    pub fn y(self) -> f64 {
+        self.y
+    }
+
+    /// Nearest whole location, ties away from zero.
+    pub fn rounded(p: Point<f64, Logical>) -> Self {
+        Self::new(p.x.round(), p.y.round())
+    }
+
+    /// Whole location toward zero.
+    pub fn truncated(p: Point<f64, Logical>) -> Self {
+        Self::new(p.x.trunc(), p.y.trunc())
+    }
+
+    pub fn to_f64(self) -> Point<f64, Logical> {
+        Point::from((self.x, self.y))
+    }
+
+    /// Apply a float delta; the result is rounded (half away from zero), so a
+    /// whole delta lands exactly. A non-finite delta leaves the location alone.
+    pub fn moved_by(self, delta: Point<f64, Logical>) -> Self {
+        if !delta.x.is_finite() || !delta.y.is_finite() {
+            return self;
+        }
+        Self::rounded(self.to_f64() + delta)
+    }
+}
+
+impl From<(i32, i32)> for CanvasLoc {
+    fn from((x, y): (i32, i32)) -> Self {
+        Self::new(x as f64, y as f64)
+    }
+}
+
+impl Add<Point<i32, Logical>> for CanvasLoc {
+    type Output = CanvasLoc;
+    fn add(self, rhs: Point<i32, Logical>) -> CanvasLoc {
+        Self::new(self.x + rhs.x as f64, self.y + rhs.y as f64)
+    }
+}
+
+impl Sub<Point<i32, Logical>> for CanvasLoc {
+    type Output = CanvasLoc;
+    fn sub(self, rhs: Point<i32, Logical>) -> CanvasLoc {
+        Self::new(self.x - rhs.x as f64, self.y - rhs.y as f64)
+    }
+}
+
+impl AddAssign<Point<i32, Logical>> for CanvasLoc {
+    fn add_assign(&mut self, rhs: Point<i32, Logical>) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign<Point<i32, Logical>> for CanvasLoc {
+    fn sub_assign(&mut self, rhs: Point<i32, Logical>) {
+        *self = *self - rhs;
+    }
+}
+
+impl Sub<CanvasLoc> for CanvasLoc {
+    type Output = Point<f64, Logical>;
+    fn sub(self, rhs: CanvasLoc) -> Point<f64, Logical> {
+        Point::from((self.x - rhs.x, self.y - rhs.y))
+    }
+}
+
+/// A rect whose origin is a canvas location and whose size is a real integer size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasRect {
+    pub loc: CanvasLoc,
+    pub size: Size<i32, Logical>,
+}
+
+impl CanvasRect {
+    pub fn new(loc: CanvasLoc, size: Size<i32, Logical>) -> Self {
+        Self { loc, size }
+    }
+
+    pub fn to_f64(self) -> Rectangle<f64, Logical> {
+        Rectangle::new(
+            self.loc.to_f64(),
+            Size::from((self.size.w as f64, self.size.h as f64)),
+        )
+    }
+}
+
+/// Largest magnitude `rel_i32` returns. The margin keeps later sums with a
+/// size (at most a visible rect at the zoom floor, well under 2^24) from
+/// overflowing i32.
+const REL_I32_BOUND: f64 = (i32::MAX - (1 << 24)) as f64;
+
+/// A camera-, window- or output-relative whole value as the i32 smithay wants,
+/// clamped so that adding sizes to it afterwards cannot overflow. NaN gives 0.
+pub fn rel_i32(v: f64) -> i32 {
+    v.clamp(-REL_I32_BOUND, REL_I32_BOUND) as i32
+}
+
+/// The gap between `|v|` and the next larger f64: the resolution of the
+/// canvas at `v`. Non-finite input gives infinity.
+pub fn grid_step(v: f64) -> f64 {
+    if !v.is_finite() {
+        return f64::INFINITY;
+    }
+    let a = v.abs();
+    a.next_up() - a
+}
 
 /// screen_pos = (canvas_pos - camera) * zoom  ⟹  canvas = screen / zoom + camera
 #[inline]
@@ -941,6 +1084,149 @@ mod tests {
     }
     fn vp(w: i32, h: i32) -> Size<i32, Logical> {
         Size::from((w, h))
+    }
+
+    const TIES: [f64; 8] = [-0.5, -1.5, 0.5, 1.5, 2.5, -2.5, -300.5, 300.5];
+    const BIG: f64 = 9_007_000_000_000_000.0;
+
+    fn ipt(x: i32, y: i32) -> Point<i32, Logical> {
+        Point::from((x, y))
+    }
+    fn loc(x: f64, y: f64) -> CanvasLoc {
+        CanvasLoc::rounded(pt(x, y))
+    }
+
+    #[test]
+    fn rounded_ties_go_away_from_zero() {
+        let expected = [-1.0, -2.0, 1.0, 2.0, 3.0, -3.0, -301.0, 301.0];
+        for (t, e) in TIES.iter().zip(expected) {
+            assert_eq!(CanvasLoc::rounded(pt(*t, -*t)), loc(e, -e), "tie {t}");
+        }
+    }
+
+    #[test]
+    fn truncated_goes_toward_zero() {
+        let expected = [0.0, -1.0, 0.0, 1.0, 2.0, -2.0, -300.0, 300.0];
+        for (t, e) in TIES.iter().zip(expected) {
+            assert_eq!(CanvasLoc::truncated(pt(*t, -*t)), loc(e, -e), "tie {t}");
+        }
+    }
+
+    #[test]
+    fn constructors_agree_with_i32_conversions() {
+        for t in TIES.into_iter().chain([0.3, -0.3, 7.9, -7.9, 1e6 + 0.5]) {
+            let p = pt(t, -t);
+            let r = p.to_i32_round::<i32>();
+            assert_eq!(CanvasLoc::rounded(p), CanvasLoc::from((r.x, r.y)), "{t}");
+            let (tx, ty) = (t as i32, -t as i32);
+            assert_eq!(CanvasLoc::truncated(p), CanvasLoc::from((tx, ty)), "{t}");
+        }
+    }
+
+    #[test]
+    fn non_finite_and_negative_zero_are_sanitised_everywhere() {
+        let weird = pt(f64::NAN, f64::INFINITY);
+        let r = CanvasLoc::rounded(weird);
+        assert_eq!((r.x(), r.y()), (0.0, f64::MAX));
+        let t = CanvasLoc::truncated(pt(f64::NEG_INFINITY, -0.0));
+        assert_eq!((t.x(), t.y()), (-f64::MAX, 0.0));
+        assert!(t.y().is_sign_positive());
+
+        let top = CanvasLoc::rounded(pt(f64::MAX, f64::MAX));
+        let added = top + ipt(1, 0);
+        assert!(added.x().is_finite() && added.y().is_finite());
+        let sub = CanvasLoc::rounded(pt(-f64::MAX, 0.0)) - ipt(i32::MAX, 0);
+        assert!(sub.x().is_finite());
+
+        let zero = CanvasLoc::from((5, 5)) - ipt(5, 5);
+        assert!(zero.x().is_sign_positive() && zero.y().is_sign_positive());
+
+        let m = CanvasLoc::from((1, 1)).moved_by(pt(-1.0, -1.0));
+        assert!(m.x().is_sign_positive() && m.y().is_sign_positive());
+    }
+
+    #[test]
+    fn locations_differing_only_by_zero_sign_are_equal() {
+        assert_eq!(
+            CanvasLoc::rounded(pt(-0.0, -0.0)),
+            CanvasLoc::rounded(pt(0.0, 0.0))
+        );
+        assert_eq!(CanvasLoc::rounded(pt(-0.4, 0.4)), CanvasLoc::default());
+    }
+
+    #[test]
+    fn arithmetic_is_exact_at_large_whole_values() {
+        for base in [BIG, -BIG] {
+            let a = loc(base, base);
+            assert_eq!(a + ipt(7, -3), loc(base + 7.0, base - 3.0));
+            assert_eq!(a - ipt(7, -3), loc(base - 7.0, base + 3.0));
+            let mut c = a;
+            c += ipt(1000, 1000);
+            c -= ipt(1, 2);
+            assert_eq!(c, loc(base + 999.0, base + 998.0));
+            assert_eq!(a.moved_by(pt(12.0, -34.0)), loc(base + 12.0, base - 34.0));
+            let b = loc(base - 5.0, base + 9.0);
+            assert_eq!(a - b, pt(5.0, -9.0));
+        }
+    }
+
+    #[test]
+    fn moved_by_whole_fractional_and_non_finite() {
+        let a = CanvasLoc::from((10, -10));
+        assert_eq!(a.moved_by(pt(3.0, -4.0)), CanvasLoc::from((13, -14)));
+        assert_eq!(a.moved_by(pt(0.4, 0.6)), CanvasLoc::from((10, -9)));
+        // 9.5 and -10.5 both round away from zero
+        assert_eq!(a.moved_by(pt(-0.5, -0.5)), CanvasLoc::from((10, -11)));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(a.moved_by(pt(bad, 1.0)), a);
+            assert_eq!(a.moved_by(pt(1.0, bad)), a);
+        }
+    }
+
+    #[test]
+    fn from_i32_pair_is_exact_at_extremes() {
+        for (x, y) in [(i32::MAX, i32::MIN), (i32::MIN, i32::MAX), (0, -1)] {
+            let l = CanvasLoc::from((x, y));
+            assert_eq!((l.x(), l.y()), (x as f64, y as f64));
+            assert_eq!(l.to_f64(), pt(x as f64, y as f64));
+        }
+    }
+
+    #[test]
+    fn canvas_rect_to_f64() {
+        let r = CanvasRect::new(CanvasLoc::from((-5, 7)), vp(30, 40));
+        assert_eq!(
+            r.to_f64(),
+            Rectangle::new(pt(-5.0, 7.0), Size::from((30.0, 40.0)))
+        );
+    }
+
+    #[test]
+    fn rel_i32_passes_in_range_and_clamps_past_the_bound() {
+        let bound = i32::MAX - (1 << 24);
+        for v in [0, 1, -1, 2_100_000_000, -2_100_000_000, bound, -bound] {
+            assert_eq!(rel_i32(v as f64), v);
+        }
+        assert_eq!(rel_i32(bound as f64 + 1.0), bound);
+        assert_eq!(rel_i32(-(bound as f64) - 1.0), -bound);
+        assert_eq!(rel_i32(1e18), bound);
+        assert_eq!(rel_i32(f64::NEG_INFINITY), -bound);
+        assert_eq!(rel_i32(f64::NAN), 0);
+        assert!(bound.checked_add(1 << 24).is_some());
+    }
+
+    #[test]
+    fn grid_step_is_the_gap_to_the_next_float() {
+        let p52 = 2f64.powi(52);
+        assert_eq!(grid_step(p52), 1.0);
+        assert_eq!(grid_step(-p52), 1.0);
+        assert_eq!(grid_step(2.0 * p52), 2.0);
+        assert_eq!(grid_step(-2.0 * p52), 2.0);
+        assert_eq!(grid_step(p52 / 2.0), 0.5);
+        assert_eq!(grid_step(-p52 / 2.0), 0.5);
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(grid_step(v), f64::INFINITY);
+        }
     }
 
     #[test]
