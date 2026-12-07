@@ -105,6 +105,7 @@ impl DriftWm {
         // are clean. Reset usage flags so stale `true`s from a prior shader
         // can't force per-frame redraws or push unused uniforms.
         self.render.background_shader = None;
+        self.render.background_shader_period = None;
         self.render.background_is_animated = false;
         self.render.background_uses_camera = false;
         self.render.background_uses_zoom = false;

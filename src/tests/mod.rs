@@ -36,6 +36,7 @@ mod configure_sequences;
 mod cycle_windows;
 mod exec_detect;
 mod ext_workspace;
+mod far_background_pixels;
 mod far_camera;
 mod far_pixels;
 mod far_robustness;

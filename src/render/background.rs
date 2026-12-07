@@ -29,6 +29,56 @@ pub struct BackgroundElement {
     /// Per element, not per output: a re-created element starts at zero
     /// whatever the output's reading is.
     pushed_velocity: Option<(Point<f64, Logical>, f64)>,
+    /// The canvas period of the shader's camera use, where it is known; see
+    /// [`shader_camera`].
+    camera_period: Option<Size<f64, Logical>>,
+}
+
+/// `DOT_SPACING` in `dot_grid.glsl`, whose only use of the camera is
+/// `mod(u_camera, DOT_SPACING)`.
+const DOT_GRID_PERIOD: f64 = 80.0;
+
+/// Every whole number up to this magnitude is exact in f32.
+const F32_WHOLE_LIMIT: f64 = 16_777_216.0;
+
+/// The camera period of the background shader compiled from `source`, where
+/// the compositor knows it: the built-in dot grid's, matched by its exact text.
+pub(super) fn shader_camera_period(source: &str) -> Option<Size<f64, Logical>> {
+    (source == driftwm::config::DEFAULT_SHADER)
+        .then(|| Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
+}
+
+/// The camera period of an image tiled at `w`x`h` canvas px: twice the image,
+/// which covers `tile_bg.glsl`'s plain tiling and its mirrored 2x2 block alike.
+pub(super) fn tile_camera_period(w: f64, h: f64) -> Size<f64, Logical> {
+    Size::from((2.0 * w, 2.0 * h))
+}
+
+/// The `u_camera` a background shader gets for `camera`, or for a chunk's or a
+/// capture tile's canvas origin. Up to [`F32_WHOLE_LIMIT`] on an axis it is the
+/// raw value: exact for every whole camera, and what those frames have always
+/// been drawn with. Past it, where f32 no longer holds every whole pixel, a
+/// shader whose `period` is known gets the camera reduced modulo the period in
+/// f64, so its pattern keeps its phase against the windows at any distance;
+/// any other shader gets the raw value and coarsens.
+pub(super) fn shader_camera(
+    camera: Point<f64, Logical>,
+    period: Option<Size<f64, Logical>>,
+) -> (f32, f32) {
+    let axis = |v: f64, period: Option<f64>| match period {
+        Some(p) if v.abs() > F32_WHOLE_LIMIT => {
+            // `+ 0.0` turns a negative multiple's -0 into 0.
+            let r = (v.rem_euclid(p) + 0.0) as f32;
+            // A remainder a hair under the period rounds up to it in f32; 0 is
+            // the same phase, and keeps the upload inside one period.
+            if r >= p as f32 { 0.0 } else { r }
+        }
+        _ => v as f32,
+    };
+    (
+        axis(camera.x, period.map(|p| p.w)),
+        axis(camera.y, period.map(|p| p.h)),
+    )
 }
 
 enum BgKind {
@@ -129,13 +179,14 @@ impl BackgroundElement {
     /// it survives the resize regardless of what the previous frame set.
     fn update(&mut self, f: &BgFrame) {
         let transparent = self.transparent;
+        let camera = shader_camera(f.camera, self.camera_period);
         match &mut self.kind {
             BgKind::None => {}
             BgKind::Shader(e) => {
                 e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
                 if f.uniforms_stale {
                     e.update_uniforms(vec![
-                        Uniform::new("u_camera", (f.camera.x as f32, f.camera.y as f32)),
+                        Uniform::new("u_camera", camera),
                         Uniform::new("u_time", f.time_secs),
                         Uniform::new("u_zoom", f.zoom as f32),
                         Uniform::new("u_camera_velocity", f.camera_velocity_f32()),
@@ -148,7 +199,7 @@ impl BackgroundElement {
                 e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
                 if f.camera_moved || f.zoom_changed {
                     e.update_uniforms(vec![
-                        Uniform::new("u_camera", (f.camera.x as f32, f.camera.y as f32)),
+                        Uniform::new("u_camera", camera),
                         Uniform::new("u_tile_size", (e.tex_w as f32, e.tex_h as f32)),
                         Uniform::new("u_output_size", (f.canvas_w as f32, f.canvas_h as f32)),
                     ]);
@@ -172,7 +223,7 @@ impl BackgroundElement {
                 e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
                 if f.uniforms_stale || f.zoom_changed {
                     e.update_uniforms(vec![
-                        Uniform::new("u_camera", (f.camera.x as f32, f.camera.y as f32)),
+                        Uniform::new("u_camera", camera),
                         Uniform::new("u_time", f.time_secs),
                         Uniform::new("u_zoom", f.zoom as f32),
                         Uniform::new("u_output_size", (f.canvas_w as f32, f.canvas_h as f32)),
@@ -372,6 +423,7 @@ fn init_none_bg(state: &mut crate::state::DriftWm, output_name: &str) {
             kind: BgKind::None,
             transparent: false,
             pushed_velocity: None,
+            camera_period: None,
         },
     );
 }
@@ -513,6 +565,7 @@ fn try_init_shader_chunks(
         match renderer.compile_custom_pixel_shader(&src, BG_UNIFORMS) {
             Ok(s) => {
                 state.render.background_shader = Some(s.clone());
+                state.render.background_shader_period = shader_camera_period(&src);
                 s
             }
             Err(e) => {
@@ -552,7 +605,13 @@ fn try_init_shader_chunks(
     state.render.background_uses_velocity = false;
     state.render.cached_shader_chunks.insert(
         output_name.to_string(),
-        ShaderChunkCache::new(shader, chunk_bg, output_scale, budget_bytes),
+        ShaderChunkCache::new(
+            shader,
+            state.render.background_shader_period,
+            chunk_bg,
+            output_scale,
+            budget_bytes,
+        ),
     );
     ShaderBakeOutcome::Baked
 }
@@ -651,9 +710,12 @@ fn try_init_texture_bg(
         uniforms,
         Kind::Unspecified,
     );
-    let kind = match mode {
-        TextureBgMode::Tile => BgKind::Tile(elem),
-        TextureBgMode::Wallpaper => BgKind::Wallpaper(elem),
+    let (kind, camera_period) = match mode {
+        TextureBgMode::Tile => (
+            BgKind::Tile(elem),
+            Some(tile_camera_period(f64::from(w), f64::from(h))),
+        ),
+        TextureBgMode::Wallpaper => (BgKind::Wallpaper(elem), None),
     };
     state.render.cached_bg.insert(
         output_name.to_string(),
@@ -661,6 +723,7 @@ fn try_init_texture_bg(
             kind,
             transparent,
             pushed_velocity: None,
+            camera_period,
         },
     );
     // Clear stale flags from a prior shader-mode bg — otherwise they'd
@@ -749,6 +812,7 @@ fn try_init_textured_shader_bg(
             kind: BgKind::TexturedShader(elem),
             transparent,
             pushed_velocity: None,
+            camera_period: None,
         },
     );
     Ok(())
@@ -838,6 +902,7 @@ fn init_shader_bg(
         state.render.background_uses_zoom = references_uniform(drawn_source, "float", "u_zoom");
         state.render.background_uses_velocity = references_velocity(drawn_source);
         state.render.background_shader = Some(compiled.clone());
+        state.render.background_shader_period = shader_camera_period(drawn_source);
         outcome = Some(err.map_or(Ok(()), Err));
         compiled
     };
@@ -865,6 +930,7 @@ fn init_shader_bg(
             kind: BgKind::Shader(elem),
             transparent,
             pushed_velocity: None,
+            camera_period: state.render.background_shader_period,
         },
     );
 
@@ -922,6 +988,7 @@ fn init_default_shader_bg(
         state.render.background_uses_zoom = references_uniform(src, "float", "u_zoom");
         state.render.background_uses_velocity = references_velocity(src);
         state.render.background_shader = Some(compiled.clone());
+        state.render.background_shader_period = shader_camera_period(src);
         compiled
     };
 
@@ -948,6 +1015,7 @@ fn init_default_shader_bg(
             kind: BgKind::Shader(elem),
             transparent,
             pushed_velocity: None,
+            camera_period: state.render.background_shader_period,
         },
     );
 }
@@ -1253,6 +1321,170 @@ mod tests {
             references_uniform(&src, "float", "u_time");
             references_uniform(&src, "vec2", "u_camera");
         }
+    }
+
+    fn dot() -> Option<Size<f64, Logical>> {
+        Some(Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
+    }
+
+    fn upload_x(camera_x: f64, period: Option<Size<f64, Logical>>) -> f32 {
+        shader_camera(Point::from((camera_x, 0.0)), period).0
+    }
+
+    /// Up to the f32 whole-number limit the upload is the raw camera, the
+    /// value those frames have always been drawn with.
+    #[test]
+    fn a_camera_within_the_f32_whole_range_uploads_raw() {
+        for v in [
+            0.0,
+            37.0,
+            -37.0,
+            79.5,
+            -0.3,
+            80.0,
+            -160.0,
+            1234.75,
+            -8_388_607.5,
+            F32_WHOLE_LIMIT,
+            -F32_WHOLE_LIMIT,
+        ] {
+            assert_eq!(upload_x(v, dot()).to_bits(), (v as f32).to_bits(), "{v}");
+        }
+    }
+
+    /// Past it the upload is the camera's phase in the period, on both sides
+    /// of the origin, up to where f64 holds every whole pixel: the camera minus
+    /// the upload is a whole number of periods, exactly. Fractional phases are
+    /// checked where f64 still holds them.
+    #[test]
+    fn a_far_camera_uploads_its_exact_phase_in_the_period() {
+        let cases = [
+            (F32_WHOLE_LIMIT, &[1.0, 37.0, 79.0, 37.25, 0.5][..]),
+            (1e9, &[1.0, 37.0, 79.0, 37.25, 0.5]),
+            (1e12, &[1.0, 37.0, 79.0, 37.25, 0.5]),
+            (3e12, &[1.0, 37.0, 79.0, 37.25]),
+            (4e15, &[1.0, 37.0, 79.0, 37.5]),
+            (9e15, &[1.0, 37.0, 79.0]),
+        ];
+        for (base, phases) in cases {
+            for sign in [1.0, -1.0] {
+                // A whole number of periods past the base, outward.
+                let start = (sign * base / DOT_GRID_PERIOD).round() * DOT_GRID_PERIOD
+                    + sign * 3.0 * DOT_GRID_PERIOD;
+                for &phase in phases {
+                    let v = start + phase;
+                    assert_eq!(v - start, phase, "test setup: {v} holds its phase");
+                    let up = f64::from(upload_x(v, dot()));
+                    assert_eq!(up, phase, "{v}");
+                    assert_eq!((v - up).rem_euclid(DOT_GRID_PERIOD), 0.0, "{v}");
+                }
+            }
+        }
+    }
+
+    /// A whole number of periods out, either side of the origin, is the phase
+    /// of the origin itself: +0, never the period or -0.
+    #[test]
+    fn a_far_multiple_of_the_period_uploads_zero() {
+        for v in [
+            80.0 * 1e10,
+            -80.0 * 1e10,
+            80.0 * 209_716.0,
+            -80.0 * 209_716.0,
+        ] {
+            assert_eq!(upload_x(v, dot()).to_bits(), 0.0f32.to_bits(), "{v}");
+        }
+    }
+
+    /// A remainder a hair under the period rounds to the period in f32; it is
+    /// sent as the 0 it is in phase with.
+    #[test]
+    fn a_remainder_rounding_up_to_the_period_uploads_zero() {
+        let v = 80.0 * 419_431.0 - 2f64.powi(-25);
+        assert!(v.rem_euclid(DOT_GRID_PERIOD) < DOT_GRID_PERIOD);
+        assert_eq!(v.rem_euclid(DOT_GRID_PERIOD) as f32, 80.0);
+        assert_eq!(upload_x(v, dot()).to_bits(), 0.0f32.to_bits());
+    }
+
+    /// The two axes are reduced each by its own period.
+    #[test]
+    fn each_axis_is_reduced_by_its_own_period() {
+        let period = Some(tile_camera_period(37.0, 23.0));
+        let camera = Point::from((74.0 * 1e10 + 29.0, -(46.0 * 1e10) + 17.0));
+        assert_eq!(shader_camera(camera, period), (29.0, 17.0));
+    }
+
+    /// A shader whose period the compositor does not know gets the raw camera
+    /// at any distance.
+    #[test]
+    fn without_a_period_the_upload_is_raw_at_any_distance() {
+        for v in [37.0, 3e12 + 37.0, -1e17, 1e24] {
+            assert_eq!(upload_x(v, None).to_bits(), (v as f32).to_bits(), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_non_finite_camera_uploads_without_panicking() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            upload_x(v, dot());
+            upload_x(v, None);
+        }
+    }
+
+    /// The hand-over at the f32 limit keeps the phase: a whole camera just
+    /// under it (raw) and one just over it (reduced) in the same phase land on
+    /// the same position in the pattern.
+    #[test]
+    fn the_hand_over_at_the_f32_limit_keeps_the_phase() {
+        let under = 16_777_157.0;
+        let over = 16_777_317.0;
+        assert!(under <= F32_WHOLE_LIMIT && over > F32_WHOLE_LIMIT);
+        assert_eq!(upload_x(under, dot()), 16_777_157.0);
+        assert_eq!(f64::from(upload_x(under, dot())) % DOT_GRID_PERIOD, 37.0);
+        assert_eq!(upload_x(over, dot()), 37.0);
+    }
+
+    /// The dot grid's period here is the one its source repeats with: the
+    /// spacing constant matches, and the camera reaches the pattern only
+    /// through `mod(u_camera, DOT_SPACING)`.
+    #[test]
+    fn the_dot_grid_period_is_its_glsl_spacing() {
+        let src = driftwm::config::DEFAULT_SHADER;
+        assert!(
+            src.contains(&format!("const float DOT_SPACING = {DOT_GRID_PERIOD:.1};")),
+            "DOT_SPACING in dot_grid.glsl is DOT_GRID_PERIOD"
+        );
+        let reduced = src.matches("mod(u_camera, DOT_SPACING)").count();
+        assert_eq!(reduced, 1);
+        assert_eq!(
+            src.matches("u_camera").count(),
+            1 + reduced,
+            "the declaration and the reduction are the only uses"
+        );
+        assert_eq!(shader_camera_period(src), dot());
+    }
+
+    /// Twice the tile size is a period of both tile shaders: the camera reaches
+    /// the pattern only through `mod` by the tile size or by twice it.
+    #[test]
+    fn twice_the_tile_size_is_a_period_of_the_tile_shader() {
+        let src = include_str!("../shaders/tile_bg.glsl");
+        let plain = src.matches("mod(u_camera, u_tile_size)").count();
+        let mirrored = src.matches("mod(u_camera, 2.0 * u_tile_size)").count();
+        assert_eq!((plain, mirrored), (1, 1));
+        assert_eq!(
+            src.matches("u_camera").count(),
+            1 + plain + mirrored,
+            "the declaration and the two reductions are the only uses"
+        );
+        assert_eq!(tile_camera_period(37.0, 23.0), Size::from((74.0, 46.0)));
+    }
+
+    #[test]
+    fn a_custom_shader_has_no_known_period() {
+        let custom = driftwm::config::DEFAULT_SHADER.replace("80.0", "64.0");
+        assert_eq!(shader_camera_period(&custom), None);
+        assert_eq!(shader_camera_period("void main() {}"), None);
     }
 
     #[test]

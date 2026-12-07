@@ -4,6 +4,7 @@ use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer, GlesTexProgram};
 use smithay::reexports::wayland_server::backend::ObjectId;
+use smithay::utils::{Logical, Size};
 
 use crate::decorations::DecorationKey;
 
@@ -19,6 +20,9 @@ pub struct RenderCache {
     pub fill_shader: Option<GlesPixelProgram>,
     pub corner_clip_shader: Option<GlesTexProgram>,
     pub background_shader: Option<GlesPixelProgram>,
+    /// The canvas period of `background_shader`'s camera use, where the
+    /// compositor knows it (the built-in dot grid). Set with the program.
+    pub background_shader_period: Option<Size<f64, Logical>>,
     /// `u_time` is referenced — drives per-frame redraws.
     pub background_is_animated: bool,
     /// `u_camera` is referenced — gates camera-driven uniform pushes so a
@@ -95,6 +99,7 @@ impl RenderCache {
             fill_shader: None,
             corner_clip_shader: None,
             background_shader: None,
+            background_shader_period: None,
             background_is_animated: false,
             background_uses_camera: false,
             background_uses_zoom: false,

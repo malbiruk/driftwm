@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::utils::RescaleRenderElement;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{
     GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
@@ -20,8 +21,11 @@ use smithay::backend::renderer::gles::{
 use smithay::backend::renderer::{Bind, Offscreen, Texture};
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
-use super::elements::{PixelSnapRescaleElement, TileShaderElement};
-use super::tile_chunks::{ChunkMeta, evict_lru_to_budget, pick_lod};
+use driftwm::canvas::rel_i32;
+
+use super::background::shader_camera;
+use super::elements::{OutputRenderElements, PixelSnapRescaleElement, TileShaderElement};
+use super::tile_chunks::{ChunkMeta, evict_lru_to_budget, exact_chunk_span, pick_lod};
 
 /// LOD-0 chunk span in canvas units (= LOD-0 image pixels). Matches the TIFF
 /// path's LOD-0 target so visible-chunk counts per viewport stay comparable.
@@ -84,15 +88,20 @@ fn interior_src(chunk_size: i32, bake_px: i32) -> Rectangle<f64, Buffer> {
 
 pub struct ShaderChunkCache {
     shader: GlesPixelProgram,
+    /// The shader's camera period, where it is known; see [`shader_camera`].
+    period: Option<Size<f64, Logical>>,
     chunk_bg_shader: GlesTexProgram,
     /// Per-LOD chunk span in canvas units: `BASE << lod`.
     chunk_canvas_sizes: Vec<i32>,
     /// Baked-texture resolution per chunk = `BASE * output_scale` (1:1 device
     /// pixels at each LOD's native zoom). Constant across LODs.
     bake_px: i32,
-    chunks: HashMap<(u32, i32, i32), GlesTexture>,
-    chunk_elements: HashMap<(u32, i32, i32), TileShaderElement>,
-    chunk_meta: HashMap<(u32, i32, i32), ChunkMeta>,
+    chunks: HashMap<(u32, i64, i64), GlesTexture>,
+    chunk_elements: HashMap<(u32, i64, i64), TileShaderElement>,
+    chunk_meta: HashMap<(u32, i64, i64), ChunkMeta>,
+    /// The shader drawn live, with the `u_camera` it last pushed, for a view
+    /// whose chunks could not be placed exactly (see [`Self::render_elements`]).
+    live: Option<(PixelShaderElement, (f32, f32))>,
     vram_bytes: u64,
     /// LRU ceiling in bytes (`[background] cache_budget_mb`). Each chunk is
     /// `bake_px² * 4` bytes (~4 MB at scale 1.0).
@@ -120,6 +129,7 @@ pub struct ShaderChunkCache {
 impl ShaderChunkCache {
     pub fn new(
         shader: GlesPixelProgram,
+        period: Option<Size<f64, Logical>>,
         chunk_bg_shader: GlesTexProgram,
         output_scale: f64,
         vram_budget_bytes: u64,
@@ -128,12 +138,14 @@ impl ShaderChunkCache {
         let bake_px = ((BASE_CHUNK_CANVAS as f64) * output_scale).round().max(1.0) as i32;
         Self {
             shader,
+            period,
             chunk_bg_shader,
             chunk_canvas_sizes,
             bake_px,
             chunks: HashMap::new(),
             chunk_elements: HashMap::new(),
             chunk_meta: HashMap::new(),
+            live: None,
             vram_bytes: 0,
             vram_budget_bytes,
             frame_counter: 0,
@@ -189,11 +201,12 @@ impl ShaderChunkCache {
 
     /// Bake chunk `(lod, cx, cy)` into a texture by rendering the shader once
     /// with the `size` uniform = the chunk's (apron-padded, see [`apron_dims`])
-    /// canvas span and `u_camera` = its top-left canvas position. Goes through
-    /// the same `PixelShaderElement` draw path as the live shader, so baked
-    /// pixels match live output exactly. On GPU failure the chunk is left
-    /// uncached, so the coarse-to-fine resolve falls back to a coarser LOD.
-    fn bake_chunk(&mut self, renderer: &mut GlesRenderer, lod: u32, cx: i32, cy: i32, frame: u64) {
+    /// canvas span and `u_camera` = its top-left canvas position, through
+    /// [`shader_camera`] as the live shader's is. Goes through the same
+    /// `PixelShaderElement` draw path as the live shader, so baked pixels match
+    /// live output exactly. On GPU failure the chunk is left uncached, so the
+    /// coarse-to-fine resolve falls back to a coarser LOD.
+    fn bake_chunk(&mut self, renderer: &mut GlesRenderer, lod: u32, cx: i64, cy: i64, frame: u64) {
         let chunk_size = self.chunk_canvas_size_at(lod);
         let origin = chunk_origin(cx, cy, chunk_size);
         let bake_px = self.bake_px;
@@ -221,8 +234,11 @@ impl ShaderChunkCache {
         drop(_alloc_span);
 
         // Render over [origin - apron, origin + chunk_size + apron]; u_camera
-        // shifts by the apron so the shader still sees absolute canvas positions.
+        // shifts by the apron so the shader still sees the chunk's own canvas
+        // positions.
         let area = Rectangle::<i32, Logical>::from_size((area_canvas, area_canvas).into());
+        let apron = f64::from(apron_canvas);
+        let corner = origin - Point::from((apron, apron));
         // u_time/u_zoom and the velocities are pushed because the program
         // declares all of BG_UNIFORMS; eligible shaders don't read them (the
         // eligibility gate rejects shaders that do), so the constants are inert.
@@ -232,13 +248,7 @@ impl ShaderChunkCache {
             Some(vec![area]),
             1.0,
             vec![
-                Uniform::new(
-                    "u_camera",
-                    (
-                        (origin.x - apron_canvas) as f32,
-                        (origin.y - apron_canvas) as f32,
-                    ),
-                ),
+                Uniform::new("u_camera", shader_camera(corner, self.period)),
                 Uniform::new("u_time", 0.0f32),
                 Uniform::new("u_zoom", 1.0f32),
                 Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
@@ -295,7 +305,7 @@ impl ShaderChunkCache {
         if evicted.is_empty() {
             return;
         }
-        let evicted_set: HashSet<(u32, i32, i32)> = evicted.iter().copied().collect();
+        let evicted_set: HashSet<(u32, i64, i64)> = evicted.iter().copied().collect();
         for key in &evicted_set {
             self.chunks.remove(key);
         }
@@ -309,19 +319,66 @@ impl ShaderChunkCache {
         );
     }
 
+    /// The shader drawn live over `viewport`, as the uncached background draws
+    /// it.
+    fn live_element(
+        &mut self,
+        viewport: Rectangle<f64, Logical>,
+        camera: Point<f64, Logical>,
+        zoom: f64,
+    ) -> OutputRenderElements {
+        let area =
+            Rectangle::from_size(Size::from((viewport.size.w as i32, viewport.size.h as i32)));
+        let u_camera = shader_camera(camera, self.period);
+        let uniforms = || {
+            vec![
+                Uniform::new("u_camera", u_camera),
+                Uniform::new("u_time", 0.0f32),
+                Uniform::new("u_zoom", 1.0f32),
+                Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
+                Uniform::new("u_zoom_velocity", 0.0f32),
+            ]
+        };
+        let (elem, pushed) = self.live.get_or_insert_with(|| {
+            let elem = PixelShaderElement::new(
+                self.shader.clone(),
+                area,
+                Some(vec![area]),
+                1.0,
+                uniforms(),
+                Kind::Unspecified,
+            );
+            (elem, u_camera)
+        });
+        // Both no-ops while the view holds still, so a static frame is undamaged.
+        elem.resize(area, Some(vec![area]));
+        if *pushed != u_camera {
+            elem.update_uniforms(uniforms());
+            *pushed = u_camera;
+        }
+        OutputRenderElements::Background(RescaleRenderElement::from_element(
+            elem.clone(),
+            Point::<i32, Physical>::from((0, 0)),
+            zoom,
+        ))
+    }
+
     /// Per-frame entry point. Bakes the resident coarsest-LOD cover (baked once,
     /// reused across pans) and a budgeted slice of sharp target-LOD chunks, then
     /// emits one `PixelSnapRescaleElement` per visible cell — the finest cached
     /// chunk covering it. Never blank: the coarsest cover always covers the
     /// viewport. Evicts over budget last, so chunks chosen for display this
     /// frame survive.
+    ///
+    /// Where a chunk index or origin over `viewport` would not be exact, the
+    /// shader draws live instead.
     pub fn render_elements(
         &mut self,
-        viewport: Rectangle<i32, Logical>,
+        viewport: Rectangle<f64, Logical>,
         renderer: &mut GlesRenderer,
         camera: Point<f64, Logical>,
         zoom: f64,
-    ) -> Vec<PixelSnapRescaleElement<TileShaderElement>> {
+    ) -> Vec<OutputRenderElements> {
         #[cfg(feature = "profile-with-tracy")]
         let _span = tracy_client::span!("ShaderChunkCache::render_elements");
 
@@ -333,6 +390,14 @@ impl ShaderChunkCache {
 
         let target_lod = pick_lod(zoom, self.n_lods());
         let coarsest = self.n_lods() - 1;
+
+        // A chunk origin, or its bake's apron corner, sits at most one coarsest
+        // chunk outside the viewport.
+        let coarsest_span = f64::from(self.chunk_canvas_size_at(coarsest));
+        if !exact_chunk_span(viewport, 2.0 * coarsest_span) {
+            self.pending = false;
+            return vec![self.live_element(viewport, camera, zoom)];
+        }
 
         #[cfg(feature = "profile-with-tracy")]
         {
@@ -435,12 +500,12 @@ impl ShaderChunkCache {
         // finest cached chunk covering it. The coarsest is always present, so
         // this never comes up empty. Stamp the chosen chunk so an intermediate
         // cover still on screen survives eviction.
-        let mut to_render: HashSet<(u32, i32, i32)> = HashSet::with_capacity(visible_target.len());
+        let mut to_render: HashSet<(u32, i64, i64)> = HashSet::with_capacity(visible_target.len());
         for (cx, cy) in &visible_target {
-            let canvas_x = cx * target_size;
-            let canvas_y = cy * target_size;
+            let canvas_x = cx * i64::from(target_size);
+            let canvas_y = cy * i64::from(target_size);
             for lod in target_lod..=coarsest {
-                let size = self.chunk_canvas_size_at(lod);
+                let size = i64::from(self.chunk_canvas_size_at(lod));
                 let lx = canvas_x.div_euclid(size);
                 let ly = canvas_y.div_euclid(size);
                 let key = (lod, lx, ly);
@@ -456,8 +521,7 @@ impl ShaderChunkCache {
 
         self.chunk_elements.retain(|key, _| to_render.contains(key));
 
-        let camera_i =
-            Point::<i32, Logical>::from((camera.x.round() as i32, camera.y.round() as i32));
+        let camera_whole = Point::<f64, Logical>::from((camera.x.round(), camera.y.round()));
 
         // Deterministic order: smaller LOD (sharp) first = topmost in smithay's
         // z-order, so the sharp target layer draws over the coarse cover.
@@ -468,9 +532,13 @@ impl ShaderChunkCache {
         for key in ordered {
             let (lod, cx, cy) = key;
             let chunk_size = self.chunk_canvas_size_at(lod);
+            // Camera-relative before it narrows.
             let origin = chunk_origin(cx, cy, chunk_size);
             let area = Rectangle::new(
-                Point::from((origin.x - camera_i.x, origin.y - camera_i.y)),
+                Point::from((
+                    rel_i32(origin.x - camera_whole.x),
+                    rel_i32(origin.y - camera_whole.y),
+                )),
                 Size::from((chunk_size, chunk_size)),
             );
             let opaque = vec![area];
@@ -496,10 +564,12 @@ impl ShaderChunkCache {
             // no-ops when unchanged, so a static frame produces no damage.
             elem.set_src(interior_src(chunk_size, self.bake_px));
             elem.resize(area, Some(opaque));
-            out.push(PixelSnapRescaleElement::from_element(
-                elem.clone(),
-                Point::<i32, Physical>::from((0, 0)),
-                zoom,
+            out.push(OutputRenderElements::TileBgChunk(
+                PixelSnapRescaleElement::from_element(
+                    elem.clone(),
+                    Point::<i32, Physical>::from((0, 0)),
+                    zoom,
+                ),
             ));
         }
 
@@ -518,7 +588,7 @@ impl ShaderChunkCache {
 /// `saturating_sub` its way to a permanent floor of 0, after which the budget
 /// stops being enforced at all.
 pub(crate) fn retain_lod_meta(
-    meta: &mut HashMap<(u32, i32, i32), ChunkMeta>,
+    meta: &mut HashMap<(u32, i64, i64), ChunkMeta>,
     keep_lod: u32,
 ) -> u64 {
     meta.retain(|(lod, _, _), _| *lod == keep_lod);
@@ -526,23 +596,26 @@ pub(crate) fn retain_lod_meta(
 }
 
 /// Top-left canvas position of chunk `(cx, cy)` at a given chunk span.
-pub(crate) fn chunk_origin(cx: i32, cy: i32, chunk_canvas_size: i32) -> Point<i32, Logical> {
-    Point::from((cx * chunk_canvas_size, cy * chunk_canvas_size))
+pub(crate) fn chunk_origin(cx: i64, cy: i64, chunk_canvas_size: i32) -> Point<f64, Logical> {
+    let size = f64::from(chunk_canvas_size);
+    Point::from((cx as f64 * size, cy as f64 * size))
 }
 
-/// Chunk indices `(cx, cy)` whose canvas rect intersects `viewport`. Infinite
-/// grid — no image bounds, no wrap. `div_euclid` handles negative canvas coords.
+/// Chunk indices `(cx, cy)` whose canvas rect intersects `viewport`, a whole
+/// rect inside the exact range (see [`exact_chunk_span`]). Infinite grid — no
+/// image bounds, no wrap. `div_euclid` handles negative canvas coords.
 pub(crate) fn visible_chunks(
-    viewport: Rectangle<i32, Logical>,
+    viewport: Rectangle<f64, Logical>,
     chunk_canvas_size: i32,
-) -> Vec<(i32, i32)> {
-    if chunk_canvas_size <= 0 || viewport.size.w <= 0 || viewport.size.h <= 0 {
+) -> Vec<(i64, i64)> {
+    if chunk_canvas_size <= 0 || viewport.size.w <= 0.0 || viewport.size.h <= 0.0 {
         return Vec::new();
     }
-    let cx_min = viewport.loc.x.div_euclid(chunk_canvas_size);
-    let cx_max = (viewport.loc.x + viewport.size.w - 1).div_euclid(chunk_canvas_size);
-    let cy_min = viewport.loc.y.div_euclid(chunk_canvas_size);
-    let cy_max = (viewport.loc.y + viewport.size.h - 1).div_euclid(chunk_canvas_size);
+    let index = |v: f64| v.div_euclid(f64::from(chunk_canvas_size)) as i64;
+    let cx_min = index(viewport.loc.x);
+    let cx_max = index(viewport.loc.x + viewport.size.w - 1.0);
+    let cy_min = index(viewport.loc.y);
+    let cy_max = index(viewport.loc.y + viewport.size.h - 1.0);
     let mut out =
         Vec::with_capacity(((cx_max - cx_min + 1) * (cy_max - cy_min + 1)).max(0) as usize);
     for cy in cy_min..=cy_max {
@@ -557,16 +630,16 @@ pub(crate) fn visible_chunks(
 mod tests {
     use super::*;
 
-    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
-        Rectangle::new(Point::from((x, y)), (w, h).into())
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<f64, Logical> {
+        Rectangle::new(Point::from((x, y)), (w, h).into()).to_f64()
     }
 
     #[test]
     fn chunk_origin_basic() {
-        assert_eq!(chunk_origin(0, 0, 1024), Point::from((0, 0)));
-        assert_eq!(chunk_origin(1, 0, 1024), Point::from((1024, 0)));
-        assert_eq!(chunk_origin(0, 1, 1024), Point::from((0, 1024)));
-        assert_eq!(chunk_origin(-1, -2, 1024), Point::from((-1024, -2048)));
+        assert_eq!(chunk_origin(0, 0, 1024), Point::from((0.0, 0.0)));
+        assert_eq!(chunk_origin(1, 0, 1024), Point::from((1024.0, 0.0)));
+        assert_eq!(chunk_origin(0, 1, 1024), Point::from((0.0, 1024.0)));
+        assert_eq!(chunk_origin(-1, -2, 1024), Point::from((-1024.0, -2048.0)));
     }
 
     #[test]
@@ -616,6 +689,44 @@ mod tests {
         assert!(visible_chunks(rect(0, 0, 100, 100), 0).is_empty());
     }
 
+    /// 2^53 - 2^21: a whole number of chunks at every LOD, as near the edge of
+    /// the exact range as a viewport and two coarsest chunks of margin allow.
+    const NEAR_LIMIT: f64 = 9_007_199_252_643_840.0;
+
+    /// Far out, past where an i32 index overflows and up to the edge of the
+    /// exact range, the visible chunks are the base chunks moved by whole
+    /// chunks, and each sits where its base chunk does against the viewport.
+    #[test]
+    fn far_chunks_are_the_base_chunks_translated() {
+        let base = rect(-300, 500, 802, 602);
+        let coarsest = BASE_CHUNK_CANVAS << (N_LODS - 1);
+        for size in [BASE_CHUNK_CANVAS, coarsest] {
+            let want = visible_chunks(base, size);
+            for shift in [3e12, -3e12, NEAR_LIMIT, -NEAR_LIMIT] {
+                let shift_chunks = (shift / f64::from(size)).round() as i64;
+                let d = shift_chunks as f64 * f64::from(size);
+                let far = Rectangle::new(base.loc + Point::from((d, -d)), base.size);
+                assert!(
+                    exact_chunk_span(far, 2.0 * f64::from(coarsest)),
+                    "test setup: {shift} is inside the exact range"
+                );
+                let got = visible_chunks(far, size);
+                let moved: Vec<_> = want
+                    .iter()
+                    .map(|&(cx, cy)| (cx + shift_chunks, cy - shift_chunks))
+                    .collect();
+                assert_eq!(got, moved, "size {size}, shift {shift}");
+                for (&(cx, cy), &(bx, by)) in got.iter().zip(&want) {
+                    assert_eq!(
+                        chunk_origin(cx, cy, size) - far.loc,
+                        chunk_origin(bx, by, size) - base.loc,
+                        "size {size}, shift {shift}"
+                    );
+                }
+            }
+        }
+    }
+
     fn meta(bytes: u64) -> ChunkMeta {
         ChunkMeta {
             bytes,
@@ -625,7 +736,7 @@ mod tests {
 
     #[test]
     fn retain_lod_meta_keeps_only_the_given_lod() {
-        let mut m: HashMap<(u32, i32, i32), ChunkMeta> = [
+        let mut m: HashMap<(u32, i64, i64), ChunkMeta> = [
             ((0, 0, 0), meta(100)),
             ((1, 0, 0), meta(200)),
             ((2, 0, 0), meta(300)),
@@ -638,7 +749,7 @@ mod tests {
 
     #[test]
     fn retain_lod_meta_returns_the_sum_of_what_survives() {
-        let mut m: HashMap<(u32, i32, i32), ChunkMeta> = [
+        let mut m: HashMap<(u32, i64, i64), ChunkMeta> = [
             ((0, 0, 0), meta(100)),
             ((2, 0, 0), meta(300)),
             ((2, 1, 0), meta(50)),
@@ -657,7 +768,7 @@ mod tests {
 
     #[test]
     fn retain_lod_meta_all_finer_than_keep_empties_the_map_and_returns_zero() {
-        let mut m: HashMap<(u32, i32, i32), ChunkMeta> =
+        let mut m: HashMap<(u32, i64, i64), ChunkMeta> =
             [((0, 0, 0), meta(100)), ((1, 0, 0), meta(200))]
                 .into_iter()
                 .collect();
@@ -668,7 +779,7 @@ mod tests {
 
     #[test]
     fn retain_lod_meta_empty_map_returns_zero() {
-        let mut m: HashMap<(u32, i32, i32), ChunkMeta> = HashMap::new();
+        let mut m: HashMap<(u32, i64, i64), ChunkMeta> = HashMap::new();
         assert_eq!(retain_lod_meta(&mut m, 0), 0);
     }
 }

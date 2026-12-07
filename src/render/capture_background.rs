@@ -25,6 +25,7 @@ use driftwm::canvas::{CanvasRect, rel_i32};
 use driftwm::config::BackgroundKind;
 
 use super::OutputRenderElements;
+use super::background::{shader_camera, tile_camera_period};
 use super::elements::TileShaderElement;
 
 /// Largest dimension of the gigapixel-TIFF coarse LOD decoded for a capture.
@@ -37,7 +38,11 @@ pub(crate) enum CaptureBackground {
     /// Transparent — `window` captures, fullscreen, or an unavailable background.
     None,
     /// Pixel shader (dot grid / custom / baked-chunk shader, rendered live).
-    Shader(GlesPixelProgram),
+    /// `period` as [`shader_camera`] takes it.
+    Shader {
+        shader: GlesPixelProgram,
+        period: Option<Size<f64, Logical>>,
+    },
     /// A texture tiled across the canvas (single image, or a gigapixel TIFF's
     /// coarse LOD). `tile_size` is the wrap period in canvas units.
     Tile {
@@ -107,11 +112,10 @@ impl CaptureBackground {
         tile_logical: Size<i32, Logical>,
         time: f32,
     ) -> Vec<OutputRenderElements> {
-        let cam = (tile_camera.x as f32, tile_camera.y as f32);
         let out_size = (tile_logical.w as f32, tile_logical.h as f32);
         match self {
             Self::None => vec![],
-            Self::Shader(shader) => {
+            Self::Shader { shader, period } => {
                 let area = Rectangle::from_size(tile_logical);
                 let elem = PixelShaderElement::new(
                     shader.clone(),
@@ -121,7 +125,7 @@ impl CaptureBackground {
                     // The live program still holds an output's last pushed
                     // velocity; a capture's canvas is still.
                     vec![
-                        Uniform::new("u_camera", cam),
+                        Uniform::new("u_camera", shader_camera(tile_camera, *period)),
                         Uniform::new("u_time", time),
                         Uniform::new("u_zoom", 1.0f32),
                         Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
@@ -141,6 +145,7 @@ impl CaptureBackground {
                 tile_size,
             } => {
                 let area = Rectangle::from_size(tile_logical);
+                let period = tile_camera_period(f64::from(tile_size.0), f64::from(tile_size.1));
                 let elem = TileShaderElement::new(
                     shader.clone(),
                     texture.clone(),
@@ -150,7 +155,7 @@ impl CaptureBackground {
                     Some(vec![area]),
                     1.0,
                     vec![
-                        Uniform::new("u_camera", cam),
+                        Uniform::new("u_camera", shader_camera(tile_camera, Some(period))),
                         Uniform::new("u_tile_size", *tile_size),
                         Uniform::new("u_output_size", out_size),
                     ],
@@ -176,7 +181,7 @@ impl CaptureBackground {
                     Some(vec![area]),
                     1.0,
                     vec![
-                        Uniform::new("u_camera", cam),
+                        Uniform::new("u_camera", shader_camera(tile_camera, None)),
                         Uniform::new("u_time", time),
                         Uniform::new("u_zoom", 1.0f32),
                         Uniform::new("u_output_size", out_size),
@@ -226,7 +231,10 @@ impl CaptureBackground {
 
 fn shader_bg(state: &crate::state::DriftWm) -> CaptureBackground {
     match state.render.background_shader.clone() {
-        Some(shader) => CaptureBackground::Shader(shader),
+        Some(shader) => CaptureBackground::Shader {
+            shader,
+            period: state.render.background_shader_period,
+        },
         None => CaptureBackground::None,
     }
 }

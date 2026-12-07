@@ -160,6 +160,14 @@ void main() {
   See `extras/wallpapers/dot_grid.glsl` for an example. Noise-based shaders
   using `floor()`/`fract()` internally are naturally resilient since the hash
   functions wrap.
+- **Far from the origin**: `u_camera` is a 32-bit float, which holds every
+  whole canvas pixel only up to 16,777,216 px from the origin. Past that it
+  moves in coarser and coarser steps (65,536 px at a trillion pixels out), so
+  a custom shader's pattern jumps in those steps instead of scrolling with the
+  windows, live or under `cache_shader`. The built-in dot grid (and an
+  unedited copy of `dot_grid.glsl`) and `tile` images stay in step with the
+  windows at any distance: driftwm knows how often they repeat and sends
+  `u_camera` reduced by that repeat.
 - **Animated shaders**: `u_time` gives seconds since compositor start, enabling
   time-driven animations. driftwm re-renders every frame when a shader uses
   `u_time`, unless `animate_fps` caps the rate.

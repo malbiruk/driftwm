@@ -14,6 +14,9 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexProgram, GlesTexture
 use smithay::backend::renderer::{ImportMem, Texture};
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size};
 
+use driftwm::canvas::rel_i32;
+
+use super::background::{shader_camera, tile_camera_period};
 use super::tile_chunks_tiff::{TiffSource, whole_lod};
 use super::tile_worker::{TileRequest, WorkerPool};
 use super::{PixelSnapRescaleElement, TileShaderElement};
@@ -69,7 +72,7 @@ pub struct BgChunkCache {
     /// served by [`fallback_texture`], so per-tile caching at that level would
     /// just duplicate VRAM.
     pub chunks: HashMap<(u32, i32, i32), GlesTexture>,
-    pub chunk_elements: HashMap<(u32, i32, i32, i32, i32), TileShaderElement>,
+    pub chunk_elements: HashMap<(u32, i32, i32, i64, i64), TileShaderElement>,
     /// Per-LOD chunk canvas span (canvas units per render chunk at that LOD).
     /// Adjacent ratios are integer powers of 2 — the coarser-LOD fallback's
     /// `canvas_x.div_euclid(try_size)` lookup needs an integer multiple, which
@@ -250,6 +253,13 @@ impl BgChunkCache {
         self.aggregations[lod as usize]
     }
 
+    /// Whether the per-tile chunks over `viewport` can be placed exactly: every
+    /// instance and chunk origin there lies within one image of the viewport.
+    fn exact_span(&self, viewport: Rectangle<f64, Logical>) -> bool {
+        let image = self.image_dims.0.max(self.image_dims.1);
+        exact_chunk_span(viewport, f64::from(image))
+    }
+
     /// Per-frame entry point: drain ready decodes onto the GPU, stamp LRU, then
     /// enqueue newly-needed visible tiles. At most `upload_budget` blobs upload
     /// per frame, capping render-thread GPU import time when workers burst
@@ -260,7 +270,7 @@ impl BgChunkCache {
     /// Returns the number of tiles uploaded this frame.
     pub fn ensure_visible_loaded(
         &mut self,
-        viewport: Rectangle<i32, Logical>,
+        viewport: Rectangle<f64, Logical>,
         renderer: &mut GlesRenderer,
         zoom: f64,
         upload_budget: usize,
@@ -275,6 +285,11 @@ impl BgChunkCache {
         let frame = self.frame_counter;
 
         let uploaded = self.drain_responses(renderer, upload_budget, frame);
+        // Out there only the fallback plane draws; see `chunk_render_elements`.
+        if !self.exact_span(viewport) {
+            self.evict_over_budget();
+            return uploaded;
+        }
 
         let target_lod = pick_lod(zoom, self.n_lods());
         let target_chunk_size = self.chunk_canvas_size_at(target_lod);
@@ -471,18 +486,36 @@ impl BgChunkCache {
     }
 }
 
+/// Every whole number up to this magnitude is exact in f64.
+const F64_WHOLE_LIMIT: f64 = 9_007_199_254_740_992.0;
+
+/// Whether every chunk index and origin over `viewport`, widened by `margin`
+/// canvas px on each side, is exact: the widened rect lies strictly inside
+/// [`F64_WHOLE_LIMIT`]. A chunk cache whose span this is not draws without its
+/// chunks instead. False for a non-finite rect.
+pub(crate) fn exact_chunk_span(viewport: Rectangle<f64, Logical>, margin: f64) -> bool {
+    [
+        viewport.loc.x - margin,
+        viewport.loc.y - margin,
+        viewport.loc.x + viewport.size.w + margin,
+        viewport.loc.y + viewport.size.h + margin,
+    ]
+    .iter()
+    .all(|edge| edge.abs() < F64_WHOLE_LIMIT)
+}
+
 /// Returns evicted keys; caller drops them from the parallel texture map.
 /// Split out as a pure function so the LRU math is unit-testable without GLES.
-pub(crate) fn evict_lru_to_budget(
-    meta: &mut HashMap<(u32, i32, i32), ChunkMeta>,
+pub(crate) fn evict_lru_to_budget<K: Copy + Eq + std::hash::Hash>(
+    meta: &mut HashMap<K, ChunkMeta>,
     vram_bytes: &mut u64,
     budget: u64,
-) -> Vec<(u32, i32, i32)> {
+) -> Vec<K> {
     let mut evicted = Vec::new();
     if *vram_bytes <= budget {
         return evicted;
     }
-    let mut by_age: Vec<((u32, i32, i32), u64)> = meta
+    let mut by_age: Vec<(K, u64)> = meta
         .iter()
         .map(|(k, m)| (*k, m.last_touched_frame))
         .collect();
@@ -596,21 +629,23 @@ pub(crate) fn compute_aggregations(raw_sizes: &[i32], target: i32, lod0_target: 
 /// Integer `k` offsets along one axis such that image instance `k` overlaps
 /// the viewport span `[viewport_min, viewport_max)`. Returns an exclusive
 /// range; iterate it to enumerate visible instances. Empty viewport → empty.
+/// Whole inputs inside the exact range (see [`exact_chunk_span`]).
 pub(crate) fn compute_k_range(
-    viewport_min: i32,
-    viewport_max: i32,
-    image_origin: i32,
+    viewport_min: f64,
+    viewport_max: f64,
+    image_origin: f64,
     image_size: i32,
-) -> Range<i32> {
+) -> Range<i64> {
     if viewport_max <= viewport_min || image_size <= 0 {
         return 0..0;
     }
+    let size = f64::from(image_size);
     // Half-open viewport [viewport_min, viewport_max). Instance `k` occupies
     // `[image_origin + k*size, image_origin + (k+1)*size)`. `div_euclid` rounds
     // toward -inf, so at the exact boundary `viewport_min = image_origin + k*size`
     // it returns `k` (the instance starting at the boundary), not `k-1`.
-    let k_min = (viewport_min - image_origin).div_euclid(image_size);
-    let k_max = (viewport_max - 1 - image_origin).div_euclid(image_size);
+    let k_min = (viewport_min - image_origin).div_euclid(size) as i64;
+    let k_max = (viewport_max - 1.0 - image_origin).div_euclid(size) as i64;
     k_min..(k_max + 1)
 }
 
@@ -619,24 +654,25 @@ pub(crate) fn compute_k_range(
 /// past the image edge are not emitted (the calling visibility query covers
 /// past-edge regions with neighbor instances at different `k` offsets).
 pub(crate) fn chunks_intersecting(
-    viewport: Rectangle<i32, Logical>,
-    instance_origin: Point<i32, Logical>,
+    viewport: Rectangle<f64, Logical>,
+    instance_origin: Point<f64, Logical>,
     chunk_canvas_size: i32,
     image_dims: (u32, u32),
 ) -> Vec<(i32, i32)> {
     if chunk_canvas_size <= 0 {
         return Vec::new();
     }
-    let img_w = image_dims.0 as i32;
-    let img_h = image_dims.1 as i32;
+    let img_w = f64::from(image_dims.0);
+    let img_h = f64::from(image_dims.1);
 
+    // Relative to the instance, so small whatever the viewport's distance.
     let rel_min_x = viewport.loc.x - instance_origin.x;
     let rel_min_y = viewport.loc.y - instance_origin.y;
     let rel_max_x = rel_min_x + viewport.size.w;
     let rel_max_y = rel_min_y + viewport.size.h;
 
-    let clip_min_x = rel_min_x.max(0);
-    let clip_min_y = rel_min_y.max(0);
+    let clip_min_x = rel_min_x.max(0.0);
+    let clip_min_y = rel_min_y.max(0.0);
     let clip_max_x = rel_max_x.min(img_w);
     let clip_max_y = rel_max_y.min(img_h);
 
@@ -644,10 +680,11 @@ pub(crate) fn chunks_intersecting(
         return Vec::new();
     }
 
-    let cx_min = clip_min_x / chunk_canvas_size;
-    let cx_max = (clip_max_x - 1) / chunk_canvas_size;
-    let cy_min = clip_min_y / chunk_canvas_size;
-    let cy_max = (clip_max_y - 1) / chunk_canvas_size;
+    let size = f64::from(chunk_canvas_size);
+    let cx_min = (clip_min_x / size).floor() as i32;
+    let cx_max = ((clip_max_x - 1.0) / size).floor() as i32;
+    let cy_min = (clip_min_y / size).floor() as i32;
+    let cy_max = ((clip_max_y - 1.0) / size).floor() as i32;
 
     let mut chunks = Vec::with_capacity(((cx_max - cx_min + 1) * (cy_max - cy_min + 1)) as usize);
     for cy in cy_min..=cy_max {
@@ -658,20 +695,32 @@ pub(crate) fn chunks_intersecting(
     chunks
 }
 
+/// Top-left canvas position of image instance `(kx, ky)`.
+fn instance_origin(
+    kx: i64,
+    ky: i64,
+    image_position: Point<i32, Logical>,
+    image_dims: (u32, u32),
+) -> Point<f64, Logical> {
+    Point::from((
+        f64::from(image_position.x) + kx as f64 * f64::from(image_dims.0),
+        f64::from(image_position.y) + ky as f64 * f64::from(image_dims.1),
+    ))
+}
+
 /// Top-left canvas position of chunk `(cx, cy)` of image instance `(kx, ky)`.
 pub(crate) fn chunk_canvas_origin(
     cx: i32,
     cy: i32,
-    kx: i32,
-    ky: i32,
+    kx: i64,
+    ky: i64,
     image_position: Point<i32, Logical>,
     image_dims: (u32, u32),
     chunk_canvas_size: i32,
-) -> Point<i32, Logical> {
-    Point::from((
-        image_position.x + kx * image_dims.0 as i32 + cx * chunk_canvas_size,
-        image_position.y + ky * image_dims.1 as i32 + cy * chunk_canvas_size,
-    ))
+) -> Point<f64, Logical> {
+    let chunk = f64::from(chunk_canvas_size);
+    instance_origin(kx, ky, image_position, image_dims)
+        + Point::from((f64::from(cx) * chunk, f64::from(cy) * chunk))
 }
 
 /// Per-frame visibility + element create/reuse. Emits cached per-tile fine
@@ -685,9 +734,12 @@ pub(crate) fn chunk_canvas_origin(
 /// * All chunks share a `(0, 0)` rounding anchor in `PixelSnapRescaleElement`
 ///   so adjacent chunks meet at pixel-consistent edges at fractional zoom —
 ///   actual position lives in the inner element's `area`.
+///
+/// Where per-tile placement would not be exact (`BgChunkCache::exact_span`),
+/// only the fallback plane draws.
 pub fn chunk_render_elements(
     cache: &mut BgChunkCache,
-    viewport: Rectangle<i32, Logical>,
+    viewport: Rectangle<f64, Logical>,
     camera: Point<f64, Logical>,
     zoom: f64,
 ) -> Vec<PixelSnapRescaleElement<TileShaderElement>> {
@@ -722,8 +774,8 @@ pub fn chunk_render_elements(
 
     // Per-tile resolve only across LODs strictly finer than coarsest — the
     // coarsest LOD is the fallback plane, no per-tile cache there.
-    let mut to_render: HashSet<(u32, i32, i32, i32, i32)> = HashSet::new();
-    if target_lod < coarsest {
+    let mut to_render: HashSet<(u32, i32, i32, i64, i64)> = HashSet::new();
+    if target_lod < coarsest && cache.exact_span(viewport) {
         let target_chunk_size = cache.chunk_canvas_size_at(target_lod);
         let visible_target = visibility_query(
             viewport,
@@ -753,7 +805,15 @@ pub fn chunk_render_elements(
         .chunk_elements
         .retain(|key, _| to_render.contains(key));
 
-    let camera_i = Point::<i32, Logical>::from((camera.x.round() as i32, camera.y.round() as i32));
+    let camera_whole = Point::<f64, Logical>::from((camera.x.round(), camera.y.round()));
+    // Camera-relative before it narrows, so exact at any distance the cache
+    // draws chunks at.
+    let relative = |canvas: Point<f64, Logical>| {
+        Point::<i32, Logical>::from((
+            rel_i32(canvas.x - camera_whole.x),
+            rel_i32(canvas.y - camera_whole.y),
+        ))
+    };
     let image_dims = cache.image_dims;
     let image_position = cache.image_position;
 
@@ -774,10 +834,7 @@ pub fn chunk_render_elements(
         let (chunk_w, chunk_h) = chunk_actual_size(cx, cy, image_dims, chunk_size);
         let canvas_origin =
             chunk_canvas_origin(cx, cy, kx, ky, image_position, image_dims, chunk_size);
-        let area = Rectangle::new(
-            Point::from((canvas_origin.x - camera_i.x, canvas_origin.y - camera_i.y)),
-            Size::from((chunk_w, chunk_h)),
-        );
+        let area = Rectangle::new(relative(canvas_origin), Size::from((chunk_w, chunk_h)));
         let opaque = vec![area];
 
         // Resolve loop above only inserts keys whose `chunks` entry exists.
@@ -798,7 +855,7 @@ pub fn chunk_render_elements(
             )
         });
         // Idempotent when `area` is unchanged — no commit bump, no damage.
-        // `camera_i` is integer-rounded so sub-pixel camera drift (<= 0.5
+        // `camera_whole` is integer-rounded so sub-pixel camera drift (<= 0.5
         // logical px) produces the same `area` and the same no-damage path.
         elem.resize(area, Some(opaque));
         out.push(PixelSnapRescaleElement::from_element(
@@ -811,15 +868,13 @@ pub fn chunk_render_elements(
     // Single fallback element via `tile_bg.glsl` — the shader handles wrap
     // via modulo sampling, so the cost is constant regardless of how many
     // image instances the viewport spans.
-    let canvas_w = viewport.size.w.max(1);
-    let canvas_h = viewport.size.h.max(1);
-    let fallback_area = Rectangle::new(
-        Point::<i32, Logical>::from((viewport.loc.x - camera_i.x, viewport.loc.y - camera_i.y)),
-        Size::from((canvas_w, canvas_h)),
-    );
+    let canvas_w = (viewport.size.w as i32).max(1);
+    let canvas_h = (viewport.size.h as i32).max(1);
+    let fallback_area = Rectangle::new(relative(viewport.loc), Size::from((canvas_w, canvas_h)));
     let fallback_opaque = vec![fallback_area];
+    let period = tile_camera_period(f64::from(image_dims.0), f64::from(image_dims.1));
     let fallback_uniforms = vec![
-        Uniform::new("u_camera", (camera.x as f32, camera.y as f32)),
+        Uniform::new("u_camera", shader_camera(camera, Some(period))),
         Uniform::new("u_tile_size", (image_dims.0 as f32, image_dims.1 as f32)),
         Uniform::new("u_output_size", (canvas_w as f32, canvas_h as f32)),
     ];
@@ -870,36 +925,32 @@ pub(crate) fn chunk_actual_size(
     (w, h)
 }
 
-/// All visible `(cx, cy, kx, ky)` keys for the given viewport.
+/// All visible `(cx, cy, kx, ky)` keys for the given viewport, which lies
+/// inside the exact range (see [`exact_chunk_span`]).
 pub(crate) fn visibility_query(
-    viewport: Rectangle<i32, Logical>,
+    viewport: Rectangle<f64, Logical>,
     image_position: Point<i32, Logical>,
     image_dims: (u32, u32),
     chunk_canvas_size: i32,
-) -> Vec<(i32, i32, i32, i32)> {
-    let img_w = image_dims.0 as i32;
-    let img_h = image_dims.1 as i32;
+) -> Vec<(i32, i32, i64, i64)> {
     let kx_range = compute_k_range(
         viewport.loc.x,
         viewport.loc.x + viewport.size.w,
-        image_position.x,
-        img_w,
+        f64::from(image_position.x),
+        image_dims.0 as i32,
     );
     let ky_range = compute_k_range(
         viewport.loc.y,
         viewport.loc.y + viewport.size.h,
-        image_position.y,
-        img_h,
+        f64::from(image_position.y),
+        image_dims.1 as i32,
     );
 
     let mut out = Vec::new();
     for ky in ky_range {
         for kx in kx_range.clone() {
-            let instance_origin =
-                Point::from((image_position.x + kx * img_w, image_position.y + ky * img_h));
-            for (cx, cy) in
-                chunks_intersecting(viewport, instance_origin, chunk_canvas_size, image_dims)
-            {
+            let origin = instance_origin(kx, ky, image_position, image_dims);
+            for (cx, cy) in chunks_intersecting(viewport, origin, chunk_canvas_size, image_dims) {
                 out.push((cx, cy, kx, ky));
             }
         }
@@ -911,56 +962,56 @@ pub(crate) fn visibility_query(
 mod tests {
     use super::*;
 
-    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
-        Rectangle::new(Point::from((x, y)), (w, h).into())
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<f64, Logical> {
+        Rectangle::new(Point::from((x, y)), (w, h).into()).to_f64()
     }
 
     #[test]
     fn k_range_single_instance_at_origin() {
-        assert_eq!(compute_k_range(0, 100, 0, 200), 0..1);
+        assert_eq!(compute_k_range(0.0, 100.0, 0.0, 200), 0..1);
     }
 
     #[test]
     fn k_range_spans_two_instances() {
-        assert_eq!(compute_k_range(150, 250, 0, 200), 0..2);
+        assert_eq!(compute_k_range(150.0, 250.0, 0.0, 200), 0..2);
     }
 
     #[test]
     fn k_range_negative_offset() {
-        assert_eq!(compute_k_range(-50, 50, 0, 200), -1..1);
+        assert_eq!(compute_k_range(-50.0, 50.0, 0.0, 200), -1..1);
     }
 
     #[test]
     fn k_range_with_image_origin() {
-        assert_eq!(compute_k_range(50, 350, 100, 200), -1..2);
+        assert_eq!(compute_k_range(50.0, 350.0, 100.0, 200), -1..2);
     }
 
     #[test]
     fn k_range_with_negative_image_origin() {
         // image_origin = -100 → instance k=0 spans [-100, 100). Viewport [-50, 50)
         // sits entirely in k=0. div_euclid handles the negative origin correctly.
-        assert_eq!(compute_k_range(-50, 50, -100, 200), 0..1);
+        assert_eq!(compute_k_range(-50.0, 50.0, -100.0, 200), 0..1);
         // Viewport [-150, -50) overlaps k=-1 [-300, -100) and k=0 [-100, 100).
-        assert_eq!(compute_k_range(-150, -50, -100, 200), -1..1);
+        assert_eq!(compute_k_range(-150.0, -50.0, -100.0, 200), -1..1);
     }
 
     #[test]
     fn k_range_empty_viewport() {
-        assert_eq!(compute_k_range(100, 100, 0, 200), 0..0);
-        assert_eq!(compute_k_range(100, 50, 0, 200), 0..0);
+        assert_eq!(compute_k_range(100.0, 100.0, 0.0, 200), 0..0);
+        assert_eq!(compute_k_range(100.0, 50.0, 0.0, 200), 0..0);
     }
 
     #[test]
     fn k_range_exact_boundary() {
-        assert_eq!(compute_k_range(0, 200, 0, 200), 0..1);
-        assert_eq!(compute_k_range(200, 400, 0, 200), 1..2);
+        assert_eq!(compute_k_range(0.0, 200.0, 0.0, 200), 0..1);
+        assert_eq!(compute_k_range(200.0, 400.0, 0.0, 200), 1..2);
     }
 
     #[test]
     fn chunks_intersecting_inside_single_chunk() {
         let chunks = chunks_intersecting(
             rect(100, 100, 100, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -971,7 +1022,7 @@ mod tests {
     fn chunks_intersecting_spans_horizontal_pair() {
         let chunks = chunks_intersecting(
             rect(1000, 100, 100, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -982,7 +1033,7 @@ mod tests {
     fn chunks_intersecting_spans_2x2() {
         let chunks = chunks_intersecting(
             rect(1000, 1000, 100, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -993,7 +1044,7 @@ mod tests {
     fn chunks_intersecting_clips_past_image_edge() {
         let chunks = chunks_intersecting(
             rect(1500, 0, 1000, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -1004,7 +1055,7 @@ mod tests {
     fn chunks_intersecting_viewport_entirely_past_image() {
         let chunks = chunks_intersecting(
             rect(3000, 0, 100, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -1015,7 +1066,7 @@ mod tests {
     fn chunks_intersecting_with_instance_origin() {
         let chunks = chunks_intersecting(
             rect(1100, 100, 100, 100),
-            Point::from((1000, 0)),
+            Point::from((1000.0, 0.0)),
             1024,
             (2048, 2048),
         );
@@ -1026,7 +1077,7 @@ mod tests {
     fn chunks_intersecting_partial_edge_chunk() {
         let chunks = chunks_intersecting(
             rect(1200, 100, 100, 100),
-            Point::from((0, 0)),
+            Point::from((0.0, 0.0)),
             1024,
             (1500, 1500),
         );
@@ -1037,15 +1088,15 @@ mod tests {
     fn chunk_canvas_origin_basic() {
         assert_eq!(
             chunk_canvas_origin(0, 0, 0, 0, Point::from((0, 0)), (2048, 2048), 1024),
-            Point::from((0, 0))
+            Point::from((0.0, 0.0))
         );
         assert_eq!(
             chunk_canvas_origin(1, 0, 0, 0, Point::from((0, 0)), (2048, 2048), 1024),
-            Point::from((1024, 0))
+            Point::from((1024.0, 0.0))
         );
         assert_eq!(
             chunk_canvas_origin(0, 1, 0, 0, Point::from((0, 0)), (2048, 2048), 1024),
-            Point::from((0, 1024))
+            Point::from((0.0, 1024.0))
         );
     }
 
@@ -1053,7 +1104,7 @@ mod tests {
     fn chunk_canvas_origin_with_image_position() {
         assert_eq!(
             chunk_canvas_origin(1, 1, 0, 0, Point::from((500, 500)), (2048, 2048), 1024),
-            Point::from((1524, 1524))
+            Point::from((1524.0, 1524.0))
         );
     }
 
@@ -1061,11 +1112,11 @@ mod tests {
     fn chunk_canvas_origin_with_wrap_offset() {
         assert_eq!(
             chunk_canvas_origin(0, 0, 1, 0, Point::from((0, 0)), (2048, 2048), 1024),
-            Point::from((2048, 0))
+            Point::from((2048.0, 0.0))
         );
         assert_eq!(
             chunk_canvas_origin(0, 0, -1, 0, Point::from((0, 0)), (2048, 2048), 1024),
-            Point::from((-2048, 0))
+            Point::from((-2048.0, 0.0))
         );
     }
 
@@ -1358,6 +1409,66 @@ mod tests {
         // Only LOD 0 present (tiny single-page TIFF): no panic, aggregates by
         // lod0_target.
         assert_eq!(compute_aggregations(&[256], 2048, 1024), vec![4]);
+    }
+
+    /// Past the exact range, or with a non-finite edge, a chunk cache draws
+    /// without its chunks; the margin counts toward the range.
+    #[test]
+    fn a_chunk_span_past_the_exact_range_is_not_exact() {
+        let at = |x: f64, y: f64| Rectangle::new(Point::from((x, y)), Size::from((802.0, 602.0)));
+        let limit = 2f64.powi(53);
+        assert!(exact_chunk_span(at(0.0, 0.0), 0.0));
+        assert!(exact_chunk_span(at(-3e12, 3e12), 262_144.0));
+        assert!(exact_chunk_span(at(limit - 803.0, 1.0 - limit), 0.0));
+        // The far edge reaches the limit.
+        assert!(!exact_chunk_span(at(limit - 802.0, 0.0), 0.0));
+        assert!(!exact_chunk_span(at(0.0, -limit), 0.0));
+        assert!(!exact_chunk_span(at(limit - 2000.0, 0.0), 2000.0));
+        for far in [1e17, -1e17, 1e24, -1e24, f64::MAX] {
+            assert!(!exact_chunk_span(at(far, 0.0), 0.0), "{far}");
+            assert!(!exact_chunk_span(at(0.0, far), 0.0), "{far}");
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!exact_chunk_span(at(bad, 0.0), 0.0), "{bad}");
+        }
+    }
+
+    /// Far out, past where an i32 instance index overflows and up to the edge
+    /// of the exact range, the visible tiles are the base tiles on instances
+    /// moved by whole images, each placed where its base tile is against the
+    /// viewport.
+    #[test]
+    fn far_tiles_are_the_base_tiles_on_translated_instances() {
+        let image_position = Point::from((-1024, -768));
+        let dims = (2048, 1536);
+        let base = rect(-300, 500, 802, 602);
+        let want = visibility_query(base, image_position, dims, 1024);
+        assert!(!want.is_empty());
+        // 2^53 less a few images: whole images on both axes, the viewport plus
+        // one image of margin still inside the exact range.
+        let near_limit = 2f64.powi(53) - 3.0 * 2048.0 * 1536.0;
+        for (shift_x, shift_y) in [(3e12, -3e12), (-near_limit, near_limit)] {
+            let kx = (shift_x / 2048.0).round() as i64;
+            let ky = (shift_y / 1536.0).round() as i64;
+            let d = Point::from((kx as f64 * 2048.0, ky as f64 * 1536.0));
+            let far = Rectangle::new(base.loc + d, base.size);
+            assert!(
+                exact_chunk_span(far, 2048.0),
+                "test setup: ({shift_x}, {shift_y}) is inside the exact range"
+            );
+            let got = visibility_query(far, image_position, dims, 1024);
+            let moved: Vec<_> = want
+                .iter()
+                .map(|&(cx, cy, x, y)| (cx, cy, x + kx, y + ky))
+                .collect();
+            assert_eq!(got, moved, "({shift_x}, {shift_y})");
+            for (&(cx, cy, x, y), &(bcx, bcy, bx, by)) in got.iter().zip(&want) {
+                assert_eq!(
+                    chunk_canvas_origin(cx, cy, x, y, image_position, dims, 1024) - far.loc,
+                    chunk_canvas_origin(bcx, bcy, bx, by, image_position, dims, 1024) - base.loc,
+                );
+            }
+        }
     }
 
     #[test]
