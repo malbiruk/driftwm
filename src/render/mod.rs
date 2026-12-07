@@ -133,15 +133,12 @@ struct Picture {
 }
 
 /// The surface origin a window's elements are built at, pre-zoom and relative
-/// to the view, and the transform that carries them to its picture. Every
-/// window the live frame or a capture draws, and the frost that follows it,
-/// is placed here before its position turns into i32 pixels.
+/// to the view, and the transform that carries them to its picture. Placed
+/// here before the position turns into i32 pixels.
 ///
-/// Built at the destination whenever that fits. A destination too far for
-/// that is swapped for the whole px nearest the picture: the picture lands
-/// where the far destination would have put it, on the pixels a destination
-/// close by would. `None` when what would be built does not fit either, and
-/// nothing of the window can reach the output.
+/// Built at the destination when that fits; otherwise at the whole px nearest
+/// the picture, which lands the picture where the far destination would have.
+/// `None` when neither fits, so nothing of the window can reach the output.
 fn drawn_placement(
     render_loc: Point<f64, Logical>,
     geom_loc: Point<i32, Logical>,

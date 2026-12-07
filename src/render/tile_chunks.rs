@@ -695,7 +695,6 @@ pub(crate) fn chunks_intersecting(
     chunks
 }
 
-/// Top-left canvas position of image instance `(kx, ky)`.
 fn instance_origin(
     kx: i64,
     ky: i64,

@@ -83,10 +83,9 @@ impl PointerGrab<DriftWm> for PanGrab {
         // A cursor that kept its screen spot (a camera or zoom tick's own warp,
         // or a push against the clamp) is no drag, and even a zero pan would end
         // whatever animation is running.
-        // Far out the cursor's canvas position rounds twice between two
-        // reads, once where this grab re-placed it and once in the warp, each
-        // by up to half a grid step at its own position. At a zoom of at most
-        // 1 that is at most one step in screen px, and in range it stays
+        // Far out the cursor's canvas position rounds twice between two reads
+        // (this grab's re-place and the warp), half a grid step each, so at a
+        // zoom of at most 1 up to one step in screen px; in range that stays
         // below WARP_NOISE.
         let noise = |now: f64, before: f64| WARP_NOISE.max(grid_step(now.abs().max(before.abs())));
         let held_still = screen_delta.x.abs()

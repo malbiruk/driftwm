@@ -298,8 +298,8 @@ mod tests {
     }
 
     /// A position past the i32 range, and its negative, survive the file
-    /// exactly; an entry with today's small numbers keeps its exact text, and
-    /// that text reads back as the same entry.
+    /// exactly; an entry with small numbers keeps its exact text, and that
+    /// text reads back as the same entry.
     #[test]
     fn positions_round_trip_far_past_i32_and_small_ones_keep_their_text() {
         let tmp = TempDir::new();

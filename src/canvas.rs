@@ -220,20 +220,16 @@ pub fn screen_space_origin(
     ScreenPos(focus_loc - (canvas.0 - screen.0))
 }
 
-/// The canvas range `msg camera` and bookmarks may point the view at, whether
-/// set, restored or seeded by the config, whose navigation anchors are held to
-/// it too. Navigating to a window can take the view a little further, up to
-/// the windows' [`POSITION_LIMIT`], which a restored camera is checked against.
-/// Hand motion is not capped.
+/// The canvas range `msg camera`, bookmarks and the config's navigation anchors
+/// may point the view at. Hand motion is not capped, and navigating to a window
+/// can go up to [`POSITION_LIMIT`], which a restored camera is checked against.
 pub const CAMERA_LIMIT: f64 = 9e15;
 
-/// The canvas range a typed or restored window position may lie in: `msg
-/// move`, a screenshot region, a window rule's `position`, a restored session
-/// entry. The camera's range plus headroom, so a window placed beside one at
-/// the camera's edge still survives a restore, and just under 2^53, so every
-/// whole pixel inside it is an exact f64 and a position typed or restored lands
-/// on exactly that pixel. A window moved by hand past it is saved where it is
-/// and dropped at the next restore.
+/// The canvas range a typed or restored window position may lie in. The
+/// camera's range plus headroom, so a window beside one at the camera's edge
+/// survives a restore, and just under 2^53, so every whole pixel in it is an
+/// exact f64. A window moved by hand past it is saved where it is and dropped at
+/// the next restore.
 pub const POSITION_LIMIT: i64 = 9_007_000_000_000_000;
 
 /// The rule-space core: the centre, Y-up, of a rect whose top-left is
@@ -402,7 +398,6 @@ pub fn rule_to_content(x: i64, y: i64, size: Size<i32, Logical>, chrome: Chrome)
     chrome.content_loc(rule_to_internal(x, y, chrome.frame_size(size)))
 }
 
-/// An i64 back into i32, saturating at its ends.
 fn saturate_i32(v: i64) -> i32 {
     v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }

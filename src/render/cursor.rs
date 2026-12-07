@@ -162,16 +162,12 @@ fn build_pointer_elements(
     result
 }
 
-/// Whether a cursor element at `p` can be handed to smithay. Past
-/// [`REL_I32_BOUND`] the pointer is far off this output's view, on another
-/// output, so it draws nothing here, and smithay's i32 sums with the element's
-/// size would overflow.
+/// Past [`REL_I32_BOUND`] the pointer is on another output and draws nothing
+/// here; smithay's i32 sums with the element's size would overflow.
 fn placeable(p: Point<f64, Physical>) -> bool {
     p.x.abs() <= REL_I32_BOUND && p.y.abs() <= REL_I32_BOUND
 }
 
-/// `p` as the whole physical point smithay places a surface element at, if
-/// [`placeable`].
 fn element_loc(p: Point<f64, Physical>) -> Option<Point<i32, Physical>> {
     placeable(p).then(|| Point::from((p.x as i32, p.y as i32)))
 }

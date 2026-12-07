@@ -55,12 +55,12 @@ pub(super) fn tile_camera_period(w: f64, h: f64) -> Size<f64, Logical> {
 }
 
 /// The `u_camera` a background shader gets for `camera`, or for a chunk's or a
-/// capture tile's canvas origin. Up to [`F32_WHOLE_LIMIT`] on an axis it is the
-/// raw value: exact for every whole camera, and what those frames have always
-/// been drawn with. Past it, where f32 no longer holds every whole pixel, a
-/// shader whose `period` is known gets the camera reduced modulo the period in
-/// f64, so its pattern keeps its phase against the windows at any distance;
-/// any other shader gets the raw value and coarsens.
+/// capture tile's canvas origin. Up to [`F32_WHOLE_LIMIT`] on an axis it is
+/// the raw value, exact for every whole camera. Past it, where f32 no longer
+/// holds every whole pixel, a shader whose `period` is known gets the camera
+/// reduced modulo the period in f64, so its pattern keeps its phase against
+/// the windows at any distance; any other shader gets the raw value and
+/// coarsens.
 pub(super) fn shader_camera(
     camera: Point<f64, Logical>,
     period: Option<Size<f64, Logical>>,
@@ -1331,8 +1331,7 @@ mod tests {
         shader_camera(Point::from((camera_x, 0.0)), period).0
     }
 
-    /// Up to the f32 whole-number limit the upload is the raw camera, the
-    /// value those frames have always been drawn with.
+    /// Up to the f32 whole-number limit the upload is the raw camera.
     #[test]
     fn a_camera_within_the_f32_whole_range_uploads_raw() {
         for v in [

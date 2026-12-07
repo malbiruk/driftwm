@@ -945,7 +945,7 @@ mod tests {
         roundtrip(&state);
     }
 
-    /// Today's small positions keep the exact text the docs show.
+    /// Small positions keep the exact text the docs show.
     #[test]
     fn small_positions_keep_their_wire_text() {
         assert_eq!(
