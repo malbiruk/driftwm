@@ -1,19 +1,29 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # Sets up a machine for the rig's real-hardware target (`dev/rig/rig --hw`):
 # a test user that runs the build under test on a spare virtual terminal,
 # the unit that starts it there, and the sudo rules that let one user drive
-# it. Fedora only. Every file it installs is written from this script, so
-# reading it shows all of them; `plan` prints them and changes nothing.
+# it. Every file it installs is written from this script, so reading it
+# shows all of them; `plan` prints them and changes nothing.
+#
+# The machine needs systemd 258 or newer with logind and virtual terminals,
+# a `login` PAM service that runs pam_systemd, sudo (the original
+# implementation) and a merged /usr. `plan` and `install` check the
+# commands the setup runs, the paths its files name, the merged /usr and
+# systemd's version. It has been run on Fedora.
 #
 # It runs as root, and a checkout is writable by its user, so never run it
 # from there. Copy it, read the copy, run the copy:
 #
 #   sudo install -o root -g root -m 0755 dev/rig/hw-setup /usr/local/sbin/driftwm-rig-setup
 #   less /usr/local/sbin/driftwm-rig-setup
-#   sudo driftwm-rig-setup install --for "$USER"
+#   sudo /usr/local/sbin/driftwm-rig-setup install --for "$USER"
 #
 # dev/docs/rig.md has the rest.
 set -euo pipefail
+# The setup runs the system's commands only: sudo without secure_path, and
+# su without -, hand it the caller's PATH. The -p above keeps the caller's
+# BASH_ENV and exported functions out of this shell.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 RIG_USER=driftrig
 RIG_HOME=/var/lib/driftwm-rig
@@ -33,9 +43,14 @@ WATCH_UNIT_FILE=/etc/systemd/system/$WATCH_UNIT
 SUDOERS=/etc/sudoers.d/driftwm-rig
 COPY=/usr/local/sbin/driftwm-rig-setup
 FCONTEXT="$BIN_DIR(/.*)?"
-SETUP_PACKAGES=(shadow-utils sudo acl kbd procps-ng util-linux systemd)
-SELINUX_PACKAGES=(libselinux-utils policycoreutils)
-RUN_PACKAGES=(grim alacritty foot jq python3-pytest iproute)
+# What the setup, its helpers and remove run by name. GNU coreutils, sed,
+# awk, grep and getent are taken as given.
+COMMANDS=(useradd usermod userdel sudo visudo runuser setfacl getfacl cmp find timeout chvt
+    pgrep pkill setpriv logger ipcs ipcrm systemctl loginctl busctl systemd-analyze)
+SELINUX_COMMANDS=(matchpathcon restorecon)
+# Named by full path in what gets installed, and in the commands hw.bash
+# runs through the sudo rules.
+NAMED_PATHS=(/usr/bin/systemctl /usr/bin/kill /usr/bin/find /usr/bin/flock /usr/sbin/nologin)
 
 PLAN=0
 FOR=
@@ -62,8 +77,14 @@ usage: hw-setup plan --for USER [--vt N] [--max-run SPAN]
   remove    take all of it away again, and this copy of the script last
             when nothing is left
 
-Run install and remove as root from a root-owned copy (see the top of this
-file); dev/docs/rig.md has the rest.
+The machine needs systemd 258 or newer with logind and virtual terminals,
+a login PAM service that runs pam_systemd, sudo (the original
+implementation) and a merged /usr. plan and install check the commands the
+setup runs, the paths its files name, the merged /usr and systemd's
+version, not the rest. It has been run on Fedora.
+
+Run it as root only from a root-owned copy (see the top of this file);
+dev/docs/rig.md has the rest.
 EOF
 }
 
@@ -463,10 +484,27 @@ EOF
 
 check_root() {
     ((EUID == 0)) || die "$COMMAND needs root: sudo $COPY $COMMAND ..."
-    local id
-    id=$(. /etc/os-release && echo "${ID-}")
-    [[ $id == fedora ]] || die "Fedora only (this is ${id:-an unknown system})"
     check_self
+}
+
+# os-release KEY: its value. Read, not sourced, so an odd file can neither
+# run anything nor end the script.
+os_release() {
+    local f
+    for f in /etc/os-release /usr/lib/os-release; do
+        if [[ -f $f ]]; then
+            sed -n "/^$1=/{s/^$1=//;s/^[\"']//;s/[\"']\$//;p;q}" "$f" 2>/dev/null || true
+            return 0
+        fi
+    done
+}
+
+note_system() {
+    local id name
+    id=$(os_release ID)
+    [[ $id != fedora ]] || return 0
+    name=$(os_release PRETTY_NAME)
+    echo "note      the setup has been run on Fedora only; this is ${name:-${id:-an unknown system}}"
 }
 
 nautovts() {
@@ -502,27 +540,34 @@ check_args() {
     SPAN_SECONDS=$(((usecs + 999999) / 1000000))
 }
 
-check_packages() {
-    local p missing=() setup_missing=()
-    local setup=("${SETUP_PACKAGES[@]}")
-    selinux_on && setup+=("${SELINUX_PACKAGES[@]}")
-    for p in "${setup[@]}"; do
-        rpm -q --quiet "$p" || setup_missing+=("$p")
+check_requirements() {
+    local c p systemd list missing=()
+    local commands=("${COMMANDS[@]}")
+    selinux_on && commands+=("${SELINUX_COMMANDS[@]}")
+    # command -v alone takes a builtin, or a file that cannot run.
+    for c in "${commands[@]}"; do
+        p=$(type -P "$c") && [[ -f $p && -x $p ]] || missing+=("$c")
     done
-    for p in "${RUN_PACKAGES[@]}"; do
-        rpm -q --quiet "$p" || missing+=("$p")
+    for p in "${NAMED_PATHS[@]}"; do
+        [[ -f $p && -x $p ]] || missing+=("$p")
     done
-    missing=("${setup_missing[@]}" "${missing[@]}")
-    if ((${#missing[@]})); then
-        echo "missing   packages; install them with:"
-        echo "            sudo dnf install ${missing[*]}"
+    [[ /bin -ef /usr/bin ]] || missing+=("a merged /usr (/bin is not /usr/bin)")
+    # The unit's session class, user-light, needs systemd 258.
+    systemd=$(systemctl --version 2>/dev/null) || true
+    if [[ $systemd =~ ^systemd\ ([0-9]+) ]]; then
+        systemd=${BASH_REMATCH[1]}
+        ((systemd >= 258)) || missing+=("systemd 258 or newer (this is $systemd)")
     else
-        ok "packages"
+        missing+=("systemd 258 or newer (systemctl --version names none)")
     fi
-    if ((${#setup_missing[@]})) && ! ((PLAN)); then
-        die "setup needs ${setup_missing[*]}"
+    if ((${#missing[@]} == 0)); then
+        ok "the commands and paths the setup uses, a merged /usr, systemd $systemd"
+        return 0
     fi
-    return 0
+    printf -v list '%s, ' "${missing[@]}"
+    list=${list%, }
+    echo "missing   $list"
+    ((PLAN)) || die "install needs $list"
 }
 
 # The uid install recorded, when the record is root's.
@@ -596,7 +641,7 @@ setup_dirs() {
         ok "SELinux labels $BIN_DIR/driftwm bin_t"
     else
         command -v semanage >/dev/null ||
-            die "SELinux would not label $BIN_DIR/driftwm bin_t, and adding the rule needs semanage: sudo dnf install policycoreutils-python-utils"
+            die "SELinux would not label $BIN_DIR/driftwm bin_t, and adding the rule needs semanage (Fedora ships it in policycoreutils-python-utils)"
         act "add the SELinux file-context rule bin_t for $FCONTEXT" \
             semanage fcontext -a -t bin_t "$FCONTEXT"
     fi
@@ -689,9 +734,12 @@ setup_sudoers() {
 }
 
 cmd_install() {
+    note_system
+    # Before check_args, which runs some of them: a missing one is named.
+    check_requirements
     check_args
-    ((PLAN)) || check_root
-    check_packages
+    # plan needs no root; run as root, it is held to install's rules.
+    ((PLAN && EUID != 0)) || check_root
     setup_user
     setup_dirs
     setup_logs

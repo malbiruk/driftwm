@@ -1,6 +1,6 @@
 # The real-hardware target of dev/rig/rig, sourced by it for `rig --hw`.
 # The build under test runs as the test user driftrig on a spare virtual
-# terminal, from the unit dev/rig/driftwm-rig-setup installs; every command reaches
+# terminal, from the unit dev/rig/hw-setup installs; every command reaches
 # it through sudo. dev/docs/rig.md has the how-to and the rules.
 
 HW_USER=driftrig
@@ -43,7 +43,7 @@ The real-hardware target: the build under test runs as the test user
 driftrig on a spare VT of this machine. Set up once as dev/docs/rig.md describes;
 start a run only when the machine's owner has said it is free.
 
-  doctor                     check the setup, the packages and the VTs
+  doctor                     check the setup, what runs need and the VTs
   up [--bin PATH]            install PATH (default target/debug/driftwm) and
                              start it on the rig's VT
   status                     exit 0 when a run is up and in front
@@ -663,16 +663,16 @@ hw_doctor() {
         context=$(stat -c %C "$(dirname "$HW_BIN")" 2>/dev/null || true)
         check "$(dirname "$HW_BIN") labelled bin_t" '[[ $context == *:bin_t:* ]]' "driftwm-rig-setup install; restorecon"
     fi
-    check "$(dirname "$HW_LOG") readable" '[[ -r $(dirname $HW_LOG) && -x $(dirname $HW_LOG) ]]' "driftwm-rig-setup install --for $(id -un)"
-    check "sudo rules for $(id -un)" 'grep -qF "($HW_USER) NOPASSWD: ALL" <<<"$listing" && grep -qF "$SYSTEMCTL start $HW_UNIT" <<<"$listing" && grep -qF "$SYSTEMCTL stop $HW_UNIT" <<<"$listing" && grep -qF "!pam_session" <<<"$listing"' "driftwm-rig-setup install --for $(id -un)"
+    check "$(dirname "$HW_LOG") readable" '[[ -r $(dirname $HW_LOG) && -x $(dirname $HW_LOG) ]]' "sudo /usr/local/sbin/driftwm-rig-setup install --for $(id -un)"
+    check "sudo rules for $(id -un)" 'grep -qF "($HW_USER) NOPASSWD: ALL" <<<"$listing" && grep -qF "$SYSTEMCTL start $HW_UNIT" <<<"$listing" && grep -qF "$SYSTEMCTL stop $HW_UNIT" <<<"$listing" && grep -qF "!pam_session" <<<"$listing"' "sudo /usr/local/sbin/driftwm-rig-setup install --for $(id -un)"
     check "$HW_USER does not linger" 'linger_off' "sudo loginctl disable-linger $HW_USER"
     echo "runs:"
     check "grim" '[[ -x /usr/bin/grim ]]' "grim"
     check "alacritty for $HW_USER" 'rig_has alacritty' "alacritty"
     check "foot for $HW_USER" 'rig_has foot' "foot"
     check "jq" 'command -v jq' "jq"
-    check "pytest" 'python3 -m pytest --version' "python3-pytest"
-    check "ss" 'command -v ss' "iproute"
+    check "pytest" 'python3 -m pytest --version' "pytest for python3"
+    check "ss" 'command -v ss' "ss, from iproute2"
     echo "profiling (optional):"
     check "tracy-capture" 'tracy_tool capture' "build it: dev/docs/profiling.md"
     check "tracy-csvexport" 'tracy_tool csvexport' "build it: dev/docs/profiling.md"

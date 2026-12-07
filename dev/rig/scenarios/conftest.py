@@ -213,10 +213,10 @@ class Rig:
 
     def need(self, *programs):
         """Skip on real hardware, and fail in the VM, unless every program is
-        in the session's PATH: the hardware target installs foot, alacritty
-        and grim as its clients, and the guest image every client the
-        scenarios start. The answer comes as a token, so a run that is down
-        fails here instead of skipping."""
+        in the session's PATH: on hardware the clients are the machine's own,
+        and the skip names the one that is missing; the guest image has every
+        client the scenarios start. The answer comes as a token, so a run that
+        is down fails here instead of skipping."""
         for program in programs:
             if program not in self._installed:
                 answer = self.sh(f"command -v {shlex.quote(program)} >/dev/null && echo yes || echo no")

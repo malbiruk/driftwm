@@ -148,7 +148,11 @@ and `resources/` are shared read-only.
 `dev/rig/rig --hw` runs a build on this machine's own GPU and displays, with
 the verbs of the VM rig: a real driver, real KMS page flips, a fullscreen
 window's buffer scanned out directly, and the GPU's share of a frame's cost.
-Fedora only.
+The machine needs systemd 258 or newer with logind and virtual terminals (the
+setup checks the installed version, so reboot after a systemd upgrade before
+the first run), a `login` PAM service that runs `pam_systemd`, sudo (the
+original implementation) and a merged `/usr`. The setup has been run on
+Fedora.
 
 The build runs as the system user `driftrig`, from a unit on a spare virtual
 terminal (`tty8` by default).
@@ -173,13 +177,15 @@ run asks for no password.
 ### One-time setup
 
 `dev/rig/hw-setup` runs as root, and a checkout is writable by its user. So
-copy it, read the copy, run the copy:
+copy it, read the copy, run the copy by its full path (a sudo without
+`secure_path` would otherwise look the name up on your own `PATH`); `plan`
+needs no root:
 
 ```sh
 sudo install -o root -g root -m 0755 dev/rig/hw-setup /usr/local/sbin/driftwm-rig-setup
 less /usr/local/sbin/driftwm-rig-setup
-sudo driftwm-rig-setup plan --for "$USER"
-sudo driftwm-rig-setup install --for "$USER" [--vt N] [--max-run SPAN]
+/usr/local/sbin/driftwm-rig-setup plan --for "$USER"
+sudo /usr/local/sbin/driftwm-rig-setup install --for "$USER" [--vt N] [--max-run SPAN]
 dev/rig/rig --hw doctor
 ```
 
@@ -187,9 +193,14 @@ dev/rig/rig --hw doctor
 be free and above logind's `NAutoVTs`; `--max-run` defaults to `3h`. `install`
 creates the user `driftrig`, the unit, a watch unit that stops the run when the
 foreground VT leaves the rig's, and a sudoers file for the `--for` user.
-`sudo driftwm-rig-setup remove` stops the units and removes all of it,
-reporting `gone` or `LEFT` per item; with anything `LEFT` it exits non-zero,
-so run it again.
+`plan` and `install` first check the commands the setup runs, the paths its
+files name, the merged `/usr` and systemd's version, and list on one line
+whatever is missing; `install` stops there. On a system other than Fedora
+they say so on one line. `rig --hw doctor` checks grim, alacritty, foot, jq,
+pytest and ss; a scenario that needs another program skips when it is
+missing, naming it. `sudo /usr/local/sbin/driftwm-rig-setup remove` stops the
+units and removes all of it, reporting `gone` or `LEFT` per item; with
+anything `LEFT` it exits non-zero, so run it again.
 
 ### Daily commands
 
