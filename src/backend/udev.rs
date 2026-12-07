@@ -130,11 +130,11 @@ pub struct UdevRenderer {
 
 /// Result of a secondary GPU's GBM/EGL bring-up, run off the main thread so a
 /// dGPU waking from runtime suspend (power-up + possible firmware reload)
-/// never blocks rendering or input on other outputs. `None` means the probe
-/// failed (logged on the worker thread already).
+/// never blocks rendering or input on other outputs. An error says why the
+/// probe failed (logged on the worker thread already).
 struct GfxProbeResult {
     node: DrmNode,
-    gfx: Option<DeviceGfx>,
+    gfx: Result<DeviceGfx, GfxError>,
 }
 
 struct DeviceData {
@@ -151,6 +151,10 @@ struct DeviceData {
     /// delayed rescans that retry it on a device other than the primary (see
     /// `scan_device_connectors`).
     scan_retries: u8,
+    /// The background probe found only software graphics. A secondary never
+    /// renders in software, so this device gets no further probe or retry
+    /// while it stays attached.
+    software_only: bool,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     /// Calloop token for this device's DRM (VBlank) event source; removed
     /// when the GPU is unplugged.
@@ -1164,13 +1168,21 @@ pub fn init_udev(
                 tracing::debug!("gfx probe finished for a now-removed device {node}");
                 return;
             };
-            if let Some(probed) = gfx {
-                let Some(Backend::Udev(udev)) = data.backend.as_mut() else {
-                    return;
-                };
-                if let Some(ready) = register_gfx(&mut udev.gpu_manager, node, probed) {
-                    device.0.borrow_mut().gfx = Some(ready);
+            match gfx {
+                Ok(probed) => {
+                    let Some(Backend::Udev(udev)) = data.backend.as_mut() else {
+                        return;
+                    };
+                    if let Some(ready) = register_gfx(&mut udev.gpu_manager, node, probed) {
+                        device.0.borrow_mut().gfx = Some(ready);
+                    }
                 }
+                // Probing the same device again finds the same software renderer.
+                Err(GfxError::Software) if !is_primary_device(data, node) => {
+                    tracing::warn!("{node}: renders only in software; its displays stay dark");
+                    device.0.borrow_mut().software_only = true;
+                }
+                Err(_) => {}
             }
             // Picks the now-ready (or still-failed, logged already) gfx back
             // up immediately instead of waiting for the next retry tick.
@@ -1341,7 +1353,7 @@ fn probe_gfx(
     };
     if !allow_software && EGLDevice::device_for_display(&egl_display).is_ok_and(|d| d.is_software())
     {
-        tracing::warn!("{node}: software EGL device, skipping");
+        tracing::debug!("{node}: software EGL device, skipping");
         return Err(GfxError::Software);
     }
     // High priority lets the compositor's composite preempt a
@@ -1468,6 +1480,7 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
         gfx,
         drm_scanner: DrmScanner::new(),
         scan_retries: 0,
+        software_only: false,
         surfaces: HashMap::new(),
         drm_token: None,
         rescan_on_resume: false,
@@ -1556,6 +1569,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
             kms_node,
             ref mut drm_scanner,
             ref mut scan_retries,
+            software_only,
             ref mut drm,
             ref drm_fd,
             ref mut gfx,
@@ -1625,6 +1639,9 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                         crtc,
                     );
                     if gfx.is_none() {
+                        if software_only {
+                            continue;
+                        }
                         let Some(Backend::Udev(udev)) = data.backend.as_mut() else {
                             continue;
                         };
@@ -1633,7 +1650,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                             let sender = udev.gfx_probe_sender.clone();
                             let probe_drm_fd = drm_fd.clone();
                             std::thread::spawn(move || {
-                                let gfx = probe_gfx(kms_node, &probe_drm_fd, false).ok();
+                                let gfx = probe_gfx(kms_node, &probe_drm_fd, false);
                                 let _ = sender.send(GfxProbeResult {
                                     node: kms_node,
                                     gfx,
