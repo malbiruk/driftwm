@@ -146,8 +146,9 @@ and `resources/` are shared read-only.
 ## Real hardware
 
 `dev/rig/rig --hw` runs a build on this machine's own GPU and displays, with
-the verbs of the VM rig: a real driver, real KMS page flips, and the GPU's
-share of a frame's cost. Fedora only.
+the verbs of the VM rig: a real driver, real KMS page flips, a fullscreen
+window's buffer scanned out directly, and the GPU's share of a frame's cost.
+Fedora only.
 
 The build runs as the system user `driftrig`, from a unit on a spare virtual
 terminal (`tty8` by default).
@@ -215,9 +216,10 @@ Each start costs two VT switches, so with `--hw` the scenarios share one
 compositor. Each reloads it onto `BASE_CONFIG_HW` plus its `config` marker.
 Each scenario's log is held to a deny-list (`DENY` in `conftest.py`) of
 failed frames, modesets, shaders, captures and panics. Assert on the log
-first, `msg state` second, pixels third. The `test_hw_*.py` scenarios run only
-with `--hw`. The others run when they need no injected input, virtual heads,
-relogin, recording or QEMU's screenshot; the rest skip with their reason.
+first, `msg state` second, pixels third. The `test_hw_*.py` scenarios, and
+any other marked `hw`, run only with `--hw`. The others run when they need no
+injected input, virtual heads, relogin, recording or QEMU's screenshot; the
+rest skip with their reason.
 `RIG_SOURCES` names a checkout's root for the scenarios that read `extras/`
 and `docs/`, so `--hw test` can run from a copied tree.
 
