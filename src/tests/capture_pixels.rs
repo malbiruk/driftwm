@@ -34,17 +34,19 @@ const CONFIG: &str = "[background]\n\
                       default_mode = \"client\"\n\
                       shadow = false\n";
 
+const GRADIENT: (i32, i32) = (600, 360);
+
 /// A window whose every texel differs from its neighbours, so two captures of
 /// different parts of it can't agree by accident.
-fn map_gradient_window(f: &mut Fixture, client: ClientId) {
-    let (w, h) = (600, 360);
+fn map_gradient_window(f: &mut Fixture, client: ClientId) -> WlSurface {
+    let (w, h) = GRADIENT;
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
             pixels.extend_from_slice(&[x as u8, y as u8, ((x >> 8) | ((y >> 8) << 4)) as u8, 255]);
         }
     }
-    map_window_shm(f, client, "gradient", (w as u16, h as u16), (w, h), &pixels);
+    map_window_shm(f, client, "gradient", (w as u16, h as u16), (w, h), &pixels)
 }
 
 fn setup(test: &str) -> Option<(Fixture, Output, ClientId)> {
@@ -52,14 +54,25 @@ fn setup(test: &str) -> Option<(Fixture, Output, ClientId)> {
 }
 
 fn setup_with(test: &str, toml: &str) -> Option<(Fixture, Output, ClientId)> {
+    let (f, output, client, _) = gradient_scene(test, toml, OUTPUT)?;
+    Some((f, output, client))
+}
+
+/// A fixture on `toml` with a `size` output and the gradient window mapped,
+/// and the client's surface of that window.
+fn gradient_scene(
+    test: &str,
+    toml: &str,
+    size: (u16, u16),
+) -> Option<(Fixture, Output, ClientId, WlSurface)> {
     let renderer = gl::surfaceless_renderer(test)?;
     let mut f = Fixture::with_config(super::config(toml));
-    let output = f.add_output(1, OUTPUT);
+    let output = f.add_output(1, size);
     gl::install(&mut f, renderer);
     let client = f.add_client();
-    map_gradient_window(&mut f, client);
+    let gradient = map_gradient_window(&mut f, client);
     super::tick_until_settled(&mut f);
-    Some((f, output, client))
+    Some((f, output, client, gradient))
 }
 
 fn teardown(mut f: Fixture, output: &Output) {
@@ -655,11 +668,19 @@ fn map_dot(f: &mut Fixture, client: ClientId) -> WlSurface {
 
 /// The client commits new pixels to the dot window.
 fn repaint_dot(f: &mut Fixture, client: ClientId, dot: &WlSurface, bgra: [u8; 4]) {
-    let window = f.client(client).window(dot);
-    window.attach_shm_buffer(
-        (i32::from(DOT), i32::from(DOT)),
-        &bgra.repeat(usize::from(DOT) * usize::from(DOT)),
-    );
+    repaint(f, client, dot, (i32::from(DOT), i32::from(DOT)), bgra);
+}
+
+/// The client commits a `size` buffer of one colour to `surface`.
+fn repaint(
+    f: &mut Fixture,
+    client: ClientId,
+    surface: &WlSurface,
+    size: (i32, i32),
+    bgra: [u8; 4],
+) {
+    let window = f.client(client).window(surface);
+    window.attach_shm_buffer(size, &bgra.repeat((size.0 * size.1) as usize));
     window.commit();
     f.roundtrip(client);
 }
@@ -986,6 +1007,400 @@ fn a_window_capture_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
             std::time::Duration::from_secs(3)
         ),
         "the held-back frame gets a pass of its own once it is due"
+    );
+
+    teardown(f, &output);
+}
+
+/// The default config with driftwm's own chrome on every window: its title
+/// bar, which only a rule gives, and a border marking the focused window. The
+/// background, shadow and corners stay the defaults.
+const DEFAULT_SCENE: &str = "[decorations]\n\
+                             border_width = 2\n\
+                             border_color_focused = \"#ee8833\"\n\
+                             \n\
+                             [[window_rules]]\n\
+                             app_id = \"*\"\n\
+                             decoration = \"server\"\n";
+
+/// Room for the gradient window with its bar, border and shadow.
+const SCENE_OUTPUT: (u16, u16) = (1024, 640);
+
+/// The scene a session runs in: [`DEFAULT_SCENE`] around the gradient window,
+/// its title text rasterized.
+fn default_scene(test: &str) -> Option<(Fixture, Output, ClientId, WlSurface)> {
+    let scene = gradient_scene(test, DEFAULT_SCENE, SCENE_OUTPUT)?;
+    // Text rasterizes empty until the font scan lands, which would repaint the
+    // bar between two passes.
+    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+    driftwm::text::warm_fonts(move || {
+        let _ = fonts_loaded.send(());
+    });
+    loaded
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the font scan finishes");
+    Some(scene)
+}
+
+/// Land the camera, then rest the pointer on the gradient window's content,
+/// `at` from its top-left corner.
+fn rest_pointer(f: &mut Fixture, at: (f64, f64)) {
+    super::settle(f);
+    let window = window_by_app_id(f, "gradient").expect("the gradient window is mapped");
+    let origin = f.state().stage.position_of(&window).unwrap();
+    super::motion(
+        f,
+        Point::from((f64::from(origin.x) + at.0, f64::from(origin.y) + at.1)),
+    );
+}
+
+/// One pass of `output` the way a backend draws it: the background brought to
+/// the view, the cursor composed in, the screen drawn and the captures
+/// fulfilled, and the view it drew kept for the next pass to compare against.
+fn backend_pass(f: &mut Fixture, output: &Output) {
+    crate::render::prepare_background_frame(f.state(), output, std::time::Instant::now());
+    let mut backend = f
+        .state()
+        .backend
+        .take()
+        .expect("the fixture has a renderer");
+    let renderer = backend.renderer();
+    let (camera, zoom) = {
+        let os = crate::state::output_state(output);
+        (os.camera, os.zoom)
+    };
+    let scale = output.current_scale().fractional_scale();
+    let cursor =
+        crate::render::build_cursor_elements(f.state(), renderer, output, camera, zoom, scale, 1.0);
+    let elements = crate::render::compose_frame(f.state(), renderer, output, cursor);
+    let refs: Vec<_> = elements.iter().collect();
+    let mode = output.current_mode().unwrap().size;
+    crate::render::render_elements_to_rgba(renderer, mode, Scale::from(scale), &refs)
+        .expect("the screen renders");
+    drop(refs);
+    crate::render::render_screencopy(f.state(), renderer, output, &elements);
+    crate::render::promote_output_captures(f.state(), output, &elements);
+    crate::render::render_capture_frames(f.state(), renderer, output, &elements);
+    crate::render::render_toplevel_captures(f.state(), renderer);
+    drop(elements);
+    f.state().backend = Some(backend);
+
+    let (camera, zoom) = f.state().world_view(output);
+    {
+        let mut os = crate::state::output_state(output);
+        os.last_rendered_camera = camera;
+        os.last_rendered_zoom = zoom;
+    }
+    crate::render::post_render(f.state(), output);
+}
+
+/// `passes` [`backend_pass`]es of `output`, the client reading what each sent.
+fn backend_passes(f: &mut Fixture, client: ClientId, output: &Output, passes: usize) {
+    for _ in 0..passes {
+        backend_pass(f, output);
+        f.roundtrip(client);
+    }
+}
+
+/// What a capture of the default scene at zoom 1 shows besides the windows, so
+/// an idle scenario cannot pass on a scene that lost its chrome: the dot grid
+/// in a corner clear of the window, a title bar's white, and the focused
+/// window's border.
+fn assert_default_chrome(buffer: &CaptureBuffer) {
+    let (w, h) = (i32::from(SCENE_OUTPUT.0), i32::from(SCENE_OUTPUT.1));
+    let px = rgb_pixels(&buffer.pool_bytes(), 0, w as usize * 4, (w, h));
+    assert!(
+        crop(&px, w, (0, 0, 160, 100)).iter().any(|p| *p != [0; 3]),
+        "the dot grid shows around the window"
+    );
+    // More white than the dots and the cursor together could paint.
+    assert!(
+        px.iter().filter(|p| **p == [0xff; 3]).count() > 5000,
+        "a title bar shows"
+    );
+    assert!(px.contains(&[0xee, 0x88, 0x33]), "the focused border shows");
+}
+
+/// A session's second frame waits over several passes of a scene nothing
+/// changes in, and `change` then gets it delivered.
+fn parked_until(
+    f: &mut Fixture,
+    client: ClientId,
+    output: &Output,
+    session: &ExtImageCopyCaptureSessionV1,
+    buffer: &CaptureBuffer,
+    change: impl FnOnce(&mut Fixture),
+) {
+    let first = ext_frame(f, client, session, buffer);
+    backend_passes(f, client, output, 1);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    let second = ext_frame(f, client, session, buffer);
+    backend_passes(f, client, output, 4);
+    assert!(
+        !delivered(&second),
+        "nothing changed, so the second frame waits"
+    );
+
+    change(f);
+    backend_passes(f, client, output, 1);
+    assert!(delivered(&second), "the change delivers the frame");
+}
+
+/// An output session painting cursors, of the default scene: shader
+/// background, a window with title bar, border, shadow and corners, the cursor
+/// resting on it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_idle_default_scene_leaves_an_output_capture_parked() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, gradient)) = default_scene("idle default scene") else {
+        return;
+    };
+    rest_pointer(&mut f, (200.0, 150.0));
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_cursor_capture_session(&globals, &output.name());
+    let buffer = session_buffer(&mut f, client, &record);
+
+    parked_until(&mut f, client, &output, &session, &buffer, |f| {
+        repaint(f, client, &gradient, GRADIENT, [20, 200, 40, 255]);
+    });
+    assert_default_chrome(&buffer);
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_idle_default_scene_with_overlapping_windows_leaves_an_output_capture_parked() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, _)) = default_scene("idle overlapping windows") else {
+        return;
+    };
+    super::settle(&mut f);
+    let camera = f.state().camera();
+    let dot = map_dot(&mut f, client);
+    // Mapping flies the camera to where the dot opened, not where it was put.
+    super::park_view(&mut f, camera, 1.0);
+    rest_pointer(&mut f, (200.0, 150.0));
+    let focused = f.state().focus_root_window();
+    assert!(
+        focused.is_some() && focused == window_by_app_id(&mut f, "dot"),
+        "the window on top has the focus"
+    );
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_cursor_capture_session(&globals, &output.name());
+    let buffer = session_buffer(&mut f, client, &record);
+
+    parked_until(&mut f, client, &output, &session, &buffer, |f| {
+        repaint_dot(f, client, &dot, [20, 200, 40, 255]);
+    });
+    assert_default_chrome(&buffer);
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_idle_zoomed_default_scene_leaves_an_output_capture_parked() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, gradient)) = default_scene("idle zoomed scene") else {
+        return;
+    };
+    super::settle(&mut f);
+    let window = window_by_app_id(&mut f, "gradient").expect("the gradient window is mapped");
+    let origin = f.state().stage.position_of(&window).unwrap();
+    super::park_view(
+        &mut f,
+        Point::from((f64::from(origin.x) - 61.5, f64::from(origin.y) - 47.25)),
+        0.8,
+    );
+    rest_pointer(&mut f, (200.0, 150.0));
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_cursor_capture_session(&globals, &output.name());
+    let buffer = session_buffer(&mut f, client, &record);
+
+    parked_until(&mut f, client, &output, &session, &buffer, |f| {
+        repaint(f, client, &gradient, GRADIENT, [20, 200, 40, 255]);
+    });
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_idle_window_of_the_default_scene_leaves_its_capture_parked() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, gradient)) = default_scene("idle window in default scene")
+    else {
+        return;
+    };
+    rest_pointer(&mut f, (200.0, 150.0));
+    crate::render::refresh_foreign_toplevels(f.state());
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_toplevel_capture_session(&globals, "gradient");
+    let buffer = session_buffer(&mut f, client, &record);
+
+    parked_until(&mut f, client, &output, &session, &buffer, |f| {
+        repaint(f, client, &gradient, GRADIENT, [20, 200, 40, 255]);
+    });
+
+    teardown(f, &output);
+}
+
+/// A cursor moving over an otherwise idle scene is a change for a session
+/// that paints cursors, and none for one that does not.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_cursor_move_completes_only_the_frames_that_paint_cursors() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, _)) = default_scene("cursor move") else {
+        return;
+    };
+    rest_pointer(&mut f, (200.0, 150.0));
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (painted, record) = f
+        .client(client)
+        .ext_cursor_capture_session(&globals, &output.name());
+    let painted_buffer = session_buffer(&mut f, client, &record);
+    let (bare, bare_buffer) = ext_session(&mut f, client, &globals, &output.name());
+
+    let painted_first = ext_frame(&mut f, client, &painted, &painted_buffer);
+    let bare_first = ext_frame(&mut f, client, &bare, &bare_buffer);
+    backend_passes(&mut f, client, &output, 1);
+    assert!(
+        delivered(&painted_first) && delivered(&bare_first),
+        "both first frames are delivered at once"
+    );
+
+    let painted_second = ext_frame(&mut f, client, &painted, &painted_buffer);
+    let bare_second = ext_frame(&mut f, client, &bare, &bare_buffer);
+    backend_passes(&mut f, client, &output, 2);
+    assert!(
+        !delivered(&painted_second) && !delivered(&bare_second),
+        "both wait while nothing moves"
+    );
+
+    rest_pointer(&mut f, (260.0, 190.0));
+    backend_passes(&mut f, client, &output, 2);
+    assert!(
+        delivered(&painted_second),
+        "the session painting cursors is shown the move"
+    );
+    assert!(
+        !delivered(&bare_second),
+        "the session without cursors has nothing new to show"
+    );
+
+    teardown(f, &output);
+}
+
+/// A change that renders while the rate cap holds a frame back is still that
+/// frame's to show once it comes due: the pass that held it back did not use
+/// the change up.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_change_held_back_by_the_rate_cap_is_delivered_when_the_frame_comes_due() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup_with("rate-capped output capture", &capped_config())
+    else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, buffer) = ext_session(&mut f, client, &globals, &output.name());
+    f.state().redraws_needed.clear();
+
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_if_asked(&mut f, client, &output);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    // The first frame starts no interval; the first one judged does.
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    render_if_asked(&mut f, client, &output);
+    assert!(delivered(&second), "the repaint is delivered");
+
+    let third = ext_frame(&mut f, client, &session, &buffer);
+    repaint_dot(&mut f, client, &dot, [200, 40, 20, 255]);
+    render_if_asked(&mut f, client, &output);
+    assert!(!delivered(&third), "the cap holds the next repaint back");
+
+    assert!(
+        passes_until_delivered(
+            &mut f,
+            client,
+            &output,
+            &third,
+            std::time::Duration::from_secs(3)
+        ),
+        "the repaint the cap held back is delivered once the frame is due"
+    );
+
+    teardown(f, &output);
+}
+
+/// The scale change below moves every element; only a judgement at the new
+/// scale still sees the window hanging off the output's left edge.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn after_a_scale_change_a_change_is_judged_where_it_shows() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client, gradient)) =
+        gradient_scene("ext frame after a scale change", CONFIG, OUTPUT)
+    else {
+        return;
+    };
+    let window = window_by_app_id(&mut f, "gradient").expect("the gradient window is mapped");
+    let origin = f.state().stage.position_of(&window).unwrap();
+    // Two thirds of the window off the left edge: at 2x, a judgement at the
+    // old scale would put all of it there.
+    super::park_view(
+        &mut f,
+        Point::from((f64::from(origin.x) + 400.0, f64::from(origin.y) - 20.0)),
+        1.0,
+    );
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, buffer) = ext_session(&mut f, client, &globals, &output.name());
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    f.state().reload_config_from_contents(&format!(
+        "{CONFIG}\n[[outputs]]\nname = \"{}\"\nscale = 2.0\n",
+        output.name()
+    ));
+    // The fixture has no backend to drain the mode intent a reload queues.
+    f.state().pending_mode_changes.clear();
+    assert_eq!(output.current_scale().fractional_scale(), 2.0);
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&second), "the output at 2x is a new picture");
+
+    let third = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 2);
+    assert!(!delivered(&third), "nothing changed since");
+
+    repaint(&mut f, client, &gradient, GRADIENT, [20, 200, 40, 255]);
+    render_passes(&mut f, client, &output, 1);
+    assert!(
+        delivered(&third),
+        "the repaint of the window's visible part is delivered"
     );
 
     teardown(f, &output);

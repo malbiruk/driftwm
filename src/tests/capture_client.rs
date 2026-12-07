@@ -156,6 +156,32 @@ impl Client {
         globals: &Globals,
         output: &str,
     ) -> (ExtImageCopyCaptureSessionV1, Record) {
+        self.ext_output_session(
+            globals,
+            output,
+            ext_image_copy_capture_manager_v1::Options::empty(),
+        )
+    }
+
+    /// [`Client::ext_capture_session`] with the cursors painted in.
+    pub fn ext_cursor_capture_session(
+        &mut self,
+        globals: &Globals,
+        output: &str,
+    ) -> (ExtImageCopyCaptureSessionV1, Record) {
+        self.ext_output_session(
+            globals,
+            output,
+            ext_image_copy_capture_manager_v1::Options::PaintCursors,
+        )
+    }
+
+    fn ext_output_session(
+        &mut self,
+        globals: &Globals,
+        output: &str,
+        options: ext_image_copy_capture_manager_v1::Options,
+    ) -> (ExtImageCopyCaptureSessionV1, Record) {
         let output = self.output_named(output);
         let globals = globals.lock().unwrap();
         let sources = globals
@@ -168,12 +194,7 @@ impl Client {
             .expect("ext-image-copy-capture bound");
         let source = sources.create_source(&output, &self.qh, ());
         let record = Record::default();
-        let session = manager.create_session(
-            &source,
-            ext_image_copy_capture_manager_v1::Options::empty(),
-            &self.qh,
-            record.clone(),
-        );
+        let session = manager.create_session(&source, options, &self.qh, record.clone());
         source.destroy();
         (session, record)
     }
