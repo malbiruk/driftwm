@@ -219,7 +219,7 @@ fn pen_motion_respects_pick_mode() {
     let window = window_by_app_id(&mut f, "pen-target").expect("mapped");
     f.state().map_window(
         crate::state::StageWindow::Client(window.clone()),
-        Point::from((500, 400)),
+        (500, 400),
         true,
     );
     f.state().set_camera(Point::from((0.0, 0.0)));

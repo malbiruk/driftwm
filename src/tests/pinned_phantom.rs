@@ -46,8 +46,8 @@ use super::input_backend::{
 };
 use super::popups::grow_popup;
 use super::{
-    Fixture, adopt_last_configure, config, end_grab, give_ssd, is_activated, map_popup, map_window,
-    motion, server_surface, to_canvas, window_by_app_id,
+    Fixture, adopt_last_configure, canvas_loc, config, end_grab, give_ssd, is_activated, map_popup,
+    map_window, motion, server_surface, to_canvas, window_by_app_id,
 };
 
 /// Every window here is 400x300 so a rect test needs only its origin.
@@ -189,8 +189,11 @@ fn margin_contexts(rules: &str) -> (BindingContext, BindingContext) {
     map_window(&mut f, id, "canvas", (400, 300));
     let canvas = window_by_app_id(&mut f, "canvas").unwrap();
     let origin = Point::from((5000, 5000));
-    f.state()
-        .map_window(StageWindow::Client(canvas.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(canvas.clone()),
+        canvas_loc(origin),
+        false,
+    );
 
     // 4 px outside the left edge, halfway down: inside the 8 px margin, outside
     // every window's own rect.
@@ -216,8 +219,11 @@ fn margin_takes_pointer_focus(rules: &str) -> (bool, bool) {
     map_window(&mut f, id, "canvas", (400, 300));
     let canvas = window_by_app_id(&mut f, "canvas").unwrap();
     let origin = Point::from((5000, 5000));
-    f.state()
-        .map_window(StageWindow::Client(canvas.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(canvas.clone()),
+        canvas_loc(origin),
+        false,
+    );
 
     let pinned_screen = pt(site.x as f64 - 4.0, site.y as f64 + 150.0);
     let pinned_canvas = to_canvas(&mut f, pinned_screen);
@@ -247,7 +253,7 @@ fn ssd_margin_context(rules: &str) -> BindingContext {
     give_ssd(&mut f, &window);
     let origin = Point::from((5000, 5000));
     f.state()
-        .map_window(StageWindow::Client(window), origin, false);
+        .map_window(StageWindow::Client(window), canvas_loc(origin), false);
 
     let bar = f.state().config.decorations.title_bar_height as f64;
     f.state()
@@ -275,8 +281,11 @@ fn margin_press_starts_resize(rules: &str) -> bool {
         os.camera = pt(0.0, 0.0);
     });
     let origin = Point::from((500, 400));
-    f.state()
-        .map_window(StageWindow::Client(window.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        canvas_loc(origin),
+        false,
+    );
 
     let mouse = FakeDevice::mouse();
     pointer_to(
@@ -449,8 +458,11 @@ fn a_click_in_the_phantom_band_focuses_the_window_really_there() {
     let under = window_by_app_id(&mut f, "under").unwrap();
     // Cover the phantom rect exactly, then re-raise the pin: the click must
     // reach `under` by skipping the phantom, not because `under` is on top.
-    f.state()
-        .map_window(StageWindow::Client(under.clone()), phantom, false);
+    f.state().map_window(
+        StageWindow::Client(under.clone()),
+        canvas_loc(phantom),
+        false,
+    );
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&pin, serial);
     assert!(is_activated(&pin), "precondition: the pin starts focused");
@@ -483,8 +495,11 @@ fn a_click_in_the_phantom_band_focuses_the_window_really_there_after_a_resync() 
 
     map_window(&mut f, id, "under", (400, 300));
     let under = window_by_app_id(&mut f, "under").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(under.clone()), phantom, false);
+    f.state().map_window(
+        StageWindow::Client(under.clone()),
+        canvas_loc(phantom),
+        false,
+    );
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&pin, serial);
     assert!(is_activated(&pin), "precondition: the pin starts focused");
@@ -528,8 +543,11 @@ fn a_click_on_a_pinned_window_as_drawn_targets_it() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((on_pin.x as i32 - 80, on_pin.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, on_pin),
         "precondition: the canvas window covers the click point"
@@ -581,8 +599,11 @@ fn a_click_in_a_pinned_windows_inert_margin_targets_the_pin() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((margin_canvas.x as i32 - 80, margin_canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, margin_canvas),
         "precondition: the canvas window covers the click point"
@@ -642,8 +663,11 @@ fn a_right_press_on_a_pinned_windows_border_targets_the_pin() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((margin_canvas.x as i32 - 80, margin_canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, margin_canvas),
         "precondition: the canvas window covers the click point"
@@ -694,8 +718,11 @@ fn alt_left_on_a_pins_title_bar_moves_the_pin_not_the_window_behind() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((bar_canvas.x as i32 - 80, bar_canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, bar_canvas),
         "precondition: the canvas window covers the press point"
@@ -751,8 +778,11 @@ fn a_click_on_a_pins_subsurface_targets_the_pin() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((child_canvas.x as i32 - 80, child_canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, child_canvas),
         "precondition: the canvas window covers the click point"
@@ -785,11 +815,8 @@ fn a_tap_in_the_phantom_band_does_not_take_the_pinned_window() {
 
     map_window(&mut f, id, "other", (400, 300));
     let other = window_by_app_id(&mut f, "other").unwrap();
-    f.state().map_window(
-        StageWindow::Client(other.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(other.clone()), (0, 0), false);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&other, serial);
 
@@ -844,8 +871,11 @@ fn a_tap_on_a_pinned_window_as_drawn_targets_it() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((on_pin.x as i32 - 80, on_pin.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, on_pin),
         "precondition: the canvas window covers the tap point"
@@ -900,8 +930,11 @@ fn a_tap_on_a_pins_border_targets_the_pin_not_the_window_behind() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((border_canvas.x as i32 - 80, border_canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, border_canvas),
         "precondition: the canvas window covers the tap point"
@@ -965,8 +998,11 @@ fn a_touch_move_from_a_pins_border_moves_the_pin_not_the_window_behind() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((start.x as i32 - 80, start.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, start) && in_rect(origin, along),
         "precondition: the canvas window covers the whole drag"
@@ -1041,10 +1077,10 @@ fn window_beneath(
     let canvas_probe = to_canvas(f, probe);
     map_window(f, id, "beneath", (100, 100));
     let window = window_by_app_id(f, "beneath").unwrap();
-    let origin = Point::from((
+    let origin = (
         (canvas_probe.x + 4.0) as i32,
         (canvas_probe.y - 50.0) as i32,
-    ));
+    );
     f.state()
         .map_window(StageWindow::Client(window), origin, false);
     canvas_probe
@@ -1184,8 +1220,11 @@ fn a_swipe_move_from_a_pins_popup_moves_the_pin_not_the_window_behind() {
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((canvas_probe.x as i32 - 80, canvas_probe.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         in_rect(origin, canvas_probe),
         "precondition: the canvas window covers the swipe point"
@@ -1321,7 +1360,7 @@ fn chrome_beside_every_pin_still_answers_from_the_canvas() {
     let window = window_by_app_id(&mut f, "canvas").unwrap();
     let origin = Point::from((5000, 5000));
     f.state()
-        .map_window(StageWindow::Client(window), origin, false);
+        .map_window(StageWindow::Client(window), canvas_loc(origin), false);
 
     // 4px outside the left edge, mid-height: inside the resize border.
     let probe = pt(origin.x as f64 - 4.0, origin.y as f64 + 150.0);
@@ -1358,10 +1397,10 @@ fn a_tap_on_a_pinned_resize_band_does_not_move_the_window_beneath() {
     map_window(&mut f, id, "beneath", (100, 100));
     let window = window_by_app_id(&mut f, "beneath").unwrap();
     give_ssd(&mut f, &window);
-    let origin = Point::from((
+    let origin = (
         (canvas_probe.x - 50.0) as i32,
         (canvas_probe.y + 12.0) as i32,
-    ));
+    );
     f.state()
         .map_window(StageWindow::Client(window.clone()), origin, false);
 

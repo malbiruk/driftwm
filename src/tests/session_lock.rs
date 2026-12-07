@@ -193,11 +193,8 @@ fn lock_does_not_leave_a_deferred_camera_pan_flying() {
 
     map_window(&mut f, id, "fit-me", (400, 300));
     let fit_target = window_by_app_id(&mut f, "fit-me").unwrap();
-    f.state().map_window(
-        StageWindow::Client(fit_target.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(fit_target.clone()), (0, 0), false);
 
     // Far outside the fit's near-fullscreen bounds, so fitting "fit-me" can
     // never cover it — the grab below must land on a window the fit does not
@@ -205,11 +202,8 @@ fn lock_does_not_leave_a_deferred_camera_pan_flying() {
     // pan immediately instead of deferring it.
     map_window(&mut f, id, "drag-me", (400, 300));
     let dragged = window_by_app_id(&mut f, "drag-me").unwrap();
-    f.state().map_window(
-        StageWindow::Client(dragged.clone()),
-        Point::from((5000, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(dragged.clone()), (5000, 0), false);
 
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));
@@ -1199,11 +1193,8 @@ fn lock_clears_a_touch_close_armed_before_it() {
     // y = 30 leaves room above the window for its title bar to land on-screen
     // — the chrome sits above `window_loc.y`, and a touch device can't report
     // a position off the top of the viewport.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 30)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 30), false);
     give_ssd(&mut f, &window);
 
     // Close button, bar 25px tall: x in [400-25-8, 400-8), y in [30-25, 30).

@@ -61,7 +61,7 @@ fn map_client_with_id_at(
     map_window(f, id, app_id, (400, 300));
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(pos), false);
+        .map_window(StageWindow::Client(window.clone()), pos, false);
     (id, window)
 }
 
@@ -77,7 +77,7 @@ fn map_client_at(
     map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(pos), true);
+        .map_window(StageWindow::Client(window.clone()), pos, true);
     window
 }
 
@@ -176,13 +176,9 @@ fn held_modifier_binding_defers_to_bindings() {
 fn stand_in_press_arms_and_bypasses_close_button() {
     let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     f.state().set_zoom(0.3);
 
     // The close button sits on the right of the 25px bar band.
@@ -222,13 +218,9 @@ fn stand_in_press_bypasses_relaunch_label() {
     f.state().desktop_entry_cache = Some(driftwm::desktop_entry::DesktopEntryCache::new(vec![
         tmp.path().to_path_buf(),
     ]));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     // Simulate a rendered label centered in the body (render doesn't run here).
     f.state()
         .find_suspended(sid)
@@ -338,11 +330,8 @@ fn resolve_drops_when_target_died() {
     let id = f.add_client();
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((500, 400)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (500, 400), true);
     f.state().set_zoom(0.3);
     clear_targets(&mut f);
 
@@ -399,13 +388,9 @@ fn resolve_drops_on_different_output() {
 fn resolve_drops_while_grabbed() {
     let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     f.state().set_zoom(0.3);
 
     f.state()

@@ -78,16 +78,12 @@ fn a_nul_in_the_layout_on_reload_keeps_the_previous_layout() {
 
 #[test]
 fn reload_invalidates_suspended_label_cache() {
-    use smithay::utils::{Point, Size};
+    use smithay::utils::Size;
     let mut f = Fixture::with_config(config(""));
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((100, 100)),
-        Size::from((300, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (100, 100), Size::from((300, 200)), "s", "S");
     // Simulate a prior render having cached a label raster for this
     // size/scale, which bakes decorations config (font, colour) into pixels.
     {

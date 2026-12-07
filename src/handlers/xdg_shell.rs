@@ -68,7 +68,11 @@ impl XdgShellHandler for DriftWm {
         // Sending one here would produce a configure with unresolved state,
         // and a second on first commit — SDL2/SCTK clients have historically
         // desynced on back-to-back initial configures.
-        self.map_window(window.clone(), pos.into(), false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(pos.into()),
+            false,
+        );
         self.raise_window(&window, false);
         self.enforce_below_windows();
         // A new live window must land in the durable session: the debounced

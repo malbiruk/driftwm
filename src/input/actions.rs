@@ -665,7 +665,7 @@ impl DriftWm {
                 // Relocating to another output re-anchors the element,
                 // invalidating any fill restore point.
                 self.stage.clear_fill(&element);
-                self.map_window(element.clone(), new_loc, true);
+                self.map_window(element.clone(), CanvasLoc::from_i32_compat(new_loc), true);
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 self.raise_and_focus_element(&element, serial);
                 // The element's canvas position is durable — persist the move on

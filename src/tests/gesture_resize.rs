@@ -25,8 +25,8 @@ use crate::state::StageWindow;
 
 use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, assert_resize_entered, client_sees_maximized, config,
-    fit_and_frame, map_window, seed_fit_and_fill, server_surface, window_by_app_id,
+    Fixture, adopt_last_configure, assert_resize_entered, canvas_loc, client_sees_maximized,
+    config, fit_and_frame, map_window, seed_fit_and_fill, server_surface, window_by_app_id,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -167,7 +167,7 @@ fn swipe_resize_grows_client_and_stand_in_alike() {
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
         f.state()
-            .map_window(StageWindow::Client(window), INITIAL, true);
+            .map_window(StageWindow::Client(window), canvas_loc(INITIAL), true);
 
         assert!(
             f.state().try_start_gesture_resize(grab_point(), false),
@@ -188,9 +188,9 @@ fn swipe_resize_grows_client_and_stand_in_alike() {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
 
         assert!(
             f.state().try_start_gesture_resize(grab_point(), false),
@@ -221,7 +221,7 @@ fn touch_gesture_resize_grows_client_and_stand_in_alike() {
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
         f.state()
-            .map_window(StageWindow::Client(window), INITIAL, true);
+            .map_window(StageWindow::Client(window), canvas_loc(INITIAL), true);
 
         assert!(
             start_touch_gesture_resize(&mut f, grab_point(), out),
@@ -242,9 +242,9 @@ fn touch_gesture_resize_grows_client_and_stand_in_alike() {
         let mut f = Fixture::new();
         let out = f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
 
         assert!(
             start_touch_gesture_resize(&mut f, grab_point(), out),
@@ -277,7 +277,7 @@ fn a_touch_resize_of_a_client_queues_the_session_write_on_its_lift() {
     map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), INITIAL, true);
+        .map_window(StageWindow::Client(window), canvas_loc(INITIAL), true);
 
     assert!(
         start_touch_gesture_resize(&mut f, grab_point(), out),
@@ -317,8 +317,11 @@ fn left_edge_gesture_resize_keeps_a_client_right_edge_fixed() {
         let id = f.add_client();
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
 
         assert!(f.state().try_start_gesture_resize(grab_at, false));
         motion(&mut f, drag_left);
@@ -347,8 +350,11 @@ fn left_edge_gesture_resize_keeps_a_client_right_edge_fixed() {
         let id = f.add_client();
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
 
         assert!(start_touch_gesture_resize(&mut f, grab_at, out));
         touch_motion(&mut f, drag_left);
@@ -379,9 +385,9 @@ fn gesture_resize_floors_a_stand_in_at_min_size() {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
 
         assert!(f.state().try_start_gesture_resize(grab_point(), false));
         motion(&mut f, pt(400.0, 450.0));
@@ -400,9 +406,9 @@ fn gesture_resize_floors_a_stand_in_at_min_size() {
         let mut f = Fixture::new();
         let out = f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
 
         assert!(start_touch_gesture_resize(&mut f, grab_point(), out));
         touch_motion(&mut f, pt(400.0, 450.0));
@@ -434,8 +440,11 @@ widget = true
     let id = f.add_client();
     let wsurface = map_window(&mut f, id, "w", (400, 300));
     let widget = window_by_app_id(&mut f, "w").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(widget.clone()), INITIAL, true);
+    f.state().map_window(
+        StageWindow::Client(widget.clone()),
+        canvas_loc(INITIAL),
+        true,
+    );
     f.double_roundtrip(id);
     let before = last_configured_size(&mut f, id, &wsurface);
 
@@ -477,7 +486,7 @@ widget = "movable"
     let wsurface = map_window(&mut f, id, "w", (400, 300));
     let widget = window_by_app_id(&mut f, "w").unwrap();
     f.state()
-        .map_window(StageWindow::Client(widget), INITIAL, true);
+        .map_window(StageWindow::Client(widget), canvas_loc(INITIAL), true);
     f.double_roundtrip(id);
 
     assert!(
@@ -528,14 +537,20 @@ widget = true
     let idc = f.add_client();
     let csurface = map_window(&mut f, idc, "c", (400, 300));
     let client = window_by_app_id(&mut f, "c").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(client.clone()), INITIAL, true);
+    f.state().map_window(
+        StageWindow::Client(client.clone()),
+        canvas_loc(INITIAL),
+        true,
+    );
 
     let idw = f.add_client();
     map_window(&mut f, idw, "w", (400, 300));
     let widget = window_by_app_id(&mut f, "w").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(widget.clone()), INITIAL, true);
+    f.state().map_window(
+        StageWindow::Client(widget.clone()),
+        canvas_loc(INITIAL),
+        true,
+    );
     // The stage never stacks a widget above a window; raised by hand to give
     // the occlusion guard something to stop at.
     f.state().stage.raise(&widget);
@@ -575,10 +590,10 @@ fn swipe_resize_over_a_stand_in_sizes_it_not_the_client_beneath() {
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let client = window_by_app_id(&mut f, "c").unwrap();
     f.state()
-        .map_window(StageWindow::Client(client), INITIAL, true);
+        .map_window(StageWindow::Client(client), canvas_loc(INITIAL), true);
     let sid = f
         .state()
-        .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
     f.double_roundtrip(id);
     let before = last_configured_size(&mut f, id, &csurface);
 
@@ -740,7 +755,7 @@ size = [400, 300]
     // it stays topmost — the walk must reach `under` by skipping past it, not
     // because `under` happens to be on top.
     f.state()
-        .map_window(StageWindow::Client(under.clone()), site, false);
+        .map_window(StageWindow::Client(under.clone()), canvas_loc(site), false);
     f.state().raise_window(&pin, false);
 
     let point = pt(site.x as f64 + 200.0, site.y as f64 + 150.0);
@@ -765,12 +780,12 @@ fn draggable_element_under_resolves_a_resize_margin_to_its_owner() {
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
     f.state()
-        .map_window(StageWindow::Client(b.clone()), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(b.clone()), (0, 0), false);
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(a.clone()), Point::from((400, 0)), false);
+        .map_window(StageWindow::Client(a.clone()), (400, 0), false);
 
     // A's left resize margin overhangs B's right edge: x in [392, 400).
     let overhang = pt(396.0, 150.0);
@@ -850,8 +865,11 @@ fn gesture_resize_of_a_fitted_window_clears_the_client_maximized_state() {
         let id = f.add_client();
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
 
         let grab_at = fit_and_frame(&mut f, &window, id);
         assert!(
@@ -878,8 +896,11 @@ fn gesture_resize_of_a_fitted_window_clears_the_client_maximized_state() {
         let id = f.add_client();
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
 
         let grab_at = fit_and_frame(&mut f, &window, id);
         assert!(client_sees_maximized(&mut f, id, &csurface));
@@ -905,9 +926,9 @@ fn gesture_resizes_arm_the_relaunch_adoption_guard() {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
         let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
         assert!(
             !f.state().element_under_interactive_grab(&element),
@@ -933,9 +954,9 @@ fn gesture_resizes_arm_the_relaunch_adoption_guard() {
         let mut f = Fixture::new();
         let out = f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f
-            .state()
-            .insert_suspended_for_test(1, INITIAL, initial_size(), "s", "S");
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, canvas_loc(INITIAL), initial_size(), "s", "S");
         let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
 
         assert!(start_touch_gesture_resize(&mut f, grab_point(), out));
@@ -967,8 +988,11 @@ fn touch_resize_entry_establishes_the_whole_resize_invariant() {
         let id = f.add_client();
         map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state()
-            .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
         // Both memberships set, so clearing either is observable.
         seed_fit_and_fill(&mut f, &window);
 
@@ -1043,8 +1067,11 @@ fn swipe_resize_entry_establishes_the_whole_resize_invariant() {
     let id = f.add_client();
     map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(window.clone()), INITIAL, true);
+    f.state().map_window(
+        StageWindow::Client(window.clone()),
+        canvas_loc(INITIAL),
+        true,
+    );
     // Both memberships set, so clearing either is observable.
     seed_fit_and_fill(&mut f, &window);
 

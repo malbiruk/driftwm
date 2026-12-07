@@ -131,7 +131,7 @@ fn window_under(f: &mut Fixture, screen: Point<f64, Logical>) -> smithay::deskto
         os.zoom_target = None;
     });
     let centre = to_canvas(f, screen);
-    let origin = Point::from((centre.x as i32 - 200, centre.y as i32 - 150));
+    let origin = (centre.x as i32 - 200, centre.y as i32 - 150);
     f.state()
         .map_window(StageWindow::Client(window.clone()), origin, false);
     window
@@ -524,7 +524,7 @@ fn a_bare_scroll_over_a_bar_covering_a_stand_in_reaches_the_bar() {
     let bar = f.add_client();
     map_layer(&mut f, bar, Layer::Top);
     let centre = to_canvas(&mut f, cursor_on(Layer::Top));
-    let origin = Point::from((centre.x as i32 - 200, centre.y as i32 - 150));
+    let origin = (centre.x as i32 - 200, centre.y as i32 - 150);
     let stand_in =
         f.state()
             .insert_suspended_for_test(1, origin, Size::from((400, 300)), "app", "App");

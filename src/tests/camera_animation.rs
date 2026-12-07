@@ -482,7 +482,7 @@ fn one_window(f: &mut Fixture) -> (ClientId, wayland_client::protocol::wl_surfac
     let window = window_by_app_id(f, "a").unwrap();
     origin_view(f);
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+        .map_window(StageWindow::Client(window), (400, 300), true);
     (id, surface)
 }
 
@@ -638,13 +638,9 @@ fn starting_a_stand_in_resize_ends_the_camera_flight() {
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     arm_distant_flight(&mut f);
     let pointer = f.state().seat.get_pointer().unwrap();
@@ -683,11 +679,8 @@ fn a_grab_install_ends_the_camera_flight_on_every_output() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     assert_eq!(
         f.state().active_output(),
         Some(out1),
@@ -733,7 +726,7 @@ fn edge_pan_still_drives_the_camera_under_a_live_move_grab() {
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+        .map_window(StageWindow::Client(window), (400, 300), true);
 
     assert!(
         f.state()
@@ -779,11 +772,8 @@ fn a_wheel_zoom_during_an_edge_pan_drag_lets_both_carry_on() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
 
     let mouse = FakeDevice::mouse();
     key_press(&mut f, KEY_LEFTMETA);
@@ -1595,11 +1585,8 @@ fn fullscreen_mid_pan_grab_freezes_the_camera_and_release_banks_no_fling() {
         os.camera = Point::from((120.3, 45.7));
         os.zoom = 1.0;
     });
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((3000, 3000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (3000, 3000), true);
     let pre_fullscreen_camera = f.state().camera();
 
     let device = FakeDevice::mouse();
@@ -1679,11 +1666,8 @@ fn a_live_pan_grabs_pointer_does_not_drift_once_fullscreen_locks_the_camera() {
     map_window(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((3000, 3000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (3000, 3000), true);
 
     let device = FakeDevice::mouse();
     pointer_to(&mut f, &device, Point::from((500.0, 500.0)));
@@ -1783,11 +1767,8 @@ fn a_touch_pan_in_flight_goes_inert_once_fullscreen_locks_the_camera() {
     map_window(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((3000, 3000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (3000, 3000), true);
 
     touch_down(&mut f, Point::from((500.0, 500.0)), 0);
     // Clears the dead zone; the recognizer only baselines here, no pan yet.
@@ -1834,11 +1815,8 @@ fn a_touch_pinch_in_flight_goes_inert_once_fullscreen_locks_the_zoom() {
     map_window(&mut f, id, "fs", (800, 600));
     let window = window_by_app_id(&mut f, "fs").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((3000, 3000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (3000, 3000), true);
 
     // A pinch-IN (fingers converging): `MAX_ZOOM` is 1.0 (the canvas's "actual
     // pixels" ceiling), so a spreading pinch from zoom 1.0 clamps away to
@@ -1980,11 +1958,8 @@ fn a_fit_released_by_the_window_tick_moves_the_camera_in_that_same_tick() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((1500, 800)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (1500, 800), false);
     tick_until_settled(&mut f);
     origin_view(&mut f);
 
@@ -2204,7 +2179,7 @@ fn window_drag_edge_pan_moves_the_camera_by_the_ramp_value_in_speed_units() {
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+        .map_window(StageWindow::Client(window), (400, 300), true);
     assert!(
         f.state()
             .try_start_gesture_move(Point::from((600.0, 450.0)), false)
@@ -2238,7 +2213,7 @@ fn window_drag_held_in_the_left_edge_zone() -> Fixture {
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+        .map_window(StageWindow::Client(window), (400, 300), true);
     assert!(
         f.state()
             .try_start_gesture_move(Point::from((600.0, 450.0)), false)
@@ -2257,7 +2232,7 @@ fn touch_drag_held_in_the_left_edge_zone() -> Fixture {
     let window = window_by_app_id(&mut f, "a").unwrap();
     origin_view(&mut f);
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((400, 300)), true);
+        .map_window(StageWindow::Client(window), (400, 300), true);
 
     let slot = smithay::backend::input::TouchSlot::from(Some(0));
     let at = Point::from((600.0, 450.0));
@@ -2633,11 +2608,8 @@ fn a_pinned_window_move_in_the_zone_stops_a_bare_cursor_pan() {
     map_window(&mut f, id, "pin", (400, 300));
     let window = window_by_app_id(&mut f, "pin").unwrap();
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 300), true);
     f.state().pin_window(&window).unwrap();
     motion(&mut f, Point::from((50.0, 450.0)));
     assert!(

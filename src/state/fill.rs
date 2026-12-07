@@ -193,7 +193,7 @@ impl DriftWm {
 
         self.animate_window_geometry(window, new_size, None);
         self.send_size_configure(window, new_size);
-        self.map_window(window.clone(), new_loc, false);
+        self.map_window(window.clone(), CanvasLoc::from_i32_compat(new_loc), false);
         self.stage.set_fill(
             window,
             FillSaved {

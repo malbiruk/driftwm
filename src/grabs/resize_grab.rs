@@ -729,7 +729,11 @@ impl ResizeGrab {
                             self.initial_window_location.y + (self.initial_window_size.h - new_h);
                     }
                     s.size.set(new_size);
-                    data.map_window(element.clone(), loc, false);
+                    data.map_window(
+                        element.clone(),
+                        driftwm::canvas::CanvasLoc::from_i32_compat(loc),
+                        false,
+                    );
                 }
             }
         }

@@ -255,7 +255,11 @@ impl DriftWm {
 
         // Place window at viewport origin and raise; activation already rode
         // the fullscreen configure staged above.
-        self.map_window(window.clone(), camera_i32, false);
+        self.map_window(
+            window.clone(),
+            CanvasLoc::from_i32_compat(camera_i32),
+            false,
+        );
 
         // Grow from the pre-fullscreen visual rect, expressed in the now-locked
         // viewport (camera = camera_i32, zoom 1). Entering fullscreen unpins, so

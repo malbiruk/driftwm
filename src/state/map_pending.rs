@@ -224,7 +224,11 @@ impl DriftWm {
             // hint at its reveal instead — same shape as
             // `focus_on_open = false`.
             let activate = may_focus && !spawn.behind_fullscreen && !hidden_for_adopt;
-            self.map_window(window.clone(), spawn.pos.into(), false);
+            self.map_window(
+                window.clone(),
+                driftwm::canvas::CanvasLoc::from_i32_compat(spawn.pos.into()),
+                false,
+            );
             if activate {
                 self.activate_riding_batch(window);
             }
@@ -442,7 +446,11 @@ impl DriftWm {
         )
         .0
         .to_i32_round();
-        self.map_window(window.clone(), canvas, false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
+            false,
+        );
         if activate {
             self.activate_riding_batch(window);
         }

@@ -287,7 +287,11 @@ impl DriftWm {
         }
 
         if raise {
-            self.map_window(element.clone(), loc, false);
+            self.map_window(
+                element.clone(),
+                driftwm::canvas::CanvasLoc::from_i32_compat(loc),
+                false,
+            );
         } else {
             self.stage
                 .set_position(element, driftwm::canvas::CanvasLoc::from_i32_compat(loc));

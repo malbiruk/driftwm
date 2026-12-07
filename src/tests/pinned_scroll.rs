@@ -8,7 +8,9 @@ use smithay::utils::{Logical, Point, Size};
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, pointer_to_screen, trackpad_scroll};
-use super::{Fixture, config, map_window, tick_until_settled, to_canvas, window_by_app_id};
+use super::{
+    Fixture, canvas_loc, config, map_window, tick_until_settled, to_canvas, window_by_app_id,
+};
 use crate::state::StageWindow;
 
 const PICK_MODE_RULES: &str = r#"
@@ -52,7 +54,7 @@ fn put_window_under(f: &mut Fixture, screen: Point<f64, Logical>) {
     let centre = to_canvas(f, screen).to_i32_round();
     let half = Point::from((i32::from(UNDER_SIZE.0) / 2, i32::from(UNDER_SIZE.1) / 2));
     f.state()
-        .map_window(StageWindow::Client(under), centre - half, false);
+        .map_window(StageWindow::Client(under), canvas_loc(centre - half), false);
 }
 
 #[test]
@@ -77,7 +79,7 @@ size = [320, 240]
     let under = f.state().camera() + inside - Point::from((300.0, 200.0));
     let sid = f.state().insert_suspended_for_test(
         1,
-        under.to_i32_round(),
+        canvas_loc(under.to_i32_round()),
         Size::from((600, 400)),
         "s",
         "S",
@@ -132,7 +134,7 @@ fn below_interact_min_a_scroll_over_a_pin_above_a_stand_in_reaches_the_pin() {
     let centre = to_canvas(&mut f, inside);
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from(((centre.x - 300.0) as i32, (centre.y - 200.0) as i32)),
+        ((centre.x - 300.0) as i32, (centre.y - 200.0) as i32),
         Size::from((600, 400)),
         "s",
         "S",

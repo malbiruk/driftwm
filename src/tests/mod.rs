@@ -292,6 +292,11 @@ fn window_position(f: &mut Fixture, window: &Window) -> Point<i32, Logical> {
     f.state().stage.position_of_i32(window).expect("staged")
 }
 
+/// A canvas location from an integer point the test already holds.
+fn canvas_loc(p: Point<i32, Logical>) -> driftwm::canvas::CanvasLoc {
+    driftwm::canvas::CanvasLoc::from((p.x, p.y))
+}
+
 /// `widget` stacks below `window`, and where the two overlap the hit-test finds
 /// `window`: a widget paints beneath the windows, so it must not take their
 /// input either. `when` names the step in the failure message.

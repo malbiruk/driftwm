@@ -9,7 +9,9 @@ use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
-use super::{Fixture, keyboard_focus, map_window, server_surface, settle, window_by_app_id};
+use super::{
+    Fixture, canvas_loc, keyboard_focus, map_window, server_surface, settle, window_by_app_id,
+};
 
 /// Where an unrelated pan flight is heading: far enough right that a window
 /// near the canvas origin is off screen once it lands.
@@ -58,8 +60,7 @@ fn focus_on_a_window_a_pan_flight_is_leaving_behind_pans_to_it() {
     let window = window_by_app_id(&mut f, "app").unwrap();
     origin_view(&mut f);
     let element = StageWindow::Client(window.clone());
-    f.state()
-        .map_window(element.clone(), Point::from((200, 200)), false);
+    f.state().map_window(element.clone(), (200, 200), false);
     pan_away_from(&mut f, &element);
 
     focus(&mut f, &element);
@@ -77,9 +78,13 @@ fn focus_on_a_stand_in_a_pan_flight_is_leaving_behind_pans_to_it() {
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     let origin: Point<i32, Logical> = Point::from((200, 200));
-    let sid =
-        f.state()
-            .insert_suspended_for_test(7, origin, Size::from((320, 240)), "susapp", "Sus App");
+    let sid = f.state().insert_suspended_for_test(
+        7,
+        canvas_loc(origin),
+        Size::from((320, 240)),
+        "susapp",
+        "Sus App",
+    );
     let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     pan_away_from(&mut f, &element);
 

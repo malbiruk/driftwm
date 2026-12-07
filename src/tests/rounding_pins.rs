@@ -44,7 +44,7 @@ fn window_at(
     let id = f.add_client();
     let surface = map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
-    f.state().map_window(window.clone(), Point::from(pos), true);
+    f.state().map_window(window.clone(), pos, true);
     (id, surface, window)
 }
 

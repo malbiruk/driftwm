@@ -79,7 +79,9 @@ impl DriftWm {
         let chrome = self.element_chrome(window);
         self.map_window(
             window.clone(),
-            driftwm::canvas::rule_to_content(x, y, size, chrome),
+            driftwm::canvas::CanvasLoc::from_i32_compat(driftwm::canvas::rule_to_content(
+                x, y, size, chrome,
+            )),
             activate,
         );
 
@@ -123,7 +125,11 @@ impl DriftWm {
         // the settle early against a stale footprint.
         let pre_exit_size = window.geometry().size;
 
-        self.map_window(window.clone(), map_loc, false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(map_loc),
+            false,
+        );
 
         if saved_size == pre_exit_size {
             // The exit configure re-sends the size the client already has, so no

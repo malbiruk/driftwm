@@ -24,8 +24,8 @@ use super::input_backend::{
     touch_motion_screen_at, touch_up, trackpad_scroll, wheel_notch_down,
 };
 use super::{
-    Fixture, MAX_TICKS, TICK, adopt_last_configure, config, give_ssd, is_activated, keyboard_focus,
-    map_window, server_surface, settle, to_canvas, window_by_app_id,
+    Fixture, MAX_TICKS, TICK, adopt_last_configure, canvas_loc, config, give_ssd, is_activated,
+    keyboard_focus, map_window, server_surface, settle, to_canvas, window_by_app_id,
 };
 
 const KEY_LEFTMETA: u32 = 125;
@@ -34,7 +34,7 @@ const KEY_LEFTMETA: u32 = 125;
 /// auto-placement alone doesn't guarantee two same-size windows land apart,
 /// and these tests need an unambiguous point to hover. Note: re-mapping also
 /// raises the window, so establish z-order after the last `place` call.
-fn place(f: &mut Fixture, window: &Window, pos: Point<i32, Logical>) {
+fn place(f: &mut Fixture, window: &Window, pos: (i32, i32)) {
     f.state()
         .map_window(StageWindow::Client(window.clone()), pos, false);
 }
@@ -60,10 +60,10 @@ fn hover_flips_activated_hint_on_the_wire() {
 
     let a_surface = map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     let b_surface = map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
 
     // Click-focus A explicitly, same as a real raise-to-focus click.
     let serial = SERIAL_COUNTER.next_serial();
@@ -104,10 +104,10 @@ fn hover_focus_does_not_raise_the_window() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
 
     // Click-focus A, raising it above B.
     let serial = SERIAL_COUNTER.next_serial();
@@ -141,10 +141,10 @@ fn hover_is_a_no_op_with_focus_follows_mouse_off() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     let b_surface = map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&a, serial);
@@ -183,10 +183,10 @@ widget = true
 
     map_window(&mut f, id, "normal", (400, 300));
     let normal = window_by_app_id(&mut f, "normal").unwrap();
-    place(&mut f, &normal, Point::from((0, 0)));
+    place(&mut f, &normal, (0, 0));
     map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
-    place(&mut f, &widget, Point::from((2000, 0)));
+    place(&mut f, &widget, (2000, 0));
     assert!(is_activated(&normal));
 
     let widget_center = window_center(&mut f, &widget);
@@ -208,10 +208,10 @@ fn hover_on_an_ssd_title_bar_focuses_its_window() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
     give_ssd(&mut f, &b);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -239,10 +239,10 @@ fn hover_on_an_ssd_close_button_focuses_its_window() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
     give_ssd(&mut f, &b);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -273,10 +273,10 @@ fn hover_on_the_csd_resize_margin_over_empty_canvas_does_not_focus() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     let b_surface = map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&b, serial);
@@ -313,10 +313,10 @@ fn hover_on_a_resize_margin_overhanging_another_window_focuses_that_window() {
 
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((0, 0)));
+    place(&mut f, &b, (0, 0));
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((400, 0)));
+    place(&mut f, &a, (400, 0));
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&a, serial);
@@ -346,12 +346,12 @@ fn hover_on_a_higher_windows_title_bar_over_a_lower_windows_content_focuses_the_
 
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((0, 0)));
+    place(&mut f, &b, (0, 0));
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
     // A's title bar (y in [0, 25)) sits directly over B's content; A's own
     // content starts at y = 25.
-    place(&mut f, &a, Point::from((0, 25)));
+    place(&mut f, &a, (0, 25));
     give_ssd(&mut f, &a);
 
     // Focus b directly, without the raise that `place`/`raise_and_focus`
@@ -404,7 +404,7 @@ size = [400, 300]
     // Overlap the pin's (zoom-1) phantom canvas rect exactly, then re-raise
     // the pin so it stays topmost.
     f.state()
-        .map_window(StageWindow::Client(under.clone()), site, false);
+        .map_window(StageWindow::Client(under.clone()), canvas_loc(site), false);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&pin, serial);
     assert!(is_activated(&pin));
@@ -468,8 +468,11 @@ size = [400, 300]
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
     let origin = Point::from((canvas.x as i32 - 80, canvas.y as i32 - 70));
-    f.state()
-        .map_window(StageWindow::Client(beneath.clone()), origin, false);
+    f.state().map_window(
+        StageWindow::Client(beneath.clone()),
+        canvas_loc(origin),
+        false,
+    );
     assert!(
         canvas.x >= origin.x as f64
             && canvas.x < origin.x as f64 + 400.0
@@ -550,7 +553,7 @@ size = [400, 300]
     place(
         &mut f,
         &beneath,
-        Point::from((canvas.x as i32 - 80, canvas.y as i32 - 70)),
+        (canvas.x as i32 - 80, canvas.y as i32 - 70),
     );
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&beneath, serial);
@@ -611,7 +614,7 @@ size = [400, 300]
     place(
         &mut f,
         &beneath,
-        Point::from((canvas.x as i32 - 80, canvas.y as i32 - 70)),
+        (canvas.x as i32 - 80, canvas.y as i32 - 70),
     );
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&beneath, serial);
@@ -645,7 +648,7 @@ fn hover_outside_window_edges_yields_no_pointer_motion() {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));
     });
-    place(&mut f, &w, Point::from((500, 400)));
+    place(&mut f, &w, (500, 400));
 
     let mouse = super::input_backend::FakeDevice::mouse();
     f.client(id).state.pointer_positions.clear();
@@ -737,7 +740,7 @@ fn hover_on_ssd_chrome_yields_no_pointer_motion_to_client() {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));
     });
-    place(&mut f, &w, Point::from((500, 400)));
+    place(&mut f, &w, (500, 400));
 
     let mouse = super::input_backend::FakeDevice::mouse();
     f.client(id).state.pointer_positions.clear();
@@ -816,10 +819,10 @@ trackpad_speed = 100.0
     // `b`.
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 2300)));
+    place(&mut f, &a, (0, 2300));
     let b_surface = map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((0, 3800)));
+    place(&mut f, &b, (0, 3800));
     origin_view(&mut f);
 
     let trackpad = FakeDevice::touchpad();
@@ -871,10 +874,10 @@ fn a_viewport_move_alone_leaves_focus_alone_with_sloppy_focus_off() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((0, 1500)));
+    place(&mut f, &b, (0, 1500));
     origin_view(&mut f);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -908,10 +911,10 @@ fn a_pan_that_keeps_the_same_window_under_the_cursor_sends_no_focus_change() {
 
     let a_surface = map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((2000, 0)));
+    place(&mut f, &b, (2000, 0));
     origin_view(&mut f);
 
     pointer_to(&mut f, &FakeDevice::mouse(), Point::from((200.0, 150.0)));
@@ -945,15 +948,11 @@ fn a_pan_onto_a_suspended_window_moves_sloppy_focus_onto_it() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 0)));
+    place(&mut f, &a, (0, 0));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 1500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 1500), Size::from((400, 300)), "s", "S");
 
     // Inserting the stand-in activates it too (a no-op on the wire, no
     // toplevel), so re-focus a to make the assertions isolate the pan.
@@ -986,10 +985,10 @@ fn a_pan_onto_a_suspended_window_moves_sloppy_focus_onto_it() {
 fn park_for_navigation(f: &mut Fixture, id: ClientId) -> (Window, Window) {
     map_window(f, id, "a", (400, 300));
     let a = window_by_app_id(f, "a").unwrap();
-    place(f, &a, Point::from((0, 600)));
+    place(f, &a, (0, 600));
     map_window(f, id, "b", (400, 300));
     let b = window_by_app_id(f, "b").unwrap();
-    place(f, &b, Point::from((4000, 600)));
+    place(f, &b, (4000, 600));
     origin_view(f);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -1009,7 +1008,7 @@ fn park_for_navigation(f: &mut Fixture, id: ClientId) -> (Window, Window) {
 fn place_decoy_under_the_parked_cursor(f: &mut Fixture, id: ClientId) -> Window {
     map_window(f, id, "decoy", (400, 300));
     let decoy = window_by_app_id(f, "decoy").unwrap();
-    place(f, &decoy, Point::from((3200, 250)));
+    place(f, &decoy, (3200, 250));
     origin_view(f);
     decoy
 }
@@ -1086,15 +1085,11 @@ fn a_centering_navigation_to_a_stand_in_keeps_the_focus_intent() {
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 600)));
+    place(&mut f, &a, (0, 600));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((4000, 600)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (4000, 600), Size::from((400, 300)), "s", "S");
     let decoy = place_decoy_under_the_parked_cursor(&mut f, id);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -1129,13 +1124,13 @@ fn step_onto_a_clipped_window_past_a_decoy(f: &mut Fixture, id: ClientId) -> (Wi
     let gap = f.state().config.snap_gap as i32;
     map_window(f, id, "a", (300, 200));
     let a = window_by_app_id(f, "a").unwrap();
-    place(f, &a, Point::from((1700 - gap - 300, 800)));
+    place(f, &a, (1700 - gap - 300, 800));
     map_window(f, id, "b", (400, 200));
     let b = window_by_app_id(f, "b").unwrap();
-    place(f, &b, Point::from((1700, 800)));
+    place(f, &b, (1700, 800));
     map_window(f, id, "decoy", (300, 240));
     let decoy = window_by_app_id(f, "decoy").unwrap();
-    place(f, &decoy, Point::from((200, -200)));
+    place(f, &decoy, (200, -200));
     origin_view(f);
     // The search runs from `landing_view()`, which an anchor left armed by the
     // last map would move off the origin view.
@@ -1322,15 +1317,15 @@ touch_speed = 3.0
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((0, 600)));
+    place(&mut f, &a, (0, 600));
     map_window(&mut f, id, "b", (400, 300));
     let b = window_by_app_id(&mut f, "b").unwrap();
     // Below the viewport: only the pan can carry it under the cursor.
-    place(&mut f, &b, Point::from((0, 1300)));
+    place(&mut f, &b, (0, 1300));
     // On-screen at origin and clear of the finger's lane, for the resume half.
     map_window(&mut f, id, "c", (300, 200));
     let c = window_by_app_id(&mut f, "c").unwrap();
-    place(&mut f, &c, Point::from((1000, 400)));
+    place(&mut f, &c, (1000, 400));
     origin_view(&mut f);
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -1444,10 +1439,10 @@ fn a_fit_window_flight_keeps_the_keyboard_under_a_resting_cursor() {
 
     let a_surface = map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    place(&mut f, &a, Point::from((2000, 400)));
+    place(&mut f, &a, (2000, 400));
     map_window(&mut f, id, "b", (300, 250));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    place(&mut f, &b, Point::from((700, 0)));
+    place(&mut f, &b, (700, 0));
     origin_view(&mut f);
     f.state()
         .with_output_state(|os| os.zoom_animation_anchor = None);
@@ -1561,13 +1556,13 @@ step = 1.5
 fn map_past_a_decoy(f: &mut Fixture, id: ClientId) -> (Window, Window, Window) {
     map_window(f, id, "a", (300, 200));
     let a = window_by_app_id(f, "a").unwrap();
-    place(f, &a, Point::from((0, 600)));
+    place(f, &a, (0, 600));
     map_window(f, id, "b", (300, 200));
     let b = window_by_app_id(f, "b").unwrap();
-    place(f, &b, Point::from((1500, 600)));
+    place(f, &b, (1500, 600));
     map_window(f, id, "decoy", (300, 200));
     let decoy = window_by_app_id(f, "decoy").unwrap();
-    place(f, &decoy, Point::from((-450, -350)));
+    place(f, &decoy, (-450, -350));
     (a, b, decoy)
 }
 
@@ -1698,7 +1693,7 @@ fn close_during_a_zoom_out(f: &mut Fixture, id: ClientId, c_pos: (i32, i32)) -> 
     let (_a, b, decoy) = map_past_a_decoy(f, id);
     let c_surface = map_window(f, id, "c", (100, 100));
     let c = window_by_app_id(f, "c").unwrap();
-    place(f, &c, Point::from(c_pos));
+    place(f, &c, c_pos);
     // Close-follow measures `c` by its cached rect, still where it mapped.
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(c.clone()));
@@ -1772,7 +1767,7 @@ size = [400, 300]
     let pin = window_by_app_id(&mut f, "pin").unwrap();
     map_window(&mut f, id, "beneath", (600, 500));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
-    place(&mut f, &beneath, Point::from((500, 300)));
+    place(&mut f, &beneath, (500, 300));
     origin_view(&mut f);
     f.state()
         .with_output_state(|os| os.zoom_animation_anchor = None);

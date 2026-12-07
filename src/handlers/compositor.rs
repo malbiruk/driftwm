@@ -402,7 +402,11 @@ impl CompositorHandler for DriftWm {
                         let bar = self.window_ssd_bar(&window);
                         let new_loc =
                             crate::state::frame_loc_for_center(target_center, geo.size, bar);
-                        self.map_window(window.clone(), new_loc, false);
+                        self.map_window(
+                            window.clone(),
+                            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
+                            false,
+                        );
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());
                     }
@@ -789,7 +793,11 @@ impl DriftWm {
                     )
                     .0
                     .to_i32_round();
-                    self.map_window(window.clone(), canvas, false);
+                    self.map_window(
+                        window.clone(),
+                        driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
+                        false,
+                    );
                 }
             }
         } else if let Some(current_pos) = self.stage.position_of_i32(window) {
@@ -807,7 +815,11 @@ impl DriftWm {
                     new_loc.x = current_pos.x + (last_committed_size.w - current_geo.size.w);
                 }
             }
-            self.map_window(window.clone(), new_loc, false);
+            self.map_window(
+                window.clone(),
+                driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
+                false,
+            );
         }
 
         // Bump the blur generation only when this commit actually changed the
@@ -998,7 +1010,11 @@ impl DriftWm {
         if self.stage.position_of_i32(window) == Some(new_loc) {
             return;
         }
-        self.map_window(window.clone(), new_loc, false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
+            false,
+        );
         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
 
         // Recenter only when the reflow pushed the focused window (partly) out

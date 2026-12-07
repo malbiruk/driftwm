@@ -26,7 +26,7 @@ fn fullscreen_ready(
     let window = window_by_app_id(f, "w").unwrap();
     f.state().map_window(
         crate::state::StageWindow::Client(window.clone()),
-        Point::from((200, 150)),
+        (200, 150),
         false,
     );
     // Zoomed out so the restore actually moves the viewport and has to warp the

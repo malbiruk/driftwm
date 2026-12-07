@@ -65,7 +65,7 @@ fn insert_suspended(
     size: (i32, i32),
 ) -> SuspendedId {
     f.state()
-        .insert_suspended_for_test(id, Point::from(pos), Size::from(size), app_id, app_id)
+        .insert_suspended_for_test(id, pos, Size::from(size), app_id, app_id)
 }
 
 /// First half of a client toplevel's map: create + set app_id + commit (no
@@ -254,7 +254,7 @@ fn token_adopt_of_csd_stand_in_reassembles_full_geometry() {
     // A CSD-origin stand-in: body (600,400) at (500,500).
     let sid = f.state().insert_suspended_csd_for_test(
         1,
-        Point::from((500, 500)),
+        (500, 500),
         Size::from((600, 400)),
         "myapp",
         "myapp",
@@ -302,7 +302,7 @@ fn token_adopt_of_csd_stand_in_uses_bar_height_at_adopt_time() {
     // A CSD-origin stand-in: body (600,400) at (500,500).
     let sid = f.state().insert_suspended_csd_for_test(
         1,
-        Point::from((500, 500)),
+        (500, 500),
         Size::from((600, 400)),
         "myapp",
         "myapp",
@@ -366,7 +366,7 @@ fn adopt_seeds_the_stable_rect_when_the_client_settles() {
     let neighbor = window_by_app_id(&mut f, "nb").unwrap();
     f.state().map_window(
         StageWindow::Client(neighbor.clone()),
-        Point::from((standin_rect.x_high as i32 + gap, 500)),
+        (standin_rect.x_high as i32 + gap, 500),
         true,
     );
     let nb_elem = StageWindow::Client(neighbor.clone());
@@ -456,7 +456,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_beside_a_neighbor() {
     let neighbor = window_by_app_id(&mut f, "nb").unwrap();
     f.state().map_window(
         StageWindow::Client(neighbor),
-        Point::from((standin_rect.x_high as i32 + gap, 500)),
+        (standin_rect.x_high as i32 + gap, 500),
         true,
     );
 
@@ -647,7 +647,7 @@ fn an_adopted_window_that_jumps_size_without_settling_keeps_the_slot() {
     let neighbor = window_by_app_id(&mut f, "nb").unwrap();
     f.state().map_window(
         StageWindow::Client(neighbor),
-        Point::from((placed.x_high as i32 + gap, placed.y_low as i32)),
+        (placed.x_high as i32 + gap, placed.y_low as i32),
         true,
     );
 
@@ -659,7 +659,7 @@ fn an_adopted_window_that_jumps_size_without_settling_keeps_the_slot() {
     let below_win = window_by_app_id(&mut f, "below").unwrap();
     f.state().map_window(
         StageWindow::Client(below_win),
-        Point::from((slot_x + 100, slot_y + 450)),
+        (slot_x + 100, slot_y + 450),
         true,
     );
 
@@ -2168,11 +2168,8 @@ fn an_adopt_deferred_by_a_client_resize_lands_when_the_resize_settles() {
     let cid = f.add_client();
     let existing = map_window(&mut f, cid, "myapp", (400, 300));
     let win = window_by_app_id(&mut f, "myapp").unwrap();
-    f.state().map_window(
-        StageWindow::Client(win.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(win.clone()), (400, 300), true);
 
     let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
     let susp = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -2466,7 +2463,7 @@ fn hide_under_a_stand_in_drag(f: &mut Fixture, cid: ClientId, sid: SuspendedId) 
 /// the stash.
 fn seat_at(f: &mut Fixture, window: &smithay::desktop::Window, pos: (i32, i32)) {
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(pos), false);
+        .map_window(StageWindow::Client(window.clone()), pos, false);
 }
 
 /// Release the drag onto nothing: dismissing the stand-in first leaves the

@@ -22,8 +22,8 @@ use super::input_backend::{
     touch_up,
 };
 use super::{
-    Fixture, adopt_last_configure, assert_widget_below, config, end_grab, is_activated, map_window,
-    motion, settle, window_by_app_id,
+    Fixture, adopt_last_configure, assert_widget_below, canvas_loc, config, end_grab, is_activated,
+    map_window, motion, settle, window_by_app_id,
 };
 
 /// The evdev code `key_press` reports Alt as; `alt+left` is the default
@@ -64,8 +64,7 @@ decoration = "server"
     let id = f.add_client();
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((100, 200)), false);
+    f.state().map_window(window.clone(), (100, 200), false);
 
     let inv = f.state().window_inventory();
     let w = inv.iter().find(|w| w.app_id == "term").unwrap();
@@ -109,8 +108,7 @@ decoration = "server"
     let id = f.add_client();
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((100, 200)), false);
+    f.state().map_window(window.clone(), (100, 200), false);
     let before = f.state().stage.position_of_i32(&window);
 
     // Same rect as `window_inventory_reports_the_visual_frame` above, read
@@ -158,8 +156,7 @@ decoration = "server"
     let id = f.add_client();
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((100, 200)), false);
+    f.state().map_window(window.clone(), (100, 200), false);
 
     let Ok(Response::Position { x, y }) = mv(&mut f, None, None) else {
         panic!("expected a position reply");
@@ -469,13 +466,9 @@ decoration = "server"
 fn move_to_bookmark_and_msg_move_agree_for_a_stand_in() {
     let mut f = Fixture::with_config(config("[decorations]\nborder_width = 4\n"));
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let serial = SERIAL_COUNTER.next_serial();
     f.state().set_suspended_focus(sid, serial);
 
@@ -519,11 +512,8 @@ app_id = "normal"
 
     map_window(&mut f, id, "normal", (400, 300));
     let normal = window_by_app_id(&mut f, "normal").unwrap();
-    f.state().map_window(
-        StageWindow::Client(normal.clone()),
-        Point::from((500, 250)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(normal.clone()), (500, 250), false);
 
     map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
@@ -606,11 +596,8 @@ app_id = "normal"
 
     map_window(&mut f, id, "normal", (400, 300));
     let normal = window_by_app_id(&mut f, "normal").unwrap();
-    f.state().map_window(
-        StageWindow::Client(normal.clone()),
-        Point::from((400, 250)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(normal.clone()), (400, 250), false);
 
     let wsurface = map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
@@ -715,9 +702,9 @@ widget = true
     map_window(&mut f, id, "nailed", (200, 100));
     let nailed = window_by_app_id(&mut f, "nailed").unwrap();
     f.state()
-        .map_window(StageWindow::Client(movable.clone()), (0, 0).into(), false);
+        .map_window(StageWindow::Client(movable.clone()), (0, 0), false);
     f.state()
-        .map_window(StageWindow::Client(nailed.clone()), (1000, 0).into(), false);
+        .map_window(StageWindow::Client(nailed.clone()), (1000, 0), false);
 
     let movable_band = right_band(&mut f, &movable);
     let nailed_band = right_band(&mut f, &nailed);
@@ -767,10 +754,16 @@ decoration = "server"
     // viewport a device could report.
     let movable_at = Point::from((300, 400));
     let nailed_at = Point::from((1200, 400));
-    f.state()
-        .map_window(StageWindow::Client(movable.clone()), movable_at, false);
-    f.state()
-        .map_window(StageWindow::Client(nailed.clone()), nailed_at, false);
+    f.state().map_window(
+        StageWindow::Client(movable.clone()),
+        canvas_loc(movable_at),
+        false,
+    );
+    f.state().map_window(
+        StageWindow::Client(nailed.clone()),
+        canvas_loc(nailed_at),
+        false,
+    );
 
     let title_bar = |f: &mut Fixture, w: &Window| {
         let loc = f.state().stage.position_of_i32(w).unwrap();
@@ -826,13 +819,13 @@ decoration = "server"
     map_window(&mut f, id, "widget", (200, 100));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
     let widget_at = Point::from((1000, 400));
+    f.state()
+        .map_window(StageWindow::Client(normal.clone()), (100, 400), false);
     f.state().map_window(
-        StageWindow::Client(normal.clone()),
-        Point::from((100, 400)),
+        StageWindow::Client(widget.clone()),
+        canvas_loc(widget_at),
         false,
     );
-    f.state()
-        .map_window(StageWindow::Client(widget.clone()), widget_at, false);
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));

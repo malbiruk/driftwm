@@ -168,7 +168,11 @@ impl DriftWm {
         .to_i32_round();
         // No activation: `msg suspend` reaches a window without the keyboard,
         // and activating it would take the active look off the one that has it.
-        self.map_window(window.clone(), canvas, false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
+            false,
+        );
     }
 
     /// Mark a window's next destroy as a real close so `suspend_on_close`

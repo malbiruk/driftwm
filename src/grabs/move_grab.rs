@@ -457,7 +457,11 @@ impl MoveGrab {
         let canvas = screen_to_canvas(ScreenPos(new_screen_pos.to_f64()), camera, zoom)
             .0
             .to_i32_round();
-        data.map_window(element.clone(), canvas, false);
+        data.map_window(
+            element.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
+            false,
+        );
         if self.last_mapped_loc != Some(canvas) {
             data.render.blur_geometry_generation += 1;
             self.last_mapped_loc = Some(canvas);

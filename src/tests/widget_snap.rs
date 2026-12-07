@@ -11,7 +11,7 @@ use smithay::utils::Point;
 
 use crate::state::StageWindow;
 
-use super::{Fixture, config, map_window, window_by_app_id};
+use super::{Fixture, canvas_loc, config, map_window, window_by_app_id};
 
 /// Camera at the canvas origin, zoom 1: canvas == screen.
 fn origin_view(f: &mut Fixture) {
@@ -67,10 +67,8 @@ fn a_movable_widget_snaps_to_widgets_and_never_to_a_window() {
 
     // Dock and terminal are the two candidates, far enough apart that a snap to
     // one cannot be mistaken for a snap to the other.
-    f.state()
-        .map_window(dock.clone(), Point::from((0, 0)), false);
-    f.state()
-        .map_window(terminal.clone(), Point::from((2000, 0)), false);
+    f.state().map_window(dock.clone(), (0, 0), false);
+    f.state().map_window(terminal.clone(), (2000, 0), false);
 
     let gap = f.state().config.snap_gap;
     let excludes = HashSet::new();
@@ -132,10 +130,14 @@ fn a_widget_cluster_carries_movable_widgets_only() {
     // in the order: nailed | panel | dock | terminal.
     let gap = f.state().config.snap_gap as i32;
     let slot = |i| Point::from((-200 - gap + i * (200 + gap), 0));
-    f.state().map_window(nailed.clone(), slot(0), false);
-    f.state().map_window(panel.clone(), slot(1), false);
-    f.state().map_window(dock.clone(), slot(2), false);
-    f.state().map_window(terminal.clone(), slot(3), false);
+    f.state()
+        .map_window(nailed.clone(), canvas_loc(slot(0)), false);
+    f.state()
+        .map_window(panel.clone(), canvas_loc(slot(1)), false);
+    f.state()
+        .map_window(dock.clone(), canvas_loc(slot(2)), false);
+    f.state()
+        .map_window(terminal.clone(), canvas_loc(slot(3)), false);
 
     let cluster = f.state().cluster_snapshot_for_drag(&panel, slot(1));
     assert!(

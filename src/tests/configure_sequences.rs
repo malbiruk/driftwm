@@ -13,8 +13,8 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 use super::{
-    Fixture, TICK, adopt_last_configure, client_sees_maximized, config, map_top_panel, park_view,
-    settle, window_by_app_id,
+    Fixture, TICK, adopt_last_configure, canvas_loc, client_sees_maximized, config, map_top_panel,
+    park_view, settle, window_by_app_id,
 };
 
 /// Pins fill's inset at 12, so the sizes these tests expect configured don't
@@ -125,8 +125,7 @@ fn grow_reflows_off_a_stand_in_neighbor() {
     let a = window_by_app_id(&mut f, "a").unwrap();
     let a_elem = StageWindow::Client(a.clone());
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state().refresh_stable_snap_rect(&a_elem);
 
     // A stand-in as "a"'s only neighbor, gap-adjacent to its right edge and
@@ -135,13 +134,9 @@ fn grow_reflows_off_a_stand_in_neighbor() {
     let gap = f.state().config.snap_gap as i32;
     let bw = f.state().default_border_width();
     let sx = a_frame.x_high as i32 + gap + bw;
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((sx, 300)),
-        Size::from((300, 400)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (sx, 300), Size::from((300, 400)), "s", "S");
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let standin_frame = f.state().visual_frame_rect(&standin).unwrap();
 
@@ -481,8 +476,7 @@ fn fast_fit_unfit_does_not_teleport_window_on_next_resize() {
 
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     // Fit, then unfit before any ack lands: the exit configure re-sends the
     // 800×600 the client already has.
@@ -554,8 +548,7 @@ fn unfit_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_
     // saved (pre-fit) size and the fullscreen-sized geometry coincide later.
     let surface = map_settled(&mut f, id, "a", (1920, 1080));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((0, 0)), false);
+    f.state().map_window(window.clone(), (0, 0), false);
 
     // Fit, and adopt the fit size as a real client would — enter_fullscreen
     // below reads the fit-era geometry as its own return size.
@@ -659,8 +652,7 @@ fn unfill_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does
     // saved (pre-fill) size and the fullscreen-sized geometry coincide later.
     let surface = map_settled(&mut f, id, "a", (1920, 1080));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((0, 0)), false);
+    f.state().map_window(window.clone(), (0, 0), false);
 
     // Resize from the right edge and release, but hold the client's final
     // commit back: the settle that re-anchors `restore_size` is still owed.
@@ -767,8 +759,7 @@ fn a_fill_between_a_resize_release_and_its_settle_keeps_its_placement() {
 
     let surface = map_settled(&mut f, id, "a", (1920, 1080));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((0, 0)), false);
+    f.state().map_window(window.clone(), (0, 0), false);
 
     // Resize from the right edge and release, but hold the client's final
     // commit back: the settle is still owed.
@@ -820,8 +811,7 @@ fn a_fill_between_a_top_left_resize_release_and_its_settle_keeps_its_placement()
 
     let surface = map_settled(&mut f, id, "a", (500, 400));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((300, 200)), false);
+    f.state().map_window(window.clone(), (300, 200), false);
 
     // Drag the top-left corner outward and let the client commit the dragged
     // size, so the settle's `last_committed_size` is the size the hand ended on
@@ -879,8 +869,7 @@ fn a_fullscreen_between_a_resize_release_and_its_settle_stays_on_its_output() {
 
     let surface = map_settled(&mut f, id, "a", (500, 400));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((300, 200)), false);
+    f.state().map_window(window.clone(), (300, 200), false);
 
     let grab_at = pt(320.0, 220.0);
     assert!(f.state().try_start_gesture_resize(grab_at, false));
@@ -937,8 +926,7 @@ fn unfill_after_a_plain_fullscreen_exit_drops_the_stale_recenter() {
     // stays at for the whole sequence.
     let surface = map_settled(&mut f, id, "a", (400, 80));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((0, 0)), false);
+    f.state().map_window(window.clone(), (0, 0), false);
 
     // Fill, and leave the client on its pre-fill size: the fill's saved size is
     // that raw 400×80, while the fullscreen enter below captures the filled one.
@@ -1039,8 +1027,7 @@ fn fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport
 
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     // Fit, and adopt the fit size as a real client would — enter_fullscreen
     // below reads the fit-era geometry as its own return size.
@@ -1135,8 +1122,7 @@ fn fullscreen_exit_leaves_the_cached_snap_rect_alone() {
     let root = super::server_surface(&window);
 
     // Move without settling: the cache keeps the rect from the initial map.
-    f.state()
-        .map_window(window.clone(), Point::from((700, 500)), false);
+    f.state().map_window(window.clone(), (700, 500), false);
     let cached = *f.state().stable_snap_rects.get(&root.id()).unwrap();
     let live = f
         .state()
@@ -1233,8 +1219,7 @@ fn unfit_settles_on_the_untruncated_center() {
     // center it restores around.
     let surface = map_settled(&mut f, id, "a", (801, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     // Fit and adopt: the center the unfit preserves is the fit rect's.
     f.state().toggle_fit_window(&window);
@@ -1298,7 +1283,8 @@ fn fullscreen_exit_restores_the_filled_rect_and_unfill_still_goes_home() {
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
     let pre_fill_loc = Point::from((200, 150));
-    f.state().map_window(window.clone(), pre_fill_loc, false);
+    f.state()
+        .map_window(window.clone(), canvas_loc(pre_fill_loc), false);
     origin_view(&mut f);
     let pre_fill = (pre_fill_loc, Size::from((800, 600)));
 
@@ -1373,8 +1359,7 @@ fn fullscreen_exit_restores_the_filled_rect_when_it_beats_the_fill_ack() {
 
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((200, 150)), false);
+    f.state().map_window(window.clone(), (200, 150), false);
     origin_view(&mut f);
 
     f.state().toggle_fill_window(&window);
@@ -1430,8 +1415,7 @@ fn fullscreen_exit_restores_the_fit_rect_when_it_beats_the_fit_ack() {
 
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((200, 150)), false);
+    f.state().map_window(window.clone(), (200, 150), false);
     origin_view(&mut f);
 
     f.state().fit_window(&window);
@@ -1548,8 +1532,7 @@ fn fill_stops_at_neighbor() {
 
     // Park B to A's right, spanning the usable height, so it caps A's rightward
     // growth regardless of the axis order fill picks.
-    f.state()
-        .map_window(b.clone(), Point::from((500, -528)), false);
+    f.state().map_window(b.clone(), (500, -528), false);
     let b_loc = f.state().stage.position_of_i32(&b).unwrap();
 
     f.state().toggle_fill_window(&a);
@@ -1584,10 +1567,8 @@ fn fill_shrinks_out_of_overlap_with_neighbor() {
     // Park B spanning the usable height, then drop A so it overlaps B's left
     // portion. Fill must pull A's right edge back out of B before growing the
     // free sides — the shrink phase, not just growth stopping short.
-    f.state()
-        .map_window(b.clone(), Point::from((500, -528)), false);
-    f.state()
-        .map_window(a.clone(), Point::from((300, 0)), false);
+    f.state().map_window(b.clone(), (500, -528), false);
+    f.state().map_window(a.clone(), (300, 0), false);
     let b_loc = f.state().stage.position_of_i32(&b).unwrap();
 
     f.state().toggle_fill_window(&a);
@@ -1639,8 +1620,7 @@ fn fill_on_fit_window_with_a_neighbor_fires() {
 
     let a_surface = map_settled(&mut f, id, "a", (800, 600));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
 
     fit_and_settle(&mut f, &a, id, &a_surface);
     assert!(f.state().stage.is_fit(&a), "precondition: fit");
@@ -1656,11 +1636,8 @@ fn fill_on_fit_window_with_a_neighbor_fires() {
     // then caps regrowth at the same edge.
     let _b_surface = map_settled(&mut f, id, "b", (300, 800));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    f.state().map_window(
-        b.clone(),
-        Point::from((fit_loc.x + 200, fit_loc.y + 100)),
-        false,
-    );
+    f.state()
+        .map_window(b.clone(), (fit_loc.x + 200, fit_loc.y + 100), false);
 
     f.state().fill_window(&a);
     f.double_roundtrip(id);
@@ -1706,8 +1683,7 @@ fn fill_on_lone_fit_window_with_settled_camera_is_inert() {
 
     let surface = map_settled(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     fit_and_settle(&mut f, &window, id, &surface);
     assert!(f.state().stage.is_fit(&window), "precondition: fit");
@@ -1745,8 +1721,7 @@ fn fill_on_lone_odd_fit_window_with_settled_camera_is_inert() {
 
     let surface = map_settled(&mut f, id, "a", (801, 601));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     fit_and_settle(&mut f, &window, id, &surface);
     assert!(f.state().stage.is_fit(&window), "precondition: fit");
@@ -1778,8 +1753,7 @@ fn unfill_after_fill_on_fit_restores_the_pre_fit_rect() {
 
     let a_surface = map_settled(&mut f, id, "a", (800, 600));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     // The fit preserves the visual center, so the restore point the fill
     // derives from the fit rect is this position again.
     let pre_fit_loc = f.state().stage.position_of_i32(&a).unwrap();
@@ -1792,11 +1766,8 @@ fn unfill_after_fill_on_fit_restores_the_pre_fit_rect() {
     // the outer gap.
     let _b_surface = map_settled(&mut f, id, "b", (300, 800));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    f.state().map_window(
-        b.clone(),
-        Point::from((fit_loc.x + 200, fit_loc.y + 100)),
-        false,
-    );
+    f.state()
+        .map_window(b.clone(), (fit_loc.x + 200, fit_loc.y + 100), false);
 
     f.state().fill_window(&a);
     assert!(
@@ -1893,8 +1864,7 @@ fn fill_at_zoom_and_pan_uses_canvas_space_usable_area() {
     f.state().set_zoom(0.5);
     f.state().set_camera(Point::from((5000.0, 5000.0)));
     // Park the window inside the panned viewport so it intersects the bounds.
-    f.state()
-        .map_window(window.clone(), Point::from((6000, 6000)), false);
+    f.state().map_window(window.clone(), (6000, 6000), false);
 
     f.state().toggle_fill_window(&window);
     f.double_roundtrip(id);
@@ -1937,8 +1907,7 @@ fn fill_on_ssd_window_round_trips_bar_and_border() {
     // Pin the camera (mapping a window pans it to center) so the filled canvas
     // position is deterministic; keep the window inside the viewport.
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     f.state().toggle_fill_window(&window);
     f.double_roundtrip(id);
@@ -1976,8 +1945,7 @@ fn fit_on_ssd_window_subtracts_the_border_from_the_target_size() {
     assert_eq!(f.state().window_ssd_bar(&window), 25);
 
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
 
     f.state().fit_window(&window);
     f.double_roundtrip(id);
@@ -2018,12 +1986,10 @@ fn fill_records_settled_footprint() {
     // B: the settled adjacency is the reflow's anchor precondition.
     let gap = f.state().config.snap_gap as i32;
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&crate::state::StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
 
     f.state().toggle_fill_window(&a);
     assert!(f.state().stage.is_fill(&a), "fill must not silently no-op");
@@ -2088,9 +2054,8 @@ fn fill_beside_left_neighbor(
 
     park_view(f, Point::from((0.0, 0.0)), 1.0);
     let gap = f.state().config.snap_gap as i32;
-    f.state().map_window(b, Point::from((gap, gap)), false);
-    f.state()
-        .map_window(a.clone(), Point::from((800, 300)), false);
+    f.state().map_window(b, (gap, gap), false);
+    f.state().map_window(a.clone(), (800, 300), false);
 
     f.state().toggle_fill_window(&a);
     assert!(f.state().stage.is_fill(&a), "precondition: the fill ran");
@@ -2227,8 +2192,7 @@ fn center_window_restores_the_fill_zoom_instead_of_resetting_it() {
 
     // Even numbers and zoom 0.5 keep the screen→canvas conversion exact.
     park_view(&mut f, Point::from((5000.0, 5000.0)), 0.5);
-    f.state()
-        .map_window(window.clone(), Point::from((6000, 6000)), false);
+    f.state().map_window(window.clone(), (6000, 6000), false);
     f.state().toggle_fill_window(&window);
     assert!(
         f.state().stage.is_fill(&window),
@@ -2281,9 +2245,12 @@ fn a_fill_camera_off_the_integer_grid_still_restores() {
     let origin = Point::from((1000, -988));
     let gap = f.state().config.snap_gap as i32;
     f.state()
-        .map_window(b, origin + Point::from((gap, gap)), false);
-    f.state()
-        .map_window(a.clone(), origin + Point::from((800, 300)), false);
+        .map_window(b, canvas_loc(origin + Point::from((gap, gap))), false);
+    f.state().map_window(
+        a.clone(),
+        canvas_loc(origin + Point::from((800, 300))),
+        false,
+    );
 
     f.state().toggle_fill_window(&a);
     assert!(f.state().stage.is_fill(&a), "precondition: the fill ran");
@@ -2331,8 +2298,7 @@ fn center_window_on_an_unfilled_window_still_centers_and_resets_zoom() {
     let _surface = map_settled(&mut f, id, "a", (800, 600));
     let a = window_by_app_id(&mut f, "a").unwrap();
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
-    f.state()
-        .map_window(a.clone(), Point::from((3000, 2000)), false);
+    f.state().map_window(a.clone(), (3000, 2000), false);
 
     park_view(&mut f, Point::from((0.0, 0.0)), 0.6);
     center_window_and_settle(&mut f, &a);
@@ -2465,8 +2431,11 @@ fn a_moved_but_still_filled_window_falls_back_to_centering() {
     // Relocate on the stage directly, as the fullscreen restore floor does —
     // no `clear_fill` on that path.
     let filled_loc = f.state().stage.position_of_i32(&a).unwrap();
-    f.state()
-        .map_window(a.clone(), filled_loc + Point::from((300, 200)), false);
+    f.state().map_window(
+        a.clone(),
+        canvas_loc(filled_loc + Point::from((300, 200))),
+        false,
+    );
     assert!(
         f.state().stage.is_fill(&a),
         "precondition: fill membership survived the move"
@@ -2611,8 +2580,7 @@ fn a_pick_onto_a_sub_threshold_fill_still_leaves_pick_mode() {
     // Fill at zoom 0.5, under the threshold. Even numbers keep the
     // screen→canvas conversion exact, so the stored view is exactly 0.5.
     park_view(&mut f, Point::from((5000.0, 5000.0)), 0.5);
-    f.state()
-        .map_window(window.clone(), Point::from((6000, 6000)), false);
+    f.state().map_window(window.clone(), (6000, 6000), false);
     f.state().toggle_fill_window(&window);
     assert!(
         f.state().stage.is_fill(&window),
@@ -2733,12 +2701,10 @@ fn fullscreen_exit_straggler_keeps_position() {
     // Park A settled and gap-adjacent to B in canvas space: the settled
     // adjacency is the reflow's anchor precondition.
     let gap = f.state().config.snap_gap as i32;
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
     let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
@@ -2788,12 +2754,10 @@ fn fullscreen_exit_early_ack_straggler_keeps_position() {
     // Park A settled and gap-adjacent to B in canvas space: the settled
     // adjacency is the reflow's anchor precondition.
     let gap = f.state().config.snap_gap as i32;
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
     let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
@@ -2867,12 +2831,10 @@ fn fullscreen_exit_settles_at_client_chosen_size_recentered() {
     // Park A settled and gap-adjacent to B in canvas space: the settled
     // adjacency is the reflow's anchor precondition.
     let gap = f.state().config.snap_gap as i32;
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
     let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
@@ -2940,12 +2902,10 @@ fn refullscreen_during_exit_settle_keeps_return_position() {
     // Park A settled and gap-adjacent to B in canvas space: the settled
     // adjacency is the reflow's anchor precondition.
     let gap = f.state().config.snap_gap as i32;
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
     let pre_pos = f.state().stage.position_of_i32(&a).unwrap();
 
     // Client-initiated fullscreen, then adopt the fullscreen size.
@@ -3020,12 +2980,10 @@ fn fullscreen_during_fill_exit_settle_stays_at_camera_origin() {
     // real free space to grow into (a non-noop fill).
     let gap = f.state().config.snap_gap as i32;
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(a.clone(), Point::from((400, 300)), false);
+    f.state().map_window(a.clone(), (400, 300), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(a.clone()));
-    f.state()
-        .map_window(b.clone(), Point::from((1200 + gap, 300)), false);
+    f.state().map_window(b.clone(), (1200 + gap, 300), false);
 
     // Fill A, then let the client adopt the filled size as a real client would.
     f.state().toggle_fill_window(&a);
@@ -3179,9 +3137,8 @@ fn two_owed_recenters(
     // Park them apart and pin the camera, so the placement actions below have
     // room to work with and neither window obstructs the other.
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state().map_window(a.clone(), Point::from((0, 0)), false);
-    f.state()
-        .map_window(b.clone(), Point::from((4000, 4000)), false);
+    f.state().map_window(a.clone(), (0, 0), false);
+    f.state().map_window(b.clone(), (4000, 4000), false);
     (a, a_key, b_key)
 }
 
@@ -3698,8 +3655,7 @@ fn ipc_move_refuses_pinned_and_fullscreen_windows() {
     let a_surface = map_settled(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state()
-        .map_window(a.clone(), Point::from((100, 100)), false);
+    f.state().map_window(a.clone(), (100, 100), false);
     let ipc_id = f.state().stage.id_of(&a).unwrap().0;
     let move_it = |f: &mut Fixture| {
         crate::ipc::dispatch(

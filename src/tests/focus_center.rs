@@ -41,8 +41,7 @@ fn over_empty_canvas_it_centers_the_focused_window() {
     map_window(&mut f, id, "w", (300, 200));
     let window = window_by_app_id(&mut f, "w").unwrap();
     let element = StageWindow::Client(window.clone());
-    f.state()
-        .map_window(element.clone(), Point::from((4000, 3000)), false);
+    f.state().map_window(element.clone(), (4000, 3000), false);
     origin_view(&mut f);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
@@ -82,7 +81,7 @@ fn over_a_pin_it_focuses_the_pin_and_leaves_the_camera() {
     // A canvas window drawn behind the pin, under the pointer too.
     map_window(&mut f, id, "beneath", (400, 300));
     let beneath = window_by_app_id(&mut f, "beneath").unwrap();
-    let origin = Point::from((on_pin.x as i32 - 80, on_pin.y as i32 - 70));
+    let origin = (on_pin.x as i32 - 80, on_pin.y as i32 - 70);
     f.state()
         .map_window(StageWindow::Client(beneath.clone()), origin, false);
     let serial = SERIAL_COUNTER.next_serial();

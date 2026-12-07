@@ -19,7 +19,9 @@ use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, key_press, pointer_to, press, release, trackpad_scroll, wheel_notch_down,
 };
-use super::{Fixture, config, give_ssd, map_window, motion, to_canvas, window_by_app_id};
+use super::{
+    Fixture, canvas_loc, config, give_ssd, map_window, motion, to_canvas, window_by_app_id,
+};
 
 /// evdev codes, the space `key_press` reports in. Super is the default
 /// `mod_key`, so it is what a `mod+…` binding needs held.
@@ -567,7 +569,7 @@ fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
     let app = window_by_app_id(&mut f, "app").unwrap();
     let origin = Point::from((margin.x as i32 - 80, margin.y as i32 - 70));
     f.state()
-        .map_window(StageWindow::Client(app.clone()), origin, false);
+        .map_window(StageWindow::Client(app.clone()), canvas_loc(origin), false);
     assert!(
         f.state()
             .element_under(margin)

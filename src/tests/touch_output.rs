@@ -26,7 +26,7 @@ use super::input_backend::{
     touch_down_screen_from, touch_motion_screen_at, touch_motion_screen_from, touch_up,
     touch_up_from,
 };
-use super::{Fixture, config, give_ssd, map_window, window_by_app_id};
+use super::{Fixture, canvas_loc, config, give_ssd, map_window, window_by_app_id};
 use crate::state::{StageWindow, SuspendedId};
 
 const STAND_IN_AT: Point<i32, Logical> = Point::new(400, 300);
@@ -79,9 +79,13 @@ fn touch_grabbed(f: &mut Fixture) -> bool {
 /// away: a finger mapped through the wrong output lands nowhere near it.
 fn stand_in_between_panels() -> (Fixture, SuspendedId) {
     let (mut f, out1, out2) = two_panels();
-    let sid = f
-        .state()
-        .insert_suspended_for_test(1, STAND_IN_AT, Size::from((400, 300)), "s", "S");
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(STAND_IN_AT),
+        Size::from((400, 300)),
+        "s",
+        "S",
+    );
     // After the insert, so nothing re-centres out1 before the first touch.
     park(&out1, (0.0, 0.0), 1.0);
     park(&out2, (10000.0, 10000.0), 1.0);
@@ -202,9 +206,13 @@ fn a_touch_down_on_another_touchscreen_does_not_reroute_a_drag() {
     ));
     let out1 = f.add_output(1, (1920, 1080));
     let out2 = f.add_output(2, (1920, 1080));
-    let sid = f
-        .state()
-        .insert_suspended_for_test(1, STAND_IN_AT, Size::from((400, 300)), "s", "S");
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(STAND_IN_AT),
+        Size::from((400, 300)),
+        "s",
+        "S",
+    );
     // After the insert, so nothing re-centres out1 before the first touch.
     for (out, camera) in [(&out1, (0.0, 0.0)), (&out2, (10000.0, 10000.0))] {
         let mut os = crate::state::output_state(out);
@@ -285,11 +293,8 @@ fn a_lift_on_the_other_touchscreen_does_not_fire_an_armed_close() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     // y = 30 leaves room above the window for its title bar to land on-screen.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 30)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 30), false);
     give_ssd(&mut f, &window);
     park(&out1, (0.0, 0.0), 1.0);
     park(&out2, (10000.0, 10000.0), 1.0);
@@ -327,11 +332,8 @@ fn a_close_armed_on_a_pinned_window_fires_after_the_mouse_moves_to_the_other_out
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     // y = 30 leaves room above the window for its title bar to land on-screen.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 30)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 30), false);
     give_ssd(&mut f, &window);
     park(&out1, (0.0, 0.0), 1.0);
     park(&out2, (10000.0, 10000.0), 1.0);
@@ -414,7 +416,7 @@ fn a_client_under_both_touchscreens_fingers_sees_each_with_its_own_id() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(window), (0, 0), false);
     // The window spans screen x 0..400 on the first output, 500..900 on the
     // second.
     park(&out1, (0.0, 0.0), 1.0);
@@ -535,9 +537,13 @@ const TOUCH_OFF: &str = "[input.touch]\nenable = false\n";
 fn a_drag_ends_on_its_lift_after_a_reload_disables_touch() {
     let mut f = Fixture::new();
     let out = f.add_output(1, (1920, 1080));
-    let sid = f
-        .state()
-        .insert_suspended_for_test(1, STAND_IN_AT, Size::from((400, 300)), "s", "S");
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(STAND_IN_AT),
+        Size::from((400, 300)),
+        "s",
+        "S",
+    );
     park(&out, (0.0, 0.0), 1.0);
 
     // The bar band sits directly above the stand-in's content rect.
@@ -585,7 +591,7 @@ fn a_forwarded_finger_still_lifts_on_its_client_after_a_reload_disables_touch() 
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(window), (0, 0), false);
     park(&out, (0.0, 0.0), 1.0);
 
     touch_down_screen_at(&mut f, pt(200.0, 150.0), 0, 1000);
@@ -620,11 +626,8 @@ fn a_close_pressed_before_a_reload_disables_touch_still_fires_on_its_lift() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     // y = 30 leaves room above the window for its title bar to land on-screen.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 30)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 30), false);
     give_ssd(&mut f, &window);
     park(&out, (0.0, 0.0), 1.0);
 
@@ -718,7 +721,7 @@ fn an_escalation_replays_a_finger_from_the_other_touchscreen_at_its_down() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(window), (0, 0), false);
     // The window spans screen x 600..800 on the second output. A finger there
     // mapped through the first output's camera or zoom lands hundreds of px off.
     park(&out1, (0.0, 0.0), 1.0);
@@ -753,7 +756,7 @@ fn an_escalation_replays_each_finger_of_one_touchscreen_at_its_down() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(window), (0, 0), false);
     park(&out1, (0.0, 0.0), 1.0);
     let left = left_panel();
 
@@ -785,11 +788,8 @@ fn a_clients_touch_move_runs_on_the_fingers_output() {
     let id = f.add_client();
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 0), false);
     park(&out1, (0.0, 0.0), 1.0);
     park(&out2, (10000.0, 10000.0), 1.0);
     let left = left_panel();
@@ -849,11 +849,8 @@ fn a_repeated_touch_move_request_moves_the_window_by_the_finger_once() {
     let id = f.add_client();
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 0), false);
     park(&out1, (0.0, 0.0), 1.0);
     let left = left_panel();
     let touch_moving = |f: &mut Fixture| {

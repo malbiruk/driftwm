@@ -11,12 +11,12 @@
 //! `refresh_and_flush_clients`, lives here too: it is where a window whose
 //! client died without an `unmap_window` leaves the stage.
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::AppliedWindowRule;
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 
 use super::{DriftWm, RevealCause, StageWindow};
@@ -50,14 +50,11 @@ impl DriftWm {
     pub fn map_window(
         &mut self,
         window: impl Into<StageWindow>,
-        pos: Point<i32, Logical>,
+        pos: impl Into<CanvasLoc>,
         activate: bool,
     ) {
         let window = window.into();
-        self.stage.map(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(pos),
-        );
+        self.stage.map(window.clone(), pos);
         if activate {
             self.set_activated_exclusive(&window);
         }

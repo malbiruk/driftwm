@@ -21,7 +21,9 @@ use super::input_backend::{
     FakeDevice, axis_at, key_press, pointer_to, trackpad_scroll_axes_at, trackpad_scroll_lift_at,
     wheel_notch_down,
 };
-use super::{Fixture, config, map_window, pointer_focus, server_surface, window_by_app_id};
+use super::{
+    Fixture, canvas_loc, config, map_window, pointer_focus, server_surface, window_by_app_id,
+};
 
 /// Super is the default `mod_key`, so it is what a `mod+…` claim needs held.
 const KEY_LEFTMETA: u32 = 125;
@@ -209,7 +211,7 @@ fn a_surface_that_came_under_the_pointer_gets_no_parting_delta() {
     });
     let loc = f.state().stage.position_of_i32(&first).expect("staged");
     f.state()
-        .map_window(StageWindow::Client(second.clone()), loc, true);
+        .map_window(StageWindow::Client(second.clone()), canvas_loc(loc), true);
     lift(&mut f, clock);
 
     assert_eq!(

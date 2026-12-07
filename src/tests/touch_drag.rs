@@ -24,7 +24,9 @@ use super::input_backend::{
 };
 use super::session_lock::confirm_lock;
 use super::touch_output::{left_panel, two_panels};
-use super::{Fixture, config, give_ssd, map_top_layer, map_window, park_view, window_by_app_id};
+use super::{
+    Fixture, canvas_loc, config, give_ssd, map_top_layer, map_window, park_view, window_by_app_id,
+};
 use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
 const A_AT: Point<i32, Logical> = Point::new(100, 100);
@@ -53,7 +55,8 @@ fn scene(config: Config) -> Scene {
     let b_surface = map_window(&mut f, b, "b", (400, 300));
     for (app_id, at) in [("a", A_AT), ("b", B_AT)] {
         let window = window_by_app_id(&mut f, app_id).unwrap();
-        f.state().map_window(StageWindow::Client(window), at, false);
+        f.state()
+            .map_window(StageWindow::Client(window), canvas_loc(at), false);
     }
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
     for id in [a, b] {
@@ -415,7 +418,7 @@ fn panels() -> Panels {
     let a_surface = map_window(&mut f, a, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), A_AT, false);
+        .map_window(StageWindow::Client(window), canvas_loc(A_AT), false);
     for (output, camera) in [(&out1, (0.0, 0.0)), (&out2, (10000.0, 10000.0))] {
         let mut os = output_state(output);
         os.camera = Point::from(camera);
@@ -951,11 +954,8 @@ fn a_zoomed_out_drag_tells_a_pinned_window_where_the_finger_is_on_it_and_drops_t
     let c = s.f.add_client();
     map_window(&mut s.f, c, "c", (400, 300));
     let window = window_by_app_id(&mut s.f, "c").unwrap();
-    s.f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((-1600, -800)),
-        false,
-    );
+    s.f.state()
+        .map_window(StageWindow::Client(window.clone()), (-1600, -800), false);
     s.f.client(c).get_data_device();
     s.f.double_roundtrip(c);
     park_view(&mut s.f, AWAY, 0.5);

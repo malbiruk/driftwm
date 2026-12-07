@@ -34,7 +34,7 @@ use crate::state::{StageWindow, SuspendedId};
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, config, end_grab, map_window, motion, tick_until_settled, ticks_to_settle,
+    Fixture, canvas_loc, config, end_grab, map_window, motion, tick_until_settled, ticks_to_settle,
     window_by_app_id,
 };
 
@@ -140,7 +140,7 @@ fn arrange_pending_relaunch(
 
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((500, 500)),
+        (500, 500),
         Size::from((600, 400)),
         "myapp",
         "myapp",
@@ -263,14 +263,12 @@ fn a_second_action_mid_flight_keeps_the_visual_path_continuous() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f); // drain the open entry
 
     // First move: (400,300) → (900,300).
-    f.state()
-        .map_window(window.clone(), Point::from((900, 300)), false);
+    f.state().map_window(window.clone(), (900, 300), false);
     f.state()
         .animate_window_move_from(&window, Point::from((400, 300)), None);
 
@@ -303,8 +301,7 @@ fn a_second_action_mid_flight_keeps_the_visual_path_continuous() {
     }
 
     // Interruption: retarget to a far, different point mid-flight.
-    f.state()
-        .map_window(window.clone(), Point::from((200, 700)), false);
+    f.state().map_window(window.clone(), (200, 700), false);
     f.state()
         .animate_window_move_from(&window, Point::from((900, 300)), None);
 
@@ -327,13 +324,11 @@ fn mid_flight_map_window_retargets_without_snapping() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
-    f.state()
-        .map_window(window.clone(), Point::from((900, 300)), false);
+    f.state().map_window(window.clone(), (900, 300), false);
     f.state()
         .animate_window_move_from(&window, Point::from((400, 300)), None);
     for _ in 0..3 {
@@ -351,8 +346,7 @@ fn mid_flight_map_window_retargets_without_snapping() {
     );
 
     // Retarget far the other way; the stage moved, the animate call is not repeated.
-    f.state()
-        .map_window(window.clone(), Point::from((100, 300)), false);
+    f.state().map_window(window.clone(), (100, 300), false);
     f.state().tick_window_animations(TICK);
     let after = f
         .state()
@@ -386,8 +380,7 @@ fn geometry_settles_in_the_same_time_regardless_of_distance() {
     reset_view(&mut f);
 
     // The open animation's duration is the reference.
-    f.state()
-        .map_window(window.clone(), Point::from((100, 300)), false);
+    f.state().map_window(window.clone(), (100, 300), false);
     f.state().start_window_open_animation(&window);
     let open_ticks = ticks_to_settle(&mut f);
     assert!(open_ticks > 2, "the open animation should take real time");
@@ -396,10 +389,9 @@ fn geometry_settles_in_the_same_time_regardless_of_distance() {
     // travelling visual never loses eligibility (which would end it instantly).
     let mut move_ticks = Vec::new();
     for (from, to) in [((100, 300), (120, 300)), ((100, 300), (1300, 300))] {
-        f.state()
-            .map_window(window.clone(), Point::from(from), false);
+        f.state().map_window(window.clone(), from, false);
         tick_until_settled(&mut f);
-        f.state().map_window(window.clone(), Point::from(to), false);
+        f.state().map_window(window.clone(), to, false);
         f.state()
             .animate_window_move_from(&window, Point::from(from), None);
         assert!(
@@ -431,8 +423,7 @@ fn size_request_equal_to_committed_never_holds() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -440,8 +431,7 @@ fn size_request_equal_to_committed_never_holds() {
     // Request the size the window already has, then move it — the size request
     // must be discarded, leaving a pure position chase that settles.
     f.state().animate_window_geometry(&window, committed, None);
-    f.state()
-        .map_window(window.clone(), Point::from((700, 300)), false);
+    f.state().map_window(window.clone(), (700, 300), false);
     assert!(
         f.state()
             .window_animations
@@ -470,8 +460,7 @@ fn an_unacked_request_is_bounded_by_both_deadlines() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -479,8 +468,7 @@ fn an_unacked_request_is_bounded_by_both_deadlines() {
     let bigger = Size::from((committed.w + 300, committed.h + 300));
     let seed = f.state().stage.position_of_i32(&window).unwrap().to_f64();
     f.state().animate_window_geometry(&window, bigger, None);
-    f.state()
-        .map_window(window.clone(), Point::from((700, 300)), false);
+    f.state().map_window(window.clone(), (700, 300), false);
 
     // Frozen: the request is outstanding and nothing has moved.
     let base = Instant::now();
@@ -553,8 +541,7 @@ fn a_commit_resolves_the_outstanding_request() {
     let surface = map_window(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f); // drain open
 
@@ -609,8 +596,7 @@ fn a_client_chosen_size_also_resolves_the_request() {
     let surface = map_window(&mut f, id, "a", (800, 600));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -720,8 +706,7 @@ fn position_only_nudge_prunes_on_convergence() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -756,8 +741,7 @@ fn no_entry_starts_under_an_interactive_grab() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     tick_until_settled(&mut f);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
@@ -996,8 +980,7 @@ fn exit_from_mid_entry_continues_from_the_current_visual() {
     reset_view(&mut f);
     f.state().with_output_state(|os| os.zoom = 2.0);
     f.state().update_output_from_camera();
-    f.state()
-        .map_window(window.clone(), Point::from((100, 100)), false);
+    f.state().map_window(window.clone(), (100, 100), false);
     let eid = element_id(&mut f, &window);
     // Let the window finish opening: a fullscreen armed while its open fade has
     // never been drawn takes that fade over and seeds at the fullscreen rect,
@@ -1295,7 +1278,7 @@ fn a_frame_mid_dismiss_fade_keeps_the_stage_invariants() {
 
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((500, 500)),
+        (500, 500),
         Size::from((600, 400)),
         "myapp",
         "myapp",
@@ -1370,8 +1353,7 @@ fn per_output_predicate_scopes_to_the_intersecting_output() {
         os.edge_pan_velocity = None;
         os.momentum.stop();
     }
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     f.state().update_output_from_camera();
 
     // The open entry from the map is live and lies on output 1 only.
@@ -1403,8 +1385,7 @@ fn off_screen_animations_complete_instantly() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     tick_until_settled(&mut f);
 
     // Pan far so the window's canvas rect intersects no viewport, then try to
@@ -1420,8 +1401,7 @@ fn off_screen_animations_complete_instantly() {
 
     // An in-flight entry that loses eligibility mid-flight is swept on the tick.
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
     f.state()
@@ -1486,8 +1466,7 @@ fn unfill_animates_straight_to_the_restored_rect() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
     let restored_pos = f.state().stage.position_of_i32(&window).unwrap();
@@ -1614,8 +1593,7 @@ fn a_growing_resize_freezes_rather_than_magnifying() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -1676,8 +1654,7 @@ fn the_hold_deadline_release_stays_capped() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -1747,8 +1724,7 @@ fn a_position_only_retarget_keeps_a_frozen_resize_frozen() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -1766,7 +1742,7 @@ fn a_position_only_retarget_keeps_a_frozen_resize_frozen() {
     // Nudge it while frozen.
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
-        .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
+        .map_window(window.clone(), (from.x + 40, from.y), false);
     f.state().animate_window_move_from(&window, from, None);
 
     assert!(
@@ -1799,8 +1775,7 @@ fn repeated_nudges_never_extend_a_freeze() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -1818,7 +1793,7 @@ fn repeated_nudges_never_extend_a_freeze() {
         let now = base + Duration::from_millis(50 * step);
         let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
-            .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
+            .map_window(window.clone(), (from.x + 40, from.y), false);
         f.state().animate_window_move_from(&window, from, None);
         f.state().tick_window_animations_at(TICK, now);
         assert!(
@@ -1848,8 +1823,7 @@ fn repeated_nudges_never_extend_an_endpoint_hold() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -1880,7 +1854,7 @@ fn repeated_nudges_never_extend_an_endpoint_hold() {
         let now = parked + Duration::from_millis(100 * step);
         let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
-            .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
+            .map_window(window.clone(), (from.x + 40, from.y), false);
         f.state().animate_window_move_from(&window, from, None);
         for _ in 0..20 {
             f.state().tick_window_animations_at(TICK, now);
@@ -1935,7 +1909,7 @@ fn a_position_only_retarget_keeps_an_adopted_slot_stretching() {
 
     // Slide it while the slot hold is still outstanding.
     f.state()
-        .map_window(adopted.clone(), Point::from((from.x + 40, from.y)), false);
+        .map_window(adopted.clone(), (from.x + 40, from.y), false);
     f.state().animate_window_move_from(&adopted, from, None);
 
     let committed = adopted.geometry().size.to_f64();
@@ -1975,8 +1949,7 @@ fn a_late_commit_after_the_deadline_clears_staleness() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -2050,8 +2023,8 @@ fn a_late_commit_after_the_deadline_clears_staleness() {
 /// the origin with animations quiet. Returns the client's window handle.
 fn standin_and_window(
     f: &mut Fixture,
-    pos: Point<i32, Logical>,
-    win_pos: Point<i32, Logical>,
+    pos: (i32, i32),
+    win_pos: (i32, i32),
 ) -> (crate::state::SuspendedId, smithay::desktop::Window) {
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
@@ -2084,8 +2057,7 @@ fn dismissing_a_focused_stand_in_navigates_to_a_related_off_screen_window() {
     let mut f = Fixture::new();
     // The window sits immediately right of the stand-in (snapped: same cluster),
     // and both are far from the camera so the follow target is off-screen.
-    let (sid, _window) =
-        standin_and_window(&mut f, Point::from((6000, 600)), Point::from((6412, 600)));
+    let (sid, _window) = standin_and_window(&mut f, (6000, 600), (6412, 600));
 
     f.state().dismiss_suspended(sid);
 
@@ -2101,8 +2073,7 @@ fn dismissing_a_focused_stand_in_navigates_to_a_related_off_screen_window() {
 fn dismissing_an_unrelated_focused_stand_in_does_not_pan() {
     let mut f = Fixture::new();
     // The window is nowhere near the stand-in, and off the stand-in's viewport.
-    let (sid, _window) =
-        standin_and_window(&mut f, Point::from((300, 300)), Point::from((40000, 40000)));
+    let (sid, _window) = standin_and_window(&mut f, (300, 300), (40000, 40000));
     let before = f.state().camera();
 
     f.state().dismiss_suspended(sid);
@@ -2119,8 +2090,7 @@ fn dismissing_an_unrelated_focused_stand_in_does_not_pan() {
 #[test]
 fn dismissing_with_auto_navigate_off_drops_an_off_screen_follow() {
     let mut f = Fixture::with_config(config("[navigation]\nauto_navigate_on_close = false\n"));
-    let (sid, _window) =
-        standin_and_window(&mut f, Point::from((6000, 600)), Point::from((6412, 600)));
+    let (sid, _window) = standin_and_window(&mut f, (6000, 600), (6412, 600));
     let before = f.state().camera();
 
     f.state().dismiss_suspended(sid);
@@ -2137,8 +2107,7 @@ fn dismissing_with_auto_navigate_off_drops_an_off_screen_follow() {
 #[test]
 fn dismissing_an_unfocused_stand_in_changes_nothing() {
     let mut f = Fixture::new();
-    let (sid, window) =
-        standin_and_window(&mut f, Point::from((6000, 600)), Point::from((6412, 600)));
+    let (sid, window) = standin_and_window(&mut f, (6000, 600), (6412, 600));
     // Hand focus to the live window, so the stand-in is not the focused element.
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
@@ -2290,7 +2259,7 @@ fn a_frozen_fullscreen_exit_keeps_its_fullscreen_chrome() {
 
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
-        .map_window(window.clone(), Point::from((from.x + 40, from.y)), false);
+        .map_window(window.clone(), (from.x + 40, from.y), false);
     f.state().animate_window_move_from(&window, from, None);
     assert_eq!(
         chrome_alpha(&mut f, &window),
@@ -2343,7 +2312,7 @@ fn a_nudge_mid_shrink_does_not_re_fade_the_chrome() {
 
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
-        .map_window(window.clone(), Point::from((from.x + 100, from.y)), false);
+        .map_window(window.clone(), (from.x + 100, from.y), false);
     f.state().animate_window_move_from(&window, from, None);
     let after = chrome_alpha(&mut f, &window);
     assert!(
@@ -2865,8 +2834,7 @@ fn a_frozen_resize_that_moves_off_screen_is_still_drawn() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((200, 200)), false);
+    f.state().map_window(window.clone(), (200, 200), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -2874,8 +2842,7 @@ fn a_frozen_resize_that_moves_off_screen_is_still_drawn() {
     // occupies now, while the stage already holds the far-away destination.
     f.state()
         .animate_window_geometry(&window, Size::from((900, 700)), None);
-    f.state()
-        .map_window(window.clone(), Point::from((6000, 6000)), false);
+    f.state().map_window(window.clone(), (6000, 6000), false);
     assert!(f.state().window_animations.start_held(eid), "frozen");
 
     let bbox = f
@@ -2903,8 +2870,7 @@ fn a_sub_threshold_resize_carries_no_request() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -2942,8 +2908,7 @@ fn a_fullscreen_exit_during_the_enter_freeze_keeps_the_windowed_chrome() {
     let surface = map_window(&mut f, id, "fs", (400, 300));
     let window = window_by_app_id(&mut f, "fs").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -2992,8 +2957,7 @@ fn a_frozen_entry_asks_for_no_redraw_but_keeps_ticking() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3035,15 +2999,13 @@ fn a_same_size_request_never_freezes() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
     let committed = window.geometry().size;
     f.state().animate_window_geometry(&window, committed, None);
-    f.state()
-        .map_window(window.clone(), Point::from((700, 300)), false);
+    f.state().map_window(window.clone(), (700, 300), false);
     assert!(
         !f.state().window_animations.start_held(eid),
         "an already-satisfied request has nothing to wait for"
@@ -3062,8 +3024,7 @@ fn a_request_carrying_retarget_refreezes_and_bumps_the_generation() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3112,8 +3073,7 @@ fn an_off_screen_freeze_drops_its_entry_and_its_capture() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3179,8 +3139,7 @@ fn conversion_mid_freeze_drops_the_crossfade_with_the_entry() {
     let surface = map_window(&mut f, id, "myapp", (400, 300));
     let window = window_by_app_id(&mut f, "myapp").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -3241,8 +3200,7 @@ fn an_open_entry_over_a_frozen_resize_drops_the_crossfade() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3293,8 +3251,7 @@ fn a_resize_bake_carries_one_texel_per_drawn_pixel() {
             reset_view(&mut f);
             f.state().with_output_state(|os| os.zoom = zoom);
             f.state().update_output_from_camera();
-            f.state()
-                .map_window(window.clone(), Point::from((100, 100)), false);
+            f.state().map_window(window.clone(), (100, 100), false);
             let eid = element_id(&mut f, &window);
             tick_until_settled(&mut f);
 
@@ -3708,8 +3665,7 @@ fn a_fit_on_an_off_center_window_parks_its_pan_until_the_ack() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3760,8 +3716,7 @@ fn a_fit_that_is_never_acked_parks_its_pan_until_the_degrade() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -3817,10 +3772,8 @@ fn a_second_fit_supersedes_the_first_fits_parked_pan() {
     let w1 = window_by_app_id(&mut f, "a").unwrap();
     let w2 = window_by_app_id(&mut f, "b").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(w1.clone(), Point::from((100, 100)), false);
-    f.state()
-        .map_window(w2.clone(), Point::from((1300, 700)), false);
+    f.state().map_window(w1.clone(), (100, 100), false);
+    f.state().map_window(w2.clone(), (1300, 700), false);
     tick_until_settled(&mut f);
 
     let superseded = fit_target_camera(&mut f, &w1);
@@ -3903,8 +3856,7 @@ fn a_camera_move_during_a_fit_freeze_drops_the_parked_pan() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     tick_until_settled(&mut f);
 
     f.state().fit_window(&window);
@@ -3946,8 +3898,7 @@ fn fullscreen_mid_fit_freeze_supersedes_the_parked_pan() {
     let _surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -4004,8 +3955,7 @@ fn cancelling_a_frozen_fit_drops_its_parked_pan() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     tick_until_settled(&mut f);
 
     f.state().fit_window(&window);
@@ -4048,8 +3998,7 @@ fn a_resize_drag_ends_the_entry_it_fights() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
@@ -4099,18 +4048,13 @@ fn a_stand_in_drag_ends_the_entry_it_fights() {
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
 
     // Something displaced it; the slide is still running.
-    f.state()
-        .map_window(element.clone(), Point::from((900, 200)), false);
+    f.state().map_window(element.clone(), (900, 200), false);
     f.state()
         .animate_element_move_from(&element, Point::from((200, 200)), None);
     assert_eq!(
@@ -4153,8 +4097,7 @@ fn a_drag_interrupting_a_fit_still_lands_its_parked_pan() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     tick_until_settled(&mut f);
 
     f.state().fit_window(&window);
@@ -4194,8 +4137,7 @@ fn a_fit_lands_its_parked_pan_on_a_commit_under_a_grab_on_its_own_window() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -4244,10 +4186,8 @@ fn a_grab_on_another_window_holds_back_a_fits_parked_pan() {
     let fitted = window_by_app_id(&mut f, "a").unwrap();
     let other = window_by_app_id(&mut f, "b").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(fitted.clone(), Point::from((600, 400)), false);
-    f.state()
-        .map_window(other.clone(), Point::from((1300, 700)), false);
+    f.state().map_window(fitted.clone(), (600, 400), false);
+    f.state().map_window(other.clone(), (1300, 700), false);
     tick_until_settled(&mut f);
 
     let want_camera = fit_target_camera(&mut f, &fitted);
@@ -4299,10 +4239,8 @@ fn a_client_resize_grab_holds_back_a_fits_parked_pan() {
     let fitted = window_by_app_id(&mut f, "a").unwrap();
     let other = window_by_app_id(&mut f, "b").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(fitted.clone(), Point::from((600, 400)), false);
-    f.state()
-        .map_window(other.clone(), Point::from((1300, 700)), false);
+    f.state().map_window(fitted.clone(), (600, 400), false);
+    f.state().map_window(other.clone(), (1300, 700), false);
     tick_until_settled(&mut f);
 
     let want_camera = fit_target_camera(&mut f, &fitted);
@@ -4373,10 +4311,8 @@ fn a_drag_on_one_output_does_not_hold_back_a_pan_staged_for_another() {
         os.camera = Point::from((0.0, 0.0));
         os.zoom = 1.0;
     }
-    f.state()
-        .map_window(fitted.clone(), Point::from((600, 400)), false);
-    f.state()
-        .map_window(other.clone(), Point::from((1300, 700)), false);
+    f.state().map_window(fitted.clone(), (600, 400), false);
+    f.state().map_window(other.clone(), (1300, 700), false);
     tick_until_settled(&mut f);
 
     // Fit against the second output, then hand the pointer back to the first.
@@ -4423,17 +4359,12 @@ fn a_move_motion_that_does_not_move_the_window_leaves_the_entry_alone() {
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
 
-    f.state()
-        .map_window(element.clone(), Point::from((900, 200)), false);
+    f.state().map_window(element.clone(), (900, 200), false);
     f.state()
         .animate_element_move_from(&element, Point::from((200, 200)), None);
 
@@ -4471,8 +4402,7 @@ fn a_resize_motion_that_does_not_resize_the_window_leaves_the_entry_alone() {
     map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((400, 300)), false);
+    f.state().map_window(window.clone(), (400, 300), false);
     tick_until_settled(&mut f);
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&window, serial);
@@ -4520,16 +4450,12 @@ fn a_cluster_drag_ends_the_entry_a_member_fights() {
     let member = StageWindow::Client(window.clone());
 
     // A stand-in with the client adjacent on its right → one cluster.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let gap = f.state().config.snap_gap as i32;
     f.state()
-        .map_window(member.clone(), Point::from((800 + gap, 300)), false);
+        .map_window(member.clone(), (800 + gap, 300), false);
     reset_view(&mut f);
 
     // Something displaced the member; its slide is still running.
@@ -4577,16 +4503,12 @@ fn a_cluster_resize_ends_the_entry_a_shifted_member_fights() {
     let window = window_by_app_id(&mut f, "a").unwrap();
     let member = StageWindow::Client(window.clone());
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let gap = f.state().config.snap_gap as i32;
     f.state()
-        .map_window(member.clone(), Point::from((800 + gap, 300)), false);
+        .map_window(member.clone(), (800 + gap, 300), false);
     reset_view(&mut f);
 
     f.state()
@@ -4648,16 +4570,14 @@ fn parked_follower(f: &mut Fixture) -> ParkedFollower {
     map_window(f, pid, "primary", (400, 300));
     let primary = window_by_app_id(f, "primary").unwrap();
     reset_view(f);
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(f, &primary);
     tick_until_settled(f);
 
     let fid = f.add_client();
     let fsurface = map_window(f, fid, "follower", (400, 300));
     let follower = window_by_app_id(f, "follower").unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((900, 300)), false);
+    f.state().map_window(follower.clone(), (900, 300), false);
     let feid = element_id(f, &follower);
     tick_until_settled(f);
 
@@ -4673,8 +4593,7 @@ fn parked_follower(f: &mut Fixture) -> ParkedFollower {
     );
 
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((1200, 300)), false);
+    f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
         .animate_window_move_from(&follower, seed, Some(peid));
 
@@ -4703,15 +4622,14 @@ fn a_snapped_fits_pushed_neighbour_waits_for_the_fitting_windows_freeze() {
     let psurface = map_window(&mut f, id, "primary", (300, 300));
     let primary = window_by_app_id(&mut f, "primary").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(&mut f, &primary);
     tick_until_settled(&mut f);
 
     map_window(&mut f, id, "neighbour", (300, 300));
     let neighbour = window_by_app_id(&mut f, "neighbour").unwrap();
     f.state()
-        .map_window(neighbour.clone(), Point::from((700 + gap, 300)), false);
+        .map_window(neighbour.clone(), (700 + gap, 300), false);
     let neid = element_id(&mut f, &neighbour);
     tick_until_settled(&mut f);
 
@@ -4758,8 +4676,7 @@ fn an_unfits_pushed_neighbour_waits_for_the_unfitting_windows_freeze() {
     let psurface = map_window(&mut f, id, "primary", (300, 300));
     let primary = window_by_app_id(&mut f, "primary").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(&mut f, &primary);
     tick_until_settled(&mut f);
 
@@ -4778,7 +4695,7 @@ fn an_unfits_pushed_neighbour_waits_for_the_unfitting_windows_freeze() {
     let neighbour = window_by_app_id(&mut f, "neighbour").unwrap();
     f.state().map_window(
         neighbour.clone(),
-        Point::from((fit_pos.x + fit_size.w + gap, fit_pos.y)),
+        (fit_pos.x + fit_size.w + gap, fit_pos.y),
         false,
     );
     let neid = element_id(&mut f, &neighbour);
@@ -4919,8 +4836,7 @@ fn a_parked_follower_keeps_fading_in() {
     map_window(&mut f, pid, "primary", (400, 300));
     let primary = window_by_app_id(&mut f, "primary").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(&mut f, &primary);
     tick_until_settled(&mut f);
 
@@ -4940,12 +4856,10 @@ fn a_parked_follower_keeps_fading_in() {
     let fid = f.add_client();
     map_window(&mut f, fid, "follower", (400, 300));
     let follower = window_by_app_id(&mut f, "follower").unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((900, 300)), false);
+    f.state().map_window(follower.clone(), (900, 300), false);
     let feid = element_id(&mut f, &follower);
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((1200, 300)), false);
+    f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
         .animate_window_move_from(&follower, seed, Some(peid));
 
@@ -4985,8 +4899,7 @@ fn a_follower_advances_immediately_when_the_named_entry_never_freezes() {
     map_window(&mut f, pid, "primary", (400, 300));
     let primary = window_by_app_id(&mut f, "primary").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(&mut f, &primary);
     tick_until_settled(&mut f);
 
@@ -5000,14 +4913,12 @@ fn a_follower_advances_immediately_when_the_named_entry_never_freezes() {
     let fid = f.add_client();
     map_window(&mut f, fid, "follower", (400, 300));
     let follower = window_by_app_id(&mut f, "follower").unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((900, 300)), false);
+    f.state().map_window(follower.clone(), (900, 300), false);
     let feid = element_id(&mut f, &follower);
     tick_until_settled(&mut f);
 
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
-    f.state()
-        .map_window(follower.clone(), Point::from((1200, 300)), false);
+    f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
         .animate_window_move_from(&follower, seed, Some(peid));
 
@@ -5240,8 +5151,7 @@ fn a_follower_nudged_mid_wait_stays_parked() {
         seed.to_f64()
     );
 
-    f.state()
-        .map_window(follower.clone(), Point::from((1500, 300)), false);
+    f.state().map_window(follower.clone(), (1500, 300), false);
     f.state().animate_window_move_from(&follower, seed, None);
 
     for _ in 0..5 {
@@ -5278,18 +5188,13 @@ fn a_snapped_fit_slides_a_stand_in_cluster_member_and_lands_it_at_its_stage_posi
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    f.state()
-        .map_window(primary.clone(), Point::from((400, 300)), false);
+    f.state().map_window(primary.clone(), (400, 300), false);
     let peid = element_id(&mut f, &primary);
     tick_until_settled(&mut f);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((700 + gap, 300)),
-        Size::from((300, 300)),
-        "n",
-        "N",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (700 + gap, 300), Size::from((300, 300)), "n", "N");
     let element = standin_element(&mut f, sid);
     let neid = f.state().stage.id_of(&element).unwrap();
     let pre_shift = f.state().stage.position_of_i32(&element).unwrap();
@@ -5342,19 +5247,14 @@ fn a_stand_ins_slide_is_not_culled_when_its_target_leaves_every_viewport() {
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
     let id = f.state().stage.id_of(&element).unwrap();
 
     let seed = Point::from((200, 200));
-    f.state()
-        .map_window(element.clone(), Point::from((60000, 60000)), false);
+    f.state().map_window(element.clone(), (60000, 60000), false);
     f.state().animate_element_move_from(&element, seed, None);
 
     let bbox = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
@@ -5381,21 +5281,16 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
 
     // Slide across the viewport first and stop partway. Reading at t=0 proves
     // nothing: the seed is still exactly the from-rect on the first frame, so
     // the picture and either end coincide.
     let start = Point::from((200, 200));
-    f.state()
-        .map_window(element.clone(), Point::from((1500, 200)), false);
+    f.state().map_window(element.clone(), (1500, 200), false);
     f.state().animate_element_move_from(&element, start, None);
     for _ in 0..3 {
         f.state().tick_window_animations(TICK);
@@ -5414,8 +5309,7 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
 
     // Now re-aim it off every viewport, which is where reading the destination
     // costs the animation outright rather than merely misplacing it.
-    f.state()
-        .map_window(element.clone(), Point::from((60000, 60000)), false);
+    f.state().map_window(element.clone(), (60000, 60000), false);
     f.state()
         .animate_element_move_from(&element, Point::from((1500, 200)), None);
     let destination = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
@@ -5448,17 +5342,12 @@ fn dismissing_a_stand_in_mid_slide_drops_its_entry() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     reset_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
 
-    f.state()
-        .map_window(element.clone(), Point::from((900, 200)), false);
+    f.state().map_window(element.clone(), (900, 200), false);
     f.state()
         .animate_element_move_from(&element, Point::from((200, 200)), None);
     assert_eq!(
@@ -5488,18 +5377,13 @@ fn no_entry_starts_on_a_stand_in_under_an_interactive_grab() {
     // The stand-in below has no client to close it, so it is still on the
     // stage at teardown — end off-baseline.
     f.skip_baseline_check();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((200, 200)),
-        Size::from((300, 200)),
-        "n",
-        "N",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (200, 200), Size::from((300, 200)), "n", "N");
     let element = standin_element(&mut f, sid);
 
     f.state().arm_interactive_move(&sid);
-    f.state()
-        .map_window(element.clone(), Point::from((900, 200)), false);
+    f.state().map_window(element.clone(), (900, 200), false);
     f.state()
         .animate_element_move_from(&element, Point::from((200, 200)), None);
     assert_eq!(
@@ -5693,8 +5577,7 @@ fn a_late_fit_ack_after_a_pin_toggle_resizes_the_pin_entry_live() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -5741,8 +5624,7 @@ fn unpinning_while_the_pin_entry_lags_the_live_size_arms_an_entry() {
     let surface = map_window(&mut f, id, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
-    f.state()
-        .map_window(window.clone(), Point::from((600, 400)), false);
+    f.state().map_window(window.clone(), (600, 400), false);
     let eid = element_id(&mut f, &window);
     tick_until_settled(&mut f);
 
@@ -6214,8 +6096,11 @@ fn an_inherited_open_fade_clears_when_it_lands() {
     // starts its leg from zero while the fade keeps the progress it had, so the
     // two land on different ticks — which is what leaves the entry alive to be
     // asked about after the fade is done.
-    f.state()
-        .map_window(window.clone(), from + Point::from((300, 0)), false);
+    f.state().map_window(
+        window.clone(),
+        canvas_loc(from + Point::from((300, 0))),
+        false,
+    );
     f.state().animate_window_move_from(&window, from, None);
     assert!(
         f.state().window_animations.has_open_fade(eid),

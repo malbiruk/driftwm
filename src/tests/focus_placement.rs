@@ -366,12 +366,11 @@ fn center_window_on_a_filled_window_restores_its_view_ignoring_focus_placement()
     let b = window_by_app_id(&mut f, "b").unwrap();
     let gap = f.state().config.snap_gap as i32;
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
-    f.state().map_window(b, Point::from((gap, gap)), false);
+    f.state().map_window(b, (gap, gap), false);
 
     let a_surface = map_window(&mut f, id, "a", (800, 600));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(a.clone(), Point::from((800, 300)), false);
+    f.state().map_window(a.clone(), (800, 300), false);
 
     f.state().toggle_fill_window(&a);
     assert!(f.state().stage.is_fill(&a), "precondition: the fill ran");
@@ -421,13 +420,9 @@ fn a_suspended_stand_in_matches_a_clients_frame_edge_but_not_its_center() {
     let client_center_y = (client_y_low + client_y_high) / 2.0;
 
     // A suspended stand-in of the same content size, wearing its title bar.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((2000, 2000)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (2000, 2000), Size::from((400, 300)), "s", "S");
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
     f.state().center_on_suspended(sid, true);
     settle(&mut f);
@@ -511,13 +506,11 @@ fn center_nearest_inherits_focus_placement() {
 
     let _b_surface = map_window(&mut f, id, "b", (200, 200));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    f.state()
-        .map_window(b.clone(), Point::from((0, 400)), false);
+    f.state().map_window(b.clone(), (0, 400), false);
 
     let _a_surface = map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state()
-        .map_window(a.clone(), Point::from((2000, 400)), false);
+    f.state().map_window(a.clone(), (2000, 400), false);
 
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
     let serial = SERIAL_COUNTER.next_serial();

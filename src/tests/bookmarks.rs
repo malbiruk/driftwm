@@ -276,8 +276,7 @@ widget = "movable"
         os.camera_target = None;
         os.zoom_target = None;
     });
-    f.state()
-        .map_window(widget.clone(), Point::from((100, 100)), false);
+    f.state().map_window(widget.clone(), (100, 100), false);
     click(
         &mut f,
         &FakeDevice::mouse(),

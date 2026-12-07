@@ -26,8 +26,8 @@ use super::input_backend::{
     pointer_relative_motion, pointer_to, press, release, tablet_added, trackpad_scroll,
 };
 use super::{
-    Fixture, MAX_TICKS, TICK, config, map_window, park_view, pointer_focus, server_surface, settle,
-    window_by_app_id,
+    Fixture, MAX_TICKS, TICK, canvas_loc, config, map_window, park_view, pointer_focus,
+    server_surface, settle, window_by_app_id,
 };
 
 const ZERO: PointerLogEvent = PointerLogEvent::RelativeMotion {
@@ -307,16 +307,10 @@ fn the_zero_relative_motion_goes_to_the_window_that_slides_under_a_resting_curso
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
     let a_window = window_by_app_id(&mut f, "a").unwrap();
     let b_window = window_by_app_id(&mut f, "b").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a_window.clone()),
-        Point::from((100, 100)),
-        false,
-    );
-    f.state().map_window(
-        StageWindow::Client(b_window.clone()),
-        Point::from((900, 100)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a_window.clone()), (100, 100), false);
+    f.state()
+        .map_window(StageWindow::Client(b_window.clone()), (900, 100), false);
     pointer_to(&mut f, &FakeDevice::mouse(), Point::from((200.0, 200.0)));
     let a_log = f.client(a).relative_pointer_log();
     let b_log = f.client(b).relative_pointer_log();
@@ -332,7 +326,7 @@ fn the_zero_relative_motion_goes_to_the_window_that_slides_under_a_resting_curso
     let b_origin = Point::<f64, Logical>::from((150.0, 150.0));
     f.state().map_window(
         StageWindow::Client(b_window.clone()),
-        b_origin.to_i32_round(),
+        canvas_loc(b_origin.to_i32_round()),
         false,
     );
     f.roundtrip(a);
@@ -447,16 +441,10 @@ fn a_click_that_dismisses_a_menu_reaches_the_window_a_camera_pan_slid_under_the_
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
     let parent_window = window_by_app_id(&mut f, "parent").unwrap();
     let a_window = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(parent_window),
-        Point::from((100, 100)),
-        false,
-    );
-    f.state().map_window(
-        StageWindow::Client(a_window.clone()),
-        Point::from((900, 100)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(parent_window), (100, 100), false);
+    f.state()
+        .map_window(StageWindow::Client(a_window.clone()), (900, 100), false);
 
     // A click focuses the parent, which a menu's grab requires.
     let mouse = FakeDevice::mouse();

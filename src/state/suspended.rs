@@ -202,7 +202,7 @@ impl DriftWm {
     pub fn insert_suspended_for_test(
         &mut self,
         id: u64,
-        pos: smithay::utils::Point<i32, smithay::utils::Logical>,
+        pos: impl Into<driftwm::canvas::CanvasLoc>,
         size: smithay::utils::Size<i32, smithay::utils::Logical>,
         app_id: &str,
         display_name: &str,
@@ -230,7 +230,7 @@ impl DriftWm {
     pub fn insert_suspended_csd_for_test(
         &mut self,
         id: u64,
-        pos: smithay::utils::Point<i32, smithay::utils::Logical>,
+        pos: impl Into<driftwm::canvas::CanvasLoc>,
         size: smithay::utils::Size<i32, smithay::utils::Logical>,
         app_id: &str,
         display_name: &str,

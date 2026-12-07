@@ -71,8 +71,7 @@ fn map_at(
 ) -> wayland_client::protocol::wl_surface::WlSurface {
     let surface = map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
-    f.state()
-        .map_window(StageWindow::Client(window), Point::from(pos), true);
+    f.state().map_window(StageWindow::Client(window), pos, true);
     surface
 }
 
@@ -508,13 +507,9 @@ fn a_stand_in_past_the_cap_is_saved_at_the_cap() {
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(path.clone());
     let cap = crate::decorations::MAX_BUFFER_EXTENT;
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((100, 100)),
-        Size::from((cap, cap)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (100, 100), Size::from((cap, cap)), "s", "S");
     let chrome = f.state().suspended_chrome();
 
     f.state().session_store_write_now();
@@ -1830,13 +1825,9 @@ fn a_window_mutation_arms_the_short_debounce() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((300, 200)),
-        "s1",
-        "S1",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((300, 200)), "s1", "S1");
     f.state().session_store.path = Some(tmp.path().join("session.json"));
     f.pump(1);
     f.state().session_store_write_now();
@@ -1859,13 +1850,9 @@ fn a_window_mutation_shortens_a_pending_camera_debounce() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     let output = f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((300, 200)),
-        "s1",
-        "S1",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((300, 200)), "s1", "S1");
     f.state().session_store.path = Some(tmp.path().join("session.json"));
     f.pump(1);
     f.state().session_store_write_now();
@@ -1897,13 +1884,9 @@ fn a_pan_does_not_extend_a_pending_window_debounce() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     let output = f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((300, 200)),
-        "s1",
-        "S1",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((300, 200)), "s1", "S1");
     f.state().session_store.path = Some(tmp.path().join("session.json"));
     f.pump(1);
     f.state().session_store_write_now();
@@ -2090,20 +2073,12 @@ fn focusing_a_stand_in_arms_the_debounce_and_re_focusing_does_not() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let first = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((300, 200)),
-        "s1",
-        "S1",
-    );
-    let second = f.state().insert_suspended_for_test(
-        2,
-        Point::from((500, 0)),
-        Size::from((300, 200)),
-        "s2",
-        "S2",
-    );
+    let first = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((300, 200)), "s1", "S1");
+    let second =
+        f.state()
+            .insert_suspended_for_test(2, (500, 0), Size::from((300, 200)), "s2", "S2");
     f.state().focus_and_raise_suspended(first);
 
     f.state().session_store.path = Some(tmp.path().join("session.json"));

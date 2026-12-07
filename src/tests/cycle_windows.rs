@@ -236,11 +236,8 @@ fn an_off_screen_step_still_pans_in() {
     f.skip_baseline_check();
     three_windows(&mut f);
     let win_b = window_by_app_id(&mut f, "b").unwrap();
-    f.state().map_window(
-        StageWindow::Client(win_b.clone()),
-        Point::from((6000, 6000)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(win_b.clone()), (6000, 6000), false);
     settle(&mut f);
 
     cycle_forward(&mut f);
@@ -260,7 +257,7 @@ fn place_three(f: &mut Fixture, a: (i32, i32), b: (i32, i32), c: (i32, i32)) {
     for (app_id, pos) in [("a", a), ("b", b), ("c", c)] {
         let window = window_by_app_id(f, app_id).unwrap();
         f.state()
-            .map_window(StageWindow::Client(window), Point::from(pos), false);
+            .map_window(StageWindow::Client(window), pos, false);
     }
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));

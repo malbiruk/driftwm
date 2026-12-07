@@ -9,9 +9,9 @@ use smithay::utils::{Point, SERIAL_COUNTER, Size};
 
 use super::real::TempDir;
 use super::{
-    Fixture, ack_but_keep_size, ack_with_size, adopt_last_configure, config, configure_count,
-    end_grab, install_client_resize_grab, last_configured, map_window, map_window_with_limits,
-    window_by_app_id, window_position,
+    Fixture, ack_but_keep_size, ack_with_size, adopt_last_configure, canvas_loc, config,
+    configure_count, end_grab, install_client_resize_grab, last_configured, map_window,
+    map_window_with_limits, window_by_app_id, window_position,
 };
 use crate::state::{ClusterResizeSnapshot, StageWindow};
 use driftwm::config::{Action, Direction};
@@ -270,11 +270,8 @@ resize_step = 2147483647
     let id = f.add_client();
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        (-1000, 0).into(),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (-1000, 0), false);
 
     step(&mut f, Action::GrowWindow(Direction::Left));
 
@@ -299,8 +296,7 @@ resize_step = 2147483647
     map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
     let element = StageWindow::Client(window.clone());
-    f.state()
-        .map_window(element.clone(), (1000, -1000).into(), false);
+    f.state().map_window(element.clone(), (1000, -1000), false);
 
     step(&mut f, Action::GrowWindow(Direction::Right));
 
@@ -525,11 +521,8 @@ fn a_refused_shrink_beside_a_neighbour_leaves_the_window_put() {
     // Park W settled, with N gap-adjacent to its right edge and y-overlapping —
     // the reflow's "was snapped" anchor precondition.
     f.state().set_camera(Point::from((0.0, 0.0)));
-    f.state().map_window(
-        StageWindow::Client(w.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(w.clone()), (400, 300), true);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(w.clone()));
     let w_frame = f
@@ -540,7 +533,7 @@ fn a_refused_shrink_beside_a_neighbour_leaves_the_window_put() {
     let bw = f.state().default_border_width();
     let n_loc = Point::from((w_frame.x_high as i32 + gap + bw, 300));
     f.state()
-        .map_window(StageWindow::Client(n.clone()), n_loc, false);
+        .map_window(StageWindow::Client(n.clone()), canvas_loc(n_loc), false);
     f.state()
         .refresh_stable_snap_rect(&StageWindow::Client(n.clone()));
     let serial = SERIAL_COUNTER.next_serial();
@@ -644,7 +637,7 @@ fn the_promise_does_not_transfer_to_another_window() {
     let placed_a = window_position(&mut f, &a);
 
     f.state()
-        .map_window(StageWindow::Client(b.clone()), placed_a, true);
+        .map_window(StageWindow::Client(b.clone()), canvas_loc(placed_a), true);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&b, serial);
 
@@ -736,13 +729,9 @@ fn a_stand_in_shrink_stops_at_the_chrome_floor() {
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(tmp.path().join("session.json"));
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((130, 130)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((130, 130)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     assert_eq!(
         f.state().gated_suspended_focus(),

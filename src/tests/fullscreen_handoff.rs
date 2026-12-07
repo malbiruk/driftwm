@@ -48,8 +48,7 @@ fn one_window(
         os.overview_return = None;
         os.momentum.stop();
     });
-    f.state()
-        .map_window(window.clone(), Point::from((200, 150)), false);
+    f.state().map_window(window.clone(), (200, 150), false);
     f.state().update_output_from_camera();
     (id, surface)
 }

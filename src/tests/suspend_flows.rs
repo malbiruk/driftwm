@@ -60,7 +60,7 @@ fn map_at(
     let surface = map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(pos), true);
+        .map_window(StageWindow::Client(window.clone()), pos, true);
     (surface, window)
 }
 
@@ -1122,13 +1122,9 @@ fn close_binding_and_msg_close_dismiss_suspended() {
         let mut f = Fixture::with_config(config_with(""));
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((400, 300)),
-            Size::from((300, 200)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (400, 300), Size::from((300, 200)), "s", "S");
         f.state().focus_and_raise_suspended(sid);
         assert_eq!(f.state().gated_suspended_focus(), Some(sid));
         f.state().execute_action(&Action::CloseWindow);
@@ -1142,13 +1138,9 @@ fn close_binding_and_msg_close_dismiss_suspended() {
         let mut f = Fixture::with_config(config_with(""));
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f.state().insert_suspended_for_test(
-            2,
-            Point::from((400, 300)),
-            Size::from((300, 200)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(2, (400, 300), Size::from((300, 200)), "s", "S");
         let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
         let ipc_id = f.state().stage.id_of(&element).unwrap().0;
         let reply =
@@ -1169,13 +1161,9 @@ fn suspend_action_on_suspended_focus_dismisses() {
     let mut f = Fixture::with_config(config_with(""));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((300, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((300, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
 
     f.state().execute_action(&Action::SuspendWindow);
@@ -1195,13 +1183,9 @@ fn fill_action_on_suspended_focus_is_noop() {
     let mut f = Fixture::with_config(config_with(""));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((300, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((300, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
 
     let elem = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -1296,7 +1280,7 @@ fn inventory_reports_suspended_and_focused_convention() {
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((600, 400)),
+        (600, 400),
         Size::from((320, 240)),
         "susapp",
         "Sus App",
@@ -1338,7 +1322,7 @@ fn ipc_focus_and_move_route_to_suspended() {
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
         7,
-        Point::from((300, 200)),
+        (300, 200),
         Size::from((320, 240)),
         "susapp",
         "Sus App",
@@ -1395,7 +1379,7 @@ fn ipc_focus_on_a_clipped_stand_in_during_a_zoom_out_lets_the_zoom_land() {
     origin_view(&mut f);
     let sid = f.state().insert_suspended_for_test(
         7,
-        Point::from((3000, 200)),
+        (3000, 200),
         Size::from((320, 240)),
         "susapp",
         "Sus App",
@@ -1873,13 +1857,9 @@ fn ipc_suspend_rejects_widget_and_already_suspended() {
         let mut f = Fixture::with_config(config_with(""));
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((300, 200)),
-            Size::from((320, 240)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (300, 200), Size::from((320, 240)), "s", "S");
         let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
         let ipc_id = f.state().stage.id_of(&element).unwrap().0;
         let reply = crate::ipc::dispatch(
@@ -1910,14 +1890,10 @@ fn screenshot_all_frames_suspended_windows() {
         let live = window_by_app_id(&mut f, "live").unwrap();
         origin_view(&mut f);
         f.state()
-            .map_window(StageWindow::Client(live), Point::from((-2000, 0)), true);
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((2000, 0)),
-            Size::from((300, 200)),
-            "sus",
-            "Sus",
-        );
+            .map_window(StageWindow::Client(live), (-2000, 0), true);
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (2000, 0), Size::from((300, 200)), "sus", "Sus");
 
         let (region, isolate) =
             crate::ipc::resolve_screenshot_region(&ScreenshotTarget::All, f.state()).unwrap();
@@ -1941,7 +1917,7 @@ fn screenshot_all_frames_suspended_windows() {
         origin_view(&mut f);
         let sid = f.state().insert_suspended_for_test(
             1,
-            Point::from((100, 100)),
+            (100, 100),
             Size::from((300, 200)),
             "sus",
             "Sus",
@@ -1964,13 +1940,9 @@ fn screenshot_window_resolves_suspended_by_id() {
     let mut f = Fixture::with_config(config_with(""));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        7,
-        Point::from((300, 200)),
-        Size::from((320, 240)),
-        "sus",
-        "Sus",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_for_test(7, (300, 200), Size::from((320, 240)), "sus", "Sus");
     let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let ipc_id = f.state().stage.id_of(&element).unwrap().0;
 

@@ -130,7 +130,11 @@ pub(crate) fn drag_map_window(
     if data.stage.position_of_i32(&element) != Some(pos) {
         data.end_element_animation(&element);
     }
-    data.map_window(element, pos, false);
+    data.map_window(
+        element,
+        driftwm::canvas::CanvasLoc::from_i32_compat(pos),
+        false,
+    );
 }
 
 mod move_grab;

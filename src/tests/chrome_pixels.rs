@@ -490,14 +490,14 @@ fn stand_ins_are_drawn_alike_in_frame_and_capture() {
                 .to_i32_round::<i32>();
             f.state().insert_suspended_for_test(
                 1,
-                Point::from((camera.x + 80, camera.y + 120)),
+                (camera.x + 80, camera.y + 120),
                 Size::from((220, 160)),
                 "sa",
                 "Stand In A",
             );
             let focused = f.state().insert_suspended_for_test(
                 2,
-                Point::from((camera.x + 420, camera.y + 90)),
+                (camera.x + 420, camera.y + 90),
                 Size::from((181, 141)),
                 "sb",
                 "Stand In B",
@@ -554,7 +554,7 @@ const NO_BACKGROUND: &str = "type = \"none\"";
 fn stand_in_at(loc: (i32, i32), size: (i32, i32)) -> impl FnOnce(&mut Fixture) {
     move |f| {
         f.state()
-            .insert_suspended_for_test(1, Point::from(loc), Size::from(size), "fill", "Fill");
+            .insert_suspended_for_test(1, loc, Size::from(size), "fill", "Fill");
     }
 }
 

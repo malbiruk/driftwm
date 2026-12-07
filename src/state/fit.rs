@@ -150,7 +150,11 @@ impl DriftWm {
         // pre-fit one — the map below is what writes it.
         self.animate_window_geometry(window, target_size, Some(new_loc));
         window.enter_fit_configure(target_size);
-        self.map_window(window.clone(), new_loc, false);
+        self.map_window(
+            window.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
+            false,
+        );
         // After the map — set_fit needs the window's stage entry, which the
         // map guarantees even for a window that wasn't staged before.
         self.stage.set_fit(window, current_size);

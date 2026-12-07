@@ -102,7 +102,11 @@ impl DriftWm {
     ) {
         self.stage.clear_fill(element);
         self.drop_owed_recenter(element);
-        self.map_window(element.clone(), to, false);
+        self.map_window(
+            element.clone(),
+            driftwm::canvas::CanvasLoc::from_i32_compat(to),
+            false,
+        );
         self.animate_element_move_from(element, from, None);
         self.session_store_mark_dirty();
     }

@@ -41,7 +41,7 @@ fn window_at(
     let surface = map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(loc), true);
+        .map_window(StageWindow::Client(window.clone()), loc, true);
     (window, surface)
 }
 
@@ -985,11 +985,8 @@ fn resize_to_snap_shrinks_by_resize_step_with_no_stop_inside() {
     let id = f.add_client();
     let surface = map_window_with_limits(&mut f, id, "a", (400, 300), (370, 270), (0, 0));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((100, 100)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (100, 100), true);
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
 
@@ -1288,13 +1285,9 @@ fn a_stand_in_resizes_and_moves_to_snap_like_a_client() {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     window_at(&mut f, id, "b", (1000, 100), (400, 300));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((100, 100)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (100, 100), Size::from((400, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     park_view(&mut f, Point::from((0.0, 0.0)));
     let s = f.state().find_suspended(sid).unwrap();
@@ -1386,13 +1379,9 @@ fn a_stand_in_moves_down_by_its_frame_and_lands_its_body_below_the_bar() {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     window_at(&mut f, id, "b", (100, 1000), (400, 300));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((100, 100)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (100, 100), Size::from((400, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     park_view(&mut f, Point::from((0.0, 0.0)));
     let s = f.state().find_suspended(sid).unwrap();

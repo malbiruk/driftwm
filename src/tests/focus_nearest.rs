@@ -53,7 +53,7 @@ fn sized_window_at(
     map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(pos), false);
+        .map_window(StageWindow::Client(window.clone()), pos, false);
     window
 }
 
@@ -391,11 +391,8 @@ fn fullscreen_a_and_another_cluster(f: &mut Fixture) -> Window {
     let id = f.add_client();
     let a_surface = map_window(f, id, "a", (300, 200));
     let a = window_by_app_id(f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((810, 440)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (810, 440), false);
     window_at(f, id, "a2", (810, 640 + SNAP_GAP));
     let b = window_at(f, id, "b", (2000, 900));
     window_at(f, id, "b2", (2300 + SNAP_GAP, 900));
@@ -448,11 +445,8 @@ fn a_touch_step_after_the_fullscreen_exit_settled_judges_the_live_frame() {
     let id = f.add_client();
     let a_surface = map_window(&mut f, id, "a", (300, 200));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((810, 440)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (810, 440), false);
     // One snap gap right of where `a` recenters at the 600 px it will take.
     let b = sized_window_at(&mut f, id, "b", (1260 + SNAP_GAP, 440), (800, 200));
     origin_view(&mut f);
@@ -721,13 +715,9 @@ fn a_fully_visible_stand_in_is_focused_in_place() {
     let id = f.add_client();
     let a = window_at(&mut f, id, "a", (100, 400));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((700, 400)),
-        Size::from((300, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (700, 400), Size::from((300, 200)), "s", "S");
     let s = f.state().find_suspended(sid).unwrap();
     assert!(
         f.state()
@@ -761,13 +751,9 @@ fn a_clipped_stand_in_pans_in_just_far_enough() {
     // One snap gap under the stand-in's body.
     let a = window_at(&mut f, id, "a", (810, 200 + SNAP_GAP));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((810, 0)),
-        Size::from((300, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (810, 0), Size::from((300, 200)), "s", "S");
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&a, serial);
 
@@ -1013,11 +999,8 @@ fn a_walk_steps_on_past_a_too_tall_window_whose_size_lags_its_configure() {
     let a = window_at(&mut f, id, "a", (1750 - SNAP_GAP - 300, 440));
     let t_surface = map_window(&mut f, id, "t", (300, 1200));
     let t = window_by_app_id(&mut f, "t").unwrap();
-    f.state().map_window(
-        StageWindow::Client(t.clone()),
-        Point::from((1750, -500)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(t.clone()), (1750, -500), false);
     let c = window_at(&mut f, id, "c", (2050 + SNAP_GAP, 0));
     let toplevel = t.toplevel().unwrap();
     toplevel.with_pending_state(|s| s.size = Some((300, 1260).into()));

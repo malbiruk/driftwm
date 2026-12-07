@@ -118,13 +118,9 @@ fn suspended_resize_floors_at_min_size() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     // Right third of the body → a right-edge resize; drag the edge far left.
     start_suspended_resize(&mut f, pt(700.0, 450.0));
@@ -157,13 +153,9 @@ fn suspended_resize_floors_at_min_size_with_border() {
     ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     // Right third of the body → a right-edge resize; drag the edge far left.
     start_suspended_resize(&mut f, pt(700.0, 450.0));
@@ -189,13 +181,9 @@ fn suspended_top_left_corner_resize_keeps_opposite_corner_fixed() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     // Top-left third → TopLeft edge; drag the corner inward by (100, 100).
     start_suspended_resize(&mut f, pt(450.0, 350.0));
@@ -225,13 +213,9 @@ fn suspended_resize_release_persists_size_and_ends_grab() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     start_suspended_resize(&mut f, pt(700.0, 450.0));
     motion(&mut f, pt(900.0, 450.0));
@@ -258,13 +242,9 @@ fn releasing_suspended_resize_resets_cursor() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     start_suspended_resize(&mut f, pt(700.0, 450.0));
     assert!(
@@ -299,13 +279,9 @@ fn suspended_resize_mid_drag_dismiss_forwards_then_release_cleans_up() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     start_suspended_resize(&mut f, pt(700.0, 450.0));
     motion(&mut f, pt(800.0, 450.0));
@@ -332,13 +308,9 @@ fn suspended_resize_clamps_at_output_edge() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     // Right-edge drag to canvas x = 3000, far past the 1920-wide output. The
     // pointer clamps to screen x = 1919, so the width stops at 400 + (1919-700).
@@ -363,13 +335,9 @@ fn suspended_resize_tick_bumps_blur_only_when_size_progresses() {
     let mut f = Fixture::with_config(config_resize_binding());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     start_suspended_resize(&mut f, pt(700.0, 450.0));
 
     let gen0 = f.state().render.blur_geometry_generation;
@@ -402,11 +370,8 @@ fn client_resize_tick_bumps_blur_only_when_size_progresses() {
     let id = f.add_client();
     map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
 
     install_client_resize_grab(
         &mut f,
@@ -445,11 +410,8 @@ fn client_resize_commit_bumps_blur_only_on_size_change() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
 
     install_client_resize_grab(
         &mut f,
@@ -497,11 +459,8 @@ fn client_settle_commit_at_initial_size_still_bumps_blur() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
 
     install_client_resize_grab(
         &mut f,
@@ -551,11 +510,8 @@ fn client_resize_configures_repositions_and_settles() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let ssurface = server_surface(&window);
 
     // Left-edge drag: grab origin at the left edge, dragged 100px left → the
@@ -635,11 +591,8 @@ fn a_top_left_resize_holds_its_opposite_edges_across_every_commit() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let ssurface = server_surface(&window);
 
     // Grab the top-left corner: the right edge sits at 800, the bottom at 600,
@@ -710,19 +663,12 @@ fn client_dead_mid_resize_stops_cascade_and_cleans_up() {
     let id = f.add_client();
     map_window(&mut f, id, "p", (400, 300));
     let primary = window_by_app_id(&mut f, "p").unwrap();
-    f.state().map_window(
-        StageWindow::Client(primary.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(primary.clone()), (400, 300), true);
 
-    let nid = f.state().insert_suspended_for_test(
-        2,
-        Point::from((800 + gap, 300)),
-        Size::from((400, 300)),
-        "n",
-        "N",
-    );
+    let nid =
+        f.state()
+            .insert_suspended_for_test(2, (800 + gap, 300), Size::from((400, 300)), "n", "N");
 
     let cluster = f.state().cluster_snapshot_for_resize(
         &StageWindow::Client(primary.clone()),
@@ -792,18 +738,12 @@ fn drag_beside_a_filled_neighbour(
     let id = f.add_client();
     let p_surface = map_window(f, id, "p", (400, 300));
     let p = window_by_app_id(f, "p").unwrap();
-    f.state().map_window(
-        StageWindow::Client(p.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(p.clone()), (400, 300), true);
     let n_surface = map_window(f, id, "n", (300, 300));
     let n = window_by_app_id(f, "n").unwrap();
-    f.state().map_window(
-        StageWindow::Client(n.clone()),
-        Point::from((800 + gap, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(n.clone()), (800 + gap, 300), true);
     park_view(f, pt(0.0, 0.0), 1.0);
     f.state().fill_window(&n);
     f.double_roundtrip(id);
@@ -889,11 +829,8 @@ fn fitted_client(
     let id = f.add_client();
     let csurface = map_window(f, id, "c", (400, 300));
     let window = window_by_app_id(f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let grab_at = fit_and_frame(f, &window, id);
     assert!(
         client_sees_maximized(f, id, &csurface),
@@ -1024,11 +961,8 @@ fn a_repeated_resize_request_leaves_the_running_resize_alone() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let ssurface = server_surface(&window);
     press_on(&mut f, &ssurface, pt(400.0, 300.0));
     let top_left = wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::TopLeft;
@@ -1095,11 +1029,8 @@ fn a_repeated_move_request_moves_the_window_by_the_pointer_once() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let ssurface = server_surface(&window);
     let moving = |f: &mut Fixture| {
         f.state()
@@ -1146,11 +1077,8 @@ fn a_resize_that_cannot_start_touches_nothing() {
     let id = f.add_client();
     map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").expect("mapped with no output attached");
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     let ssurface = server_surface(&window);
     f.state().stage.set_fit(&window, Size::from((400, 300)));
 
@@ -1208,11 +1136,8 @@ fn a_pinned_move_on_an_unpinned_window_reports_failure() {
     let id = f.add_client();
     map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     assert!(
         !f.state().stage.is_pinned(&window),
         "precondition: the window is a plain canvas window"
@@ -1285,11 +1210,8 @@ fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
         let id = f.add_client();
         map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state().map_window(
-            StageWindow::Client(window.clone()),
-            Point::from((400, 300)),
-            true,
-        );
+        f.state()
+            .map_window(StageWindow::Client(window.clone()), (400, 300), true);
         // Both memberships set, so clearing either is observable.
         seed_fit_and_fill(&mut f, &window);
 
@@ -1361,11 +1283,8 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
         let id = f.add_client();
         let csurface = map_window(&mut f, id, "c", (400, 300));
         let window = window_by_app_id(&mut f, "c").unwrap();
-        f.state().map_window(
-            StageWindow::Client(window.clone()),
-            Point::from((400, 300)),
-            true,
-        );
+        f.state()
+            .map_window(StageWindow::Client(window.clone()), (400, 300), true);
         // Both memberships set, so clearing either is observable.
         seed_fit_and_fill(&mut f, &window);
 
@@ -1438,11 +1357,8 @@ fn a_client_requested_resize_measures_the_drag_through_the_camera_and_zoom() {
     let id = f.add_client();
     let csurface = map_window(&mut f, id, "c", (400, 300));
     let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
     panned_and_zoomed_view(&mut f);
 
     // The window's top-left corner is at screen (200, 200).

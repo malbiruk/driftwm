@@ -889,11 +889,8 @@ fn a_scroll_pan_under_a_lock_sends_the_locked_client_no_motion() {
 fn locked_pinned_game(f: &mut Fixture, id: ClientId) -> ZwpLockedPointerV1 {
     let (surface, _) = shadowed_window(f, id);
     let window = window_by_app_id(f, "game").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((400, 200)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 200), false);
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));
         os.camera_target = None;
@@ -1429,7 +1426,7 @@ fn confine_game_at(f: &mut Fixture, id: ClientId, x: i32, y: i32) -> Point<f64, 
     let surface = map_window(f, id, "game", GEOMETRY_U16);
     let window = window_by_app_id(f, "game").unwrap();
     f.state()
-        .map_window(StageWindow::Client(window), Point::from((x, y)), false);
+        .map_window(StageWindow::Client(window), (x, y), false);
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));
         os.camera_target = None;

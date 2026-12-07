@@ -306,13 +306,9 @@ fn stand_in_moves_to_target_output() {
     // the stand-in landed.
     crate::state::output_state(&out2).camera = Point::from((5000.0, 5000.0));
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     assert_eq!(
         f.state().gated_suspended_focus(),
@@ -358,13 +354,9 @@ fn stand_in_send_to_output_single_output_is_noop() {
     let mut f = Fixture::new();
     let _out1 = f.add_output(1, (1920, 1080));
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
 
     f.state()

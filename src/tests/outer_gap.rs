@@ -170,13 +170,9 @@ fn a_cluster_fit_covers_the_usable_area_whatever_the_outer_gap() {
     let neighbour = window_by_app_id(&mut f, "b").unwrap();
     let gap = f.state().config.snap_gap as i32;
     let bw = 4;
+    f.state().map_window(window.clone(), (900, 300), false);
     f.state()
-        .map_window(window.clone(), Point::from((900, 300)), false);
-    f.state().map_window(
-        neighbour.clone(),
-        Point::from((900 + 400 + 2 * bw + gap, 300)),
-        false,
-    );
+        .map_window(neighbour.clone(), (900 + 400 + 2 * bw + gap, 300), false);
     settle(&mut f);
     tick_until_settled(&mut f);
 
@@ -392,7 +388,7 @@ fn window_on_canvas(
     let surface = map_window(f, id, app_id, size);
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
-        .map_window(StageWindow::Client(window.clone()), Point::from(loc), true);
+        .map_window(StageWindow::Client(window.clone()), loc, true);
     (window, surface)
 }
 

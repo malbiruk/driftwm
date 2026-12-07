@@ -118,7 +118,11 @@ impl DriftWm {
             )
             .0
             .to_i32_round();
-            self.map_window(window.clone(), canvas, activate);
+            self.map_window(
+                window.clone(),
+                driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
+                activate,
+            );
             // A zero-travel entry stays live and would chase the next move
             // (`msg move` right after `msg pin off`) into a slide; sub-pixel
             // gaps are rounding, not travel.

@@ -54,7 +54,7 @@ fn auto_pos(
 /// looks like on the canvas.
 fn docks_against(f: &mut Fixture, placing: &Window, pos: (i32, i32), other: &StageWindow) -> bool {
     f.state()
-        .map_window(StageWindow::Client(placing.clone()), Point::from(pos), true);
+        .map_window(StageWindow::Client(placing.clone()), pos, true);
     let new = f
         .state()
         .visual_frame_rect(&StageWindow::Client(placing.clone()))
@@ -72,7 +72,7 @@ fn docks_against(f: &mut Fixture, placing: &Window, pos: (i32, i32), other: &Sta
 /// is relaunched.
 fn stand_in(f: &mut Fixture, id: u64, pos: (i32, i32), size: (i32, i32)) -> SuspendedId {
     f.state()
-        .insert_suspended_for_test(id, Point::from(pos), Size::from(size), "s", "S")
+        .insert_suspended_for_test(id, pos, Size::from(size), "s", "S")
 }
 
 fn element(f: &mut Fixture, sid: SuspendedId) -> StageWindow {
@@ -124,11 +124,8 @@ fn the_window_being_placed_is_never_its_own_anchor() {
     // The only real candidate sits well off to the side…
     let side = stand_in(&mut f, 1, (300, 200), (200, 200));
     // …while the window being placed straddles the viewport center.
-    f.state().map_window(
-        StageWindow::Client(placing.clone()),
-        Point::from((860, 440)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(placing.clone()), (860, 440), true);
 
     let pos = auto_pos(&mut f, &placing, None)
         .expect("the picker skips the window being placed and anchors on the element in view");
@@ -157,11 +154,8 @@ fn a_window_still_awaiting_placement_is_never_an_anchor() {
 
     // Exactly where `new_toplevel` seeds a toplevel, and still awaiting the
     // commit that will move it to its real spot.
-    f.state().map_window(
-        StageWindow::Client(seeded.clone()),
-        Point::from((960, 540)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(seeded.clone()), (960, 540), true);
     f.state()
         .map_pending
         .insert(super::server_surface(&seeded), MapPending::default());
@@ -240,11 +234,8 @@ fn an_off_screen_anchor_hands_off_to_the_element_in_view() {
     let placing = map_placing(&mut f, id);
     origin_view(&mut f);
 
-    f.state().map_window(
-        StageWindow::Client(away.clone()),
-        Point::from((6000, 6000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(away.clone()), (6000, 6000), true);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&away, serial);
     let snapshot = f.state().focused_anchor_element();
@@ -314,16 +305,10 @@ fn the_top_most_of_two_overlapping_elements_anchors_the_placement() {
     origin_view(&mut f);
 
     // Both straddle the viewport center; `upper` is mapped over `lower`.
-    f.state().map_window(
-        StageWindow::Client(lower.clone()),
-        Point::from((160, 440)),
-        true,
-    );
-    f.state().map_window(
-        StageWindow::Client(upper.clone()),
-        Point::from((860, 440)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(lower.clone()), (160, 440), true);
+    f.state()
+        .map_window(StageWindow::Client(upper.clone()), (860, 440), true);
 
     let pos = auto_pos(&mut f, &placing, None).expect("an element in view anchors the placement");
     assert!(
@@ -412,11 +397,8 @@ pinned_to_screen = true
 
     // Fullscreen owns the camera while it lasts; settle the view afterwards.
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(widget.clone()),
-        Point::from((860, 440)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(widget.clone()), (860, 440), true);
     let eligible = stand_in(&mut f, 1, (300, 200), (200, 200));
 
     let pos = auto_pos(&mut f, &placing, None)
@@ -442,11 +424,8 @@ fn focus_writes_clear_the_empty_canvas_suppression() {
     let away = window_by_app_id(&mut f, "away").unwrap();
     let placing = map_placing(&mut f, id);
     origin_view(&mut f);
-    f.state().map_window(
-        StageWindow::Client(away.clone()),
-        Point::from((6000, 6000)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(away.clone()), (6000, 6000), true);
     let sid = stand_in(&mut f, 1, (600, 400), (200, 200));
 
     // Losing focus incidentally — a window closed, say — is not a blank slate.
@@ -488,11 +467,8 @@ fn a_visible_focused_anchor_keeps_the_new_window_beside_itself() {
     let placing = map_placing(&mut f, id);
     origin_view(&mut f);
 
-    f.state().map_window(
-        StageWindow::Client(anchor.clone()),
-        Point::from((100, 200)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(anchor.clone()), (100, 200), true);
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&anchor, serial);
     let snapshot = f.state().focused_anchor_element();

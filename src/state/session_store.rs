@@ -240,7 +240,11 @@ impl DriftWm {
         *s.relaunch_command.borrow_mut() = entry
             .relaunch_command
             .and_then(|argv| RelaunchCommand::new(argv, entry.relaunch_label));
-        self.map_window(StageWindow::Suspended(s), loc, false);
+        self.map_window(
+            StageWindow::Suspended(s),
+            driftwm::canvas::CanvasLoc::from_i32_compat(loc),
+            false,
+        );
         sid
     }
 

@@ -30,8 +30,8 @@ use super::input_backend::{
 };
 use super::real::TempDir;
 use super::{
-    FillRecord, FitPushRecord, Fixture, adopt_last_configure, config, map_window, park_view,
-    server_surface, settle, tick_until_settled, window_by_app_id, window_position,
+    FillRecord, FitPushRecord, Fixture, adopt_last_configure, canvas_loc, config, map_window,
+    park_view, server_surface, settle, tick_until_settled, window_by_app_id, window_position,
 };
 
 /// Every mode draws something different under this config: `none` drops the
@@ -540,10 +540,10 @@ fn place_frame_at(f: &mut Fixture, window: &Window, corner: impl FnOnce(&SnapRec
     let rect = frame(f, window);
     let loc = f.state().stage.position_of_i32(window).unwrap();
     let (x, y) = corner(&rect);
-    let to = Point::from((
+    let to = (
         loc.x + (x - rect.x_low) as i32,
         loc.y + (y - rect.y_low) as i32,
-    ));
+    );
     f.state()
         .map_window(StageWindow::Client(window.clone()), to, false);
 }
@@ -1257,7 +1257,7 @@ fn a_stand_in_keeps_the_windows_place_in_the_stack() {
         let x = window_by_app_id(&mut s.f, "x").unwrap();
         let over_p = s.f.state().stage.position_of_i32(&s.p).unwrap() + Point::from((200, 150));
         s.f.state()
-            .map_window(StageWindow::Client(x), over_p, false);
+            .map_window(StageWindow::Client(x), canvas_loc(over_p), false);
         client_close(&mut s.f, s.id, &s.p_surface);
     };
     let converted_from = |toggled: bool| {

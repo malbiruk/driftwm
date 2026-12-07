@@ -28,7 +28,7 @@ fn pull_cost_bench() {
         let app_id = format!("w{i}");
         map_window(&mut f, id, &app_id, (300, 200));
         let window = window_by_app_id(&mut f, &app_id).unwrap();
-        let loc = Point::from((-960 + (i % 5) * 320, -540 + (i / 5) * 220));
+        let loc = (-960 + (i % 5) * 320, -540 + (i / 5) * 220);
         f.state()
             .map_window(StageWindow::Client(window), loc, false);
     }

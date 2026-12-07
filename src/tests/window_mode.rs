@@ -7,8 +7,6 @@
 //! both cover the usable area. So a fit-to-fill transition takes a neighbour,
 //! to give the fill a different rect to land on whatever the gap.
 
-use smithay::utils::Point;
-
 use super::{Fixture, map_window, settle, window_by_app_id};
 use crate::ipc::protocol::WindowMode;
 
@@ -132,15 +130,14 @@ fn fitting_then_filling_reports_fill_not_fit() {
     // Pin the pre-fit position so the fit rect this grows to lands at a known
     // spot: fit keeps the window's own visual center fixed and pans the camera
     // to match, so a fit growing from (0, 0) ends up centered there too.
-    f.state()
-        .map_window(window.clone(), Point::from((0, 0)), false);
+    f.state().map_window(window.clone(), (0, 0), false);
 
     // A neighbour straddling the fit rect's right edge, so the fill that
     // follows has somewhere to shrink from (see the module doc comment on why
     // an empty canvas can't always exercise this transition).
     map_window(&mut f, id, "blocker", (300, 300));
     let blocker = window_by_app_id(&mut f, "blocker").unwrap();
-    f.state().map_window(blocker, Point::from((900, 0)), false);
+    f.state().map_window(blocker, (900, 0), false);
 
     f.state().fit_window(&window);
     settle(&mut f);

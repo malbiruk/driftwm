@@ -24,9 +24,9 @@ fn two_spread_windows(f: &mut Fixture) {
     let left = window_by_app_id(f, "left").expect("left window");
     let right = window_by_app_id(f, "right").expect("right window");
     f.state()
-        .map_window(StageWindow::Client(left), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(left), (0, 0), false);
     f.state()
-        .map_window(StageWindow::Client(right), Point::from((4000, 0)), true);
+        .map_window(StageWindow::Client(right), (4000, 0), true);
     settle(f);
 }
 
@@ -180,19 +180,18 @@ fn fitting_snapped_out_of_fullscreen_still_pushes_its_neighbours() {
 
     let surface = map_window(&mut f, id, "primary", (400, 300));
     let primary = window_by_app_id(&mut f, "primary").unwrap();
-    f.state()
-        .map_window(primary.clone(), Point::from((900, 300)), false);
+    f.state().map_window(primary.clone(), (900, 300), false);
 
     let side_w = 300;
     map_window(&mut f, id, "right", (300, 300));
     let right = window_by_app_id(&mut f, "right").unwrap();
     f.state()
-        .map_window(right.clone(), Point::from((900 + 400 + gap, 300)), false);
+        .map_window(right.clone(), (900 + 400 + gap, 300), false);
 
     map_window(&mut f, id, "left", (300, 300));
     let left = window_by_app_id(&mut f, "left").unwrap();
     f.state()
-        .map_window(left.clone(), Point::from((900 - gap - side_w, 300)), false);
+        .map_window(left.clone(), (900 - gap - side_w, 300), false);
     settle(&mut f);
 
     f.state().enter_fullscreen(&primary, Some(output.clone()));
@@ -244,7 +243,7 @@ fn unfitting_snapped_out_of_fullscreen_still_pulls_the_neighbour_back() {
     let neighbour = window_by_app_id(&mut f, "neighbour").unwrap();
     f.state().map_window(
         neighbour.clone(),
-        Point::from((fit_loc.x + fit_size.w + gap, fit_loc.y)),
+        (fit_loc.x + fit_size.w + gap, fit_loc.y),
         false,
     );
 

@@ -32,8 +32,8 @@ use super::input_backend::{
     press, release, tablet_added,
 };
 use super::{
-    Fixture, assert_click_grab, end_grab, first_popup_surface, keyboard_focus, map_popup,
-    map_top_layer, map_window, pointer_focus, server_surface, window_by_app_id,
+    Fixture, assert_click_grab, canvas_loc, end_grab, first_popup_surface, keyboard_focus,
+    map_popup, map_top_layer, map_window, pointer_focus, server_surface, window_by_app_id,
 };
 
 /// Map a parent window, park a stationary cursor where the default
@@ -251,11 +251,8 @@ fn fit_window_snapped_shoves_a_stationary_cursor_resting_on_the_snapped_neighbou
 
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((100, 100)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (100, 100), false);
 
     // B is far wider than any shove `fit_window_snapped` can cause (bounded by
     // the 1920px-wide usable area), so a cursor parked deep inside it stays
@@ -270,7 +267,7 @@ fn fit_window_snapped_shoves_a_stationary_cursor_resting_on_the_snapped_neighbou
     let bw = f.state().default_border_width();
     let b_loc = Point::from((a_frame.x_high as i32 + gap + bw, 100));
     f.state()
-        .map_window(StageWindow::Client(b.clone()), b_loc, false);
+        .map_window(StageWindow::Client(b.clone()), canvas_loc(b_loc), false);
 
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
@@ -581,11 +578,8 @@ fn a_live_grab_is_never_ticked_by_the_pull() {
 
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 0), false);
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));
@@ -623,11 +617,8 @@ fn a_live_grab_is_never_ticked_by_the_pull() {
 
     // A scene change under the grab — a compositor-side move — that would
     // force a dispatch were the grab not skipped outright.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((500, 500)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (500, 500), false);
 
     f.pump(5);
 
@@ -872,11 +863,8 @@ fn a_drag_inside_a_window_leaves_nothing_for_the_pull_to_send_at_release() {
 
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 0), false);
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
         os.camera = Point::from((0.0, 0.0));

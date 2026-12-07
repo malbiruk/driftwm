@@ -213,7 +213,7 @@ fn fullscreen_exit_over_a_bar_inside_the_restored_rect_still_routes_to_the_bar()
     // under a bottom-anchored bar.
     f.state().map_window(
         crate::state::StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
+        (0, 0),
         false,
     );
 

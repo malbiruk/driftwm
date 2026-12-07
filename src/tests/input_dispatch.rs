@@ -46,19 +46,13 @@ fn center_of(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
 fn two_windows(f: &mut Fixture, id: ClientId) -> (Window, Window) {
     map_window(f, id, "first", (400, 300));
     let first = window_by_app_id(f, "first").unwrap();
-    f.state().map_window(
-        StageWindow::Client(first.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(first.clone()), (0, 0), false);
 
     map_window(f, id, "second", (400, 300));
     let second = window_by_app_id(f, "second").unwrap();
-    f.state().map_window(
-        StageWindow::Client(second.clone()),
-        Point::from((1000, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(second.clone()), (1000, 0), false);
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&second, serial);

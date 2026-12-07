@@ -1641,7 +1641,7 @@ pub(super) fn window_at_600_400(
     let window = window_by_app_id(f, app_id).unwrap();
     f.state().map_window(
         crate::state::StageWindow::Client(window.clone()),
-        Point::from((600, 400)),
+        (600, 400),
         true,
     );
     f.state().with_output_state(|os| {
@@ -2061,7 +2061,7 @@ fn hover_from_a_windows_menu_onto_another_clients_window(mut f: Fixture) {
     let (surface, window) = window_at_600_400(&mut f, id, "app");
     f.state().map_window(
         crate::state::StageWindow::Client(other.clone()),
-        Point::from((1200, 400)),
+        (1200, 400),
         false,
     );
     f.double_roundtrip(other_id);

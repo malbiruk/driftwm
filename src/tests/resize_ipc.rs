@@ -583,13 +583,9 @@ fn a_stand_in_resize_clamps_marks_the_store_and_bumps_blur() {
     f.add_output(1, (1920, 1080));
     f.state().session_store.path = Some(tmp.path().join("session.json"));
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = stand_in_element(&mut f, sid);
     let window_id = f.state().stage.id_of(&element).unwrap().0;
     let generation = f.state().render.blur_geometry_generation;
@@ -643,13 +639,9 @@ fn a_stand_in_resize_clamps_marks_the_store_and_bumps_blur() {
 fn a_stand_in_resize_does_not_raise_it() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = stand_in_element(&mut f, sid);
     let window_id = f.state().stage.id_of(&element).unwrap().0;
 
@@ -775,13 +767,9 @@ decoration = "server"
 fn a_stand_in_resize_floor_is_a_frame_with_a_border() {
     let mut f = Fixture::with_config(config("[decorations]\nborder_width = 4\n"));
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = stand_in_element(&mut f, sid);
     let window_id = f.state().stage.id_of(&element).unwrap().0;
 
@@ -808,13 +796,9 @@ fn a_stand_in_resize_floor_is_a_frame_with_a_border() {
 fn a_stand_in_read_reports_its_own_size() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = stand_in_element(&mut f, sid);
     let window_id = f.state().stage.id_of(&element).unwrap().0;
 
@@ -838,13 +822,9 @@ fn a_stand_in_read_reports_its_own_size() {
 fn a_stand_in_resize_is_capped() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = stand_in_element(&mut f, sid);
     let window_id = f.state().stage.id_of(&element).unwrap().0;
 

@@ -14,7 +14,8 @@ use crate::input::DecoTarget;
 use crate::state::{FocusIntent, FocusTarget, StageWindow, SuspendedId};
 
 use super::{
-    Fixture, config, give_ssd, is_activated, map_window, server_surface, window_by_app_id,
+    Fixture, canvas_loc, config, give_ssd, is_activated, map_window, server_surface,
+    window_by_app_id,
 };
 
 /// The default config. A stand-in has its bar under any decoration mode; a
@@ -57,9 +58,13 @@ fn suspended_body_does_not_leak_to_window_beneath() {
     let pos = f.state().stage.position_of_i32(&client).unwrap();
 
     // Suspended window directly over the client, same rect, raised on top.
-    let sid =
-        f.state()
-            .insert_suspended_for_test(1, pos, Size::from((400, 300)), "beneath", "Beneath");
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(pos),
+        Size::from((400, 300)),
+        "beneath",
+        "Beneath",
+    );
     let center = pt(pos.x as f64 + 200.0, pos.y as f64 + 150.0);
 
     // The client is genuinely hittable there…
@@ -107,15 +112,11 @@ fn suspended_bar_right_pad_strip_is_chrome() {
     let client = window_by_app_id(&mut f, "beneath").unwrap();
     origin_view(&mut f);
     f.state()
-        .map_window(StageWindow::Client(client), Point::from((500, 400)), true);
+        .map_window(StageWindow::Client(client), (500, 400), true);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
 
     // A point in the 8px strip right of the close button, within the bar band:
     // x in [500+400-8, 500+400), y in [500-25, 500).
@@ -161,16 +162,10 @@ fn client_ssd_bar_right_pad_strip_is_chrome() {
 
     // Park the decorated window off the strip first, so the setup assertion
     // below observes the client beneath rather than assuming it.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((5000, 5000)),
-        false,
-    );
-    f.state().map_window(
-        StageWindow::Client(beneath.clone()),
-        Point::from((500, 400)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (5000, 5000), false);
+    f.state()
+        .map_window(StageWindow::Client(beneath.clone()), (500, 400), false);
 
     // A point in the 8px strip right of the close button, within the bar band:
     // x in [500+400-8, 500+400), y in [500-25, 500).
@@ -184,11 +179,8 @@ fn client_ssd_bar_right_pad_strip_is_chrome() {
     // Mapping an existing entry re-pushes it, so this both places the decorated
     // window over the strip and lifts it back above `beneath` — which the
     // parking step above had left on top.
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((500, 500)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (500, 500), false);
 
     assert!(
         matches!(
@@ -228,13 +220,9 @@ fn suspended_chrome_beats_bare_but_not_modifier_move_binding() {
     let pointer = f.state().seat.get_pointer().unwrap();
 
     // Bare click: chrome wins, so the close button dismisses the stand-in.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     assert!(matches!(
         f.state().decoration_under(close),
         Some((DecoTarget::Suspended(_), DecorationHit::CloseButton))
@@ -254,13 +242,9 @@ fn suspended_chrome_beats_bare_but_not_modifier_move_binding() {
 
     // Same click with the modifier held: the binding wins — it grabs the
     // stand-in (focus + raise) without dismissing it.
-    let sid2 = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid2 = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     let held = ModifiersState {
         logo: true,
         ..Default::default()
@@ -298,9 +282,13 @@ fn suspended_body_occludes_gesture_hit_tests_and_focus_center() {
 
     // A stand-in overlapping the client but offset, raised on top.
     let spos = Point::from((cpos.x + 100, cpos.y + 50));
-    let sid = f
-        .state()
-        .insert_suspended_for_test(1, spos, Size::from((400, 300)), "sus", "Sus");
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(spos),
+        Size::from((400, 300)),
+        "sus",
+        "Sus",
+    );
 
     // A point inside the stand-in body that also lies within the client's bbox.
     let over = pt(spos.x as f64 + 150.0, spos.y as f64 + 150.0);
@@ -358,13 +346,9 @@ fn suspended_body_focus_and_raise() {
     map_window(&mut f, id, "a", (400, 300));
     origin_view(&mut f);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((600, 400)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (600, 400), Size::from((400, 300)), "s", "S");
     // Map another client on top so the suspended isn't already topmost.
     let id2 = f.add_client();
     map_window(&mut f, id2, "b", (300, 300));
@@ -399,13 +383,9 @@ fn suspended_label_region_is_distinct() {
     let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
 
     // Simulate a rendered label centered in the body (render doesn't run in the
     // headless fixture).
@@ -439,13 +419,9 @@ fn suspended_focus_gate_closes_when_seat_focus_taken() {
     let id = f.add_client();
     let surface = map_window(&mut f, id, "launcher", (300, 300));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((600, 400)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (600, 400), Size::from((400, 300)), "s", "S");
 
     f.state().focus_and_raise_suspended(sid);
     assert_eq!(
@@ -491,13 +467,9 @@ fn alt_tab_skips_suspended_and_anchors_to_head() {
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&b, serial); // history head = b
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((900, 400)),
-        Size::from((300, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (900, 400), Size::from((300, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
 
     // The anchor is the suspended element…
@@ -532,13 +504,9 @@ fn hover_sets_suspended_intent() {
     ));
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
 
     let center = pt(600.0, 450.0);
     f.state().warp_pointer(center);
@@ -568,13 +536,9 @@ fn hover_onto_suspended_deactivates_the_previous_window() {
     let a = window_by_app_id(&mut f, "a").unwrap();
 
     // Well clear of wherever auto-placement put A, so the two never overlap.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((5000, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (5000, 300), Size::from((400, 300)), "s", "S");
     // Inserting the stand-in exclusively activates it too (a no-op on the wire,
     // no toplevel) which already cleared A; re-focus A here so the assertion
     // below isolates the hover path.
@@ -623,22 +587,15 @@ fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
     // neither.
     f.state().warp_pointer(pt(1000.0, 500.0));
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((400, 300)), "s", "S");
 
     let id = f.add_client();
     map_window(&mut f, id, "widget", (400, 300));
     let widget = window_by_app_id(&mut f, "widget").unwrap();
-    f.state().map_window(
-        StageWindow::Client(widget.clone()),
-        Point::from((0, 25)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(widget.clone()), (0, 25), false);
     // The stage keeps every widget below every non-widget, a stand-in
     // included; raised by hand to put its title bar over the stand-in.
     f.state().stage.raise(&widget);
@@ -672,19 +629,15 @@ fn hover_on_a_clients_resize_margin_overhanging_a_stand_in_focuses_the_stand_in(
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((0, 0)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (0, 0), Size::from((400, 300)), "s", "S");
 
     let id = f.add_client();
     map_window(&mut f, id, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(a.clone()), Point::from((400, 0)), false);
+        .map_window(StageWindow::Client(a.clone()), (400, 0), false);
 
     // A's left resize margin overhangs the stand-in's right edge: x in [392, 400).
     let overhang = pt(396.0, 150.0);
@@ -712,13 +665,9 @@ fn dismiss_runs_focus_follow() {
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&a, serial);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((800, 400)),
-        Size::from((300, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (800, 400), Size::from((300, 300)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     assert_eq!(f.state().gated_suspended_focus(), Some(sid));
 
@@ -747,13 +696,9 @@ fn csd_stand_in_has_uniform_bar_hits() {
     let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_csd_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_csd_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
 
     // Barred like any stand-in: a full bar strip sits above the body.
     let elem = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
@@ -799,21 +744,11 @@ fn stand_in_body_is_focus_only() {
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
         let sid = if csd {
-            f.state().insert_suspended_csd_for_test(
-                1,
-                Point::from((500, 500)),
-                Size::from((400, 300)),
-                "s",
-                "S",
-            )
+            f.state()
+                .insert_suspended_csd_for_test(1, (500, 500), Size::from((400, 300)), "s", "S")
         } else {
-            f.state().insert_suspended_for_test(
-                1,
-                Point::from((500, 500)),
-                Size::from((400, 300)),
-                "s",
-                "S",
-            )
+            f.state()
+                .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S")
         };
         let pointer = f.state().seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
@@ -850,13 +785,9 @@ fn stand_in_body_is_focus_only() {
         f.state().desktop_entry_cache = Some(driftwm::desktop_entry::DesktopEntryCache::new(vec![
             tmp.path().to_path_buf(),
         ]));
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((500, 500)),
-            Size::from((400, 300)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
         // Simulate a rendered label centered in the body (render doesn't run in
         // the headless fixture).
         f.state()
@@ -902,13 +833,9 @@ fn csd_stand_in_bar_drags_and_close_button_dismisses() {
     let pointer = f.state().seat.get_pointer().unwrap();
 
     // A bare press on the title-bar band starts a move grab.
-    let sid = f.state().insert_suspended_csd_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_csd_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     let serial = SERIAL_COUNTER.next_serial();
     let bar_point = pt(500.0 + 50.0, 500.0 - 12.0);
     let consumed = f.state().try_suspended_button(
@@ -926,13 +853,9 @@ fn csd_stand_in_bar_drags_and_close_button_dismisses() {
     f.state().dismiss_suspended(sid);
 
     // The close button dismisses it, same as an SSD-origin stand-in.
-    let sid2 = f.state().insert_suspended_csd_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid2 =
+        f.state()
+            .insert_suspended_csd_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     let close = pt(500.0 + 400.0 - 20.0, 500.0 - 12.0);
     let serial = SERIAL_COUNTER.next_serial();
     let consumed = f.state().try_suspended_button(
@@ -961,21 +884,14 @@ fn auto_placement_obstacle_includes_bar_strip() {
     origin_view(&mut f);
     let anchor = window_by_app_id(&mut f, "anchor").unwrap();
     let placing = window_by_app_id(&mut f, "placing").unwrap();
-    f.state().map_window(
-        StageWindow::Client(anchor.clone()),
-        Point::from((500, 500)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(anchor.clone()), (500, 500), true);
     let _ = placing_surface;
 
     // A suspended obstacle just below the anchor.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 760)),
-        Size::from((200, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 760), Size::from((200, 200)), "s", "S");
 
     // window_ssd_bar treats a suspended window as always-SSD, and its frame
     // (obstacle rect) extends a full bar height above its content.
@@ -1026,13 +942,10 @@ fn auto_placement_treats_a_stand_in_like_a_window() {
         let anchor = window_by_app_id(&mut f, "anchor").unwrap();
         let placing = window_by_app_id(&mut f, "placing").unwrap();
         let _ = placing_surface;
-        f.state().map_window(
-            StageWindow::Client(anchor.clone()),
-            Point::from((500, 500)),
-            true,
-        );
+        f.state()
+            .map_window(StageWindow::Client(anchor.clone()), (500, 500), true);
         // Neighbor gap-adjacent to the anchor's right edge, so it clusters.
-        let nb_pos = Point::from((760, 500));
+        let nb_pos = (760, 500);
         if stand_in {
             f.state()
                 .insert_suspended_for_test(1, nb_pos, Size::from((200, 200)), "nb", "NB");
@@ -1071,13 +984,9 @@ fn focused_anchor_element_captures_a_focused_stand_in() {
     let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((200, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((200, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
 
     let anchor = f.state().focused_anchor_element();
@@ -1100,13 +1009,9 @@ fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
     // A visible stand-in the user is hovering (sloppy focus focuses it).
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((200, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((200, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     // new_toplevel snapshots the focus that existed *before* the new window —
     // the stand-in — so capture it now, before mapping steals focus.
@@ -1125,11 +1030,8 @@ fn auto_placement_anchors_a_new_window_against_a_focused_stand_in() {
         .expect("auto placement anchored on the stand-in");
 
     // Seat the new window and compare frames: docked gap-adjacent, not overlapping.
-    f.state().map_window(
-        StageWindow::Client(placing.clone()),
-        Point::from((x, y)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(placing.clone()), (x, y), true);
     let new_frame = f
         .state()
         .visual_frame_rect(&StageWindow::Client(placing.clone()))
@@ -1158,13 +1060,9 @@ fn auto_placement_falls_back_when_the_anchored_stand_in_is_dismissed() {
     let mut f = Fixture::with_config(default_config());
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((500, 500)),
-        Size::from((200, 200)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((200, 200)), "s", "S");
     f.state().focus_and_raise_suspended(sid);
     let anchor = f.state().focused_anchor_element();
 
@@ -1199,13 +1097,13 @@ fn center_window_fallback_lands_on_stand_in() {
     let far = window_by_app_id(&mut f, "far").unwrap();
     // Park the live window far from the viewport center.
     f.state()
-        .map_window(StageWindow::Client(far), Point::from((5000, 5000)), true);
+        .map_window(StageWindow::Client(far), (5000, 5000), true);
 
     // A stand-in straddling the viewport center.
     let vc = f.state().viewport_center_canvas();
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((vc.x as i32 - 100, vc.y as i32 - 100)),
+        (vc.x as i32 - 100, vc.y as i32 - 100),
         Size::from((200, 200)),
         "s",
         "S",
@@ -1241,12 +1139,12 @@ fn center_nearest_reaches_a_stand_in() {
     // A live window far to the left of the origin, a stand-in to the right.
     f.state().map_window(
         StageWindow::Client(left),
-        Point::from((vc.x as i32 - 2000, vc.y as i32)),
+        (vc.x as i32 - 2000, vc.y as i32),
         true,
     );
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((vc.x as i32 + 400, vc.y as i32 - 100)),
+        (vc.x as i32 + 400, vc.y as i32 - 100),
         Size::from((200, 200)),
         "s",
         "S",
@@ -1304,13 +1202,9 @@ fn focus_center_centers_a_fully_visible_stand_in() {
     f.state().set_zoom(0.8);
 
     // Fully on screen at this zoom, but far from the viewport center.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((100, 100)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (100, 100), Size::from((400, 300)), "s", "S");
     let s = f.state().find_suspended(sid).unwrap();
     assert!(
         f.state()
@@ -1351,12 +1245,12 @@ fn center_window_centers_the_focused_stand_in() {
     let near = window_by_app_id(&mut f, "near").unwrap();
     f.state().map_window(
         StageWindow::Client(near),
-        Point::from((vc.x as i32 - 200, vc.y as i32 - 150)),
+        (vc.x as i32 - 200, vc.y as i32 - 150),
         true,
     );
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((vc.x as i32 + 1500, vc.y as i32 + 900)),
+        (vc.x as i32 + 1500, vc.y as i32 + 900),
         Size::from((400, 300)),
         "s",
         "S",
@@ -1389,7 +1283,7 @@ fn center_nearest_centers_a_fully_visible_stand_in() {
     let vc = f.state().viewport_center_canvas();
     let sid = f.state().insert_suspended_for_test(
         1,
-        Point::from((vc.x as i32 + 300, vc.y as i32 - 100)),
+        (vc.x as i32 + 300, vc.y as i32 - 100),
         Size::from((400, 300)),
         "s",
         "S",
@@ -1427,20 +1321,12 @@ fn center_nearest_steps_past_the_focused_stand_in() {
     origin_view(&mut f);
 
     // Two stand-ins right of the viewport center, both fully visible.
-    let near = f.state().insert_suspended_for_test(
-        1,
-        Point::from((1100, 440)),
-        Size::from((300, 200)),
-        "near",
-        "Near",
-    );
-    let far = f.state().insert_suspended_for_test(
-        2,
-        Point::from((1600, 440)),
-        Size::from((200, 200)),
-        "far",
-        "Far",
-    );
+    let near =
+        f.state()
+            .insert_suspended_for_test(1, (1100, 440), Size::from((300, 200)), "near", "Near");
+    let far =
+        f.state()
+            .insert_suspended_for_test(2, (1600, 440), Size::from((200, 200)), "far", "Far");
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().set_window_focus(None, serial);
@@ -1476,13 +1362,9 @@ fn suspended_is_a_snap_target() {
     origin_view(&mut f);
 
     let before = f.state().all_windows_with_snap_rects().len();
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((600, 400)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (600, 400), Size::from((400, 300)), "s", "S");
 
     assert_eq!(
         f.state().all_windows_with_snap_rects().len(),
@@ -1519,20 +1401,12 @@ fn stand_in_snap_rect_includes_bar_strip() {
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
 
-    let ssd = f.state().insert_suspended_for_test(
-        1,
-        Point::from((600, 400)),
-        Size::from((400, 300)),
-        "b",
-        "B",
-    );
-    let csd = f.state().insert_suspended_csd_for_test(
-        2,
-        Point::from((600, 900)),
-        Size::from((400, 300)),
-        "c",
-        "C",
-    );
+    let ssd = f
+        .state()
+        .insert_suspended_for_test(1, (600, 400), Size::from((400, 300)), "b", "B");
+    let csd =
+        f.state()
+            .insert_suspended_csd_for_test(2, (600, 900), Size::from((400, 300)), "c", "C");
     let ssd_elem = StageWindow::Suspended(f.state().find_suspended(ssd).unwrap());
     let csd_elem = StageWindow::Suspended(f.state().find_suspended(csd).unwrap());
 
@@ -1563,19 +1437,12 @@ fn client_snaps_to_a_stand_in() {
     map_window(&mut f, id, "a", (400, 300));
     origin_view(&mut f);
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (400, 300), true);
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((1000, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (1000, 300), Size::from((400, 300)), "s", "S");
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let target = f.state().snap_rect_for(&standin).unwrap();
     let gap = f.state().config.snap_gap;
@@ -1608,21 +1475,14 @@ fn stand_in_snaps_to_a_client() {
     map_window(&mut f, id, "a", (400, 300));
     origin_view(&mut f);
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (400, 300), true);
     let a_rect = f.state().snap_rect_for(&StageWindow::Client(a)).unwrap();
     let gap = f.state().config.snap_gap;
 
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((1400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (1400, 300), Size::from((400, 300)), "s", "S");
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
 
     // Drag the stand-in so its left edge lands just short of docking to A's right.
@@ -1655,30 +1515,20 @@ fn stand_in_bridges_a_cluster() {
     let ida = f.add_client();
     map_window(&mut f, ida, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((400, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (400, 300), true);
 
     // Stand-in gap-adjacent to A's right (border is 0 in this config).
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((800 + gap, 300)),
-        Size::from((200, 300)),
-        "s",
-        "S",
-    );
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (800 + gap, 300), Size::from((200, 300)), "s", "S");
 
     let idc = f.add_client();
     map_window(&mut f, idc, "c", (300, 300));
     let c = window_by_app_id(&mut f, "c").unwrap();
     // Gap-adjacent to the stand-in's right edge (800+gap+200).
-    f.state().map_window(
-        StageWindow::Client(c.clone()),
-        Point::from((1000 + 2 * gap, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(c.clone()), (1000 + 2 * gap, 300), true);
 
     let rects = f.state().all_windows_with_snap_rects();
     let cluster = driftwm::layout::cluster::cluster_of(
@@ -1708,18 +1558,11 @@ fn group_move_carries_stand_in_without_membership_leak() {
     let ida = f.add_client();
     map_window(&mut f, ida, "a", (400, 300));
     let a = window_by_app_id(&mut f, "a").unwrap();
-    f.state().map_window(
-        StageWindow::Client(a.clone()),
-        Point::from((400, 300)),
-        true,
-    );
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((800 + gap, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    f.state()
+        .map_window(StageWindow::Client(a.clone()), (400, 300), true);
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (800 + gap, 300), Size::from((400, 300)), "s", "S");
 
     let members = f
         .state()
@@ -1733,9 +1576,11 @@ fn group_move_carries_stand_in_without_membership_leak() {
     // Apply the move the grab would: primary to a new spot, member at + offset.
     let new_a = Point::from((900, 500));
     for (m, off) in &members {
-        f.state().map_window(m.clone(), new_a + *off, false);
+        f.state()
+            .map_window(m.clone(), canvas_loc(new_a + *off), false);
     }
-    f.state().map_window(StageWindow::Client(a), new_a, true);
+    f.state()
+        .map_window(StageWindow::Client(a), canvas_loc(new_a), true);
 
     assert_eq!(
         f.state().stage.position_of_i32(&standin),
@@ -1772,21 +1617,14 @@ fn group_move_on_stand_in_carries_cluster_partner() {
     let gap = f.state().config.snap_gap as i32;
 
     // A stand-in with a client partner adjacent on its right → one cluster.
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let idc = f.add_client();
     map_window(&mut f, idc, "c", (400, 300));
     let client = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(client.clone()),
-        Point::from((800 + gap, 300)),
-        true,
-    );
+    f.state()
+        .map_window(StageWindow::Client(client.clone()), (800 + gap, 300), true);
 
     // Held-modifier group-move press over the stand-in body starts the grab.
     let pointer = f.state().seat.get_pointer().unwrap();
@@ -1855,21 +1693,14 @@ fn suspended_resize_cluster_follows_binding_variant() {
         origin_view(&mut f);
         let gap = f.state().config.snap_gap as i32;
 
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((400, 300)),
-            Size::from((400, 300)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
         let idc = f.add_client();
         map_window(&mut f, idc, "c", (400, 300));
         let client = window_by_app_id(&mut f, "c").unwrap();
-        f.state().map_window(
-            StageWindow::Client(client.clone()),
-            Point::from((800 + gap, 300)),
-            true,
-        );
+        f.state()
+            .map_window(StageWindow::Client(client.clone()), (800 + gap, 300), true);
 
         let pointer = f.state().seat.get_pointer().unwrap();
         let held = ModifiersState {
@@ -1919,21 +1750,14 @@ fn suspended_resize_cluster_follows_binding_variant() {
         origin_view(&mut f);
         let gap = f.state().config.snap_gap as i32;
 
-        let sid = f.state().insert_suspended_for_test(
-            1,
-            Point::from((400, 300)),
-            Size::from((400, 300)),
-            "s",
-            "S",
-        );
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
         let idc = f.add_client();
         map_window(&mut f, idc, "c", (400, 300));
         let client = window_by_app_id(&mut f, "c").unwrap();
-        f.state().map_window(
-            StageWindow::Client(client.clone()),
-            Point::from((800 + gap, 300)),
-            true,
-        );
+        f.state()
+            .map_window(StageWindow::Client(client.clone()), (800 + gap, 300), true);
 
         let pointer = f.state().seat.get_pointer().unwrap();
         let held = ModifiersState {
@@ -1978,20 +1802,12 @@ fn restored_adjacent_stand_ins_form_a_cluster() {
     origin_view(&mut f);
     let gap = f.state().config.snap_gap as i32;
 
-    let a = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "a",
-        "A",
-    );
-    let b = f.state().insert_suspended_for_test(
-        2,
-        Point::from((800 + gap, 300)),
-        Size::from((400, 300)),
-        "b",
-        "B",
-    );
+    let a = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "a", "A");
+    let b =
+        f.state()
+            .insert_suspended_for_test(2, (800 + gap, 300), Size::from((400, 300)), "b", "B");
     let a_elem = StageWindow::Suspended(f.state().find_suspended(a).unwrap());
     let b_elem = StageWindow::Suspended(f.state().find_suspended(b).unwrap());
 

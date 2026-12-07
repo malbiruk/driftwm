@@ -83,8 +83,7 @@ fn click_on_clipped_window_scrolls_it_just_into_view() {
     map_window(&mut f, id, "clip", (300, 200));
     let window = window_by_app_id(&mut f, "clip").unwrap();
     let elem = StageWindow::Client(window.clone());
-    f.state()
-        .map_window(elem.clone(), Point::from((1750, 100)), false);
+    f.state().map_window(elem.clone(), (1750, 100), false);
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));
         os.camera_target = None;
@@ -131,8 +130,7 @@ fn click_on_a_window_clipped_at_a_corner_scrolls_it_in_both_ways() {
     map_window(&mut f, id, "clip", (300, 200));
     let window = window_by_app_id(&mut f, "clip").unwrap();
     let elem = StageWindow::Client(window.clone());
-    f.state()
-        .map_window(elem.clone(), Point::from((1750, 950)), false);
+    f.state().map_window(elem.clone(), (1750, 950), false);
     f.state().with_output_state(|os| {
         os.camera = Point::from((0.0, 0.0));
         os.camera_target = None;

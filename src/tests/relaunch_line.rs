@@ -42,13 +42,9 @@ fn fonts_loaded() -> bool {
 }
 
 fn standin(f: &mut Fixture, body: (i32, i32)) -> (SuspendedId, Rc<SuspendedWindow>) {
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from(POS),
-        Size::from(body),
-        "kitty",
-        "kitty",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, POS, Size::from(body), "kitty", "kitty");
     (sid, f.state().find_suspended(sid).unwrap())
 }
 

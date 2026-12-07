@@ -19,8 +19,8 @@ use crate::state::StageWindow;
 
 use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
 use super::{
-    Fixture, assert_click_grab, map_top_layer, map_window, pointer_focus, server_surface,
-    window_by_app_id,
+    Fixture, assert_click_grab, canvas_loc, map_top_layer, map_window, pointer_focus,
+    server_surface, window_by_app_id,
 };
 
 /// A layer surface that maps clear of the cursor and is destroyed must not
@@ -42,7 +42,7 @@ fn a_layer_map_and_destroy_elsewhere_sends_the_focused_window_nothing() {
     let window = window_by_app_id(&mut f, "w").unwrap();
     let pos = Point::from((600, 400));
     f.state()
-        .map_window(StageWindow::Client(window.clone()), pos, false);
+        .map_window(StageWindow::Client(window.clone()), canvas_loc(pos), false);
 
     // Pinned after the window is placed, not before: an earlier pin risks
     // getting silently redefined by whatever `map_window`/placement does
@@ -118,7 +118,7 @@ fn a_window_whose_origin_moved_behind_a_dying_layer_gets_the_corrected_point() {
     let window = window_by_app_id(&mut f, "w").unwrap();
     let pos0 = Point::from((600, 400));
     f.state()
-        .map_window(StageWindow::Client(window.clone()), pos0, false);
+        .map_window(StageWindow::Client(window.clone()), canvas_loc(pos0), false);
 
     // Pinned after the window is placed — see the previous test's comment.
     f.state().with_output_state(|os| {
@@ -157,7 +157,7 @@ fn a_window_whose_origin_moved_behind_a_dying_layer_gets_the_corrected_point() {
     // stage alone, with no client commit, sends no pointer event of its own.
     let pos1 = Point::from((500, 350));
     f.state()
-        .map_window(StageWindow::Client(window.clone()), pos1, false);
+        .map_window(StageWindow::Client(window.clone()), canvas_loc(pos1), false);
 
     f.client(id).state.pointer_positions.clear();
     let frames_before = f.client(id).state.pointer_frames;
@@ -198,7 +198,7 @@ fn a_window_and_cursor_carried_by_the_same_delta_still_gets_the_motion() {
     let window = window_by_app_id(&mut f, "w").unwrap();
     let pos0 = Point::from((600, 400));
     f.state()
-        .map_window(StageWindow::Client(window.clone()), pos0, false);
+        .map_window(StageWindow::Client(window.clone()), canvas_loc(pos0), false);
 
     f.state().with_output_state(|os| {
         os.zoom = 1.0;
@@ -219,7 +219,7 @@ fn a_window_and_cursor_carried_by_the_same_delta_still_gets_the_motion() {
     // stays numerically identical, but the surface itself really did move —
     // it is a different rectangle of the canvas now under the cursor.
     let delta = Point::from((300, 200));
-    let pos1 = Point::from((pos0.x + delta.x, pos0.y + delta.y));
+    let pos1 = (pos0.x + delta.x, pos0.y + delta.y);
     f.state()
         .map_window(StageWindow::Client(window.clone()), pos1, false);
     f.state().warp_pointer(cursor0 + delta.to_f64());
@@ -268,11 +268,8 @@ fn a_geometry_loc_change_on_an_unfocused_window_still_repicks_focus() {
 
     map_window(&mut f, id, "b", (200, 200));
     let b = window_by_app_id(&mut f, "b").unwrap();
-    f.state().map_window(
-        StageWindow::Client(b.clone()),
-        Point::from((700, 400)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(b.clone()), (700, 400), false);
 
     // A's surface reaches far beyond its declared geometry, like a client
     // drawing a huge shadow. Dropping that inset later — without moving A's
@@ -281,7 +278,7 @@ fn a_geometry_loc_change_on_an_unfocused_window_still_repicks_focus() {
     let a_surface = map_window(&mut f, id, "a", (1100, 1100));
     let a = window_by_app_id(&mut f, "a").unwrap();
     f.state()
-        .map_window(StageWindow::Client(a.clone()), Point::from((0, 0)), false);
+        .map_window(StageWindow::Client(a.clone()), (0, 0), false);
     f.client(id)
         .window(&a_surface)
         .set_geometry(500, 500, 100, 100);
@@ -488,11 +485,8 @@ fn restore_fullscreen_view_leaves_the_client_seated_even_when_its_own_refresh_is
 
     let surface = map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        Point::from((0, 0)),
-        false,
-    );
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (0, 0), false);
 
     // An exact-identity view, pinned after the window is placed: the
     // fullscreen entry parks the camera at the (rounded) pre-entry camera, so

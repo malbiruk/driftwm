@@ -62,13 +62,9 @@ fn setup(zoom: f64) -> (Fixture, Output, ClientId, Window, ElementId) {
 
 /// A stand-in with no client behind it, plus its stage id.
 fn insert_suspended(f: &mut Fixture) -> (SuspendedId, u64) {
-    let sid = f.state().insert_suspended_for_test(
-        1,
-        Point::from((400, 300)),
-        Size::from((400, 300)),
-        "s",
-        "S",
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
     let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let window_id = f.state().stage.id_of(&element).unwrap().0;
     (sid, window_id)
@@ -240,8 +236,7 @@ fn get_reports_pin_membership_and_re_setting_the_held_state_is_a_no_op() {
 #[test]
 fn the_pin_seed_is_the_in_flight_visual_not_the_settled_rect() {
     let (mut f, _output, _client, window, eid) = setup(0.5);
-    f.state()
-        .map_window(window.clone(), Point::from((900, 300)), false);
+    f.state().map_window(window.clone(), (900, 300), false);
     f.state()
         .animate_window_move_from(&window, Point::from((0, 0)), None);
     f.state()
