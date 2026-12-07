@@ -9,7 +9,6 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{IsAlive, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
@@ -336,7 +335,7 @@ impl DriftWm {
         let Some(adopt_size) = self.pending_adopt_settle.remove(&root.id()) else {
             return;
         };
-        let Some(loc) = self.stage.position_of_i32(window) else {
+        let Some(loc) = self.stage.position_of(window) else {
             return;
         };
         self.cache_stable_snap_rect(window, loc, adopt_size);
@@ -493,7 +492,7 @@ impl DriftWm {
         // adopt is, not at each route into it.
         self.end_hiding_for_adopt(root);
         let suspended = StageWindow::Suspended(s.clone());
-        let pos = self.stage.position_of_i32(&suspended).unwrap_or_default();
+        let pos = self.stage.position_of(&suspended).unwrap_or_default();
         let body_size = s.size.get();
         let bar_i = self.window_ssd_bar(&suspended);
 
@@ -506,7 +505,7 @@ impl DriftWm {
         // normal decoration path.
         let (adopt_pos, adopt_size) = if s.csd {
             (
-                Point::from((pos.x, pos.y - bar_i)),
+                pos - Point::from((0, bar_i)),
                 Size::from((body_size.w, body_size.h + bar_i)),
             )
         } else {
@@ -542,7 +541,7 @@ impl DriftWm {
             let focused = self.gated_suspended_focus() == Some(sid);
             self.standin_fades.push(crate::render::StandInFade {
                 suspended: s.clone(),
-                loc: pos,
+                loc: pos.to_i32_compat(),
                 launching,
                 focused,
                 // A representation exchange, not a close: alpha only.
@@ -570,8 +569,7 @@ impl DriftWm {
         self.stage.remove(&StageWindow::Client(window.clone()));
         self.stage
             .replace(&suspended, StageWindow::Client(window.clone()));
-        self.stage
-            .set_position(window, CanvasLoc::from_i32_compat(adopt_pos));
+        self.stage.set_position(window, adopt_pos);
         // The adopted window restores (fit/fullscreen round-trips) to its
         // reassembled size.
         self.stage.set_restore_size_if_missing(window, adopt_size);

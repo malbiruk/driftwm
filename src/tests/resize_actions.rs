@@ -268,14 +268,18 @@ resize_step = 2147483647
     ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
-    map_window(&mut f, id, "term", (400, 300));
+    let surface = map_window(&mut f, id, "term", (400, 300));
     let window = window_by_app_id(&mut f, "term").unwrap();
     f.state()
         .map_window(StageWindow::Client(window.clone()), (-1000, 0), false);
 
     step(&mut f, Action::GrowWindow(Direction::Left));
 
-    assert!(window_position(&mut f, &window).x < -1000);
+    let (w, _) = last_configured(&mut f, id, &surface);
+    assert_eq!(
+        f.state().stage.position_of(&window).unwrap().x(),
+        -1000.0 - f64::from(w - 400)
+    );
 }
 
 /// The rects built around a step are the one place the requested size — which is
@@ -300,7 +304,7 @@ resize_step = 2147483647
 
     step(&mut f, Action::GrowWindow(Direction::Right));
 
-    // `up` walks the low edge instead, so the position saturates to `i32::MIN` —
+    // `up` walks the low edge instead, so the position lands past `i32::MIN` —
     // and every snap rect built for the window from then on pairs that with the
     // size the client is still committing.
     step(&mut f, Action::GrowWindow(Direction::Up));

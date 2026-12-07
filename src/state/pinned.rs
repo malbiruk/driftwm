@@ -10,6 +10,8 @@ use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use driftwm::canvas::{CanvasLoc, rel_i32};
+
 use super::window_animation::{AnimSpace, ContentPolicy, GeometryRole};
 use super::{DriftWm, StageWindow, output_logical_size, output_state};
 
@@ -41,7 +43,7 @@ impl DriftWm {
         let Some(output) = output else {
             return Err("no output to pin to".to_string());
         };
-        let Some(loc) = self.stage.position_of_i32(window) else {
+        let Some(loc) = self.stage.position_of(window) else {
             return Err("window has no position".to_string());
         };
         let (camera, zoom) = {
@@ -54,7 +56,7 @@ impl DriftWm {
             zoom,
         )
         .0;
-        let screen_pos = Point::from((screen.x.round() as i32, screen.y.round() as i32));
+        let screen_pos = Point::from((rel_i32(screen.x.round()), rel_i32(screen.y.round())));
         // Pinned windows are out of the focus cycle.
         self.stage.drop_from_focus_history(window);
         self.stage.set_pin(
@@ -111,18 +113,15 @@ impl DriftWm {
                 let os = output_state(&output);
                 (os.camera, os.zoom)
             };
-            let canvas = driftwm::canvas::screen_to_canvas(
-                driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
-                camera,
-                zoom,
-            )
-            .0
-            .to_i32_round();
-            self.map_window(
-                window.clone(),
-                driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
-                activate,
+            let canvas = CanvasLoc::rounded(
+                driftwm::canvas::screen_to_canvas(
+                    driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
+                    camera,
+                    zoom,
+                )
+                .0,
             );
+            self.map_window(window.clone(), canvas, activate);
             // A zero-travel entry stays live and would chase the next move
             // (`msg move` right after `msg pin off`) into a slide; sub-pixel
             // gaps are rounding, not travel.
@@ -188,15 +187,15 @@ impl DriftWm {
                 let os = output_state(&output);
                 (os.camera, os.zoom)
             };
-            let canvas = driftwm::canvas::screen_to_canvas(
-                driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
-                camera,
-                zoom,
-            )
-            .0
-            .to_i32_round();
-            self.stage
-                .set_position(&window, driftwm::canvas::CanvasLoc::from_i32_compat(canvas));
+            let canvas = CanvasLoc::rounded(
+                driftwm::canvas::screen_to_canvas(
+                    driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
+                    camera,
+                    zoom,
+                )
+                .0,
+            );
+            self.stage.set_position(&window, canvas);
         }
     }
 

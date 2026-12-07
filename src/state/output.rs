@@ -43,12 +43,10 @@ impl DriftWm {
         if let Some(site) = self.stage.pin_of(window) {
             return self.output_by_name(&site.output);
         }
-        let loc = self.stage.position_of_i32(window)?;
+        let loc = self.stage.position_of(window)?;
         let size = window.size();
-        let center: Point<f64, Logical> = Point::from((
-            loc.x as f64 + size.w as f64 / 2.0,
-            loc.y as f64 + size.h as f64 / 2.0,
-        ));
+        let center: Point<f64, Logical> =
+            Point::from((loc.x() + size.w as f64 / 2.0, loc.y() + size.h as f64 / 2.0));
         self.output_showing_canvas_point(center)
             .or_else(|| self.active_output())
     }

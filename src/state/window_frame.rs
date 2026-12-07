@@ -9,10 +9,10 @@
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use driftwm::canvas::Chrome;
+use driftwm::canvas::{CanvasLoc, CanvasRect, Chrome};
 use driftwm::config::{AppliedWindowRule, DecorationMode, OpenedDecoration};
 use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::{WindowExt, decoration_mode_to_wire};
@@ -126,9 +126,9 @@ impl DriftWm {
         let element = StageWindow::Client(window.clone());
         let frames = self
             .snap_rect_for(&element)
-            .zip(self.stage.position_of_i32(window))
+            .zip(self.stage.position_of(window))
             .map(|(old_rect, loc)| {
-                let content = Rectangle::new(loc, window.geometry().size);
+                let content = CanvasRect::new(loc, window.geometry().size);
                 let new_rect = self.frame_with(content, shows_bar, applied.as_ref(), rule.as_ref());
                 (old_rect, new_rect)
             });
@@ -208,7 +208,7 @@ impl DriftWm {
     pub(crate) fn decoration_undo_plan(
         &self,
         window: &Window,
-        content: Rectangle<i32, Logical>,
+        content: CanvasRect,
     ) -> Option<DecorationUndo> {
         let surface = window.wl_surface()?;
         let applied = driftwm::config::applied_rule(&surface)?;
@@ -236,7 +236,7 @@ impl DriftWm {
     /// window's rule `applied` gives with its `decoration` set to `decoration`.
     fn frame_with(
         &self,
-        content: Rectangle<i32, Logical>,
+        content: CanvasRect,
         shows_bar: bool,
         applied: Option<&AppliedWindowRule>,
         decoration: Option<&DecorationMode>,
@@ -418,7 +418,7 @@ impl DriftWm {
     /// exit describes the restored window rather than the viewport the client is
     /// still reporting.
     pub fn window_visual_center(&self, window: &Window) -> Option<Point<f64, Logical>> {
-        let loc = self.stage.position_of_i32(window)?;
+        let loc = self.stage.position_of(window)?;
         let size = configured_window_size(window);
         let bar = self.window_ssd_bar(window) as f64;
         Some(visual_frame_center(loc, size, bar))
@@ -430,13 +430,13 @@ impl DriftWm {
 /// [`frame_loc_for_center`]. Shared by `window_visual_center`, `nav_center`, and
 /// the fit/fill/fullscreen exit settles so the formula can't drift.
 pub(crate) fn visual_frame_center(
-    loc: Point<i32, Logical>,
+    loc: CanvasLoc,
     size: Size<i32, Logical>,
     bar: f64,
 ) -> Point<f64, Logical> {
     Point::from((
-        loc.x as f64 + size.w as f64 / 2.0,
-        loc.y as f64 - bar + (size.h as f64 + bar) / 2.0,
+        loc.x() + size.w as f64 / 2.0,
+        loc.y() - bar + (size.h as f64 + bar) / 2.0,
     ))
 }
 
@@ -465,10 +465,10 @@ pub(crate) fn frame_loc_for_center(
     center: Point<f64, Logical>,
     size: Size<i32, Logical>,
     bar: i32,
-) -> Point<i32, Logical> {
+) -> CanvasLoc {
     let total_h = size.h + bar;
-    Point::from((
-        (center.x - size.w as f64 / 2.0) as i32,
-        (center.y - total_h as f64 / 2.0) as i32 + bar,
-    ))
+    CanvasLoc::truncated(Point::from((
+        center.x - size.w as f64 / 2.0,
+        center.y - total_h as f64 / 2.0,
+    ))) + Point::from((0, bar))
 }

@@ -651,8 +651,8 @@ impl ResizeGrab {
                 &mut self.snap,
                 self.edges as u32,
                 (
-                    self.initial_window_location.x,
-                    self.initial_window_location.y,
+                    self.initial_window_location.x as f64,
+                    self.initial_window_location.y as f64,
                 ),
                 (self.initial_window_size.w, self.initial_window_size.h),
                 self_bar,

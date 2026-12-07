@@ -517,7 +517,11 @@ fn a_stand_in_past_the_cap_is_saved_at_the_cap() {
     let saved = session::read(&path);
     assert_eq!(saved.entries[0].size, [cap, cap]);
     let body = chrome.content_size(Size::from((cap, cap)));
-    let (x, y) = driftwm::canvas::content_to_rule(Point::from((100, 100)), body, chrome);
+    let (x, y) = driftwm::canvas::content_to_rule(
+        driftwm::canvas::CanvasLoc::from((100, 100)),
+        body,
+        chrome,
+    );
     assert_eq!(saved.entries[0].position, [x, y]);
     f.state().dismiss_suspended(sid);
 }

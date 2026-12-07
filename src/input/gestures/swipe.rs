@@ -460,7 +460,10 @@ impl DriftWm {
         self.raise_and_focus_element(&element, serial);
 
         let members = if cluster {
-            self.cluster_snapshot_for_drag(&element, initial_window_location)
+            self.cluster_snapshot_for_drag(
+                &element,
+                driftwm::canvas::CanvasLoc::from_i32_compat(initial_window_location),
+            )
         } else {
             Vec::new()
         };

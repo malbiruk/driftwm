@@ -4,6 +4,7 @@
 //! origin, so a 1920×1080 output puts the viewport center at canvas (960, 540)
 //! and canvas coordinates read straight off the screen.
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::layout::cluster::adjacent_side;
 use smithay::desktop::Window;
 use smithay::utils::{Point, SERIAL_COUNTER, Size};
@@ -37,11 +38,7 @@ fn map_placing(f: &mut Fixture, id: ClientId) -> Window {
 /// Where auto placement spawns `placing`, given the focus `snapshot` production
 /// captures when the toplevel appears. `None` means the caller falls back to
 /// the viewport center.
-fn auto_pos(
-    f: &mut Fixture,
-    placing: &Window,
-    snapshot: Option<StageWindow>,
-) -> Option<(i32, i32)> {
+fn auto_pos(f: &mut Fixture, placing: &Window, snapshot: Option<StageWindow>) -> Option<CanvasLoc> {
     let chrome = f
         .state()
         .element_chrome(&StageWindow::Client(placing.clone()));
@@ -52,7 +49,7 @@ fn auto_pos(
 /// Seat `placing` at `pos` and report whether it lands docked gap-adjacent to
 /// `other` without overlapping it — what "auto-placed beside that element"
 /// looks like on the canvas.
-fn docks_against(f: &mut Fixture, placing: &Window, pos: (i32, i32), other: &StageWindow) -> bool {
+fn docks_against(f: &mut Fixture, placing: &Window, pos: CanvasLoc, other: &StageWindow) -> bool {
     f.state()
         .map_window(StageWindow::Client(placing.clone()), pos, true);
     let new = f
@@ -477,5 +474,8 @@ fn a_visible_focused_anchor_keeps_the_new_window_beside_itself() {
     // viewport center (960, 540) lies to its right, so the newcomer takes that
     // edge across the 12px snap gap (x = 500 + 12), centered on the anchor's
     // 300px height (y = 350 - 200/2).
-    assert_eq!(auto_pos(&mut f, &placing, snapshot), Some((512, 250)));
+    assert_eq!(
+        auto_pos(&mut f, &placing, snapshot),
+        Some(CanvasLoc::from((512, 250)))
+    );
 }

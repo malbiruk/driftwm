@@ -270,7 +270,7 @@ fn a_second_action_mid_flight_keeps_the_visual_path_continuous() {
     // First move: (400,300) → (900,300).
     f.state().map_window(window.clone(), (900, 300), false);
     f.state()
-        .animate_window_move_from(&window, Point::from((400, 300)), None);
+        .animate_window_move_from(&window, driftwm::canvas::CanvasLoc::from((400, 300)), None);
 
     let continuous_tick = |f: &mut Fixture| {
         let target = f.state().stage.position_of_i32(&window).unwrap().to_f64();
@@ -303,7 +303,7 @@ fn a_second_action_mid_flight_keeps_the_visual_path_continuous() {
     // Interruption: retarget to a far, different point mid-flight.
     f.state().map_window(window.clone(), (200, 700), false);
     f.state()
-        .animate_window_move_from(&window, Point::from((900, 300)), None);
+        .animate_window_move_from(&window, driftwm::canvas::CanvasLoc::from((900, 300)), None);
 
     for _ in 0..MAX_TICKS {
         if !f.state().window_animations.is_active() {
@@ -330,7 +330,7 @@ fn mid_flight_map_window_retargets_without_snapping() {
 
     f.state().map_window(window.clone(), (900, 300), false);
     f.state()
-        .animate_window_move_from(&window, Point::from((400, 300)), None);
+        .animate_window_move_from(&window, driftwm::canvas::CanvasLoc::from((400, 300)), None);
     for _ in 0..3 {
         f.state().tick_window_animations(TICK);
     }
@@ -393,7 +393,7 @@ fn geometry_settles_in_the_same_time_regardless_of_distance() {
         tick_until_settled(&mut f);
         f.state().map_window(window.clone(), to, false);
         f.state()
-            .animate_window_move_from(&window, Point::from(from), None);
+            .animate_window_move_from(&window, driftwm::canvas::CanvasLoc::from(from), None);
         assert!(
             f.state().window_animations.is_active(),
             "the move started a chase"
@@ -1743,7 +1743,8 @@ fn a_position_only_retarget_keeps_a_frozen_resize_frozen() {
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), (from.x + 40, from.y), false);
-    f.state().animate_window_move_from(&window, from, None);
+    f.state()
+        .animate_window_move_from(&window, canvas_loc(from), None);
 
     assert!(
         f.state().window_animations.start_held(eid),
@@ -1794,7 +1795,8 @@ fn repeated_nudges_never_extend_a_freeze() {
         let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
             .map_window(window.clone(), (from.x + 40, from.y), false);
-        f.state().animate_window_move_from(&window, from, None);
+        f.state()
+            .animate_window_move_from(&window, canvas_loc(from), None);
         f.state().tick_window_animations_at(TICK, now);
         assert!(
             f.state().window_animations.start_held(eid),
@@ -1855,7 +1857,8 @@ fn repeated_nudges_never_extend_an_endpoint_hold() {
         let from = f.state().stage.position_of_i32(&window).unwrap();
         f.state()
             .map_window(window.clone(), (from.x + 40, from.y), false);
-        f.state().animate_window_move_from(&window, from, None);
+        f.state()
+            .animate_window_move_from(&window, canvas_loc(from), None);
         for _ in 0..20 {
             f.state().tick_window_animations_at(TICK, now);
         }
@@ -1910,7 +1913,8 @@ fn a_position_only_retarget_keeps_an_adopted_slot_stretching() {
     // Slide it while the slot hold is still outstanding.
     f.state()
         .map_window(adopted.clone(), (from.x + 40, from.y), false);
-    f.state().animate_window_move_from(&adopted, from, None);
+    f.state()
+        .animate_window_move_from(&adopted, canvas_loc(from), None);
 
     let committed = adopted.geometry().size.to_f64();
     let loc = f.state().stage.position_of_i32(&adopted).unwrap().to_f64();
@@ -2260,7 +2264,8 @@ fn a_frozen_fullscreen_exit_keeps_its_fullscreen_chrome() {
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), (from.x + 40, from.y), false);
-    f.state().animate_window_move_from(&window, from, None);
+    f.state()
+        .animate_window_move_from(&window, canvas_loc(from), None);
     assert_eq!(
         chrome_alpha(&mut f, &window),
         0.0,
@@ -2313,7 +2318,8 @@ fn a_nudge_mid_shrink_does_not_re_fade_the_chrome() {
     let from = f.state().stage.position_of_i32(&window).unwrap();
     f.state()
         .map_window(window.clone(), (from.x + 100, from.y), false);
-    f.state().animate_window_move_from(&window, from, None);
+    f.state()
+        .animate_window_move_from(&window, canvas_loc(from), None);
     let after = chrome_alpha(&mut f, &window);
     assert!(
         after >= before,
@@ -4055,8 +4061,11 @@ fn a_stand_in_drag_ends_the_entry_it_fights() {
 
     // Something displaced it; the slide is still running.
     f.state().map_window(element.clone(), (900, 200), false);
-    f.state()
-        .animate_element_move_from(&element, Point::from((200, 200)), None);
+    f.state().animate_element_move_from(
+        &element,
+        driftwm::canvas::CanvasLoc::from((200, 200)),
+        None,
+    );
     assert_eq!(
         f.state().window_animations.len(),
         1,
@@ -4365,8 +4374,11 @@ fn a_move_motion_that_does_not_move_the_window_leaves_the_entry_alone() {
     let element = standin_element(&mut f, sid);
 
     f.state().map_window(element.clone(), (900, 200), false);
-    f.state()
-        .animate_element_move_from(&element, Point::from((200, 200)), None);
+    f.state().animate_element_move_from(
+        &element,
+        driftwm::canvas::CanvasLoc::from((200, 200)),
+        None,
+    );
 
     let grab_at = Point::from((1000.0, 300.0));
     assert!(f.state().try_start_gesture_move(grab_at, false));
@@ -4459,8 +4471,11 @@ fn a_cluster_drag_ends_the_entry_a_member_fights() {
     reset_view(&mut f);
 
     // Something displaced the member; its slide is still running.
-    f.state()
-        .animate_element_move_from(&member, Point::from((800 + gap, 700)), None);
+    f.state().animate_element_move_from(
+        &member,
+        driftwm::canvas::CanvasLoc::from((800 + gap, 700)),
+        None,
+    );
     assert_eq!(
         f.state().window_animations.len(),
         1,
@@ -4511,8 +4526,11 @@ fn a_cluster_resize_ends_the_entry_a_shifted_member_fights() {
         .map_window(member.clone(), (800 + gap, 300), false);
     reset_view(&mut f);
 
-    f.state()
-        .animate_element_move_from(&member, Point::from((800 + gap, 700)), None);
+    f.state().animate_element_move_from(
+        &member,
+        driftwm::canvas::CanvasLoc::from((800 + gap, 700)),
+        None,
+    );
     assert_eq!(
         f.state().window_animations.len(),
         1,
@@ -4595,7 +4613,7 @@ fn parked_follower(f: &mut Fixture) -> ParkedFollower {
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
-        .animate_window_move_from(&follower, seed, Some(peid));
+        .animate_window_move_from(&follower, canvas_loc(seed), Some(peid));
 
     ParkedFollower {
         pid,
@@ -4803,7 +4821,7 @@ fn a_frozen_follower_runs_both_budgets_concurrently() {
         "precondition: the follower froze on its own resize"
     );
     f.state()
-        .animate_window_move_from(&follower, seed, Some(peid));
+        .animate_window_move_from(&follower, canvas_loc(seed), Some(peid));
     assert!(
         f.state().window_animations.start_held(feid),
         "precondition: a position-only push leaves that freeze in place"
@@ -4861,7 +4879,7 @@ fn a_parked_follower_keeps_fading_in() {
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
-        .animate_window_move_from(&follower, seed, Some(peid));
+        .animate_window_move_from(&follower, canvas_loc(seed), Some(peid));
 
     let base = Instant::now();
     for _ in 0..4 {
@@ -4920,7 +4938,7 @@ fn a_follower_advances_immediately_when_the_named_entry_never_freezes() {
     let seed = f.state().stage.position_of_i32(&follower).unwrap();
     f.state().map_window(follower.clone(), (1200, 300), false);
     f.state()
-        .animate_window_move_from(&follower, seed, Some(peid));
+        .animate_window_move_from(&follower, canvas_loc(seed), Some(peid));
 
     f.state().tick_window_animations(TICK);
     let after = f
@@ -5152,7 +5170,8 @@ fn a_follower_nudged_mid_wait_stays_parked() {
     );
 
     f.state().map_window(follower.clone(), (1500, 300), false);
-    f.state().animate_window_move_from(&follower, seed, None);
+    f.state()
+        .animate_window_move_from(&follower, canvas_loc(seed), None);
 
     for _ in 0..5 {
         f.state().tick_window_animations(TICK);
@@ -5255,7 +5274,8 @@ fn a_stand_ins_slide_is_not_culled_when_its_target_leaves_every_viewport() {
 
     let seed = Point::from((200, 200));
     f.state().map_window(element.clone(), (60000, 60000), false);
-    f.state().animate_element_move_from(&element, seed, None);
+    f.state()
+        .animate_element_move_from(&element, canvas_loc(seed), None);
 
     let bbox = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
     assert!(
@@ -5291,7 +5311,8 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
     // the picture and either end coincide.
     let start = Point::from((200, 200));
     f.state().map_window(element.clone(), (1500, 200), false);
-    f.state().animate_element_move_from(&element, start, None);
+    f.state()
+        .animate_element_move_from(&element, canvas_loc(start), None);
     for _ in 0..3 {
         f.state().tick_window_animations(TICK);
     }
@@ -5310,8 +5331,11 @@ fn a_dismissed_stand_in_departs_from_its_mid_slide_picture_not_its_destination()
     // Now re-aim it off every viewport, which is where reading the destination
     // costs the animation outright rather than merely misplacing it.
     f.state().map_window(element.clone(), (60000, 60000), false);
-    f.state()
-        .animate_element_move_from(&element, Point::from((1500, 200)), None);
+    f.state().animate_element_move_from(
+        &element,
+        driftwm::canvas::CanvasLoc::from((1500, 200)),
+        None,
+    );
     let destination = Rectangle::new(Point::from((60000, 60000)), Size::from((300, 200)));
     assert!(
         !f.state().canvas_rect_drawable(destination),
@@ -5348,8 +5372,11 @@ fn dismissing_a_stand_in_mid_slide_drops_its_entry() {
     let element = standin_element(&mut f, sid);
 
     f.state().map_window(element.clone(), (900, 200), false);
-    f.state()
-        .animate_element_move_from(&element, Point::from((200, 200)), None);
+    f.state().animate_element_move_from(
+        &element,
+        driftwm::canvas::CanvasLoc::from((200, 200)),
+        None,
+    );
     assert_eq!(
         f.state().window_animations.len(),
         1,
@@ -5384,8 +5411,11 @@ fn no_entry_starts_on_a_stand_in_under_an_interactive_grab() {
 
     f.state().arm_interactive_move(&sid);
     f.state().map_window(element.clone(), (900, 200), false);
-    f.state()
-        .animate_element_move_from(&element, Point::from((200, 200)), None);
+    f.state().animate_element_move_from(
+        &element,
+        driftwm::canvas::CanvasLoc::from((200, 200)),
+        None,
+    );
     assert_eq!(
         f.state().window_animations.len(),
         0,
@@ -6101,7 +6131,8 @@ fn an_inherited_open_fade_clears_when_it_lands() {
         canvas_loc(from + Point::from((300, 0))),
         false,
     );
-    f.state().animate_window_move_from(&window, from, None);
+    f.state()
+        .animate_window_move_from(&window, canvas_loc(from), None);
     assert!(
         f.state().window_animations.has_open_fade(eid),
         "the chase took the open fade over instead of destroying it"

@@ -15,6 +15,7 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::stage::{ElementId, StageElement};
 use smithay::wayland::compositor::{BufferAssignment, SurfaceAttributes, get_parent, with_states};
 use smithay::wayland::seat::WaylandFocus;
@@ -197,7 +198,7 @@ impl DriftWm {
         replace_visual: bool,
         content_policy: ContentPolicy,
         waits_for: Option<ElementId>,
-        final_loc: Option<Point<i32, Logical>>,
+        final_loc: Option<CanvasLoc>,
     ) {
         let Some(id) = self.stage.id_of(element) else {
             return;
@@ -362,7 +363,7 @@ impl DriftWm {
             }
             Some(_) => None,
             None => {
-                let loc = self.stage.position_of_i32(window)?;
+                let loc = self.stage.position_of(window)?;
                 Some(canvas_to_screen(Rectangle::new(loc.to_f64(), size)))
             }
         }
@@ -377,7 +378,7 @@ impl DriftWm {
     pub(crate) fn geometry_seed(
         &self,
         id: ElementId,
-        loc: Point<i32, Logical>,
+        loc: CanvasLoc,
         size: Size<i32, Logical>,
     ) -> Rectangle<f64, Logical> {
         self.window_animations
@@ -395,7 +396,7 @@ impl DriftWm {
         element: &StageWindow,
     ) -> Option<Rectangle<f64, Logical>> {
         let id = self.stage.id_of(element)?;
-        let loc = self.stage.position_of_i32(element)?;
+        let loc = self.stage.position_of(element)?;
         Some(self.geometry_seed(id, loc, StageElement::size(element)))
     }
 
@@ -408,12 +409,12 @@ impl DriftWm {
         &mut self,
         window: &Window,
         to_size: Size<i32, Logical>,
-        final_loc: Option<Point<i32, Logical>>,
+        final_loc: Option<CanvasLoc>,
     ) {
         let Some(id) = self.stage.id_of(window) else {
             return;
         };
-        let old_loc = self.stage.position_of_i32(window).unwrap_or_default();
+        let old_loc = self.stage.position_of(window).unwrap_or_default();
         let seed = self.geometry_seed(id, old_loc, window.geometry().size);
         self.start_geometry_entry(
             &StageWindow::Client(window.clone()),
@@ -440,7 +441,7 @@ impl DriftWm {
         requested_size: Option<Size<i32, Logical>>,
         role: GeometryRole,
         content_policy: ContentPolicy,
-        final_loc: Option<Point<i32, Logical>>,
+        final_loc: Option<CanvasLoc>,
     ) {
         self.start_geometry_entry(
             &StageWindow::Client(window.clone()),
@@ -460,7 +461,7 @@ impl DriftWm {
     pub(crate) fn animate_window_move_from(
         &mut self,
         window: &Window,
-        from_loc: Point<i32, Logical>,
+        from_loc: CanvasLoc,
         waits_for: Option<ElementId>,
     ) {
         self.animate_element_move_from(&StageWindow::Client(window.clone()), from_loc, waits_for);
@@ -477,7 +478,7 @@ impl DriftWm {
     pub(crate) fn animate_element_move_from(
         &mut self,
         element: &StageWindow,
-        from_loc: Point<i32, Logical>,
+        from_loc: CanvasLoc,
         waits_for: Option<ElementId>,
     ) {
         let Some(id) = self.stage.id_of(element) else {
@@ -596,7 +597,7 @@ impl DriftWm {
         window: &StageWindow,
         centre_offset: Point<i32, Logical>,
     ) -> bool {
-        let Some(position) = self.stage.position_of_i32(window) else {
+        let Some(position) = self.stage.position_of(window) else {
             return false;
         };
         let parked = position - centre_offset;
@@ -748,16 +749,14 @@ impl DriftWm {
                     .stage
                     .pin_of(&element)
                     .map(|site| (site.screen_pos.to_f64(), self.output_name_drawable(name))),
-                Some((AnimSpace::Canvas, visual)) => {
-                    self.stage.position_of_i32(&element).map(|loc| {
-                        (
-                            loc.to_f64(),
-                            self.canvas_rect_drawable(visual.to_i32_round()),
-                        )
-                    })
-                }
-                None => self.stage.position_of_i32(&element).map(|loc| {
-                    let rect = Rectangle::new(loc, StageElement::size(&element));
+                Some((AnimSpace::Canvas, visual)) => self.stage.position_of(&element).map(|loc| {
+                    (
+                        loc.to_f64(),
+                        self.canvas_rect_drawable(visual.to_i32_round()),
+                    )
+                }),
+                None => self.stage.position_of(&element).map(|loc| {
+                    let rect = Rectangle::new(loc.to_i32_compat(), StageElement::size(&element));
                     (loc.to_f64(), self.canvas_rect_drawable(rect))
                 }),
             };

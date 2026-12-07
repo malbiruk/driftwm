@@ -1667,10 +1667,10 @@ fn saved_frame(entry: &SessionEntry) -> SnapRect {
     let [w, h] = entry.size;
     let corner = driftwm::canvas::rule_to_internal(x, y, Size::from((w, h)));
     SnapRect {
-        x_low: f64::from(corner.x),
-        y_low: f64::from(corner.y),
-        x_high: f64::from(corner.x + w),
-        y_high: f64::from(corner.y + h),
+        x_low: corner.x(),
+        y_low: corner.y(),
+        x_high: corner.x() + f64::from(w),
+        y_high: corner.y() + f64::from(h),
     }
 }
 

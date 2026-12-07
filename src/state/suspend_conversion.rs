@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::utils::{Point, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::{BufferAssignment, SurfaceAttributes, with_states};
 use smithay::wayland::seat::WaylandFocus;
 
+use driftwm::canvas::{CanvasLoc, CanvasRect};
 use driftwm::desktop_entry::{AppIdentity, DesktopEntryCache};
 use driftwm::window_ext::WindowExt;
 
@@ -25,7 +26,7 @@ use crate::surface_tree::focus_belongs_to_toplevel;
 pub struct SuspendMark {
     pub identity: AppIdentity,
     /// Trigger-time body rect: content top-left (stage position) + geometry size.
-    pub rect: Rectangle<i32, Logical>,
+    pub rect: CanvasRect,
     pub deadline: Instant,
 }
 
@@ -42,7 +43,7 @@ pub struct UnmapSnapshot {
     pub is_widget: bool,
     pub has_parent: bool,
     pub is_modal: bool,
-    pub rect: Rectangle<i32, Logical>,
+    pub rect: CanvasRect,
     pub csd: bool,
 }
 
@@ -57,20 +58,17 @@ impl DriftWm {
     /// the fullscreen-exit prelude, because the client keeps reporting the
     /// fullscreen buffer size until it acks the exit configure — reading its
     /// geometry afterwards would size the stand-in to the whole screen.
-    pub fn focused_fullscreen_restore_rect(&self) -> Option<Rectangle<i32, Logical>> {
+    pub fn focused_fullscreen_restore_rect(&self) -> Option<CanvasRect> {
         self.fullscreen_restore_rect(&self.focused_window()?)
     }
 
     /// The pre-fullscreen restore rect of `window`, if it is fullscreen.
-    pub fn fullscreen_restore_rect(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
+    pub fn fullscreen_restore_rect(&self, window: &Window) -> Option<CanvasRect> {
         let output = window
             .wl_surface()
             .and_then(|s| self.find_fullscreen_output_for_surface(&s))?;
         let entry = self.stage.fullscreen_on(&output.name())?;
-        Some(Rectangle::new(
-            entry.saved_location.to_i32_compat(),
-            entry.saved_size,
-        ))
+        Some(CanvasRect::new(entry.saved_location, entry.saved_size))
     }
 
     /// The `suspend-window` action: close the focused window but arrange for a
@@ -78,7 +76,7 @@ impl DriftWm {
     /// rect captured before the prelude's fullscreen exit; identity is
     /// pre-resolved so a window with neither a `.desktop` entry nor a relaunch
     /// command closes honestly instead of vanishing forever.
-    pub fn suspend_focused_window(&mut self, restore_rect: Option<Rectangle<i32, Logical>>) {
+    pub fn suspend_focused_window(&mut self, restore_rect: Option<CanvasRect>) {
         let Some(window) = self.focused_window() else {
             return;
         };
@@ -90,11 +88,7 @@ impl DriftWm {
     /// keyboard is not allowed to reach (one still hidden for a deferred adopt,
     /// or any while a lock or an exclusive layer holds the keyboard), and
     /// resolving the target through focus would suspend somebody else's.
-    pub fn suspend_window(
-        &mut self,
-        window: &Window,
-        restore_rect: Option<Rectangle<i32, Logical>>,
-    ) {
+    pub fn suspend_window(&mut self, window: &Window, restore_rect: Option<CanvasRect>) {
         // Dialogs and modals are ineligible — same exclusion the
         // `suspend_on_close` path applies. Suspending one would relaunch a
         // whole fresh app instance, which is nonsense for a child dialog.
@@ -132,8 +126,8 @@ impl DriftWm {
         // window was fullscreen, else the current windowed geometry — the fit
         // / current visual size wins, restore size dropped.
         let rect = restore_rect.unwrap_or_else(|| {
-            let loc = self.stage.position_of_i32(window).unwrap_or_default();
-            Rectangle::new(loc, window.geometry().size)
+            let loc = self.stage.position_of(window).unwrap_or_default();
+            CanvasRect::new(loc, window.geometry().size)
         });
         self.suspend_marks.insert(
             surface.id(),
@@ -159,20 +153,17 @@ impl DriftWm {
             let os = crate::state::output_state(&output);
             (os.camera, os.zoom)
         };
-        let canvas = driftwm::canvas::screen_to_canvas(
-            driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
-            camera,
-            zoom,
-        )
-        .0
-        .to_i32_round();
+        let canvas = CanvasLoc::rounded(
+            driftwm::canvas::screen_to_canvas(
+                driftwm::canvas::ScreenPos(site.screen_pos.to_f64()),
+                camera,
+                zoom,
+            )
+            .0,
+        );
         // No activation: `msg suspend` reaches a window without the keyboard,
         // and activating it would take the active look off the one that has it.
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
-            false,
-        );
+        self.map_window(window.clone(), canvas, false);
     }
 
     /// Mark a window's next destroy as a real close so `suspend_on_close`
@@ -312,7 +303,7 @@ impl DriftWm {
         &mut self,
         surface: &WlSurface,
         window: &Window,
-        fullscreen_restore_rect: Option<Rectangle<i32, Logical>>,
+        fullscreen_restore_rect: Option<CanvasRect>,
     ) -> Option<SuspendConversion> {
         // Consume both marks up front so neither leaks past this destroy, but
         // honor them only while unexpired — an idle event loop may dispatch this
@@ -413,12 +404,8 @@ impl DriftWm {
     /// size — wins, but only when the live geometry actually shrank; otherwise
     /// live is authoritative (the cached rect can be stale). With no cached
     /// rect, fall back to the stage's restore size.
-    fn markless_suspend_rect(
-        &self,
-        window: &Window,
-        surface: &WlSurface,
-    ) -> Rectangle<i32, Logical> {
-        let loc = self.stage.position_of_i32(window).unwrap_or_default();
+    fn markless_suspend_rect(&self, window: &Window, surface: &WlSurface) -> CanvasRect {
+        let loc = self.stage.position_of(window).unwrap_or_default();
         let live = window.geometry().size;
 
         let stable = self.stable_snap_rects.get(&surface.id()).map(|r| {
@@ -439,7 +426,7 @@ impl DriftWm {
                 .filter(|s| s.w > 0 && s.h > 0)
                 .unwrap_or(live),
         };
-        Rectangle::new(loc, size)
+        CanvasRect::new(loc, size)
     }
 
     /// Whether the window behind `surface` is client-decorated — the single
@@ -460,22 +447,18 @@ impl DriftWm {
     /// the bar clamps to a 1px body: preserving the footprint would give a
     /// zero/negative body, so the footprint grows by the shortfall instead. A
     /// body past the stand-in ceiling is cut to it, keeping its top-left.
-    pub(crate) fn standin_body_rect(
-        &self,
-        rect: Rectangle<i32, Logical>,
-        csd: bool,
-    ) -> Rectangle<i32, Logical> {
+    pub(crate) fn standin_body_rect(&self, rect: CanvasRect, csd: bool) -> CanvasRect {
         let body = if csd {
             let bar = self.config.decorations.title_bar_height;
-            Rectangle::new(
-                Point::from((rect.loc.x, rect.loc.y + bar)),
+            CanvasRect::new(
+                rect.loc + Point::from((0, bar)),
                 Size::from((rect.size.w, (rect.size.h - bar).max(1))),
             )
         } else {
             rect
         };
         let max = crate::grabs::SizeConstraints::for_suspended(self.suspended_chrome()).max;
-        Rectangle::new(
+        CanvasRect::new(
             body.loc,
             Size::from((body.size.w.min(max.w), body.size.h.min(max.h))),
         )
@@ -532,10 +515,7 @@ impl DriftWm {
         self.stage.clear_restore_size(window);
         self.stage.clear_fill(window);
         self.stage.take_pin(window);
-        self.stage.set_position(
-            window,
-            driftwm::canvas::CanvasLoc::from_i32_compat(body.loc),
-        );
+        self.stage.set_position(window, body.loc);
         self.stage.replace(window, new_element);
 
         if was_focused {
@@ -607,7 +587,7 @@ impl DriftWm {
 /// The identity + geometry a conversion hands to the new stand-in.
 pub struct SuspendConversion {
     pub identity: AppIdentity,
-    pub rect: Rectangle<i32, Logical>,
+    pub rect: CanvasRect,
     /// Whether the closing window was client-decorated. Every stand-in is
     /// barred, but a CSD origin shrinks the body under the bar (preserving the
     /// footprint) and reassembles the full geometry on adopt.

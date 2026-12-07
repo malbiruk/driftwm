@@ -8,6 +8,7 @@ use smithay::{
 };
 
 use super::{DriftWm, PendingView, StageWindow, ZoomAnimationAnchor, output_state};
+use driftwm::canvas::CanvasLoc;
 use driftwm::config;
 use driftwm::stage::{ElementId, FitPush};
 use driftwm::window_ext::WindowExt;
@@ -24,17 +25,17 @@ use driftwm::window_ext::WindowExt;
 /// both take any `i32` — with a canvas coordinate that can already sit anywhere
 /// in the range, and the sum of the two does not fit in an `i32`.
 pub(super) fn snap_rect_at(
-    loc: Point<i32, Logical>,
+    loc: CanvasLoc,
     size: Size<i32, Logical>,
     bar: i32,
     border_width: i32,
 ) -> driftwm::layout::snap::SnapRect {
     let bw = border_width as f64;
     driftwm::layout::snap::SnapRect {
-        x_low: loc.x as f64 - bw,
-        x_high: loc.x as f64 + size.w as f64 + bw,
-        y_low: loc.y as f64 - bar as f64 - bw,
-        y_high: loc.y as f64 + size.h as f64 + bw,
+        x_low: loc.x() - bw,
+        x_high: loc.x() + size.w as f64 + bw,
+        y_low: loc.y() - bar as f64 - bw,
+        y_high: loc.y() + size.h as f64 + bw,
     }
 }
 
@@ -60,7 +61,7 @@ fn edge_deltas(
 /// helper — the camera term lands on a whole pixel, so that rect is the one the
 /// window settles on).
 struct FitGeometry {
-    new_loc: Point<i32, Logical>,
+    new_loc: CanvasLoc,
     target_size: Size<i32, Logical>,
     target_camera: Point<f64, Logical>,
     /// Canvas point the zoom animation pins to the usable center. Derived from
@@ -95,10 +96,10 @@ impl DriftWm {
             (visual_center.x - usable_center_x).round(),
             (visual_center.y - usable_center_y).round(),
         ));
-        let new_loc = chrome.content_loc(Point::from((
-            target_camera.x as i32 + usable.loc.x - border,
-            target_camera.y as i32 + usable.loc.y - border,
-        )));
+        let new_loc = chrome.content_loc(
+            CanvasLoc::rounded(target_camera)
+                + Point::from((usable.loc.x - border, usable.loc.y - border)),
+        );
         FitGeometry {
             new_loc,
             target_size,
@@ -150,11 +151,7 @@ impl DriftWm {
         // pre-fit one — the map below is what writes it.
         self.animate_window_geometry(window, target_size, Some(new_loc));
         window.enter_fit_configure(target_size);
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
-            false,
-        );
+        self.map_window(window.clone(), new_loc, false);
         // After the map — set_fit needs the window's stage entry, which the
         // map guarantees even for a window that wasn't staged before.
         self.stage.set_fit(window, current_size);
@@ -425,7 +422,7 @@ impl DriftWm {
         {
             return;
         }
-        let Some(old_loc) = self.stage.position_of_i32(window) else {
+        let Some(old_loc) = self.stage.position_of(window) else {
             return;
         };
         // Last configured, not last committed, for the same reason as
@@ -463,7 +460,7 @@ impl DriftWm {
         let Some(saved_size) = self.stage.fit_saved_size(window) else {
             return;
         };
-        let Some(old_loc) = self.stage.position_of_i32(window) else {
+        let Some(old_loc) = self.stage.position_of(window) else {
             return;
         };
         // Last configured, not last committed — the cluster deltas below must be
@@ -518,7 +515,7 @@ impl DriftWm {
         self.shift_cluster_around_primary(window, from, to);
         let pushed = old_member_locs
             .iter()
-            .any(|(member, old_loc)| self.stage.position_of_i32(member) != Some(*old_loc));
+            .any(|(member, old_loc)| self.stage.position_of(member) != Some(*old_loc));
         self.animate_cluster_shift(old_member_locs, waits_for);
         for member in &cluster_members {
             self.refresh_stable_snap_rect(member);
@@ -528,13 +525,10 @@ impl DriftWm {
 
     /// Snapshot each cluster member's pre-shift canvas position, so the shift
     /// can be animated after the stage moves them.
-    fn cluster_member_positions(
-        &self,
-        members: &[StageWindow],
-    ) -> Vec<(StageWindow, Point<i32, Logical>)> {
+    fn cluster_member_positions(&self, members: &[StageWindow]) -> Vec<(StageWindow, CanvasLoc)> {
         members
             .iter()
-            .filter_map(|m| Some((m.clone(), self.stage.position_of_i32(m)?)))
+            .filter_map(|m| Some((m.clone(), self.stage.position_of(m)?)))
             .collect()
     }
 
@@ -545,11 +539,11 @@ impl DriftWm {
     /// resolved at tick time, and one that never resolves is simply dropped.
     fn animate_cluster_shift(
         &mut self,
-        old_locs: Vec<(StageWindow, Point<i32, Logical>)>,
+        old_locs: Vec<(StageWindow, CanvasLoc)>,
         primary: Option<ElementId>,
     ) {
         for (member, old_loc) in old_locs {
-            if self.stage.position_of_i32(&member) != Some(old_loc) {
+            if self.stage.position_of(&member) != Some(old_loc) {
                 self.animate_element_move_from(&member, old_loc, primary);
             }
         }

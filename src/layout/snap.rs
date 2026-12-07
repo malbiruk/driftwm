@@ -461,7 +461,7 @@ pub fn update_axis(
 pub fn snap_resize_edges(
     snap: &mut SnapState,
     edges_mask: u32,
-    initial_location: (i32, i32),
+    initial_location: (f64, f64),
     initial_size: (i32, i32),
     self_bar: i32,
     self_bw: i32,
@@ -476,7 +476,7 @@ pub fn snap_resize_edges(
 ) {
     let effective_distance = snap_distance / zoom;
     let effective_break = snap_break_force / zoom;
-    let (loc_x, loc_y) = (initial_location.0 as f64, initial_location.1 as f64);
+    let (loc_x, loc_y) = initial_location;
     let (init_w, init_h) = (initial_size.0 as f64, initial_size.1 as f64);
     let bw = self_bw as f64;
 

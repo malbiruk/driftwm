@@ -72,7 +72,7 @@ impl DriftWm {
             .iter()
             .find(|cl| cl.surface.wl_surface() == &root)
             .and_then(|cl| {
-                let pos = cl.position?;
+                let pos = cl.position?.to_i32_compat();
                 let mut bbox = cl.surface.bbox_with_popups();
                 bbox.loc += pos;
                 Some(bbox)

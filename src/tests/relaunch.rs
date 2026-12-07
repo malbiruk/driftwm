@@ -2461,7 +2461,11 @@ fn hide_under_a_stand_in_drag(f: &mut Fixture, cid: ClientId, sid: SuspendedId) 
 
 /// Move a hidden window somewhere the scenario can aim at, without disturbing
 /// the stash.
-fn seat_at(f: &mut Fixture, window: &smithay::desktop::Window, pos: (i32, i32)) {
+fn seat_at(
+    f: &mut Fixture,
+    window: &smithay::desktop::Window,
+    pos: impl Into<driftwm::canvas::CanvasLoc>,
+) {
     f.state()
         .map_window(StageWindow::Client(window.clone()), pos, false);
 }

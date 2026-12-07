@@ -279,9 +279,9 @@ impl XdgShellHandler for DriftWm {
         // the stand-in at the pre-fullscreen rect, not the fullscreen-sized
         // buffer parked at the camera origin.
         let fullscreen_restore_rect = fs_output.as_ref().and_then(|output| {
-            self.stage
-                .fullscreen_on(&output.name())
-                .map(|entry| Rectangle::new(entry.saved_location.to_i32_compat(), entry.saved_size))
+            self.stage.fullscreen_on(&output.name()).map(|entry| {
+                driftwm::canvas::CanvasRect::new(entry.saved_location, entry.saved_size)
+            })
         });
         // Also captured before the teardown: the close fade is placed in screen
         // space and has to start where the picture was drawn, which for a window
@@ -867,7 +867,7 @@ impl DriftWm {
             .canvas_layers
             .iter()
             .find(|cl| cl.surface.wl_surface() == &root)
-            && let Some(pos) = cl.position
+            && let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat)
         {
             // Parent is a canvas-positioned layer surface. Resolve its output from
             // the widget's centre, not its origin, so a widget whose top-left has

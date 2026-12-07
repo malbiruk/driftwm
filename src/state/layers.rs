@@ -149,7 +149,7 @@ pub struct CanvasLayer {
     /// Rule position (Y-up, window-centered) — converted to canvas coords after first commit.
     pub rule_position: (i32, i32),
     /// Internal canvas position (Y-down, top-left). None until first commit reveals size.
-    pub position: Option<Point<i32, Logical>>,
+    pub position: Option<driftwm::canvas::CanvasLoc>,
     pub namespace: String,
     /// Its logical size fills a dimension the client requests as 0.
     pub output: Output,

@@ -12,7 +12,7 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 use super::client::ClientId;
 use super::real::TempDir;
 use super::{
-    Fixture, ack_but_keep_size, adopt_last_configure, client_sees_maximized, config,
+    Fixture, ack_but_keep_size, adopt_last_configure, canvas_loc, client_sees_maximized, config,
     configure_count, end_grab, install_client_resize_grab, last_configured, map_window,
     map_window_with_limits, seed_fit_and_fill, server_surface, window_by_app_id, window_position,
 };
@@ -29,7 +29,7 @@ fn resize(f: &mut Fixture, window: Option<WindowSelector>, to: Option<(i32, i32)
 /// from the last configure, which is the very thing a drift check must not
 /// assume the client honoured.
 fn committed_center(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
-    let loc = window_position(f, window);
+    let loc = canvas_loc(window_position(f, window));
     let bar = f.state().window_ssd_bar(window) as f64;
     crate::state::visual_frame_center(loc, window.geometry().size, bar)
 }

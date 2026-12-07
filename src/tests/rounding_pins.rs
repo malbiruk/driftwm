@@ -10,6 +10,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::Res
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::{Action, BTN_LEFT, Direction};
 
 use crate::grabs::{MoveGrab, ResizeGrab, SizeConstraints};
@@ -32,6 +33,10 @@ fn pt(x: f64, y: f64) -> Point<f64, Logical> {
 
 fn at(x: i32, y: i32) -> Point<i32, Logical> {
     Point::from((x, y))
+}
+
+fn canvas_at(x: i32, y: i32) -> CanvasLoc {
+    CanvasLoc::from((x, y))
 }
 
 /// Map `app_id` at `size` on a client of its own and move it to canvas `pos`.
@@ -356,7 +361,7 @@ fn a_tiny_window_going_fullscreen_restores_to_a_truncated_centre() {
             restore_under((-2000.25, -1000.25)),
             restore_under((0.75, 0.75))
         ],
-        [at(-1519, -729), at(481, 271)]
+        [canvas_at(-1519, -729), canvas_at(481, 271)]
     );
 }
 
@@ -466,13 +471,19 @@ fn a_frame_centre_truncates_to_its_location_after_halving_in_floats() {
             // The bar comes on after the truncation: -12.5 -> -12, then +25.
             loc_for(0.0, 150.0, 400, 300, 25),
         ],
-        [at(-300, -200), at(100, 100), at(799, 849), at(-200, 13)]
+        [
+            canvas_at(-300, -200),
+            canvas_at(100, 100),
+            canvas_at(799, 849),
+            canvas_at(-200, 13)
+        ]
     );
 }
 
 #[test]
 fn a_frame_centre_halves_odd_sizes_in_floats() {
-    let centre_of = |bar: f64| visual_frame_center(at(-100, -100), Size::from((401, 301)), bar);
+    let centre_of =
+        |bar: f64| visual_frame_center(canvas_at(-100, -100), Size::from((401, 301)), bar);
     assert_eq!(
         [centre_of(25.0), centre_of(0.0)],
         [pt(100.5, 38.0), pt(100.5, 50.5)]
@@ -621,7 +632,7 @@ fn an_auto_spawn_rounds_the_slot_beside_its_anchor() {
             placed_beside((100, 200), (0.0, 0.0)),
             placed_beside((-700, -400), (-1000.0, -600.0))
         ],
-        [Some((513, 251)), Some((-288, -350))]
+        [Some(canvas_at(513, 251)), Some(canvas_at(-288, -350))]
     );
 }
 

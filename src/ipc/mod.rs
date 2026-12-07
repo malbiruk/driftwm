@@ -786,15 +786,13 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             let chrome = state.element_chrome(&element);
             return match to {
                 None => {
-                    let loc = state.stage.position_of_i32(&element).unwrap_or_default();
+                    let loc = state.stage.position_of(&element).unwrap_or_default();
                     let (x, y) = driftwm::canvas::content_to_rule(loc, size, chrome);
                     Ok(Response::Position { x, y })
                 }
                 Some((x, y)) => {
                     let loc = driftwm::canvas::rule_to_content(x, y, size, chrome);
-                    state
-                        .stage
-                        .set_position(&element, driftwm::canvas::CanvasLoc::from_i32_compat(loc));
+                    state.stage.set_position(&element, loc);
                     // A stand-in's canvas position is durable — coalesce the
                     // write like a pointer/touch drag does.
                     state.session_store_mark_dirty();
@@ -811,7 +809,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i32, i32)>, state: &mut 
             // Committed geometry, matching what `msg state` and the state file
             // derive a position from, so the two can't disagree mid-settle.
             let size = window.geometry().size;
-            let loc = state.stage.position_of_i32(&window).unwrap_or_default();
+            let loc = state.stage.position_of(&window).unwrap_or_default();
             // The read arm answers before the canvas guard below, so it is the one
             // `move` path a fullscreen window — which wears no chrome — reaches.
             let chrome = state.reported_chrome(&window);
@@ -928,7 +926,13 @@ fn cmd_resize(
     let raise = matches!(element, StageWindow::Client(_));
     // Absolute: this rect is the whole answer, so there is no promise for a later
     // call to reconcile against.
-    state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
+    state.resize_element_to(
+        &element,
+        Size::from((width, height)),
+        driftwm::canvas::CanvasLoc::from_i32_compat(loc),
+        raise,
+        None,
+    );
     let echo = chrome.frame_size(Size::from((width, height)));
     Ok(Response::Size {
         width: echo.w,
@@ -1354,7 +1358,7 @@ pub(crate) fn resolve_screenshot_region(
                 Ok((Rectangle::new(loc, size), None))
             } else {
                 let size = Size::<i32, Logical>::from((w, h));
-                let loc = driftwm::canvas::rule_to_internal(x, y, size);
+                let loc = driftwm::canvas::rule_to_internal(x, y, size).to_i32_compat();
                 Ok((Rectangle::new(loc, size), None))
             }
         }

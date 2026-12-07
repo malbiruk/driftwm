@@ -226,21 +226,36 @@ pub fn screen_space_origin(
     ScreenPos(focus_loc - (canvas.0 - screen.0))
 }
 
+/// Migration shim for callers that still want an integer canvas rect.
+pub fn rect_i32_compat(r: Rectangle<f64, Logical>) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        Point::from((r.loc.x as i32, r.loc.y as i32)),
+        Size::from((r.size.w as i32, r.size.h as i32)),
+    )
+}
+
 /// Convert internal canvas coords (top-left origin, Y-down) to the user-facing
 /// window-rule convention (center, Y-up) used by config rules, the state file, and IPC.
+/// A result past the i32 range saturates.
 ///
 /// Chrome-blind: it converts whatever rect it is handed. Window callers want
 /// [`content_to_rule`], which inflates to the visual frame first.
 #[inline]
-pub fn internal_to_rule(loc: Point<i32, Logical>, size: Size<i32, Logical>) -> (i32, i32) {
-    (loc.x + size.w / 2, -(loc.y + size.h / 2))
+pub fn internal_to_rule(loc: CanvasLoc, size: Size<i32, Logical>) -> (i32, i32) {
+    let x = loc.x() + f64::from(size.w / 2);
+    let y = -(loc.y() + f64::from(size.h / 2));
+    (x as i32, y as i32)
 }
 
 /// Inverse of [`internal_to_rule`], and chrome-blind in the same way.
 /// [`rule_to_content`] is the window-shaped form.
 #[inline]
-pub fn rule_to_internal(x: i32, y: i32, size: Size<i32, Logical>) -> Point<i32, Logical> {
-    Point::from((x - size.w / 2, -y - size.h / 2))
+pub fn rule_to_internal(x: i32, y: i32, size: Size<i32, Logical>) -> CanvasLoc {
+    // Whole numbers throughout, so the rounding is exact.
+    CanvasLoc::rounded(Point::from((
+        f64::from(x) - f64::from(size.w / 2),
+        -f64::from(y) - f64::from(size.h / 2),
+    )))
 }
 
 /// The compositor-drawn chrome around a window's content: the SSD title-bar
@@ -288,19 +303,21 @@ impl Chrome {
         ))
     }
 
-    /// The visual frame's top-left for a content top-left.
+    /// The visual frame's top-left for a content top-left: a canvas location,
+    /// or a pinned window's screen position.
     #[inline]
-    pub fn frame_loc(self, loc: Point<i32, Logical>) -> Point<i32, Logical> {
-        Point::from((loc.x - self.border, loc.y - self.bar - self.border))
+    pub fn frame_loc<P: Sub<Point<i32, Logical>, Output = P>>(self, loc: P) -> P {
+        loc - self.frame_offset()
     }
 
     /// Inverse of [`Chrome::frame_loc`].
     #[inline]
-    pub fn content_loc(self, frame_loc: Point<i32, Logical>) -> Point<i32, Logical> {
-        Point::from((
-            frame_loc.x + self.border,
-            frame_loc.y + self.bar + self.border,
-        ))
+    pub fn content_loc<P: Add<Point<i32, Logical>, Output = P>>(self, frame_loc: P) -> P {
+        frame_loc + self.frame_offset()
+    }
+
+    fn frame_offset(self) -> Point<i32, Logical> {
+        Point::from((self.border, self.bar + self.border))
     }
 }
 
@@ -350,24 +367,20 @@ pub fn coverage(frame: Rectangle<f64, Logical>, usable: Rectangle<i32, Logical>)
 /// `size`: its visual frame's center, Y-up. The chrome-aware form of
 /// [`internal_to_rule`].
 #[inline]
-pub fn content_to_rule(
-    loc: Point<i32, Logical>,
-    size: Size<i32, Logical>,
-    chrome: Chrome,
-) -> (i32, i32) {
+pub fn content_to_rule(loc: CanvasLoc, size: Size<i32, Logical>, chrome: Chrome) -> (i32, i32) {
     internal_to_rule(chrome.frame_loc(loc), chrome.frame_size(size))
 }
 
 /// Inverse of [`content_to_rule`]: the content top-left that puts a window of
 /// content `size` wearing `chrome` at the user-facing point `(x, y)`.
 #[inline]
-pub fn rule_to_content(
-    x: i32,
-    y: i32,
-    size: Size<i32, Logical>,
-    chrome: Chrome,
-) -> Point<i32, Logical> {
+pub fn rule_to_content(x: i32, y: i32, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
     chrome.content_loc(rule_to_internal(x, y, chrome.frame_size(size)))
+}
+
+/// An i64 back into i32, saturating at its ends.
+fn saturate_i32(v: i64) -> i32 {
+    v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
 /// A screen-pinned window's top-left screen position (output-relative, top-left
@@ -381,11 +394,9 @@ pub fn rule_to_screen_top_left(
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
 ) -> Point<i32, Logical> {
-    let internal = rule_to_internal(x, y, size);
-    Point::from((
-        output_size.w / 2 + internal.x,
-        output_size.h / 2 + internal.y,
-    ))
+    let left = i64::from(output_size.w / 2) + i64::from(x) - i64::from(size.w / 2);
+    let top = i64::from(output_size.h / 2) - i64::from(y) - i64::from(size.h / 2);
+    Point::from((saturate_i32(left), saturate_i32(top)))
 }
 
 /// Inverse of [`rule_to_screen_top_left`]: a screen-pinned window's top-left
@@ -398,11 +409,9 @@ pub fn screen_top_left_to_rule(
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
 ) -> (i32, i32) {
-    let internal = Point::from((
-        screen_pos.x - output_size.w / 2,
-        screen_pos.y - output_size.h / 2,
-    ));
-    internal_to_rule(internal, size)
+    let x = i64::from(screen_pos.x) - i64::from(output_size.w / 2) + i64::from(size.w / 2);
+    let y = i64::from(output_size.h / 2) - i64::from(screen_pos.y) - i64::from(size.h / 2);
+    (saturate_i32(x), saturate_i32(y))
 }
 
 /// The viewport center in canvas coords, in the user-facing convention (Y-up).
@@ -438,7 +447,7 @@ pub fn camera_for_center(
 /// Fraction of a rectangle's area visible in the current viewport (0.0–1.0).
 /// Returns 0.0 for zero-area rectangles.
 pub fn visible_fraction(
-    rect_loc: Point<i32, Logical>,
+    rect_loc: CanvasLoc,
     rect_size: Size<i32, Logical>,
     camera: Point<f64, Logical>,
     viewport_size: Size<i32, Logical>,
@@ -452,10 +461,10 @@ pub fn visible_fraction(
     let vw = viewport_size.w as f64 / zoom;
     let vh = viewport_size.h as f64 / zoom;
 
-    let ix_min = (rect_loc.x as f64).max(camera.x);
-    let ix_max = ((rect_loc.x + rect_size.w) as f64).min(camera.x + vw);
-    let iy_min = (rect_loc.y as f64).max(camera.y);
-    let iy_max = ((rect_loc.y + rect_size.h) as f64).min(camera.y + vh);
+    let ix_min = rect_loc.x().max(camera.x);
+    let ix_max = (rect_loc.x() + rect_size.w as f64).min(camera.x + vw);
+    let iy_min = rect_loc.y().max(camera.y);
+    let iy_max = (rect_loc.y() + rect_size.h as f64).min(camera.y + vh);
 
     let iw = (ix_max - ix_min).max(0.0);
     let ih = (iy_max - iy_min).max(0.0);
@@ -564,30 +573,24 @@ pub fn visible_canvas_rect(
 
 /// Bounding box of all windows. Returns None if the iterator is empty.
 pub fn all_windows_bbox(
-    windows: impl Iterator<Item = (Point<i32, Logical>, Size<i32, Logical>)>,
-) -> Option<Rectangle<i32, Logical>> {
-    let mut min_x = i32::MAX;
-    let mut min_y = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut max_y = i32::MIN;
-    let mut any = false;
-
+    windows: impl Iterator<Item = (CanvasLoc, Size<i32, Logical>)>,
+) -> Option<Rectangle<f64, Logical>> {
+    let mut bounds: Option<(f64, f64, f64, f64)> = None;
     for (loc, size) in windows {
-        any = true;
-        min_x = min_x.min(loc.x);
-        min_y = min_y.min(loc.y);
-        max_x = max_x.max(loc.x + size.w);
-        max_y = max_y.max(loc.y + size.h);
+        let (x_high, y_high) = (loc.x() + size.w as f64, loc.y() + size.h as f64);
+        bounds = Some(match bounds {
+            None => (loc.x(), loc.y(), x_high, y_high),
+            Some((min_x, min_y, max_x, max_y)) => (
+                min_x.min(loc.x()),
+                min_y.min(loc.y()),
+                max_x.max(x_high),
+                max_y.max(y_high),
+            ),
+        });
     }
-
-    if any {
-        Some(Rectangle::new(
-            (min_x, min_y).into(),
-            (max_x - min_x, max_y - min_y).into(),
-        ))
-    } else {
-        None
-    }
+    bounds.map(|(min_x, min_y, max_x, max_y)| {
+        Rectangle::new((min_x, min_y).into(), (max_x - min_x, max_y - min_y).into())
+    })
 }
 
 /// Zoom level that fits `bbox` inside `viewport` with `padding` viewport pixels
@@ -595,14 +598,14 @@ pub fn all_windows_bbox(
 /// of the resulting zoom.
 /// Clamped to [MIN_ZOOM_FLOOR, MAX_ZOOM] — zooms out as far as needed to fit.
 pub fn zoom_to_fit(
-    bbox: Rectangle<i32, Logical>,
+    bbox: Rectangle<f64, Logical>,
     viewport_size: Size<i32, Logical>,
     padding: f64,
 ) -> f64 {
     let avail_w = (viewport_size.w as f64 - padding * 2.0).max(1.0);
     let avail_h = (viewport_size.h as f64 - padding * 2.0).max(1.0);
-    let zoom_x = avail_w / bbox.size.w.max(1) as f64;
-    let zoom_y = avail_h / bbox.size.h.max(1) as f64;
+    let zoom_x = avail_w / bbox.size.w.max(1.0);
+    let zoom_y = avail_h / bbox.size.h.max(1.0);
     zoom_x.min(zoom_y).clamp(MIN_ZOOM_FLOOR, MAX_ZOOM)
 }
 
@@ -610,12 +613,12 @@ pub fn zoom_to_fit(
 /// Uses a virtual 5x5 window at the origin as baseline when no windows exist,
 /// so the limit stays consistent as the first window appears.
 pub fn dynamic_min_zoom(
-    windows: impl Iterator<Item = (Point<i32, Logical>, Size<i32, Logical>)>,
+    windows: impl Iterator<Item = (CanvasLoc, Size<i32, Logical>)>,
     viewport_size: Size<i32, Logical>,
     padding: f64,
 ) -> f64 {
-    let bbox =
-        all_windows_bbox(windows).unwrap_or_else(|| Rectangle::new((-2, -2).into(), (5, 5).into()));
+    let bbox = all_windows_bbox(windows)
+        .unwrap_or_else(|| Rectangle::new((-2.0, -2.0).into(), (5.0, 5.0).into()));
     // Allow zooming out to 50% beyond the fit zoom for breathing room
     let fit = zoom_to_fit(bbox, viewport_size, padding);
     (fit * 0.5).max(MIN_ZOOM_FLOOR)
@@ -723,14 +726,14 @@ pub fn snap_zoom(z: f64) -> f64 {
 /// If origin is inside the rect, returns origin itself (distance 0).
 pub fn closest_point_on_rect(
     origin: Point<f64, Logical>,
-    loc: Point<i32, Logical>,
+    loc: CanvasLoc,
     size: Size<i32, Logical>,
 ) -> Point<f64, Logical> {
     // Summed in f64: an i32 sum can wrap below `loc`, and `f64::clamp` panics
     // on min > max.
     Point::from((
-        origin.x.clamp(loc.x as f64, loc.x as f64 + size.w as f64),
-        origin.y.clamp(loc.y as f64, loc.y as f64 + size.h as f64),
+        origin.x.clamp(loc.x(), loc.x() + size.w as f64),
+        origin.y.clamp(loc.y(), loc.y() + size.h as f64),
     ))
 }
 
@@ -1248,7 +1251,7 @@ mod tests {
             ((200, -300), (640, 480)),
             ((-15, 7), (101, 51)),
         ] {
-            let loc = Point::<i32, Logical>::from(loc);
+            let loc = CanvasLoc::from(loc);
             let size = vp(size.0, size.1);
             let (rx, ry) = internal_to_rule(loc, size);
             assert_eq!(rule_to_internal(rx, ry, size), loc);
@@ -1281,7 +1284,7 @@ mod tests {
                 rule_to_internal(-65, 82, size),
                 rule_to_internal(65, -32, size)
             ],
-            [Point::from((-115, -107)), Point::from((15, 7))]
+            [CanvasLoc::from((-115, -107)), CanvasLoc::from((15, 7))]
         );
     }
 
@@ -1301,7 +1304,7 @@ mod tests {
                 Chrome { bar: 25, border: 3 },
                 Chrome { bar: 7, border: 1 },
             ] {
-                let loc = Point::<i32, Logical>::from(loc);
+                let loc = CanvasLoc::from(loc);
                 let size = vp(size.0, size.1);
                 let (rx, ry) = content_to_rule(loc, size, chrome);
                 assert_eq!(
@@ -1315,7 +1318,7 @@ mod tests {
 
     #[test]
     fn a_border_cancels_out_of_the_frame_center() {
-        let loc = Point::<i32, Logical>::from((200, -300));
+        let loc = CanvasLoc::from((200, -300));
         let size = vp(640, 480);
         let bare = content_to_rule(loc, size, Chrome { bar: 25, border: 0 });
         for border in [1, 2, 4, 17] {
@@ -1329,7 +1332,7 @@ mod tests {
 
     #[test]
     fn an_undecorated_window_keeps_the_bare_rule_coords() {
-        let loc = Point::<i32, Logical>::from((-15, 7));
+        let loc = CanvasLoc::from((-15, 7));
         let size = vp(101, 51);
         assert_eq!(
             content_to_rule(loc, size, Chrome::NONE),
@@ -1339,7 +1342,7 @@ mod tests {
 
     #[test]
     fn a_bar_lifts_the_reported_center_by_half_its_height() {
-        let loc = Point::<i32, Logical>::from((0, 0));
+        let loc = CanvasLoc::from((0, 0));
         let size = vp(100, 100);
         let (_, bare_y) = content_to_rule(loc, size, Chrome::NONE);
         let (_, barred_y) = content_to_rule(loc, size, Chrome { bar: 24, border: 0 });
@@ -1581,7 +1584,7 @@ mod tests {
 
     #[test]
     fn closest_point_on_a_rect_whose_far_edge_passes_i32_max() {
-        let loc = Point::from((1_000, -1_000));
+        let loc = CanvasLoc::from((1_000, -1_000));
         let size = Size::from((i32::MAX, i32::MAX));
         let far = pt(1e12, 1e12);
         assert_eq!(

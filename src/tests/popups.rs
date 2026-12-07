@@ -696,17 +696,17 @@ position = [0, 0]
     // up and to the left of the widget's own bbox.
     let popup_pos = f.client(id).popup(&popup_surface).pending_configure.pos;
     let overhang: smithay::utils::Point<f64, smithay::utils::Logical> = (
-        f64::from(cl_pos.x + popup_pos.0),
-        f64::from(cl_pos.y + popup_pos.1),
+        cl_pos.x() + f64::from(popup_pos.0),
+        cl_pos.y() + f64::from(popup_pos.1),
     )
         .into();
 
     // Guard against a vacuous test: the overhang point really must fall
     // outside the widget's own (popup-less) bbox.
-    let mut widget_only_bbox = f.state().canvas_layers[0].surface.bbox();
-    widget_only_bbox.loc += cl_pos;
+    let mut widget_only_bbox = f.state().canvas_layers[0].surface.bbox().to_f64();
+    widget_only_bbox.loc += cl_pos.to_f64();
     assert!(
-        !widget_only_bbox.to_f64().contains(overhang),
+        !widget_only_bbox.contains(overhang),
         "test setup bug: overhang point {overhang:?} is inside the widget's own bbox {widget_only_bbox:?}"
     );
 
@@ -726,11 +726,8 @@ position = [0, 0]
     );
 
     // Sanity: a point clearly outside both the widget and the popup finds nothing.
-    let far_away: smithay::utils::Point<f64, smithay::utils::Logical> = (
-        f64::from(cl_pos.x) - 10_000.0,
-        f64::from(cl_pos.y) - 10_000.0,
-    )
-        .into();
+    let far_away: smithay::utils::Point<f64, smithay::utils::Logical> =
+        (cl_pos.x() - 10_000.0, cl_pos.y() - 10_000.0).into();
     assert!(
         f.state().canvas_layer_under(far_away).is_none(),
         "a point far from both the widget and the popup must hit nothing"
@@ -1318,7 +1315,7 @@ position = [5600, -5300]
     // 2's (5000, 5000, 1282, 722) viewport and far outside output 1's.
     assert_eq!(
         f.state().canvas_layers[0].position,
-        Some(Point::from((5500, 5225))),
+        Some(driftwm::canvas::CanvasLoc::from((5500, 5225))),
         "precondition: the widget sits only inside output 2's viewport"
     );
 

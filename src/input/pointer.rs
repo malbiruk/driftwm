@@ -1227,7 +1227,7 @@ impl DriftWm {
                 let cluster_members = if want_cluster {
                     self.cluster_snapshot_for_drag(
                         &StageWindow::Client(window.clone()),
-                        initial_window_location,
+                        driftwm::canvas::CanvasLoc::from_i32_compat(initial_window_location),
                     )
                 } else {
                     Vec::new()
@@ -1444,7 +1444,10 @@ impl DriftWm {
         // cluster; a plain move / title-bar / body drag stays single-window,
         // mirroring the client move dispatch.
         let cluster_members = if want_cluster {
-            self.cluster_snapshot_for_drag(&element, origin)
+            self.cluster_snapshot_for_drag(
+                &element,
+                driftwm::canvas::CanvasLoc::from_i32_compat(origin),
+            )
         } else {
             Vec::new()
         };

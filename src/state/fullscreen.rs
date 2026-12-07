@@ -154,7 +154,7 @@ impl DriftWm {
         self.drop_owed_recenter(window);
 
         let viewport_size = super::output_logical_size(&output);
-        let saved_location = self.stage.position_of_i32(window).unwrap_or_default();
+        let saved_location = self.stage.position_of(window).unwrap_or_default();
         // The pre-fullscreen visual footprint, and the pin site if any, so the
         // entry animation can grow from where the window actually was.
         let windowed_size = window.geometry().size;
@@ -198,10 +198,10 @@ impl DriftWm {
                 (viewport_size.w / 2).max(cons.min.w),
                 (viewport_size.h / 2).max(cons.min.h),
             ));
-            let loc = Point::from((
-                (saved_camera.x + viewport_size.w as f64 / 2.0 / saved_zoom) as i32 - size.w / 2,
-                (saved_camera.y + viewport_size.h as f64 / 2.0 / saved_zoom) as i32 - size.h / 2,
-            ));
+            let loc = CanvasLoc::truncated(Point::from((
+                saved_camera.x + viewport_size.w as f64 / 2.0 / saved_zoom,
+                saved_camera.y + viewport_size.h as f64 / 2.0 / saved_zoom,
+            ))) - Point::from((size.w / 2, size.h / 2));
             (size, loc)
         } else {
             (saved_size, saved_location)
@@ -210,12 +210,8 @@ impl DriftWm {
         // Unpin into the fullscreen viewport; exit_fullscreen_on re-pins.
         let saved_pinned = self.stage.take_pin(window);
 
-        self.stage.set_fullscreen(
-            &output.name(),
-            window.clone(),
-            CanvasLoc::from_i32_compat(saved_location),
-            saved_size,
-        );
+        self.stage
+            .set_fullscreen(&output.name(), window.clone(), saved_location, saved_size);
         if window.geometry().size != viewport_size {
             self.stage
                 .set_fullscreen_awaiting_size(&output.name(), Some(window.geometry().size));
@@ -249,45 +245,34 @@ impl DriftWm {
         // output's state directly: `set_camera` refuses to move a fullscreen
         // output (the window is pinned to its camera-origin), and this output's
         // stage fullscreen entry is already set above.
-        let camera_i32 = super::output_state(&output).camera.to_i32_round();
-        super::output_state(&output).camera =
-            Point::from((camera_i32.x as f64, camera_i32.y as f64));
+        let park = CanvasLoc::rounded(super::output_state(&output).camera);
+        super::output_state(&output).camera = park.to_f64();
 
         // Place window at viewport origin and raise; activation already rode
         // the fullscreen configure staged above.
-        self.map_window(
-            window.clone(),
-            CanvasLoc::from_i32_compat(camera_i32),
-            false,
-        );
+        self.map_window(window.clone(), park, false);
 
         // Grow from the pre-fullscreen visual rect, expressed in the now-locked
-        // viewport (camera = camera_i32, zoom 1). Entering fullscreen unpins, so
+        // viewport (camera = park, zoom 1). Entering fullscreen unpins, so
         // the entry is Canvas and chases the camera-origin target.
-        let (from_loc, from_size): (Point<i32, Logical>, Size<i32, Logical>) = if let Some(site) =
-            pre_pin_site.as_ref()
-        {
-            (
-                Point::from((
-                    camera_i32.x + site.screen_pos.x,
-                    camera_i32.y + site.screen_pos.y,
-                )),
-                Size::from((windowed_size.w.max(1), windowed_size.h.max(1))),
-            )
-        } else {
-            (
-                Point::from((
-                    camera_i32.x
-                        + ((saved_location.x as f64 - saved_camera.x) * saved_zoom).round() as i32,
-                    camera_i32.y
-                        + ((saved_location.y as f64 - saved_camera.y) * saved_zoom).round() as i32,
-                )),
-                Size::from((
-                    (windowed_size.w as f64 * saved_zoom).round().max(1.0) as i32,
-                    (windowed_size.h as f64 * saved_zoom).round().max(1.0) as i32,
-                )),
-            )
-        };
+        let (from_loc, from_size): (CanvasLoc, Size<i32, Logical>) =
+            if let Some(site) = pre_pin_site.as_ref() {
+                (
+                    park + site.screen_pos,
+                    Size::from((windowed_size.w.max(1), windowed_size.h.max(1))),
+                )
+            } else {
+                (
+                    park.moved_by(Point::from((
+                        ((saved_location.x() - saved_camera.x) * saved_zoom).round(),
+                        ((saved_location.y() - saved_camera.y) * saved_zoom).round(),
+                    ))),
+                    Size::from((
+                        (windowed_size.w as f64 * saved_zoom).round().max(1.0) as i32,
+                        (windowed_size.h as f64 * saved_zoom).round().max(1.0) as i32,
+                    )),
+                )
+            };
         self.begin_geometry_animation_seeded(
             window,
             Rectangle::new(from_loc.to_f64(), from_size.to_f64()),
@@ -300,7 +285,7 @@ impl DriftWm {
             // Where this chase lands, for a window fullscreened in the same
             // commit that mapped it: it fades in already fullscreen rather than
             // showing the placement rect it was never meant to have.
-            Some(camera_i32),
+            Some(park),
         );
 
         self.raise_window(window, false);
@@ -342,8 +327,8 @@ impl DriftWm {
                 && canvas_pos.y < saved_camera.y + viewport_size.h as f64 / saved_zoom;
             let new_pos = if in_saved_view {
                 Point::from((
-                    (canvas_pos.x - saved_camera.x) * saved_zoom + camera_i32.x as f64,
-                    (canvas_pos.y - saved_camera.y) * saved_zoom + camera_i32.y as f64,
+                    (canvas_pos.x - saved_camera.x) * saved_zoom + park.x(),
+                    (canvas_pos.y - saved_camera.y) * saved_zoom + park.y(),
                 ))
             } else {
                 canvas_pos
@@ -423,8 +408,8 @@ impl DriftWm {
         let parked_zoom = super::output_state(output).zoom;
         let parked_loc = self
             .stage
-            .position_of_i32(&entry.window)
-            .unwrap_or_else(|| parked_camera.to_i32_round());
+            .position_of(&entry.window)
+            .unwrap_or_else(|| CanvasLoc::rounded(parked_camera));
         let cur_screen: Option<(Point<f64, Logical>, Size<f64, Logical>)> =
             self.stage.id_of(&entry.window).map(|id| {
                 // The chase rect, never the drawn one: an open fade's shrink is
@@ -444,11 +429,10 @@ impl DriftWm {
 
         // Restore the window's position; the camera and zoom follow below.
         let bar = self.window_ssd_bar(&entry.window) as f64;
-        let target_center =
-            super::visual_frame_center(entry.saved_location.to_i32_compat(), entry.saved_size, bar);
+        let target_center = super::visual_frame_center(entry.saved_location, entry.saved_size, bar);
         self.establish_exit_placement(
             &entry.window,
-            entry.saved_location.to_i32_compat(),
+            entry.saved_location,
             entry.saved_size,
             target_center,
             false,
@@ -659,14 +643,13 @@ impl DriftWm {
             return;
         }
         let element = StageWindow::Client(window.clone());
-        let Some(position) = self.stage.position_of_i32(&element) else {
+        let Some(position) = self.stage.position_of(&element) else {
             return;
         };
         // Back out the offset the position already carries to recover the park,
         // the same way the parked-camera predicate does.
         let centred = position - stored + offset;
-        self.stage
-            .set_position(&element, CanvasLoc::from_i32_compat(centred));
+        self.stage.set_position(&element, centred);
         self.stage
             .set_fullscreen_centre_offset(&output.name(), offset);
 

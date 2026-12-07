@@ -10,7 +10,7 @@ use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::ToplevelSurface;
@@ -71,7 +71,7 @@ enum Placement {
 /// Where the canvas arm spawns a window, and how it got there.
 struct CanvasSpawn {
     /// Content top-left.
-    pos: (i32, i32),
+    pos: driftwm::canvas::CanvasLoc,
     /// The cursor picked the spot.
     at_cursor: bool,
     /// Tucked beside a fullscreen window's saved home, off its viewport.
@@ -224,11 +224,7 @@ impl DriftWm {
             // hint at its reveal instead — same shape as
             // `focus_on_open = false`.
             let activate = may_focus && !spawn.behind_fullscreen && !hidden_for_adopt;
-            self.map_window(
-                window.clone(),
-                driftwm::canvas::CanvasLoc::from_i32_compat(spawn.pos.into()),
-                false,
-            );
+            self.map_window(window.clone(), spawn.pos, false);
             if activate {
                 self.activate_riding_batch(window);
             }
@@ -439,18 +435,15 @@ impl DriftWm {
             let os = output_state(output);
             (os.camera, os.zoom)
         };
-        let canvas = driftwm::canvas::screen_to_canvas(
-            driftwm::canvas::ScreenPos(screen_pos.to_f64()),
-            camera,
-            zoom,
-        )
-        .0
-        .to_i32_round();
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
-            false,
+        let canvas = driftwm::canvas::CanvasLoc::rounded(
+            driftwm::canvas::screen_to_canvas(
+                driftwm::canvas::ScreenPos(screen_pos.to_f64()),
+                camera,
+                zoom,
+            )
+            .0,
         );
+        self.map_window(window.clone(), canvas, false);
         if activate {
             self.activate_riding_batch(window);
         }
@@ -480,17 +473,17 @@ impl DriftWm {
         let pos = if let Some(rule) = rule
             && let Some((x, y)) = rule.position
         {
-            let p = driftwm::canvas::rule_to_content(x, y, size, chrome);
-            (p.x, p.y)
+            driftwm::canvas::rule_to_content(x, y, size, chrome)
         } else if let Some(parent_surface) = window.parent_surface()
             && let Some(parent_win) = self.window_for_surface(&parent_surface)
-            && let Some(parent_loc) = self.stage.position_of_i32(&parent_win)
+            && let Some(parent_loc) = self.stage.position_of(&parent_win)
         {
             let parent_size = parent_win.geometry().size;
-            (
-                parent_loc.x + parent_size.w / 2 - size.w / 2,
-                parent_loc.y + parent_size.h / 2 - size.h / 2,
-            )
+            parent_loc
+                + Point::from((
+                    parent_size.w / 2 - size.w / 2,
+                    parent_size.h / 2 - size.h / 2,
+                ))
         } else {
             // Fullscreen takes precedence over the auto/cursor/
             // center placement handled here: a new window must

@@ -77,7 +77,7 @@ impl From<SuspendedId> for ClusterMember {
 /// members). `None` means stationary unless cascade picks it up.
 pub struct ClusterResizeMember {
     pub window: ClusterMember,
-    pub initial_pos: Point<i32, Logical>,
+    pub initial_pos: CanvasLoc,
     pub initial_rect: driftwm::layout::snap::SnapRect,
     pub axis_x: Option<driftwm::layout::cluster::Side>,
     pub axis_y: Option<driftwm::layout::cluster::Side>,
@@ -181,7 +181,7 @@ impl ClusterResizeSnapshot {
                 continue;
             };
             let new_pos = m.initial_pos + Point::from((*dx, *dy));
-            let old_pos = stage.position_of_i32(&element);
+            let old_pos = stage.position_of(&element);
             if old_pos != Some(new_pos) {
                 moved.push(element.clone());
             }
@@ -191,21 +191,21 @@ impl ClusterResizeSnapshot {
                 && old != new_pos
             {
                 let by = new_pos - old;
-                stage.translate_fit_and_fill(&element, by.to_f64());
+                stage.translate_fit_and_fill(&element, by);
                 if let Some(owed) = element
                     .wl_surface()
                     .and_then(|s| pending_recenter.get_mut(&s.id()))
                 {
-                    owed.target_center += by.to_f64();
+                    owed.target_center += by;
                 }
             }
-            stage.map(element, CanvasLoc::from_i32_compat(new_pos));
+            stage.map(element, new_pos);
         }
 
         if !shifts.is_empty()
-            && let Some(cur) = stage.position_of_i32(primary)
+            && let Some(cur) = stage.position_of(primary)
         {
-            stage.map(primary.clone(), CanvasLoc::from_i32_compat(cur));
+            stage.map(primary.clone(), cur);
         }
         moved
     }
@@ -285,7 +285,7 @@ impl ClusterResizeSnapshot {
 /// canvas offset from the primary. Members may be suspended stand-ins. The
 /// grab converts these into `Send`-safe [`ClusterMember`]s and derives the
 /// `snap_targets` exclude set from them each tick.
-pub type ClusterDragSnapshot = Vec<(StageWindow, Point<i32, Logical>)>;
+pub type ClusterDragSnapshot = Vec<(StageWindow, Point<f64, Logical>)>;
 
 impl DriftWm {
     /// Snap target rects for all windows except `primary` and
@@ -462,7 +462,7 @@ impl DriftWm {
             StageWindow::Suspended(s) => {
                 let chrome = self.suspended_chrome();
                 Some(super::fit::snap_rect_at(
-                    self.stage.position_of_i32(w)?,
+                    self.stage.position_of(w)?,
                     s.size.get(),
                     chrome.bar,
                     chrome.border,
@@ -508,7 +508,7 @@ impl DriftWm {
     pub fn cache_stable_snap_rect(
         &mut self,
         window: &Window,
-        loc: Point<i32, Logical>,
+        loc: CanvasLoc,
         size: Size<i32, Logical>,
     ) {
         let Some(surface) = window.wl_surface() else {
@@ -532,7 +532,7 @@ impl DriftWm {
     pub fn cluster_snapshot_for_drag(
         &self,
         window: &StageWindow,
-        primary_pos: Point<i32, Logical>,
+        primary_pos: CanvasLoc,
     ) -> ClusterDragSnapshot {
         let rects = self.snap_rects_for_layer(window, true);
         let component = driftwm::layout::cluster::cluster_of(window, &rects, self.config.snap_gap);
@@ -542,7 +542,7 @@ impl DriftWm {
             if &m == window {
                 continue;
             }
-            let Some(pos) = self.stage.position_of_i32(&m) else {
+            let Some(pos) = self.stage.position_of(&m) else {
                 continue;
             };
             let offset = pos - primary_pos;
@@ -678,7 +678,7 @@ impl DriftWm {
             if &m == window {
                 continue;
             }
-            let Some(initial_pos) = self.stage.position_of_i32(&m) else {
+            let Some(initial_pos) = self.stage.position_of(&m) else {
                 continue;
             };
             let Some(initial_rect) = rect_of.get(&m).copied() else {
@@ -734,7 +734,7 @@ fn window_snap_rect(
     if !widgets && applied.as_ref().is_some_and(|r| r.is_widget()) {
         return None;
     }
-    let loc = stage.position_of_i32(w)?;
+    let loc = stage.position_of(w)?;
     let size = w.geometry().size;
     let bar = if decorations.contains_key(&DecorationKey::Surface(surface.id())) {
         decoration_config.title_bar_height
@@ -753,12 +753,13 @@ fn window_snap_rect(
 mod tests {
     use std::rc::Rc;
 
+    use driftwm::canvas::CanvasLoc;
     use driftwm::desktop_entry::AppIdentity;
     use driftwm::layout::cluster::Side;
     use driftwm::layout::snap::SnapRect;
     use driftwm::session::Origin;
     use driftwm::stage::Stage;
-    use smithay::utils::{Point, Size};
+    use smithay::utils::Size;
 
     use super::{ClusterMember, ClusterResizeMember, ClusterResizeSnapshot};
     use crate::state::{StageWindow, SuspendedId, SuspendedWindow};
@@ -783,7 +784,7 @@ mod tests {
         let mut snap = ClusterResizeSnapshot::empty();
         snap.members.push(ClusterResizeMember {
             window: ClusterMember::Suspended(SuspendedId(id)),
-            initial_pos: Point::from((0, 0)),
+            initial_pos: CanvasLoc::from((0, 0)),
             initial_rect: SnapRect {
                 x_low: 0.0,
                 x_high: 100.0,

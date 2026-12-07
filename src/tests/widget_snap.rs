@@ -139,7 +139,9 @@ fn a_widget_cluster_carries_movable_widgets_only() {
     f.state()
         .map_window(terminal.clone(), canvas_loc(slot(3)), false);
 
-    let cluster = f.state().cluster_snapshot_for_drag(&panel, slot(1));
+    let cluster = f
+        .state()
+        .cluster_snapshot_for_drag(&panel, canvas_loc(slot(1)));
     assert!(
         cluster.iter().any(|(w, _)| w == &dock),
         "the movable widget flush against the drag rides along with it"
@@ -155,7 +157,9 @@ fn a_widget_cluster_carries_movable_widgets_only() {
 
     // The ordinary window, flush against a widget it cannot cluster with, finds
     // nothing of its own layer to move.
-    let window_cluster = f.state().cluster_snapshot_for_drag(&terminal, slot(3));
+    let window_cluster = f
+        .state()
+        .cluster_snapshot_for_drag(&terminal, canvas_loc(slot(3)));
     assert!(
         window_cluster
             .iter()

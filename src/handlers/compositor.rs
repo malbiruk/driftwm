@@ -8,7 +8,7 @@ use crate::handlers::layer_shell::LayerDestroyedMarker;
 use crate::state::{ClientState, DriftWm, NavZoom, PendingRecenter, StageWindow};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::layer_map_for_output;
-use smithay::utils::{Point, Rectangle, SERIAL_COUNTER};
+use smithay::utils::{Rectangle, SERIAL_COUNTER};
 use smithay::wayland::session_lock::{LockSurfaceConfigure, LockSurfaceData, LockSurfaceState};
 use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState};
 use smithay::{
@@ -402,11 +402,7 @@ impl CompositorHandler for DriftWm {
                         let bar = self.window_ssd_bar(&window);
                         let new_loc =
                             crate::state::frame_loc_for_center(target_center, geo.size, bar);
-                        self.map_window(
-                            window.clone(),
-                            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
-                            false,
-                        );
+                        self.map_window(window.clone(), new_loc, false);
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());
                     }
@@ -1003,18 +999,13 @@ impl DriftWm {
 
         let content_size = window.geometry().size;
         let chrome = self.element_chrome(window);
-        let Some((x, y)) = self.place_adjacent_to(&anchor, window, content_size, chrome) else {
+        let Some(new_loc) = self.place_adjacent_to(&anchor, window, content_size, chrome) else {
             return;
         };
-        let new_loc = Point::from((x, y));
-        if self.stage.position_of_i32(window) == Some(new_loc) {
+        if self.stage.position_of(window) == Some(new_loc) {
             return;
         }
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
-            false,
-        );
+        self.map_window(window.clone(), new_loc, false);
         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
 
         // Recenter only when the reflow pushed the focused window (partly) out

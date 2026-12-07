@@ -1,5 +1,5 @@
 use driftwm::canvas::{
-    MIN_ZOOM_FLOOR, all_windows_bbox, is_origin_visible, snap_zoom, visible_canvas_rect,
+    CanvasLoc, MIN_ZOOM_FLOOR, all_windows_bbox, is_origin_visible, snap_zoom, visible_canvas_rect,
     zoom_anchor_camera, zoom_to_fit,
 };
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -151,7 +151,7 @@ fn zoom_to_fit_single_small_window() {
     // 200x200 window in 1920x1080 viewport, 100 viewport-px padding
     // avail = 1720x880 → zoom_x = 1720/200 = 8.6, zoom_y = 880/200 = 4.4
     // min = 4.4, clamped to MAX_ZOOM (1.0)
-    let bbox = Rectangle::new((0, 0).into(), (200, 200).into());
+    let bbox = Rectangle::<f64, Logical>::new((0.0, 0.0).into(), (200.0, 200.0).into());
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     assert_eq!(zoom_to_fit(bbox, viewport, 100.0), 1.0);
 }
@@ -161,7 +161,7 @@ fn zoom_to_fit_windows_wider_than_viewport() {
     // 4000x200 bbox in 1920x1080, 100 viewport-px padding
     // avail = 1720x880 → zoom_x = 1720/4000 = 0.43, zoom_y = 880/200 = 4.4
     // min = 0.43
-    let bbox = Rectangle::new((0, 0).into(), (4000, 200).into());
+    let bbox = Rectangle::<f64, Logical>::new((0.0, 0.0).into(), (4000.0, 200.0).into());
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     let z = zoom_to_fit(bbox, viewport, 100.0);
     assert!((z - 1720.0 / 4000.0).abs() < 1e-10);
@@ -170,7 +170,7 @@ fn zoom_to_fit_windows_wider_than_viewport() {
 #[test]
 fn zoom_to_fit_clamps_to_min_zoom() {
     // Enormous bbox — zoom_to_fit now goes as low as needed (only floor clamp)
-    let bbox = Rectangle::new((0, 0).into(), (100000, 100000).into());
+    let bbox = Rectangle::<f64, Logical>::new((0.0, 0.0).into(), (100000.0, 100000.0).into());
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     let z = zoom_to_fit(bbox, viewport, 100.0);
     // 880 / 100000 ≈ 0.0088
@@ -182,7 +182,7 @@ fn zoom_to_fit_clamps_to_min_zoom() {
 fn zoom_to_fit_spread_windows() {
     // 3000x2000 bbox in 1920x1080, 100 viewport-px padding
     // avail = 1720x880 → zoom_x ≈ 0.573, zoom_y = 0.44
-    let bbox = Rectangle::new((-500, -500).into(), (3000, 2000).into());
+    let bbox = Rectangle::<f64, Logical>::new((-500.0, -500.0).into(), (3000.0, 2000.0).into());
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     let z = zoom_to_fit(bbox, viewport, 100.0);
     let expected = (880.0 / 2000.0_f64).min(1720.0 / 3000.0);
@@ -200,12 +200,12 @@ fn zoom_to_fit_padding_is_viewport_px_not_canvas_px() {
     // avail = 800x800 → zoom = 800/4000 = 0.2.
     // After zoom, bbox renders at 800 screen px, leaving exactly 100 screen
     // px of gutter on each side — invariant over bbox size.
-    let bbox = Rectangle::new((0, 0).into(), (4000, 4000).into());
+    let bbox = Rectangle::<f64, Logical>::new((0.0, 0.0).into(), (4000.0, 4000.0).into());
     let viewport = Size::<i32, Logical>::from((1000, 1000));
     let z = zoom_to_fit(bbox, viewport, 100.0);
     assert!((z - 0.2).abs() < 1e-10);
     // Verify the gutter is exactly 100 screen px.
-    let rendered = bbox.size.w as f64 * z;
+    let rendered = bbox.size.w * z;
     let gutter = (viewport.w as f64 - rendered) / 2.0;
     assert!((gutter - 100.0).abs() < 1e-9);
 }
@@ -247,32 +247,32 @@ fn all_windows_bbox_empty() {
 #[test]
 fn all_windows_bbox_single_window() {
     let windows = vec![(
-        Point::<i32, Logical>::from((100, 200)),
+        CanvasLoc::from((100, 200)),
         Size::<i32, Logical>::from((300, 400)),
     )];
     let bbox = all_windows_bbox(windows.into_iter()).unwrap();
-    assert_eq!(bbox.loc.x, 100);
-    assert_eq!(bbox.loc.y, 200);
-    assert_eq!(bbox.size.w, 300);
-    assert_eq!(bbox.size.h, 400);
+    assert_eq!(bbox.loc.x, 100.0);
+    assert_eq!(bbox.loc.y, 200.0);
+    assert_eq!(bbox.size.w, 300.0);
+    assert_eq!(bbox.size.h, 400.0);
 }
 
 #[test]
 fn all_windows_bbox_multiple_windows() {
     let windows = vec![
         (
-            Point::<i32, Logical>::from((-100, -200)),
+            CanvasLoc::from((-100, -200)),
             Size::<i32, Logical>::from((200, 200)),
         ),
         (
-            Point::<i32, Logical>::from((500, 300)),
+            CanvasLoc::from((500, 300)),
             Size::<i32, Logical>::from((100, 100)),
         ),
     ];
     let bbox = all_windows_bbox(windows.into_iter()).unwrap();
     // min_x=-100, min_y=-200, max_x=600, max_y=400
-    assert_eq!(bbox.loc.x, -100);
-    assert_eq!(bbox.loc.y, -200);
-    assert_eq!(bbox.size.w, 700);
-    assert_eq!(bbox.size.h, 600);
+    assert_eq!(bbox.loc.x, -100.0);
+    assert_eq!(bbox.loc.y, -200.0);
+    assert_eq!(bbox.size.w, 700.0);
+    assert_eq!(bbox.size.h, 600.0);
 }

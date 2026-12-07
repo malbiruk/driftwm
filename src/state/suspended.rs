@@ -112,15 +112,15 @@ impl DriftWm {
         // other size would answer a question the frame composer never poses.
         let loc = self
             .departing_standin_rect(&element)
-            .map(|r| r.loc.to_i32_round());
+            .map(|r| driftwm::canvas::CanvasLoc::rounded(r.loc));
         if self.backend.is_some()
             && let Some(loc) = loc
-            && self.canvas_rect_drawable(Rectangle::new(loc, s.size.get()))
+            && self.canvas_rect_drawable(Rectangle::new(loc.to_i32_compat(), s.size.get()))
         {
             let focused = self.gated_suspended_focus() == Some(id);
             self.standin_fades.push(crate::render::StandInFade {
                 suspended: s.clone(),
-                loc,
+                loc: loc.to_i32_compat(),
                 launching,
                 focused,
                 shrink: self.config.effects.animation_scale,

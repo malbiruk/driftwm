@@ -26,10 +26,12 @@ use std::time::{Duration, Instant};
 use smithay::desktop::Window;
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use driftwm::canvas::{Chrome, ScreenPos, content_to_rule, rule_to_internal, screen_to_canvas};
+use driftwm::canvas::{
+    CanvasLoc, CanvasRect, Chrome, ScreenPos, content_to_rule, rule_to_internal, screen_to_canvas,
+};
 use driftwm::config::RestoreWindows;
 use driftwm::desktop_entry::AppIdentity;
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope, SessionOutput};
@@ -240,11 +242,7 @@ impl DriftWm {
         *s.relaunch_command.borrow_mut() = entry
             .relaunch_command
             .and_then(|argv| RelaunchCommand::new(argv, entry.relaunch_label));
-        self.map_window(
-            StageWindow::Suspended(s),
-            driftwm::canvas::CanvasLoc::from_i32_compat(loc),
-            false,
-        );
+        self.map_window(StageWindow::Suspended(s), loc, false);
         sid
     }
 
@@ -584,7 +582,7 @@ impl DriftWm {
                 };
                 let (loc, size) = self.live_window_rect(client);
                 let loc = loc + offsets.get(window).copied().unwrap_or_default();
-                let Some(undo) = self.decoration_undo_plan(client, Rectangle::new(loc, size))
+                let Some(undo) = self.decoration_undo_plan(client, CanvasRect::new(loc, size))
                 else {
                     continue;
                 };
@@ -605,7 +603,7 @@ impl DriftWm {
         for (window, saved) in windows.iter().zip(saved_live) {
             let has_focus = focused.as_ref() == Some(window);
             if let Some(s) = window.suspended() {
-                let loc = self.stage.position_of_i32(window).unwrap_or_default() + offset(window);
+                let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
                 let mut entry = suspended_entry(s, loc, self.suspended_chrome());
                 // `pending_focus` is `None` whenever anything holds focus, so
                 // the two sources can never flag two entries.
@@ -736,7 +734,7 @@ impl DriftWm {
         let csd =
             csd.unwrap_or_else(|| client.wl_surface().is_none_or(|s| self.surface_is_csd(&s)));
         let (loc, size) = self.live_window_rect(client);
-        let body = self.standin_body_rect(Rectangle::new(loc + offset, size), csd);
+        let body = self.standin_body_rect(CanvasRect::new(loc + offset, size), csd);
         // Recorded as the frame the stand-in will wear, like a live suspend's.
         let chrome = self.suspended_chrome();
         let frame = chrome.frame_size(body.size);
@@ -762,13 +760,13 @@ impl DriftWm {
     /// The canvas rect a live window restores to. Fullscreen and pinned windows
     /// live in screen space, so use the geometry the stand-in would land at: the
     /// pre-fullscreen saved rect, or the unpin-to-canvas landing.
-    fn live_window_rect(&self, window: &Window) -> (Point<i32, Logical>, Size<i32, Logical>) {
+    fn live_window_rect(&self, window: &Window) -> (CanvasLoc, Size<i32, Logical>) {
         if let Some(output) = window
             .wl_surface()
             .and_then(|s| self.find_fullscreen_output_for_surface(&s))
             && let Some(entry) = self.stage.fullscreen_on(&output.name())
         {
-            return (entry.saved_location.to_i32_compat(), entry.saved_size);
+            return (entry.saved_location, entry.saved_size);
         }
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(output) = self.output_by_name(&site.output)
@@ -777,12 +775,12 @@ impl DriftWm {
                 let os = output_state(&output);
                 (os.camera, os.zoom)
             };
-            let canvas = screen_to_canvas(ScreenPos(site.screen_pos.to_f64()), camera, zoom)
-                .0
-                .to_i32_round();
+            let canvas = CanvasLoc::rounded(
+                screen_to_canvas(ScreenPos(site.screen_pos.to_f64()), camera, zoom).0,
+            );
             return (canvas, window.geometry().size);
         }
-        let loc = self.stage.position_of_i32(window).unwrap_or_default();
+        let loc = self.stage.position_of(window).unwrap_or_default();
         (loc, window.geometry().size)
     }
 
@@ -815,7 +813,7 @@ impl DriftWm {
 
 /// A durable entry for a suspended window at canvas position `loc`, recorded as
 /// the visual frame it wears rather than the body it stores.
-fn suspended_entry(s: &SuspendedWindow, loc: Point<i32, Logical>, chrome: Chrome) -> SessionEntry {
+fn suspended_entry(s: &SuspendedWindow, loc: CanvasLoc, chrome: Chrome) -> SessionEntry {
     // A stand-in can outgrow its ceiling after the clamp (a snap past it, a
     // reload that thickened the chrome), and restore drops an entry past it.
     let max = crate::grabs::SizeConstraints::for_suspended(chrome).max;

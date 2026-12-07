@@ -923,7 +923,10 @@ impl DriftWm {
         // Moving re-anchors the element, invalidating any fill restore point.
         self.stage.clear_fill(element);
         let members = if cluster {
-            self.cluster_snapshot_for_drag(element, initial)
+            self.cluster_snapshot_for_drag(
+                element,
+                driftwm::canvas::CanvasLoc::from_i32_compat(initial),
+            )
         } else {
             Vec::new()
         };

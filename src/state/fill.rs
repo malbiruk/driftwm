@@ -17,7 +17,7 @@ use driftwm::stage::FillSaved;
 /// around it, or `None` when filling is a no-op (already fills the space, or the
 /// window sits entirely outside the usable area).
 struct FillGeometry {
-    new_loc: Point<i32, Logical>,
+    new_loc: CanvasLoc,
     new_size: Size<i32, Logical>,
     /// The filled window's own rect.
     frame: SnapRect,
@@ -85,7 +85,7 @@ impl DriftWm {
         // reports the viewport — a seed already spanning the whole usable area
         // with nothing to grow into.
         let cur_size = super::configured_window_size(window);
-        let cur_loc = self.stage.position_of_i32(window)?;
+        let cur_loc = self.stage.position_of(window)?;
         let current = super::fit::snap_rect_at(cur_loc, cur_size, bar, bw);
         let inflate = |v: i32, extra: i32| -> f64 { if v > 0 { (v + extra) as f64 } else { 0.0 } };
         let constraints = SizeConstraints::for_window(window);
@@ -117,10 +117,7 @@ impl DriftWm {
             ((filled.x_high - filled.x_low - 2.0 * bw).round() as i32).max(1),
             ((filled.y_high - filled.y_low - 2.0 * bw - bar).round() as i32).max(1),
         ));
-        let new_loc = Point::from((
-            (filled.x_low + bw).round() as i32,
-            (filled.y_low + bar + bw).round() as i32,
-        ));
+        let new_loc = CanvasLoc::rounded(Point::from((filled.x_low + bw, filled.y_low + bar + bw)));
 
         // No-op: the window already fills its free space. Return without
         // committing so `fill_window` won't record a restore point. Compared
@@ -169,7 +166,7 @@ impl DriftWm {
         let saved_size = pre_fit_size
             .or_else(|| self.stage.restore_size(window))
             .unwrap_or_else(|| window.geometry().size);
-        let Some(saved_pos) = self.stage.position_of_i32(window) else {
+        let Some(saved_pos) = self.stage.position_of(window) else {
             return;
         };
         // The pre-fit size against the fit rect's top-left describes no rect the
@@ -193,15 +190,15 @@ impl DriftWm {
 
         self.animate_window_geometry(window, new_size, None);
         self.send_size_configure(window, new_size);
-        self.map_window(window.clone(), CanvasLoc::from_i32_compat(new_loc), false);
+        self.map_window(window.clone(), new_loc, false);
         self.stage.set_fill(
             window,
             FillSaved {
-                pre_fill_position: CanvasLoc::from_i32_compat(saved_pos),
+                pre_fill_position: saved_pos,
                 pre_fill_size: saved_size,
                 viewport_bounds,
                 viewport_output,
-                filled_at: CanvasLoc::from_i32_compat(new_loc),
+                filled_at: new_loc,
             },
         );
         // The fill above inherited the pre-fit size as its own restore point and
@@ -234,8 +231,7 @@ impl DriftWm {
         // Visual center of the saved geometry; the settle completion re-derives
         // the loc from it via `frame_loc_for_center`.
         let bar = self.window_ssd_bar(window) as f64;
-        let target_center =
-            super::visual_frame_center(pre_fill_position.to_i32_compat(), pre_fill_size, bar);
+        let target_center = super::visual_frame_center(pre_fill_position, pre_fill_size, bar);
 
         self.animate_window_geometry(window, pre_fill_size, None);
         self.send_size_configure(window, pre_fill_size);
@@ -247,7 +243,7 @@ impl DriftWm {
         // `fill_window` cached is stale, so refresh.
         self.establish_exit_placement(
             &StageWindow::Client(window.clone()),
-            pre_fill_position.to_i32_compat(),
+            pre_fill_position,
             pre_fill_size,
             target_center,
             true,
@@ -297,7 +293,7 @@ impl DriftWm {
         // vacated. Position only: a client that resizes itself
         // keeps its fill view, since the restored camera still frames the same
         // canvas region.
-        if self.stage.position_of_i32(window) != Some(saved.filled_at.to_i32_compat()) {
+        if self.stage.position_of(window) != Some(saved.filled_at) {
             return None;
         }
 

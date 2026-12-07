@@ -508,7 +508,7 @@ fn focus_reaches_canvas_content_in_pick_mode() {
     // The rule position is Y-up/window-centered; read the resolved canvas
     // top-left and aim at the widget's center (size 200×150).
     let cl_pos = f.state().canvas_layers[0].position.unwrap();
-    let canvas = pt(cl_pos.x as f64 + 100.0, cl_pos.y as f64 + 75.0);
+    let canvas = pt(cl_pos.x() + 100.0, cl_pos.y() + 75.0);
     let camera = f.state().camera();
     let zoom = f.state().zoom();
     let screen = canvas_to_screen(CanvasPos(canvas), camera, zoom).0;
@@ -733,7 +733,7 @@ fn scroll_fallback_gate_hits_windows_not_widgets() {
     let cl_pos = f.state().canvas_layers[0].position.unwrap();
     assert!(
         f.state()
-            .pick_target_under(pt(cl_pos.x as f64 + 100.0, cl_pos.y as f64 + 75.0))
+            .pick_target_under(pt(cl_pos.x() + 100.0, cl_pos.y() + 75.0))
             .is_none(),
         "a canvas widget is not a scroll-fallback target"
     );

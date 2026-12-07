@@ -22,11 +22,11 @@ use driftwm::layout::snap::SnapState;
 /// Convert a drag snapshot's `StageWindow` members into the `Send`-safe handles
 /// a grab holds across ticks.
 fn to_cluster_members(
-    members: Vec<(StageWindow, Point<i32, Logical>)>,
+    members: Vec<(StageWindow, Point<f64, Logical>)>,
 ) -> Vec<(ClusterMember, Point<i32, Logical>)> {
     members
         .into_iter()
-        .map(|(w, offset)| (ClusterMember::from_element(&w), offset))
+        .map(|(w, offset)| (ClusterMember::from_element(&w), offset.to_i32_round()))
         .collect()
 }
 
@@ -90,7 +90,7 @@ impl MoveGrab {
         target: impl Into<ClusterMember>,
         initial_window_location: Point<i32, Logical>,
         output: Output,
-        cluster_members: Vec<(StageWindow, Point<i32, Logical>)>,
+        cluster_members: Vec<(StageWindow, Point<f64, Logical>)>,
     ) -> Self {
         Self {
             start_canvas: start_data.location,
@@ -119,7 +119,7 @@ impl MoveGrab {
         initial_window_location: Point<i32, Logical>,
         output: Output,
         slots: usize,
-        cluster_members: Vec<(StageWindow, Point<i32, Logical>)>,
+        cluster_members: Vec<(StageWindow, Point<f64, Logical>)>,
     ) -> Self {
         let start_data = GrabStartData {
             focus: None,

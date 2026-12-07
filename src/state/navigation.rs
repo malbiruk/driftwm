@@ -280,7 +280,7 @@ impl DriftWm {
     /// as committed, the way the park measures it, so a window riding an
     /// unacked configure lands where it is about to be.
     fn reveal_frame(&self, element: &StageWindow) -> Option<SnapRect> {
-        let loc = self.stage.position_of_i32(element)?;
+        let loc = self.stage.position_of(element)?;
         let chrome = self.element_chrome(element);
         let size = match element {
             StageWindow::Client(w) => super::configured_window_size(w),
@@ -375,7 +375,7 @@ impl DriftWm {
                 // An element off the stage has no canvas point to aim at, and the origin
                 // is not a stand-in for one — the adopt's compound remove + replace
                 // leaves a window there for the length of two statements.
-                let Some(window_loc) = self.stage.position_of_i32(window) else {
+                let Some(window_loc) = self.stage.position_of(window) else {
                     return;
                 };
                 // Configured, not committed: the align point is size-derived, so a
@@ -384,8 +384,8 @@ impl DriftWm {
                 let window_size = super::configured_window_size(window);
                 let window_center = self.window_visual_center(window).unwrap_or_else(|| {
                     Point::from((
-                        window_loc.x as f64 + window_size.w as f64 / 2.0,
-                        window_loc.y as f64 + window_size.h as f64 / 2.0,
+                        window_loc.x() + window_size.w as f64 / 2.0,
+                        window_loc.y() + window_size.h as f64 / 2.0,
                     ))
                 });
                 let align = self.align_point_on(
@@ -756,7 +756,7 @@ impl DriftWm {
                 .windows()
                 .filter(|w| self.is_canvas_window(*w))
                 .map(|w| {
-                    let loc = self.stage.position_of_i32(w).unwrap_or_default();
+                    let loc = self.stage.position_of(w).unwrap_or_default();
                     let size = w.geometry().size;
                     (loc, size)
                 }),
@@ -904,7 +904,7 @@ impl DriftWm {
     /// for a live window or a stand-in; equals `window_visual_center` for a
     /// client (both share `visual_frame_center`).
     pub fn nav_center(&self, w: &super::StageWindow) -> Point<f64, Logical> {
-        let loc = self.stage.position_of_i32(w).unwrap_or_default();
+        let loc = self.stage.position_of(w).unwrap_or_default();
         let size = w.geometry().size;
         let bar = self.window_ssd_bar(w) as f64;
         super::visual_frame_center(loc, size, bar)
@@ -919,7 +919,7 @@ impl DriftWm {
         origin: Point<f64, Logical>,
         w: &super::StageWindow,
     ) -> Point<f64, Logical> {
-        let loc = self.stage.position_of_i32(w).unwrap_or_default();
+        let loc = self.stage.position_of(w).unwrap_or_default();
         closest_point_on_rect(origin, loc, w.geometry().size)
     }
 

@@ -568,7 +568,7 @@ fn move_to_snap_nudging_mid_zoom_never_carries_a_too_big_window_past_the_line() 
 }
 
 /// `nudge_step` takes any non-negative `i32`, so the nudged position has to
-/// saturate rather than wrap.
+/// land the whole step away, past the `i32` range, rather than wrap.
 #[test]
 fn a_pathological_nudge_step_does_not_overflow_move_to_snap() {
     let mut f = Fixture::with_config(config("[navigation]\nnudge_step = 2147483647\n"));
@@ -580,9 +580,10 @@ fn a_pathological_nudge_step_does_not_overflow_move_to_snap() {
 
     act(&mut f, Action::MoveToSnap(Direction::Right));
     act(&mut f, Action::MoveToSnap(Direction::Up));
+    let landed = f.state().stage.position_of(&a).unwrap();
     assert_eq!(
-        window_position(&mut f, &a),
-        Point::from((i32::MAX, i32::MIN))
+        (landed.x(), landed.y()),
+        (100.0 + f64::from(i32::MAX), -100.0 - f64::from(i32::MAX))
     );
 }
 

@@ -153,7 +153,7 @@ fn unpin_at_zoom_one_under_a_fractional_camera_leaves_the_next_move_unchased() {
         camera.x.fract() != 0.0 && camera.y.fract() != 0.0,
         "setup: the camera is fractional on both axes"
     );
-    let before_move = f.state().stage.position_of_i32(&window).unwrap();
+    let before_move = f.state().stage.position_of(&window).unwrap();
 
     assert_eq!(pin(&mut f, None, Some(false)), Ok(Response::Pin(false)));
     let moved = dispatch(
@@ -172,7 +172,7 @@ fn unpin_at_zoom_one_under_a_fractional_camera_leaves_the_next_move_unchased() {
     );
     let size = window.geometry().size;
     let chrome = f.state().element_chrome(&window);
-    let after_move = f.state().stage.position_of_i32(&window).unwrap();
+    let after_move = f.state().stage.position_of(&window).unwrap();
     assert_ne!(after_move, before_move, "the move took effect");
     assert_eq!(
         after_move,
@@ -238,7 +238,7 @@ fn the_pin_seed_is_the_in_flight_visual_not_the_settled_rect() {
     let (mut f, _output, _client, window, eid) = setup(0.5);
     f.state().map_window(window.clone(), (900, 300), false);
     f.state()
-        .animate_window_move_from(&window, Point::from((0, 0)), None);
+        .animate_window_move_from(&window, driftwm::canvas::CanvasLoc::from((0, 0)), None);
     f.state()
         .tick_window_animations(std::time::Duration::from_millis(16));
     let in_flight = visual_rect(&mut f, eid);

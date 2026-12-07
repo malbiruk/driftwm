@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
 use smithay::desktop::Window;
-use smithay::utils::{Logical, Size};
+use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use driftwm::canvas::Chrome;
+use driftwm::canvas::{CanvasLoc, Chrome};
 
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
 
@@ -16,7 +16,7 @@ impl DriftWm {
         &self,
         window_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<(i32, i32)> {
+    ) -> Option<CanvasLoc> {
         // A locked session keeps *screen* coords in `current_location` (see
         // `SessionLockHandler::lock`), which read as canvas would spawn the
         // window at a position nobody pointed at. Fall back to centering.
@@ -54,7 +54,7 @@ impl DriftWm {
         let x = raw_x.clamp(cx_min + bw, max_x);
         let y = raw_y.clamp(cy_min + bar_f + bw, max_y);
 
-        Some((x.round() as i32, y.round() as i32))
+        Some(CanvasLoc::rounded(Point::from((x, y))))
     }
 
     /// Spawn pos for `window_placement = "center"`: center the visual frame on
@@ -64,7 +64,7 @@ impl DriftWm {
         &self,
         size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> (i32, i32) {
+    ) -> CanvasLoc {
         let output = self
             .active_output()
             .filter(|o| self.space.output_geometry(o).is_some());
@@ -87,11 +87,12 @@ impl DriftWm {
             let bar_f = chrome.bar as f64;
             let cam = self.camera();
             let z = self.zoom();
-            let cx = (cam.x + align.x / z).round() as i32 - size.w / 2;
-            let cy = (cam.y + bar_f / 2.0 + align.y / z).round() as i32 - size.h / 2;
-            (cx, cy)
+            CanvasLoc::rounded(Point::from((
+                cam.x + align.x / z,
+                cam.y + bar_f / 2.0 + align.y / z,
+            ))) - Point::from((size.w / 2, size.h / 2))
         } else {
-            (0, 0)
+            CanvasLoc::default()
         }
     }
 
@@ -119,7 +120,7 @@ impl DriftWm {
         anchor: Option<&StageWindow>,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<(i32, i32)> {
+    ) -> Option<CanvasLoc> {
         let usable = anchor.filter(|a| {
             self.is_canvas_window(*a)
                 && self.window_visible_at_least(*a, AUTO_PLACE_CLUSTER_THRESHOLD)
@@ -193,7 +194,7 @@ impl DriftWm {
         placing: &Window,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<(i32, i32)> {
+    ) -> Option<CanvasLoc> {
         placing.wl_surface()?;
 
         // Widgets sit visually below windows (wallpaper-like) — neither
@@ -217,7 +218,7 @@ impl DriftWm {
             if widget || is_fs || self.is_pinned(w) || self.hidden_by_deferred_adopt(w) {
                 continue;
             }
-            let Some(loc) = self.stage.position_of_i32(w) else {
+            let Some(loc) = self.stage.position_of(w) else {
                 continue;
             };
             let size = w.geometry().size;
@@ -225,8 +226,8 @@ impl DriftWm {
             let bw = self.element_border_width(w) as f64;
             let idx = rects.len();
             rects.push(driftwm::layout::auto_placement::Rect {
-                x: loc.x as f64 - bw,
-                y: (loc.y - b) as f64 - bw,
+                x: loc.x() - bw,
+                y: loc.y() - b as f64 - bw,
                 w: size.w as f64 + 2.0 * bw,
                 h: (size.h + b) as f64 + 2.0 * bw,
             });
@@ -257,8 +258,7 @@ impl DriftWm {
 
         // place_auto returns frame top-left (outside border, above title bar);
         // shift inward to content top-left.
-        let content = chrome.content_loc((pos.0.round() as i32, pos.1.round() as i32).into());
-        Some((content.x, content.y))
+        Some(chrome.content_loc(CanvasLoc::rounded(Point::from(pos))))
     }
 
     /// Placement for a new window that would otherwise land on top of a
@@ -275,7 +275,7 @@ impl DriftWm {
         anchor: Option<&StageWindow>,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-    ) -> Option<(i32, i32)> {
+    ) -> Option<CanvasLoc> {
         // The fullscreen window to tuck behind: the map-time focus anchor when
         // it is itself fullscreen (auto/center/cursor all snapshot it), else the
         // active output's fullscreen window. The fallback covers a no-anchor map
@@ -300,8 +300,8 @@ impl DriftWm {
             .map_or(0, |s| self.window_border_width(&s)) as f64;
         let fs_bar = self.window_ssd_bar(&fs.window);
         let anchor_rect = driftwm::layout::auto_placement::Rect {
-            x: fs.saved_location.to_i32_compat().x as f64 - fs_bw,
-            y: (fs.saved_location.to_i32_compat().y - fs_bar) as f64 - fs_bw,
+            x: fs.saved_location.x() - fs_bw,
+            y: fs.saved_location.y() - fs_bar as f64 - fs_bw,
             w: fs.saved_size.w as f64 + 2.0 * fs_bw,
             h: (fs.saved_size.h + fs_bar) as f64 + 2.0 * fs_bw,
         };
@@ -321,7 +321,7 @@ impl DriftWm {
             if widget || self.is_window_fullscreen(w) || self.is_pinned(w) {
                 continue;
             }
-            let Some(loc) = self.stage.position_of_i32(w) else {
+            let Some(loc) = self.stage.position_of(w) else {
                 continue;
             };
             let size = w.geometry().size;
@@ -329,8 +329,8 @@ impl DriftWm {
             let bw = self.element_border_width(w) as f64;
             let idx = rects.len();
             rects.push(driftwm::layout::auto_placement::Rect {
-                x: loc.x as f64 - bw,
-                y: (loc.y - b) as f64 - bw,
+                x: loc.x() - bw,
+                y: loc.y() - b as f64 - bw,
                 w: size.w as f64 + 2.0 * bw,
                 h: (size.h + b) as f64 + 2.0 * bw,
             });
@@ -356,36 +356,30 @@ impl DriftWm {
             vc,
             self.config.snap_gap,
         ) {
-            let content = chrome.content_loc((pos.0.round() as i32, pos.1.round() as i32).into());
-            return Some((content.x, content.y));
+            return Some(chrome.content_loc(CanvasLoc::rounded(Point::from(pos))));
         }
 
         // No adjacent slot: park it just below the fullscreen window's saved
         // home so it doesn't overlap where that window restores to on exit.
         let gap = self.config.snap_gap.round() as i32;
-        Some((
-            fs.saved_location.to_i32_compat().x,
-            fs.saved_location.to_i32_compat().y + fs.saved_size.h + gap,
-        ))
+        Some(fs.saved_location + Point::from((0, fs.saved_size.h + gap)))
     }
 
     /// Walk a spawn position in title-bar-sized diagonal steps until it
     /// doesn't sit on top of an existing window.
-    pub fn cascade_position(&self, mut pos: (i32, i32), skip: &Window) -> (i32, i32) {
+    pub fn cascade_position(&self, mut pos: CanvasLoc, skip: &Window) -> CanvasLoc {
         let step = self.config.decorations.title_bar_height;
         loop {
             let dominated = self.stage.windows().any(|w| {
                 w != skip
-                    && self
-                        .stage
-                        .position_of_i32(w)
-                        .is_some_and(|loc| (loc.x - pos.0).abs() <= 2 && (loc.y - pos.1).abs() <= 2)
+                    && self.stage.position_of(w).is_some_and(|loc| {
+                        (loc.x() - pos.x()).abs() <= 2.0 && (loc.y() - pos.y()).abs() <= 2.0
+                    })
             });
             if !dominated {
                 break pos;
             }
-            pos.0 += step;
-            pos.1 += step;
+            pos += Point::from((step, step));
         }
     }
 }

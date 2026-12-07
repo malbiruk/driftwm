@@ -632,7 +632,7 @@ impl DriftWm {
             let size = crate::state::configured_window_size(&window);
             let bar = self.window_ssd_bar(&window);
             Rectangle::new(
-                crate::state::frame_loc_for_center(owed.target_center, size, bar),
+                crate::state::frame_loc_for_center(owed.target_center, size, bar).to_i32_compat(),
                 size,
             )
         } else {

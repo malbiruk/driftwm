@@ -3336,7 +3336,7 @@ fn owe_a_fill_exit_recenter(
 /// up here as a half-bar offset instead of cancelling out. Exact for the even
 /// sizes used below; an odd one would part company with the settle by the
 /// truncation `map_window_to_rule_point` documents.
-fn rule_point_loc(x: i32, y: i32, size: Size<i32, Logical>, chrome: Chrome) -> Point<i32, Logical> {
+fn rule_point_loc(x: i32, y: i32, size: Size<i32, Logical>, chrome: Chrome) -> CanvasLoc {
     driftwm::canvas::rule_to_content(x, y, size, chrome)
 }
 
@@ -3390,7 +3390,7 @@ fn ipc_move_mid_fullscreen_exit_settle_lands_where_asked() {
     );
     assert!(matches!(reply, Ok(Response::Position { x: 1000, y: -500 })));
     assert_eq!(
-        f.state().stage.position_of_i32(&a),
+        f.state().stage.position_of(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3415,7 +3415,7 @@ fn ipc_move_mid_fullscreen_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of_i32(&a),
+        f.state().stage.position_of(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3463,7 +3463,7 @@ fn ipc_move_after_a_client_chosen_settle_uses_committed_size() {
     assert!(matches!(reply, Ok(Response::Position { x: 1000, y: -500 })));
 
     assert_eq!(
-        f.state().stage.position_of_i32(&a),
+        f.state().stage.position_of(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3511,13 +3511,13 @@ fn ipc_move_mid_settle_lands_where_asked_with_ssd() {
         "the settle used the same bar this test read"
     );
     let expected = rule_point_loc(1000, -500, Size::from((700, 500)), chrome);
-    let landed = f.state().stage.position_of_i32(&a).unwrap();
-    assert_eq!(landed.x, expected.x);
+    let landed = f.state().stage.position_of(&a).unwrap();
+    assert_eq!(landed.x(), expected.x());
     // The frame is 525 tall here, so its center sits on a half pixel and the
     // settle's truncation can land one above the direct map — the residual
     // `map_window_to_rule_point` documents. Dropping the bar would be twelve.
     assert!(
-        (landed.y - expected.y).abs() <= 1,
+        (landed.y() - expected.y()).abs() <= 1.0,
         "landed {landed:?}, the direct map says {expected:?}"
     );
 }
@@ -3555,7 +3555,7 @@ fn move_to_bookmark_mid_fit_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of_i32(&a),
+        f.state().stage.position_of(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3598,7 +3598,7 @@ fn move_to_bookmark_mid_fill_exit_settle_lands_where_asked() {
         "the settle consumed the re-aimed recenter"
     );
     assert_eq!(
-        f.state().stage.position_of_i32(&a),
+        f.state().stage.position_of(&a),
         Some(rule_point_loc(
             1000,
             -500,
@@ -3739,7 +3739,7 @@ fn ipc_move_refuses_a_window_that_is_not_placed_yet() {
     ));
     let early = window_by_app_id(&mut f, "early").unwrap();
     assert_eq!(
-        f.state().stage.position_of_i32(&early),
+        f.state().stage.position_of(&early),
         Some(rule_point_loc(
             640,
             480,

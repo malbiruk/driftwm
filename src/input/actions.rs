@@ -239,7 +239,11 @@ impl DriftWm {
                         (ux * step as f64).round() as i32,
                         (uy * step as f64).round() as i32,
                     );
-                    self.keyboard_move_element(&element, loc, loc + Point::from(offset));
+                    self.keyboard_move_element(
+                        &element,
+                        CanvasLoc::from_i32_compat(loc),
+                        CanvasLoc::from_i32_compat(loc + Point::from(offset)),
+                    );
                 }
             }
             Action::MoveToSnap(dir) => self.move_to_snap_focused(dir),
@@ -467,8 +471,7 @@ impl DriftWm {
                         let element = StageWindow::Suspended(s.clone());
                         let loc =
                             canvas::rule_to_content(rx, ry, s.size.get(), self.suspended_chrome());
-                        self.stage
-                            .set_position(&element, CanvasLoc::from_i32_compat(loc));
+                        self.stage.set_position(&element, loc);
                         self.session_store_mark_dirty();
                     }
                     None => {}
@@ -498,17 +501,18 @@ impl DriftWm {
                         .windows()
                         .filter(|w| self.is_canvas_window(*w))
                         .map(|w| {
-                            let loc = self.stage.position_of_i32(w).unwrap_or_default();
+                            let loc = self.stage.position_of(w).unwrap_or_default();
                             let size = w.geometry().size;
                             (loc, size)
                         });
-                    let anchors = self
-                        .config
-                        .nav_anchors
-                        .iter()
-                        .map(|p| (Point::from((p.x as i32, p.y as i32)), Size::from((0, 0))));
+                    let anchors = self.config.nav_anchors.iter().map(|p| {
+                        (
+                            CanvasLoc::from_i32_compat(Point::from((p.x as i32, p.y as i32))),
+                            Size::from((0, 0)),
+                        )
+                    });
                     if let Some(bbox) = canvas::all_windows_bbox(windows.chain(anchors)) {
-                        self.fit_to_bbox(bbox);
+                        self.fit_to_bbox(canvas::rect_i32_compat(bbox));
                     }
                 }
             }
@@ -534,12 +538,12 @@ impl DriftWm {
                         .windows()
                         .filter(|w| cluster.contains(*w))
                         .map(|w| {
-                            let loc = self.stage.position_of_i32(w).unwrap_or_default();
+                            let loc = self.stage.position_of(w).unwrap_or_default();
                             let size = w.geometry().size;
                             (loc, size)
                         });
                     if let Some(bbox) = canvas::all_windows_bbox(members) {
-                        self.fit_to_bbox(bbox);
+                        self.fit_to_bbox(canvas::rect_i32_compat(bbox));
                     }
                 }
             }
@@ -871,7 +875,8 @@ impl DriftWm {
         self.user_moved_camera();
         let usable = self.get_usable_area();
         let vc = self.usable_center_screen();
-        let fit_zoom = canvas::zoom_to_fit(bbox, usable.size, self.config.zoom_fit_padding);
+        let fit_zoom =
+            canvas::zoom_to_fit(bbox.to_f64(), usable.size, self.config.zoom_fit_padding);
         let bbox_cx = bbox.loc.x as f64 + bbox.size.w as f64 / 2.0;
         let bbox_cy = bbox.loc.y as f64 + bbox.size.h as f64 / 2.0;
         let new_camera: Point<f64, smithay::utils::Logical> =

@@ -14,6 +14,7 @@ use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use super::{DriftWm, PendingRecenter, StageWindow};
+use driftwm::canvas::CanvasLoc;
 
 impl DriftWm {
     /// Discard a recenter this window still owes from a fullscreen/fit/fill
@@ -47,7 +48,7 @@ impl DriftWm {
     /// Residual error against the location a same-size direct move would pick is
     /// up to a pixel per axis, and a whole one in half the cases that have any:
     /// an odd *frame* dimension (content plus the bar, on y) leaves a ½ in the
-    /// settle's intermediate, and `as i32` truncates toward zero rather than
+    /// settle's intermediate, and the settle truncates toward zero rather than
     /// down, so the half is lost where that intermediate is positive (a positive
     /// `x`, a negative rule `y`) and kept where it is negative.
     ///
@@ -79,9 +80,7 @@ impl DriftWm {
         let chrome = self.element_chrome(window);
         self.map_window(
             window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(driftwm::canvas::rule_to_content(
-                x, y, size, chrome,
-            )),
+            driftwm::canvas::rule_to_content(x, y, size, chrome),
             activate,
         );
 
@@ -112,7 +111,7 @@ impl DriftWm {
     pub(crate) fn establish_exit_placement(
         &mut self,
         window: &StageWindow,
-        map_loc: Point<i32, Logical>,
+        map_loc: CanvasLoc,
         saved_size: Size<i32, Logical>,
         target_center: Point<f64, Logical>,
         refresh_snap_rect: bool,
@@ -125,11 +124,7 @@ impl DriftWm {
         // the settle early against a stale footprint.
         let pre_exit_size = window.geometry().size;
 
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(map_loc),
-            false,
-        );
+        self.map_window(window.clone(), map_loc, false);
 
         if saved_size == pre_exit_size {
             // The exit configure re-sends the size the client already has, so no

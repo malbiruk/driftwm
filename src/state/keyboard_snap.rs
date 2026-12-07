@@ -4,9 +4,10 @@
 
 use std::collections::HashSet;
 
-use smithay::utils::{Logical, Point};
+use smithay::utils::Point;
 
 use super::{DriftWm, MinimalPan, NavZoom, StageWindow};
+use driftwm::canvas::CanvasLoc;
 use driftwm::config::Direction;
 use driftwm::layout::snap::{self, SnapRect, StopQuery};
 
@@ -23,7 +24,7 @@ impl DriftWm {
         let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e)) else {
             return;
         };
-        let Some(loc) = self.stage.position_of_i32(&element) else {
+        let Some(loc) = self.stage.position_of(&element) else {
             return;
         };
 
@@ -48,8 +49,12 @@ impl DriftWm {
         let new_loc = match stop {
             // The stop places the visual frame; the stage holds the content
             // top-left, one border in and the bar down from it.
-            Some(origin) if horizontal => Point::from((origin as i32 + bw, loc.y)),
-            Some(origin) => Point::from((loc.x, origin as i32 + bar + bw)),
+            Some(origin) if horizontal => {
+                CanvasLoc::truncated(Point::from((origin, loc.y()))) + Point::from((bw, 0))
+            }
+            Some(origin) => {
+                CanvasLoc::truncated(Point::from((loc.x(), origin))) + Point::from((0, bar + bw))
+            }
             // No clear stop means no window ahead in the perpendicular span:
             // the one reaching furthest that way would offer a clear far dock.
             // So the nudge can't land on a window either.
@@ -60,9 +65,9 @@ impl DriftWm {
                 }
                 let step = if forward { step } else { -step };
                 if horizontal {
-                    Point::from((loc.x.saturating_add(step), loc.y))
+                    loc + Point::from((step, 0))
                 } else {
-                    Point::from((loc.x, loc.y.saturating_add(step)))
+                    loc + Point::from((0, step))
                 }
             }
         };
@@ -97,16 +102,12 @@ impl DriftWm {
     pub(crate) fn keyboard_move_element(
         &mut self,
         element: &StageWindow,
-        from: Point<i32, Logical>,
-        to: Point<i32, Logical>,
+        from: CanvasLoc,
+        to: CanvasLoc,
     ) {
         self.stage.clear_fill(element);
         self.drop_owed_recenter(element);
-        self.map_window(
-            element.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(to),
-            false,
-        );
+        self.map_window(element.clone(), to, false);
         self.animate_element_move_from(element, from, None);
         self.session_store_mark_dirty();
     }
@@ -119,12 +120,9 @@ impl DriftWm {
         if step == 0 {
             return 0;
         }
-        let center = self.stage.position_of_i32(element).map(|loc| {
+        let center = self.stage.position_of(element).map(|loc| {
             let size = self.placed_element_size(element);
-            Point::from((
-                loc.x.saturating_add(size.w / 2),
-                loc.y.saturating_add(size.h / 2),
-            ))
+            loc + Point::from((size.w / 2, size.h / 2))
         });
         let active = self.active_output().filter(|output| {
             let (camera, zoom) = self.landing_view_on(output);
@@ -133,7 +131,7 @@ impl DriftWm {
                 super::output_logical_size(output),
                 zoom,
             );
-            center.is_some_and(|c| view.contains(c))
+            center.is_some_and(|c| view.contains(c.to_i32_compat()))
         });
         let zoom = active
             .or_else(|| self.output_for_window(element))

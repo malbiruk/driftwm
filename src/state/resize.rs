@@ -18,7 +18,7 @@ use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 
 use super::{DriftWm, StageWindow};
 use crate::grabs::{ResizeState, SizeConstraints};
-use driftwm::canvas::Chrome;
+use driftwm::canvas::{CanvasLoc, Chrome};
 use driftwm::config::Direction;
 
 /// A size a non-interactive resize asked a client for, and the committed sizes
@@ -44,7 +44,7 @@ pub(crate) struct PendingResize {
 /// The placement a step promised, kept until the next step can check it against
 /// what the client actually committed.
 struct StepPlacement {
-    placed: Point<i32, Logical>,
+    placed: CanvasLoc,
     /// Per axis, whether the step moved the low edge — the only case where the
     /// position has to absorb what the client did with the size.
     moved_low: (bool, bool),
@@ -82,7 +82,7 @@ impl PendingResize {
 /// sits once the part of the last step's placement the client refused is taken
 /// back, and the size that placement assumes.
 pub(super) struct StepStart {
-    pub(super) loc: Point<i32, Logical>,
+    pub(super) loc: CanvasLoc,
     pub(super) size: Size<i32, Logical>,
 }
 
@@ -244,7 +244,7 @@ impl DriftWm {
         &mut self,
         element: &StageWindow,
         size: Size<i32, Logical>,
-        loc: Point<i32, Logical>,
+        loc: CanvasLoc,
         raise: bool,
         step_axes: Option<(bool, bool)>,
     ) {
@@ -257,7 +257,7 @@ impl DriftWm {
             Some(_) => self.placed_element_size(element),
             None => self.requested_element_size(element),
         };
-        if size == previous && self.stage.position_of_i32(element) == Some(loc) {
+        if size == previous && self.stage.position_of(element) == Some(loc) {
             return;
         }
 
@@ -287,14 +287,9 @@ impl DriftWm {
         }
 
         if raise {
-            self.map_window(
-                element.clone(),
-                driftwm::canvas::CanvasLoc::from_i32_compat(loc),
-                false,
-            );
+            self.map_window(element.clone(), loc, false);
         } else {
-            self.stage
-                .set_position(element, driftwm::canvas::CanvasLoc::from_i32_compat(loc));
+            self.stage.set_position(element, loc);
         }
 
         match element {
@@ -413,21 +408,12 @@ impl DriftWm {
             if dh == 0 { current.h } else { clamped.1 },
         ));
         // Only an axis whose low edge is the named one moves the position, and it
-        // absorbs the whole granted delta. Saturating, because an unconstrained
-        // client granted a pathological `resize_step` shifts by nearly the whole
-        // `i32` range from a canvas position that can already be anywhere in it.
-        let loc = Point::from((
-            if ux < 0.0 {
-                loc.x.saturating_sub(size.w - current.w)
-            } else {
-                loc.x
-            },
-            if uy < 0.0 {
-                loc.y.saturating_sub(size.h - current.h)
-            } else {
-                loc.y
-            },
-        ));
+        // absorbs the whole granted delta.
+        let loc = loc
+            - Point::from((
+                if ux < 0.0 { size.w - current.w } else { 0 },
+                if uy < 0.0 { size.h - current.h } else { 0 },
+            ));
         self.resize_element_to(element, size, loc, true, Some((ux < 0.0, uy < 0.0)));
     }
 
@@ -459,7 +445,7 @@ impl DriftWm {
     /// it and its size still reads as an answer to what it was asked for.
     /// Anything else — a nudge, a drag, a self-resize — voids it.
     fn step_start_rect(&self, element: &StageWindow) -> Option<StepStart> {
-        let loc = self.stage.position_of_i32(element)?;
+        let loc = self.stage.position_of(element)?;
         let size = self.placed_element_size(element);
         // Nothing of ours outstanding: a stand-in, or a size some other path
         // configured, which owns its own placement.
@@ -473,18 +459,20 @@ impl DriftWm {
             return Some(StepStart { loc, size });
         };
         let loc = match &record.step {
-            Some(step) if record.is_live(window) && loc == step.placed => Point::from((
-                if step.moved_low.0 {
-                    loc.x.saturating_add(record.requested.w - size.w)
-                } else {
-                    loc.x
-                },
-                if step.moved_low.1 {
-                    loc.y.saturating_add(record.requested.h - size.h)
-                } else {
-                    loc.y
-                },
-            )),
+            Some(step) if record.is_live(window) && loc == step.placed => {
+                loc + Point::from((
+                    if step.moved_low.0 {
+                        record.requested.w - size.w
+                    } else {
+                        0
+                    },
+                    if step.moved_low.1 {
+                        record.requested.h - size.h
+                    } else {
+                        0
+                    },
+                ))
+            }
             _ => loc,
         };
         Some(StepStart { loc, size })

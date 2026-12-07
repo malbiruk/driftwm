@@ -171,7 +171,9 @@ pub(super) fn build_canvas_layer_elements(
     for idx in state.canvas_layer_indices_sorted() {
         let (surface_id, inner_logical, physical_loc) = {
             let cl = &state.canvas_layers[idx];
-            let Some(pos) = cl.position else { continue };
+            let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat) else {
+                continue;
+            };
             let bbox = cl.surface.bbox();
             if bbox.size.w <= 0 || bbox.size.h <= 0 {
                 continue;

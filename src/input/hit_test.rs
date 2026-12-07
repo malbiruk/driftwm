@@ -937,7 +937,7 @@ impl DriftWm {
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
         for idx in self.canvas_layer_indices_sorted() {
             let cl = &self.canvas_layers[idx];
-            let Some(pos) = cl.position else {
+            let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat) else {
                 continue;
             };
             let surface_local = canvas_pos - pos.to_f64();
