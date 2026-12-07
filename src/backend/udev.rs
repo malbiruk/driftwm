@@ -375,6 +375,16 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // implies go into this frame.
     data.refresh_pointer_focus();
 
+    // Skip all rendering while every device is paused (VT switch away). The
+    // drains below would otherwise consume DPMS, mode and output-config
+    // requests that only an active device can apply.
+    if !devices
+        .iter()
+        .any(|device| device.0.borrow().drm.is_active())
+    {
+        return;
+    }
+
     // 2. Drain pending DPMS transitions before animation marking so DPMS-off
     //    outputs don't get re-dirtied below. Each output lives on exactly one
     //    device, so find the surface across all devices.
@@ -1025,6 +1035,20 @@ pub fn init_udev(
                     if libinput.resume().is_err() {
                         tracing::warn!("Failed to resume libinput");
                     }
+                    // Activate first: if no device comes back, what is cleared
+                    // below (DPMS-off among it) stays as it was, and no output
+                    // is announced on.
+                    let mut devices: Vec<UdevDevice> = Vec::new();
+                    for device in data.udev_devices.values() {
+                        let activated = device.0.borrow_mut().drm.activate(false);
+                        match activated {
+                            Ok(()) => devices.push(device.clone()),
+                            Err(e) => tracing::error!("Failed to activate DRM: {e}"),
+                        }
+                    }
+                    if devices.is_empty() {
+                        return;
+                    }
                     // VBlanks for pre-switch frames never arrive, so nothing
                     // would ever retire their provenance either.
                     data.frames_pending.clear();
@@ -1044,13 +1068,8 @@ pub fn init_udev(
                     data.dpms_off_outputs.clear();
                     data.pending_dpms.clear();
                     driftwm::protocols::output_power::OutputPowerState::refresh(data);
-                    let devices: Vec<UdevDevice> = data.udev_devices.values().cloned().collect();
                     for device in &devices {
                         let mut dev = device.0.borrow_mut();
-                        if let Err(e) = dev.drm.activate(false) {
-                            tracing::error!("Failed to activate DRM: {e}");
-                            continue;
-                        }
                         let kms_node = dev.kms_node;
                         let render_node = dev.gfx.as_ref().map(|g| g.render_node);
                         let DeviceData {
