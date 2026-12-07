@@ -95,7 +95,7 @@ fn render_captures(f: &mut Fixture, output: &Output) {
     crate::render::render_screencopy(f.state(), renderer, output, &elements);
     crate::render::promote_output_captures(f.state(), output, &elements);
     crate::render::render_capture_frames(f.state(), renderer, output, &elements);
-    crate::render::render_toplevel_captures(f.state(), renderer);
+    crate::render::render_toplevel_captures(f.state(), renderer, output);
     f.state().backend = Some(backend);
 }
 
@@ -970,9 +970,6 @@ fn a_window_capture_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
     else {
         return;
     };
-    // A window capture's retry marks every output dirty by copying
-    // `active_outputs`, which only the udev backend populates.
-    f.state().active_outputs.insert(output.clone());
     let dot = map_dot(&mut f, client);
     crate::render::refresh_foreign_toplevels(f.state());
     let globals = f.client(client).bind_capture_globals();
@@ -1081,7 +1078,7 @@ fn backend_pass(f: &mut Fixture, output: &Output) {
     crate::render::render_screencopy(f.state(), renderer, output, &elements);
     crate::render::promote_output_captures(f.state(), output, &elements);
     crate::render::render_capture_frames(f.state(), renderer, output, &elements);
-    crate::render::render_toplevel_captures(f.state(), renderer);
+    crate::render::render_toplevel_captures(f.state(), renderer, output);
     drop(elements);
     f.state().backend = Some(backend);
 

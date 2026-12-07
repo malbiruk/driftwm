@@ -2965,7 +2965,7 @@ fn render_frame_inner(
                         crate::render::render_screencopy(data, &mut primary, output, &elements);
                         crate::render::render_capture_frames(data, &mut primary, output, &elements);
                     }
-                    crate::render::render_toplevel_captures(data, &mut primary);
+                    crate::render::render_toplevel_captures(data, &mut primary, output);
                 }
                 Err(e) => tracing::warn!("Capture skipped, primary renderer unavailable: {e:?}"),
             }
@@ -3001,7 +3001,7 @@ fn run_captures<R: crate::render::DriftRenderer>(
     crate::render::render_screencopy(data, renderer, output, elements);
     crate::render::promote_output_captures(data, output, elements);
     crate::render::render_capture_frames(data, renderer, output, elements);
-    crate::render::render_toplevel_captures(data, renderer);
+    crate::render::render_toplevel_captures(data, renderer, output);
 }
 
 /// Bookkeeping after a frame's GPU work is done and the backend is back on
