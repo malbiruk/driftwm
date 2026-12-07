@@ -48,12 +48,12 @@ impl XdgShellHandler for DriftWm {
             .map(|geo| {
                 let cam = self.camera();
                 let z = self.zoom();
-                (
-                    (cam.x + geo.size.w as f64 / (2.0 * z)) as i32,
-                    (cam.y + geo.size.h as f64 / (2.0 * z)) as i32,
-                )
+                driftwm::canvas::CanvasLoc::truncated(Point::from((
+                    cam.x + geo.size.w as f64 / (2.0 * z),
+                    cam.y + geo.size.h as f64 / (2.0 * z),
+                )))
             })
-            .unwrap_or((0, 0));
+            .unwrap_or_default();
 
         // Snapshot the focus anchor so `auto_placement_pos` can anchor a new
         // window beside it once mapping steals focus; see `focused_anchor_element`.
@@ -68,11 +68,7 @@ impl XdgShellHandler for DriftWm {
         // Sending one here would produce a configure with unresolved state,
         // and a second on first commit — SDL2/SCTK clients have historically
         // desynced on back-to-back initial configures.
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(pos.into()),
-            false,
-        );
+        self.map_window(window.clone(), pos, false);
         self.raise_window(&window, false);
         self.enforce_below_windows();
         // A new live window must land in the durable session: the debounced
@@ -442,11 +438,11 @@ impl XdgShellHandler for DriftWm {
                         }
                         (Some(out), _) => {
                             let from = self.window_visual_center(window).unwrap_or_else(|| {
-                                let loc = self.stage.position_of_i32(window).unwrap_or_default();
+                                let loc = self.stage.position_of(window).unwrap_or_default();
                                 let size = window.geometry().size;
                                 Point::from((
-                                    loc.x as f64 + size.w as f64 / 2.0,
-                                    loc.y as f64 + size.h as f64 / 2.0,
+                                    loc.x() + size.w as f64 / 2.0,
+                                    loc.y() + size.h as f64 / 2.0,
                                 ))
                             });
                             self.nearest_visible_window_on(from, out, Some(window))
@@ -518,7 +514,7 @@ impl XdgShellHandler for DriftWm {
                 );
                 return;
             }
-            let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
+            let Some(initial_window_location) = self.stage.position_of(&window) else {
                 return;
             };
             let Some(output) = self.active_output() else {
@@ -565,7 +561,7 @@ impl XdgShellHandler for DriftWm {
                 touch.set_grab(self, grab, serial);
                 return;
             }
-            let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
+            let Some(initial_window_location) = self.stage.position_of(&window) else {
                 return;
             };
             // The finger's own panel: other input can move the focused output
@@ -622,7 +618,7 @@ impl XdgShellHandler for DriftWm {
             return;
         }
 
-        let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
+        let Some(initial_window_location) = self.stage.position_of(&window) else {
             return;
         };
         let initial_window_size = window.geometry().size;
@@ -795,19 +791,28 @@ impl DriftWm {
     }
 
     /// Canvas region currently shown by the output that displays a parent
-    /// centered at `center`. `None` when there are no outputs at all: nothing
-    /// to constrain against, so callers leave the popup's geometry alone.
+    /// centered at `center`, relative to the parent's `origin`. `None` when
+    /// there are no outputs at all: nothing to constrain against, so callers
+    /// leave the popup's geometry alone.
     fn parent_visible_canvas_rect(
         &self,
         center: Point<f64, Logical>,
+        origin: driftwm::canvas::CanvasLoc,
     ) -> Option<Rectangle<i32, Logical>> {
         let output = self.output_showing_parent(center)?;
         let (camera, zoom) = {
             let os = output_state(&output);
             (os.camera, os.zoom)
         };
-        Some(driftwm::canvas::rect_i32_compat(
-            driftwm::canvas::visible_canvas_rect(camera, output_logical_size(&output), zoom),
+        let visible =
+            driftwm::canvas::visible_canvas_rect(camera, output_logical_size(&output), zoom);
+        let rel = visible.loc - origin.to_f64();
+        Some(Rectangle::new(
+            Point::from((
+                driftwm::canvas::rel_i32(rel.x),
+                driftwm::canvas::rel_i32(rel.y),
+            )),
+            (visible.size.w as i32, visible.size.h as i32).into(),
         ))
     }
 
@@ -847,16 +852,15 @@ impl DriftWm {
                 // the canvas: when zoomed/panned, output_geo translated by window_loc
                 // describes a phantom screen far from the popup's anchor, and the
                 // positioner mis-flips the popup to "fit" it.
-                let window_loc = self.stage.position_of_i32(window).unwrap_or_default();
+                let window_loc = self.stage.position_of(window).unwrap_or_default();
                 let size = window.geometry().size;
                 let center = Point::from((
-                    window_loc.x as f64 + size.w as f64 / 2.0,
-                    window_loc.y as f64 + size.h as f64 / 2.0,
+                    window_loc.x() + size.w as f64 / 2.0,
+                    window_loc.y() + size.h as f64 / 2.0,
                 ));
-                let Some(mut visible) = self.parent_visible_canvas_rect(center) else {
+                let Some(visible) = self.parent_visible_canvas_rect(center, window_loc) else {
                     return;
                 };
-                visible.loc -= window_loc;
                 visible
             };
             target.loc -= get_popup_toplevel_coords(popup);
@@ -865,25 +869,24 @@ impl DriftWm {
             .canvas_layers
             .iter()
             .find(|cl| cl.surface.wl_surface() == &root)
-            && let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat)
+            && let Some(pos) = cl.position
         {
             // Parent is a canvas-positioned layer surface. Resolve its output from
             // the widget's centre, not its origin, so a widget whose top-left has
             // scrolled off every viewport still resolves to the output showing it.
             // Uses bbox() rather than bbox_with_popups(): the latter would fold this
             // popup (and any open sibling) into the point deciding its own output.
-            let mut widget_bbox = cl.surface.bbox();
-            widget_bbox.loc += pos;
+            let mut widget_bbox = cl.surface.bbox().to_f64();
+            widget_bbox.loc += pos.to_f64();
             let center = Point::from((
-                widget_bbox.loc.x as f64 + widget_bbox.size.w as f64 / 2.0,
-                widget_bbox.loc.y as f64 + widget_bbox.size.h as f64 / 2.0,
+                widget_bbox.loc.x + widget_bbox.size.w / 2.0,
+                widget_bbox.loc.y + widget_bbox.size.h / 2.0,
             ));
-            // Constrain to the visible canvas area (accounts for zoom)
-            let Some(mut target) = self.parent_visible_canvas_rect(center) else {
+            // Constrain to the visible canvas area (accounts for zoom), in
+            // layer-surface-relative coordinates.
+            let Some(mut target) = self.parent_visible_canvas_rect(center, pos) else {
                 return;
             };
-            // Translate to layer-surface-relative coordinates
-            target.loc -= pos;
             target.loc -= get_popup_toplevel_coords(popup);
             target
         } else {

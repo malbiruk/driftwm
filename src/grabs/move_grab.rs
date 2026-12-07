@@ -16,17 +16,17 @@ use smithay::{
 use crate::state::{
     ClusterMember, DriftWm, StageWindow, edge_pan_velocity, output_logical_size, output_state,
 };
-use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
+use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::layout::snap::SnapState;
 
 /// Convert a drag snapshot's `StageWindow` members into the `Send`-safe handles
 /// a grab holds across ticks.
 fn to_cluster_members(
     members: Vec<(StageWindow, Point<f64, Logical>)>,
-) -> Vec<(ClusterMember, Point<i32, Logical>)> {
+) -> Vec<(ClusterMember, Point<f64, Logical>)> {
     members
         .into_iter()
-        .map(|(w, offset)| (ClusterMember::from_element(&w), offset.to_i32_round()))
+        .map(|(w, offset)| (ClusterMember::from_element(&w), offset))
         .collect()
 }
 
@@ -58,7 +58,7 @@ pub struct MoveGrab {
     /// / adopted by its relaunched app mid-drag) degrades the drag to a
     /// pass-through (see `motion`).
     target: ClusterMember,
-    initial_window_location: Point<i32, Logical>,
+    initial_window_location: CanvasLoc,
     snap: SnapState,
     /// Output this grab is pinned to (uses its camera/zoom throughout).
     output: Output,
@@ -69,13 +69,13 @@ pub struct MoveGrab {
     /// motion, snap, and cross-output teleport. Members may be suspended
     /// stand-ins; each is resolved to a live `StageWindow` per tick (a member
     /// closed mid-drag stops resolving and is skipped).
-    cluster_members: Vec<(ClusterMember, Point<i32, Logical>)>,
+    cluster_members: Vec<(ClusterMember, Point<f64, Logical>)>,
     /// Last integer canvas position the primary window was mapped to. Used to
     /// throttle blur cache invalidation: libinput delivers many motion events
     /// per render frame and most of them resolve to the same integer position
     /// (especially during snap holds), so bumping the blur generation
     /// unconditionally re-runs Kawase blur on every blurred window for nothing.
-    last_mapped_loc: Option<Point<i32, Logical>>,
+    last_mapped_loc: Option<CanvasLoc>,
     /// `Some` ⟹ this drag moves a screen-pinned window. The value is the
     /// fixed screen-space offset from the cursor to the window's top-left,
     /// captured at grab start. The window tracks `cursor_screen + offset`,
@@ -88,7 +88,7 @@ impl MoveGrab {
     pub fn new(
         start_data: GrabStartData<DriftWm>,
         target: impl Into<ClusterMember>,
-        initial_window_location: Point<i32, Logical>,
+        initial_window_location: CanvasLoc,
         output: Output,
         cluster_members: Vec<(StageWindow, Point<f64, Logical>)>,
     ) -> Self {
@@ -116,7 +116,7 @@ impl MoveGrab {
     pub fn new_touch(
         touch_start: TouchGrabStartData<DriftWm>,
         target: impl Into<ClusterMember>,
-        initial_window_location: Point<i32, Logical>,
+        initial_window_location: CanvasLoc,
         output: Output,
         slots: usize,
         cluster_members: Vec<(StageWindow, Point<f64, Logical>)>,
@@ -152,7 +152,7 @@ impl MoveGrab {
             ..Self::new_touch(
                 touch_start,
                 target,
-                Point::from((0, 0)),
+                CanvasLoc::default(),
                 output,
                 slots,
                 Vec::new(),
@@ -170,7 +170,7 @@ impl MoveGrab {
     ) -> Self {
         Self {
             pinned_grab_offset: Some(grab_offset),
-            ..Self::new(start_data, target, Point::from((0, 0)), output, Vec::new())
+            ..Self::new(start_data, target, CanvasLoc::default(), output, Vec::new())
         }
     }
 
@@ -319,10 +319,7 @@ impl PointerGrab<DriftWm> for MoveGrab {
             // event.location is already in the new output's canvas space.
             // Canvas-space offset between cursor and window corner is
             // zoom-independent — canvas coords are the source of truth.
-            let canvas_offset: Point<f64, Logical> = Point::from((
-                self.initial_window_location.x as f64 - self.start_canvas.x,
-                self.initial_window_location.y as f64 - self.start_canvas.y,
-            ));
+            let canvas_offset = self.initial_window_location.to_f64() - self.start_canvas;
 
             let entry_edge = Self::entry_edge(&self.output, &new_output);
 
@@ -330,10 +327,7 @@ impl PointerGrab<DriftWm> for MoveGrab {
             data.clear_edge_pan(&self.output);
 
             self.start_canvas = event.location;
-            self.initial_window_location = Point::from((
-                (event.location.x + canvas_offset.x) as i32,
-                (event.location.y + canvas_offset.y) as i32,
-            ));
+            self.initial_window_location = CanvasLoc::truncated(event.location + canvas_offset);
             self.output = new_output;
             self.snap = SnapState::default();
             self.inhibited_edge = Some(entry_edge);
@@ -344,7 +338,7 @@ impl PointerGrab<DriftWm> for MoveGrab {
             // Offsets are canvas-global, so no recomputation — each member
             // simply re-applies at new_primary_pos + offset.
             for (member, offset) in self.resolved_members(data) {
-                let member_pos = self.initial_window_location + offset;
+                let member_pos = self.initial_window_location.moved_by(offset);
                 crate::grabs::drag_map_window(data, member, member_pos);
             }
             crate::grabs::drag_map_window(data, element.clone(), self.initial_window_location);
@@ -454,14 +448,10 @@ impl MoveGrab {
                 },
             );
         }
-        let canvas = screen_to_canvas(ScreenPos(new_screen_pos.to_f64()), camera, zoom)
-            .0
-            .to_i32_round();
-        data.map_window(
-            element.clone(),
-            driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
-            false,
+        let canvas = CanvasLoc::rounded(
+            screen_to_canvas(ScreenPos(new_screen_pos.to_f64()), camera, zoom).0,
         );
+        data.map_window(element.clone(), canvas, false);
         if self.last_mapped_loc != Some(canvas) {
             data.render.blur_geometry_generation += 1;
             self.last_mapped_loc = Some(canvas);
@@ -470,7 +460,7 @@ impl MoveGrab {
 
     /// Live `(StageWindow, offset)` pairs for the cluster members that still
     /// resolve — members closed mid-drag drop out.
-    fn resolved_members(&self, data: &DriftWm) -> Vec<(StageWindow, Point<i32, Logical>)> {
+    fn resolved_members(&self, data: &DriftWm) -> Vec<(StageWindow, Point<f64, Logical>)> {
         self.cluster_members
             .iter()
             .filter_map(|(m, off)| m.resolve(&data.stage).map(|sw| (sw, *off)))
@@ -488,10 +478,7 @@ impl MoveGrab {
         location: Point<f64, Logical>,
     ) {
         let delta = location - self.start_canvas;
-        let natural = Point::from((
-            self.initial_window_location.x as f64 + delta.x,
-            self.initial_window_location.y as f64 + delta.y,
-        ));
+        let natural = self.initial_window_location.to_f64() + delta;
 
         // Resolve members to live elements once (mid-drag closes drop out), and
         // exclude them from the primary's snap targets so it doesn't snap onto
@@ -508,7 +495,7 @@ impl MoveGrab {
 
         // Truncate, not round, so a client and a stand-in drag — which share
         // `snap_move_location` — land on the same integer pixel.
-        let new_loc = Point::from((snapped.x as i32, snapped.y as i32));
+        let new_loc = CanvasLoc::truncated(snapped);
 
         // The stage re-inserts a mapped element at the end of its z-index bucket
         // even with `activate: false`. Map members FIRST so the primary's
@@ -517,7 +504,7 @@ impl MoveGrab {
         // today they keep their original z relative to everything else,
         // which may surprise users whose members get hidden by outsiders.
         for (member, offset) in members {
-            let member_pos = new_loc + offset;
+            let member_pos = new_loc.moved_by(offset);
             crate::grabs::drag_map_window(data, member, member_pos);
         }
         crate::grabs::drag_map_window(data, element.clone(), new_loc);

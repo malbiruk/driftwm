@@ -160,16 +160,18 @@ fn rgba_len(w: i32, h: i32) -> usize {
 }
 
 /// Close button hit area: a square on the right side of the title bar.
+/// `window_loc` is a whole canvas location, or a pinned window's screen
+/// position; the sums stay whole and exact in f64.
 pub fn close_button_rect(
-    window_loc: Point<i32, Logical>,
+    window_loc: Point<f64, Logical>,
     width: i32,
     bar_height: i32,
-) -> Rectangle<i32, Logical> {
-    let btn_size = bar_height;
+) -> Rectangle<f64, Logical> {
+    let btn_size = f64::from(bar_height);
     Rectangle::new(
         Point::from((
-            window_loc.x + width - btn_size - CLOSE_BTN_RIGHT_PAD,
-            window_loc.y - bar_height,
+            window_loc.x + f64::from(width) - btn_size - f64::from(CLOSE_BTN_RIGHT_PAD),
+            window_loc.y - f64::from(bar_height),
         )),
         Size::from((btn_size, btn_size)),
     )
@@ -181,15 +183,15 @@ pub fn close_button_rect(
 /// through to whatever is drawn beneath.
 pub fn title_bar_contains(
     pos: Point<f64, Logical>,
-    window_loc: Point<i32, Logical>,
+    window_loc: Point<f64, Logical>,
     width: i32,
     bar_height: i32,
 ) -> bool {
     let x = pos.x;
     let y = pos.y;
-    let bar_top = window_loc.y as f64 - bar_height as f64;
-    let bar_bottom = window_loc.y as f64;
-    let bar_left = window_loc.x as f64;
+    let bar_top = window_loc.y - bar_height as f64;
+    let bar_bottom = window_loc.y;
+    let bar_left = window_loc.x;
     let bar_right = bar_left + width as f64;
     x >= bar_left
         && x < bar_right
@@ -201,40 +203,40 @@ pub fn title_bar_contains(
 /// Check if a canvas position is within the close button.
 pub fn close_button_contains(
     pos: Point<f64, Logical>,
-    window_loc: Point<i32, Logical>,
+    window_loc: Point<f64, Logical>,
     width: i32,
     bar_height: i32,
 ) -> bool {
     let rect = close_button_rect(window_loc, width, bar_height);
-    pos.x >= rect.loc.x as f64
-        && pos.x < (rect.loc.x + rect.size.w) as f64
-        && pos.y >= rect.loc.y as f64
-        && pos.y < (rect.loc.y + rect.size.h) as f64
+    pos.x >= rect.loc.x
+        && pos.x < rect.loc.x + rect.size.w
+        && pos.y >= rect.loc.y
+        && pos.y < rect.loc.y + rect.size.h
 }
 
 /// Hit-test invisible resize borders around the window + title bar.
 /// Returns the resize edge if the position is within the border zone.
 pub fn resize_edge_at(
     pos: Point<f64, Logical>,
-    window_loc: Point<i32, Logical>,
+    window_loc: Point<f64, Logical>,
     window_size: Size<i32, Logical>,
     bar_height: i32,
     border_width: i32,
 ) -> Option<xdg_toplevel::ResizeEdge> {
     let bw = border_width as f64;
-    let left = window_loc.x as f64 - bw;
-    let right = (window_loc.x + window_size.w) as f64 + bw;
-    let top = (window_loc.y - bar_height) as f64 - bw;
-    let bottom = (window_loc.y + window_size.h) as f64 + bw;
+    let left = window_loc.x - bw;
+    let right = window_loc.x + f64::from(window_size.w) + bw;
+    let top = window_loc.y - f64::from(bar_height) - bw;
+    let bottom = window_loc.y + f64::from(window_size.h) + bw;
 
     if pos.x < left || pos.x >= right || pos.y < top || pos.y >= bottom {
         return None;
     }
 
-    let inner_left = window_loc.x as f64;
-    let inner_right = (window_loc.x + window_size.w) as f64;
-    let inner_top = (window_loc.y - bar_height) as f64;
-    let inner_bottom = (window_loc.y + window_size.h) as f64;
+    let inner_left = window_loc.x;
+    let inner_right = window_loc.x + f64::from(window_size.w);
+    let inner_top = window_loc.y - f64::from(bar_height);
+    let inner_bottom = window_loc.y + f64::from(window_size.h);
 
     // Already inside the window+titlebar area — not a resize border
     if pos.x >= inner_left && pos.x < inner_right && pos.y >= inner_top && pos.y < inner_bottom {
@@ -484,8 +486,8 @@ mod tests {
     use super::*;
     use xdg_toplevel::ResizeEdge;
 
-    fn loc(x: i32, y: i32) -> Point<i32, Logical> {
-        Point::from((x, y))
+    fn loc(x: i32, y: i32) -> Point<f64, Logical> {
+        Point::from((f64::from(x), f64::from(y)))
     }
     fn pt(x: f64, y: f64) -> Point<f64, Logical> {
         Point::from((x, y))
@@ -559,29 +561,29 @@ mod tests {
     #[test]
     fn close_button_rect_dimensions_are_bar_height_by_bar_height() {
         let r = close_button_rect(loc(0, 100), 400, 25);
-        assert_eq!(r.size.w, 25);
-        assert_eq!(r.size.h, 25);
+        assert_eq!(r.size.w, 25.0);
+        assert_eq!(r.size.h, 25.0);
     }
 
     #[test]
     fn close_button_rect_top_is_bar_height_above_window_loc() {
         let r = close_button_rect(loc(0, 100), 400, 25);
-        assert_eq!(r.loc.y, 100 - 25);
+        assert_eq!(r.loc.y, f64::from(100 - 25));
     }
 
     #[test]
     fn close_button_rect_right_edge_is_width_minus_pad_from_window_left() {
         let r = close_button_rect(loc(50, 200), 400, 25);
-        assert_eq!(r.loc.x + r.size.w, 50 + 400 - PAD);
+        assert_eq!(r.loc.x + r.size.w, f64::from(50 + 400 - PAD));
     }
 
     #[test]
     fn close_button_rect_works_with_negative_canvas_coords() {
         let r = close_button_rect(loc(-300, -100), 200, 25);
-        assert_eq!(r.size.w, 25);
-        assert_eq!(r.size.h, 25);
-        assert_eq!(r.loc.y, -100 - 25);
-        assert_eq!(r.loc.x + r.size.w, -300 + 200 - PAD);
+        assert_eq!(r.size.w, 25.0);
+        assert_eq!(r.size.h, 25.0);
+        assert_eq!(r.loc.y, f64::from(-100 - 25));
+        assert_eq!(r.loc.x + r.size.w, f64::from(-300 + 200 - PAD));
     }
 
     #[test]

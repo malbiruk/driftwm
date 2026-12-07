@@ -125,16 +125,12 @@ pub(crate) use forward_pointer_grab_methods;
 pub(crate) fn drag_map_window(
     data: &mut crate::state::DriftWm,
     element: crate::state::StageWindow,
-    pos: smithay::utils::Point<i32, smithay::utils::Logical>,
+    pos: driftwm::canvas::CanvasLoc,
 ) {
-    if data.stage.position_of_i32(&element) != Some(pos) {
+    if data.stage.position_of(&element) != Some(pos) {
         data.end_element_animation(&element);
     }
-    data.map_window(
-        element,
-        driftwm::canvas::CanvasLoc::from_i32_compat(pos),
-        false,
-    );
+    data.map_window(element, pos, false);
 }
 
 mod move_grab;

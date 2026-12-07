@@ -731,7 +731,7 @@ fn a_drag_truncates_the_dragged_location() {
         let grab = MoveGrab::new(
             grab_start(pt(0.0, 0.0)),
             window.clone(),
-            Point::from(from),
+            CanvasLoc::from(from),
             output,
             Vec::new(),
         );
@@ -763,7 +763,7 @@ fn a_drag_onto_another_output_truncates_the_re_anchored_location() {
         let grab = MoveGrab::new(
             grab_start(pt(600.5, 450.5)),
             window.clone(),
-            at(400, 300),
+            canvas_at(400, 300),
             out1,
             Vec::new(),
         );
@@ -873,7 +873,7 @@ fn corner_drag_sizes(pinned: bool) -> Vec<(i32, i32)> {
                 grab_start(start),
                 window.clone(),
                 edges,
-                loc,
+                canvas_at(loc.x, loc.y),
                 size,
                 output.clone(),
                 SizeConstraints::for_window(&window),

@@ -99,8 +99,8 @@ pub(crate) fn window_origin_for_surface(
     let window = state.window_for_surface_root(surface)?;
     let position = state
         .stage
-        .position_of_i32(&StageWindow::Client(window.clone()))?;
-    let toplevel_origin = (position - window.geometry().loc).to_f64();
+        .position_of(&StageWindow::Client(window.clone()))?;
+    let toplevel_origin = position.to_f64() - window.geometry().loc.to_f64();
     if window.wl_surface().as_deref() == Some(surface) {
         return Some(toplevel_origin);
     }

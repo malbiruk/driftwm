@@ -56,7 +56,7 @@ fn install_move_grab(
         button: BTN_LEFT,
         location: start,
     };
-    let grab = MoveGrab::new(start_data, target, initial, output, Vec::new());
+    let grab = MoveGrab::new(start_data, target, canvas_loc(initial), output, Vec::new());
     pointer.set_grab(f.state(), grab, serial, Focus::Clear);
 }
 

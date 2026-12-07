@@ -585,8 +585,7 @@ impl DriftWm {
                                 if !is_widget {
                                     self.arm_click_navigate(&window, pos, button, true);
                                 }
-                                let Some(initial_window_location) =
-                                    self.stage.position_of_i32(&window)
+                                let Some(initial_window_location) = self.stage.position_of(&window)
                                 else {
                                     return;
                                 };
@@ -1050,7 +1049,7 @@ impl DriftWm {
         self.cancel_pick();
         match target {
             PickTarget::Client(window) => {
-                let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
+                let Some(initial_window_location) = self.stage.position_of(&window) else {
                     return false;
                 };
                 let Some(output) = self.active_output() else {
@@ -1211,7 +1210,7 @@ impl DriftWm {
             } => {
                 self.raise_and_focus(&window, serial);
 
-                let Some(initial_window_location) = self.stage.position_of_i32(&window) else {
+                let Some(initial_window_location) = self.stage.position_of(&window) else {
                     return false;
                 };
                 let Some(output) = self.active_output() else {
@@ -1227,7 +1226,7 @@ impl DriftWm {
                 let cluster_members = if want_cluster {
                     self.cluster_snapshot_for_drag(
                         &StageWindow::Client(window.clone()),
-                        driftwm::canvas::CanvasLoc::from_i32_compat(initial_window_location),
+                        initial_window_location,
                     )
                 } else {
                     Vec::new()
@@ -1401,7 +1400,7 @@ impl DriftWm {
         let gone = held
             .drag
             .window()
-            .is_some_and(|w| !w.alive() || self.stage.position_of_i32(w).is_none());
+            .is_some_and(|w| !w.alive() || self.stage.position_of(w).is_none());
         let pin_flipped = match &held.drag {
             BindingDrag::Move { window, .. } => self.stage.pin_of(window).is_some(),
             BindingDrag::PinnedMove(window) => self.stage.pin_of(window).is_none(),
@@ -1434,7 +1433,7 @@ impl DriftWm {
         want_cluster: bool,
     ) -> bool {
         let element = StageWindow::Suspended(s.clone());
-        let Some(origin) = self.stage.position_of_i32(&element) else {
+        let Some(origin) = self.stage.position_of(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {
@@ -1444,10 +1443,7 @@ impl DriftWm {
         // cluster; a plain move / title-bar / body drag stays single-window,
         // mirroring the client move dispatch.
         let cluster_members = if want_cluster {
-            self.cluster_snapshot_for_drag(
-                &element,
-                driftwm::canvas::CanvasLoc::from_i32_compat(origin),
-            )
+            self.cluster_snapshot_for_drag(&element, origin)
         } else {
             Vec::new()
         };
@@ -1480,14 +1476,15 @@ impl DriftWm {
         want_cluster: bool,
     ) {
         let element = StageWindow::Suspended(s.clone());
-        let Some(origin) = self.stage.position_of_i32(&element) else {
+        let Some(origin) = self.stage.position_of(&element) else {
             return;
         };
         let Some(output) = self.active_output() else {
             return;
         };
         let size = s.size.get();
-        let edges = explicit_edge.unwrap_or_else(|| edges_from_position(pos, origin, size));
+        let edges =
+            explicit_edge.unwrap_or_else(|| edges_from_position(pos, origin.to_f64(), size));
         self.cursor.grab_cursor = true;
         self.cursor.cursor_status = CursorImageStatus::Named(resize_cursor(edges));
         let start_data = GrabStartData {
@@ -1749,7 +1746,7 @@ impl DriftWm {
         explicit_edge: Option<xdg_toplevel::ResizeEdge>,
         want_cluster: bool,
     ) -> bool {
-        let Some(initial_window_location) = self.stage.position_of_i32(window) else {
+        let Some(initial_window_location) = self.stage.position_of(window) else {
             return false;
         };
         let initial_window_size = window.geometry().size;
@@ -1838,10 +1835,10 @@ impl DriftWm {
                 (os.camera, os.zoom)
             };
             let screen_pos = canvas_to_screen(CanvasPos(pos), camera, zoom).0;
-            return Some(edges_from_position(screen_pos, sp, size));
+            return Some(edges_from_position(screen_pos, sp.to_f64(), size));
         }
-        let location = self.stage.position_of_i32(window)?;
-        Some(edges_from_position(pos, location, size))
+        let location = self.stage.position_of(window)?;
+        Some(edges_from_position(pos, location.to_f64(), size))
     }
 
     pub(super) fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
@@ -2426,11 +2423,11 @@ fn viewport_drag_passes_through(binding: Option<&MouseAction>, button: u32) -> b
 /// Corners → diagonal resize, edge strips → cardinal resize, center → BottomRight fallback.
 pub(super) fn edges_from_position(
     pos: Point<f64, smithay::utils::Logical>,
-    window_loc: Point<i32, smithay::utils::Logical>,
+    window_loc: Point<f64, smithay::utils::Logical>,
     window_size: smithay::utils::Size<i32, smithay::utils::Logical>,
 ) -> xdg_toplevel::ResizeEdge {
-    let rel_x = pos.x - window_loc.x as f64;
-    let rel_y = pos.y - window_loc.y as f64;
+    let rel_x = pos.x - window_loc.x;
+    let rel_y = pos.y - window_loc.y;
     let w = window_size.w as f64;
     let h = window_size.h as f64;
     let in_left = rel_x < w / 3.0;

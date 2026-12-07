@@ -451,7 +451,7 @@ impl DriftWm {
         };
         // Every bail comes before the raise + focus: a gesture that falls back
         // to pan must not leave a z-order and focus change behind.
-        let Some(initial_window_location) = self.stage.position_of_i32(&element) else {
+        let Some(initial_window_location) = self.stage.position_of(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {
@@ -460,10 +460,7 @@ impl DriftWm {
         self.raise_and_focus_element(&element, serial);
 
         let members = if cluster {
-            self.cluster_snapshot_for_drag(
-                &element,
-                driftwm::canvas::CanvasLoc::from_i32_compat(initial_window_location),
-            )
+            self.cluster_snapshot_for_drag(&element, initial_window_location)
         } else {
             Vec::new()
         };
@@ -538,14 +535,14 @@ impl DriftWm {
         };
         // Every bail comes before the raise + focus: a gesture that falls back
         // to pan must not leave a z-order and focus change behind.
-        let Some(initial_location) = self.stage.position_of_i32(&element) else {
+        let Some(initial_location) = self.stage.position_of(&element) else {
             return false;
         };
         let Some(output) = self.active_output() else {
             return false;
         };
         let initial_size = element.geometry().size;
-        let edges = edges_from_position(pos, initial_location, initial_size);
+        let edges = edges_from_position(pos, initial_location.to_f64(), initial_size);
 
         // Opt-in cluster propagation: only the `resize-snapped` gesture
         // variant snapshots the cluster. Plain gesture resize builds an

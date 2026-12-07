@@ -832,7 +832,7 @@ fn install_client_resize_grab(
     let initial_window_location = f
         .state()
         .stage
-        .position_of_i32(&StageWindow::Client(window.clone()))
+        .position_of(&StageWindow::Client(window.clone()))
         .unwrap();
     let initial_window_size = window.geometry().size;
 

@@ -231,7 +231,7 @@ impl DriftWm {
             },
             Action::NudgeWindow(dir) => {
                 if let Some(element) = self.focused_element().filter(|e| self.is_movable_window(e))
-                    && let Some(loc) = self.stage.position_of_i32(&element)
+                    && let Some(loc) = self.stage.position_of(&element)
                 {
                     let step = self.canvas_step(&element, self.config.nudge_step);
                     let (ux, uy) = dir.to_unit_vec();
@@ -239,11 +239,7 @@ impl DriftWm {
                         (ux * step as f64).round() as i32,
                         (uy * step as f64).round() as i32,
                     );
-                    self.keyboard_move_element(
-                        &element,
-                        CanvasLoc::from_i32_compat(loc),
-                        CanvasLoc::from_i32_compat(loc + Point::from(offset)),
-                    );
+                    self.keyboard_move_element(&element, loc, loc + Point::from(offset));
                 }
             }
             Action::MoveToSnap(dir) => self.move_to_snap_focused(dir),
@@ -505,14 +501,13 @@ impl DriftWm {
                             let size = w.geometry().size;
                             (loc, size)
                         });
-                    let anchors = self.config.nav_anchors.iter().map(|p| {
-                        (
-                            CanvasLoc::from_i32_compat(Point::from((p.x as i32, p.y as i32))),
-                            Size::from((0, 0)),
-                        )
-                    });
+                    let anchors = self
+                        .config
+                        .nav_anchors
+                        .iter()
+                        .map(|p| (CanvasLoc::truncated(*p), Size::from((0, 0))));
                     if let Some(bbox) = canvas::all_windows_bbox(windows.chain(anchors)) {
-                        self.fit_to_bbox(canvas::rect_i32_compat(bbox));
+                        self.fit_to_bbox(bbox);
                     }
                 }
             }
@@ -543,7 +538,7 @@ impl DriftWm {
                             (loc, size)
                         });
                     if let Some(bbox) = canvas::all_windows_bbox(members) {
-                        self.fit_to_bbox(canvas::rect_i32_compat(bbox));
+                        self.fit_to_bbox(bbox);
                     }
                 }
             }
@@ -662,14 +657,14 @@ impl DriftWm {
                 let bar_f = chrome.bar as f64;
                 let center_x = target_cam.x + align.x / target_zoom;
                 let center_y = target_cam.y + bar_f / 2.0 + align.y / target_zoom;
-                let new_loc = Point::from((
-                    (center_x - geo.size.w as f64 / 2.0) as i32,
-                    (center_y - geo.size.h as f64 / 2.0) as i32,
-                ));
+                let new_loc = CanvasLoc::truncated(Point::from((
+                    center_x - geo.size.w as f64 / 2.0,
+                    center_y - geo.size.h as f64 / 2.0,
+                )));
                 // Relocating to another output re-anchors the element,
                 // invalidating any fill restore point.
                 self.stage.clear_fill(&element);
-                self.map_window(element.clone(), CanvasLoc::from_i32_compat(new_loc), true);
+                self.map_window(element.clone(), new_loc, true);
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 self.raise_and_focus_element(&element, serial);
                 // The element's canvas position is durable — persist the move on
@@ -871,14 +866,13 @@ impl DriftWm {
     /// Animate zoom + camera to fit `bbox` inside the viewport. Saves the
     /// current camera/zoom into `overview_return` so the next zoom-to-fit
     /// press toggles back.
-    fn fit_to_bbox(&mut self, bbox: smithay::utils::Rectangle<i32, smithay::utils::Logical>) {
+    fn fit_to_bbox(&mut self, bbox: smithay::utils::Rectangle<f64, smithay::utils::Logical>) {
         self.user_moved_camera();
         let usable = self.get_usable_area();
         let vc = self.usable_center_screen();
-        let fit_zoom =
-            canvas::zoom_to_fit(bbox.to_f64(), usable.size, self.config.zoom_fit_padding);
-        let bbox_cx = bbox.loc.x as f64 + bbox.size.w as f64 / 2.0;
-        let bbox_cy = bbox.loc.y as f64 + bbox.size.h as f64 / 2.0;
+        let fit_zoom = canvas::zoom_to_fit(bbox, usable.size, self.config.zoom_fit_padding);
+        let bbox_cx = bbox.loc.x + bbox.size.w / 2.0;
+        let bbox_cy = bbox.loc.y + bbox.size.h / 2.0;
         let new_camera: Point<f64, smithay::utils::Logical> =
             Point::from((bbox_cx - vc.x / fit_zoom, bbox_cy - vc.y / fit_zoom));
         self.set_overview_return(Some((self.camera(), self.zoom())));

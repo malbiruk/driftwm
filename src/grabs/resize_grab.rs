@@ -19,7 +19,7 @@ use smithay::{
 use smithay::input::pointer::CursorImageStatus;
 
 use crate::state::{ClusterMember, ClusterResizeSnapshot, DriftWm, StageWindow, output_state};
-use driftwm::canvas::{self, CanvasPos, Chrome, canvas_to_screen};
+use driftwm::canvas::{self, CanvasLoc, CanvasPos, Chrome, canvas_to_screen};
 use driftwm::layout::snap::{SnapState, snap_resize_edges};
 
 /// Smallest a suspended window's *visible frame* may be resized to — keeps the
@@ -182,7 +182,7 @@ pub struct ResizeGrab {
     /// / adopted mid-resize) degrades the grab to a pass-through.
     target: ClusterMember,
     edges: xdg_toplevel::ResizeEdge,
-    initial_window_location: Point<i32, Logical>,
+    initial_window_location: CanvasLoc,
     initial_window_size: Size<i32, Logical>,
     last_window_size: Size<i32, Logical>,
     output: Output,
@@ -446,7 +446,7 @@ impl ResizeGrab {
         start_data: GrabStartData<DriftWm>,
         target: impl Into<ClusterMember>,
         edges: xdg_toplevel::ResizeEdge,
-        initial_window_location: Point<i32, Logical>,
+        initial_window_location: CanvasLoc,
         initial_window_size: Size<i32, Logical>,
         output: Output,
         constraints: SizeConstraints,
@@ -484,7 +484,7 @@ impl ResizeGrab {
         touch_start: TouchGrabStartData<DriftWm>,
         target: impl Into<ClusterMember>,
         edges: xdg_toplevel::ResizeEdge,
-        initial_window_location: Point<i32, Logical>,
+        initial_window_location: CanvasLoc,
         initial_window_size: Size<i32, Logical>,
         output: Output,
         constraints: SizeConstraints,
@@ -651,8 +651,8 @@ impl ResizeGrab {
                 &mut self.snap,
                 self.edges as u32,
                 (
-                    self.initial_window_location.x as f64,
-                    self.initial_window_location.y as f64,
+                    self.initial_window_location.x(),
+                    self.initial_window_location.y(),
                 ),
                 (self.initial_window_size.w, self.initial_window_size.h),
                 self_bar,
@@ -719,21 +719,15 @@ impl ResizeGrab {
                 // and reposition so a left/top drag keeps the opposite edge
                 // fixed; the render pass rebuilds its chrome from the new size.
                 StageWindow::Suspended(s) => {
-                    let mut loc = self.initial_window_location;
+                    let mut shift = Point::<i32, Logical>::default();
                     if has_left(self.edges) {
-                        loc.x =
-                            self.initial_window_location.x + (self.initial_window_size.w - new_w);
+                        shift.x = self.initial_window_size.w - new_w;
                     }
                     if has_top(self.edges) {
-                        loc.y =
-                            self.initial_window_location.y + (self.initial_window_size.h - new_h);
+                        shift.y = self.initial_window_size.h - new_h;
                     }
                     s.size.set(new_size);
-                    data.map_window(
-                        element.clone(),
-                        driftwm::canvas::CanvasLoc::from_i32_compat(loc),
-                        false,
-                    );
+                    data.map_window(element.clone(), self.initial_window_location + shift, false);
                 }
             }
         }

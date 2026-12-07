@@ -782,40 +782,33 @@ impl DriftWm {
                         let os = crate::state::output_state(&output);
                         (os.camera, os.zoom)
                     };
-                    let canvas = driftwm::canvas::screen_to_canvas(
-                        driftwm::canvas::ScreenPos(new_sp.to_f64()),
-                        camera,
-                        zoom,
-                    )
-                    .0
-                    .to_i32_round();
-                    self.map_window(
-                        window.clone(),
-                        driftwm::canvas::CanvasLoc::from_i32_compat(canvas),
-                        false,
+                    let canvas = driftwm::canvas::CanvasLoc::rounded(
+                        driftwm::canvas::screen_to_canvas(
+                            driftwm::canvas::ScreenPos(new_sp.to_f64()),
+                            camera,
+                            zoom,
+                        )
+                        .0,
                     );
+                    self.map_window(window.clone(), canvas, false);
                 }
             }
-        } else if let Some(current_pos) = self.stage.position_of_i32(window) {
+        } else if let Some(current_pos) = self.stage.position_of(window) {
             // `if let`, not an early return on `None`: the tail below has to run
             // whatever happens here, or `WaitingForLastCommit` is stranded and
             // every later commit re-runs the settle. The map stays unconditional
             // inside it — it doubles as the resize's z-raise, and skipping it
             // when the delta is zero would silently drop that raise.
-            let mut new_loc = current_pos;
+            let mut shift = smithay::utils::Point::<i32, smithay::utils::Logical>::default();
             if !placement_owns_size {
                 if has_top(edges) {
-                    new_loc.y = current_pos.y + (last_committed_size.h - current_geo.size.h);
+                    shift.y = last_committed_size.h - current_geo.size.h;
                 }
                 if has_left(edges) {
-                    new_loc.x = current_pos.x + (last_committed_size.w - current_geo.size.w);
+                    shift.x = last_committed_size.w - current_geo.size.w;
                 }
             }
-            self.map_window(
-                window.clone(),
-                driftwm::canvas::CanvasLoc::from_i32_compat(new_loc),
-                false,
-            );
+            self.map_window(window.clone(), current_pos + shift, false);
         }
 
         // Bump the blur generation only when this commit actually changed the

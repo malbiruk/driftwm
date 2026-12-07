@@ -4,13 +4,14 @@
 //! the walks in `hit_test.rs` this writes state: what the pointer is over, and
 //! the record of what its client was last told.
 
+use driftwm::canvas::CanvasRect;
 use smithay::desktop::{PopupPointerGrab, Window};
 use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle, RelativeMotionEvent};
 use smithay::input::tablet::TabletSeatTrait;
 use smithay::input::tablet::tool::TabletToolHandle;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
@@ -616,7 +617,7 @@ impl DriftWm {
             return false;
         };
         let element = StageWindow::Client(window.clone());
-        let Some(position) = self.stage.position_of_i32(&element) else {
+        let Some(position) = self.stage.position_of(&element) else {
             return false;
         };
         let destination = if let Some(output) = self.find_fullscreen_output_for_surface(&root) {
@@ -627,12 +628,12 @@ impl DriftWm {
             if awaiting != Some(window.geometry().size) {
                 return false;
             }
-            Rectangle::new(position, crate::state::output_logical_size(&output))
+            CanvasRect::new(position, crate::state::output_logical_size(&output))
         } else if let Some(owed) = self.pending_recenter.get(&root.id()) {
             let size = crate::state::configured_window_size(&window);
             let bar = self.window_ssd_bar(&window);
-            Rectangle::new(
-                crate::state::frame_loc_for_center(owed.target_center, size, bar).to_i32_compat(),
+            CanvasRect::new(
+                crate::state::frame_loc_for_center(owed.target_center, size, bar),
                 size,
             )
         } else {

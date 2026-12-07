@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
-use driftwm::canvas::{CanvasPos, ScreenPos, screen_space_focus_loc};
+use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, screen_space_focus_loc};
 
 /// What a decoration hit-test landed on: a live client window, or a suspended
 /// window (routed through the same decoration channel — see the suspended hit
@@ -97,12 +97,12 @@ impl DriftWm {
         &self,
         point: Point<f64, Logical>,
         mut skip: impl FnMut(&Window) -> bool,
-    ) -> Option<(&Window, Point<i32, Logical>)> {
+    ) -> Option<(&Window, Point<f64, Logical>)> {
         for entry in self.stage.entries().rev() {
             match entry.window {
                 StageWindow::Suspended(s) => {
                     if self
-                        .suspended_decoration_hit(s, entry.position.to_i32_compat(), point)
+                        .suspended_decoration_hit(s, entry.position, point)
                         .is_some()
                     {
                         return None;
@@ -115,12 +115,10 @@ impl DriftWm {
                     if entry.pinned || self.hidden_by_deferred_adopt(w) {
                         continue;
                     }
-                    let render_location = entry.position.to_i32_compat() - w.geometry().loc;
-                    let mut bbox = w.bbox_with_popups();
+                    let render_location = entry.position.to_f64() - w.geometry().loc.to_f64();
+                    let mut bbox = w.bbox_with_popups().to_f64();
                     bbox.loc += render_location;
-                    if bbox.to_f64().contains(point)
-                        && w.is_in_input_region(&(point - render_location.to_f64()))
-                    {
+                    if bbox.contains(point) && w.is_in_input_region(&(point - render_location)) {
                         return Some((w, render_location));
                     }
                 }
@@ -136,7 +134,7 @@ impl DriftWm {
     pub(crate) fn element_under(
         &self,
         point: Point<f64, Logical>,
-    ) -> Option<(&Window, Point<i32, Logical>)> {
+    ) -> Option<(&Window, Point<f64, Logical>)> {
         let active = self.active_output();
         self.element_under_skipping(point, |w| {
             w.wl_surface()
@@ -150,7 +148,7 @@ impl DriftWm {
     pub(crate) fn element_under_raw(
         &self,
         point: Point<f64, Logical>,
-    ) -> Option<(&Window, Point<i32, Logical>)> {
+    ) -> Option<(&Window, Point<f64, Logical>)> {
         self.element_under_skipping(point, |_| false)
     }
 
@@ -176,9 +174,7 @@ impl DriftWm {
             let element = entry.window;
             match element {
                 StageWindow::Suspended(s) => {
-                    let Some(hit) =
-                        self.suspended_decoration_hit(s, entry.position.to_i32_compat(), pos)
-                    else {
+                    let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) else {
                         continue;
                     };
                     let hit = HitKind::Decoration(hit);
@@ -191,7 +187,7 @@ impl DriftWm {
                     let Some(wl_surface) = w.wl_surface() else {
                         continue;
                     };
-                    let loc = entry.position.to_i32_compat();
+                    let loc = entry.position.to_f64();
                     // Pinned windows hit-test in screen space, an off-output
                     // fullscreen window isn't visible here, and one awaiting a
                     // deferred adopt is not drawn at all. All three are skips,
@@ -203,7 +199,7 @@ impl DriftWm {
                     {
                         continue;
                     }
-                    let render_location = loc - w.geometry().loc;
+                    let render_location = loc - w.geometry().loc.to_f64();
 
                     // Content before chrome, matching `surface_under`. A CSD
                     // window's shadow surface overlaps its own compositor resize
@@ -215,10 +211,10 @@ impl DriftWm {
                     // Inlined rather than `window_bbox_with_popups` so the
                     // position the walk already carries serves the whole
                     // window — this walk runs on every pointer motion.
-                    let mut bbox = w.bbox_with_popups();
+                    let mut bbox = w.bbox_with_popups().to_f64();
                     bbox.loc += render_location;
-                    if bbox.to_f64().contains(pos)
-                        && w.is_in_input_region(&(pos - render_location.to_f64()))
+                    if bbox.contains(pos)
+                        && w.is_in_input_region(&(pos - render_location))
                         && accept(element, HitKind::Content)
                     {
                         return Some((element.clone(), HitKind::Content));
@@ -331,8 +327,9 @@ impl DriftWm {
             {
                 Some(HitKind::Content)
             } else {
-                self.decoration_hit_for(window, p.screen_pos, screen_pos)
-                    .or_else(|| self.resize_margin_hit_for(window, p.screen_pos, screen_pos))
+                let origin = p.screen_pos.to_f64();
+                self.decoration_hit_for(window, origin, screen_pos)
+                    .or_else(|| self.resize_margin_hit_for(window, origin, screen_pos))
                     .map(HitKind::Decoration)
             };
             if let Some(hit) = hit
@@ -388,22 +385,19 @@ impl DriftWm {
                 }
             }
 
-            let loc = entry.position.to_i32_compat();
+            let loc = entry.position.to_f64();
 
             // element_location returns the geometry origin, but surface_under
             // expects coords relative to the surface origin (which includes
             // client-side shadows/margins). The offset is geometry().loc.
             let geom_offset = window.geometry().loc;
-            let surface_origin = loc - geom_offset;
+            let surface_origin = loc - geom_offset.to_f64();
 
             // Check window content first (higher priority than decorations)
             if let Some((surface, surface_loc)) =
-                window.surface_under(pos - surface_origin.to_f64(), WindowSurfaceType::ALL)
+                window.surface_under(pos - surface_origin, WindowSurfaceType::ALL)
             {
-                return Some((
-                    FocusTarget(surface),
-                    (surface_loc + surface_origin).to_f64(),
-                ));
+                return Some((FocusTarget(surface), surface_loc.to_f64() + surface_origin));
             }
 
             // Then check decoration areas for this window. These are compositor chrome
@@ -496,28 +490,23 @@ impl DriftWm {
             }
 
             let size = window.geometry().size;
+            let origin = p.screen_pos.to_f64();
             if self
                 .decorations
                 .contains_key(&DecorationKey::Surface(wl_surface.id()))
             {
-                if crate::decorations::close_button_contains(
-                    screen_pos,
-                    p.screen_pos,
-                    size.w,
-                    bar_height,
-                ) || crate::decorations::title_bar_contains(
-                    screen_pos,
-                    p.screen_pos,
-                    size.w,
-                    bar_height,
-                ) || crate::decorations::resize_edge_at(
-                    screen_pos,
-                    p.screen_pos,
-                    size,
-                    bar_height,
-                    border_width,
-                )
-                .is_some()
+                if crate::decorations::close_button_contains(screen_pos, origin, size.w, bar_height)
+                    || crate::decorations::title_bar_contains(
+                        screen_pos, origin, size.w, bar_height,
+                    )
+                    || crate::decorations::resize_edge_at(
+                        screen_pos,
+                        origin,
+                        size,
+                        bar_height,
+                        border_width,
+                    )
+                    .is_some()
                 {
                     return None;
                 }
@@ -525,14 +514,8 @@ impl DriftWm {
                 let immovable = driftwm::config::applied_rule(&wl_surface)
                     .is_some_and(|r| r.widget_is_immovable());
                 if !immovable
-                    && crate::decorations::resize_edge_at(
-                        screen_pos,
-                        p.screen_pos,
-                        size,
-                        0,
-                        border_width,
-                    )
-                    .is_some()
+                    && crate::decorations::resize_edge_at(screen_pos, origin, size, 0, border_width)
+                        .is_some()
                 {
                     return None;
                 }
@@ -580,9 +563,9 @@ impl DriftWm {
             if p.output != output_name {
                 continue;
             }
-            let loc = p.screen_pos;
-            let surface_origin = loc - window.geometry().loc;
-            let local = screen_pos - surface_origin.to_f64();
+            let loc = p.screen_pos.to_f64();
+            let surface_origin = loc - window.geometry().loc.to_f64();
+            let local = screen_pos - surface_origin;
 
             // Popups render above this window's own chrome — same pre-check,
             // and the same reason for skipping the toplevel tree, as
@@ -660,9 +643,7 @@ impl DriftWm {
         for entry in self.stage.entries().rev() {
             let window = match entry.window {
                 StageWindow::Suspended(s) => {
-                    if let Some(hit) =
-                        self.suspended_decoration_hit(s, entry.position.to_i32_compat(), pos)
-                    {
+                    if let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) {
                         return Some((DecoTarget::Suspended(s.clone()), hit));
                     }
                     // Outside this suspended window's frame — a lower element
@@ -691,9 +672,9 @@ impl DriftWm {
             if self.root_hidden_by_deferred_adopt(&wl_surface) {
                 continue;
             }
-            let loc = entry.position.to_i32_compat();
-            let surface_origin = loc - window.geometry().loc;
-            let local = pos - surface_origin.to_f64();
+            let loc = entry.position.to_f64();
+            let surface_origin = loc - window.geometry().loc.to_f64();
+            let local = pos - surface_origin;
 
             // A popup renders above this window's own chrome (the render pass
             // pushes popup elements ahead of the title bar), so a point inside
@@ -744,7 +725,7 @@ impl DriftWm {
     fn decoration_hit_for(
         &self,
         window: &Window,
-        loc: Point<i32, Logical>,
+        loc: Point<f64, Logical>,
         pos: Point<f64, Logical>,
     ) -> Option<DecorationHit> {
         let wl_surface = window.wl_surface()?;
@@ -776,7 +757,7 @@ impl DriftWm {
     fn resize_margin_hit_for(
         &self,
         window: &Window,
-        loc: Point<i32, Logical>,
+        loc: Point<f64, Logical>,
         pos: Point<f64, Logical>,
     ) -> Option<DecorationHit> {
         let wl_surface = window.wl_surface()?;
@@ -821,7 +802,7 @@ impl DriftWm {
         self.stage.entries().any(|entry| match entry.window {
             StageWindow::Suspended(s) => crate::decorations::resize_edge_at(
                 pos,
-                entry.position.to_i32_compat(),
+                entry.position.to_f64(),
                 s.size.get(),
                 self.config.decorations.title_bar_height,
                 border_width,
@@ -841,7 +822,7 @@ impl DriftWm {
                 {
                     return false;
                 }
-                self.resize_margin_hit_for(w, entry.position.to_i32_compat(), pos)
+                self.resize_margin_hit_for(w, entry.position.to_f64(), pos)
                     .is_some()
             }
         })
@@ -863,7 +844,7 @@ impl DriftWm {
                 self.stage.pin_of(window).is_some_and(|p| {
                     p.output == output_name
                         && self
-                            .resize_margin_hit_for(window, p.screen_pos, screen_pos)
+                            .resize_margin_hit_for(window, p.screen_pos.to_f64(), screen_pos)
                             .is_some()
                 })
             })
@@ -880,7 +861,7 @@ impl DriftWm {
     fn suspended_decoration_hit(
         &self,
         s: &Rc<SuspendedWindow>,
-        loc: Point<i32, Logical>,
+        loc: CanvasLoc,
         pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<DecorationHit> {
         let size = s.size.get();
@@ -889,6 +870,7 @@ impl DriftWm {
         // an SSD-origin stand-in's.
         let bar = self.config.decorations.title_bar_height;
         let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
+        let loc = loc.to_f64();
 
         if crate::decorations::close_button_contains(pos, loc, size.w, bar) {
             return Some(DecorationHit::CloseButton);
@@ -898,18 +880,18 @@ impl DriftWm {
         }
         // Body: the content rect below the title bar. The centered label and the
         // relaunch line under it relaunch; the rest focuses + raises.
-        let in_body = pos.x >= loc.x as f64
-            && pos.x < (loc.x + size.w) as f64
-            && pos.y >= loc.y as f64
-            && pos.y < (loc.y + size.h) as f64;
+        let in_body = pos.x >= loc.x
+            && pos.x < loc.x + size.w as f64
+            && pos.y >= loc.y
+            && pos.y < loc.y + size.h as f64;
         if in_body {
             let chrome = s.chrome.borrow();
             for r in [chrome.label_rect, chrome.relaunch_line_rect]
                 .into_iter()
                 .flatten()
             {
-                let lx = (loc.x + r.loc.x) as f64;
-                let ly = (loc.y + r.loc.y) as f64;
+                let lx = loc.x + r.loc.x as f64;
+                let ly = loc.y + r.loc.y as f64;
                 if pos.x >= lx
                     && pos.x < lx + r.size.w as f64
                     && pos.y >= ly
@@ -937,16 +919,15 @@ impl DriftWm {
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
         for idx in self.canvas_layer_indices_sorted() {
             let cl = &self.canvas_layers[idx];
-            let Some(pos) = cl.position.map(driftwm::canvas::CanvasLoc::to_i32_compat) else {
+            let Some(pos) = cl.position.map(CanvasLoc::to_f64) else {
                 continue;
             };
-            let surface_local = canvas_pos - pos.to_f64();
+            let surface_local = canvas_pos - pos;
             if let Some((wl_surface, sub_loc)) = cl
                 .surface
                 .surface_under(surface_local, WindowSurfaceType::ALL)
             {
-                let loc = (sub_loc + pos).to_f64();
-                return Some((FocusTarget(wl_surface), loc));
+                return Some((FocusTarget(wl_surface), sub_loc.to_f64() + pos));
             }
         }
         None

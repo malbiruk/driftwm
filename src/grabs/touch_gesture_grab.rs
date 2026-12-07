@@ -67,17 +67,17 @@ fn output_px_per_mm(output: &Output, device_mm: Option<(f64, f64)>) -> f64 {
 /// falls back to the bottom-right corner.
 pub(crate) fn edge_from_origin(
     origin: Point<f64, Logical>,
-    loc: Point<i32, Logical>,
+    loc: Point<f64, Logical>,
     size: Size<i32, Logical>,
 ) -> xdg_toplevel::ResizeEdge {
     use xdg_toplevel::ResizeEdge;
     let fx = if size.w > 0 {
-        (origin.x - loc.x as f64) / size.w as f64
+        (origin.x - loc.x) / size.w as f64
     } else {
         0.5
     };
     let fy = if size.h > 0 {
-        (origin.y - loc.y as f64) / size.h as f64
+        (origin.y - loc.y) / size.h as f64
     } else {
         0.5
     };
@@ -266,7 +266,11 @@ impl TouchGestureGrab {
             let Some(site) = data.stage.pin_of(&window).cloned() else {
                 return false;
             };
-            let edges = edge_from_origin(screen_centroid, site.screen_pos, window.geometry().size);
+            let edges = edge_from_origin(
+                screen_centroid,
+                site.screen_pos.to_f64(),
+                window.geometry().size,
+            );
             let start = TouchGrabStartData {
                 focus: None,
                 slot: event.slot,
