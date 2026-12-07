@@ -211,9 +211,14 @@ impl ImageCopyCaptureState {
 
     /// Promote `due`'s frame if `elements`, what its capture would render now
     /// at `scale` and `transform`, changed since the frames of its session
-    /// last showed. The session's tracker holds `elements` afterwards either
-    /// way, so a change that renders while no frame is parked still counts
-    /// against the frame delivered before it.
+    /// last showed. Judging feeds the session's tracker `elements` whatever
+    /// the verdict, so it happens only while the frame is still parked: a
+    /// change that renders while no frame is parked then still counts against
+    /// the frame delivered before it.
+    ///
+    /// A frame this returns must end in [`Self::frame_rendered`] or
+    /// [`Self::frame_failed`]: the tracker already counts `elements` as shown,
+    /// so a frame that never reaches the client has to make it forget them.
     pub fn promote_if_changed<E: Element>(
         &mut self,
         due: DueFrame,
@@ -223,13 +228,15 @@ impl ImageCopyCaptureState {
         now: Duration,
     ) -> Option<PendingCapture> {
         let (_, session) = self.sessions.iter_mut().find(|(s, _)| *s == due.session)?;
-        if !content_changed(
-            &mut session.damage_tracker,
-            session.buffer_size,
-            scale,
-            transform,
-            elements,
-        ) {
+        if session.waiting_frame.is_none()
+            || !content_changed(
+                &mut session.damage_tracker,
+                session.buffer_size,
+                scale,
+                transform,
+                elements,
+            )
+        {
             return None;
         }
         let waiting = session.waiting_frame.take()?;

@@ -48,8 +48,12 @@ fn map_gradient_window(f: &mut Fixture, client: ClientId) {
 }
 
 fn setup(test: &str) -> Option<(Fixture, Output, ClientId)> {
+    setup_with(test, CONFIG)
+}
+
+fn setup_with(test: &str, toml: &str) -> Option<(Fixture, Output, ClientId)> {
     let renderer = gl::surfaceless_renderer(test)?;
-    let mut f = Fixture::with_config(super::config(CONFIG));
+    let mut f = Fixture::with_config(super::config(toml));
     let output = f.add_output(1, OUTPUT);
     gl::install(&mut f, renderer);
     let client = f.add_client();
@@ -899,6 +903,89 @@ fn a_window_capture_completes_when_the_window_repaints_on_no_output() {
     assert!(
         delivered(&second),
         "the repaint gets the frame a pass that delivers it"
+    );
+
+    teardown(f, &output);
+}
+
+/// [`CONFIG`] at one capture a second: a pass run right after a delivery is
+/// held back with time to spare, however slow the machine.
+fn capped_config() -> String {
+    format!("{CONFIG}\n[backend]\nmax_capture_fps = 1\n")
+}
+
+/// Run the compositor's loop, its timers included, and the passes of `output`
+/// it asks for, until `record`'s frame completes or `limit` runs out; whether
+/// it completed.
+fn passes_until_delivered(
+    f: &mut Fixture,
+    client: ClientId,
+    output: &Output,
+    record: &Record,
+    limit: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while !delivered(record) {
+        let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            return false;
+        };
+        let server = &mut f.state.server;
+        server
+            .event_loop
+            .dispatch(Some(left), &mut server.state)
+            .unwrap();
+        render_if_asked(f, client, output);
+    }
+    true
+}
+
+/// A window capture the rate cap holds back is delivered once it comes due,
+/// though the window does not change again to ask for a pass.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_capture_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup_with("rate-capped window capture", &capped_config())
+    else {
+        return;
+    };
+    // A window capture's retry marks every output dirty by copying
+    // `active_outputs`, which only the udev backend populates.
+    f.state().active_outputs.insert(output.clone());
+    let dot = map_dot(&mut f, client);
+    crate::render::refresh_foreign_toplevels(f.state());
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_toplevel_capture_session(&globals, "dot");
+    let buffer = session_buffer(&mut f, client, &record);
+    f.state().redraws_needed.clear();
+
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_if_asked(&mut f, client, &output);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    // The first frame starts no interval; the first one judged does.
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    render_if_asked(&mut f, client, &output);
+    assert!(delivered(&second), "the repaint is delivered");
+
+    let third = ext_frame(&mut f, client, &session, &buffer);
+    repaint_dot(&mut f, client, &dot, [200, 40, 20, 255]);
+    render_if_asked(&mut f, client, &output);
+    assert!(!delivered(&third), "the cap holds the next repaint back");
+
+    assert!(
+        passes_until_delivered(
+            &mut f,
+            client,
+            &output,
+            &third,
+            std::time::Duration::from_secs(3)
+        ),
+        "the held-back frame gets a pass of its own once it is due"
     );
 
     teardown(f, &output);

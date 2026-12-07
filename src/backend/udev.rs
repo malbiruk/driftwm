@@ -2940,7 +2940,8 @@ fn render_frame_inner(
         // buffers allocated on the render GPU. They still tell what changed,
         // so the parked output captures are judged on them; the output is
         // recomposed on a primary-only renderer only for a capture of it that
-        // is due, and a window capture needs that renderer alone.
+        // was promoted or is a session's first, or a wlr copy, and a window
+        // capture needs that renderer alone.
         crate::render::promote_output_captures(data, output, &elements);
         drop(elements);
         drop(renderer);

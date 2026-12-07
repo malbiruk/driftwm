@@ -52,7 +52,9 @@ fn capture_min_interval(max_fps: u32) -> Option<std::time::Duration> {
 /// the client a buffer the GPU is still filling (seen as torn rows or black
 /// bands in a stream). Without an exported fd the completion runs now: with no
 /// fence the work is already ordered, and a fence that cannot be exported has
-/// had the caller's [`wait_if_unexportable`].
+/// had the caller's [`wait_if_unexportable`]. A fence that is exportable but
+/// fails to export gets no wait at all, so that frame completes while the GPU
+/// may still be writing it.
 fn complete_after_sync(
     state: &mut crate::state::DriftWm,
     sync: smithay::backend::renderer::sync::SyncPoint,
@@ -142,8 +144,9 @@ pub struct CaptureWork {
 
 /// Report the capture work pending for `output`'s pass: an ext capture
 /// promoted or first, a wlr copy, or a window capture first or parked and due.
-/// A window capture the rate cap holds back gets its retry scheduled here,
-/// since a pass that finds no work runs nothing that would.
+/// When there is none, a window capture the rate cap holds back gets its retry
+/// scheduled here, since the pass then runs nothing that would; a pass with
+/// work runs [`render_toplevel_captures`], which schedules it.
 pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) -> CaptureWork {
     use driftwm::protocols::image_copy_capture::PendingCaptureKind;
 
@@ -152,11 +155,8 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
     let (due, retry) = state
         .image_copy_capture_state
         .due_toplevel_frames(timestamp, min_interval);
-    if let Some(delay) = retry {
-        schedule_capture_retry(state, delay, None);
-    }
     let captures = &state.pending_captures;
-    CaptureWork {
+    let work = CaptureWork {
         output: captures
             .iter()
             .any(|c| matches!(&c.kind, PendingCaptureKind::Output(o) if o == output))
@@ -168,7 +168,14 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
             || captures
                 .iter()
                 .any(|c| matches!(c.kind, PendingCaptureKind::Toplevel(_))),
+    };
+    if !work.output
+        && !work.toplevel
+        && let Some(delay) = retry
+    {
+        schedule_capture_retry(state, delay, None);
     }
+    work
 }
 
 /// The elements an output capture renders: all the composed ones, less the
@@ -809,7 +816,9 @@ fn toplevel_capture_elements<R: DriftRenderer>(
 /// Invoked from each output's render path. The first call delivers the
 /// sessions' first frames; every call judges the parked frames that are due,
 /// building the window's elements for each, and delivers those whose window
-/// changed since its session's frames last showed it.
+/// changed since its session's frames last showed it. A frame the rate cap
+/// holds back gets a pass scheduled for when it comes due, since the window
+/// may not change again to ask for one.
 ///
 /// Note: `paint_cursors` is silently ignored for toplevel captures —
 /// compositing the cursor onto a window-relative buffer requires intersecting
@@ -839,9 +848,12 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
             i += 1;
         }
     }
-    let (due, _) = state
+    let (due, retry) = state
         .image_copy_capture_state
         .due_toplevel_frames(timestamp, min_interval);
+    if let Some(delay) = retry {
+        schedule_capture_retry(state, delay, None);
+    }
     if first.is_empty() && due.is_empty() {
         return;
     }
