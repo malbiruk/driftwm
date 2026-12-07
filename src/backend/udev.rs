@@ -152,8 +152,10 @@ struct DeviceData {
     /// `scan_device_connectors`).
     scan_retries: u8,
     /// The background probe found only software graphics. A secondary never
-    /// renders in software, so this device gets no further probe or retry
-    /// while it stays attached.
+    /// renders in software, so this device's connectors start no further
+    /// probe or retry until one of them disconnects. The next plug then
+    /// probes once more, so a one-off software verdict does not keep the
+    /// device's monitors dark until restart.
     software_only: bool,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     /// Calloop token for this device's DRM (VBlank) event source; removed
@@ -917,6 +919,12 @@ pub fn init_udev(
     let Some(primary) = primary else {
         return Err("No GPU with connected displays found (are you running from a TTY?)".into());
     };
+    if let Some((_, true, gpu)) = &software {
+        tracing::warn!(
+            "render_gpu picks {}, which renders only in software; passing it over",
+            gpu.node
+        );
+    }
     if let Some((at, _, gpu)) = software
         && !render_only
     {
@@ -1570,7 +1578,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
             kms_node,
             ref mut drm_scanner,
             ref mut scan_retries,
-            software_only,
+            ref mut software_only,
             ref mut drm,
             ref drm_fd,
             ref mut gfx,
@@ -1641,7 +1649,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                         crtc,
                     );
                     if gfx.is_none() {
-                        if software_only {
+                        if *software_only {
                             continue;
                         }
                         let Some(Backend::Udev(udev)) = data.backend.as_mut() else {
@@ -1713,6 +1721,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     crtc: Some(crtc), ..
                 } => {
                     tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
+                    *software_only = false;
                     if let Some(surface) = surfaces.remove(&crtc) {
                         // "Last output" spans all devices: another GPU's
                         // monitor keeps the canvas alive.
