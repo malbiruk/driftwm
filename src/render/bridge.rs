@@ -5,22 +5,35 @@ use smithay::backend::renderer::{Color32F, Frame};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Transform};
 
+use std::cell::Cell;
+
 use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer, MultiGpuRendererError};
 use crate::render::renderer::AsGlesFrame;
 
-/// Record damage on the MultiFrame for pixels drawn behind its back.
+thread_local! {
+    /// Whether the frame being drawn renders on one GPU and scans out on
+    /// another. A `MultiFrame` cannot tell, so the udev render loop sets this
+    /// together with `frame_is_cross_gpu`.
+    pub(crate) static CROSS_GPU_FRAME: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Record damage on a cross-GPU MultiFrame for pixels drawn behind its back.
 ///
 /// The MultiFrame's cross-GPU `finish()` only PRIME-copies regions drawn
 /// through its own methods; anything painted via `as_gles_frame()` bypasses
 /// that tracking, so on a secondary-GPU output those pixels would never reach
 /// the scanout buffer (stale trails wherever only bridged elements repaint).
 /// A fully transparent `draw_solid` records the damage without visual effect
-/// (blending stays enabled for non-opaque colors).
+/// (blending stays enabled for non-opaque colors). A frame that renders and
+/// scans out on one GPU copies nothing, so it gets no such draw.
 pub fn record_bridged_damage<'render>(
     frame: &mut MultiGpuFrame<'render, '_, '_>,
     dst: Rectangle<i32, Physical>,
     damage: &[Rectangle<i32, Physical>],
 ) -> Result<(), MultiGpuRendererError<'render>> {
+    if !CROSS_GPU_FRAME.get() {
+        return Ok(());
+    }
     frame.draw_solid(dst, damage, Color32F::TRANSPARENT)
 }
 

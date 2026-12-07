@@ -95,9 +95,13 @@ a recorded `clear` or a stock smithay element).
 
 Every `RenderElement<MultiGpuRenderer>::draw` impl that goes through
 `as_gles_frame()` must therefore first call
-`render::bridge::record_bridged_damage(frame, dst, damage)` — a fully
-transparent `draw_solid` on the `MultiFrame`: a visual no-op (blending stays
-enabled for non-opaque colors) that records the damage for the PRIME copy.
+`render::bridge::record_bridged_damage(frame, dst, damage)` — on a cross-GPU
+frame, a fully transparent `draw_solid` on the `MultiFrame`: a visual no-op
+(blending stays enabled for non-opaque colors) that records the damage for the
+PRIME copy. On a same-GPU frame there is no copy and the call draws nothing.
+The frame cannot tell which it is, so the udev render loop sets the
+thread-local `bridge::CROSS_GPU_FRAME` together with `frame_is_cross_gpu`
+(`set_frame_cross_gpu`).
 
 ### Offscreen renders on cross-GPU frames
 
