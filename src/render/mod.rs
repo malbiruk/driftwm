@@ -27,6 +27,7 @@ pub use background::{
 };
 pub(crate) use blur::compile_blur_shaders;
 pub use blur::{BlurCache, BlurScratchPool, SharedBlur};
+pub(crate) use bridge::CROSS_GPU_FRAME;
 pub use capture::{
     capture_work_pending, render_capture_frames, render_screencopy, render_toplevel_captures,
 };

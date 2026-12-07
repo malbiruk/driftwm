@@ -2651,7 +2651,15 @@ fn render_frame(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey, ren
     render_frame_inner(data, surface, key, render_node);
     // Read by the compositing code to skip blur; must not leak into
     // primary-GPU-only renders (IPC screenshots) that run between frames.
-    data.render.frame_is_cross_gpu = false;
+    set_frame_cross_gpu(data, false);
+}
+
+/// Mark the frame being drawn as cross-GPU or not, for the compositing code
+/// (`frame_is_cross_gpu`, blur) and for bridged draws (`CROSS_GPU_FRAME`,
+/// their damage quad).
+fn set_frame_cross_gpu(data: &mut DriftWm, cross_gpu: bool) {
+    data.render.frame_is_cross_gpu = cross_gpu;
+    crate::render::CROSS_GPU_FRAME.set(cross_gpu);
 }
 
 fn render_frame_inner(
@@ -2727,7 +2735,7 @@ fn render_frame_inner(
         data.backend = Some(backend);
         return;
     };
-    data.render.frame_is_cross_gpu = render_node != udev.primary_render_node;
+    set_frame_cross_gpu(data, render_node != udev.primary_render_node);
     let renderer = if render_node == udev.primary_render_node {
         udev.gpu_manager.single_renderer(&udev.primary_render_node)
     } else {
@@ -2928,7 +2936,7 @@ fn render_frame_inner(
         drop(elements);
         drop(renderer);
         if crate::render::capture_work_pending(data, output) {
-            data.render.frame_is_cross_gpu = false;
+            set_frame_cross_gpu(data, false);
             match udev.gpu_manager.single_renderer(&udev.primary_render_node) {
                 Ok(mut primary) => {
                     let cursor = crate::render::build_cursor_elements(
