@@ -137,7 +137,7 @@ the primary GPU immediately, overlapping it with the client's remaining work.
 
 ## Lazy secondary-GPU init and per-device CRTC keys
 
-- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup (with one exception, under *Choosing the GPUs*). Secondary GPUs keep just their DRM fd and connector scanner open; `init_gfx` runs when the first connector on them is connected, and the render node is removed from the `GpuManager` again once their last output disconnects. An idle NVIDIA dGPU can therefore runtime-suspend (check `/sys/bus/pci/devices/<addr>/power/runtime_status`). Hotplug detection on a runtime-suspended dGPU is driver-dependent.
+- Only the primary render GPU creates its GBM device, EGL context and GLES renderer at startup (with one exception, under *Choosing the GPUs*). Secondary GPUs keep just their DRM fd and connector scanner open; `init_gfx` runs when the first connector on them is connected, and the render node is removed from the `GpuManager` again once their last output disconnects. Only that rendering context is lazy: every secondary is still opened at startup, and its connectors are read then and on every display change event. Whether an idle dGPU runtime-suspends shows in `/sys/bus/pci/devices/<addr>/power/runtime_status`. Hotplug detection on a runtime-suspended dGPU is driver-dependent.
 - CRTC handles are only unique per device, so per-output bookkeeping (`frames_pending`, `fence_failures`, estimated-VBlank timers, lock-frame tracking) is keyed by `CrtcKey = (DrmNode, crtc::Handle)`.
 
 ## Choosing the GPUs (`[backend] render_gpu`, `gpus`)

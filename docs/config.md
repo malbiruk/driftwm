@@ -1223,7 +1223,7 @@ export __GL_MaxFramesAllowed=1
 export NVD_BACKEND=direct
 ```
 
-Multi-GPU (hybrid laptops: integrated + discrete). Restart required. Frames are always composited on ONE GPU (render_gpu); monitors wired to any other GPU show a copy of that frame. The discrete GPU is only woken while one of its monitors is plugged in, so an unused NVIDIA/AMD card can power down.
+Multi-GPU (hybrid laptops: integrated + discrete). Restart required. Frames are always composited on ONE GPU (render_gpu); monitors wired to any other GPU show a copy of that frame. Another GPU gets a rendering context only while one of its monitors is plugged in; it is still opened, and its connectors read, at start-up and on display events.
 
 Which GPU composites: "auto" (the first GPU with a monitor connected, boot GPU first), "integrated", "discrete", or an absolute node path like "/dev/dri/card1". An unavailable choice falls back to auto with a log line.
 

@@ -147,8 +147,8 @@ struct DeviceData {
     drm: DrmDevice,
     drm_fd: DrmDeviceFd,
     /// GBM/EGL/GLES state. Always present on the primary GPU; on secondary
-    /// GPUs it exists only while an output is attached, so an idle dGPU can
-    /// runtime-suspend (a live EGL context pins it awake).
+    /// GPUs it exists only while an output is attached, since a live EGL
+    /// context pins a dGPU awake. The device itself stays open either way.
     gfx: Option<DeviceGfx>,
     drm_scanner: DrmScanner,
     /// Failed bring-ups of a connector since the last success; bounds the
@@ -1876,7 +1876,7 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
     {
         if render_node == udev.primary_render_node {
             // We can't render without the primary GPU (no promotion of a new
-            // primary — surviving outputs go dark until it returns or restart).
+            // primary — surviving outputs go dark until restart).
             // Withdraw the dmabuf global, which advertised the dead node, so new
             // clients don't allocate on it (delayed destroy, like output
             // globals).
