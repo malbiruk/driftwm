@@ -935,6 +935,19 @@ fn capped_config() -> String {
     format!("{CONFIG}\n[backend]\nmax_capture_fps = 1\n")
 }
 
+/// Block until the process-wide font scan has landed, so the fixture's
+/// font-ready ping, which marks every output dirty, fires in the next dispatch
+/// rather than at some later point of the scenario.
+fn settle_fonts() {
+    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
+    driftwm::text::warm_fonts(move || {
+        let _ = fonts_loaded.send(());
+    });
+    loaded
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the font scan finishes");
+}
+
 /// Run the compositor's loop, its timers included, and the passes of `output`
 /// it asks for, until `record`'s frame completes or `limit` runs out; whether
 /// it completed.
@@ -970,6 +983,8 @@ fn a_window_capture_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
     else {
         return;
     };
+    // A late font-ready ping would clear the redraw the retry asks for.
+    settle_fonts();
     let dot = map_dot(&mut f, client);
     crate::render::refresh_foreign_toplevels(f.state());
     let globals = f.client(client).bind_capture_globals();
@@ -1029,13 +1044,7 @@ fn default_scene(test: &str) -> Option<(Fixture, Output, ClientId, WlSurface)> {
     let scene = gradient_scene(test, DEFAULT_SCENE, SCENE_OUTPUT)?;
     // Text rasterizes empty until the font scan lands, which would repaint the
     // bar between two passes.
-    let (fonts_loaded, loaded) = std::sync::mpsc::channel();
-    driftwm::text::warm_fonts(move || {
-        let _ = fonts_loaded.send(());
-    });
-    loaded
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the font scan finishes");
+    settle_fonts();
     Some(scene)
 }
 
@@ -1316,6 +1325,8 @@ fn a_change_held_back_by_the_rate_cap_is_delivered_when_the_frame_comes_due() {
     else {
         return;
     };
+    // A late font-ready ping would clear the redraw the retry asks for.
+    settle_fonts();
     let dot = map_dot(&mut f, client);
     let globals = f.client(client).bind_capture_globals();
     f.roundtrip(client);
