@@ -47,10 +47,11 @@ fallback).
   client buffers: every client surface is composited.
 
 With `gpus = "all"`, all GPUs are opened at startup (`open_drm` →
-`attach_gpu`), and `UdevEvent::Added` / `Removed` add and remove whole devices
-at runtime, each with its own VBlank event source; `gpus = "render"` keeps
-only the primary (see *Choosing the GPUs*). Connector hotplug within a device
-is a separate, per-device scan (`scan_device_connectors`).
+`attach_gpu`), each with its own VBlank event source, and `UdevEvent::Added`
+adds whole devices at runtime; `gpus = "render"` keeps only the primary and
+ignores `Added` (see *Choosing the GPUs*). Under either setting,
+`UdevEvent::Removed` removes the opened device it names. Connector hotplug
+within a device is a separate, per-device scan (`scan_device_connectors`).
 
 If the *primary* GPU disappears, there is no promotion of a new primary (niri
 behaves the same): surviving outputs go dark until restart. `gpu_removed`
