@@ -119,10 +119,6 @@ pub struct UdevRenderer {
     /// KMS node of the device chosen at start-up to render (see
     /// `is_primary_device`).
     primary_kms_node: DrmNode,
-    /// Render nodes of secondary GPUs currently registered on the manager
-    /// (i.e. with an output attached). Empty in the common single-GPU and idle
-    /// dGPU cases.
-    pub secondary_render_nodes: HashSet<DrmNode>,
     /// KMS nodes of secondary GPUs whose GBM/EGL bring-up is running on a
     /// background thread (see `scan_device_connectors`). Guards against
     /// spawning a second probe for a device that is still waking up.
@@ -930,7 +926,6 @@ pub fn init_udev(
     // The GPU that does is brought up here rather than on a background
     // thread, whose result would come back only after the output check at the
     // end of start-up.
-    let mut secondary_render_nodes = HashSet::new();
     if primary_is_explicit
         && !gpu_has_connected_displays(&primary.drm)
         && let Some(gpu) = secondary
@@ -938,9 +933,6 @@ pub fn init_udev(
             .find(|gpu| gpu_has_connected_displays(&gpu.drm))
         && let Ok(gfx) = init_gfx(&mut gpu_manager, gpu.node, &gpu.drm_fd, false)
     {
-        if gfx.render_node != primary_render_node {
-            secondary_render_nodes.insert(gfx.render_node);
-        }
         gpu.gfx = Some(gfx);
     }
     let mut opened = vec![primary];
@@ -952,7 +944,6 @@ pub fn init_udev(
         gpu_manager,
         primary_render_node,
         primary_kms_node: opened[0].node,
-        secondary_render_nodes,
         gfx_probes_in_flight: HashSet::new(),
         gfx_probe_sender,
     })));
@@ -1178,9 +1169,6 @@ pub fn init_udev(
                     return;
                 };
                 if let Some(ready) = register_gfx(&mut udev.gpu_manager, node, probed) {
-                    if ready.render_node != udev.primary_render_node {
-                        udev.secondary_render_nodes.insert(ready.render_node);
-                    }
                     device.0.borrow_mut().gfx = Some(ready);
                 }
             }
@@ -1748,7 +1736,6 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                 tracing::info!("{kms_node}: no outputs left, releasing render node {released}");
                 udev.gpu_manager.as_mut().remove_node(&released);
                 let _ = udev.gpu_manager.devices();
-                udev.secondary_render_nodes.remove(&released);
             }
             *gfx = None;
         }
@@ -1902,7 +1889,6 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
             data.render_dmabuf_formats = None;
         }
         udev.gpu_manager.as_mut().remove_node(&render_node);
-        udev.secondary_render_nodes.remove(&render_node);
         // Trigger re-enumeration so the manager actually drops the device.
         let _ = udev.gpu_manager.devices();
     }

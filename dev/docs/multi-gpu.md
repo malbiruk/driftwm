@@ -125,11 +125,8 @@ consequences:
 ## Client buffers
 
 Clients get only the default dmabuf feedback of the dmabuf global, which
-names the primary render node.
-
-To keep the copy off the hot path, `Backend::early_import` runs on every
-surface commit (`CompositorHandler::commit`) and starts the buffer import on
-the primary GPU immediately, overlapping it with the client's remaining work.
+names the primary render node. A client buffer is imported on the primary GPU
+when a frame draws it.
 
 ## Debugging notes
 
@@ -147,5 +144,4 @@ the primary GPU immediately, overlapping it with the client's remaining work.
 - dGPU-as-primary works the same way in reverse: the iGPU becomes a secondary and the eDP panel scans out a PRIME copy. When the named render GPU has no connected display, the first other GPU that has one gets its graphics at startup instead of lazily, so startup finds an output.
 - A secondary whose bring-up fails (dGPU still resuming, EGL error) has its connector scanner reset and is rescanned after 3 s, up to 5 times.
 - Screen capture on a secondary-GPU output renders on a primary-only renderer: `Bind`/`create_buffer` on a cross-GPU `MultiRenderer` target the scanout GPU, which cannot bind client buffers allocated on the render GPU. A parked ext-image-copy-capture frame of the output is judged on the output's own cross-GPU elements, and the output is recomposed on the primary renderer only to deliver a frame of it (a session's first, or a parked one whose content changed) or a pending wlr-screencopy copy; a window capture takes that renderer without a recompose.
-- `early_import` is skipped while any secondary render node is registered (smithay could pick the secondary as the import source and read back through system memory).
 - Known limits: a secondary GPU whose only monitors are DPMS-off keeps its renderer (it releases on disconnect, not on blank); VT switch re-activates every opened GPU's DRM master once.
