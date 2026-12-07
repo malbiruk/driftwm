@@ -109,6 +109,7 @@ mod touch_drag;
 mod touch_layer_chrome;
 mod touch_output;
 mod trackpad_send_events;
+mod translation;
 mod translucent_fullscreen;
 mod typed_limits;
 mod view_velocity;
