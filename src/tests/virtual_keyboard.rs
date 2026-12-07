@@ -78,7 +78,10 @@ fn a_virtual_key_reaches_the_focused_window_with_the_virtual_keyboards_keymap_fi
             // A keymap change carries a modifiers resync — here the virtual
             // keyboard's default, nothing depressed.
             KeyboardEvent::Keymap(text),
-            KeyboardEvent::Modifiers { mods_depressed: 0 },
+            KeyboardEvent::Modifiers {
+                mods_depressed: 0,
+                mods_locked: 0
+            },
             KeyboardEvent::Key {
                 key: KEY_A,
                 state: 1
@@ -453,7 +456,8 @@ fn a_modifiers_request_reaches_the_focused_window() {
         f.client(a)
             .drain_keyboard_events()
             .contains(&KeyboardEvent::Modifiers {
-                mods_depressed: mask
+                mods_depressed: mask,
+                mods_locked: 0
             }),
         "a `modifiers` request must reach the focused window's wl_keyboard, \
          possibly preceded by the keymap on first contact"
@@ -539,7 +543,10 @@ fn a_layout_reload_resends_a_held_virtual_keymap_before_the_next_virtual_key() {
         f.client(a).drain_keyboard_events(),
         vec![
             KeyboardEvent::Keymap(text),
-            KeyboardEvent::Modifiers { mods_depressed: 0 },
+            KeyboardEvent::Modifiers {
+                mods_depressed: 0,
+                mods_locked: 0
+            },
             KeyboardEvent::Key {
                 key: KEY_A,
                 state: 1
@@ -651,7 +658,8 @@ fn a_physical_key_resets_the_modifiers_an_identical_keymap_upload_left_held() {
     assert_eq!(
         f.client(a).drain_keyboard_events(),
         vec![KeyboardEvent::Modifiers {
-            mods_depressed: shift
+            mods_depressed: shift,
+            mods_locked: 0
         }],
         "precondition: the on-screen Shift reaches the client, with no keymap \
          re-send since the layout is the seat's own"
@@ -662,9 +670,15 @@ fn a_physical_key_resets_the_modifiers_an_identical_keymap_upload_left_held() {
     f.roundtrip(a);
 
     let events = f.client(a).drain_keyboard_events();
-    let reset = events
-        .iter()
-        .position(|e| matches!(e, KeyboardEvent::Modifiers { mods_depressed: 0 }));
+    let reset = events.iter().position(|e| {
+        matches!(
+            e,
+            KeyboardEvent::Modifiers {
+                mods_depressed: 0,
+                ..
+            }
+        )
+    });
     let key = events.iter().position(|e| {
         matches!(
             e,

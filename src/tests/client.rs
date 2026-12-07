@@ -418,6 +418,7 @@ pub enum KeyboardEvent {
     },
     Modifiers {
         mods_depressed: u32,
+        mods_locked: u32,
     },
 }
 
@@ -2682,10 +2683,15 @@ impl Dispatch<WlKeyboard, ()> for State {
                     state: u32::from(s),
                 });
             }
-            wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
-                state
-                    .keyboard_events
-                    .push(KeyboardEvent::Modifiers { mods_depressed });
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_locked,
+                ..
+            } => {
+                state.keyboard_events.push(KeyboardEvent::Modifiers {
+                    mods_depressed,
+                    mods_locked,
+                });
             }
             wl_keyboard::Event::Enter { serial, .. } => state.keyboard_enter_serial = Some(serial),
             _ => (),

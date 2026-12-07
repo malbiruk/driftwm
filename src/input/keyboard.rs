@@ -87,6 +87,7 @@ impl DriftWm {
         // higher-priority owner holds the derived seat focus.
         let suspended_gate = self.gated_suspended_focus();
 
+        let mods_before = keyboard.modifier_state();
         let action = keyboard.input(
             self,
             keycode,
@@ -188,6 +189,13 @@ impl DriftWm {
                 FilterResult::Forward
             },
         );
+
+        // smithay sends modifiers only alongside a forwarded key, so a bound
+        // key that changes them (Caps_Lock, Num_Lock, Super_L) would leave the
+        // client on the old state until its next forwarded modifier change.
+        if action.is_some() && keyboard.modifier_state() != mods_before {
+            keyboard.advertise_modifier_state(self);
+        }
 
         // Update active layout name (may have changed via XKB group switch)
         let layout_name = keyboard.with_xkb_state(self, |ctx| {
