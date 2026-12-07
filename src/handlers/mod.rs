@@ -1099,9 +1099,10 @@ impl ImageCopyCaptureHandler for DriftWm {
     }
 }
 
-/// Kick a redraw so a pending capture is fulfilled on an idle system. An output
-/// capture turns the next pass on that output into a capture pass; a toplevel
-/// capture drains from any output's pass, so the active output suffices.
+/// Kick a redraw so a capture's frame is delivered, or judged if parked, on an
+/// idle system. An output capture turns the next pass on that output into a
+/// capture pass; a toplevel capture drains from any output's pass, so the
+/// active output suffices.
 fn wake_capture_output(
     data: &mut DriftWm,
     kind: &driftwm::protocols::image_copy_capture::PendingCaptureKind,

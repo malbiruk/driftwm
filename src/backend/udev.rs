@@ -2931,25 +2931,34 @@ fn render_frame_inner(
     if data.render.frame_is_cross_gpu {
         // The elements above are typed to the cross-GPU renderer, whose
         // bind/create_buffer target the scanout GPU — which can't bind client
-        // buffers allocated on the render GPU. Recompose on a primary-only
-        // renderer, and only when someone is actually capturing.
+        // buffers allocated on the render GPU. They still tell what changed,
+        // so the parked output captures are judged on them; the output is
+        // recomposed on a primary-only renderer only for a capture of it that
+        // is due, and a window capture needs that renderer alone.
+        crate::render::promote_output_captures(data, output, &elements);
         drop(elements);
         drop(renderer);
-        if crate::render::capture_work_pending(data, output) {
+        let work = crate::render::capture_work_pending(data, output);
+        if work.output || work.toplevel {
             set_frame_cross_gpu(data, false);
             match udev.gpu_manager.single_renderer(&udev.primary_render_node) {
                 Ok(mut primary) => {
-                    let cursor = crate::render::build_cursor_elements(
-                        data,
-                        &mut primary,
-                        output,
-                        cursor_camera,
-                        cursor_zoom,
-                        output.current_scale().fractional_scale(),
-                        cursor_alpha,
-                    );
-                    let elements = crate::render::compose_frame(data, &mut primary, output, cursor);
-                    run_captures(data, &mut primary, output, &elements);
+                    if work.output {
+                        let cursor = crate::render::build_cursor_elements(
+                            data,
+                            &mut primary,
+                            output,
+                            cursor_camera,
+                            cursor_zoom,
+                            output.current_scale().fractional_scale(),
+                            cursor_alpha,
+                        );
+                        let elements =
+                            crate::render::compose_frame(data, &mut primary, output, cursor);
+                        crate::render::render_screencopy(data, &mut primary, output, &elements);
+                        crate::render::render_capture_frames(data, &mut primary, output, &elements);
+                    }
+                    crate::render::render_toplevel_captures(data, &mut primary);
                 }
                 Err(e) => tracing::warn!("Capture skipped, primary renderer unavailable: {e:?}"),
             }
@@ -2983,6 +2992,7 @@ fn run_captures<R: crate::render::DriftRenderer>(
     crate::render::OutputRenderElements<R>: smithay::backend::renderer::element::RenderElement<R>,
 {
     crate::render::render_screencopy(data, renderer, output, elements);
+    crate::render::promote_output_captures(data, output, elements);
     crate::render::render_capture_frames(data, renderer, output, elements);
     crate::render::render_toplevel_captures(data, renderer);
 }

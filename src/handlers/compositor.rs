@@ -6,6 +6,7 @@ use crate::grabs::{ResizeState, has_left, has_top};
 use crate::handlers::LockRoleMarker;
 use crate::handlers::layer_shell::LayerDestroyedMarker;
 use crate::state::{ClientState, DriftWm, NavZoom, PendingRecenter, StageWindow};
+use driftwm::protocols::image_copy_capture::PendingCaptureKind;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::layer_map_for_output;
 use smithay::utils::{Point, Rectangle, SERIAL_COUNTER};
@@ -416,6 +417,15 @@ impl CompositorHandler for DriftWm {
                 self.settle_adopted_stable_rect(&window, &root);
 
                 self.reflow_grown_snapped_window(&window, &root);
+
+                // The commit of a window on no output marks no output dirty,
+                // yet a capture of it waits on a pass to judge its frame.
+                if self
+                    .image_copy_capture_state
+                    .has_parked_toplevel_frame(&root)
+                {
+                    super::wake_capture_output(self, &PendingCaptureKind::Toplevel(root.clone()));
+                }
             }
         }
 

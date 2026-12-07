@@ -2,7 +2,8 @@
 //! a wlr-screencopy region shows that region of the output, and both capture
 //! protocols write a client's shm buffer where the buffer says, at its offset
 //! and stride, failing the frame when the buffer doesn't fit, and stamp it on
-//! the monotonic clock.
+//! the monotonic clock. An ext-image-copy-capture session's frames after the
+//! first wait for what that session captures to change.
 //!
 //! `#[ignore]`d out of the default lane like the other pixel scenarios (needs
 //! Mesa's surfaceless EGL, self-skipping when that is missing); each scenario
@@ -11,10 +12,12 @@
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_shm::Format;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1;
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
-use super::capture_client::{CaptureBuffer, Record};
+use super::capture_client::{CaptureBuffer, Globals, Record};
 use super::client::ClientId;
 use super::{Fixture, gl, map_window_shm, window_by_app_id};
 
@@ -73,7 +76,9 @@ fn render_captures(f: &mut Fixture, output: &Output) {
     let renderer = backend.renderer();
     let elements = crate::render::compose_frame(f.state(), renderer, output, Vec::new());
     crate::render::render_screencopy(f.state(), renderer, output, &elements);
+    crate::render::promote_output_captures(f.state(), output, &elements);
     crate::render::render_capture_frames(f.state(), renderer, output, &elements);
+    crate::render::render_toplevel_captures(f.state(), renderer);
     f.state().backend = Some(backend);
 }
 
@@ -618,6 +623,282 @@ fn persistent_shm_captures_stay_whole_across_incremental_frames() {
     assert!(
         changed < (w * h) as usize / 20,
         "the move changes only a small part of the output ({changed} px)"
+    );
+
+    teardown(f, &output);
+}
+
+/// Map a [`DOT`]-sized window over the gradient, where repainting it changes
+/// what a capture of the output shows.
+fn map_dot(f: &mut Fixture, client: ClientId) -> WlSurface {
+    let gradient = window_by_app_id(f, "gradient").expect("the gradient window is mapped");
+    let origin = f.state().stage.position_of(&gradient).unwrap();
+    let surface = map_window_shm(
+        f,
+        client,
+        "dot",
+        (DOT, DOT),
+        (i32::from(DOT), i32::from(DOT)),
+        &DOT_BGRA.repeat(usize::from(DOT) * usize::from(DOT)),
+    );
+    let dot = window_by_app_id(f, "dot").expect("the dot window is mapped");
+    f.state()
+        .stage
+        .set_position(&dot, Point::from((origin.x + 100, origin.y + 100)));
+    super::tick_until_settled(f);
+    surface
+}
+
+/// The client commits new pixels to the dot window.
+fn repaint_dot(f: &mut Fixture, client: ClientId, dot: &WlSurface, bgra: [u8; 4]) {
+    let window = f.client(client).window(dot);
+    window.attach_shm_buffer(
+        (i32::from(DOT), i32::from(DOT)),
+        &bgra.repeat(usize::from(DOT) * usize::from(DOT)),
+    );
+    window.commit();
+    f.roundtrip(client);
+}
+
+/// An ext session on `output`, and an shm buffer of the size it asks for that
+/// each of its frames can land in.
+fn ext_session(
+    f: &mut Fixture,
+    client: ClientId,
+    globals: &Globals,
+    output: &str,
+) -> (ExtImageCopyCaptureSessionV1, CaptureBuffer) {
+    let (session, record) = f.client(client).ext_capture_session(globals, output);
+    let buffer = session_buffer(f, client, &record);
+    (session, buffer)
+}
+
+/// An shm buffer of the size a new ext session asks for.
+fn session_buffer(f: &mut Fixture, client: ClientId, record: &Record) -> CaptureBuffer {
+    f.roundtrip(client);
+    let (w, h, _) = record
+        .lock()
+        .unwrap()
+        .shm
+        .expect("the session announced its buffer size");
+    f.client(client).capture_buffer(
+        Format::Xrgb8888,
+        (w, h),
+        w * 4,
+        0,
+        (w * 4 * h) as usize,
+        FILL,
+    )
+}
+
+/// The client asks `session` for its next frame.
+fn ext_frame(
+    f: &mut Fixture,
+    client: ClientId,
+    session: &ExtImageCopyCaptureSessionV1,
+    buffer: &CaptureBuffer,
+) -> Record {
+    let (_frame, record) = f.client(client).ext_capture(session, &buffer.buffer);
+    f.roundtrip(client);
+    record
+}
+
+/// `passes` render passes of `output`, the client reading what each sent.
+fn render_passes(f: &mut Fixture, client: ClientId, output: &Output, passes: usize) {
+    for _ in 0..passes {
+        render_captures(f, output);
+        f.roundtrip(client);
+    }
+}
+
+/// Whether the frame completed; a failed one fails the test.
+fn delivered(record: &Record) -> bool {
+    let record = record.lock().unwrap();
+    assert!(
+        !record.failed,
+        "the frame failed: {:?}",
+        record.failure_reason
+    );
+    record.ready
+}
+
+/// An ext session's first frame is delivered at once, the next one only once
+/// something changed: render passes over an unchanged output leave it pending.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_second_ext_frame_of_an_unchanged_output_stays_pending() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("ext frame of an unchanged output") else {
+        return;
+    };
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, buffer) = ext_session(&mut f, client, &globals, &output.name());
+
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 4);
+    assert!(
+        !delivered(&second),
+        "nothing changed, so the second frame waits"
+    );
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_parked_ext_frame_completes_once_the_output_changes() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("ext frame after a change") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, buffer) = ext_session(&mut f, client, &globals, &output.name());
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 2);
+    assert!(!delivered(&second), "the frame waits while nothing changes");
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    render_passes(&mut f, client, &output, 1);
+    assert!(
+        delivered(&second),
+        "the pass after the window repaints delivers the frame"
+    );
+
+    teardown(f, &output);
+}
+
+/// A change that renders while the session has no frame parked still counts
+/// against the frame it was last delivered: its next request completes on the
+/// following pass instead of waiting for another change.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_change_rendered_between_ext_frames_reaches_the_next_one() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("ext change between frames") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (session, buffer) = ext_session(&mut f, client, &globals, &output.name());
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    render_passes(&mut f, client, &output, 3);
+
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(
+        delivered(&second),
+        "the change rendered before the request is the next frame's to show"
+    );
+
+    teardown(f, &output);
+}
+
+/// Each session waits for a change since its own last frame: serving one
+/// neither uses up the other's change nor completes the other's frame.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn two_ext_sessions_on_one_output_wait_for_changes_apart() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("two ext sessions") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let (a, a_buffer) = ext_session(&mut f, client, &globals, &output.name());
+    let (b, b_buffer) = ext_session(&mut f, client, &globals, &output.name());
+    let a_first = ext_frame(&mut f, client, &a, &a_buffer);
+    let b_first = ext_frame(&mut f, client, &b, &b_buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(
+        delivered(&a_first) && delivered(&b_first),
+        "both first frames are delivered at once"
+    );
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    let a_second = ext_frame(&mut f, client, &a, &a_buffer);
+    render_passes(&mut f, client, &output, 1);
+    assert!(delivered(&a_second), "A is delivered the change");
+
+    let b_second = ext_frame(&mut f, client, &b, &b_buffer);
+    let a_third = ext_frame(&mut f, client, &a, &a_buffer);
+    render_passes(&mut f, client, &output, 3);
+    assert!(
+        delivered(&b_second),
+        "B is still owed the change A was delivered"
+    );
+    assert!(
+        !delivered(&a_third),
+        "A has seen the change, so serving B leaves A's frame waiting"
+    );
+
+    teardown(f, &output);
+}
+
+/// A render pass of `output` only if something asked for one, as the backend's
+/// loop runs them, the client reading what it sent.
+fn render_if_asked(f: &mut Fixture, client: ClientId, output: &Output) {
+    if f.state().redraws_needed.remove(output) {
+        render_captures(f, output);
+    }
+    f.roundtrip(client);
+}
+
+/// A window shown on no output asks no output to redraw when it repaints, yet
+/// a capture of it waiting for that repaint completes.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_capture_completes_when_the_window_repaints_on_no_output() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("window capture off every output") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let window = window_by_app_id(&mut f, "dot").expect("the dot window is mapped");
+    f.state()
+        .stage
+        .set_position(&window, Point::from((100_000, 100_000)));
+    super::tick_until_settled(&mut f);
+    crate::render::refresh_foreign_toplevels(f.state());
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_toplevel_capture_session(&globals, "dot");
+    let buffer = session_buffer(&mut f, client, &record);
+    f.state().redraws_needed.clear();
+
+    let first = ext_frame(&mut f, client, &session, &buffer);
+    render_if_asked(&mut f, client, &output);
+    assert!(delivered(&first), "the first frame is delivered at once");
+
+    let second = ext_frame(&mut f, client, &session, &buffer);
+    for _ in 0..3 {
+        render_if_asked(&mut f, client, &output);
+    }
+    assert!(!delivered(&second), "the window has not changed");
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    render_if_asked(&mut f, client, &output);
+    assert!(
+        delivered(&second),
+        "the repaint gets the frame a pass that delivers it"
     );
 
     teardown(f, &output);

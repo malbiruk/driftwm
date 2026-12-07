@@ -129,35 +129,108 @@ fn stamp_capture_submit(
     }
 }
 
-/// Fulfill pending screencopy requests by rendering to offscreen textures.
-/// Promote waiting capture sessions the way the `render_*` functions below do,
-/// then report whether any capture is pending for `output` or a toplevel. Lets
-/// the cross-GPU path skip its extra primary-GPU recompose when nobody captures.
-pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) -> bool {
-    let timestamp = crate::state::monotonic_now();
-    let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
-    state.image_copy_capture_state.promote_waiting_frames(
-        output,
-        &mut state.pending_captures,
-        timestamp,
-        min_interval,
-    );
-    if let Some(delay) = state
-        .image_copy_capture_state
-        .promote_waiting_toplevel_frames(&mut state.pending_captures, timestamp, min_interval)
-    {
-        schedule_capture_retry(state, delay, None);
-    }
-    // A parked frame counts as work even while the rate cap holds it back: the
-    // capture pass is where the retry for it gets scheduled.
-    !state.pending_captures.is_empty()
-        || state.image_copy_capture_state.has_waiting_frame(output)
-        || state
-            .pending_screencopies
-            .iter()
-            .any(|sc| sc.output() == output)
+/// The capture work a cross-GPU output's pass has left once its output
+/// sessions were judged ([`promote_output_captures`]), which decides what it
+/// needs of a primary-GPU renderer.
+pub struct CaptureWork {
+    /// A capture or copy of the output itself, which needs the output
+    /// recomposed on the primary GPU.
+    pub output: bool,
+    /// A window capture, which needs only the renderer.
+    pub toplevel: bool,
 }
 
+/// Report the capture work pending for `output`'s pass: an ext capture
+/// promoted or first, a wlr copy, or a window capture first or parked and due.
+/// A window capture the rate cap holds back gets its retry scheduled here,
+/// since a pass that finds no work runs nothing that would.
+pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) -> CaptureWork {
+    use driftwm::protocols::image_copy_capture::PendingCaptureKind;
+
+    let timestamp = crate::state::monotonic_now();
+    let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
+    let (due, retry) = state
+        .image_copy_capture_state
+        .due_toplevel_frames(timestamp, min_interval);
+    if let Some(delay) = retry {
+        schedule_capture_retry(state, delay, None);
+    }
+    let captures = &state.pending_captures;
+    CaptureWork {
+        output: captures
+            .iter()
+            .any(|c| matches!(&c.kind, PendingCaptureKind::Output(o) if o == output))
+            || state
+                .pending_screencopies
+                .iter()
+                .any(|sc| sc.output() == output),
+        toplevel: !due.is_empty()
+            || captures
+                .iter()
+                .any(|c| matches!(c.kind, PendingCaptureKind::Toplevel(_))),
+    }
+}
+
+/// The elements an output capture renders: all the composed ones, less the
+/// cursor's when the session does not paint cursors.
+fn capture_elements<R: DriftRenderer>(
+    elements: &[OutputRenderElements<R>],
+    paint_cursors: bool,
+) -> Vec<&OutputRenderElements<R>> {
+    elements
+        .iter()
+        .filter(|e| {
+            paint_cursors
+                || !matches!(
+                    e,
+                    OutputRenderElements::Cursor(_) | OutputRenderElements::CursorSurface(_)
+                )
+        })
+        .collect()
+}
+
+/// Promote the parked frames of `output`'s ext-image-copy-capture sessions
+/// whose content changed since each session's frames last showed it, judged on
+/// `elements`, the output as this pass composed it. A frame left parked costs
+/// nothing until a later pass, run for another reason, judges it again.
+pub fn promote_output_captures<R: DriftRenderer>(
+    state: &mut crate::state::DriftWm,
+    output: &Output,
+    elements: &[OutputRenderElements<R>],
+) {
+    let timestamp = crate::state::monotonic_now();
+    let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
+
+    // `max_capture_fps` may hold a frame back from this pass; wake the loop
+    // when it comes due instead of stalling the stream until unrelated damage.
+    let (due, retry) =
+        state
+            .image_copy_capture_state
+            .due_output_frames(output, timestamp, min_interval);
+    if let Some(delay) = retry {
+        schedule_capture_retry(state, delay, Some(output.clone()));
+    }
+    if due.is_empty() {
+        return;
+    }
+
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    let transform = output.current_transform();
+    for frame in due {
+        let use_elements = capture_elements(elements, frame.paint_cursors);
+        if let Some(capture) = state.image_copy_capture_state.promote_if_changed(
+            frame,
+            &use_elements,
+            scale,
+            transform,
+            timestamp,
+        ) {
+            state.pending_captures.push(capture);
+        }
+    }
+}
+
+/// Fulfill pending screencopy requests by rendering to offscreen textures.
 pub fn render_screencopy<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,
@@ -487,7 +560,9 @@ fn render_to_dmabuf<R: DriftRenderer, E: RenderElement<R>>(
         .sync)
 }
 
-/// Fulfill pending ext-image-copy-capture frames by rendering to offscreen textures.
+/// Fulfill the ext-image-copy-capture frames pending for `output`, a session's
+/// first and those [`promote_output_captures`] promoted, by rendering
+/// `elements` into the client's buffer.
 pub fn render_capture_frames<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,
@@ -497,19 +572,6 @@ pub fn render_capture_frames<R: DriftRenderer>(
     OutputRenderElements<R>: RenderElement<R>,
 {
     let timestamp = crate::state::monotonic_now();
-    let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
-
-    // Fulfil the client's pulled frame. `max_capture_fps` may hold it back from
-    // this pass; wake the loop when it comes due instead of stalling the stream
-    // until unrelated damage.
-    if let Some(delay) = state.image_copy_capture_state.promote_waiting_frames(
-        output,
-        &mut state.pending_captures,
-        timestamp,
-        min_interval,
-    ) {
-        schedule_capture_retry(state, delay, Some(output.clone()));
-    }
 
     // Extract captures for this output (toplevel captures are routed
     // separately by `render_toplevel_captures`).
@@ -540,19 +602,7 @@ pub fn render_capture_frames<R: DriftRenderer>(
 
     for capture in pending {
         let paint_cursors = capture.paint_cursors;
-        let use_elements: Vec<&OutputRenderElements<R>> = if paint_cursors {
-            elements.iter().collect()
-        } else {
-            elements
-                .iter()
-                .filter(|e| {
-                    !matches!(
-                        e,
-                        OutputRenderElements::Cursor(_) | OutputRenderElements::CursorSurface(_)
-                    )
-                })
-                .collect()
-        };
+        let use_elements = capture_elements(elements, paint_cursors);
 
         // Persistent damage-tracker state only applies to full-output captures.
         let use_persistent = capture.buffer_size == output_mode_size;
@@ -634,7 +684,14 @@ pub fn render_capture_frames<R: DriftRenderer>(
 
         if let Err(reason) = outcome {
             capture.frame.failed(reason);
+            state.image_copy_capture_state.frame_failed(&capture.frame);
         } else {
+            state.image_copy_capture_state.frame_rendered(
+                &capture.frame,
+                &use_elements,
+                scale,
+                output_transform,
+            );
             let w = capture.buffer_size.w;
             let h = capture.buffer_size.h;
             capture.frame.transform(output_transform.into());
@@ -664,12 +721,95 @@ pub fn render_capture_frames<R: DriftRenderer>(
     }
 }
 
-/// Fulfill pending ext-image-copy-capture frames whose source is a toplevel
-/// window. Renders the client surface tree at scale 1, with the window's
-/// geometry origin at (0,0) — no SSD chrome, no shadow.
+/// What a toplevel capture of the window `surface` renders: its surface tree
+/// and popups at `scale`, with the window's geometry origin at (0,0). `None`
+/// when there is no window, or it has no size.
+fn toplevel_capture_elements<R: DriftRenderer>(
+    state: &crate::state::DriftWm,
+    renderer: &mut R,
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    scale: Scale<f64>,
+) -> Option<Vec<OutputRenderElements<R>>> {
+    use smithay::backend::renderer::element::Kind;
+    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
+    use smithay::utils::Point;
+
+    let window = state.window_for_surface(surface)?;
+    let geo = window.geometry();
+    if geo.size.w <= 0 || geo.size.h <= 0 {
+        return None;
+    }
+
+    // Shift surface tree so the window's geometry origin lands at (0,0)
+    // in the capture buffer. CSD-using clients (GTK, Chromium) report
+    // a non-zero geometry offset to skip invisible shadow padding.
+    // geometry() is Logical → convert to Physical via the capture scale
+    // (currently 1.0; will matter when HiDPI capture lands).
+    let origin = Point::<i32, smithay::utils::Logical>::from((-geo.loc.x, -geo.loc.y))
+        .to_physical_precise_round(scale);
+
+    let opacity = driftwm::config::applied_rule(surface)
+        .and_then(|r| r.opacity)
+        .unwrap_or(1.0) as f32;
+
+    let surface_elems = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
+        renderer,
+        surface,
+        origin,
+        scale,
+        opacity,
+        Kind::Unspecified,
+    );
+
+    // Walk popups attached to this surface (xdg dropdown menus,
+    // tooltips, autocomplete). They aren't part of the toplevel's
+    // subsurface tree — without this, captures miss any open menu.
+    let mut popup_elems: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
+    for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
+        // Popup's geometry origin in capture-buffer space is `popup_offset`
+        // (popup is positioned relative to the parent's geometry origin,
+        // which we placed at (0,0)). Surface-tree origin is then
+        // `popup_offset - popup.geometry().loc` to absorb popup CSD inset.
+        let popup_geo = popup.geometry();
+        let popup_origin = Point::<i32, smithay::utils::Logical>::from((
+            popup_offset.x - popup_geo.loc.x,
+            popup_offset.y - popup_geo.loc.y,
+        ))
+        .to_physical_precise_round(scale);
+        popup_elems.extend(render_elements_from_surface_tree::<
+            _,
+            WaylandSurfaceRenderElement<R>,
+        >(
+            renderer,
+            popup.wl_surface(),
+            popup_origin,
+            scale,
+            opacity,
+            Kind::Unspecified,
+        ));
+    }
+
+    // Wrap in OutputRenderElements (the Layer variant is a plain
+    // WaylandSurfaceRenderElement passthrough). Popups go FIRST so
+    // they sit above the surface tree in smithay's z-order.
+    Some(
+        popup_elems
+            .into_iter()
+            .chain(surface_elems)
+            .map(OutputRenderElements::Layer)
+            .collect(),
+    )
+}
+
+/// Fulfill ext-image-copy-capture frames whose source is a toplevel window.
+/// Renders the client surface tree at scale 1, with the window's geometry
+/// origin at (0,0) — no SSD chrome, no shadow.
 ///
-/// Currently invoked from each output's render path; the first call drains
-/// `pending_captures` so subsequent per-output calls are cheap no-ops.
+/// Invoked from each output's render path. The first call delivers the
+/// sessions' first frames; every call judges the parked frames that are due,
+/// building the window's elements for each, and delivers those whose window
+/// changed since its session's frames last showed it.
 ///
 /// Note: `paint_cursors` is silently ignored for toplevel captures —
 /// compositing the cursor onto a window-relative buffer requires intersecting
@@ -683,112 +823,64 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
 {
     use driftwm::protocols::image_copy_capture::PendingCaptureKind;
 
-    use smithay::backend::renderer::element::Kind;
-    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-    use smithay::utils::Point;
-
     let timestamp = crate::state::monotonic_now();
     let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
+    let scale = Scale::from(1.0);
 
-    state
-        .image_copy_capture_state
-        .promote_waiting_toplevel_frames(&mut state.pending_captures, timestamp, min_interval);
-
-    let mut pending = Vec::new();
+    let mut first = Vec::new();
     let mut i = 0;
     while i < state.pending_captures.len() {
         if matches!(
             &state.pending_captures[i].kind,
             PendingCaptureKind::Toplevel(_)
         ) {
-            pending.push(state.pending_captures.swap_remove(i));
+            first.push(state.pending_captures.swap_remove(i));
         } else {
             i += 1;
         }
     }
-    if pending.is_empty() {
+    let (due, _) = state
+        .image_copy_capture_state
+        .due_toplevel_frames(timestamp, min_interval);
+    if first.is_empty() && due.is_empty() {
         return;
     }
 
-    let scale = Scale::from(1.0);
-    let fail_reason = FailureReason::Unknown;
+    let mut pending = Vec::new();
+    for capture in first {
+        let PendingCaptureKind::Toplevel(surface) = &capture.kind else {
+            continue;
+        };
+        let elems = toplevel_capture_elements(state, renderer, surface, scale);
+        pending.push((capture, elems));
+    }
+    for frame in due {
+        let PendingCaptureKind::Toplevel(surface) = &frame.kind else {
+            continue;
+        };
+        let elems = toplevel_capture_elements(state, renderer, surface, scale);
+        // With no window, its absence is the change: the frame is promoted
+        // and fails below, and the failure resets the session's tracker.
+        if let Some(capture) = state.image_copy_capture_state.promote_if_changed(
+            frame,
+            elems.as_deref().unwrap_or_default(),
+            scale,
+            Transform::Normal,
+            timestamp,
+        ) {
+            pending.push((capture, elems));
+        }
+    }
 
-    for capture in pending {
+    for (capture, elems) in pending {
         let PendingCaptureKind::Toplevel(ref surface) = capture.kind else {
             continue;
         };
-
-        // Locate the window. If it's gone or has zero geometry, fail the frame.
-        let window = state.window_for_surface(surface);
-        let Some(window) = window else {
-            capture.frame.failed(fail_reason);
+        let Some(elems) = elems else {
+            capture.frame.failed(FailureReason::Unknown);
+            state.image_copy_capture_state.frame_failed(&capture.frame);
             continue;
         };
-
-        let geo = window.geometry();
-        if geo.size.w <= 0 || geo.size.h <= 0 {
-            capture.frame.failed(fail_reason);
-            continue;
-        }
-
-        // Shift surface tree so the window's geometry origin lands at (0,0)
-        // in the capture buffer. CSD-using clients (GTK, Chromium) report
-        // a non-zero geometry offset to skip invisible shadow padding.
-        // geometry() is Logical → convert to Physical via the capture scale
-        // (currently 1.0; will matter when HiDPI capture lands).
-        let origin = Point::<i32, smithay::utils::Logical>::from((-geo.loc.x, -geo.loc.y))
-            .to_physical_precise_round(scale);
-
-        let opacity = driftwm::config::applied_rule(surface)
-            .and_then(|r| r.opacity)
-            .unwrap_or(1.0) as f32;
-
-        let surface_elems = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
-            renderer,
-            surface,
-            origin,
-            scale,
-            opacity,
-            Kind::Unspecified,
-        );
-
-        // Walk popups attached to this surface (xdg dropdown menus,
-        // tooltips, autocomplete). They aren't part of the toplevel's
-        // subsurface tree — without this, captures miss any open menu.
-        let mut popup_elems: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
-        for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
-            // Popup's geometry origin in capture-buffer space is `popup_offset`
-            // (popup is positioned relative to the parent's geometry origin,
-            // which we placed at (0,0)). Surface-tree origin is then
-            // `popup_offset - popup.geometry().loc` to absorb popup CSD inset.
-            let popup_geo = popup.geometry();
-            let popup_origin = Point::<i32, smithay::utils::Logical>::from((
-                popup_offset.x - popup_geo.loc.x,
-                popup_offset.y - popup_geo.loc.y,
-            ))
-            .to_physical_precise_round(scale);
-            popup_elems.extend(render_elements_from_surface_tree::<
-                _,
-                WaylandSurfaceRenderElement<R>,
-            >(
-                renderer,
-                popup.wl_surface(),
-                popup_origin,
-                scale,
-                opacity,
-                Kind::Unspecified,
-            ));
-        }
-
-        // Wrap in OutputRenderElements (the Layer variant is a plain
-        // WaylandSurfaceRenderElement passthrough). Popups go FIRST so
-        // they sit above the surface tree in smithay's z-order.
-        let elems: Vec<OutputRenderElements<R>> = popup_elems
-            .into_iter()
-            .chain(surface_elems)
-            .map(OutputRenderElements::Layer)
-            .collect();
         let elems_refs: Vec<&OutputRenderElements<R>> = elems.iter().collect();
 
         // Try DMA-BUF first, fall back to SHM.
@@ -860,7 +952,14 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
 
         if let Err(reason) = outcome {
             capture.frame.failed(reason);
+            state.image_copy_capture_state.frame_failed(&capture.frame);
         } else {
+            state.image_copy_capture_state.frame_rendered(
+                &capture.frame,
+                &elems_refs,
+                scale,
+                Transform::Normal,
+            );
             let w = capture.buffer_size.w;
             let h = capture.buffer_size.h;
             capture.frame.transform(Transform::Normal.into());
