@@ -135,10 +135,7 @@ impl CanvasRect {
     }
 
     pub fn to_f64(self) -> Rectangle<f64, Logical> {
-        Rectangle::new(
-            self.loc.to_f64(),
-            Size::from((self.size.w as f64, self.size.h as f64)),
-        )
+        Rectangle::new(self.loc.to_f64(), self.size.to_f64())
     }
 }
 
@@ -151,6 +148,13 @@ pub const REL_I32_BOUND: f64 = (i32::MAX - (1 << 24)) as f64;
 /// clamped so that adding sizes to it afterwards cannot overflow. NaN gives 0.
 pub fn rel_i32(v: f64) -> i32 {
     v.clamp(-REL_I32_BOUND, REL_I32_BOUND) as i32
+}
+
+/// Whether both coordinates are finite. A camera, a camera flight's target
+/// and a zoom anchor only ever hold such a point: a step that overflows f64
+/// is refused rather than stored.
+pub fn is_finite_point(p: Point<f64, Logical>) -> bool {
+    p.x.is_finite() && p.y.is_finite()
 }
 
 /// The gap between `|v|` and the next larger f64: the resolution of the
@@ -906,9 +910,15 @@ impl MomentumState {
         self.coasting = false;
     }
 
-    /// Snapshot launch velocity from the tracker and begin coasting.
+    /// Snapshot launch velocity from the tracker and begin coasting. A fling
+    /// too fast for f64 does not coast: its steps would never decay.
     pub fn launch(&mut self) {
-        self.velocity = self.tracker.launch_velocity();
+        let velocity = self.tracker.launch_velocity();
+        self.velocity = if is_finite_point(velocity) {
+            velocity
+        } else {
+            Point::from((0.0, 0.0))
+        };
         self.coasting = true;
         self.tracker.clear();
     }
@@ -1252,6 +1262,16 @@ mod tests {
     }
 
     #[test]
+    fn canvas_rect_to_f64_carries_a_negative_size() {
+        // smithay's constructors refuse a negative size, its fields do not.
+        let mut size = vp(0, 0);
+        (size.w, size.h) = (-30, -40);
+        let r = CanvasRect::new(CanvasLoc::from((-5, 7)), size).to_f64();
+        assert_eq!(r.loc, pt(-5.0, 7.0));
+        assert_eq!((r.size.w, r.size.h), (-30.0, -40.0));
+    }
+
+    #[test]
     fn rel_i32_passes_in_range_and_clamps_past_the_bound() {
         let bound = i32::MAX - (1 << 24);
         for v in [0, 1, -1, 2_100_000_000, -2_100_000_000, bound, -bound] {
@@ -1263,6 +1283,16 @@ mod tests {
         assert_eq!(rel_i32(f64::NEG_INFINITY), -bound);
         assert_eq!(rel_i32(f64::NAN), 0);
         assert!(bound.checked_add(1 << 24).is_some());
+    }
+
+    #[test]
+    fn a_point_is_finite_only_when_both_coordinates_are() {
+        assert!(is_finite_point(pt(f64::MAX, -f64::MAX)));
+        assert!(is_finite_point(pt(-0.0, 1e-308)));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!is_finite_point(pt(bad, 0.0)), "x = {bad}");
+            assert!(!is_finite_point(pt(0.0, bad)), "y = {bad}");
+        }
     }
 
     #[test]

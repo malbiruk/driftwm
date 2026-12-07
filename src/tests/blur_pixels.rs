@@ -80,7 +80,7 @@ fn config_toml(shader_path: &str, radius: u32, strength: f64) -> String {
 }
 
 /// [`gl::install`] plus the blur trio it leaves alone.
-fn install_with_blur(f: &mut Fixture, mut renderer: GlesRenderer) {
+pub(super) fn install_with_blur(f: &mut Fixture, mut renderer: GlesRenderer) {
     let (down, up, mask) = crate::render::compile_blur_shaders(&mut renderer);
     gl::install(f, renderer);
     f.state().render.blur_down_shader = down;
@@ -91,7 +91,7 @@ fn install_with_blur(f: &mut Fixture, mut renderer: GlesRenderer) {
 
 /// Undo [`install_with_blur`] and drop every per-output GPU cache a live frame
 /// created, so the fixture's teardown baseline holds.
-fn uninstall_with_blur(f: &mut Fixture, output: &Output) {
+pub(super) fn uninstall_with_blur(f: &mut Fixture, output: &Output) {
     f.state().render.remove_output(&output.name());
     f.state().render.blur_down_shader = None;
     f.state().render.blur_up_shader = None;

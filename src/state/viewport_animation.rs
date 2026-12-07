@@ -292,14 +292,21 @@ impl DriftWm {
     /// camera from its anchor every tick and would pull the step straight back,
     /// so the anchor's canvas point travels with the camera.
     fn edge_pan_camera_on(&mut self, output: &Output, canvas_delta: Point<f64, Logical>) {
-        self.user_moved_camera();
-        let camera = {
-            let mut os = output_state(output);
-            if let Some(anchor) = &mut os.zoom_animation_anchor {
-                anchor.canvas += canvas_delta;
-            }
-            os.camera
+        let (camera, anchor) = {
+            let os = output_state(output);
+            (os.camera, os.zoom_animation_anchor)
         };
+        // A step that overflows f64 moves neither, rather than one without the other.
+        if !canvas::is_finite_point(camera + canvas_delta)
+            || anchor.is_some_and(|a| !canvas::is_finite_point(a.canvas + canvas_delta))
+        {
+            return;
+        }
+        self.user_moved_camera();
+        if let Some(mut anchor) = anchor {
+            anchor.canvas += canvas_delta;
+            output_state(output).zoom_animation_anchor = Some(anchor);
+        }
         self.set_camera_on(output, camera + canvas_delta);
     }
 
@@ -335,6 +342,10 @@ impl DriftWm {
         // rather than race that lock. `enter_fullscreen` already cleared the
         // velocity tracker, so release banks no fling either.
         if self.is_output_fullscreen(output) {
+            return Point::from((0.0, 0.0));
+        }
+        // A pan that overflows f64 is refused whole, kept out of the fling too.
+        if !canvas::is_finite_point(output_state(output).camera + delta) {
             return Point::from((0.0, 0.0));
         }
         self.user_moved_camera();
@@ -590,6 +601,12 @@ impl DriftWm {
         let dx = target.x - old_camera.x;
         let dy = target.y - old_camera.y;
         let stepped = Point::from((old_camera.x + dx * factor, old_camera.y + dy * factor));
+        // A gap wider than f64 holds gives a step that is no point at all; the
+        // camera would refuse it every tick, so the flight ends where it is.
+        if !canvas::is_finite_point(stepped) {
+            output_state(output).camera_target = None;
+            return;
+        }
 
         // Far out a step shorter than the float grid rounds back onto the
         // camera, and the flight would never arrive. Each step lands between

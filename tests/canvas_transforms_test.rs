@@ -219,6 +219,17 @@ fn momentum_velocity_tracker_launch() {
 }
 
 #[test]
+fn momentum_from_a_fling_too_fast_for_f64_does_not_coast() {
+    let mut m = MomentumState::new(0.96);
+    for i in 0..3u32 {
+        m.accumulate(Point::from((f64::MAX, 0.0)), i * 10);
+    }
+    m.launch();
+    assert_eq!(m.tick(DT_16MS), None, "nothing to coast");
+    assert_eq!(m.velocity, Point::from((0.0, 0.0)));
+}
+
+#[test]
 fn momentum_drift_zero_disables_coasting() {
     let mut m = MomentumState::new(0.0);
     m.velocity = Point::from((1200.0, 0.0));

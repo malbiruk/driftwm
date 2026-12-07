@@ -120,6 +120,76 @@ impl WindowRenderAnimation {
     }
 }
 
+/// Where an animated window's picture is, against where the stage holds it.
+struct Picture {
+    /// What `target` and `visual` are measured from: the camera, or the
+    /// output's corner for a pin.
+    view_origin: Point<f64, Logical>,
+    /// The destination's content origin.
+    target: Point<f64, Logical>,
+    /// The picture's content origin.
+    visual: Point<f64, Logical>,
+    scale: Scale<f64>,
+}
+
+/// The surface origin a window's elements are built at, pre-zoom and relative
+/// to the view, and the transform that carries them to its picture. Every
+/// window the live frame or a capture draws, and the frost that follows it,
+/// is placed here before its position turns into i32 pixels.
+///
+/// Built at the destination whenever that fits. A destination too far for
+/// that is swapped for the whole px nearest the picture: the picture lands
+/// where the far destination would have put it, on the pixels a destination
+/// close by would. `None` when what would be built does not fit either, and
+/// nothing of the window can reach the output.
+fn drawn_placement(
+    render_loc: Point<f64, Logical>,
+    geom_loc: Point<i32, Logical>,
+    picture: Option<Picture>,
+    output_scale: f64,
+    zoom: f64,
+) -> Option<(Point<f64, Logical>, Option<WindowRenderAnimation>)> {
+    let geom = geom_loc.to_f64();
+    // The chrome rounds logical px to i32 as well, so a scale below 1 buys no
+    // room.
+    let bound = canvas::REL_I32_BOUND / output_scale.max(1.0);
+    let fits = |surface: Point<f64, Logical>| {
+        [surface, surface + geom]
+            .iter()
+            .all(|p| p.x.abs() <= bound && p.y.abs() <= bound)
+    };
+    let Some(picture) = picture else {
+        return fits(render_loc).then_some((render_loc, None));
+    };
+    let anchor: Point<f64, Logical> =
+        Point::from((picture.visual.x.round(), picture.visual.y.round()));
+    let at_picture = Point::from((
+        anchor.x - geom.x - picture.view_origin.x,
+        anchor.y - geom.y - picture.view_origin.y,
+    ));
+    if !fits(at_picture) {
+        return None;
+    }
+    let (surface, target) = if fits(render_loc) {
+        (render_loc, picture.target)
+    } else {
+        (at_picture, anchor)
+    };
+    let physical_zoom = output_scale * zoom;
+    let animation = WindowRenderAnimation {
+        origin: Point::from((
+            (surface.x + geom_loc.x as f64) * physical_zoom,
+            (surface.y + geom_loc.y as f64) * physical_zoom,
+        )),
+        offset: Point::from((
+            (picture.visual.x - target.x) * physical_zoom,
+            (picture.visual.y - target.y) * physical_zoom,
+        )),
+        scale: picture.scale,
+    };
+    Some((surface, Some(animation)))
+}
+
 use std::collections::HashMap;
 
 use smithay::backend::allocator::Fourcc;
@@ -317,24 +387,32 @@ pub(crate) fn compose_capture_elements(
                 let Some(loc) = state.stage.position_of(element) else {
                     continue;
                 };
+                // Captures and screenshots want the settled frame, never a
+                // mid-slide one — deliberately un-animated, like the client
+                // arm below.
+                let Some((render_loc, _)) = drawn_placement(
+                    loc.to_f64() - camera,
+                    Point::default(),
+                    None,
+                    output_scale,
+                    zoom,
+                ) else {
+                    continue;
+                };
                 let focused = state.gated_suspended_focus() == Some(s.id);
                 let launching = state.is_suspended_launching(s.id);
                 suspended::push_suspended_element(
                     renderer,
                     s,
-                    loc,
+                    render_loc,
                     focused,
                     launching,
                     1.0,
-                    // Captures and screenshots want the settled frame, never a
-                    // mid-slide one — deliberately un-animated, like the client
-                    // arm below.
                     None,
                     &state.config.decorations,
                     state.decoration_scale,
                     &mut state.decorations,
                     &mut state.render,
-                    camera,
                     zoom,
                     scale,
                     &mut normal,
@@ -390,6 +468,10 @@ pub(crate) fn compose_capture_elements(
                 continue;
             };
             render_loc
+        };
+        let Some((render_loc, _)) = drawn_placement(render_loc, geom_loc, None, output_scale, zoom)
+        else {
+            continue;
         };
         let target = if is_widget { &mut widgets } else { &mut normal };
         // Reuse the bar the live frame rasterized (no re-`update`): keeps
@@ -586,29 +668,30 @@ pub fn compose_frame(
                 // A stand-in's entry is position-only, so the whole slide lives
                 // in `offset` and there is no stretch: its visual size always
                 // equals the live size, both being `StageElement::size`.
-                let animation = element_id.and_then(|id| {
+                let picture = element_id.and_then(|id| {
                     let v = state.animated_visual(id, loc.to_f64(), size.to_f64());
-                    (v.loc != loc.to_f64()).then(|| {
-                        let physical_zoom = output_scale * zoom;
-                        WindowRenderAnimation {
-                            origin: Point::from((
-                                (loc.x() - camera.x) * physical_zoom,
-                                (loc.y() - camera.y) * physical_zoom,
-                            )),
-                            offset: Point::from((
-                                (v.loc.x - loc.x()) * physical_zoom,
-                                (v.loc.y - loc.y()) * physical_zoom,
-                            )),
-                            scale: Scale::from(1.0),
-                        }
+                    (v.loc != loc.to_f64()).then_some(Picture {
+                        view_origin: camera,
+                        target: loc.to_f64(),
+                        visual: v.loc,
+                        scale: Scale::from(1.0),
                     })
                 });
+                let Some((render_loc, animation)) = drawn_placement(
+                    loc.to_f64() - camera,
+                    Point::default(),
+                    picture,
+                    output_scale,
+                    zoom,
+                ) else {
+                    continue;
+                };
                 let focused = state.gated_suspended_focus() == Some(s.id);
                 let launching = state.is_suspended_launching(s.id);
                 suspended::push_suspended_element(
                     renderer,
                     s,
-                    loc,
+                    render_loc,
                     focused,
                     launching,
                     1.0,
@@ -617,7 +700,6 @@ pub fn compose_frame(
                     state.decoration_scale,
                     &mut state.decorations,
                     &mut state.render,
-                    camera,
                     zoom,
                     scale,
                     &mut zoomed_normal,
@@ -777,29 +859,33 @@ pub fn compose_frame(
         };
         let target_size = geom_size.to_f64();
         let visual = element_id.map(|id| state.animated_visual(id, anim_ref, target_size));
-        let (visual_alpha, window_animation) = match visual {
-            Some(v) if v.loc != anim_ref || v.size != target_size || v.alpha != 1.0 => {
-                let physical_zoom = output_scale * zoom;
-                let content_origin = Point::from((
-                    (render_loc.x + geom_loc.x as f64) * physical_zoom,
-                    (render_loc.y + geom_loc.y as f64) * physical_zoom,
-                ));
-                let animation = WindowRenderAnimation {
-                    origin: content_origin,
-                    offset: Point::from((
-                        (v.loc.x - anim_ref.x) * physical_zoom,
-                        (v.loc.y - anim_ref.y) * physical_zoom,
-                    )),
+        let (visual_alpha, picture) = match visual {
+            Some(v) if v.loc != anim_ref || v.size != target_size || v.alpha != 1.0 => (
+                v.alpha,
+                Some(Picture {
+                    view_origin: if is_pinned {
+                        Point::default()
+                    } else {
+                        view_camera
+                    },
+                    target: anim_ref,
+                    visual: v.loc,
                     // Never magnifies a buffer the client has not redrawn yet.
                     scale: Scale::from(crate::state::window_animation::content_scale(
                         v.size,
                         target_size,
                         v.cap_content,
                     )),
-                };
-                (v.alpha, Some(animation))
-            }
+                }),
+            ),
             _ => (1.0, None),
+        };
+        // From here on the window is placed where it is drawn; the coverage
+        // above stays measured on the destination.
+        let Some((render_loc, window_animation)) =
+            drawn_placement(render_loc, geom_loc, picture, output_scale, zoom)
+        else {
+            continue;
         };
 
         #[cfg(feature = "profile-with-tracy")]
@@ -1061,7 +1147,7 @@ pub fn compose_frame(
             suspended::push_suspended_element(
                 renderer,
                 &fade.suspended,
-                fade.loc,
+                fade.loc.to_f64() - camera,
                 fade.focused,
                 fade.launching,
                 fade.alpha,
@@ -1070,7 +1156,6 @@ pub fn compose_frame(
                 state.decoration_scale,
                 &mut state.decorations,
                 &mut state.render,
-                camera,
                 zoom,
                 scale,
                 &mut zoomed_closing,

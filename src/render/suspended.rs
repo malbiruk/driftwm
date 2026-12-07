@@ -208,7 +208,7 @@ pub(super) fn cull_rect(
 pub(super) fn push_suspended_element(
     renderer: &mut GlesRenderer,
     s: &Rc<SuspendedWindow>,
-    loc: CanvasLoc,
+    render_loc: Point<f64, Logical>,
     focused: bool,
     launching: bool,
     alpha: f32,
@@ -217,7 +217,6 @@ pub(super) fn push_suspended_element(
     decoration_scale: i32,
     decorations: &mut HashMap<DecorationKey, WindowDecoration>,
     render: &mut RenderCache,
-    camera: Point<f64, Logical>,
     zoom: f64,
     scale: Scale<f64>,
     target: &mut Vec<OutputRenderElements>,
@@ -227,9 +226,8 @@ pub(super) fn push_suspended_element(
     // body under it, so the outer footprint matches the window it replaced.
     let stand_in = WindowChrome::stand_in(config, s.id);
 
-    // Pre-zoom, output-relative logical origin (geometry loc is 0 for a
-    // suspended window, and they're never pinned/fullscreen).
-    let render_loc: Point<f64, Logical> = loc.to_f64() - camera;
+    // `render_loc` is the pre-zoom, output-relative logical origin (geometry
+    // loc is 0 for a suspended window, and they're never pinned/fullscreen).
     let loc_phys: Point<i32, Physical> = render_loc.to_physical_precise_round(scale);
     // `None` keeps the opaque fast path when fully drawn; the adoption crossfade
     // passes alpha < 1 so the departing stand-in fades over the live window.

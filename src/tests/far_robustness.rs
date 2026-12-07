@@ -14,13 +14,16 @@ use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, canvas_to_screen, screen_
 use driftwm::config::{Action, BTN_LEFT, Direction};
 
 use crate::grabs::PanGrab;
-use crate::state::{NavZoom, RevealPan, StageWindow, output_state};
+use crate::state::{NavZoom, RevealPan, StageWindow, ZoomAnimationAnchor, output_state};
 
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, press, release,
     trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
 };
-use super::{Fixture, MAX_TICKS, TICK, config, map_window, park_view, settle, window_by_app_id};
+use super::{
+    Fixture, MAX_TICKS, TICK, config, end_grab, map_window, motion, park_view, settle,
+    window_by_app_id,
+};
 
 /// evdev code for Super, the default `mod_key`.
 const KEY_LEFTMETA: u32 = 125;
@@ -414,4 +417,217 @@ fn a_fling_where_a_viewport_is_finer_than_the_grid_stays_put_and_finite() {
     assert_eq!(f.state().camera(), camera);
     let at = cursor(&mut f);
     assert!(at.x.is_finite() && at.y.is_finite(), "cursor at {at:?}");
+}
+
+/// The largest finite f64, as a config value. At the zoom floor a step of it
+/// in screen px is past what f64 holds in canvas px.
+const LARGEST_F64: &str = "1.7976931348623157e308";
+
+/// A 1920x1080 output under `toml`, at the zoom floor with the canvas origin
+/// in the middle of the screen.
+fn zoom_floor_view(toml: &str) -> Fixture {
+    let mut f = Fixture::with_config(config(toml));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    park_at_the_zoom_floor(&mut f);
+    f
+}
+
+fn park_at_the_zoom_floor(f: &mut Fixture) {
+    let zoom = driftwm::canvas::MIN_ZOOM_FLOOR;
+    park_view(f, Point::from((-960.0 / zoom, -540.0 / zoom)), zoom);
+    f.state().update_output_from_camera();
+}
+
+/// A while of ticks later the camera is still `camera`, and nothing is left
+/// animating the view: no flight, no zoom, no coast.
+fn assert_view_rests_at(f: &mut Fixture, camera: Point<f64, Logical>, what: &str) {
+    for _ in 0..10 {
+        f.state().tick_viewports(TICK);
+    }
+    assert_eq!(f.state().camera(), camera, "{what}: the camera stays put");
+    let resting = f.state().with_output_state(|os| {
+        os.camera_target.is_none()
+            && os.zoom_target.is_none()
+            && os.zoom_animation_anchor.is_none()
+            && !os.momentum.coasting
+    });
+    assert_eq!(
+        resting,
+        Some(true),
+        "{what}: nothing is left animating the view"
+    );
+}
+
+#[test]
+fn a_pan_step_past_f64_starts_no_flight() {
+    let mut f = zoom_floor_view(&format!("[navigation]\npan_step = {LARGEST_F64}\n"));
+    let camera = f.state().camera();
+    for dir in [
+        Direction::Right,
+        Direction::Left,
+        Direction::Up,
+        Direction::Down,
+    ] {
+        f.state().execute_action(&Action::PanViewport(dir.clone()));
+        assert_eq!(f.state().camera_target(), None, "{dir:?}: no flight starts");
+        assert_view_rests_at(&mut f, camera, &format!("{dir:?}"));
+    }
+}
+
+#[test]
+fn a_drag_pan_past_f64_leaves_the_camera_put_and_flings_nothing() {
+    let mut f = zoom_floor_view(&format!("[navigation]\nmouse_speed = {LARGEST_F64}\n"));
+    let camera = f.state().camera();
+    let zoom = f.state().zoom();
+    let mouse = FakeDevice::mouse();
+    key_press(&mut f, KEY_LEFTMETA);
+    pointer_to(
+        &mut f,
+        &mouse,
+        screen_to_canvas(ScreenPos(Point::from((960.0, 540.0))), camera, zoom).0,
+    );
+    press(&mut f, &mouse, BTN_LEFT);
+    assert!(
+        f.state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<PanGrab>())
+            .unwrap_or(false),
+        "precondition: mod+left started a PanGrab"
+    );
+
+    for _ in 0..3 {
+        pointer_relative_motion(&mut f, &mouse, Point::from((-20.0, 0.0)));
+    }
+    assert_eq!(f.state().camera(), camera, "the drag pans nothing");
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTMETA);
+
+    assert_view_rests_at(&mut f, camera, "after the release");
+    let at = cursor(&mut f);
+    assert!(at.x.is_finite() && at.y.is_finite(), "cursor at {at:?}");
+}
+
+/// A flight from near -f64::MAX to near f64::MAX spans more than f64 holds,
+/// so it has no step to take. It ends where it is instead of flying forever.
+#[test]
+fn a_flight_wider_than_f64_ends_where_it_is() {
+    let camera = Point::from((-f64::MAX / 1.5, 0.0));
+    let (mut f, _) = far_view(camera);
+    f.state()
+        .with_output_state(|os| os.camera_target = Some(Point::from((f64::MAX / 1.5, 0.0))));
+    assert!(flight_lands(&mut f), "the flight ends");
+    assert_eq!(f.state().camera(), camera);
+}
+
+/// An edge-pan step past f64 moves neither the camera nor the anchor of the
+/// zoom flight it would otherwise carry along.
+#[test]
+fn an_edge_pan_step_past_f64_moves_neither_the_camera_nor_a_zoom_anchor() {
+    let mut f = zoom_floor_view("");
+    let camera = f.state().camera();
+    let edge = Point::from((960.0, 300.0));
+    f.state().with_output_state(|os| {
+        os.edge_pan_velocity = Some(Point::from((f64::MAX, 0.0)));
+        os.edge_pan_screen_pos = Some(edge);
+    });
+    f.state().tick_viewports(TICK);
+    assert_eq!(f.state().camera(), camera, "the edge pan moves nothing");
+
+    let anchor = ZoomAnimationAnchor {
+        canvas: screen_to_canvas(ScreenPos(edge), camera, f.state().zoom()).0,
+        screen: edge,
+    };
+    f.state().with_output_state(|os| {
+        os.zoom_target = Some(1.0);
+        os.zoom_animation_anchor = Some(anchor);
+    });
+    f.state().tick_viewports(TICK);
+    assert_eq!(
+        f.state()
+            .with_output_state(|os| os.zoom_animation_anchor)
+            .flatten(),
+        Some(anchor),
+        "the zoom flight keeps its anchor"
+    );
+    let moved = f.state().camera();
+    assert!(
+        moved.x.is_finite() && moved.y.is_finite(),
+        "camera at {moved:?}"
+    );
+}
+
+/// A window dragged into the edge zone at edge-pan speeds past f64 is carried
+/// nowhere: the refused step warps no cursor for the drag to follow.
+#[test]
+fn a_window_dragged_at_an_edge_pan_speed_past_f64_stays_where_the_drag_holds_it() {
+    let mut f = Fixture::with_config(config(&format!(
+        "[navigation.edge_pan]\nspeed_min = {LARGEST_F64}\nspeed_max = {LARGEST_F64}\n"
+    )));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    map_window(&mut f, id, "w", (400, 300));
+    let window = window_by_app_id(&mut f, "w").unwrap();
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
+    assert!(
+        f.state()
+            .try_start_gesture_move(Point::from((600.0, 450.0)), false)
+    );
+    motion(&mut f, Point::from((50.0, 500.0)));
+    assert!(
+        f.state()
+            .with_output_state(|os| os.edge_pan_velocity)
+            .flatten()
+            .is_some(),
+        "precondition: the drag armed an edge pan"
+    );
+    let (camera, held) = (
+        f.state().camera(),
+        f.state().stage.position_of(&window).unwrap(),
+    );
+
+    for _ in 0..3 {
+        f.state().tick_viewports(TICK);
+    }
+    assert_eq!(f.state().camera(), camera);
+    assert_eq!(f.state().stage.position_of(&window), Some(held));
+    end_grab(&mut f);
+}
+
+/// Window steps are i32 px, so even the largest at the zoom floor moves a
+/// window a finite way. Neither edge lands past f64.
+#[test]
+fn the_largest_window_steps_at_the_zoom_floor_move_a_window_a_finite_way() {
+    let mut f = Fixture::with_config(config(
+        "[navigation]\nnudge_step = 2147483647\nresize_step = 2147483647\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    map_window(&mut f, id, "w", (400, 300));
+    let window = window_by_app_id(&mut f, "w").unwrap();
+    park_at_the_zoom_floor(&mut f);
+    let at = |f: &mut Fixture| f.state().stage.position_of(&window).unwrap();
+
+    let before = at(&mut f);
+    f.state()
+        .execute_action(&Action::NudgeWindow(Direction::Right));
+    let nudged = at(&mut f);
+    f.state()
+        .execute_action(&Action::GrowWindow(Direction::Left));
+    let grown = at(&mut f);
+
+    assert!(
+        nudged.x() > before.x() && nudged.y() == before.y(),
+        "{before:?} nudged to {nudged:?}"
+    );
+    assert!(
+        grown.x() < nudged.x() && grown.x().is_finite() && grown.y() == nudged.y(),
+        "{nudged:?} grown to {grown:?}"
+    );
 }

@@ -1,7 +1,10 @@
 //! A scene a long way past where an i32 saturates is drawn, culled, faded and
 //! screenshot exactly as the same scene near the origin. Each scenario builds
 //! its scene twice, with the camera and everything on the canvas shifted by
-//! `FAR` the second time, and compares the pixels.
+//! `FAR` the second time, and compares the pixels. The `past_the_i32_range`
+//! scenarios instead put a window's destination, its picture or a stand-in
+//! further from the view than an i32 reaches, and compare with the frame
+//! that distance would make if it were short.
 //!
 //! Every scene runs with `[background] type = "none"`, so nothing in a frame
 //! depends on the camera except what sits on the canvas, and whole frames are
@@ -10,8 +13,10 @@
 //! `#[ignore]`d like the other GL scenarios; each takes [`gl::lock`] first.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Scale, Size};
 
@@ -19,7 +24,9 @@ use driftwm::canvas::CanvasLoc;
 
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
+use crate::state::StageWindow;
 
+use super::blur_pixels::{install_with_blur, uninstall_with_blur};
 use super::client::ClientId;
 use super::real::TempDir;
 use super::render_pixels::solid_bgra;
@@ -60,11 +67,20 @@ fn scene(origin: f64) -> Option<(Fixture, Output)> {
 
 /// [`scene`] under `toml`.
 fn scene_under(toml: &str, origin: f64) -> Option<(Fixture, Output)> {
+    scene_installed(toml, origin, gl::install)
+}
+
+/// [`scene_under`], its renderer put in place by `install`.
+fn scene_installed(
+    toml: &str,
+    origin: f64,
+    install: fn(&mut Fixture, GlesRenderer),
+) -> Option<(Fixture, Output)> {
     let renderer = gl::surfaceless_renderer("far pixels")?;
     let mut f = Fixture::with_config(config(toml));
     f.skip_baseline_check();
     let output = f.add_output(1, OUTPUT);
-    gl::install(&mut f, renderer);
+    install(&mut f, renderer);
     park_view(&mut f, Point::from((origin, 0.0)), 1.0);
     f.state().update_output_from_camera();
     // Title bars and stand-in labels rasterize empty until the font scan lands.
@@ -401,4 +417,229 @@ fn a_window_fitted_where_the_grid_is_coarse_sheds_its_chrome_as_near_the_origin(
         "test setup bug: the far fit is drawn"
     );
     assert_eq!(half_drawn(&far), 0);
+}
+
+/// Each way off the view, far enough that a physical pixel's offset from it
+/// no longer fits an i32.
+const PAST_I32: [(f64, f64); 4] = [(3e9, 0.0), (-3e9, 0.0), (0.0, 3e9), (0.0, -3e9)];
+
+/// [`TOML`] with the server-decorated window frosted.
+fn frosted() -> String {
+    TOML.replace(
+        "decoration = \"server\"\n",
+        "decoration = \"server\"\nblur = true\n",
+    ) + "\n[effects]\nblur_radius = 5\nblur_strength = 1.5\nanimate_blur_fps = 0\n"
+}
+
+fn moved(loc: CanvasLoc, by: (f64, f64)) -> CanvasLoc {
+    CanvasLoc::rounded(loc.to_f64() + Point::from(by))
+}
+
+/// Where `element`'s picture is.
+fn picture_of(f: &mut Fixture, element: &StageWindow) -> Point<f64, Logical> {
+    let id = f.state().stage.id_of(element).unwrap();
+    let loc = f.state().stage.position_of(element).unwrap();
+    f.state()
+        .geometry_seed(id, loc, element.geometry().size)
+        .loc
+}
+
+/// Put `element` back where it rests, nothing in flight.
+fn back_to_rest(f: &mut Fixture, element: &StageWindow, rest: CanvasLoc) {
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    f.state().update_output_from_camera();
+    f.state().map_window(element.clone(), rest, false);
+    tick_until_settled(f);
+}
+
+/// The frame with `element` a first tick into a slide from where it rests
+/// toward `leg` away, then the frame with that same picture headed somewhere
+/// a ten-millionth of the way instead.
+fn far_and_near_slide(
+    f: &mut Fixture,
+    output: &Output,
+    element: &StageWindow,
+    leg: (f64, f64),
+) -> (RgbaImage, RgbaImage) {
+    let rest = f.state().stage.position_of(element).unwrap();
+    f.state()
+        .map_window(element.clone(), moved(rest, leg), false);
+    f.state().animate_element_move_from(element, rest, None);
+    // A nanosecond's tick carries the picture a few dozen px of the 3e9.
+    f.state()
+        .tick_window_animations_at(Duration::from_nanos(1), Instant::now());
+    let picture = picture_of(f, element);
+    let travelled = picture - rest.to_f64();
+    assert!(
+        (10.0..200.0).contains(&travelled.x.abs().max(travelled.y.abs())),
+        "test setup bug: the picture is a little way into the slide, {travelled:?}"
+    );
+    let far = render_frame(f, output);
+
+    f.state().map_window(
+        element.clone(),
+        moved(rest, (leg.0 / 1e7, leg.1 / 1e7)),
+        false,
+    );
+    // Seeded on the picture in flight, not on `rest`.
+    f.state().animate_element_move_from(element, rest, None);
+    assert_eq!(
+        picture_of(f, element),
+        picture,
+        "test setup bug: the same picture"
+    );
+    let near = render_frame(f, output);
+
+    back_to_rest(f, element, rest);
+    (far, near)
+}
+
+/// A window sliding toward a destination past the i32 range draws its title
+/// bar, border, shadow, clipped corners and frost where its picture is, pixel
+/// for pixel as the same picture headed somewhere near.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_sliding_past_the_i32_range_is_drawn_as_one_sliding_nearby() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+        return;
+    };
+    map_ssd_window(&mut f, 0.0);
+    let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
+    for leg in PAST_I32 {
+        let (far, near) = far_and_near_slide(&mut f, &output, &window, leg);
+        assert!(
+            drawn_pixels(&near) > 0,
+            "test setup bug: the picture is on screen"
+        );
+        assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
+    }
+    uninstall_with_blur(&mut f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_sliding_past_the_i32_range_is_drawn_as_one_sliding_nearby() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(0.0) else {
+        return;
+    };
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        at(0.0, 100.0, 120.0),
+        Size::from((220, 160)),
+        "shown",
+        "Shown",
+    );
+    tick_until_settled(&mut f);
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    for leg in PAST_I32 {
+        let (far, near) = far_and_near_slide(&mut f, &output, &stand_in, leg);
+        assert!(
+            drawn_pixels(&near) > 0,
+            "test setup bug: the picture is on screen"
+        );
+        assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
+    }
+    f.state().dismiss_suspended(sid);
+    teardown(f, &output);
+}
+
+/// The other way round: the view has jumped to the window's destination and
+/// left its picture behind, past the i32 range. Nothing of it is drawn there,
+/// frost included, as when the picture is left just off screen.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_whose_picture_is_left_past_the_i32_range_is_drawn_as_one_left_nearby() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+        return;
+    };
+    map_ssd_window(&mut f, 0.0);
+    let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
+    let rest = f.state().stage.position_of(&window).unwrap();
+    let mut left_behind = |leg: (f64, f64)| {
+        f.state()
+            .map_window(window.clone(), moved(rest, leg), false);
+        f.state().animate_element_move_from(&window, rest, None);
+        park_view(&mut f, Point::from(leg), 1.0);
+        f.state().update_output_from_camera();
+        assert_eq!(
+            picture_of(&mut f, &window),
+            rest.to_f64(),
+            "test setup bug: the picture has not moved"
+        );
+        let frame = render_frame(&mut f, &output);
+        back_to_rest(&mut f, &window, rest);
+        frame
+    };
+    for leg in PAST_I32 {
+        let near = left_behind((leg.0 / 1e6, leg.1 / 1e6));
+        let far = left_behind(leg);
+        assert_same_pixels(&near, &far, &format!("left {leg:?} behind"));
+    }
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// A window setting off toward a destination 1e12 or 1e17 px away is drawn
+/// where it sets off from, as it was at rest there.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_setting_off_far_past_the_i32_range_is_drawn_where_it_starts() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+        return;
+    };
+    map_ssd_window(&mut f, 0.0);
+    let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
+    let rest = f.state().stage.position_of(&window).unwrap();
+    let at_rest = render_frame(&mut f, &output);
+    for distance in [1e12, 1e17] {
+        for (x, y) in PAST_I32 {
+            let leg = (x / 3e9 * distance, y / 3e9 * distance);
+            f.state()
+                .map_window(window.clone(), moved(rest, leg), false);
+            f.state().animate_element_move_from(&window, rest, None);
+            let frame = render_frame(&mut f, &output);
+            assert_same_pixels(&at_rest, &frame, &format!("setting off {leg:?}"));
+            back_to_rest(&mut f, &window, rest);
+        }
+    }
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// A screenshot leaves out stand-ins past the i32 range of the viewport.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_screenshot_leaves_out_stand_ins_past_the_i32_range() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let Some((mut f, output)) = scene(0.0) else {
+        return;
+    };
+    map_ssd_window(&mut f, 0.0);
+    let alone = screenshot(&mut f, temp.path(), "alone.png", ScreenshotTarget::Viewport);
+    let stand_ins: Vec<_> = PAST_I32
+        .into_iter()
+        .zip(1..)
+        .map(|(leg, id)| {
+            f.state().insert_suspended_for_test(
+                id,
+                moved(at(0.0, 100.0, 120.0), leg),
+                Size::from((220, 160)),
+                "away",
+                "Away",
+            )
+        })
+        .collect();
+    let with_far = screenshot(&mut f, temp.path(), "far.png", ScreenshotTarget::Viewport);
+    assert!(
+        drawn_pixels(&alone) > 0,
+        "test setup bug: the window is captured"
+    );
+    assert_same_pixels(&alone, &with_far, "viewport screenshot");
+    for sid in stand_ins {
+        f.state().dismiss_suspended(sid);
+    }
+    teardown(f, &output);
 }
