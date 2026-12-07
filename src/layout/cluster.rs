@@ -942,4 +942,74 @@ mod tests {
         let (shifts2, _) = resolve_cluster_shifts(&members, -10, 0, 4.0, &bonds, None);
         assert!(!shifts2.contains_key(&1), "N still at initial, no bond");
     }
+
+    /// A gap with a quarter pixel in it: every shift it implies lands between
+    /// whole pixels, and each is rounded away from the window it keeps clear of.
+    const QUARTER_GAP: f64 = 4.25;
+
+    #[test]
+    fn a_bond_rounds_its_follower_outward_at_a_fractional_gap() {
+        // N starts 2px off a still M on each side; the bond pulls it 2.25 out.
+        let m = rect(0.0, 0.0, 100.0, 100.0);
+        let follow = |n: SnapRect| {
+            let members = [classify(None, None, m), classify(None, None, n)];
+            resolve_cluster_shifts(&members, 0, 0, QUARTER_GAP, &[(0, 1)], None)
+                .0
+                .get(&1)
+                .copied()
+        };
+        assert_eq!(
+            [
+                follow(rect(102.0, 0.0, 50.0, 50.0)),
+                follow(rect(-52.0, 0.0, 50.0, 50.0)),
+                follow(rect(0.0, 102.0, 50.0, 50.0)),
+                follow(rect(0.0, -52.0, 50.0, 50.0)),
+            ],
+            [Some((3, 0)), Some((-3, 0)), Some((0, 3)), Some((0, -3))]
+        );
+    }
+
+    #[test]
+    fn a_push_rounds_outward_at_a_fractional_gap() {
+        // M's edge moves 10 toward an N 5px off it: 9.25 of encroachment.
+        let m = rect(0.0, 0.0, 100.0, 100.0);
+        let push = |axis_x: Option<Side>, axis_y: Option<Side>, n: SnapRect| {
+            let members = [classify(axis_x, axis_y, m), classify(None, None, n)];
+            resolve_cluster_shifts(&members, 10, 10, QUARTER_GAP, &[], None)
+                .0
+                .get(&1)
+                .copied()
+        };
+        assert_eq!(
+            [
+                push(Some(Side::Right), None, rect(105.0, 0.0, 50.0, 50.0)),
+                push(Some(Side::Left), None, rect(-55.0, 0.0, 50.0, 50.0)),
+                push(None, Some(Side::Bottom), rect(0.0, 105.0, 50.0, 50.0)),
+                push(None, Some(Side::Top), rect(0.0, -55.0, 50.0, 50.0)),
+            ],
+            [Some((10, 0)), Some((-10, 0)), Some((0, 10)), Some((0, -10))]
+        );
+    }
+
+    #[test]
+    fn a_primary_push_rounds_outward_at_a_fractional_gap() {
+        // The primary grows 10 toward an N 5px off it: 9.25 of encroachment.
+        let p_init = rect(0.0, 0.0, 100.0, 100.0);
+        let push = |p_cur: SnapRect, n: SnapRect| {
+            let members = [classify(None, None, n)];
+            resolve_cluster_shifts(&members, 0, 0, QUARTER_GAP, &[], Some((p_init, p_cur)))
+                .0
+                .get(&0)
+                .copied()
+        };
+        assert_eq!(
+            [
+                push(rect(0.0, 0.0, 110.0, 100.0), rect(105.0, 0.0, 50.0, 50.0)),
+                push(rect(-10.0, 0.0, 110.0, 100.0), rect(-55.0, 0.0, 50.0, 50.0)),
+                push(rect(0.0, 0.0, 100.0, 110.0), rect(0.0, 105.0, 50.0, 50.0)),
+                push(rect(0.0, -10.0, 100.0, 110.0), rect(0.0, -55.0, 50.0, 50.0)),
+            ],
+            [Some((10, 0)), Some((-10, 0)), Some((0, 10)), Some((0, -10))]
+        );
+    }
 }

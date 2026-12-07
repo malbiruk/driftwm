@@ -965,6 +965,31 @@ mod tests {
     }
 
     #[test]
+    fn internal_to_rule_halves_odd_sizes_as_whole_numbers() {
+        // 101x51 halves to (50, 25) on both sides of zero, never a half pixel.
+        let size = vp(101, 51);
+        assert_eq!(
+            [
+                internal_to_rule((-115, -107).into(), size),
+                internal_to_rule((15, 7).into(), size),
+            ],
+            [(-65, 82), (65, -32)]
+        );
+    }
+
+    #[test]
+    fn rule_to_internal_halves_odd_sizes_as_whole_numbers() {
+        let size = vp(101, 51);
+        assert_eq!(
+            [
+                rule_to_internal(-65, 82, size),
+                rule_to_internal(65, -32, size)
+            ],
+            [Point::from((-115, -107)), Point::from((15, 7))]
+        );
+    }
+
+    #[test]
     fn content_rule_coords_round_trip() {
         // content -> rule -> content is identity for every chrome, including
         // odd sizes and odd chrome where the integer halving truncates.
