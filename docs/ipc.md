@@ -166,8 +166,9 @@ driftwm msg --json subscribe \
 ### Debug counters
 
 `debug-counters` reports the sizes of the compositor's internal per-window,
-per-surface, and per-client collections; its keys are **unstable** internal
-field names. See the [CLI reference](cli.md#driftwm-msg-debug-counters).
+per-surface, per-client, and per-output collections, plus the number of outputs
+showing a client buffer directly; its keys are **unstable** internal field
+names. See the [CLI reference](cli.md#driftwm-msg-debug-counters).
 
 ## Wire protocol
 

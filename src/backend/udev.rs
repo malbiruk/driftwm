@@ -206,6 +206,9 @@ struct SurfaceData {
     /// When the last rebuild attempt started, so a dead connector doesn't get a
     /// fresh swapchain every few frames.
     last_rebuild_at: Option<Duration>,
+    /// The last frame queued, or left standing by an empty one, put a client
+    /// buffer on the primary plane. Counted by `debug-counters`.
+    direct_scanout: bool,
 }
 
 /// Opaque handle to udev backend device data, stored in
@@ -286,6 +289,17 @@ impl UdevDevice {
 
         apply_gamma(surface, drm, *crtc, ramp.as_deref())
     }
+}
+
+/// How many outputs show a client buffer on their primary plane.
+pub(crate) fn direct_scanout_outputs(data: &DriftWm) -> usize {
+    data.udev_devices
+        .values()
+        .map(|device| {
+            let dev = device.0.borrow();
+            dev.surfaces.values().filter(|s| s.direct_scanout).count()
+        })
+        .sum()
 }
 
 /// Tick animations once for all outputs, mark dirty CRTCs, then render.
@@ -418,6 +432,7 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                             // is still in the air would let the render gate re-enter
                             // `render_frame` inside the in-flight window and credit
                             // the next VBlank to the wrong frame.
+                            surface.direct_scanout = false;
                             data.redraws_needed.remove(output);
                             data.frames_pending.remove(&key);
                             data.rejected_flip_retried.remove(&key);
@@ -2357,6 +2372,7 @@ fn create_surface(
         frame_failures: 0,
         rebuild_requested: false,
         last_rebuild_at: None,
+        direct_scanout: false,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
     // this one until a gamma client sets its own. A CRTC with no LUT has nothing
@@ -2644,6 +2660,7 @@ fn rebuild_surface_compositor(
     surface.compositor = compositor;
     surface.frame_failures = 0;
     surface.rebuild_requested = false;
+    surface.direct_scanout = false;
 
     // The rebuild's first commit is a full modeset, which resets the CRTC gamma.
     if let Some(ramp) = surface.pending_gamma_change.take() {
@@ -2863,6 +2880,10 @@ fn render_frame_inner(
 
     match render_result {
         Ok(render_result) => {
+            let client_buffer_on_primary = matches!(
+                render_result.primary_element,
+                PrimaryPlaneElement::Element(_)
+            );
             crate::render::update_primary_scanout_output(data, output, &render_result.states);
             let feedback =
                 crate::render::take_presentation_feedback(data, output, &render_result.states);
@@ -2874,6 +2895,7 @@ fn render_frame_inner(
             match queue_result {
                 Ok(()) => {
                     surface.frame_failures = 0;
+                    surface.direct_scanout = client_buffer_on_primary;
                     data.frames_pending.insert(key);
                     data.rejected_flip_retried.remove(&key);
                     if lock_frame {
@@ -2899,6 +2921,7 @@ fn render_frame_inner(
                     // `EmptyFrame` — an invariant of the gate, not of
                     // `EmptyFrame`, and it stops holding if triple-buffering
                     // relaxes the gate.
+                    surface.direct_scanout = client_buffer_on_primary;
                     if lock_frame && data.lock_frame_on_screen.contains(&key) {
                         data.stop_awaiting_lock_frame(output);
                     }
@@ -2906,6 +2929,7 @@ fn render_frame_inner(
                 }
                 Err(e) => {
                     tracing::warn!("Failed to queue frame: {e:?}");
+                    surface.direct_scanout = false;
                     if flip_rejected(&e) {
                         // Smithay advanced its damage and buffer ages before the
                         // commit failed and nothing rewinds them, so this frame's
@@ -2930,6 +2954,7 @@ fn render_frame_inner(
         }
         Err(e) => {
             tracing::warn!("Render frame error: {e:?}");
+            surface.direct_scanout = false;
             retry_dropped_lock_frame(data, output);
             queue_estimated_vblank_timer(data, output, key);
             if !on_primary_device {

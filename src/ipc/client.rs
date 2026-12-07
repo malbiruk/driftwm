@@ -308,7 +308,8 @@ pub enum Msg {
     /// against them. A window/surface/client-keyed count should return to its
     /// idle baseline once the windows and clients that raised it are gone
     /// (output-keyed counters follow output lifetimes instead and can persist
-    /// across hotplug).
+    /// across hotplug; `direct_scanout_outputs` counts the outputs showing a
+    /// client buffer directly).
     ///
     /// `--json` reply: `{"Ok":{"DebugCounters":{"decorations":2,"stage_entries":2}}}`.
     DebugCounters,

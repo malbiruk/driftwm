@@ -1364,8 +1364,9 @@ impl DriftWm {
     /// without draining becomes an assertable regression instead of an invisible
     /// slow leak. Bounded maps and ones keyed by live hardware handles
     /// (DPMS sets, vblank timers) are deliberately omitted so they don't add
-    /// baseline noise; the keys are implementation detail, not a stable
-    /// interface.
+    /// baseline noise, save one gauge that is 0 without DRM outputs
+    /// (`direct_scanout_outputs`); the keys are implementation detail, not a
+    /// stable interface.
     pub fn debug_counters(&self) -> BTreeMap<String, usize> {
         [
             ("stage_entries", self.stage.windows().len()),
@@ -1451,6 +1452,10 @@ impl DriftWm {
             (
                 "background_last_animate",
                 self.render.background_last_animate.len(),
+            ),
+            (
+                "direct_scanout_outputs",
+                crate::backend::udev::direct_scanout_outputs(self),
             ),
         ]
         .into_iter()
