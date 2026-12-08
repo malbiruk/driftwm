@@ -728,13 +728,14 @@ impl RoundedCornerElement {
         let elem_geo = self.inner.geometry(scale);
         let geo = painted_rect(self.geometry, scale);
 
-        let elem_x = elem_geo.loc.x as f32;
-        let elem_y = elem_geo.loc.y as f32;
+        // The element's offset inside the geometry, taken before narrowing:
+        // both positions can lie past 2^24 px from the view, where f32 no
+        // longer holds every whole pixel and the offset would round away.
+        let elem_off_x = (i64::from(elem_geo.loc.x) - i64::from(geo.loc.x)) as f32;
+        let elem_off_y = (i64::from(elem_geo.loc.y) - i64::from(geo.loc.y)) as f32;
         let elem_w = elem_geo.size.w.max(1) as f32;
         let elem_h = elem_geo.size.h.max(1) as f32;
 
-        let geo_x = geo.loc.x as f32;
-        let geo_y = geo.loc.y as f32;
         let geo_w = geo.size.w.max(1) as f32;
         let geo_h = geo.size.h.max(1) as f32;
 
@@ -753,8 +754,8 @@ impl RoundedCornerElement {
         //      → src_uv * elem / geo + (elem_loc - geo_loc) / geo
         let sx = (buf_w / src_w) * (elem_w / geo_w);
         let sy = (buf_h / src_h) * (elem_h / geo_h);
-        let tx = -(src_x / src_w) * (elem_w / geo_w) + (elem_x - geo_x) / geo_w;
-        let ty = -(src_y / src_h) * (elem_h / geo_h) + (elem_y - geo_y) / geo_h;
+        let tx = -(src_x / src_w) * (elem_w / geo_w) + elem_off_x / geo_w;
+        let ty = -(src_y / src_h) * (elem_h / geo_h) + elem_off_y / geo_h;
 
         // Column-major 3x3: cols stored back-to-back.
         let input_to_geo: [f32; 9] = [sx, 0.0, 0.0, 0.0, sy, 0.0, tx, ty, 1.0];

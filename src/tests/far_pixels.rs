@@ -4,7 +4,8 @@
 //! `FAR` the second time, and compares the pixels. The `past_the_i32_range`
 //! scenarios instead put a window's destination, its picture or a stand-in
 //! further from the view than an i32 reaches, and compare with the frame
-//! that distance would make if it were short.
+//! that distance would make if it were short. One does the same with a
+//! destination inside that range, past where f32 holds every whole pixel.
 //!
 //! Every scene runs with `[background] type = "none"`, so nothing in a frame
 //! depends on the camera except what sits on the canvas, and whole frames are
@@ -20,7 +21,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Scale, Size};
 
-use driftwm::canvas::CanvasLoc;
+use driftwm::canvas::{CanvasLoc, REL_I32_BOUND};
 
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
@@ -465,9 +466,10 @@ fn far_and_near_slide(
     f.state()
         .map_window(element.clone(), moved(rest, leg), false);
     f.state().animate_element_move_from(element, rest, None);
-    // A nanosecond's tick carries the picture a few dozen px of the 3e9.
+    // A nanosecond's tick per 3e9 px of the leg carries the picture a few dozen px.
+    let tick = (3e9 / leg.0.abs().max(leg.1.abs())).round().max(1.0);
     f.state()
-        .tick_window_animations_at(Duration::from_nanos(1), Instant::now());
+        .tick_window_animations_at(Duration::from_nanos(tick as u64), Instant::now());
     let picture = picture_of(f, element);
     let travelled = picture - rest.to_f64();
     assert!(
@@ -542,6 +544,97 @@ fn a_stand_in_sliding_past_the_i32_range_is_drawn_as_one_sliding_nearby() {
         assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
     }
     f.state().dismiss_suspended(sid);
+    teardown(f, &output);
+}
+
+/// How far a client drawing its own shadow reaches past its geometry at the
+/// top-left. Not a multiple of 8, so 1e8 px out, where f32 steps by 8, the
+/// offset between the two can't survive rounding each position to f32.
+const SHADOW_MARGIN: i32 = 20;
+
+/// A client-decorated window at `(200, 150)`, its surface reaching
+/// [`SHADOW_MARGIN`] past its geometry.
+fn map_window_with_margin(f: &mut Fixture) -> StageWindow {
+    let id = f.add_client();
+    let margin = SHADOW_MARGIN as u16;
+    let logical = (WINDOW.0 + 2 * margin, WINDOW.1 + 2 * margin);
+    let texels = (i32::from(logical.0), i32::from(logical.1));
+    let pixels = solid_bgra(texels.0, texels.1, [0x30, 0x60, 0xC0, 0xFF], false);
+    let client_window = f.client(id).create_window();
+    let surface = client_window.surface.clone();
+    client_window.set_app_id("csd");
+    client_window.commit();
+    f.roundtrip(id);
+    let client_window = f.client(id).window(&surface);
+    client_window.set_size(logical.0, logical.1);
+    client_window.set_geometry(
+        SHADOW_MARGIN,
+        SHADOW_MARGIN,
+        i32::from(WINDOW.0),
+        i32::from(WINDOW.1),
+    );
+    client_window.attach_shm_buffer(texels, &pixels);
+    client_window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    let window = window_by_app_id(f, "csd").unwrap();
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    f.state()
+        .map_window(window.clone(), at(0.0, 200.0, 150.0), false);
+    f.roundtrip(id);
+    tick_until_settled(f);
+    StageWindow::Client(window)
+}
+
+/// A window sliding toward a destination 1e8 or 2e9 px away, inside the i32
+/// range and so drawn from there, clips its content to its rounded geometry
+/// where its picture is, pixel for pixel as the same picture headed somewhere
+/// near. Its surface reaches past its geometry, and that far out f32 holds
+/// neither position to the pixel.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_sliding_far_inside_the_i32_range_is_clipped_as_one_sliding_nearby() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(0.0) else {
+        return;
+    };
+    let window = map_window_with_margin(&mut f);
+    let rest = f.state().stage.position_of(&window).unwrap();
+    let geom_loc = window.geometry().loc.to_f64();
+    assert_eq!(
+        geom_loc,
+        Point::from((f64::from(SHADOW_MARGIN), f64::from(SHADOW_MARGIN))),
+        "test setup bug: the surface reaches past the geometry"
+    );
+    let mut differing = Vec::new();
+    for distance in [1e8, 2e9] {
+        for (x, y) in PAST_I32 {
+            let leg = (x / 3e9 * distance, y / 3e9 * distance);
+            let from_view = moved(rest, leg).to_f64() - f.state().camera();
+            assert!(
+                [from_view, from_view - geom_loc]
+                    .iter()
+                    .all(|p| p.x.abs().max(p.y.abs()) <= REL_I32_BOUND),
+                "test setup bug: the window is drawn from its destination {from_view:?} away"
+            );
+            let (far, near) = far_and_near_slide(&mut f, &output, &window, leg);
+            assert!(
+                drawn_pixels(&near) > 0,
+                "test setup bug: the picture is on screen"
+            );
+            let count = near
+                .pixels()
+                .zip(far.pixels())
+                .filter(|(n, f)| n != f)
+                .count();
+            if count > 0 {
+                differing.push((leg, count));
+            }
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "pixels differ, per leg: {differing:?}"
+    );
     teardown(f, &output);
 }
 
