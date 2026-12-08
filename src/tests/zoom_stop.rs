@@ -565,3 +565,114 @@ fn msg_camera_and_msg_zoom_sent_together_land_as_with_a_pause() {
     assert_near(settled_centre(&mut together), want, "together");
     assert_eq!(together.state().zoom(), paused.state().zoom());
 }
+
+/// The pointer is placed in the view before it magnifies: a magnified view
+/// does not show the canvas point `fixture` puts it on.
+fn magnified(mut f: Fixture, zoom: f64) -> Fixture {
+    park_view(&mut f, Point::from((0.0, 0.0)), zoom);
+    f
+}
+
+/// Wheel in once on a fresh run, after `toml` replaced the config.
+fn reload_then_wheel_in(f: &mut Fixture, toml: &str) {
+    f.state().reload_config_from_contents(toml);
+    wheel(f, true, 1, 1000, 0);
+}
+
+#[test]
+fn a_reload_lowering_max_leaves_the_view_until_the_next_zoom_input() {
+    let mut f = magnified(fixture(MAX_4, 1.0), 3.0);
+
+    f.state().reload_config_from_contents("[zoom]\nmax = 2\n");
+
+    assert_eq!(f.state().zoom(), 3.0);
+    assert_eq!(f.state().zoom_target(), None);
+}
+
+#[test]
+fn a_wheel_notch_after_a_reload_lowering_max_brings_the_view_down_to_it() {
+    let mut f = magnified(fixture(MAX_4, 1.0), 3.0);
+
+    reload_then_wheel_in(&mut f, "[zoom]\nmax = 2\n");
+
+    assert_eq!(heading_zoom(&mut f), 2.0);
+}
+
+#[test]
+fn a_zoom_key_after_a_reload_lowering_max_brings_the_view_down_to_it() {
+    let mut f = magnified(zoom_key_fixture(MAX_4, "zoom-in", 1.0), 3.0);
+
+    f.state()
+        .reload_config_from_contents("[zoom]\nmax = 2\n[keybindings]\n\"z\" = \"zoom-in\"\n");
+    tap_key(&mut f);
+
+    assert_eq!(heading_zoom(&mut f), 2.0);
+}
+
+#[test]
+fn a_pinch_follows_a_max_lowered_by_a_reload_in_the_middle_of_it() {
+    let mut f = fixture(MAX_4, 1.0);
+
+    trackpad_pinch_begin(&mut f, 2);
+    trackpad_pinch_update(&mut f, 3.0);
+    assert_eq!(f.state().zoom(), 3.0, "precondition: the pinch is above 1");
+    f.state().reload_config_from_contents("[zoom]\nmax = 2\n");
+    trackpad_pinch_update(&mut f, 3.0);
+    assert_eq!(f.state().zoom(), 2.0);
+    f.state().reload_config_from_contents("");
+    trackpad_pinch_update(&mut f, 3.0);
+
+    assert_eq!(f.state().zoom(), 1.0);
+    trackpad_pinch_end(&mut f);
+}
+
+const MIN_NATIVE: &str = "[zoom]\nmin = 1\nmax = 4\n";
+
+#[test]
+fn with_min_at_native_a_wheel_run_cannot_zoom_out() {
+    let mut f = fixture(MIN_NATIVE, 1.0);
+
+    wheel(&mut f, false, 30, 1000, 4);
+
+    assert_eq!(heading_zoom(&mut f), 1.0);
+}
+
+#[test]
+fn with_min_at_native_a_zoom_key_cannot_zoom_out() {
+    let mut f = zoom_key_fixture(MIN_NATIVE, "zoom-out", 1.0);
+
+    tap_key(&mut f);
+
+    assert_eq!(heading_zoom(&mut f), 1.0);
+}
+
+#[test]
+fn with_min_at_native_a_pinch_cannot_zoom_out() {
+    let mut f = fixture(MIN_NATIVE, 1.0);
+
+    trackpad_pinch_begin(&mut f, 2);
+    trackpad_pinch_update(&mut f, 0.5);
+
+    assert_eq!(f.state().zoom(), 1.0);
+    trackpad_pinch_end(&mut f);
+}
+
+#[test]
+fn a_zoom_key_at_the_max_stays_there() {
+    let mut f = magnified(zoom_key_fixture(MAX_4, "zoom-in", 1.0), 4.0);
+
+    tap_key(&mut f);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 4.0);
+}
+
+#[test]
+fn a_zoom_key_at_the_floor_stays_there() {
+    let mut f = zoom_key_fixture("[zoom]\nmin = 0.25\nmax = 4\n", "zoom-out", 0.25);
+
+    tap_key(&mut f);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 0.25);
+}

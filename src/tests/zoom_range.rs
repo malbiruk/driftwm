@@ -5,13 +5,15 @@
 use std::collections::HashMap;
 
 use smithay::backend::input::AxisSource;
-use smithay::utils::Point;
+use smithay::utils::{Point, SERIAL_COUNTER};
 
 use driftwm::canvas::{MIN_ZOOM_FLOOR, viewport_center};
 use driftwm::config::Action;
 
 use super::input_backend::{FakeDevice, axis_at, pointer_to};
-use super::{Fixture, config, map_window, park_view, settle, window_by_app_id};
+use super::{
+    Fixture, adopt_last_configure, config, map_window, park_view, settle, window_by_app_id,
+};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 use crate::state::{CameraSeed, StageWindow, output_state};
@@ -254,5 +256,136 @@ fn fullscreen_entered_while_magnified_returns_to_that_zoom() {
         (f.state().zoom() - 3.0).abs() < 1e-9,
         "got {}",
         f.state().zoom()
+    );
+}
+
+#[test]
+fn a_wheel_run_in_ends_at_the_top_of_the_range() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 64\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+    wheel_run(&mut f, true, 300);
+
+    assert_eq!(f.state().zoom_target(), Some(64.0));
+}
+
+#[test]
+fn msg_zoom_replies_with_the_top_of_the_range() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 64\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+
+    let reply = dispatch(Request::Zoom(Some(1000.0)), f.state());
+
+    assert_eq!(reply, Ok(Response::Zoom(64.0)));
+}
+
+#[test]
+fn zoom_to_fit_stays_at_native_when_min_is_native() {
+    let (zoom, _) = spread_fit("[zoom]\nmin = 1\n");
+
+    assert_eq!(zoom, 1.0);
+}
+
+/// The fit lands on the floor, above the zoom that shows both windows; the
+/// toggle back must still return to the view it left.
+#[test]
+fn the_fit_toggle_returns_from_a_fixed_min_above_the_fit_level() {
+    let mut f = Fixture::with_config(config("[zoom]\nmin = 0.5\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    map_at(&mut f, "left", (400, 300), (0, 0));
+    map_at(&mut f, "right", (400, 300), (5467, 0));
+    park_view(&mut f, Point::from((120.0, 80.0)), 1.0);
+
+    f.state().execute_action(&Action::ZoomToFit);
+    settle(&mut f);
+    assert_eq!(
+        f.state().zoom(),
+        0.5,
+        "precondition: the fit stopped at min"
+    );
+    f.state().execute_action(&Action::ZoomToFit);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 1.0);
+    let camera = f.state().camera();
+    assert!(
+        (camera.x - 120.0).abs() < 1e-6 && (camera.y - 80.0).abs() < 1e-6,
+        "got {camera:?}"
+    );
+}
+
+#[test]
+fn zoom_reset_from_a_magnified_view_lands_on_native_with_the_centre_kept() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    park_view(&mut f, Point::from((300.0, -200.0)), 3.0);
+    let centre = f.state().viewport_center_canvas();
+
+    f.state().execute_action(&Action::ZoomReset);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 1.0);
+    let after = f.state().viewport_center_canvas();
+    assert!(
+        (after.x - centre.x).abs() < 1e-6 && (after.y - centre.y).abs() < 1e-6,
+        "centre {after:?}, wanted {centre:?}"
+    );
+}
+
+#[test]
+fn a_window_mapped_into_a_magnified_view_resets_it_to_native() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\nreset_on_new_window = true\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    park_view(&mut f, Point::from((0.0, 0.0)), 3.0);
+    let id = f.add_client();
+
+    map_window(&mut f, id, "a", (400, 300));
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 1.0);
+}
+
+/// "Centre window" on a filled window replays the view the fill ran in, which
+/// at a magnified zoom needs the restore to accept a zoom above native.
+#[test]
+fn centre_window_on_a_window_filled_while_magnified_restores_the_magnified_view() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (200, 150));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    park_view(&mut f, Point::from((700.0, 250.0)), 3.0);
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), (800, 300), false);
+    park_view(&mut f, Point::from((700.0, 250.0)), 3.0);
+
+    f.state().toggle_fill_window(&window);
+    assert!(
+        f.state().stage.is_fill(&window),
+        "precondition: the fill ran"
+    );
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    let (fill_camera, fill_zoom) = (f.state().camera(), f.state().zoom());
+    assert_eq!(fill_zoom, 3.0, "precondition: the fill keeps the zoom");
+
+    park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
+    f.state()
+        .raise_and_focus(&window, SERIAL_COUNTER.next_serial());
+    f.state().execute_action(&Action::CenterWindow);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 3.0);
+    let camera = f.state().camera();
+    assert!(
+        (camera.x - fill_camera.x).abs() < 1e-6 && (camera.y - fill_camera.y).abs() < 1e-6,
+        "got {camera:?}, the fill view was {fill_camera:?}"
     );
 }
