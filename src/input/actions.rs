@@ -173,6 +173,13 @@ impl DriftWm {
     }
 
     pub fn execute_action(&mut self, action: &Action) {
+        self.execute_action_as(action, ZoomStepKind::Fresh);
+    }
+
+    /// [`Self::execute_action`] for the callers that can continue a zoom
+    /// gesture: key repeat and the wheel-notch bindings. `kind` says how a zoom
+    /// step relates to the one before it.
+    pub(crate) fn execute_action_as(&mut self, action: &Action, kind: ZoomStepKind) {
         // A non-cycle action from any input source ends an in-progress Alt-Tab
         // cycle here, committing the selection before it runs. CycleWindows
         // itself is exempt so stepping deeper keeps working.
@@ -473,17 +480,26 @@ impl DriftWm {
                     None => {}
                 }
             }
-            Action::ZoomIn => {
-                let new_zoom = (self.zoom() * self.config.zoom_step)
-                    .clamp(self.min_zoom(), self.config.zoom_max);
-                let new_zoom = canvas::snap_zoom(new_zoom);
-                self.zoom_to_anchored(new_zoom);
-            }
-            Action::ZoomOut => {
-                let new_zoom = (self.zoom() / self.config.zoom_step)
-                    .clamp(self.min_zoom(), self.config.zoom_max);
-                let new_zoom = canvas::snap_zoom(new_zoom);
-                self.zoom_to_anchored(new_zoom);
+            Action::ZoomIn | Action::ZoomOut => {
+                // A press builds on the zoom the view is heading to, so quick
+                // presses compound. A repeat's step builds on the live zoom:
+                // the heading one would make a held key several times faster.
+                // The stop still judges the heading zoom, which the live one
+                // trails, possibly on the other side of 1.
+                let heading = self.landing_view().1;
+                let base = if kind == ZoomStepKind::Repeat {
+                    self.zoom()
+                } else {
+                    heading
+                };
+                let proposed = if matches!(action, Action::ZoomIn) {
+                    base * self.config.zoom_step
+                } else {
+                    base / self.config.zoom_step
+                };
+                let clamped = proposed.clamp(self.min_zoom(), self.config.zoom_max);
+                let stepped = self.stepped_zoom(kind, heading, clamped);
+                self.zoom_to_anchored(canvas::snap_zoom_toward_native(base, stepped));
             }
             Action::ZoomReset => {
                 self.zoom_to_anchored(1.0);
@@ -886,19 +902,53 @@ impl DriftWm {
         self.set_zoom_target(Some(fit_zoom));
     }
 
-    /// Animate zoom to `target_zoom`, anchored on viewport center (for keyboard actions).
+    /// Animate zoom to `target_zoom`, holding the point at the usable center
+    /// where the view is heading (for keyboard actions and `msg zoom`): a
+    /// flight still under way keeps its destination.
     pub(crate) fn zoom_to_anchored(&mut self, target_zoom: f64) {
         self.user_moved_camera();
-        self.set_overview_return(None);
-        let vc = self.usable_center_screen();
-        let camera = self.camera();
-        let zoom = self.zoom();
+        let Some(output) = self.active_output() else {
+            return;
+        };
+        let vc = self.usable_center_screen_on(&output);
+        let (camera, zoom) = self.landing_view_on(&output);
         let vc_canvas = Point::from((camera.x + vc.x / zoom, camera.y + vc.y / zoom));
-        let new_camera = canvas::zoom_anchor_camera(vc_canvas, vc, target_zoom);
-        self.set_zoom_animation_anchor(vc_canvas, vc);
-        self.set_zoom_target(Some(target_zoom));
-        self.set_camera_target(Some(new_camera));
+        self.set_camera_anchor(&output, vc_canvas, vc, target_zoom);
     }
+
+    /// `proposed`, already clamped to the zoom range, after the active
+    /// output's stepped gesture has stopped it at native zoom on its way
+    /// through. `heading` is the zoom the view is heading to.
+    pub(crate) fn stepped_zoom(&mut self, kind: ZoomStepKind, heading: f64, proposed: f64) -> f64 {
+        self.with_output_state(|os| {
+            let detent = match kind {
+                ZoomStepKind::Fresh => os
+                    .zoom_step_detent
+                    .insert(canvas::ZoomDetent::starting_at(heading)),
+                // A detent left over from an older gesture restarts itself
+                // when it does not fit `heading`.
+                ZoomStepKind::Continued | ZoomStepKind::Repeat => os
+                    .zoom_step_detent
+                    .get_or_insert_with(|| canvas::ZoomDetent::starting_at(heading)),
+            };
+            detent.apply(heading, proposed)
+        })
+        .unwrap_or(proposed)
+    }
+}
+
+/// How a stepped zoom (a key press, a wheel event) relates to the one before
+/// it, which decides whether it is part of the same gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZoomStepKind {
+    /// A gesture of its own: a key press, a button or gesture binding, `msg
+    /// action`.
+    Fresh,
+    /// A wheel event, in the output's wheel run; the wheel paths start a new
+    /// run after a pause before they step.
+    Continued,
+    /// A held key's repeat.
+    Repeat,
 }
 
 /// A child-env variable as children see it: the config-built env first, then

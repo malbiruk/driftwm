@@ -129,6 +129,9 @@ pub struct TouchGestureGrab {
     /// escalation replay.
     focus: HashMap<TouchSlot, SlotDown>,
     core: TouchRecognizer,
+    /// Stops this touch sequence's pinch at native zoom on its way through;
+    /// taken from the zoom at its first zoomed frame.
+    zoom_detent: Option<canvas::ZoomDetent>,
 }
 
 impl TouchGestureGrab {
@@ -143,6 +146,7 @@ impl TouchGestureGrab {
             output,
             focus: HashMap::new(),
             core: TouchRecognizer::new(px_per_mm),
+            zoom_detent: None,
         }
     }
 
@@ -390,15 +394,19 @@ impl TouchGestureGrab {
     /// Apply the recognizer's zoom decision: turn the spread ratio into a new zoom
     /// via `zoom_touch_speed`, clamp it, and re-anchor the camera at the screen
     /// anchor so the point under the fingers stays put.
-    fn apply_zoom(&self, data: &mut DriftWm, scale: f64, anchor: Point<f64, Logical>) {
+    fn apply_zoom(&mut self, data: &mut DriftWm, scale: f64, anchor: Point<f64, Logical>) {
         // Fullscreen locks the camera and zoom (see `set_camera_on`); a pinch
         // that started before the fullscreen just goes inert.
         if data.is_output_fullscreen(&self.output) {
             return;
         }
         let zoom = output_state(&self.output).zoom;
-        let new_zoom = (zoom * (1.0 + (scale - 1.0) * data.config.zoom_touch_speed))
+        let clamped = (zoom * (1.0 + (scale - 1.0) * data.config.zoom_touch_speed))
             .clamp(data.min_zoom(), data.config.zoom_max);
+        let new_zoom = self
+            .zoom_detent
+            .get_or_insert_with(|| canvas::ZoomDetent::starting_at(zoom))
+            .apply(zoom, clamped);
         if new_zoom != zoom {
             data.user_moved_camera();
         }

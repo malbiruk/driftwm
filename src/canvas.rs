@@ -769,6 +769,76 @@ pub fn snap_zoom(z: f64) -> f64 {
     }
 }
 
+/// `z` snapped to `NATIVE_ZOOM` when it lies within `ZOOM_SNAP_BAND` of it and
+/// a step from `base` to it moved toward it. A step away from native zoom is
+/// left alone, so a step smaller than the band can still leave it.
+pub fn snap_zoom_toward_native(base: f64, z: f64) -> f64 {
+    let near = (z - NATIVE_ZOOM).abs();
+    if near < ZOOM_SNAP_BAND && near < (base - NATIVE_ZOOM).abs() {
+        NATIVE_ZOOM
+    } else {
+        z
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetentSide {
+    Below,
+    Above,
+}
+
+/// Holds one zoom gesture on the side of `NATIVE_ZOOM` it started on: it
+/// stops there on its way through, and the next gesture goes on. A gesture
+/// that starts at native zoom picks its side once it has moved
+/// `ZOOM_SNAP_BAND` away, so a noisy first event cannot pick it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZoomDetent {
+    side: Option<DetentSide>,
+}
+
+impl ZoomDetent {
+    pub fn starting_at(zoom: f64) -> Self {
+        let side = if zoom < NATIVE_ZOOM {
+            Some(DetentSide::Below)
+        } else if zoom > NATIVE_ZOOM {
+            Some(DetentSide::Above)
+        } else {
+            None
+        };
+        Self { side }
+    }
+
+    /// `base`: the zoom this step builds on. `proposed`: where it wants to go,
+    /// already clamped to the configured range. Clamping afterwards would let
+    /// a spread from native zoom under `max = 1` pick the side above and then
+    /// refuse to zoom back out.
+    pub fn apply(&mut self, base: f64, proposed: f64) -> f64 {
+        // Something other than this gesture moved the view meanwhile.
+        let stale = match self.side {
+            Some(DetentSide::Below) => base > NATIVE_ZOOM,
+            Some(DetentSide::Above) => base < NATIVE_ZOOM,
+            None => (base - NATIVE_ZOOM).abs() >= ZOOM_SNAP_BAND,
+        };
+        if stale {
+            *self = Self::starting_at(base);
+        }
+        match self.side {
+            Some(DetentSide::Below) => proposed.min(NATIVE_ZOOM),
+            Some(DetentSide::Above) => proposed.max(NATIVE_ZOOM),
+            None => {
+                if (proposed - NATIVE_ZOOM).abs() >= ZOOM_SNAP_BAND {
+                    self.side = Some(if proposed < NATIVE_ZOOM {
+                        DetentSide::Below
+                    } else {
+                        DetentSide::Above
+                    });
+                }
+                proposed
+            }
+        }
+    }
+}
+
 /// Closest point on an axis-aligned rect to `origin`.
 /// If origin is inside the rect, returns origin itself (distance 0).
 pub fn closest_point_on_rect(
@@ -2501,5 +2571,90 @@ mod tests {
         );
         let one_frame = 10.0 / refresh.as_secs_f64();
         assert!((v.camera_velocity().x - one_frame).abs() < 1e-6);
+    }
+
+    /// (base, proposed, result) of one `ZoomDetent::apply`.
+    type DetentStep = (f64, f64, f64);
+
+    #[test]
+    fn zoom_detent_holds_a_gesture_on_its_side_of_native() {
+        // (gesture starts at, its steps in order)
+        let cases: &[(f64, &[DetentStep])] = &[
+            // Below: stops at 1, still free below it.
+            (0.6, &[(0.6, 1.8, 1.0), (0.6, 0.6, 0.6), (0.6, 0.3, 0.3)]),
+            // Above, the mirror.
+            (2.0, &[(2.0, 0.5, 1.0), (2.0, 3.0, 3.0)]),
+            // From native: no side inside the band, then the side it leaves on.
+            (
+                1.0,
+                &[
+                    (1.0, 1.04, 1.04),
+                    (1.0, 0.97, 0.97),
+                    (1.0, 1.5, 1.5),
+                    (1.0, 0.5, 1.0),
+                ],
+            ),
+            (1.0, &[(1.0, 0.9, 0.9), (1.0, 1.2, 1.0)]),
+            // A stop lands on exactly 1, and the same gesture stays there.
+            (0.6, &[(0.6, 1.8, 1.0), (1.0, 1.1, 1.0)]),
+            // A base that contradicts the side restarts from that base.
+            (0.6, &[(2.0, 0.5, 1.0)]),
+            (2.0, &[(0.6, 1.8, 1.0)]),
+            // A side-less detent whose base is outside the band restarts too...
+            (1.0, &[(0.6, 2.0, 1.0)]),
+            (1.0, &[(1.5, 0.5, 1.0)]),
+            // ...one whose base is inside it does not.
+            (1.0, &[(0.97, 1.455, 1.455), (1.455, 0.5, 1.0)]),
+        ];
+        for &(start, steps) in cases {
+            let mut detent = ZoomDetent::starting_at(start);
+            for &(base, proposed, want) in steps {
+                assert_eq!(
+                    detent.apply(base, proposed),
+                    want,
+                    "from {start}: apply({base}, {proposed})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zoom_detent_takes_a_proposal_already_clamped_to_the_range() {
+        // `max = 1`: a spread from native zoom proposes 1.3, clamped to 1.
+        let max = 1.0;
+        let mut clamped_first = ZoomDetent::starting_at(1.0);
+        assert_eq!(clamped_first.apply(1.0, 1.3_f64.min(max)), 1.0);
+        assert_eq!(clamped_first.apply(1.0, 0.8), 0.8, "the gesture zooms out");
+
+        let mut clamped_after = ZoomDetent::starting_at(1.0);
+        assert_eq!(clamped_after.apply(1.0, 1.3).min(max), 1.0);
+        assert_eq!(
+            clamped_after.apply(1.0, 0.8).min(max),
+            1.0,
+            "unclamped, the spread picks the side above and the way out stops"
+        );
+    }
+
+    #[test]
+    fn a_step_snaps_to_native_only_on_its_way_toward_it() {
+        // (base, stepped, result)
+        let cases = [
+            (0.9, 0.99, 1.0),
+            (1.1, 1.01, 1.0),
+            (0.96, 1.03, 1.0),
+            (1.04, 1.04 / 1.02, 1.0),
+            // Away from native: a step smaller than the band leaves it.
+            (1.0, 1.0 / 1.05, 1.0 / 1.05),
+            (1.0, 1.02, 1.02),
+            (1.02, 1.04, 1.04),
+            (0.97, 0.97, 0.97),
+            // Outside the band, or on its edge: no snap.
+            (0.5, 0.94, 0.94),
+            (0.9, 0.95, 0.95),
+            (1.2, 1.05, 1.05),
+        ];
+        for (base, z, want) in cases {
+            assert_eq!(snap_zoom_toward_native(base, z), want, "{base} -> {z}");
+        }
     }
 }

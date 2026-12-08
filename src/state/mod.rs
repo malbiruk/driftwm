@@ -144,7 +144,7 @@ use crate::backend::Backend;
 use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use crate::input::{PointerDevices, PointerMotionKind, RelativeMotionCarry};
-use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity};
+use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity, ZoomDetent};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -586,6 +586,12 @@ pub struct OutputState {
     pub overview_return: Option<(Point<f64, Logical>, f64)>,
     pub camera_target: Option<Point<f64, Logical>>,
     pub last_scroll_pan: Option<Instant>,
+    /// The stepped zoom gesture in progress here (a wheel run, a held key),
+    /// which stops at native zoom on its way through.
+    pub zoom_step_detent: Option<ZoomDetent>,
+    /// Event time of the last wheel zoom event here: a wheel run goes on while
+    /// its events come without a pause.
+    pub wheel_zoom_msec: Option<u32>,
     pub momentum: MomentumState,
     pub panning: bool,
     pub edge_pan_velocity: Option<Point<f64, Logical>>,
@@ -645,6 +651,8 @@ pub fn init_output_state(
             overview_return: None,
             camera_target: None,
             last_scroll_pan: None,
+            zoom_step_detent: None,
+            wheel_zoom_msec: None,
             momentum: MomentumState::new(drift),
             panning: false,
             edge_pan_velocity: None,

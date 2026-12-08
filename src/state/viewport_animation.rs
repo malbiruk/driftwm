@@ -23,6 +23,7 @@ use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
 use super::{DriftWm, FocusTarget, output_state};
+use crate::input::actions::ZoomStepKind;
 use crate::input::constraint::{ConstraintKind, deactivate_constraint, find_constraint};
 
 /// How long after the last pan event momentum auto-launches, covering touchpads
@@ -96,7 +97,7 @@ impl DriftWm {
         let action = action.clone();
         let rate_interval = Duration::from_millis(1000 / self.config.repeat_rate.max(1) as u64);
         self.held_action.as_mut().unwrap().2 = now + rate_interval;
-        self.execute_action(&action);
+        self.execute_action_as(&action, ZoomStepKind::Repeat);
     }
 
     /// Compute focus target at the given canvas position, respecting whether

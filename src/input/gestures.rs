@@ -6,6 +6,7 @@ mod swipe;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
+use driftwm::canvas::ZoomDetent;
 use driftwm::config::{Action, Direction, ThresholdAction};
 
 use crate::state::DriftWm;
@@ -33,7 +34,12 @@ pub enum GestureState {
     },
     /// Continuous pinch → cursor-anchored zoom. `min_zoom` is captured at begin
     /// (it does a full window scan) so update events don't recompute it.
-    PinchZoom { initial_zoom: f64, min_zoom: f64 },
+    /// `detent` stops the pinch at native zoom on its way through.
+    PinchZoom {
+        initial_zoom: f64,
+        min_zoom: f64,
+        detent: ZoomDetent,
+    },
     /// Pinch forwarded to client (unbound in this context).
     PinchForward,
     /// Threshold pinch — pinch-in/out fire discrete actions.

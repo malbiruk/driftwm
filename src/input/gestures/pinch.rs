@@ -51,11 +51,15 @@ impl DriftWm {
             if self.is_fullscreen() {
                 self.exit_fullscreen();
             }
+            // Read before the cancel freezes the flight: a pinch begun while a
+            // key flight to native zoom is just short of it starts "at 1".
+            let heading_zoom = self.landing_view().1;
             self.cancel_animations();
             self.gesture_output = self.active_output();
             self.gesture_state = Some(GestureState::PinchZoom {
                 initial_zoom: self.zoom(),
                 min_zoom: self.min_zoom(),
+                detent: canvas::ZoomDetent::starting_at(heading_zoom),
             });
             return;
         }
@@ -108,8 +112,9 @@ impl DriftWm {
             GestureState::PinchZoom {
                 initial_zoom,
                 min_zoom,
+                detent,
             } => {
-                let (initial_zoom, min_zoom) = (*initial_zoom, *min_zoom);
+                let (initial_zoom, min_zoom, mut detent) = (*initial_zoom, *min_zoom, *detent);
                 // Fullscreen locks the camera and zoom (see `set_camera_on`); the
                 // pinch just goes inert for the rest of the gesture.
                 if self.gesture_output_fullscreen() {
@@ -117,9 +122,17 @@ impl DriftWm {
                 }
 
                 let scaled = 1.0 + (scale - 1.0) * self.config.zoom_trackpad_speed;
-                let new_zoom = (initial_zoom * scaled).clamp(min_zoom, self.config.zoom_max);
+                let clamped = (initial_zoom * scaled).clamp(min_zoom, self.config.zoom_max);
 
                 let (cur_zoom, cur_camera) = self.gesture_camera_zoom();
+                // Each update steps from the zoom the last one left, not from
+                // `initial_zoom`: a pinch begun just short of native zoom
+                // would otherwise read the side it crossed to as stale.
+                let new_zoom = detent.apply(cur_zoom, clamped);
+                if let Some(GestureState::PinchZoom { detent: held, .. }) = &mut self.gesture_state
+                {
+                    *held = detent;
+                }
                 if new_zoom != cur_zoom {
                     self.user_moved_camera();
                     let pointer = self.seat.get_pointer().unwrap();

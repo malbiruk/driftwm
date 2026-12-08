@@ -17,13 +17,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
-    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GestureSwipeBeginEvent,
-    GestureSwipeEndEvent, GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent,
-    PointerMotionEvent, ProximityState, TabletToolAxisEvent, TabletToolButtonEvent,
-    TabletToolCapabilities, TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent,
-    TabletToolTipEvent, TabletToolTipState, TabletToolType, TouchCancelEvent, TouchDownEvent,
-    TouchEvent, TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
+    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GesturePinchBeginEvent,
+    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+    GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState, KeyboardKeyEvent, Keycode,
+    PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
+    ProximityState, TabletToolAxisEvent, TabletToolButtonEvent, TabletToolCapabilities,
+    TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
+    TabletToolTipState, TabletToolType, TouchCancelEvent, TouchDownEvent, TouchEvent,
+    TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
 };
 use smithay::utils::{Logical, Point};
 
@@ -399,6 +400,59 @@ impl GestureEndEvent<FakeInput> for FakeSwipeEndEvent {
 
 impl GestureSwipeEndEvent<FakeInput> for FakeSwipeEndEvent {}
 
+pub struct FakePinchBeginEvent {
+    device: FakeDevice,
+    fingers: u32,
+    time: u32,
+}
+
+impl GestureBeginEvent<FakeInput> for FakePinchBeginEvent {
+    fn fingers(&self) -> u32 {
+        self.fingers
+    }
+}
+
+impl GesturePinchBeginEvent<FakeInput> for FakePinchBeginEvent {}
+
+/// `scale` is the fingers' spread against the begin, as libinput reports it:
+/// absolute over the gesture, not a step from the last update.
+pub struct FakePinchUpdateEvent {
+    device: FakeDevice,
+    scale: f64,
+    time: u32,
+}
+
+impl GesturePinchUpdateEvent<FakeInput> for FakePinchUpdateEvent {
+    fn delta_x(&self) -> f64 {
+        0.0
+    }
+
+    fn delta_y(&self) -> f64 {
+        0.0
+    }
+
+    fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    fn rotation(&self) -> f64 {
+        0.0
+    }
+}
+
+pub struct FakePinchEndEvent {
+    device: FakeDevice,
+    time: u32,
+}
+
+impl GestureEndEvent<FakeInput> for FakePinchEndEvent {
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+impl GesturePinchEndEvent<FakeInput> for FakePinchEndEvent {}
+
 /// The tablet-tool axes a scenario chose to report. `None` means "unchanged"
 /// and drives the `*_has_changed` half of [`TabletToolEvent`], so an unset axis
 /// stays silent instead of reaching the client as a zero.
@@ -599,6 +653,9 @@ impl_event!(
     FakeSwipeBeginEvent,
     FakeSwipeUpdateEvent,
     FakeSwipeEndEvent,
+    FakePinchBeginEvent,
+    FakePinchUpdateEvent,
+    FakePinchEndEvent,
     FakeTabletAxisEvent,
     FakeTabletProximityEvent,
     FakeTabletTipEvent,
@@ -629,9 +686,9 @@ impl InputBackend for FakeInput {
     type GestureSwipeBeginEvent = FakeSwipeBeginEvent;
     type GestureSwipeUpdateEvent = FakeSwipeUpdateEvent;
     type GestureSwipeEndEvent = FakeSwipeEndEvent;
-    type GesturePinchBeginEvent = UnusedEvent;
-    type GesturePinchUpdateEvent = UnusedEvent;
-    type GesturePinchEndEvent = UnusedEvent;
+    type GesturePinchBeginEvent = FakePinchBeginEvent;
+    type GesturePinchUpdateEvent = FakePinchUpdateEvent;
+    type GesturePinchEndEvent = FakePinchEndEvent;
     type GestureHoldBeginEvent = UnusedEvent;
     type GestureHoldEndEvent = UnusedEvent;
     type TouchFrameEvent = UnusedEvent;
@@ -1106,6 +1163,41 @@ pub fn trackpad_swipe(f: &mut Fixture, fingers: u32, delta: Point<f64, Logical>,
         .process_input_event::<FakeInput>(InputEvent::GestureSwipeEnd {
             event: FakeSwipeEndEvent {
                 device,
+                time: next_time(),
+            },
+        });
+}
+
+/// `fingers` land on the trackpad and start a pinch, wherever the pointer
+/// already is.
+pub fn trackpad_pinch_begin(f: &mut Fixture, fingers: u32) {
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::GesturePinchBegin {
+            event: FakePinchBeginEvent {
+                device: FakeDevice::touchpad(),
+                fingers,
+                time: next_time(),
+            },
+        });
+}
+
+/// The pinching fingers' spread is now `scale` times what it was at the begin.
+pub fn trackpad_pinch_update(f: &mut Fixture, scale: f64) {
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::GesturePinchUpdate {
+            event: FakePinchUpdateEvent {
+                device: FakeDevice::touchpad(),
+                scale,
+                time: next_time(),
+            },
+        });
+}
+
+pub fn trackpad_pinch_end(f: &mut Fixture) {
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::GesturePinchEnd {
+            event: FakePinchEndEvent {
+                device: FakeDevice::touchpad(),
                 time: next_time(),
             },
         });

@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
+use crate::input::actions::ZoomStepKind;
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
@@ -1890,6 +1891,13 @@ impl DriftWm {
                     .cloned()
                 && (over_layer || !self.pass_mouse_claims_notch(pos, &mods, v < 0.0, notch_context))
             {
+                // Every event counts toward a zoom run, sub-notch ones too: a
+                // slow spin's whole notches can be further apart than the pause
+                // that ends the run, and a new spin's first event often fires
+                // no notch at all.
+                if matches!(act, Action::ZoomIn | Action::ZoomOut) {
+                    self.note_wheel_zoom_event(Event::time_msec(&event));
+                }
                 // High-resolution wheels emit sub-notch v120 deltas;
                 // accumulate to whole notches so a flick fires the action
                 // once per notch, not once per event.
@@ -1901,7 +1909,7 @@ impl DriftWm {
                 self.wheel_notch_accum -= self.wheel_notch_accum.signum() * whole;
                 let notches = (whole as u32).min(10);
                 for _ in 0..notches {
-                    self.execute_action(&act);
+                    self.execute_action_as(&act, ZoomStepKind::Continued);
                 }
                 // Consume sub-notch events too — the binding owns this
                 // scroll; forwarding the fractions would double-handle it.
@@ -2073,12 +2081,15 @@ impl DriftWm {
                         .or_else(|| event.amount_v120(Axis::Vertical).map(|v| v * 15.0 / 120.0))
                         .unwrap_or(0.0);
                     if v != 0.0 {
+                        self.note_wheel_zoom_event(Event::time_msec(&event));
                         let steps = -v / 30.0 * self.config.zoom_mouse_speed;
                         let factor = self.config.zoom_step.powf(steps);
                         let cur_zoom = self.zoom();
                         let base_zoom = self.zoom_target().unwrap_or(cur_zoom);
-                        let target_zoom =
+                        let clamped =
                             (base_zoom * factor).clamp(self.min_zoom(), self.config.zoom_max);
+                        let target_zoom =
+                            self.stepped_zoom(ZoomStepKind::Continued, base_zoom, clamped);
 
                         if target_zoom != base_zoom {
                             self.user_moved_camera();
@@ -2098,6 +2109,15 @@ impl DriftWm {
                             // animation ticks, which warp through the guarded
                             // focus path.
                         }
+                    } else if source == AxisSource::Finger
+                        && event.amount(Axis::Horizontal).unwrap_or(0.0) == 0.0
+                    {
+                        // Fingers leaving the pad end the run at once, not
+                        // after the pause.
+                        self.with_output_state(|os| {
+                            os.zoom_step_detent = None;
+                            os.wheel_zoom_msec = None;
+                        });
                     }
                 }
                 _ => {} // other mouse actions don't apply to scroll
@@ -2134,6 +2154,22 @@ impl DriftWm {
         }
         let frame = build_client_axis_frame::<I>(&event, amounts);
         self.forward_client_axis(frame, amounts);
+    }
+
+    /// Note a wheel zoom event at `time` on the active output. One that starts
+    /// a run (the first, or the first after a pause) drops the stepped gesture
+    /// left from before, so the run's next step starts its own. Event time, so
+    /// a backlog of events delivered late still reads as the spin it was.
+    fn note_wheel_zoom_event(&mut self, time: u32) {
+        self.with_output_state(|os| {
+            let continues = os
+                .wheel_zoom_msec
+                .is_some_and(|last| time.wrapping_sub(last) <= WHEEL_ZOOM_RUN_GAP_MS);
+            if !continues {
+                os.zoom_step_detent = None;
+            }
+            os.wheel_zoom_msec = Some(time);
+        });
     }
 
     /// Drop the sliding window. Called wherever a scroll is consumed rather
@@ -2467,6 +2503,10 @@ const SCROLL_WINDOW_MIN: usize = 3;
 /// the canvas takes as the fingers having stopped, so the two halves agree.
 const SCROLL_IDLE_MS: u32 =
     crate::state::viewport_animation::MOMENTUM_LAUNCH_DELAY.as_millis() as u32;
+
+/// The pause, in event-time milliseconds, that ends a wheel zoom run: the
+/// next event is a new gesture, free to zoom past native zoom.
+const WHEEL_ZOOM_RUN_GAP_MS: u32 = 250;
 
 /// Cap `value` at `limit`, in whichever direction it points. `None` is an axis
 /// with no measured speed yet and `Some(0.0)` a measured standstill; neither
