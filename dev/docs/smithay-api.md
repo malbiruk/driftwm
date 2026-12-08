@@ -621,6 +621,8 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **`gles::uniform` module is private** — types (`Uniform`, `UniformName`, `UniformType`) re-exported at `smithay::backend::renderer::gles::{Uniform, UniformName, UniformType}`.
 - **`RescaleRenderElement`** at `smithay::backend::renderer::element::utils::RescaleRenderElement` — `from_element(elem, physical_origin, scale)` scales position+size. Used for zoom.
 - **`Space::render_elements_for_region()`** — returns `Vec<WaylandSurfaceRenderElement<R>>` for an arbitrary rectangle. Positions offset by `-region.loc` (camera). Doesn't clip to output geometry — essential for zoom < 1.0.
+- **No accessor for `GL_MAX_TEXTURE_SIZE`** (rev `4cf0b620`) — `GlesRenderer` doesn't expose it, and `Capability` is only `Instancing`, `Blit`, `_10Bit`, `Renderbuffer`, `Fencing`, `ExportFence`, `Debug`. Ask the context: `renderer.with_context(|gl| unsafe { gl.GetIntegerv(ffi::MAX_TEXTURE_SIZE, &mut v) })`. Surfaceless llvmpipe answers 16384.
+- **`Offscreen<GlesTexture>::create_buffer` past that limit returns `Ok`** — it calls `TexImage2D` without checking the GL error, so the oversized texture only fails at `bind` (`CheckFramebufferStatus`, `GlesError::FramebufferBindingError`). Size a bake before allocating it; an `ok()?` on the allocation catches nothing.
 
 ### Layer Shell
 

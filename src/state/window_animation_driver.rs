@@ -28,6 +28,23 @@ use super::window_animation::{
 };
 use super::{DriftWm, PendingView, StageWindow, output_logical_size, output_state};
 
+/// Physical px per logical px of a canvas rect, over the outputs showing it.
+#[derive(Clone, Copy)]
+struct RectScales {
+    /// The max `output_scale·zoom`: how finely it is drawn.
+    drawn: f64,
+    /// The max output scale: the finest buffer a client there is asked for.
+    output: f64,
+}
+
+impl RectScales {
+    /// The drawn scale, but no finer than a client's buffer: above zoom 1 the
+    /// extra texels of a bake would only repeat the ones it has.
+    fn capped(self) -> f64 {
+        self.drawn.min(self.output)
+    }
+}
+
 impl DriftWm {
     /// Render-time animated stand-in for the window with stable id `id`, given
     /// its live target rect (canvas rect for a normal window, screen rect for a
@@ -1068,21 +1085,30 @@ impl DriftWm {
     /// Deliberately unfloored: `resize_crossfade` applies the only floor this
     /// needs, and flooring the render-scale half here would over-rasterize a
     /// zoomed-out bake by `1 / (output_scale · zoom)`.
+    ///
+    /// Magnified, that many texels would hold no more detail than the client's
+    /// buffer has, so the bake is capped at the output scale, times the stretch
+    /// where the frozen rect is larger than the picture. A fullscreen entry's
+    /// frozen rect is the window's size at the zoom it left: that zoom
+    /// magnified the picture without stretching it, so it comes off first.
     pub(crate) fn resize_bake_scale(
         &self,
         window: &Window,
         id: ElementId,
         captured: Size<i32, Logical>,
     ) -> f64 {
-        let render_scale = match self.stage.pin_of(window) {
+        let (render_scale, capped) = match self.stage.pin_of(window) {
             // A pinned window draws at zoom 1 on its own output.
-            Some(site) => self
-                .output_by_name(&site.output)
-                .map_or(1.0, |o| o.current_scale().fractional_scale()),
+            Some(site) => {
+                let scale = self
+                    .output_by_name(&site.output)
+                    .map_or(1.0, |o| o.current_scale().fractional_scale());
+                (scale, scale)
+            }
             None => {
                 let stage_pos = self.stage.position_of(window).unwrap_or_default();
-                self.canvas_rect_render_scale(CanvasRect::new(stage_pos, captured).to_f64())
-                    .unwrap_or(1.0)
+                self.canvas_rect_scales(CanvasRect::new(stage_pos, captured).to_f64())
+                    .map_or((1.0, 1.0), |s| (s.drawn, s.capped()))
             }
         };
         let stretch = self
@@ -1092,7 +1118,16 @@ impl DriftWm {
                 (visual.size.w / captured.w.max(1) as f64)
                     .max(visual.size.h / captured.h.max(1) as f64)
             });
-        render_scale * stretch
+        let entry_zoom = self
+            .window_animations
+            .fullscreen_entry_active(id)
+            .then(|| self.stage.fullscreen_output_of(window))
+            .flatten()
+            .and_then(|name| self.output_by_name(name))
+            .and_then(|o| output_state(&o).fullscreen_return.as_ref().map(|r| r.zoom))
+            .filter(|&zoom| zoom > 1.0);
+        let stretch_in = entry_zoom.map_or(stretch, |zoom| stretch / zoom);
+        (render_scale * stretch).min(capped * stretch_in.max(1.0))
     }
 
     /// The chrome policy a bake has to reproduce: whether the window draws bare
@@ -1145,10 +1180,9 @@ impl DriftWm {
         self.resize_crossfades.remove(&id);
     }
 
-    /// Physical px per logical px a canvas rect is drawn at: the max
-    /// `output_scale·zoom` among the outputs whose viewport intersects it, or
-    /// `None` when none does.
-    fn canvas_rect_render_scale(&self, rect: Rectangle<f64, Logical>) -> Option<f64> {
+    /// How finely the outputs whose viewport intersects a canvas rect draw it,
+    /// or `None` when none does.
+    fn canvas_rect_scales(&self, rect: Rectangle<f64, Logical>) -> Option<RectScales> {
         self.space
             .outputs()
             .filter_map(|o| {
@@ -1158,21 +1192,24 @@ impl DriftWm {
                 };
                 let viewport = super::output_logical_size(o);
                 let visible = driftwm::canvas::visible_canvas_rect(camera, viewport, zoom);
-                visible
-                    .overlaps(rect)
-                    .then(|| o.current_scale().fractional_scale() * zoom)
+                let scale = o.current_scale().fractional_scale();
+                visible.overlaps(rect).then_some(RectScales {
+                    drawn: scale * zoom,
+                    output: scale,
+                })
             })
-            .fold(None, |best: Option<f64>, s| {
-                Some(best.map_or(s, |b| b.max(s)))
+            .reduce(|a, b| RectScales {
+                drawn: a.drawn.max(b.drawn),
+                output: a.output.max(b.output),
             })
     }
 
-    /// Rasterization scale for a closing window's bake: the rect's render scale,
-    /// never below 1.0, so a zoomed-out close still bakes at full logical
+    /// Rasterization scale for a closing window's bake: the rect's capped render
+    /// scale, never below 1.0, so a zoomed-out close still bakes at full logical
     /// resolution (as does a rect no output currently shows).
     pub(crate) fn flatten_scale_for_canvas_rect(&self, rect: Rectangle<f64, Logical>) -> f64 {
-        self.canvas_rect_render_scale(rect)
-            .map_or(1.0, |scale| scale.max(1.0))
+        self.canvas_rect_scales(rect)
+            .map_or(1.0, |scales| scales.capped().max(1.0))
     }
 
     /// Flatten the captured content of a closing window into a queued snapshot

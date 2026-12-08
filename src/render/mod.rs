@@ -51,6 +51,8 @@ pub use tile_chunks::BgChunkCache;
 #[cfg(test)]
 pub(crate) use capture::render_elements_to_rgba;
 #[cfg(test)]
+pub(crate) use closing::max_texture_size;
+#[cfg(test)]
 pub(crate) use suspended::ensure_label;
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
@@ -148,8 +150,9 @@ fn drawn_placement(
 ) -> Option<(Point<f64, Logical>, Option<WindowRenderAnimation>)> {
     let geom = geom_loc.to_f64();
     // The chrome rounds logical px to i32 as well, so a scale below 1 buys no
-    // room.
-    let bound = canvas::REL_I32_BOUND / output_scale.max(1.0);
+    // room. The zoom multiplies only after that narrowing, so above 1 the
+    // zoomed position has to fit as well.
+    let bound = canvas::REL_I32_BOUND / (output_scale.max(1.0) * zoom.max(1.0));
     let fits = |surface: Point<f64, Logical>| {
         [surface, surface + geom]
             .iter()
@@ -1064,7 +1067,7 @@ pub fn compose_frame(
             let skip_clipped_out = client_blur && region_rects.is_none() && !window_blur;
 
             if !skip_clipped_out {
-                blur_requests.push(BlurRequestData {
+                let request = BlurRequestData {
                     surface_id: wl_surface.id(),
                     screen_rect,
                     elem_start: run.start,
@@ -1086,7 +1089,18 @@ pub fn compose_frame(
                         BlurLayer::Normal
                     },
                     region_rects,
-                });
+                    clip_offset: Point::default(),
+                };
+                // Magnified, the full rect outgrows the output by the zoom. At
+                // or below 1 it stays whole: clipping a window that overhangs
+                // an edge would move its blur's sampling and change pixels.
+                if zoom > 1.0 {
+                    let output_size = crate::state::output_logical_size(output)
+                        .to_physical_precise_round(output_scale);
+                    blur_requests.extend(request.clipped_to_output(output_size));
+                } else {
+                    blur_requests.push(request);
+                }
             }
         }
     }

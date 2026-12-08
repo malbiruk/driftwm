@@ -365,6 +365,7 @@ pub(super) fn build_layer_elements(
                         trailing_chrome,
                         layer: layer_tag,
                         region_rects,
+                        clip_offset: Point::default(),
                     });
                 }
             }

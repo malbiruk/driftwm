@@ -123,6 +123,7 @@ mod window_opening;
 mod window_pid;
 mod window_rules;
 mod zero_relative_motion;
+mod zoom_bakes;
 mod zoom_fixes;
 mod zoom_range;
 mod zoom_stop;

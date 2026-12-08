@@ -43,6 +43,10 @@ use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle, WEnum};
+use wayland_protocols::ext::background_effect::v1::client::{
+    ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
+    ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
+};
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
@@ -155,6 +159,10 @@ pub struct State {
     /// Created by [`Client::get_data_device`], not at bind time.
     pub data_device: Option<WlDataDevice>,
     pub kde_decoration_manager: Option<OrgKdeKwinServerDecorationManager>,
+    pub background_effect_manager: Option<ExtBackgroundEffectManagerV1>,
+    /// Kept alive for as long as the client: destroying one unsets its blur
+    /// region.
+    pub background_effects: Vec<ExtBackgroundEffectSurfaceV1>,
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
@@ -652,6 +660,8 @@ impl Client {
             data_device_manager: None,
             data_device: None,
             kde_decoration_manager: None,
+            background_effect_manager: None,
+            background_effects: Vec::new(),
             windows: Vec::new(),
             layers: Vec::new(),
             popups: Vec::new(),
@@ -802,6 +812,10 @@ impl Client {
 
     pub fn set_input_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
         self.state.set_input_region(surface, rects);
+    }
+
+    pub fn set_blur_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
+        self.state.set_blur_region(surface, rects);
     }
 
     pub fn create_layer(
@@ -1302,6 +1316,20 @@ impl State {
         let region = self.region_from(rects);
         surface.set_input_region(Some(&region));
         region.destroy();
+    }
+
+    /// Ask for `surface`'s background to be blurred under the union of
+    /// `rects` only. Takes effect on the surface's next commit.
+    pub fn set_blur_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
+        let region = self.region_from(rects);
+        let effect = self
+            .background_effect_manager
+            .as_ref()
+            .unwrap()
+            .get_background_effect(surface, &self.qh, ());
+        effect.set_blur_region(Some(&region));
+        region.destroy();
+        self.background_effects.push(effect);
     }
 
     /// A `wl_region` covering `rects`, given as `(x, y, w, h)`. The compositor
@@ -2144,6 +2172,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpFractionalScaleManagerV1::interface().name {
                     let version = min(version, WpFractionalScaleManagerV1::interface().version);
                     state.fractional_scale_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ExtBackgroundEffectManagerV1::interface().name {
+                    let version = min(version, ExtBackgroundEffectManagerV1::interface().version);
+                    state.background_effect_manager = Some(registry.bind(name, version, qh, ()));
                 }
 
                 let global = Global {
@@ -2554,6 +2585,33 @@ impl Dispatch<WpSinglePixelBufferManagerV1, ()> for State {
         _state: &mut Self,
         _proxy: &WpSinglePixelBufferManagerV1,
         _event: <WpSinglePixelBufferManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        unreachable!()
+    }
+}
+
+impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ExtBackgroundEffectManagerV1,
+        _event: <ExtBackgroundEffectManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        // Capabilities: the scenarios only ask for blur, which the compositor
+        // always offers.
+    }
+}
+
+impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ExtBackgroundEffectSurfaceV1,
+        _event: <ExtBackgroundEffectSurfaceV1 as wayland_client::Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,

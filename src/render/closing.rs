@@ -310,6 +310,13 @@ pub(crate) struct ResizeCrossfade {
     progress: f64,
 }
 
+#[cfg(test)]
+impl ResizeCrossfade {
+    pub(crate) fn texels(&self) -> Size<i32, Physical> {
+        self.texels
+    }
+}
+
 impl ResizeCrossfade {
     pub fn tick(&mut self, frame_factor: f64) {
         self.progress += (1.0 - self.progress) * frame_factor;
@@ -505,6 +512,37 @@ fn phys_size_of(bounds: Rectangle<f64, Logical>, flatten_scale: f64) -> Size<i32
     ))
 }
 
+/// The widest texture side the renderer allocates. smithay has no accessor for
+/// it, and an offscreen past it is created without complaint and only fails at
+/// bind, which would drop the bake.
+pub(crate) fn max_texture_size(renderer: &mut GlesRenderer) -> i32 {
+    use smithay::backend::renderer::gles::ffi;
+    renderer
+        .with_context(|gl| unsafe {
+            let mut size = 0;
+            gl.GetIntegerv(ffi::MAX_TEXTURE_SIZE, &mut size);
+            size
+        })
+        .ok()
+        .filter(|&size| size > 0)
+        .unwrap_or(i32::MAX)
+}
+
+/// `flatten_scale`, lowered just enough that `size` baked at it fits a texture
+/// of `max` texels a side: a softer picture beats a bake that cannot allocate.
+fn fitting_scale(size: Size<f64, Logical>, flatten_scale: f64, max: i32) -> f64 {
+    let side = size.w.max(size.h);
+    let max = f64::from(max);
+    if (side * flatten_scale).ceil() <= max {
+        return flatten_scale;
+    }
+    let mut fitted = max / side;
+    while (side * fitted).ceil() > max {
+        fitted = fitted.next_down();
+    }
+    fitted
+}
+
 /// Rasterize the captured content textures into one offscreen covering exactly
 /// `bounds` (surface-origin-local). Surfaces overhanging `bounds` are cropped by
 /// the framebuffer, which is how the live corner clip discards a CSD client's
@@ -515,6 +553,8 @@ fn bake_content(
     bounds: Rectangle<f64, Logical>,
     flatten_scale: f64,
 ) -> Option<(TextureBuffer<GlesTexture>, Size<i32, Physical>)> {
+    let max = max_texture_size(renderer);
+    let flatten_scale = fitting_scale(bounds.size, flatten_scale, max);
     let scale = Scale::from(flatten_scale);
     let phys_size = phys_size_of(bounds, flatten_scale);
     if phys_size.w <= 0 || phys_size.h <= 0 {
@@ -562,52 +602,68 @@ fn flatten(
     flatten_scale: f64,
     chrome: Option<&CloseChrome<'_>>,
 ) -> Option<Baked> {
-    let scale = Scale::from(flatten_scale);
     let Some(chrome) = chrome else {
         let (buffer, texels) = bake_content(renderer, pixels, pixels.bounds, flatten_scale)?;
         return Some((buffer, pixels.bounds, texels));
     };
 
-    // Pass 1: content into a texture covering exactly the geometry rect, so the
-    // clip shader's buffer-UV → geometry mapping is the identity below.
     let content_rect = chrome.geometry;
-    let (content_buffer, content_phys) =
-        bake_content(renderer, pixels, content_rect, flatten_scale)?;
-
     // The body that casts the shadow and wears the border: content plus the SSD
     // bar strip above it, exactly as the live path composes it.
     let body = match chrome.bar {
         Some((_, bar_rect)) => content_rect.merge(bar_rect),
         None => content_rect,
     };
-    let shadow_element = chrome.shadow_shader.map(|shader| {
-        shaders::bake_shadow_element(
-            shader,
-            body,
-            shaders::outer_corner_radius(chrome.corner_radius[2], chrome.border_width as f32),
-            scale,
-        )
-    });
-    let border_element = chrome.border_shader.and_then(|shader| {
-        shaders::bake_border_element(
-            shader,
-            body,
-            chrome.corner_radius[2],
-            chrome.border_width,
-            chrome.border_color,
-            chrome.focused,
-            scale,
-        )
-    });
+    let chrome_at = |scale: Scale<f64>| {
+        let shadow_element = chrome.shadow_shader.map(|shader| {
+            shaders::bake_shadow_element(
+                shader,
+                body,
+                shaders::outer_corner_radius(chrome.corner_radius[2], chrome.border_width as f32),
+                scale,
+            )
+        });
+        let border_element = chrome.border_shader.and_then(|shader| {
+            shaders::bake_border_element(
+                shader,
+                body,
+                chrome.corner_radius[2],
+                chrome.border_width,
+                chrome.border_color,
+                chrome.focused,
+                scale,
+            )
+        });
+        // Pass 2 bounds: everything the picture covers.
+        let mut bounds = body;
+        if let Some((_, area)) = shadow_element {
+            bounds = bounds.merge(area.to_f64());
+        }
+        if let Some((_, area)) = border_element {
+            bounds = bounds.merge(area.to_f64());
+        }
+        (shadow_element, border_element, bounds)
+    };
+    // The border's reach grows a little as the scale drops, so fitting the
+    // bounds can take another round at the lowered scale.
+    let max = max_texture_size(renderer);
+    let mut flatten_scale = flatten_scale;
+    let (shadow_element, border_element, bounds) = loop {
+        let parts = chrome_at(Scale::from(flatten_scale));
+        let fitted = fitting_scale(parts.2.size, flatten_scale, max);
+        if fitted == flatten_scale {
+            break parts;
+        }
+        flatten_scale = fitted;
+    };
+    let scale = Scale::from(flatten_scale);
 
-    // Pass 2 bounds: everything the picture covers.
-    let mut bounds = body;
-    if let Some((_, area)) = shadow_element {
-        bounds = bounds.merge(area.to_f64());
-    }
-    if let Some((_, area)) = border_element {
-        bounds = bounds.merge(area.to_f64());
-    }
+    // Pass 1: content into a texture covering exactly the geometry rect, so the
+    // clip shader's buffer-UV → geometry mapping is the identity below. It lies
+    // inside `bounds`, so it fits at this scale too.
+    let (content_buffer, content_phys) =
+        bake_content(renderer, pixels, content_rect, flatten_scale)?;
+
     let phys_size = phys_size_of(bounds, flatten_scale);
     if phys_size.w <= 0 || phys_size.h <= 0 {
         return None;
@@ -1068,5 +1124,44 @@ mod standin_fade_tests {
         assert_eq!(fade(0.95, 0.0).alpha(), 1.0);
         assert_eq!(fade(0.95, 1.0).alpha(), 0.0);
         assert!((fade(0.95, 0.3).alpha() - 0.91).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod fitting_scale_tests {
+    use super::*;
+
+    const MAX: i32 = 16384;
+
+    fn size(w: f64, h: f64) -> Size<f64, Logical> {
+        Size::from((w, h))
+    }
+
+    /// A bake that fits keeps its scale exactly, up to a side of exactly the
+    /// limit.
+    #[test]
+    fn a_bake_that_fits_keeps_its_scale() {
+        assert_eq!(fitting_scale(size(1000.0, 500.0), 2.0, MAX), 2.0);
+        assert_eq!(fitting_scale(size(500.0, 8192.0), 2.0, MAX), 2.0);
+        assert_eq!(fitting_scale(size(0.0, 0.0), 2.0, MAX), 2.0);
+    }
+
+    /// Past the limit on either side, the scale drops just enough to fit,
+    /// however the side divides.
+    #[test]
+    fn a_bake_past_the_limit_drops_its_scale_just_enough_to_fit() {
+        for side in [8193.0, 10_000.0, 12_345.678, 1e6] {
+            for (w, h) in [(side, 100.0), (100.0, side)] {
+                let scale = fitting_scale(size(w, h), 2.0, MAX);
+                assert!(
+                    (side * scale).ceil() <= f64::from(MAX),
+                    "{w}x{h}: {scale} fits"
+                );
+                assert!(
+                    side * scale > f64::from(MAX) * (1.0 - 1e-12),
+                    "{w}x{h}: {scale} fills the limit"
+                );
+            }
+        }
     }
 }

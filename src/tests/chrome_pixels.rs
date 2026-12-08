@@ -766,6 +766,34 @@ fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_a_fractional_origin()
     assert_no_seams_at(1.5, 0.75, camera, loc, (489, 504));
 }
 
+/// A magnified view on the body's top-left, where its ring, bar and body
+/// meet.
+const MAGNIFIED_CAMERA: (f64, f64) = (90.0, 95.0);
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_64() {
+    assert_no_seams_at(1.0, 64.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_8() {
+    assert_no_seams_at(2.0, 8.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_1_5_zoom_8() {
+    assert_no_seams_at(1.5, 8.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_64() {
+    assert_no_seams_at(2.0, 64.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
+}
+
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_translucent_stand_in_body_blends_over_what_is_behind_it() {

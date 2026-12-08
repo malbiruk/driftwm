@@ -87,7 +87,12 @@ fn scene_installed(
     install(&mut f, renderer);
     park_view(&mut f, Point::from((origin, 0.0)), 1.0);
     f.state().update_output_from_camera();
-    // Title bars and stand-in labels rasterize empty until the font scan lands.
+    wait_for_fonts();
+    Some((f, output))
+}
+
+/// Title bars and stand-in labels rasterize empty until the font scan lands.
+fn wait_for_fonts() {
     let (fonts_loaded, loaded) = std::sync::mpsc::channel();
     driftwm::text::warm_fonts(move || {
         let _ = fonts_loaded.send(());
@@ -95,7 +100,6 @@ fn scene_installed(
     loaded
         .recv_timeout(std::time::Duration::from_secs(60))
         .expect("the font scan finishes");
-    Some((f, output))
 }
 
 /// A server-decorated window at `(200, 150)` past `origin`.
@@ -844,6 +848,101 @@ fn a_window_setting_off_far_past_the_i32_range_is_drawn_where_it_starts() {
         }
     }
     uninstall_with_blur(&mut f, &output);
+}
+
+const MAGNIFIED_SCALE: f64 = 2.0;
+const MAGNIFIED_ZOOM: f64 = 8.0;
+
+/// [`scene`] on an output at [`MAGNIFIED_SCALE`] that may zoom to
+/// [`MAGNIFIED_ZOOM`], [`OUTPUT`] its logical size.
+fn magnified_scene() -> Option<(Fixture, Output)> {
+    let renderer = gl::surfaceless_renderer("far pixels, magnified")?;
+    let mut f = Fixture::with_config(config(&format!("{TOML}\n[zoom]\nmax = 8\n")));
+    f.skip_baseline_check();
+    let physical = (OUTPUT.0 * 2, OUTPUT.1 * 2);
+    let output = f.add_output_scaled(1, physical, MAGNIFIED_SCALE);
+    gl::install(&mut f, renderer);
+    wait_for_fonts();
+    Some((f, output))
+}
+
+/// [`frame`]'s pixels on a [`magnified_scene`] output.
+fn magnified_frame(f: &mut Fixture, output: &Output) -> RgbaImage {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    let refs: Vec<&OutputRenderElements> = elements.iter().collect();
+    let size = (i32::from(OUTPUT.0) * 2, i32::from(OUTPUT.1) * 2);
+    let bytes = crate::render::render_elements_to_rgba(
+        backend.renderer(),
+        Size::<i32, Physical>::from(size),
+        Scale::from(MAGNIFIED_SCALE),
+        &refs,
+    );
+    f.state().backend = Some(backend);
+    RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes.unwrap()).unwrap()
+}
+
+/// Magnified, the zoom multiplies a window's position only after it was
+/// narrowed to an i32 at the output scale. A window sliding toward a
+/// destination that fits that narrowing but not the zoom after it is drawn
+/// where its picture is, pixel for pixel as the same picture headed somewhere
+/// near.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_window_sliding_past_the_zoomed_i32_range_is_drawn_as_one_sliding_nearby() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = magnified_scene() else {
+        return;
+    };
+    map_ssd_window(&mut f, 0.0);
+    let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
+    let rest = f.state().stage.position_of(&window).unwrap();
+    for (x, y) in PAST_I32 {
+        let leg = (x / 6.0, y / 6.0);
+        let distance = leg.0.abs().max(leg.1.abs());
+        assert!(
+            distance * MAGNIFIED_SCALE < REL_I32_BOUND
+                && distance * MAGNIFIED_SCALE * MAGNIFIED_ZOOM > REL_I32_BOUND,
+            "test setup bug: the destination fits an i32 only before the zoom"
+        );
+        f.state()
+            .map_window(window.clone(), moved(rest, leg), false);
+        f.state().animate_element_move_from(&window, rest, None);
+        let tick = (3e9 / distance).round();
+        f.state()
+            .tick_window_animations_at(Duration::from_nanos(tick as u64), Instant::now());
+        let picture = picture_of(&mut f, &window);
+        assert_ne!(
+            picture,
+            rest.to_f64(),
+            "test setup bug: the picture is into the slide"
+        );
+        // The window's top-left corner, its border, shadow and title bar.
+        let view = Point::from((picture.x.round() - 20.0, picture.y.round() - 40.0));
+        park_view(&mut f, view, MAGNIFIED_ZOOM);
+        f.state().update_output_from_camera();
+        let far = magnified_frame(&mut f, &output);
+
+        f.state().map_window(
+            window.clone(),
+            moved(rest, (leg.0 / 1e7, leg.1 / 1e7)),
+            false,
+        );
+        f.state().animate_element_move_from(&window, rest, None);
+        assert_eq!(
+            picture_of(&mut f, &window),
+            picture,
+            "test setup bug: the same picture"
+        );
+        let near = magnified_frame(&mut f, &output);
+        assert!(
+            drawn_pixels(&near) > 0,
+            "test setup bug: the picture is on screen"
+        );
+        assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
+        back_to_rest(&mut f, &window, rest);
+    }
+    teardown(f, &output);
 }
 
 /// A screenshot leaves out stand-ins past the i32 range of the viewport, and
