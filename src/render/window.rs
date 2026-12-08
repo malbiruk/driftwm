@@ -43,7 +43,9 @@ pub(super) struct WindowRun {
     pub trailing: usize,
     /// The output px the window's content shows in, offset as the run is: the
     /// bar band and body under a title bar, the corner clip, or the client's
-    /// geometry inside its surface where nothing clips it.
+    /// geometry inside its surface where nothing clips it. Only the magnified
+    /// frost reads it: at or under 100% `compose_frame` places the frost by its
+    /// own truncating formula, and frosting from this there would move pixels.
     pub shown: Rectangle<i32, Physical>,
 }
 

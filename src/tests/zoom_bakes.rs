@@ -290,3 +290,188 @@ fn a_magnified_close_bakes_at_the_output_scale() {
         );
     }
 }
+
+/// A window wider than the renderer's texture limit at the output scale still
+/// crossfades its resize, corner-clipped or bare: the bake drops to a scale
+/// that fits.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_too_wide_to_bake_at_the_output_scale_still_crossfades_its_resize() {
+    let _gl = gl::lock();
+    for toml in [
+        "",
+        "[[window_rules]]\napp_id = \"r\"\ndecoration = \"none\"\n",
+    ] {
+        let Some(mut f) = scaled_scene(toml, "oversized resize bake") else {
+            return;
+        };
+        let limit = texture_limit(&mut f);
+        let width = u16::try_from(limit / 2 + 64).expect("the limit fits a window");
+        let (id, surface, window) = map_painted_in_view(&mut f, "r", (width, 50), 1.0);
+        let eid = f.state().stage.id_of(&window).unwrap();
+
+        f.state().resize_element_to(
+            &window,
+            Size::from((i32::from(width) - 100, 80)),
+            canvas_loc(Point::from((20, 20))),
+            false,
+            None,
+        );
+        assert!(
+            f.state().window_animations.start_held(eid),
+            "test setup bug: the resize holds the old picture"
+        );
+        adopt_painted(&mut f, id, &surface);
+
+        let texels = crossfade_texels(&mut f, &window);
+        assert!(
+            texels.w <= limit,
+            "{toml:?}: baked {texels:?} past the limit {limit}"
+        );
+        gl::uninstall(&mut f);
+    }
+}
+
+/// A bordered window just too wide to bake at the output scale still fades
+/// out. The border reaches further in logical px as the bake scale drops: at
+/// scale 2 a 3 px border reaches 4 px out, at about 1.2 it reaches 5, so the
+/// scale that fits the picture at the first reach leaves it a few texels over
+/// the limit at the second.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_bordered_window_too_wide_to_bake_at_the_output_scale_still_fades_out() {
+    let _gl = gl::lock();
+    let toml = "[decorations]\n\
+        default_mode = \"client\"\n\
+        border_width = 3\n\
+        shadow = false\n";
+    let Some(mut f) = scaled_scene(toml, "oversized bordered close bake") else {
+        return;
+    };
+    let limit = texture_limit(&mut f);
+    // The picture is the window and 4 px a side at scale 2; fitting it scales
+    // the bake down to about 1.2.
+    let width = (f64::from(limit) / 1.2).round() as i32 - 8;
+    let width = u16::try_from(width).expect("the limit fits a window");
+    let (id, surface, _) = map_painted_in_view(&mut f, "c", (width, 50), 1.0);
+
+    assert!(closes_with_a_fade(&mut f, id, &surface));
+    gl::uninstall(&mut f);
+}
+
+/// A fixture whose one output is 1920 x 1080 at `scale`, and a 400 x 300
+/// window mapped at `(20, 20)`. The output's view is left to the caller.
+fn window_on_a_scaled_output(scale: f64) -> (Fixture, smithay::output::Output, StageWindow) {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 8\n"));
+    let output = f.add_output(1, (1920, 1080));
+    output.change_current_state(
+        None,
+        None,
+        Some(smithay::output::Scale::Fractional(scale)),
+        None,
+    );
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    f.state().map_window(window.clone(), (20, 20), false);
+    tick_until_settled(&mut f);
+    (f, output, StageWindow::Client(window))
+}
+
+/// Set `output`'s view directly, past any flight a map armed.
+fn set_view(output: &smithay::output::Output, zoom: f64) {
+    let mut os = crate::state::output_state(output);
+    os.camera = Point::from((0.0, 0.0));
+    os.zoom = zoom;
+}
+
+/// A compositor resize bakes the old picture at the output scale at every zoom
+/// above 1, never at the scale the zoom draws it at.
+#[test]
+fn a_magnified_resize_bakes_at_the_output_scale_across_the_range() {
+    for scale in [1.0, 1.5, 2.0] {
+        for zoom in [2.0, 4.0, 8.0] {
+            let (mut f, output, window) = window_on_a_scaled_output(scale);
+            set_view(&output, zoom);
+            let eid = f.state().stage.id_of(&window).unwrap();
+            let captured = window.geometry().size;
+
+            f.state().resize_element_to(
+                &window,
+                Size::from((500, 350)),
+                canvas_loc(Point::from((20, 20))),
+                false,
+                None,
+            );
+            assert!(
+                f.state().window_animations.start_held(eid),
+                "test setup bug: the resize holds the old picture"
+            );
+            let StageWindow::Client(client) = &window else {
+                unreachable!("mapped as a client window");
+            };
+            assert_eq!(
+                f.state().resize_bake_scale(client, eid, captured),
+                scale,
+                "scale {scale}, zoom {zoom}"
+            );
+        }
+    }
+}
+
+/// A window on two outputs bakes as finely as the finer of them draws it, but
+/// no finer than the larger output scale: magnified 4 times on a scale-1 output
+/// and shrunk to half on a scale-2 one, that is 2.
+#[test]
+fn a_window_on_two_outputs_bakes_at_the_finest_output_scale_it_is_drawn_at() {
+    let (mut f, magnified, window) = window_on_a_scaled_output(1.0);
+    let shrunk = f.add_output(2, (1920, 1080));
+    shrunk.change_current_state(
+        None,
+        None,
+        Some(smithay::output::Scale::Fractional(2.0)),
+        None,
+    );
+    set_view(&magnified, 4.0);
+    set_view(&shrunk, 0.5);
+    let eid = f.state().stage.id_of(&window).unwrap();
+    let rect = Rectangle::new(Point::from((20, 20)), window.geometry().size).to_f64();
+
+    assert_eq!(f.state().flatten_scale_for_canvas_rect(rect), 2.0, "close");
+    let StageWindow::Client(client) = &window else {
+        unreachable!("mapped as a client window");
+    };
+    assert_eq!(
+        f.state()
+            .resize_bake_scale(client, eid, window.geometry().size),
+        2.0,
+        "resize"
+    );
+}
+
+/// A pinned window draws at zoom 1 on its output, so it bakes at the output
+/// scale whatever the zoom: not finer when magnified, not coarser when not.
+#[test]
+fn a_pinned_window_bakes_at_its_output_scale_at_any_zoom() {
+    for zoom in [4.0, 0.5] {
+        let (mut f, output, window) = window_on_a_scaled_output(2.0);
+        set_view(&output, zoom);
+        let site = driftwm::stage::PinnedSite {
+            output: output.name(),
+            screen_pos: Point::from((100, 100)),
+        };
+        f.state().stage.set_pin(&window, site);
+        f.state().update_output_from_camera();
+        let eid = f.state().stage.id_of(&window).unwrap();
+
+        let StageWindow::Client(client) = &window else {
+            unreachable!("mapped as a client window");
+        };
+        assert_eq!(
+            f.state()
+                .resize_bake_scale(client, eid, window.geometry().size),
+            2.0,
+            "zoom {zoom}"
+        );
+    }
+}

@@ -880,19 +880,24 @@ fn titled_window(f: &mut Fixture) {
     f.state().map_window(window, BODY_LOC, false);
 }
 
+/// [`styled_toml`] with [`titled_window`] under a title bar.
+fn titled_toml() -> String {
+    format!(
+        "{}\n\
+         [[window_rules]]\n\
+         app_id = \"titled\"\n\
+         decoration = \"server\"\n",
+        styled_toml()
+    )
+}
+
 /// A client's own surface, corner-clipped under a title bar, takes the
 /// device-px offset its bar and ring take, magnified off the grid.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_magnified_titled_window_meets_its_bar_and_ring_without_seams_off_the_grid() {
     let _gl = gl::lock();
-    let toml = format!(
-        "{}\n\
-         [[window_rules]]\n\
-         app_id = \"titled\"\n\
-         decoration = \"server\"\n",
-        styled_toml()
-    );
+    let toml = titled_toml();
     for (scale, camera) in [(1.0, (90.25, 95.75)), (1.5, (90.3, 95.7))] {
         let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, titled_window) else {
             return;
@@ -906,6 +911,69 @@ fn a_magnified_titled_window_meets_its_bar_and_ring_without_seams_off_the_grid()
             "test setup bug: the ring is drawn at {scale}x"
         );
         assert_seamless_through_the_body(&frame);
+    }
+}
+
+/// How many px of ring colour sit right outside the bar-coloured span of
+/// `line`, before it and after it.
+fn ring_either_side(line: &[[u8; 4]]) -> (usize, usize) {
+    let ring = |p: &&[u8; 4]| **p == opaque(FOCUSED_RGB) || **p == opaque(UNFOCUSED_RGB);
+    let body = |p: &[u8; 4]| *p == opaque(BAR_RGB);
+    let first = line.iter().position(body).expect("a bar or body pixel");
+    let last = line.iter().rposition(body).unwrap();
+    let before = line[..first].iter().rev().take_while(ring).count();
+    let after = line[last + 1..].iter().take_while(ring).count();
+    (before, after)
+}
+
+/// Mid-move a client window's content, bar and ring ride one transform and
+/// take one device-px offset under it: nothing of the background shows between
+/// them, and the ring is as thick on either side of the content.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_moving_titled_window_meets_its_bar_and_ring_without_seams_off_the_grid() {
+    let _gl = gl::lock();
+    let toml = titled_toml();
+    for (scale, camera) in [(1.0, (80.25, 60.75)), (1.5, (80.3, 60.7))] {
+        let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, titled_window) else {
+            return;
+        };
+        let window =
+            crate::state::StageWindow::Client(window_by_app_id(&mut scene.f, "titled").unwrap());
+        let state = scene.f.state();
+        let from = state.stage.position_of(&window).unwrap();
+        state.map_window(window.clone(), (BODY_LOC.0 + 37, BODY_LOC.1 + 23), false);
+        state.animate_element_move_from(&window, from, None);
+        // Two ticks of a fixed length: the slide's progress depends on them
+        // alone.
+        let tick = std::time::Duration::from_millis(16);
+        let start = std::time::Instant::now();
+        for n in 1..=2 {
+            state.tick_window_animations_at(tick, start + tick * n);
+        }
+        let id = state.stage.id_of(&window).unwrap();
+        assert!(
+            state.window_animations.geometry_visual_rect(id).is_some(),
+            "test setup bug: the window is mid-move at {scale}x"
+        );
+
+        scene.view(camera, 4.0);
+        let frame = scene.frame();
+        assert_seamless_through_the_body(&frame);
+        let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
+        let row: Vec<_> = (0..frame.width())
+            .map(|x| px(&frame, x, y1 - (y1 - y0) / 4))
+            .collect();
+        let col: Vec<_> = (0..frame.height())
+            .map(|y| px(&frame, x0 + (x1 - x0) / 4, y))
+            .collect();
+        for (what, line) in [("row", row), ("column", col)] {
+            let (before, after) = ring_either_side(&line);
+            assert!(
+                before > 0 && before.abs_diff(after) <= 1,
+                "{scale}x {what}: the ring is {before} px before the content and {after} after"
+            );
+        }
     }
 }
 

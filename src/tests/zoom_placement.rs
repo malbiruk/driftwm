@@ -339,46 +339,49 @@ fn magnified_docked_windows_show_no_background_between_them() {
 }
 
 /// A zoom anchored at the screen's top-left corner leaves the camera where it
-/// is; a window pinned to the screen is still drawn at its pin afterwards.
+/// is; a window pinned to the screen is still drawn at its pin afterwards, out
+/// of a zoomed-out view and into a magnified one alike.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_pinned_window_is_drawn_at_its_pin_after_a_zoom_that_keeps_the_camera() {
     let _gl = gl::lock();
-    let Some(mut scene) = Scene::new(BARE, (1920, 1080), 1.0) else {
-        return;
-    };
-    scene.map_painted("pinned", WINDOW_AT, PAINT);
-    let window = window_by_app_id(&mut scene.f, "pinned").unwrap();
-    let pin = PinnedSite {
-        output: scene.output.name(),
-        screen_pos: Point::from((1500, 700)),
-    };
-    scene.f.state().stage.set_pin(&window, pin);
-    scene.view((0.0, 0.0), 0.5);
+    for (from, to) in [(0.5, 0.9), (1.0, 4.0)] {
+        let Some(mut scene) = Scene::new(BARE, (1920, 1080), 1.0) else {
+            return;
+        };
+        scene.map_painted("pinned", WINDOW_AT, PAINT);
+        let window = window_by_app_id(&mut scene.f, "pinned").unwrap();
+        let pin = PinnedSite {
+            output: scene.output.name(),
+            screen_pos: Point::from((1500, 700)),
+        };
+        scene.f.state().stage.set_pin(&window, pin);
+        scene.view((0.0, 0.0), from);
 
-    let output = scene.output.clone();
-    let corner = Point::from((0.0, 0.0));
-    scene
-        .f
-        .state()
-        .set_camera_anchor(&output, corner, corner, 0.9);
-    settle(&mut scene.f);
-    assert_eq!(
-        scene.f.state().zoom(),
-        0.9,
-        "test setup bug: the zoom lands"
-    );
+        let output = scene.output.clone();
+        let corner = Point::from((0.0, 0.0));
+        scene
+            .f
+            .state()
+            .set_camera_anchor(&output, corner, corner, to);
+        settle(&mut scene.f);
+        assert_eq!(
+            (scene.f.state().zoom(), scene.f.state().camera()),
+            (to, corner),
+            "test setup bug: the zoom lands and the camera stays"
+        );
 
-    let frame = scene.frame();
-    let inside = (
-        1500 + u32::from(WINDOW.0) / 2,
-        700 + u32::from(WINDOW.1) / 2,
-    );
-    assert_eq!(
-        frame.get_pixel(inside.0, inside.1).0,
-        PAINT_RGBA,
-        "the pinned window is drawn at its pin"
-    );
+        let frame = scene.frame();
+        let inside = (
+            1500 + u32::from(WINDOW.0) / 2,
+            700 + u32::from(WINDOW.1) / 2,
+        );
+        assert_eq!(
+            frame.get_pixel(inside.0, inside.1).0,
+            PAINT_RGBA,
+            "{from} to {to}: the pinned window is drawn at its pin"
+        );
+    }
 }
 
 /// Stripes fixed to the canvas, with `u_camera` and nothing else that moves,
