@@ -7,7 +7,8 @@
 //! that distance would make if it were short. One does the same with a
 //! destination inside that range, past where f32 holds every whole pixel.
 //!
-//! Every scene runs with `[background] type = "none"`, so nothing in a frame
+//! Every scene runs with `[background] type = "none"`, or a wallpaper fixed to
+//! the output where frost needs something behind it, so nothing in a frame
 //! depends on the camera except what sits on the canvas, and whole frames are
 //! compared.
 //!
@@ -16,15 +17,17 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use image::RgbaImage;
+use image::{Rgba, RgbaImage};
+use smithay::backend::renderer::element::Element;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
-use smithay::utils::{Logical, Physical, Point, Scale, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
 use driftwm::canvas::{CanvasLoc, REL_I32_BOUND};
 
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response, ScreenshotTarget, WindowSelector};
+use crate::render::OutputRenderElements;
 use crate::state::StageWindow;
 
 use super::blur_pixels::{install_with_blur, uninstall_with_blur};
@@ -100,9 +103,18 @@ fn map_ssd_window(
     f: &mut Fixture,
     origin: f64,
 ) -> (ClientId, wayland_client::protocol::wl_surface::WlSurface) {
+    map_ssd_window_painted(f, origin, [0x30, 0x60, 0xC0, 0xFF])
+}
+
+/// [`map_ssd_window`], its content filled with premultiplied BGRA `paint`.
+fn map_ssd_window_painted(
+    f: &mut Fixture,
+    origin: f64,
+    paint: [u8; 4],
+) -> (ClientId, wayland_client::protocol::wl_surface::WlSurface) {
     let id = f.add_client();
     let texels = (i32::from(WINDOW.0), i32::from(WINDOW.1));
-    let pixels = solid_bgra(texels.0, texels.1, [0x30, 0x60, 0xC0, 0xFF], false);
+    let pixels = solid_bgra(texels.0, texels.1, paint, false);
     let surface = map_window_shm(f, id, "ssd", WINDOW, texels, &pixels);
     let window = window_by_app_id(f, "ssd").unwrap();
     // Mapping may have armed a flight toward the window.
@@ -114,10 +126,24 @@ fn map_ssd_window(
     (id, surface)
 }
 
-fn render_frame(f: &mut Fixture, output: &Output) -> RgbaImage {
+/// A live frame read back, and where the frost elements it was composed with
+/// sit, in output pixels.
+struct Frame {
+    pixels: RgbaImage,
+    frost: Vec<Rectangle<i32, Physical>>,
+}
+
+fn frame(f: &mut Fixture, output: &Output) -> Frame {
     let mut backend = f.state().backend.take().expect("renderer installed");
     let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
-    let refs: Vec<&crate::render::OutputRenderElements> = elements.iter().collect();
+    let frost = elements
+        .iter()
+        .filter_map(|e| match e {
+            OutputRenderElements::Blur(frost) => Some(frost.geometry(Scale::from(1.0))),
+            _ => None,
+        })
+        .collect();
+    let refs: Vec<&OutputRenderElements> = elements.iter().collect();
     let size = (i32::from(OUTPUT.0), i32::from(OUTPUT.1));
     let bytes = crate::render::render_elements_to_rgba(
         backend.renderer(),
@@ -126,7 +152,14 @@ fn render_frame(f: &mut Fixture, output: &Output) -> RgbaImage {
         &refs,
     );
     f.state().backend = Some(backend);
-    RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes.unwrap()).unwrap()
+    Frame {
+        pixels: RgbaImage::from_raw(size.0 as u32, size.1 as u32, bytes.unwrap()).unwrap(),
+        frost,
+    }
+}
+
+fn render_frame(f: &mut Fixture, output: &Output) -> RgbaImage {
+    frame(f, output).pixels
 }
 
 /// How many elements `output`'s live frame is built from.
@@ -424,12 +457,60 @@ fn a_window_fitted_where_the_grid_is_coarse_sheds_its_chrome_as_near_the_origin(
 /// no longer fits an i32.
 const PAST_I32: [(f64, f64); 4] = [(3e9, 0.0), (-3e9, 0.0), (0.0, 3e9), (0.0, -3e9)];
 
-/// [`TOML`] with the server-decorated window frosted.
-fn frosted() -> String {
-    TOML.replace(
-        "decoration = \"server\"\n",
-        "decoration = \"server\"\nblur = true\n",
-    ) + "\n[effects]\nblur_radius = 5\nblur_strength = 1.5\nanimate_blur_fps = 0\n"
+/// What the frosted window paints: [`map_ssd_window`]'s colour at half alpha,
+/// premultiplied BGRA, so the frost behind it shows in every pixel of its
+/// content.
+const HALF_CLEAR: [u8; 4] = [0x18, 0x30, 0x60, 0x80];
+
+/// [`scene`] with the server-decorated window frosted, over a wallpaper. The
+/// wallpaper is fixed to the output, so it is the same behind every frame
+/// wherever the camera is, and it changes every few pixels, so frost moved by
+/// a pixel blurs a different part of it. Without something behind the window
+/// the frost would be of nothing and change no pixel.
+fn frosted_scene(dir: &Path) -> Option<(Fixture, Output)> {
+    let wallpaper = dir.join("wallpaper.png");
+    RgbaImage::from_fn(u32::from(OUTPUT.0), u32::from(OUTPUT.1), |x, y| {
+        Rgba([(x * 6) as u8, (y * 11) as u8, ((x + y) * 3) as u8, 255])
+    })
+    .save(&wallpaper)
+    .unwrap();
+    let toml =
+        TOML.replace(
+            "type = \"none\"",
+            &format!("type = \"wallpaper\"\npath = \"{}\"", wallpaper.display()),
+        )
+        .replace(
+            "decoration = \"server\"\n",
+            "decoration = \"server\"\nblur = true\n",
+        ) + "\n[effects]\nblur_radius = 5\nblur_strength = 1.5\nanimate_blur_fps = 0\n";
+    scene_installed(&toml, 0.0, install_with_blur)
+}
+
+/// Where the frost of the server-decorated window goes with its picture at
+/// `picture`: under its bar and body.
+fn frost_under(f: &mut Fixture, picture: Point<f64, Logical>) -> Rectangle<i32, Physical> {
+    let bar = f.state().config.decorations.title_bar_height;
+    let at = picture - f.state().camera();
+    Rectangle::new(
+        (at.x.round() as i32, at.y.round() as i32 - bar).into(),
+        (i32::from(WINDOW.0), i32::from(WINDOW.1) + bar).into(),
+    )
+}
+
+fn on_output(r: Rectangle<i32, Physical>) -> bool {
+    r.overlaps(Rectangle::from_size(
+        (i32::from(OUTPUT.0), i32::from(OUTPUT.1)).into(),
+    ))
+}
+
+/// The frost in `frame` that reaches onto the output.
+fn frost_on_output(frame: &Frame) -> Vec<Rectangle<i32, Physical>> {
+    frame
+        .frost
+        .iter()
+        .copied()
+        .filter(|&r| on_output(r))
+        .collect()
 }
 
 fn moved(loc: CanvasLoc, by: (f64, f64)) -> CanvasLoc {
@@ -453,6 +534,13 @@ fn back_to_rest(f: &mut Fixture, element: &StageWindow, rest: CanvasLoc) {
     tick_until_settled(f);
 }
 
+/// Two frames of one picture, headed far and headed near.
+struct Slide {
+    far: Frame,
+    near: Frame,
+    picture: Point<f64, Logical>,
+}
+
 /// The frame with `element` a first tick into a slide from where it rests
 /// toward `leg` away, then the frame with that same picture headed somewhere
 /// a ten-millionth of the way instead.
@@ -461,7 +549,7 @@ fn far_and_near_slide(
     output: &Output,
     element: &StageWindow,
     leg: (f64, f64),
-) -> (RgbaImage, RgbaImage) {
+) -> Slide {
     let rest = f.state().stage.position_of(element).unwrap();
     f.state()
         .map_window(element.clone(), moved(rest, leg), false);
@@ -476,7 +564,7 @@ fn far_and_near_slide(
         (10.0..200.0).contains(&travelled.x.abs().max(travelled.y.abs())),
         "test setup bug: the picture is a little way into the slide, {travelled:?}"
     );
-    let far = render_frame(f, output);
+    let far = frame(f, output);
 
     f.state().map_window(
         element.clone(),
@@ -490,31 +578,46 @@ fn far_and_near_slide(
         picture,
         "test setup bug: the same picture"
     );
-    let near = render_frame(f, output);
+    let near = frame(f, output);
 
     back_to_rest(f, element, rest);
-    (far, near)
+    Slide { far, near, picture }
 }
 
-/// A window sliding toward a destination past the i32 range draws its title
-/// bar, border, shadow, clipped corners and frost where its picture is, pixel
-/// for pixel as the same picture headed somewhere near.
+/// A half-transparent window sliding toward a destination past the i32 range
+/// draws its title bar, border, shadow, clipped corners and frost where its
+/// picture is, pixel for pixel as the same picture headed somewhere near. The
+/// frost is under the picture in both frames, and shows through the content.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_window_sliding_past_the_i32_range_is_drawn_as_one_sliding_nearby() {
     let _gl = gl::lock();
-    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+    let temp = TempDir::new();
+    let Some((mut f, output)) = frosted_scene(temp.path()) else {
         return;
     };
-    map_ssd_window(&mut f, 0.0);
+    map_ssd_window_painted(&mut f, 0.0, HALF_CLEAR);
     let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
     for leg in PAST_I32 {
-        let (far, near) = far_and_near_slide(&mut f, &output, &window, leg);
+        let slide = far_and_near_slide(&mut f, &output, &window, leg);
+        let under_picture = vec![frost_under(&mut f, slide.picture)];
         assert!(
-            drawn_pixels(&near) > 0,
+            on_output(under_picture[0]),
             "test setup bug: the picture is on screen"
         );
-        assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
+        assert_eq!(
+            slide.near.frost, under_picture,
+            "sliding {leg:?} away, headed near: the frost is under the picture"
+        );
+        assert_eq!(
+            slide.far.frost, under_picture,
+            "sliding {leg:?} away: the frost is under the picture"
+        );
+        assert_same_pixels(
+            &slide.near.pixels,
+            &slide.far.pixels,
+            &format!("sliding {leg:?} away"),
+        );
     }
     uninstall_with_blur(&mut f, &output);
 }
@@ -536,12 +639,12 @@ fn a_stand_in_sliding_past_the_i32_range_is_drawn_as_one_sliding_nearby() {
     tick_until_settled(&mut f);
     let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     for leg in PAST_I32 {
-        let (far, near) = far_and_near_slide(&mut f, &output, &stand_in, leg);
+        let Slide { far, near, .. } = far_and_near_slide(&mut f, &output, &stand_in, leg);
         assert!(
-            drawn_pixels(&near) > 0,
+            drawn_pixels(&near.pixels) > 0,
             "test setup bug: the picture is on screen"
         );
-        assert_same_pixels(&near, &far, &format!("sliding {leg:?} away"));
+        assert_same_pixels(&near.pixels, &far.pixels, &format!("sliding {leg:?} away"));
     }
     f.state().dismiss_suspended(sid);
     teardown(f, &output);
@@ -616,14 +719,15 @@ fn a_window_sliding_far_inside_the_i32_range_is_clipped_as_one_sliding_nearby() 
                     .all(|p| p.x.abs().max(p.y.abs()) <= REL_I32_BOUND),
                 "test setup bug: the window is drawn from its destination {from_view:?} away"
             );
-            let (far, near) = far_and_near_slide(&mut f, &output, &window, leg);
+            let Slide { far, near, .. } = far_and_near_slide(&mut f, &output, &window, leg);
             assert!(
-                drawn_pixels(&near) > 0,
+                drawn_pixels(&near.pixels) > 0,
                 "test setup bug: the picture is on screen"
             );
             let count = near
+                .pixels
                 .pixels()
-                .zip(far.pixels())
+                .zip(far.pixels.pixels())
                 .filter(|(n, f)| n != f)
                 .count();
             if count > 0 {
@@ -639,69 +743,111 @@ fn a_window_sliding_far_inside_the_i32_range_is_clipped_as_one_sliding_nearby() 
 }
 
 /// The other way round: the view has jumped to the window's destination and
-/// left its picture behind, past the i32 range. Nothing of it is drawn there,
-/// frost included, as when the picture is left just off screen.
+/// left its picture behind, past the i32 range or just off screen. Nothing of
+/// it is drawn at the view, frost included, so the frame is the wallpaper
+/// alone. With the view left on the picture, the same scene draws its frost.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_window_whose_picture_is_left_past_the_i32_range_is_drawn_as_one_left_nearby() {
     let _gl = gl::lock();
-    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+    let temp = TempDir::new();
+    let Some((mut f, output)) = frosted_scene(temp.path()) else {
         return;
     };
-    map_ssd_window(&mut f, 0.0);
+    let wallpaper = frame(&mut f, &output);
+    assert!(
+        wallpaper.pixels.pixels().all(|p| p[3] == 255),
+        "test setup bug: the wallpaper fills the frame"
+    );
+    map_ssd_window_painted(&mut f, 0.0, HALF_CLEAR);
     let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
     let rest = f.state().stage.position_of(&window).unwrap();
-    let mut left_behind = |leg: (f64, f64)| {
+    let under_rest = frost_under(&mut f, rest.to_f64());
+    let mut left_behind = |leg: (f64, f64), view: (f64, f64)| {
         f.state()
             .map_window(window.clone(), moved(rest, leg), false);
         f.state().animate_element_move_from(&window, rest, None);
-        park_view(&mut f, Point::from(leg), 1.0);
+        park_view(&mut f, Point::from(view), 1.0);
         f.state().update_output_from_camera();
         assert_eq!(
             picture_of(&mut f, &window),
             rest.to_f64(),
             "test setup bug: the picture has not moved"
         );
-        let frame = render_frame(&mut f, &output);
+        let left = frame(&mut f, &output);
         back_to_rest(&mut f, &window, rest);
-        frame
+        left
     };
     for leg in PAST_I32 {
-        let near = left_behind((leg.0 / 1e6, leg.1 / 1e6));
-        let far = left_behind(leg);
-        assert_same_pixels(&near, &far, &format!("left {leg:?} behind"));
+        let watched = left_behind(leg, (0.0, 0.0));
+        assert_eq!(
+            frost_on_output(&watched),
+            vec![under_rest],
+            "headed {leg:?} away with the view on the picture: the frost is under it"
+        );
+        for (what, leg) in [
+            ("just off screen", (leg.0 / 1e6, leg.1 / 1e6)),
+            ("past the i32 range", leg),
+        ] {
+            let left = left_behind(leg, leg);
+            assert_eq!(
+                frost_on_output(&left),
+                vec![],
+                "left {what}, {leg:?} behind: no frost at the view"
+            );
+            assert_same_pixels(
+                &wallpaper.pixels,
+                &left.pixels,
+                &format!("left {what}, {leg:?} behind"),
+            );
+        }
     }
     uninstall_with_blur(&mut f, &output);
 }
 
-/// A window setting off toward a destination 1e12 or 1e17 px away is drawn
-/// where it sets off from, as it was at rest there.
+/// A half-transparent window setting off toward a destination 1e12 or 1e17 px
+/// away is drawn where it sets off from, frost included, as it was at rest.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_window_setting_off_far_past_the_i32_range_is_drawn_where_it_starts() {
     let _gl = gl::lock();
-    let Some((mut f, output)) = scene_installed(&frosted(), 0.0, install_with_blur) else {
+    let temp = TempDir::new();
+    let Some((mut f, output)) = frosted_scene(temp.path()) else {
         return;
     };
-    map_ssd_window(&mut f, 0.0);
+    map_ssd_window_painted(&mut f, 0.0, HALF_CLEAR);
     let window = StageWindow::Client(window_by_app_id(&mut f, "ssd").unwrap());
     let rest = f.state().stage.position_of(&window).unwrap();
-    let at_rest = render_frame(&mut f, &output);
+    let at_rest = frame(&mut f, &output);
+    assert_eq!(
+        at_rest.frost,
+        vec![frost_under(&mut f, rest.to_f64())],
+        "test setup bug: at rest the frost is under the window"
+    );
     for distance in [1e12, 1e17] {
         for (x, y) in PAST_I32 {
             let leg = (x / 3e9 * distance, y / 3e9 * distance);
             f.state()
                 .map_window(window.clone(), moved(rest, leg), false);
             f.state().animate_element_move_from(&window, rest, None);
-            let frame = render_frame(&mut f, &output);
-            assert_same_pixels(&at_rest, &frame, &format!("setting off {leg:?}"));
+            let setting_off = frame(&mut f, &output);
+            assert_eq!(
+                setting_off.frost, at_rest.frost,
+                "setting off {leg:?}: the frost stays under the window"
+            );
+            assert_same_pixels(
+                &at_rest.pixels,
+                &setting_off.pixels,
+                &format!("setting off {leg:?}"),
+            );
             back_to_rest(&mut f, &window, rest);
         }
     }
     uninstall_with_blur(&mut f, &output);
 }
 
-/// A screenshot leaves out stand-ins past the i32 range of the viewport.
+/// A screenshot leaves out stand-ins past the i32 range of the viewport, and
+/// draws the same stand-in where it is on screen.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_screenshot_leaves_out_stand_ins_past_the_i32_range() {
@@ -731,6 +877,26 @@ fn a_screenshot_leaves_out_stand_ins_past_the_i32_range() {
         "test setup bug: the window is captured"
     );
     assert_same_pixels(&alone, &with_far, "viewport screenshot");
+
+    let on_screen = f.state().insert_suspended_for_test(
+        5,
+        at(0.0, 100.0, 120.0),
+        Size::from((220, 160)),
+        "away",
+        "Away",
+    );
+    let with_near = screenshot(&mut f, temp.path(), "near.png", ScreenshotTarget::Viewport);
+    let changed = alone
+        .pixels()
+        .zip(with_near.pixels())
+        .filter(|(a, n)| a != n)
+        .count();
+    // Its 220x160 body, less what the window drawn over it hides.
+    assert!(
+        changed > 220 * 160 / 2,
+        "the stand-in on screen is captured: {changed} pixels changed"
+    );
+    f.state().dismiss_suspended(on_screen);
     for sid in stand_ins {
         f.state().dismiss_suspended(sid);
     }

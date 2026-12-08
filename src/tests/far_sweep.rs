@@ -39,8 +39,12 @@ const SIZE_SLACK: i32 = 32;
 /// so the border resize never starts: borders go by the grid that far out.
 const PRESS_FINER_THAN_THE_GRID: [&str; 1] = ["resize with an anchored edge"];
 
-/// Each number stored for `f`'s outputs, pointer, elements and widgets that
-/// is not finite, named.
+/// Each number stored for `f`'s outputs, pointer, elements, widgets and
+/// bookmarks that is not finite, named. That covers every output's view, its
+/// saved returns, a zoom's anchor, edge-pan and momentum velocities, and each
+/// window animation's rect. The scenarios land their motion before they
+/// return, and landing clears an anchor, an edge pan and an animation, so
+/// those show here only when one is left behind.
 fn non_finite(f: &mut Fixture) -> Vec<String> {
     let mut found = Vec::new();
     let mut check = |what: String, values: &[f64]| {
@@ -75,6 +79,39 @@ fn non_finite(f: &mut Fixture) -> Vec<String> {
                 &[camera.x, camera.y, zoom],
             );
         }
+        if let Some(back) = &os.home_return {
+            let (camera, zoom) = (back.camera, back.zoom);
+            check(format!("{name} home return"), &[camera.x, camera.y, zoom]);
+        }
+        if let Some(anchor) = os.zoom_animation_anchor {
+            let (canvas, screen) = (anchor.canvas, anchor.screen);
+            check(
+                format!("{name} zoom anchor"),
+                &[canvas.x, canvas.y, screen.x, screen.y],
+            );
+        }
+        if let Some(v) = os.edge_pan_velocity {
+            check(format!("{name} edge-pan velocity"), &[v.x, v.y]);
+        }
+        if let Some(at) = os.edge_pan_screen_pos {
+            check(format!("{name} edge-pan position"), &[at.x, at.y]);
+        }
+        let momentum = os.momentum.velocity;
+        check(
+            format!("{name} momentum velocity"),
+            &[momentum.x, momentum.y],
+        );
+    }
+    for (_, in_flight) in state.window_animations.scoping_entries() {
+        if let Some((_, r)) = in_flight {
+            check(
+                "window animation".into(),
+                &[r.loc.x, r.loc.y, r.size.w, r.size.h],
+            );
+        }
+    }
+    for (name, &[x, y]) in &state.bookmarks {
+        check(format!("bookmark {name}"), &[x, y]);
     }
     let pointer = state.seat.get_pointer().unwrap().current_location();
     check("pointer".into(), &[pointer.x, pointer.y]);
@@ -171,8 +208,9 @@ fn sizes(f: &mut Fixture) -> Vec<SizeRecord> {
 }
 
 /// Run `case` around `origin` and report what went wrong: anything not
-/// finite once it returned, and anything still moving once a settle within
-/// the tick cap returned. The stage invariants are checked on the way.
+/// finite once it returned and again once a settle within the tick cap
+/// returned, and anything still moving then. The stage invariants are
+/// checked on the way.
 fn sweep(case: &Case, origin: f64) -> (Fixture, Vec<String>) {
     let o = Origin::at(origin);
     let mut f = scene(case.toml, o);
@@ -181,6 +219,8 @@ fn sweep(case: &Case, origin: f64) -> (Fixture, Vec<String>) {
     let mut wrong = non_finite(&mut f);
     settle_all(&mut f);
     f.state().verify_stage_invariants();
+    let settled = non_finite(&mut f);
+    wrong.extend(settled.into_iter().map(|w| format!("once settled, {w}")));
     wrong.extend(still_moving(&mut f));
     let wrong = wrong
         .into_iter()
@@ -295,30 +335,31 @@ fn a_pan_where_a_step_is_finer_than_the_grid_leaves_the_camera_put() {
 }
 
 /// The longest nudge and resize steps the config allows, `i32::MAX` screen
-/// px, and a pan step as long, taken outward at the zoom floor again and
-/// again, from the origin and from a camera far out: every step lands and
-/// every number stays finite.
+/// px, and a pan step as long, taken outward at the zoom floor fifty times
+/// over, from the origin, from 1e12 and from a camera far out: every step
+/// lands and every number stays finite. From the origin and 1e12 the camera
+/// and the window travel the whole way; far out a step is finer than the
+/// grid, so there this only shows nothing overflows.
 #[test]
 fn many_maximum_steps_in_a_row_keep_everything_finite() {
     let toml = format!(
         "[navigation]\nnudge_step = {0}\nresize_step = {0}\npan_step = {0}.0\n",
         i32::MAX
     );
-    for camera in [
-        Point::from((0.0, 0.0)),
-        Point::from((PAST_EVERY_STEP, -PAST_EVERY_STEP)),
+    for (camera, travels) in [
+        (Point::from((0.0, 0.0)), true),
+        (Point::from((1e12, -1e12)), true),
+        (Point::from((PAST_EVERY_STEP, -PAST_EVERY_STEP)), false),
     ] {
         let (mut f, _) = far_view(&toml, camera, MIN_ZOOM_FLOOR);
         let id = f.add_client();
         map_window(&mut f, id, "w", (400, 300));
-        let window = window_by_app_id(&mut f, "w").unwrap();
-        f.state().map_window(
-            StageWindow::Client(window),
-            CanvasLoc::rounded(camera),
-            true,
-        );
+        let window = StageWindow::Client(window_by_app_id(&mut f, "w").unwrap());
+        f.state()
+            .map_window(window.clone(), CanvasLoc::rounded(camera), true);
         park_view(&mut f, camera, MIN_ZOOM_FLOOR);
         f.state().update_output_from_camera();
+        let placed = f.state().stage.position_of(&window).unwrap();
 
         for round in 0..50 {
             for dir in [Direction::Right, Direction::Up] {
@@ -337,6 +378,24 @@ fn many_maximum_steps_in_a_row_keep_everything_finite() {
                     );
                 }
             }
+        }
+        if travels {
+            let panned = f.state().camera() - camera;
+            let moved = f.state().stage.position_of(&window).unwrap();
+            let moved = (moved.x() - placed.x(), moved.y() - placed.y());
+            // A pan step is `i32::MAX` screen px, a thousand times that on the
+            // canvas at the zoom floor. A nudge saturates at `i32::MAX` canvas
+            // px. The first grow up stretches the window's 300 px to
+            // `i32::MAX`, moving its top edge by the difference; the rest stop
+            // there.
+            let largest = f64::from(i32::MAX);
+            let pan = 50.0 * largest * 1000.0;
+            let nudged = 50.0 * largest;
+            assert_eq!(
+                ((panned.x, panned.y), moved),
+                ((pan, -pan), (nudged, -(nudged + largest - 300.0))),
+                "from {camera:?}: how far the camera panned and the window moved"
+            );
         }
     }
 }

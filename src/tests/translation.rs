@@ -3,7 +3,8 @@
 //! scene around an [`Origin`] and reports what it saw relative to it, and
 //! [`assert_translates`] runs it at a base and at offsets out to 1e12 (4e15
 //! for whole-pixel scenes), each in a fresh fixture, holding every run to the
-//! base field by field.
+//! base field by field. Each run also checks the scenario did what it set out
+//! to, so one that does nothing anywhere cannot pass by matching itself.
 //!
 //! Exact equality asks three things of a scenario. A scene and all its
 //! translations stay on one side of zero on both axes, since truncation and
@@ -22,14 +23,14 @@ use std::fmt::Debug;
 
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
-use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
 
-use driftwm::canvas::CanvasLoc;
+use driftwm::canvas::{CAMERA_LIMIT, CanvasLoc, REL_I32_BOUND};
 use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT, Config, Direction};
 use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::layout::snap::SnapRect;
@@ -116,6 +117,13 @@ impl Origin {
         CanvasLoc::rounded(self.pt(f64::from(x), f64::from(y)))
     }
 
+    /// Whether the scene lies in the range a camera may be typed into, where
+    /// every whole pixel is exact. There a scenario checks it did what it set
+    /// out to; past it a scene need only keep working.
+    fn in_typed_range(self) -> bool {
+        self.x.abs() <= CAMERA_LIMIT
+    }
+
     /// `d` pointing away from zero on the run's side, so a scene reaching that
     /// far still stays on it.
     fn outward(self, d: f64) -> f64 {
@@ -172,9 +180,10 @@ impl Record {
     }
 }
 
-/// A scene built around an origin, reporting what it saw relative to it. It
-/// asserts nothing about what it saw, so it can run anywhere on the canvas;
-/// [`assert_translates`] does the comparing.
+/// A scene built around an origin, reporting what it saw relative to it, for
+/// [`assert_translates`] to compare. In [`Origin::in_typed_range`] it also
+/// checks, by [`did`], that it did what it set out to. Past that range it
+/// asserts nothing, so it can run anywhere on the canvas.
 pub(super) type Scenario = fn(&mut Fixture, Origin) -> Record;
 
 /// A scenario and the config it runs under.
@@ -226,7 +235,7 @@ fn first_difference(base: &Record, shifted: &Record) -> Option<String> {
 }
 
 /// How far a shifted run may stray from its base, by what a number measures.
-/// Zooms never may.
+/// Zooms, ids and counts never may.
 #[derive(Clone, Copy, Debug)]
 struct Tolerance {
     position: f64,
@@ -234,22 +243,46 @@ struct Tolerance {
     size: f64,
 }
 
+/// Fields that hold positions, alongside anything else they name.
+const POSITION_FIELDS: [&str; 14] = [
+    "position",
+    "pointer",
+    "fit push",
+    "fill",
+    "fullscreen",
+    "pin",
+    "pending recenter",
+    "stable snap rect",
+    "canvas layers",
+    "state",
+    " window",
+    "reply",
+    "cursor",
+    "velocity",
+];
+
 impl Tolerance {
-    /// What the numbers under `field` may stray by. A field holding more than
-    /// one kind, the `state` reply or a fill record, takes the position one.
-    fn of(self, field: &str) -> f64 {
-        if field.ends_with("zoom") || field.ends_with("zoom target") {
-            0.0
-        } else if ["size", " fit", "configure"]
-            .iter()
-            .any(|kind| field.ends_with(kind))
-        {
-            self.size
-        } else if field.ends_with("camera") || field.ends_with("camera target") {
+    /// What a number under `field`, inside the Debug fields `names`, may stray
+    /// by: the tightest that the field and each name allow. A field that is
+    /// not a position, camera or size is exact, as is a number under an id or
+    /// a zoom; one under a size or a camera takes that tolerance.
+    fn of(self, field: &str, names: &[&str]) -> f64 {
+        let field_is = |kinds: &[&str]| kinds.iter().any(|kind| field.ends_with(kind));
+        let by_field = if field_is(&["camera", "camera target"]) {
             self.camera
-        } else {
+        } else if field_is(&["size", " fit", "configure"]) {
+            self.size
+        } else if field_is(&POSITION_FIELDS) {
             self.position
-        }
+        } else {
+            0.0
+        };
+        names.iter().fold(by_field, |within, name| match *name {
+            "id" | "pid" | "zoom" => 0.0,
+            "camera" => within.min(self.camera),
+            "size" | "w" | "h" | "width" | "height" => within.min(self.size),
+            _ => within,
+        })
     }
 }
 
@@ -282,28 +315,67 @@ fn number_len(s: &str) -> usize {
     len
 }
 
+/// The Debug field name `s` starts with, as in `name: value`.
+fn field_name(s: &str) -> Option<&str> {
+    let len = s
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .count();
+    let starts_with_a_letter = s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    (starts_with_a_letter && s[len..].starts_with(": ")).then(|| &s[..len])
+}
+
+/// A number in a Debug-printed value, with the names of the Debug fields it
+/// sits inside, outermost first.
+type Number<'a> = (f64, Vec<&'a str>);
+
 /// `value`'s numbers, and its text with each number replaced by `#`.
-fn numbers_and_text(value: &str) -> (Vec<f64>, String) {
+fn numbers_and_text(value: &str) -> (Vec<Number<'_>>, String) {
     let mut numbers = Vec::new();
     let mut text = String::new();
+    // Each field name open at this point, with the bracket depth it sits at:
+    // a comma at that depth or a bracket closing it ends the field.
+    let mut names: Vec<(usize, &str)> = Vec::new();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
     let mut rest = value;
     while let Some(c) = rest.chars().next() {
         let len = number_len(rest);
         if len > 0 {
-            numbers.push(rest[..len].parse().expect("a number Debug printed"));
+            let under = names.iter().map(|&(_, name)| name).collect();
+            numbers.push((rest[..len].parse().expect("a number Debug printed"), under));
             text.push('#');
             rest = &rest[len..];
-        } else {
-            text.push(c);
-            rest = &rest[c.len_utf8()..];
+            continue;
         }
+        if in_string {
+            in_string = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else {
+            match c {
+                '"' => in_string = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth = depth.saturating_sub(1);
+                    names.retain(|&(at, _)| at <= depth);
+                }
+                ',' => names.retain(|&(at, _)| at < depth),
+                _ if text.ends_with("{ ") || text.ends_with(", ") => {
+                    names.extend(field_name(rest).map(|name| (depth, name)));
+                }
+                _ => {}
+            }
+        }
+        text.push(c);
+        rest = &rest[c.len_utf8()..];
     }
     (numbers, text)
 }
 
 /// The first line on which `shifted` strays from `base` by more than
 /// `tolerance`: the text between the numbers must match, and each number lie
-/// within its field's tolerance.
+/// within the tolerance of its field and the Debug fields it sits inside.
 fn first_departure(base: &Record, shifted: &Record, tolerance: Tolerance) -> Option<String> {
     for ((field, at_base), (shifted_field, at_shifted)) in base.0.iter().zip(&shifted.0) {
         if field != shifted_field {
@@ -311,18 +383,25 @@ fn first_departure(base: &Record, shifted: &Record, tolerance: Tolerance) -> Opt
                 "the base run read {field:?} where the shifted run read {shifted_field:?}"
             ));
         }
-        let within = tolerance.of(field);
         let (base_numbers, base_text) = numbers_and_text(at_base);
         let (shifted_numbers, shifted_text) = numbers_and_text(at_shifted);
-        let close = base_text == shifted_text
-            && base_numbers
+        if base_text != shifted_text {
+            return Some(format!(
+                "{field}: {at_base} at the base, {at_shifted} shifted"
+            ));
+        }
+        let departure =
+            base_numbers
                 .iter()
                 .zip(&shifted_numbers)
-                .all(|(a, b)| (a - b).abs() <= within);
-        if !close {
+                .find_map(|((a, names), (b, _))| {
+                    let within = tolerance.of(field, names);
+                    ((a - b).abs() > within)
+                        .then(|| format!("{a} and {b} more than {within} apart"))
+                });
+        if let Some(departure) = departure {
             return Some(format!(
-                "{field}: {at_base} at the base, {at_shifted} shifted, \
-                 more than {within} apart"
+                "{field}: {at_base} at the base, {at_shifted} shifted: {departure}"
             ));
         }
     }
@@ -408,6 +487,57 @@ fn name_of(w: &StageWindow) -> String {
     w.app_id_or_class().unwrap_or_default()
 }
 
+/// Assert, where `o` is [`Origin::in_typed_range`], that the scenario did
+/// `what`.
+fn did(o: Origin, what: &str, done: bool) {
+    assert!(!o.in_typed_range() || done, "the scenario did not {what}");
+}
+
+/// The element `app_id` on the stage, a stand-in's included.
+fn element(f: &mut Fixture, app_id: &str) -> StageWindow {
+    f.state()
+        .stage
+        .windows()
+        .find(|w| name_of(w) == app_id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no {app_id} on the stage"))
+}
+
+/// Where an element sits, from the origin, and its size.
+type Frame = ((f64, f64), Size<i32, Logical>);
+
+/// The element `app_id`'s [`Frame`].
+fn frame_of(f: &mut Fixture, o: Origin, app_id: &str) -> Frame {
+    let w = element(f, app_id);
+    let at = f.state().stage.position_of(&w).unwrap();
+    (o.back_loc(at), w.geometry().size)
+}
+
+fn rect((at, size): Frame) -> Rectangle<f64, Logical> {
+    Rectangle::new(at.into(), size.to_f64())
+}
+
+/// Whether no two of `frames` overlap.
+fn apart(frames: &[Frame]) -> bool {
+    frames
+        .iter()
+        .enumerate()
+        .all(|(i, &a)| frames[i + 1..].iter().all(|&b| !rect(a).overlaps(rect(b))))
+}
+
+fn focused_name(f: &mut Fixture) -> Option<String> {
+    f.state().focused_element().map(|w| name_of(&w))
+}
+
+fn pan_grab_held(f: &mut Fixture) -> bool {
+    f.state()
+        .seat
+        .get_pointer()
+        .unwrap()
+        .with_grab(|_, grab| grab.is::<crate::grabs::PanGrab>())
+        .unwrap_or(false)
+}
+
 /// Note everything observable now, under `step`: the view and the pointer,
 /// focus, each element bottom to top with its position, sizes and
 /// memberships, and the `state` reply.
@@ -418,21 +548,30 @@ fn observe(f: &mut Fixture, o: Origin, step: &str, rec: &mut Record) {
     let target = f.state().camera_target().map(|t| o.back(t));
     rec.note(format!("{step}: camera target"), target);
     rec.note(format!("{step}: zoom target"), f.state().zoom_target());
-    let view = f
-        .state()
-        .with_output_state(|os| {
-            (
-                o.back_loc(os.synced_camera),
-                os.overview_return.map(|(c, z)| (o.back(c), z)),
-                os.home_return.as_ref().map(|r| (o.back(r.camera), r.zoom)),
-                os.fullscreen_return
-                    .as_ref()
-                    .map(|r| (o.back(r.camera), r.zoom, r.pinned.clone())),
-                os.edge_pan_velocity,
-            )
-        })
-        .unwrap();
-    rec.note(format!("{step}: synced camera, returns, edge pan"), view);
+    let os = f.state().with_output_state(|os| os.clone()).unwrap();
+    rec.note(
+        format!("{step}: synced camera"),
+        o.back_loc(os.synced_camera),
+    );
+    let overview_return = os.overview_return.map(|(c, z)| (o.back(c), z));
+    let home_return = os.home_return.as_ref().map(|r| (o.back(r.camera), r.zoom));
+    let fullscreen_return = os.fullscreen_return.as_ref();
+    for (which, back) in [
+        ("overview", overview_return),
+        ("home", home_return),
+        (
+            "fullscreen",
+            fullscreen_return.map(|r| (o.back(r.camera), r.zoom)),
+        ),
+    ] {
+        rec.note(format!("{step}: {which} return camera"), back.map(|b| b.0));
+        rec.note(format!("{step}: {which} return zoom"), back.map(|b| b.1));
+    }
+    rec.note(
+        format!("{step}: fullscreen return pin"),
+        fullscreen_return.map(|r| r.pinned.clone()),
+    );
+    rec.note(format!("{step}: edge pan velocity"), os.edge_pan_velocity);
     let pointer = f.state().seat.get_pointer().unwrap().current_location();
     rec.note(format!("{step}: pointer"), o.back(pointer));
 
@@ -529,7 +668,7 @@ fn observe_reply(
             for mut w in windows {
                 let (x, y) = o.back_rule((w.position[0], w.position[1]));
                 w.position = [x, y];
-                rec.note(format!("{field} window {}", w.app_id), w);
+                rec.note(format!("{field}: {} window", w.app_id), w);
             }
             for layer in &mut state.canvas_layers {
                 let (x, y) = o.back_rule((layer.position[0], layer.position[1]));
@@ -695,6 +834,12 @@ fn auto_placement(f: &mut Fixture, o: Origin) -> Record {
         settle_all(f);
         observe(f, o, &format!("{app_id} opened"), &mut rec);
     }
+    let frames = ["a", "b", "c"].map(|name| frame_of(f, o, name));
+    did(
+        o,
+        &format!("open the three clear of each other: {frames:?}"),
+        apart(&frames),
+    );
     rec
 }
 
@@ -718,6 +863,12 @@ fn cascade(f: &mut Fixture, o: Origin) -> Record {
         settle_all(f);
         observe(f, o, &format!("{app_id} opened"), &mut rec);
     }
+    let [first, second, third] = ["first", "second", "third"].map(|name| frame_of(f, o, name).0);
+    did(
+        o,
+        &format!("cascade the three: {first:?}, {second:?}, {third:?}"),
+        first != second && second != third && first != third,
+    );
     rec
 }
 
@@ -743,6 +894,12 @@ fn cursor_spawn(f: &mut Fixture, o: Origin) -> Record {
     map_window(f, id, "new", (401, 301));
     settle_all(f);
     observe(f, o, "opened", &mut rec);
+    let opened = frame_of(f, o, "new");
+    did(
+        o,
+        &format!("open the window under the cursor: {opened:?}"),
+        rect(opened).contains((700.0, 400.0)),
+    );
     rec
 }
 
@@ -773,6 +930,8 @@ fn client_drag_with_snap(f: &mut Fixture, o: Origin) -> Record {
     );
     settle_all(f);
     observe(f, o, "dropped", &mut rec);
+    let (dropped, _) = frame_of(f, o, "a");
+    did(o, &format!("drag a: {dropped:?}"), dropped.0 > 600.0);
     rec
 }
 
@@ -808,6 +967,12 @@ fn stand_in_drag_with_snap(f: &mut Fixture, o: Origin) -> Record {
     );
     settle_all(f);
     observe(f, o, "dropped", &mut rec);
+    let (dropped, _) = frame_of(f, o, "s");
+    did(
+        o,
+        &format!("drag the stand-in: {dropped:?}"),
+        dropped.0 > 600.0,
+    );
     rec
 }
 
@@ -839,6 +1004,12 @@ fn cluster_move(f: &mut Fixture, o: Origin) -> Record {
     );
     settle_all(f);
     observe(f, o, "dropped", &mut rec);
+    let [a, b, c] = ["a", "b", "c"].map(|name| frame_of(f, o, name).0);
+    did(
+        o,
+        &format!("drag a and b together and leave c: {a:?}, {b:?}, {c:?}"),
+        a != (300.0, 300.0) && (b.0 - a.0, b.1 - a.1) == (413.0, 0.0) && c == (1500.0, 750.0),
+    );
     rec
 }
 
@@ -868,6 +1039,12 @@ fn cluster_resize(f: &mut Fixture, o: Origin) -> Record {
     adopt(f, &b);
     settle_all(f);
     observe(f, o, "released", &mut rec);
+    let (a, b) = (frame_of(f, o, "a"), frame_of(f, o, "b"));
+    did(
+        o,
+        &format!("widen a and push b: {a:?}, {b:?}"),
+        a.1.w > 401 && b.0.0 > 713.0,
+    );
     rec
 }
 
@@ -899,6 +1076,17 @@ fn anchored_edge_resize(f: &mut Fixture, o: Origin) -> Record {
         adopt(f, &a);
         settle_all(f);
         observe(f, o, &format!("{step} released"), &mut rec);
+        let ((x, y), size) = frame_of(f, o, "a");
+        did(
+            o,
+            &format!(
+                "resize a by its {step}, keeping its far edges: {:?}",
+                ((x, y), size)
+            ),
+            (x + f64::from(size.w), y + f64::from(size.h)) == (701.0, 601.0)
+                && size.w > 401
+                && (step == "left edge" || size.h > 301),
+        );
     }
     rec
 }
@@ -914,19 +1102,26 @@ fn a_resize_with_an_anchored_edge_translates() {
 }
 
 /// Run `action` on the focused `a` twice, answering each configure and
-/// landing every flight: in, then back out.
+/// landing every flight: in, then back out, as `is_in` tells.
 fn toggle_twice(
     f: &mut Fixture,
     o: Origin,
     a: &(ClientId, WlSurface, Window),
     action: Action,
+    is_in: fn(&mut Fixture, &StageWindow) -> bool,
     rec: &mut Record,
 ) {
-    for step in ["in", "out"] {
+    for (step, want_in) in [("in", true), ("out", false)] {
         f.state().execute_action(&action);
         adopt(f, a);
         settle_all(f);
         observe(f, o, step, rec);
+        let in_now = is_in(f, &StageWindow::Client(a.2.clone()));
+        did(
+            o,
+            &format!("take a {step} by {action:?}"),
+            in_now == want_in,
+        );
     }
 }
 
@@ -936,7 +1131,8 @@ fn fit_and_unfit(f: &mut Fixture, o: Origin) -> Record {
     let mut rec = Record::default();
     let [a, _] = a_and_b(f, o, 1100);
     observe(f, o, "set up", &mut rec);
-    toggle_twice(f, o, &a, Action::FitWindow, &mut rec);
+    let fit = |f: &mut Fixture, a: &StageWindow| f.state().stage.fit_saved_size(a).is_some();
+    toggle_twice(f, o, &a, Action::FitWindow, fit, &mut rec);
     rec
 }
 
@@ -951,7 +1147,8 @@ fn fill_and_unfill(f: &mut Fixture, o: Origin) -> Record {
     let [a, _] = a_and_b(f, o, 1100);
     park_view(f, o.pt(0.5, 0.25), 1.0);
     observe(f, o, "set up", &mut rec);
-    toggle_twice(f, o, &a, Action::FillWindow, &mut rec);
+    let filled = |f: &mut Fixture, a: &StageWindow| f.state().stage.fill_saved(a).is_some();
+    toggle_twice(f, o, &a, Action::FillWindow, filled, &mut rec);
     rec
 }
 
@@ -967,7 +1164,13 @@ fn fullscreen_in_and_out(f: &mut Fixture, o: Origin) -> Record {
     let [a, _] = a_and_b(f, o, 1100);
     park_view(f, o.pt(0.5, 0.25), 1.0);
     observe(f, o, "set up", &mut rec);
-    toggle_twice(f, o, &a, Action::ToggleFullscreen, &mut rec);
+    let fullscreen = |f: &mut Fixture, a: &StageWindow| {
+        f.state()
+            .stage
+            .fullscreen_entries()
+            .any(|(_, e)| &e.window == a)
+    };
+    toggle_twice(f, o, &a, Action::ToggleFullscreen, fullscreen, &mut rec);
     rec
 }
 
@@ -989,9 +1192,14 @@ fn pin_zoom_unpin(f: &mut Fixture, o: Origin) -> Record {
         window: None,
         value: Some(value),
     };
+    let pinned = |f: &mut Fixture| {
+        let a = element(f, "a");
+        f.state().stage.pin_of(&a).is_some()
+    };
     observe_reply(f, o, "pinned", "pin", pin(true), &mut rec);
     settle_all(f);
     observe(f, o, "pinned", &mut rec);
+    did(o, "pin a", pinned(f));
     observe_reply(f, o, "zoomed", "zoom", Request::Zoom(Some(0.5)), &mut rec);
     settle_all(f);
     f.state().update_output_from_camera();
@@ -1000,9 +1208,11 @@ fn pin_zoom_unpin(f: &mut Fixture, o: Origin) -> Record {
     // quarter pixel, as any later motion would.
     pointer_to(f, &FakeDevice::mouse(), o.pt(800.25, 600.5));
     observe(f, o, "zoomed", &mut rec);
+    did(o, "zoom out to 0.5", f.state().zoom() == 0.5);
     observe_reply(f, o, "unpinned", "pin", pin(false), &mut rec);
     settle_all(f);
     observe(f, o, "unpinned", &mut rec);
+    did(o, "unpin a", !pinned(f));
     rec
 }
 
@@ -1026,10 +1236,17 @@ fn keyboard_nudge_and_snap(f: &mut Fixture, o: Origin) -> Record {
         Action::ResizeToSnap(Direction::Down),
         Action::ResizeToSnap(Direction::Right),
     ] {
+        let before = frame_of(f, o, "a");
         f.state().execute_action(&action);
         adopt(f, &a);
         settle_all(f);
         observe(f, o, &format!("{action:?}"), &mut rec);
+        let after = frame_of(f, o, "a");
+        did(
+            o,
+            &format!("move or grow a by {action:?}: {before:?} to {after:?}"),
+            after != before,
+        );
     }
     rec
 }
@@ -1065,23 +1282,30 @@ fn ipc_move_and_state(f: &mut Fixture, o: Origin) -> Record {
     observe_reply(f, o, "move a", "reply", to_focused, &mut rec);
     settle_all(f);
     observe(f, o, "moved", &mut rec);
+    // Each move centres the window on the point it names, Y-up.
+    let moved = (frame_of(f, o, "a").0, frame_of(f, o, "b").0);
+    did(
+        o,
+        &format!("move a and b: {moved:?}"),
+        moved == ((501.0, 150.0), (1100.0, 301.0)),
+    );
     for (what, request) in [
         (
-            "move a",
+            "a position",
             Request::Move {
                 window: None,
                 to: None,
             },
         ),
         (
-            "move b",
+            "b position",
             Request::Move {
                 window: Some(WindowSelector::AppId("b".into())),
                 to: None,
             },
         ),
         (
-            "resize",
+            "size",
             Request::Resize {
                 window: None,
                 to: None,
@@ -1099,6 +1323,13 @@ fn ipc_move_and_state(f: &mut Fixture, o: Origin) -> Record {
     observe_reply(f, o, "camera set", "reply", camera, &mut rec);
     settle_all(f);
     observe(f, o, "camera set", &mut rec);
+    // The view's centre on the point it names, Y-up.
+    let camera = o.back(f.state().camera());
+    did(
+        o,
+        &format!("set the camera: {camera:?}"),
+        camera == (540.0, 360.0),
+    );
     observe_reply(
         f,
         o,
@@ -1126,6 +1357,12 @@ fn ipc_move_and_state(f: &mut Fixture, o: Origin) -> Record {
     observe_reply(f, o, "moved to bookmark", "reply", move_to, &mut rec);
     settle_all(f);
     observe(f, o, "moved to bookmark", &mut rec);
+    let (at, _) = frame_of(f, o, "a");
+    did(
+        o,
+        &format!("move a to the bookmark: {at:?}"),
+        at == (801.0, 851.0),
+    );
     rec
 }
 
@@ -1140,19 +1377,22 @@ fn ipc_move_and_state_translate() {
 }
 
 /// Map a popup positioned by `props` on `parent`, note where it was
-/// configured relative to its parent, and take it down again.
+/// configured relative to its parent, and take it down again. Returns that
+/// position.
 fn place_popup(
     f: &mut Fixture,
     (id, parent, _): &(ClientId, WlSurface, Window),
     what: &str,
     props: PopupProps,
     rec: &mut Record,
-) {
+) -> (i32, i32) {
     let popup = map_popup_with(f, *id, parent, props);
     let configure = f.client(*id).popup(&popup).pending_configure;
-    rec.note(format!("{what} popup"), (configure.pos, configure.size));
+    rec.note(format!("{what} popup position"), configure.pos);
+    rec.note(format!("{what} popup size"), configure.size);
     f.client(*id).popup(&popup).destroy();
     f.double_roundtrip(*id);
+    configure.pos
 }
 
 /// Popups on `a`, whose right and bottom edges sit near the view's: one slides
@@ -1170,7 +1410,11 @@ fn popups_on_screen(f: &mut Fixture, o: Origin) -> Record {
         constraint_adjustment: ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY,
         ..Default::default()
     };
-    place_popup(f, &a, "sliding", sliding, &mut rec);
+    // Its 200x100 would end at (1991, 1091) on screen, so it slides back to
+    // end on the edges of the rect popups are held to: the view and the 2 px
+    // margin `visible_canvas_rect` adds.
+    let slid = place_popup(f, &a, "sliding", sliding, &mut rec);
+    did(o, &format!("slide the popup: {slid:?}"), slid == (322, 282));
     let flipping = PopupProps {
         anchor_rect: (390, 140, 1, 1),
         anchor: Anchor::Right,
@@ -1178,7 +1422,13 @@ fn popups_on_screen(f: &mut Fixture, o: Origin) -> Record {
         constraint_adjustment: ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY,
         ..Default::default()
     };
-    place_popup(f, &a, "flipping", flipping, &mut rec);
+    // It would end at 1991 too, so it flips to end on its anchor's left.
+    let flipped = place_popup(f, &a, "flipping", flipping, &mut rec);
+    did(
+        o,
+        &format!("flip the popup: {flipped:?}"),
+        flipped == (190, 90),
+    );
     rec
 }
 
@@ -1205,15 +1455,25 @@ fn popups_far_off_screen(f: &mut Fixture, o: Origin) -> Record {
     settle_view_at(f, o, (0.0, 0.0));
     observe(f, o, "set up", &mut rec);
     let parent = (id, surface, window);
-    for (what, adjustment) in [
-        ("unadjusted", ConstraintAdjustment::empty()),
+    // The 200x100 popup centred on the parent's top-left, 700 px right of it.
+    let natural = (600, -50);
+    // The view's left edge from the parent, 3e9 px away, clamped; and the
+    // popup slid to lie within the 1922 px from there that popups are held
+    // to, the view and the margin `visible_canvas_rect` adds.
+    let view_left = -o.outward(REL_I32_BOUND);
+    let slid = (600f64.clamp(view_left, view_left + 1722.0) as i32, -50);
+    for (what, adjustment, lands) in [
+        ("unadjusted", ConstraintAdjustment::empty(), natural),
         (
             "sliding",
             ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY,
+            slid,
         ),
+        // Flipped about its centred anchor, it fits no better, so it stays.
         (
             "flipping",
             ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY,
+            natural,
         ),
     ] {
         let props = PopupProps {
@@ -1221,7 +1481,12 @@ fn popups_far_off_screen(f: &mut Fixture, o: Origin) -> Record {
             constraint_adjustment: adjustment,
             ..Default::default()
         };
-        place_popup(f, &parent, what, props, &mut rec);
+        let at = place_popup(f, &parent, what, props, &mut rec);
+        did(
+            o,
+            &format!("place the {what} popup at {lands:?}: {at:?}"),
+            at == lands,
+        );
     }
     rec
 }
@@ -1245,11 +1510,11 @@ fn nearest_navigation(f: &mut Fixture, o: Origin) -> Record {
     window_at(f, o, "d", (251, 151), (1150, 1400));
     a_and_b(f, o, 1100);
     observe(f, o, "set up", &mut rec);
-    for (i, action) in [
-        Action::FocusNearest(Direction::Right),
-        Action::FocusNearest(Direction::Right),
-        Action::CenterNearest(Direction::Left),
-        Action::FocusNearest(Direction::Down),
+    for (i, (action, lands_on)) in [
+        (Action::FocusNearest(Direction::Right), "b"),
+        (Action::FocusNearest(Direction::Right), "c"),
+        (Action::CenterNearest(Direction::Left), "b"),
+        (Action::FocusNearest(Direction::Down), "d"),
     ]
     .into_iter()
     .enumerate()
@@ -1257,6 +1522,12 @@ fn nearest_navigation(f: &mut Fixture, o: Origin) -> Record {
         f.state().execute_action(&action);
         settle_all(f);
         observe(f, o, &format!("{i}: {action:?}"), &mut rec);
+        let focused = focused_name(f);
+        did(
+            o,
+            &format!("focus {lands_on} by {action:?}: {focused:?}"),
+            focused.as_deref() == Some(lands_on),
+        );
     }
     rec
 }
@@ -1285,11 +1556,13 @@ fn zoom_to_fit_and_back(f: &mut Fixture, o: Origin) -> Record {
     let mut rec = Record::default();
     a_and_b(f, o, 3519);
     observe(f, o, "set up", &mut rec);
-    for step in ["fit", "back"] {
+    for (step, zoom) in [("fit", 0.5), ("back", 1.0)] {
         f.state().execute_action(&Action::ZoomToFit);
         settle_all(f);
         replace_pointer(f, o);
         observe(f, o, step, &mut rec);
+        let now = f.state().zoom();
+        did(o, &format!("zoom to {zoom} on {step}: {now}"), now == zoom);
     }
     rec
 }
@@ -1321,14 +1594,32 @@ fn camera_flights(f: &mut Fixture, o: Origin) -> Record {
         .execute_action(&Action::GoToBookmark("far".into()));
     settle_all(f);
     observe(f, o, "at the bookmark", &mut rec);
+    let camera = o.back(f.state().camera());
+    did(
+        o,
+        &format!("centre the view on the bookmark: {camera:?}"),
+        camera == BOOKMARKED_CAMERA,
+    );
     park_view(f, o.pt(-500.0, -300.0), 0.5);
     f.state().update_output_from_camera();
     f.state().navigate_to_window(&b.2, NavZoom::Reset);
     settle_all(f);
     replace_pointer(f, o);
     observe(f, o, "at b", &mut rec);
+    let (camera, zoom) = (o.back(f.state().camera()), f.state().zoom());
+    let view = Rectangle::new(camera.into(), (1920.0, 1080.0).into());
+    let b = rect(frame_of(f, o, "b"));
+    did(
+        o,
+        &format!("bring b into a view at zoom 1: {camera:?} at {zoom}"),
+        zoom == 1.0 && view.contains_rect(b),
+    );
     rec
 }
+
+/// Where the view lands centred on the bookmark at (2500, -1500), Y-up, from
+/// the origin.
+const BOOKMARKED_CAMERA: (f64, f64) = (2500.0 - 960.0, 1500.0 - 540.0);
 
 #[test]
 fn camera_flights_translate() {
@@ -1346,18 +1637,26 @@ fn flight_under_a_held_pan_grab(f: &mut Fixture, o: Origin) -> Record {
     key_press(f, KEY_LEFTMETA);
     pointer_to(f, &mouse, o.pt(960.25, 800.75));
     press(f, &mouse, BTN_LEFT);
-    let panning = f
-        .state()
-        .seat
-        .get_pointer()
-        .unwrap()
-        .with_grab(|_, grab| grab.is::<crate::grabs::PanGrab>());
-    rec.note("pan grab", panning);
+    rec.note("pan grab", pan_grab_held(f));
     observe(f, o, "pressed", &mut rec);
     f.state()
         .execute_action(&Action::GoToBookmark("far".into()));
+    // A grab lost cannot come back without a new press, so one held as the
+    // flight sets off and again once it lands was held all the way.
+    let flying = f.state().camera_target().is_some();
+    did(
+        o,
+        "set off under a held pan grab",
+        flying && pan_grab_held(f),
+    );
     settle_all(f);
     observe(f, o, "landed", &mut rec);
+    let camera = o.back(f.state().camera());
+    did(
+        o,
+        &format!("land on the bookmark under the pan grab: {camera:?}"),
+        camera == BOOKMARKED_CAMERA && pan_grab_held(f),
+    );
     release(f, &mouse, BTN_LEFT);
     key_release(f, KEY_LEFTMETA);
     settle_all(f);
@@ -1388,11 +1687,20 @@ fn send_to_output_and_back(f: &mut Fixture, o: Origin) -> Record {
     }
     f.state().update_output_from_camera();
     observe(f, o, "set up", &mut rec);
-    for dir in [Direction::Right, Direction::Left] {
+    // What each output shows, from the origin: the second 1280x720 at 0.5.
+    let first = Rectangle::new((0.0, 0.0).into(), (1920.0, 1080.0).into());
+    let second = Rectangle::new((3000.0, 2000.0).into(), (2560.0, 1440.0).into());
+    for (dir, view) in [(Direction::Right, second), (Direction::Left, first)] {
         let step = format!("sent {dir:?}");
         f.state().execute_action(&Action::SendToOutput(dir));
         settle_all(f);
         observe(f, o, &step, &mut rec);
+        let a = frame_of(f, o, "a");
+        did(
+            o,
+            &format!("send a into {view:?}: {a:?}"),
+            view.contains_rect(rect(a)),
+        );
     }
     rec
 }
@@ -1438,6 +1746,13 @@ fn rule_placed_window(f: &mut Fixture, o: Origin) -> Record {
     map_window(f, id, "placed", (401, 301));
     settle_all(f);
     observe(f, o, "opened", &mut rec);
+    // Centred on (700, 400), the size halved as an i32.
+    let (at, _) = frame_of(f, o, "placed");
+    did(
+        o,
+        &format!("place the window by its rule: {at:?}"),
+        at == (500.0, 250.0),
+    );
     rec
 }
 
@@ -1460,6 +1775,13 @@ fn rule_pinned_window(f: &mut Fixture, o: Origin) -> Record {
     map_window(f, id, "pinned", (320, 240));
     settle_all(f);
     observe(f, o, "opened", &mut rec);
+    let pinned = element(f, "pinned");
+    let site = f.state().stage.pin_of(&pinned).cloned();
+    did(
+        o,
+        &format!("pin the window by its rule: {site:?}"),
+        site.is_some(),
+    );
     rec
 }
 
@@ -1493,6 +1815,13 @@ fn rule_placed_widget(f: &mut Fixture, o: Origin) -> Record {
             )
         })
         .collect();
+    // Centred on (1500, 900), the size halved as an i32.
+    let placed = [("widget".to_string(), (1500, -900), Some((1400.0, 825.0)))];
+    did(
+        o,
+        &format!("make the widget a canvas layer where its rule says: {layers:?}"),
+        layers == placed,
+    );
     rec.note("canvas layers", layers);
     observe(f, o, "opened", &mut rec);
     rec
@@ -1547,10 +1876,13 @@ fn session_save_and_restore(f: &mut Fixture, o: Origin) -> Record {
     let mut rec = Record::default();
     let (saved, mut restored) = save_and_restore(f, o);
     for entry in &saved.entries {
+        let name = &entry.app_id;
         let position = o.back_rule((entry.position[0], entry.position[1]));
+        rec.note(format!("saved {name} position"), position);
+        rec.note(format!("saved {name} size"), entry.size);
         rec.note(
-            format!("saved {}", entry.app_id),
-            (position, entry.size, entry.origin, entry.focused),
+            format!("saved {name} origin and focus"),
+            (entry.origin, entry.focused),
         );
     }
     for (name, view) in &saved.outputs {
@@ -1559,6 +1891,15 @@ fn session_save_and_restore(f: &mut Fixture, o: Origin) -> Record {
         rec.note(format!("saved {name} zoom"), view.zoom);
     }
     observe(&mut restored, o, "restored", &mut rec);
+    let restored_count = restored.state().stage.windows().count();
+    did(
+        o,
+        &format!(
+            "save two windows and restore them: {} saved, {restored_count} restored",
+            saved.entries.len()
+        ),
+        saved.entries.len() == 2 && restored_count == 2,
+    );
     rec
 }
 
@@ -1592,11 +1933,19 @@ fn drag_and_step_at_zoom_point_seven(f: &mut Fixture, o: Origin) -> Record {
     );
     settle_all(f);
     observe(f, o, "dropped", &mut rec);
-    for step in ["to b", "to c"] {
+    let (dropped, _) = frame_of(f, o, "a");
+    did(o, &format!("drag a: {dropped:?}"), dropped.0 > 600.0);
+    for (step, lands_on) in [("to b", "b"), ("to c", "c")] {
         f.state()
             .execute_action(&Action::FocusNearest(Direction::Right));
         settle_all(f);
         observe(f, o, step, &mut rec);
+        let focused = focused_name(f);
+        did(
+            o,
+            &format!("step {step}: {focused:?}"),
+            focused.as_deref() == Some(lands_on),
+        );
     }
     rec
 }
@@ -1623,10 +1972,22 @@ fn fling_to_rest(f: &mut Fixture, o: Origin) -> Record {
     }
     trackpad_scroll_lift_at(f, &touchpad, 20_024);
     observe(f, o, "lifted", &mut rec);
+    let lifted = f.state().camera();
+    let coasting = f.state().with_output_state(|os| os.momentum.coasting);
+    did(o, "coast after the lift", coasting == Some(true));
     settle_all(f);
     observe(f, o, "at rest", &mut rec);
+    let coasted = f.state().camera() - lifted;
+    did(
+        o,
+        &format!("coast a long way: {coasted:?}"),
+        coasted.x.hypot(coasted.y) >= MIN_COAST,
+    );
     rec
 }
+
+/// How far the fling coasts at the least, in px.
+const MIN_COAST: f64 = 2000.0;
 
 #[test]
 fn a_fling_coasting_to_rest_translates_within_a_pixel() {
@@ -1653,11 +2014,18 @@ fn edge_pan_under_a_drag(f: &mut Fixture, o: Origin) -> Record {
     press(f, &mouse, BTN_LEFT);
     pointer_to(f, &mouse, o.pt(1880.25, 700.5));
     observe(f, o, "in the edge zone", &mut rec);
+    let in_the_zone = f.state().camera();
     for _ in 0..30 {
         f.state().tick_window_animations(TICK);
         f.state().tick_viewports(TICK);
     }
     observe(f, o, "panned", &mut rec);
+    let panned = f.state().camera() - in_the_zone;
+    did(
+        o,
+        &format!("pan the view right under the drag: {panned:?}"),
+        panned.x > 100.0 && panned.y == 0.0,
+    );
     release(f, &mouse, BTN_LEFT);
     key_release(f, KEY_LEFTALT);
     settle_all(f);

@@ -600,7 +600,8 @@ fn a_window_dragged_at_an_edge_pan_speed_past_f64_stays_where_the_drag_holds_it(
 }
 
 /// Window steps are i32 px, so even the largest at the zoom floor moves a
-/// window a finite way. Neither edge lands past f64.
+/// window a finite way: a thousand times `i32::MAX` saturates to `i32::MAX`
+/// canvas px. A grow by that much stops where the width reaches `i32::MAX`.
 #[test]
 fn the_largest_window_steps_at_the_zoom_floor_move_a_window_a_finite_way() {
     let mut f = Fixture::with_config(config(
@@ -622,12 +623,16 @@ fn the_largest_window_steps_at_the_zoom_floor_move_a_window_a_finite_way() {
         .execute_action(&Action::GrowWindow(Direction::Left));
     let grown = at(&mut f);
 
-    assert!(
-        nudged.x() > before.x() && nudged.y() == before.y(),
+    let width = f64::from(window.geometry().size.w);
+    let largest = f64::from(i32::MAX);
+    assert_eq!(
+        (nudged.x() - before.x(), nudged.y()),
+        (largest, before.y()),
         "{before:?} nudged to {nudged:?}"
     );
-    assert!(
-        grown.x() < nudged.x() && grown.x().is_finite() && grown.y() == nudged.y(),
+    assert_eq!(
+        (nudged.x() - grown.x(), grown.y()),
+        (largest - width, nudged.y()),
         "{nudged:?} grown to {grown:?}"
     );
 }

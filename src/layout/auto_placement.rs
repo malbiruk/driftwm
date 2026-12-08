@@ -449,8 +449,9 @@ fn try_place(
     Some(pos)
 }
 
-/// `v` plus a margin that keeps a bound strict. Far out the 1e-9 margin is
-/// below the float grid and would round away, so it is at least one step.
+/// `v` plus a margin that keeps a bound strict: 1e-9, or one float step where
+/// that is more. Below 2^24 the two agree; from 2^24 up 1e-9 rounds away, and a
+/// window touching the anchor only at a corner would count as beside it.
 fn just_above(v: f64) -> f64 {
     (v + 1e-9).max(v.next_up())
 }
@@ -785,6 +786,28 @@ mod tests {
         };
         assert_eq!(place_at(0.0), (75.0, 204.0));
         assert_eq!(place_at(1e12), (75.0, 204.0));
+    }
+
+    /// The same strip with the strict bound taken at `corner`: just under
+    /// 2^24, where 1e-9 still moves a coordinate, and from 2^24 up, where it
+    /// would round away.
+    #[test]
+    fn a_strip_that_only_reaches_the_corner_is_refused_from_two_to_the_24_up() {
+        // F's top less the new window's height is where the bound is taken.
+        let place_at = |corner: f64| {
+            let (fx, fy) = (corner, corner + 100.0);
+            let ws = vec![
+                r(fx, fy, 200.0, 200.0),
+                r(fx + 204.0, fy + 4.0, 100.0, 2000.0),
+            ];
+            let (x, y) = place(&ws, 0, 50.0, 100.0, (fx + 1000.0, fy + 100.0)).unwrap();
+            (corner, (x - fx, y - fy))
+        };
+        let corners = [2f64.powi(24) - 1.0, 2f64.powi(24) + 1.0, 1e8, 1e9];
+        assert_eq!(
+            corners.map(place_at),
+            corners.map(|corner| (corner, (75.0, 204.0)))
+        );
     }
 
     #[test]
