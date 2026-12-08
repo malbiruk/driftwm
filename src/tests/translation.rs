@@ -1411,10 +1411,9 @@ fn popups_on_screen(f: &mut Fixture, o: Origin) -> Record {
         ..Default::default()
     };
     // Its 200x100 would end at (1991, 1091) on screen, so it slides back to
-    // end on the edges of the rect popups are held to: the view and the 2 px
-    // margin `visible_canvas_rect` adds.
+    // end on the view's edges.
     let slid = place_popup(f, &a, "sliding", sliding, &mut rec);
-    did(o, &format!("slide the popup: {slid:?}"), slid == (322, 282));
+    did(o, &format!("slide the popup: {slid:?}"), slid == (320, 280));
     let flipping = PopupProps {
         anchor_rect: (390, 140, 1, 1),
         anchor: Anchor::Right,
@@ -1458,10 +1457,9 @@ fn popups_far_off_screen(f: &mut Fixture, o: Origin) -> Record {
     // The 200x100 popup centred on the parent's top-left, 700 px right of it.
     let natural = (600, -50);
     // The view's left edge from the parent, 3e9 px away, clamped; and the
-    // popup slid to lie within the 1922 px from there that popups are held
-    // to, the view and the margin `visible_canvas_rect` adds.
+    // popup slid to lie within the view's 1920 px from there.
     let view_left = -o.outward(REL_I32_BOUND);
-    let slid = (600f64.clamp(view_left, view_left + 1722.0) as i32, -50);
+    let slid = (600f64.clamp(view_left, view_left + 1720.0) as i32, -50);
     for (what, adjustment, lands) in [
         ("unadjusted", ConstraintAdjustment::empty(), natural),
         (

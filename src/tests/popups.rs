@@ -19,7 +19,8 @@ use super::client::{ClientId, PopupProps};
 use super::input_backend::{key_press, key_release};
 use super::{
     Fixture, PositionOfI32, config, first_popup_surface, keyboard_focus, map_layer_popup_with,
-    map_popup, map_popup_with, map_window, popups_tracked_on, server_surface, window_by_app_id,
+    map_popup, map_popup_with, map_top_layer, map_window, park_view, popups_tracked_on,
+    server_surface, window_by_app_id,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -977,9 +978,9 @@ fn a_relaunch_token_outlives_client_token_pruning() {
 /// with the parent visible only on output 2 while output 1 is active, sliding
 /// the popup back into bounds must use output 2's viewport. The anchor sits at
 /// the parent's own right edge and is pushed left until it's flush with
-/// output 2's right edge (window-relative: camera 5000 + 1280 + 2 padding -
-/// window x 6000 = 282, so 391 + 200 - 282 = 309px of slide, landing at
-/// x = 391 - 309 = 82). Constraining against output 1 instead would slide it
+/// output 2's right edge (window-relative: camera 5000 + 1280 - window x 6000
+/// = 280, so 391 + 200 - 280 = 311px of slide, landing at x = 391 - 311 =
+/// 80). Constraining against output 1 instead would slide it
 /// thousands of pixels in the same direction, since output 1's viewport sits
 /// near the canvas origin, nowhere near the parent.
 #[test]
@@ -1013,7 +1014,7 @@ fn popup_constrains_against_non_active_parent_output() {
 
     assert_eq!(
         f.client(id).popup(&popup_surface).pending_configure.pos,
-        (82, 90),
+        (80, 90),
         "popup must slide against the parent's own output (2), not the active one (1)"
     );
 
@@ -1022,7 +1023,7 @@ fn popup_constrains_against_non_active_parent_output() {
 }
 
 /// Same shape as above, but the parent's output is zoomed: output 2's visible
-/// canvas area shrinks to 642×362 (1280/2 + 2, 720/2 + 2), so the correct
+/// canvas area shrinks to 640×360 (1280/2, 720/2), so the correct
 /// slide distance differs from the zoom-1 case, and still has nothing to do
 /// with output 1's un-zoomed viewport.
 #[test]
@@ -1052,11 +1053,11 @@ fn popup_constrains_against_non_active_parent_output_zoomed() {
         },
     );
 
-    // Target right edge (window-relative): 5000 + 642 - 5400 = 242, so
-    // 391 + 200 - 242 = 349px of slide, landing at x = 391 - 349 = 42.
+    // Target right edge (window-relative): 5000 + 640 - 5400 = 240, so
+    // 391 + 200 - 240 = 351px of slide, landing at x = 391 - 351 = 40.
     assert_eq!(
         f.client(id).popup(&popup_surface).pending_configure.pos,
-        (42, 90),
+        (40, 90),
         "popup must slide against the parent's zoomed output (2), not the un-zoomed active one (1)"
     );
 
@@ -1101,13 +1102,13 @@ fn popup_prefers_the_active_output_when_viewports_overlap() {
     );
 
     // Unconstrained the popup sits at (600, -50). Output 2's visible canvas
-    // rect is (-640, -360, 1282, 722), window-relative unchanged (the window is
-    // at the origin), so the popup's right edge overshoots by 800 - 642 = 158
-    // and slides back to x = 442. Output 1's rect reaches x = 962 and would not
+    // rect is (-640, -360, 1280, 720), window-relative unchanged (the window is
+    // at the origin), so the popup's right edge overshoots by 800 - 640 = 160
+    // and slides back to x = 440. Output 1's rect reaches x = 960 and would not
     // slide it at all.
     assert_eq!(
         f.client(id).popup(&popup_surface).pending_configure.pos,
-        (442, -50),
+        (440, -50),
         "overlapping viewports must be broken by the active output, not list order"
     );
 
@@ -1278,7 +1279,7 @@ fn popup_on_layer_parent_constrains_against_the_layer_output() {
 /// its output comes from the camera, not from any layer map. Output 2 shows it
 /// while output 1 is active; constraining against output 1, whose viewport
 /// straddles the canvas origin thousands of pixels away, would drag the popup
-/// to (-4738, -4783) instead.
+/// to (-4740, -4785) instead.
 #[test]
 fn popup_on_canvas_layer_widget_constrains_against_its_output() {
     let mut f = Fixture::with_config(config(
@@ -1312,7 +1313,7 @@ position = [5600, -5300]
     f.double_roundtrip(id);
 
     // The rule centers the 200×150 widget at (5600, 5300), well inside output
-    // 2's (5000, 5000, 1282, 722) viewport and far outside output 1's.
+    // 2's (5000, 5000, 1280, 720) viewport and far outside output 1's.
     assert_eq!(
         f.state().canvas_layers[0].position,
         Some(driftwm::canvas::CanvasLoc::from((5500, 5225))),
@@ -1330,15 +1331,153 @@ position = [5600, -5300]
         },
     );
 
-    // Widget-relative, output 2's viewport is (-500, -225, 1282, 722). The
-    // popup starts at (700, -50) and its right edge overshoots x = 782 by 118,
-    // sliding to x = 582; vertically it already fits.
+    // Widget-relative, output 2's viewport is (-500, -225, 1280, 720). The
+    // popup starts at (700, -50) and its right edge overshoots x = 780 by 120,
+    // sliding to x = 580; vertically it already fits.
     assert_eq!(
         f.client(id).popup(&popup_surface).pending_configure.pos,
-        (582, -50),
+        (580, -50),
         "popup must constrain against the output showing its canvas-layer parent"
     );
 
     f.client(id).popup(&popup_surface).destroy();
     f.double_roundtrip(id);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ParentKind {
+    Window,
+    Widget,
+}
+
+/// Where both parent kinds put their top-left on the canvas, which a lone
+/// 1920x1080 output views from the canvas origin.
+const PARENT_AT: (i32, i32) = (1400, 700);
+const POPUP: (i32, i32) = (200, 100);
+
+/// Each parent kind at zoom 1, and at 0.7, where the view is not a whole
+/// number of canvas pixels across.
+fn parents_and_zooms() -> impl Iterator<Item = (ParentKind, f64)> {
+    [ParentKind::Window, ParentKind::Widget]
+        .into_iter()
+        .flat_map(|parent| [1.0, 0.7].map(|zoom| (parent, zoom)))
+}
+
+/// A popup asking to sit at `offset` from a `parent` at [`PARENT_AT`], with
+/// the view at `zoom`. Returns where it is configured, parent-relative, and
+/// at what size.
+fn popup_in_view(
+    parent: ParentKind,
+    zoom: f64,
+    offset: (i32, i32),
+    constraint_adjustment: ConstraintAdjustment,
+) -> ((i32, i32), (i32, i32)) {
+    let mut f = match parent {
+        ParentKind::Window => Fixture::new(),
+        // The rule centres the 200x150 widget, with y pointing up.
+        ParentKind::Widget => Fixture::with_config(config(&format!(
+            "[[window_rules]]\napp_id = \"widget\"\nposition = [{}, {}]\n",
+            PARENT_AT.0 + 100,
+            -(PARENT_AT.1 + 75),
+        ))),
+    };
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = match parent {
+        ParentKind::Window => {
+            let surface = map_window(&mut f, id, "parent", (400, 300));
+            let window = window_by_app_id(&mut f, "parent").unwrap();
+            f.state().stage.set_position(&window, PARENT_AT);
+            surface
+        }
+        ParentKind::Widget => {
+            let surface = map_top_layer(&mut f, id, "widget", (200, 150), None);
+            assert_eq!(
+                f.state().canvas_layers[0].position,
+                Some(driftwm::canvas::CanvasLoc::from(PARENT_AT)),
+                "test setup bug: the rule put the widget elsewhere"
+            );
+            surface
+        }
+    };
+    park_view(&mut f, pt(0.0, 0.0), zoom);
+
+    let props = PopupProps {
+        size: POPUP,
+        anchor: Anchor::TopLeft,
+        gravity: Gravity::BottomRight,
+        offset,
+        constraint_adjustment,
+        ..Default::default()
+    };
+    let popup = match parent {
+        ParentKind::Window => map_popup_with(&mut f, id, &surface, props),
+        ParentKind::Widget => map_layer_popup_with(&mut f, id, &surface, props),
+    };
+    let placed = {
+        let configure = &f.client(id).popup(&popup).pending_configure;
+        (configure.pos, configure.size)
+    };
+    f.client(id).popup(&popup).destroy();
+    f.double_roundtrip(id);
+    placed
+}
+
+/// Whether a popup ending at canvas `end` stops on the last whole canvas
+/// pixel before the view's edge at `view_end`.
+fn ends_on_view_edge(end: i32, view_end: f64) -> bool {
+    let end = f64::from(end);
+    end <= view_end && view_end - end < 1.0
+}
+
+#[test]
+fn a_popup_sliding_back_from_the_right_ends_on_the_views_edge() {
+    let misses: Vec<String> = parents_and_zooms()
+        .filter_map(|(parent, zoom)| {
+            let ((x, _), (w, _)) =
+                popup_in_view(parent, zoom, (2000, 0), ConstraintAdjustment::SlideX);
+            let (right, view_right) = (PARENT_AT.0 + x + w, 1920.0 / zoom);
+            (!ends_on_view_edge(right, view_right)).then(|| {
+                format!("{parent:?} at zoom {zoom}: ends at {right}, the view at {view_right}")
+            })
+        })
+        .collect();
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+#[test]
+fn a_popup_sliding_back_from_the_bottom_ends_on_the_views_edge() {
+    let misses: Vec<String> = parents_and_zooms()
+        .filter_map(|(parent, zoom)| {
+            let ((_, y), (_, h)) =
+                popup_in_view(parent, zoom, (0, 1000), ConstraintAdjustment::SlideY);
+            let (bottom, view_bottom) = (PARENT_AT.1 + y + h, 1080.0 / zoom);
+            (!ends_on_view_edge(bottom, view_bottom)).then(|| {
+                format!("{parent:?} at zoom {zoom}: ends at {bottom}, the view at {view_bottom}")
+            })
+        })
+        .collect();
+    assert!(misses.is_empty(), "{misses:#?}");
+}
+
+/// The guard against holding popups to too little: one ending on the view's
+/// last whole pixel on both axes fits, so no adjustment moves or resizes it.
+#[test]
+fn a_popup_ending_on_the_views_last_pixel_stays_where_it_asked() {
+    let misses: Vec<String> = parents_and_zooms()
+        .filter_map(|(parent, zoom)| {
+            let ask = (
+                (1920.0 / zoom).floor() as i32 - POPUP.0 - PARENT_AT.0,
+                (1080.0 / zoom).floor() as i32 - POPUP.1 - PARENT_AT.1,
+            );
+            let placed = popup_in_view(parent, zoom, ask, ConstraintAdjustment::all());
+            (placed != (ask, POPUP)).then(|| {
+                format!(
+                    "{parent:?} at zoom {zoom}: asked for {:?}, got {placed:?}",
+                    (ask, POPUP)
+                )
+            })
+        })
+        .collect();
+    assert!(misses.is_empty(), "{misses:#?}");
 }

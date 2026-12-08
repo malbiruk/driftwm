@@ -226,14 +226,14 @@ fn slid_popup_at(camera_x: f64) -> (i32, i32) {
 
 #[test]
 fn at_a_far_camera_a_popup_slides_on_screen_as_it_does_near_the_origin() {
-    // Parent-relative, the view is (-1300, -200, 1922, 1082). The popup starts
-    // at (600, -50) and its right edge overshoots x = 622 by 178.
+    // Parent-relative, the view is (-1300, -200, 1920, 1080). The popup starts
+    // at (600, -50) and its right edge overshoots x = 620 by 180.
     assert_eq!(
         slid_popup_at(0.0),
-        (422, -50),
+        (420, -50),
         "test setup bug: near the origin"
     );
-    assert_eq!(slid_popup_at(FAR), (422, -50));
+    assert_eq!(slid_popup_at(FAR), (420, -50));
 }
 
 /// Where a popup with no constraint adjustment lands relative to a parent at

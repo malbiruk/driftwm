@@ -794,6 +794,10 @@ impl DriftWm {
     /// centered at `center`, relative to the parent's `origin`. `None` when
     /// there are no outputs at all: nothing to constrain against, so callers
     /// leave the popup's geometry alone.
+    ///
+    /// Not the culling rect: its margin past the right and bottom edges would
+    /// let a popup end off screen. The origin is the camera rounded as outputs
+    /// are synced; the size counts only canvas pixels wholly inside the view.
     fn parent_visible_canvas_rect(
         &self,
         center: Point<f64, Logical>,
@@ -804,15 +808,18 @@ impl DriftWm {
             let os = output_state(&output);
             (os.camera, os.zoom)
         };
-        let visible =
-            driftwm::canvas::visible_canvas_rect(camera, output_logical_size(&output), zoom);
-        let rel = visible.loc - origin.to_f64();
+        let viewport = output_logical_size(&output);
+        let rel = Point::from((camera.x.round(), camera.y.round())) - origin.to_f64();
         Some(Rectangle::new(
             Point::from((
                 driftwm::canvas::rel_i32(rel.x),
                 driftwm::canvas::rel_i32(rel.y),
             )),
-            (visible.size.w as i32, visible.size.h as i32).into(),
+            (
+                (f64::from(viewport.w) / zoom).floor() as i32,
+                (f64::from(viewport.h) / zoom).floor() as i32,
+            )
+                .into(),
         ))
     }
 
@@ -847,11 +854,11 @@ impl DriftWm {
                 screen
             } else {
                 // Parent is an xdg window — target is the *visible canvas area* in
-                // window-relative coords. We must use visible_canvas_rect (not raw
-                // output_geo) because the screen is a (camera, zoom) viewport onto
-                // the canvas: when zoomed/panned, output_geo translated by window_loc
-                // describes a phantom screen far from the popup's anchor, and the
-                // positioner mis-flips the popup to "fit" it.
+                // window-relative coords, not the raw output_geo, because the screen
+                // is a (camera, zoom) viewport onto the canvas: when zoomed/panned,
+                // output_geo translated by window_loc describes a phantom screen far
+                // from the popup's anchor, and the positioner mis-flips the popup to
+                // "fit" it.
                 let window_loc = self.stage.position_of(window).unwrap_or_default();
                 let size = window.geometry().size;
                 let center = Point::from((
