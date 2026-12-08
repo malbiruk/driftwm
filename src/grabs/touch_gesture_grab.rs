@@ -135,7 +135,8 @@ pub struct TouchGestureGrab {
     zoom_detent: Option<canvas::ZoomDetent>,
     /// The zoom the view was heading to as the first finger landed, and the
     /// zoom it was at. The first zoomed frame builds from that heading only if
-    /// the zoom has not moved since: whatever moved it set a heading of its own.
+    /// the zoom has not moved since and nothing is in flight: whatever moved
+    /// the zoom or armed a flight set a heading of its own.
     first_down_heading: Option<(f64, f64)>,
 }
 
@@ -416,9 +417,10 @@ impl TouchGestureGrab {
         let new_zoom = self
             .zoom_detent
             .get_or_insert_with(|| {
+                let landing = data.landing_view_on(&self.output).1;
                 let heading = match self.first_down_heading.take() {
-                    Some((heading, zoom_then)) if zoom_then == zoom => heading,
-                    _ => data.landing_view_on(&self.output).1,
+                    Some((heading, zoom_then)) if zoom_then == zoom && landing == zoom => heading,
+                    _ => landing,
                 };
                 canvas::ZoomDetent::starting_at(heading)
             })

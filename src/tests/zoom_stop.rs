@@ -385,7 +385,8 @@ fn a_high_resolution_spin_after_a_pause_crosses_native() {
 }
 
 /// A run that goes in and comes back out by as much, all inside the band, ends
-/// on 1 itself and not a float step off it, so the next run is free to cross.
+/// a float step under 1. That is within float noise of 1, which counts as on
+/// it, so the next run is free to cross.
 #[test]
 fn a_wheel_run_that_comes_back_to_native_leaves_the_next_one_free() {
     let mut f = fixture(MAX_4, 1.0);
@@ -395,7 +396,7 @@ fn a_wheel_run_that_comes_back_to_native_leaves_the_next_one_free() {
     let back = heading_zoom(&mut f);
     assert!(
         (back - 1.0).abs() < 1e-9,
-        "precondition: the run came back, {back}"
+        "precondition: the run came back within float noise of 1, {back}"
     );
     wheel(&mut f, true, 3, last + 1000, 4);
 
@@ -568,22 +569,28 @@ fn a_finger_put_back_during_a_touch_pinch_starts_a_new_pinch() {
     touch_up(&mut f, 1);
 }
 
-/// A finger rests on a window while a zoom key takes the view to 1. The pinch
-/// the next fingers make starts from 1, not from where the view was heading
-/// when the first finger landed.
-#[test]
-fn a_touch_pinch_after_a_zoom_key_moved_the_view_starts_where_it_went() {
-    let mut f = zoom_key_fixture(MAX_4, "zoom-out", 1.0);
+/// A finger rests on a window over a view at `zoom` while a zoom-out key sends
+/// the view to 1, a flight that lands first when `settled`. Then two more
+/// fingers land and the three pinch in; returns the zoom the pinch leaves.
+/// `toml` is added to the config.
+fn pinch_in_after_a_zoom_key_under_a_resting_finger(toml: &str, zoom: f64, settled: bool) -> f64 {
+    let mut f = zoom_key_fixture(&format!("{MAX_4}{toml}"), "zoom-out", 1.0);
     let id = f.add_client();
     map_window(&mut f, id, "w", (400, 300));
     let window = window_by_app_id(&mut f, "w").unwrap();
     f.state().map_window(window, (700, 400), false);
-    park_view(&mut f, Point::from((0.0, 0.0)), 1.08);
+    park_view(&mut f, Point::from((0.0, 0.0)), zoom);
 
     touch_down_screen_at(&mut f, row_at(960.0), 0, 1000);
     tap_key(&mut f);
-    settle(&mut f);
-    assert_eq!(f.state().zoom(), 1.0, "precondition: the key stopped at 1");
+    assert_eq!(
+        heading_zoom(&mut f),
+        1.0,
+        "precondition: the key stops at 1"
+    );
+    if settled {
+        settle(&mut f);
+    }
     touch_down_screen_at(&mut f, row_at(560.0), 1, 1500);
     touch_down_screen_at(&mut f, row_at(1360.0), 2, 1500);
     for step in 1..=12u32 {
@@ -592,11 +599,34 @@ fn a_touch_pinch_after_a_zoom_key_moved_the_view_starts_where_it_went() {
         touch_motion_screen_at(&mut f, row_at(560.0 + d), 1, t);
         touch_motion_screen_at(&mut f, row_at(1360.0 - d), 2, t);
     }
-
-    assert!(f.state().zoom() < 1.0, "got {}", f.state().zoom());
+    let pinched = f.state().zoom();
     for slot in 0..3 {
         touch_up(&mut f, slot);
     }
+    pinched
+}
+
+/// The pinch starts from 1, where the key took the view, not from where the
+/// view was heading when the first finger landed.
+#[test]
+fn a_touch_pinch_after_a_zoom_key_moved_the_view_starts_where_it_went() {
+    let zoom = pinch_in_after_a_zoom_key_under_a_resting_finger("", 1.08, true);
+
+    assert!(zoom < 1.0, "got {zoom}");
+}
+
+/// The key's flight has not run a frame when the pinch starts: the pinch
+/// still starts from where the key sends the view. With the three-finger pan
+/// bound, the pan ends the flight before the first zoomed frame, so only a
+/// pinch on its own meets the flight still armed. From inside the band, where
+/// the live zoom alone picks no side.
+#[test]
+fn a_touch_pinch_before_a_zoom_key_flight_runs_starts_where_it_heads() {
+    let pinch_alone = "[touch.anywhere]\n\"3-finger-swipe\" = \"none\"\n";
+
+    let zoom = pinch_in_after_a_zoom_key_under_a_resting_finger(pinch_alone, 1.04, false);
+
+    assert!(zoom < 1.0, "got {zoom}");
 }
 
 #[test]
@@ -691,8 +721,15 @@ fn fling(f: &mut Fixture) {
 /// stays on `centre`, where the zoom holds it: a fling still running carries
 /// it off until the anchor pulls it back.
 fn assert_the_zoom_holds_the_centre(f: &mut Fixture, centre: Point<f64, Logical>) {
+    let live = f.state().zoom();
+    let target = f
+        .state()
+        .zoom_target()
+        .filter(|&t| t != live)
+        .expect("precondition: a zoom is armed");
     for _ in 0..600 {
         if f.state().camera_target().is_none() && f.state().zoom_target().is_none() {
+            assert_eq!(f.state().zoom(), target, "the zoom landed");
             return;
         }
         f.state().tick_viewports(TICK);
