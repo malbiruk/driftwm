@@ -1390,7 +1390,7 @@ impl Config {
             caps_lock: raw.input.keyboard.caps_lock.unwrap_or(false),
         };
         // Stable sort by severity so the error bar's single slot shows the most
-        // actionable warning first (rejected values before auto-clamped ones),
+        // actionable warning first (rejected values before corrections),
         // preserving parse order within each severity.
         errors.sort_by_key(|(severity, _)| *severity);
         let errors = errors.into_iter().map(|(_, msg)| msg).collect();

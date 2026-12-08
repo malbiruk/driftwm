@@ -22,8 +22,9 @@ use super::types::{
 
 /// How actionable a config warning is. The error bar has room for one message,
 /// so `Rejected` (a value the compositor couldn't use) sorts ahead of
-/// `Corrected` (a value it auto-clamped to something usable). Declaration order
-/// is the sort order.
+/// `Corrected` (a notice on a config that loads and works: a value clamped to
+/// something usable, or one kept as written that can never take effect).
+/// Declaration order is the sort order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Severity {
     Rejected,

@@ -785,10 +785,27 @@ pub fn snap_zoom_toward_native(base: f64, z: f64) -> f64 {
     }
 }
 
+/// How far from `NATIVE_ZOOM` a zoom still counts as on it: float noise from a
+/// zoom that went away and came back, or from a view worked back out of a rect.
+const NATIVE_ZOOM_NOISE: f64 = 1e-9;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DetentSide {
     Below,
     Above,
+}
+
+impl DetentSide {
+    /// The side of `NATIVE_ZOOM` `zoom` is on; `None` on it.
+    fn of(zoom: f64) -> Option<Self> {
+        if zoom < NATIVE_ZOOM - NATIVE_ZOOM_NOISE {
+            Some(Self::Below)
+        } else if zoom > NATIVE_ZOOM + NATIVE_ZOOM_NOISE {
+            Some(Self::Above)
+        } else {
+            None
+        }
+    }
 }
 
 /// Holds one zoom gesture on the side of `NATIVE_ZOOM` it started on: it
@@ -802,14 +819,9 @@ pub struct ZoomDetent {
 
 impl ZoomDetent {
     pub fn starting_at(zoom: f64) -> Self {
-        let side = if zoom < NATIVE_ZOOM {
-            Some(DetentSide::Below)
-        } else if zoom > NATIVE_ZOOM {
-            Some(DetentSide::Above)
-        } else {
-            None
-        };
-        Self { side }
+        Self {
+            side: DetentSide::of(zoom),
+        }
     }
 
     /// `base`: the zoom this step builds on. `proposed`: where it wants to go,
@@ -819,14 +831,13 @@ impl ZoomDetent {
     pub fn apply(&mut self, base: f64, proposed: f64) -> f64 {
         // Something other than this gesture moved the view meanwhile.
         let stale = match self.side {
-            Some(DetentSide::Below) => base > NATIVE_ZOOM,
-            Some(DetentSide::Above) => base < NATIVE_ZOOM,
+            Some(side) => DetentSide::of(base).is_some_and(|other| other != side),
             None => (base - NATIVE_ZOOM).abs() >= ZOOM_SNAP_BAND,
         };
         if stale {
             *self = Self::starting_at(base);
         }
-        match self.side {
+        let zoom = match self.side {
             Some(DetentSide::Below) => proposed.min(NATIVE_ZOOM),
             Some(DetentSide::Above) => proposed.max(NATIVE_ZOOM),
             None => {
@@ -839,6 +850,13 @@ impl ZoomDetent {
                 }
                 proposed
             }
+        };
+        // A gesture back on native zoom through float noise leaves the view on
+        // exactly it, where the next gesture starts free both ways.
+        if (zoom - NATIVE_ZOOM).abs() <= NATIVE_ZOOM_NOISE {
+            NATIVE_ZOOM
+        } else {
+            zoom
         }
     }
 }
@@ -2609,6 +2627,14 @@ mod tests {
             (1.0, &[(1.5, 0.5, 1.0)]),
             // ...one whose base is inside it does not.
             (1.0, &[(0.97, 1.455, 1.455), (1.455, 0.5, 1.0)]),
+            // A start a float step off 1 is on it: free both ways.
+            (1.0 + 2e-16, &[(1.0 + 2e-16, 0.9, 0.9)]),
+            (1.0 - 2e-16, &[(1.0 - 2e-16, 1.2, 1.2)]),
+            // Nor does a base a float step off 1 restart a side.
+            (0.6, &[(0.6, 1.8, 1.0), (1.0 + 2e-16, 1.1, 1.0)]),
+            // A result within float noise of 1 lands on exactly 1.
+            (1.0, &[(1.0, 1.0 + 2e-16, 1.0), (1.0, 1.0 - 2e-16, 1.0)]),
+            (0.6, &[(0.6, 1.0 - 2e-16, 1.0)]),
         ];
         for &(start, steps) in cases {
             let mut detent = ZoomDetent::starting_at(start);

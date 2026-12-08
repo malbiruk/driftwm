@@ -454,7 +454,7 @@ delay before panning at an edge shared with another monitor (0 = none)
 
 Default: `"fit"`
 
-how far out the view zooms. "fit": half the zoom that shows every window. A number is a fixed floor instead (0.25 = 25%, at most 1). 0 = no floor.
+how far out the view zooms. "fit": half the zoom that shows every window. A number is a fixed floor instead (0.25 = 25%, at most 1); zoom-to-fit stops there too, so it may not show every window. 0 = no floor.
 
 ### `max`
 

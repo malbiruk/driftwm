@@ -206,7 +206,7 @@ fn tap_key(f: &mut Fixture) {
 
 #[test]
 fn a_zoom_key_lands_on_native_and_the_next_press_crosses() {
-    let mut f = zoom_key_fixture(MAX_4, "zoom-in", 0.95);
+    let mut f = zoom_key_fixture(MAX_4, "zoom-in", 0.96);
 
     tap_key(&mut f);
     assert_eq!(heading_zoom(&mut f), 1.0);
@@ -302,7 +302,7 @@ fn by_default_a_held_zoom_key_keeps_its_pace() {
 
 #[test]
 fn msg_action_zoom_in_lands_on_native_and_then_crosses() {
-    let mut f = fixture(MAX_4, 0.95);
+    let mut f = fixture(MAX_4, 0.96);
     let zoom_in = || Request::Action("zoom-in".into());
 
     dispatch(zoom_in(), f.state()).unwrap();
@@ -352,9 +352,10 @@ fn a_slow_high_resolution_spin_bound_to_zoom_in_is_one_run() {
     assert_eq!(heading_zoom(&mut f), 1.0);
 }
 
-/// Eighth-of-a-notch events 30 ms apart from `time`; returns the last one's
-/// time.
-fn sub_notch_spin(f: &mut Fixture, events: u32, time: u32) -> u32 {
+/// Eighth-of-a-notch events 30 ms apart from `time`, upward (`up`: zoom in)
+/// or downward; returns the last one's time.
+fn sub_notch_spin(f: &mut Fixture, up: bool, events: u32, time: u32) -> u32 {
+    let sign = if up { -1.0 } else { 1.0 };
     let mut t = time;
     for n in 0..events {
         t = time + n * 30;
@@ -362,8 +363,8 @@ fn sub_notch_spin(f: &mut Fixture, events: u32, time: u32) -> u32 {
             f,
             &FakeDevice::mouse(),
             AxisSource::Wheel,
-            (None, Some(-1.875)),
-            Some(-15.0),
+            (None, Some(1.875 * sign)),
+            Some(15.0 * sign),
             t,
         );
     }
@@ -376,9 +377,27 @@ fn sub_notch_spin(f: &mut Fixture, events: u32, time: u32) -> u32 {
 fn a_high_resolution_spin_after_a_pause_crosses_native() {
     let mut f = ctrl_wheel_fixture(0.7);
 
-    let last = sub_notch_spin(&mut f, 48, 1000);
+    let last = sub_notch_spin(&mut f, true, 48, 1000);
     assert_eq!(heading_zoom(&mut f), 1.0);
-    sub_notch_spin(&mut f, 16, last + 1000);
+    sub_notch_spin(&mut f, true, 16, last + 1000);
+
+    assert!(heading_zoom(&mut f) > 1.0, "got {}", heading_zoom(&mut f));
+}
+
+/// A run that goes in and comes back out by as much, all inside the band, ends
+/// on 1 itself and not a float step off it, so the next run is free to cross.
+#[test]
+fn a_wheel_run_that_comes_back_to_native_leaves_the_next_one_free() {
+    let mut f = fixture(MAX_4, 1.0);
+
+    let last = sub_notch_spin(&mut f, true, 8, 1000);
+    let last = sub_notch_spin(&mut f, false, 8, last + 30);
+    let back = heading_zoom(&mut f);
+    assert!(
+        (back - 1.0).abs() < 1e-9,
+        "precondition: the run came back, {back}"
+    );
+    wheel(&mut f, true, 3, last + 1000, 4);
 
     assert!(heading_zoom(&mut f) > 1.0, "got {}", heading_zoom(&mut f));
 }
@@ -460,18 +479,27 @@ fn a_pinch_interrupting_a_flight_to_native_starts_where_the_view_was_heading() {
     trackpad_pinch_end(&mut f);
 }
 
+/// A screen point on the row the touch scenarios use.
+fn row_at(x: f64) -> Point<f64, Logical> {
+    Point::from((x, 500.0))
+}
+
 /// Two fingers land 300 px apart around the screen centre and spread to most
-/// of its width, 10 ms per step, starting at `time`.
-fn touch_spread(f: &mut Fixture, time: u32) {
-    let at = |x: f64| Point::<f64, Logical>::from((x, 500.0));
-    touch_down_screen_at(f, at(810.0), 0, time);
-    touch_down_screen_at(f, at(1110.0), 1, time);
+/// of its width, 10 ms per step, starting at `time`. They stay down.
+fn spread_two_fingers(f: &mut Fixture, time: u32) {
+    touch_down_screen_at(f, row_at(810.0), 0, time);
+    touch_down_screen_at(f, row_at(1110.0), 1, time);
     for step in 1..=13u32 {
         let d = f64::from(step) * 60.0;
         let t = time + step * 10;
-        touch_motion_screen_at(f, at(810.0 - d), 0, t);
-        touch_motion_screen_at(f, at(1110.0 + d), 1, t);
+        touch_motion_screen_at(f, row_at(810.0 - d), 0, t);
+        touch_motion_screen_at(f, row_at(1110.0 + d), 1, t);
     }
+}
+
+/// [`spread_two_fingers`], then both lift.
+fn touch_spread(f: &mut Fixture, time: u32) {
+    spread_two_fingers(f, time);
     touch_up(f, 0);
     touch_up(f, 1);
 }
@@ -485,6 +513,47 @@ fn a_touch_spread_from_below_stops_at_native_and_the_next_one_crosses() {
     touch_spread(&mut f, 3000);
 
     assert!(f.state().zoom() > 1.0, "got {}", f.state().zoom());
+}
+
+/// A touch pinch that cuts into a flight to 1 from just short of it starts
+/// where the view was heading, as a trackpad pinch does.
+#[test]
+fn a_touch_spread_interrupting_a_flight_to_native_goes_past_it() {
+    let mut f = fixture(MAX_4, 0.97);
+    f.state().execute_action(&Action::ZoomReset);
+    assert_eq!(
+        f.state().zoom(),
+        0.97,
+        "precondition: the flight is under way"
+    );
+
+    touch_spread(&mut f, 1000);
+
+    assert!(f.state().zoom() > 1.0, "got {}", f.state().zoom());
+}
+
+/// One finger of two lifting ends the pinch: put back down, it starts a new
+/// one.
+#[test]
+fn a_finger_put_back_during_a_touch_pinch_starts_a_new_pinch() {
+    let mut f = fixture(MAX_4, 0.6);
+    spread_two_fingers(&mut f, 1000);
+    assert_eq!(
+        f.state().zoom(),
+        1.0,
+        "precondition: the pinch stopped at 1"
+    );
+
+    touch_up(&mut f, 1);
+    touch_down_screen_at(&mut f, row_at(330.0), 1, 1200);
+    for step in 1..=13u32 {
+        let x = 330.0 + f64::from(step) * 120.0;
+        touch_motion_screen_at(&mut f, row_at(x), 1, 1200 + step * 10);
+    }
+
+    assert!(f.state().zoom() > 1.0, "got {}", f.state().zoom());
+    touch_up(&mut f, 0);
+    touch_up(&mut f, 1);
 }
 
 #[test]

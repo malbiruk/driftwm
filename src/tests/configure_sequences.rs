@@ -3,6 +3,7 @@
 
 use driftwm::canvas::{CanvasLoc, Chrome};
 use driftwm::config::{Action, BTN_LEFT, Config, DecorationMode, Direction};
+use smithay::backend::input::AxisSource;
 use smithay::input::pointer::MotionEvent;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -12,6 +13,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
+use super::input_backend::{FakeDevice, axis_at, key_press, key_release, pointer_to};
 use super::{
     Fixture, PositionOfI32, TICK, adopt_last_configure, canvas_loc, client_sees_maximized, config,
     map_top_panel, park_view, settle, window_by_app_id,
@@ -2264,36 +2266,7 @@ fn center_window_restores_a_fill_made_while_magnified() {
 #[test]
 fn a_fill_camera_off_the_integer_grid_still_restores() {
     let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    f.skip_baseline_check();
-    let id = f.add_client();
-
-    let a_surface = map_settled(&mut f, id, "a", (800, 600));
-    let _b_surface = map_settled(&mut f, id, "b", (400, 1056));
-    let a = window_by_app_id(&mut f, "a").unwrap();
-    let b = window_by_app_id(&mut f, "b").unwrap();
-
-    // Only the width feeds the `max` check, so the camera's y stays whole
-    // and the vertical framing exact.
-    let fill_camera = Point::from((1000.008, -988.0));
-    park_view(&mut f, fill_camera, 1.0);
-    // `fill_beside_left_neighbor`'s framing, shifted into this camera's canvas:
-    // "b" pinned to the left edge so the fill stops short of it and the
-    // centering fallback would land the camera ~200px away.
-    let origin = Point::from((1000, -988));
-    let gap = f.state().config.snap_gap as i32;
-    f.state()
-        .map_window(b, canvas_loc(origin + Point::from((gap, gap))), false);
-    f.state().map_window(
-        a.clone(),
-        canvas_loc(origin + Point::from((800, 300))),
-        false,
-    );
-
-    f.state().toggle_fill_window(&a);
-    assert!(f.state().stage.is_fill(&a), "precondition: the fill ran");
-    f.double_roundtrip(id);
-    adopt_last_configure(&mut f, id, &a_surface);
+    let (a, fill_camera) = fill_at_native_zoom_off_the_integer_grid(&mut f);
 
     let saved = f.state().stage.fill_saved(&a).unwrap();
     let stored_w = saved.viewport_bounds.x_high - saved.viewport_bounds.x_low;
@@ -2322,6 +2295,80 @@ fn a_fill_camera_off_the_integer_grid_still_restores() {
         center.x - vc.x > 100.0,
         "the restore is distinguishable from centering: {center:?} vs {vc:?}"
     );
+}
+
+/// Fill window "a" at zoom 1 from a camera off the integer grid, beside a
+/// window "b" it stops short of. Returns "a" and the camera the fill ran at.
+fn fill_at_native_zoom_off_the_integer_grid(
+    f: &mut Fixture,
+) -> (smithay::desktop::Window, Point<f64, Logical>) {
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+
+    let a_surface = map_settled(f, id, "a", (800, 600));
+    let _b_surface = map_settled(f, id, "b", (400, 1056));
+    let a = window_by_app_id(f, "a").unwrap();
+    let b = window_by_app_id(f, "b").unwrap();
+
+    // Only the width feeds the `max` check, so the camera's y stays whole
+    // and the vertical framing exact.
+    let fill_camera = Point::from((1000.008, -988.0));
+    park_view(f, fill_camera, 1.0);
+    // `fill_beside_left_neighbor`'s framing, shifted into this camera's canvas:
+    // "b" pinned to the left edge so the fill stops short of it and the
+    // centering fallback would land the camera ~200px away.
+    let origin = Point::from((1000, -988));
+    let gap = f.state().config.snap_gap as i32;
+    f.state()
+        .map_window(b, canvas_loc(origin + Point::from((gap, gap))), false);
+    f.state().map_window(
+        a.clone(),
+        canvas_loc(origin + Point::from((800, 300))),
+        false,
+    );
+
+    f.state().toggle_fill_window(&a);
+    assert!(f.state().stage.is_fill(&a), "precondition: the fill ran");
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, &a_surface);
+    (a, fill_camera)
+}
+
+/// The view a fill at zoom 1 restores is zoom 1 itself, not a float step above
+/// it: with `max` above 1, a view a step above would start the next zoom-out on
+/// the far side of 1 and stop it there at once.
+#[test]
+fn a_view_restored_from_a_fill_at_native_zoom_can_zoom_out() {
+    const KEY_LEFTMETA: u32 = 125;
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));
+    let (a, fill_camera) = fill_at_native_zoom_off_the_integer_grid(&mut f);
+    park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
+    center_window_and_settle(&mut f, &a);
+    let camera = f.state().camera();
+    assert!(
+        (camera.x - fill_camera.x).abs() < 1e-6 && (camera.y - fill_camera.y).abs() < 1e-6,
+        "precondition: the fill view restored, {camera:?} vs {fill_camera:?}"
+    );
+
+    let mouse = FakeDevice::mouse();
+    let centre = f.state().viewport_center_canvas();
+    pointer_to(&mut f, &mouse, centre);
+    key_press(&mut f, KEY_LEFTMETA);
+    for n in 0..3 {
+        axis_at(
+            &mut f,
+            &mouse,
+            AxisSource::Wheel,
+            (None, Some(15.0)),
+            Some(120.0),
+            1000 + n * 4,
+        );
+    }
+    key_release(&mut f, KEY_LEFTMETA);
+
+    let heading = f.state().landing_view().1;
+    assert!(heading < 1.0, "got {heading}");
 }
 
 /// Regression guard: a window that isn't filled is still centered, zoom reset

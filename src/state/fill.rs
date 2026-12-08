@@ -8,7 +8,7 @@ use smithay::{
 
 use super::{DriftWm, StageWindow, output_state};
 use crate::grabs::SizeConstraints;
-use driftwm::canvas::{CanvasLoc, ScreenPos, screen_to_canvas};
+use driftwm::canvas::{CanvasLoc, NATIVE_ZOOM, ScreenPos, screen_to_canvas};
 use driftwm::config;
 use driftwm::layout::snap::SnapRect;
 use driftwm::stage::FillSaved;
@@ -301,7 +301,7 @@ impl DriftWm {
         let bounds_h = saved.viewport_bounds.y_high - saved.viewport_bounds.y_low;
         // Non-finite is rejected explicitly, not implied by the sign test. A NaN
         // rect fails every comparison below, so it would reach `.min(max_zoom)`
-        // — which launders the NaN zoom back into 1.0 while the camera comes out
+        // — which launders the NaN zoom into `max_zoom` while the camera comes out
         // `(NaN, NaN)` and is written to `camera_target` and the zoom anchor. An
         // infinite one instead *passes* `> 0.0` and divides to `zoom == 0.0`,
         // which clears the aspect and `max_zoom` checks and then inverts to the
@@ -342,7 +342,13 @@ impl DriftWm {
         if zoom_x > max_zoom + 1e-9 {
             return None;
         }
-        let zoom = zoom_x.min(max_zoom);
+        // A fill made at native zoom comes back to exactly it, whatever `max`
+        // allows above: the zoom worked out of the rect is a float step off.
+        let zoom = if zoom_x <= NATIVE_ZOOM + 1e-9 {
+            zoom_x.min(NATIVE_ZOOM)
+        } else {
+            zoom_x.min(max_zoom)
+        };
 
         Some((
             Point::from((

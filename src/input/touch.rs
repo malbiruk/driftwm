@@ -791,6 +791,9 @@ impl DriftWm {
         // Otherwise start the canvas-gesture grab. A content touch focuses +
         // raises (same as click-to-focus); empty canvas stops any coast.
         let under = self.pointer_focus_under(screen_pos, canvas_pos);
+        // Read before the cancel below ends a flight: a pinch starts from where
+        // the view was heading.
+        let heading_zoom = self.landing_view_on(&output).1;
         if let Some((ref target, _)) = under {
             // The hit may be a subsurface; windows are keyed by their root.
             let mut root = target.0.clone();
@@ -826,7 +829,7 @@ impl DriftWm {
             location: canvas_pos,
         };
         let device_mm = touch_device_size_mm::<I>(&event.device());
-        let grab = TouchGestureGrab::new(start_data, output, device_mm);
+        let grab = TouchGestureGrab::new(start_data, output, device_mm, heading_zoom);
         let touch = self.seat.get_touch().unwrap();
         touch.set_grab(self, grab, serial);
         self.seat.get_touch().unwrap().down(

@@ -373,14 +373,15 @@ fn cmd_zoom(arg: Option<f64>, state: &mut DriftWm) -> Reply {
                 return Err("zoom must be a positive number".to_string());
             }
             // As in `cmd_camera`: exit first, since `zoom_to_anchored` below
-            // anchors on the current camera and zoom, which the exit restores.
+            // anchors on the view the output is heading to, which the exit
+            // restores.
             if state.is_fullscreen() {
                 state.exit_fullscreen();
             }
             // Same bounds as keyboard/gesture zoom; reply reports what was applied.
             let clamped = zoom.clamp(state.min_zoom(), state.config.zoom_max);
-            // Anchor on the viewport center (like keyboard zoom) so the center
-            // stays put — otherwise zoom drifts the camera off the `camera` point.
+            // Hold the centre of the view it is heading to (like keyboard
+            // zoom): a `camera` request still in flight keeps its point there.
             state.zoom_to_anchored(clamped);
             Ok(Response::Zoom(clamped))
         }

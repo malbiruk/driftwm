@@ -70,23 +70,42 @@ fn a_pinned_window_follows_a_zoom_in_anchored_at_the_origin() {
     pinned_window_follows_a_zoom_that_keeps_the_camera("[zoom]\nmax = 4\n", 1.0, 4.0);
 }
 
-/// Flies the camera `distance` canvas px at `zoom` and returns the screen px
-/// still to cover when the flight snapped onto its target, and where it ended.
-fn landing_jump(zoom: f64, distance: f64) -> (f64, Point<f64, smithay::utils::Logical>) {
+type Camera = Point<f64, smithay::utils::Logical>;
+
+/// A camera flight to `target`.
+fn camera_flight(f: &mut Fixture, target: Camera) {
+    f.state().set_camera_target(Some(target));
+}
+
+/// A flight that holds a canvas point at a screen point, as zoom keys and `msg
+/// zoom` fly, here one that keeps the zoom and moves the camera to `target`.
+fn anchored_flight(f: &mut Fixture, target: Camera) {
+    let output = f.state().active_output().unwrap();
+    let zoom = f.state().zoom();
+    f.state()
+        .set_camera_anchor(&output, target, Point::from((0.0, 0.0)), zoom);
+}
+
+/// Flies the camera `distance` canvas px at `zoom` with `fly` and returns the
+/// screen px still to cover when the flight snapped onto its target, and where
+/// it ended.
+fn landing_jump(zoom: f64, distance: f64, fly: fn(&mut Fixture, Camera)) -> (f64, Camera) {
     let mut f = Fixture::with_config(config("[zoom]\nmax = 8\n"));
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     park_view(&mut f, Point::from((0.0, 0.0)), zoom);
     let target = Point::from((distance, distance * 0.5));
-    f.state().set_camera_target(Some(target));
+    fly(&mut f, target);
+    let in_flight =
+        |f: &mut Fixture| f.state().camera_target().is_some() || f.state().zoom_target().is_some();
     let mut jump = f64::NAN;
     for _ in 0..2000 {
-        if f.state().camera_target().is_none() {
+        if !in_flight(&mut f) {
             break;
         }
         let left = target - f.state().camera();
         f.state().tick_viewports(TICK);
-        if f.state().camera_target().is_none() {
+        if !in_flight(&mut f) {
             jump = left.x.hypot(left.y) * zoom;
         }
     }
@@ -96,7 +115,16 @@ fn landing_jump(zoom: f64, distance: f64) -> (f64, Point<f64, smithay::utils::Lo
 #[test]
 fn a_flight_at_zoom_8_lands_within_half_a_screen_px() {
     for distance in [10.0, 10.3, 37.7, 101.9] {
-        let (jump, camera) = landing_jump(8.0, distance);
+        let (jump, camera) = landing_jump(8.0, distance, camera_flight);
+        assert_eq!(camera, Point::from((distance, distance * 0.5)));
+        assert!(jump <= 0.5, "distance {distance}: final jump {jump} px");
+    }
+}
+
+#[test]
+fn an_anchored_flight_at_zoom_8_lands_within_half_a_screen_px() {
+    for distance in [10.0, 10.3, 37.7, 101.9] {
+        let (jump, camera) = landing_jump(8.0, distance, anchored_flight);
         assert_eq!(camera, Point::from((distance, distance * 0.5)));
         assert!(jump <= 0.5, "distance {distance}: final jump {jump} px");
     }
@@ -105,7 +133,7 @@ fn a_flight_at_zoom_8_lands_within_half_a_screen_px() {
 #[test]
 fn a_flight_at_zoom_1_still_lands_on_its_target_from_within_half_a_canvas_px() {
     for distance in [10.0, 37.7] {
-        let (jump, camera) = landing_jump(1.0, distance);
+        let (jump, camera) = landing_jump(1.0, distance, camera_flight);
         assert_eq!(camera, Point::from((distance, distance * 0.5)));
         assert!(jump < 0.5, "distance {distance}: final jump {jump} px");
     }

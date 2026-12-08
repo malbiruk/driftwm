@@ -129,16 +129,20 @@ pub struct TouchGestureGrab {
     /// escalation replay.
     focus: HashMap<TouchSlot, SlotDown>,
     core: TouchRecognizer,
-    /// Stops this touch sequence's pinch at native zoom on its way through;
-    /// taken from the zoom at its first zoomed frame.
+    /// Stops the pinch at native zoom on its way through. Built from the zoom
+    /// the view was heading to when the first finger landed, and again from
+    /// the one it heads to when a pinch starts after a lift left one finger.
     zoom_detent: Option<canvas::ZoomDetent>,
 }
 
 impl TouchGestureGrab {
+    /// `heading_zoom`: the zoom `output`'s view was heading to as the first
+    /// finger landed, read before a touch on empty canvas cancels a flight.
     pub fn new(
         start_data: TouchGrabStartData<DriftWm>,
         output: Output,
         device_mm: Option<(f64, f64)>,
+        heading_zoom: f64,
     ) -> Self {
         let px_per_mm = output_px_per_mm(&output, device_mm);
         Self {
@@ -146,7 +150,7 @@ impl TouchGestureGrab {
             output,
             focus: HashMap::new(),
             core: TouchRecognizer::new(px_per_mm),
-            zoom_detent: None,
+            zoom_detent: Some(canvas::ZoomDetent::starting_at(heading_zoom)),
         }
     }
 
@@ -405,7 +409,9 @@ impl TouchGestureGrab {
             .clamp(data.min_zoom(), data.config.zoom_max);
         let new_zoom = self
             .zoom_detent
-            .get_or_insert_with(|| canvas::ZoomDetent::starting_at(zoom))
+            .get_or_insert_with(|| {
+                canvas::ZoomDetent::starting_at(data.landing_view_on(&self.output).1)
+            })
             .apply(zoom, clamped);
         if new_zoom != zoom {
             data.user_moved_camera();
@@ -601,6 +607,11 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             data.touch_state.last_three_finger_tap,
             data.touch_state.holdback.is_some(),
         );
+        // One finger left cannot pinch: a finger put back starts a new pinch,
+        // free to go past native zoom.
+        if self.core.finger_count() < 2 {
+            self.zoom_detent = None;
+        }
 
         for decision in decisions {
             match decision {
