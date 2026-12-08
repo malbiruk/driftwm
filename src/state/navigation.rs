@@ -755,9 +755,13 @@ impl DriftWm {
         Some(super::StageWindow::Client(window))
     }
 
-    /// Dynamic minimum zoom based on the current window layout.
-    /// Allows zooming out far enough to see all windows.
+    /// Lowest zoom input reaches: a fixed `[zoom] min`, or by default a dynamic
+    /// floor based on the current window layout that allows zooming out far
+    /// enough to see all windows.
     pub fn min_zoom(&self) -> f64 {
+        if let Some(floor) = self.config.zoom_min.fixed_floor() {
+            return floor;
+        }
         let viewport = self.get_usable_area().size;
         driftwm::canvas::dynamic_min_zoom(
             self.stage

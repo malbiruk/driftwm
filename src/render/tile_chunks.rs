@@ -44,7 +44,7 @@ const FALLBACK_MAX_DIM: u32 = 4096;
 /// work and VRAM 4×; smaller ones bring back wobble at fractional zoom.
 const TARGET_CHUNK_CANVAS: i32 = 2048;
 
-/// Smaller target for LOD 0. At zoom ≥ 1.0 the rescale is identity (low
+/// Smaller target for LOD 0. At zoom 1.0 the rescale is identity (low
 /// per-element GPU cost), so the 2048 target that fights fractional-zoom
 /// rescale cost elsewhere doesn't apply — but the un-aggregated 256-px tile
 /// grid still emits ~60 elements per viewport and floods the decode queue

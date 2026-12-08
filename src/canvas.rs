@@ -10,8 +10,14 @@ use crate::layout::snap::SnapRect;
 
 /// Hard floor for zoom — prevents division by zero / absurd values.
 pub const MIN_ZOOM_FLOOR: f64 = 0.001;
-/// Maximum zoom level (100% — native resolution, no magnification).
-pub const MAX_ZOOM: f64 = 1.0;
+/// One canvas px is one logical screen px (100%).
+pub const NATIVE_ZOOM: f64 = 1.0;
+/// The largest `[zoom] max` accepted. Element positions reach GL as f32,
+/// exact for whole pixels up to 2^24; at 64 the largest window on a scale-3
+/// output stays well inside that.
+pub const ZOOM_MAX_LIMIT: f64 = 64.0;
+/// Distance from `NATIVE_ZOOM` within which a zoom settles on it.
+pub const ZOOM_SNAP_BAND: f64 = 0.05;
 
 /// A position in screen-local coordinates (0,0 = top-left of the output).
 #[derive(Debug, Clone, Copy)]
@@ -632,7 +638,7 @@ pub fn all_windows_bbox(
 /// Zoom level that fits `bbox` inside `viewport` with `padding` viewport pixels
 /// on each side. Padding is screen-space so the gutter stays constant regardless
 /// of the resulting zoom.
-/// Clamped to [MIN_ZOOM_FLOOR, MAX_ZOOM] — zooms out as far as needed to fit.
+/// Clamped to [MIN_ZOOM_FLOOR, NATIVE_ZOOM] — zooms out as far as needed to fit.
 pub fn zoom_to_fit(
     bbox: Rectangle<f64, Logical>,
     viewport_size: Size<i32, Logical>,
@@ -642,7 +648,7 @@ pub fn zoom_to_fit(
     let avail_h = (viewport_size.h as f64 - padding * 2.0).max(1.0);
     let zoom_x = avail_w / bbox.size.w.max(1.0);
     let zoom_y = avail_h / bbox.size.h.max(1.0);
-    zoom_x.min(zoom_y).clamp(MIN_ZOOM_FLOOR, MAX_ZOOM)
+    zoom_x.min(zoom_y).clamp(MIN_ZOOM_FLOOR, NATIVE_ZOOM)
 }
 
 /// Dynamic minimum zoom based on the current window layout.
@@ -753,9 +759,14 @@ pub fn leading_edge_camera(
     }
 }
 
-/// Snap zoom to 1.0 if within ±0.05 dead zone (avoids stuck-near-1.0 feel).
+/// Snap zoom to 1.0 if within the `ZOOM_SNAP_BAND` dead zone (avoids
+/// stuck-near-1.0 feel).
 pub fn snap_zoom(z: f64) -> f64 {
-    if (z - 1.0).abs() < 0.05 { 1.0 } else { z }
+    if (z - 1.0).abs() < ZOOM_SNAP_BAND {
+        1.0
+    } else {
+        z
+    }
 }
 
 /// Closest point on an axis-aligned rect to `origin`.

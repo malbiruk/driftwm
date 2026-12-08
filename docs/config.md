@@ -450,6 +450,18 @@ delay before panning at an edge shared with another monitor (0 = none)
 
 ## `[zoom]`
 
+### `min`
+
+Default: `"fit"`
+
+how far out the view zooms. "fit": half the zoom that shows every window. A number is a fixed floor instead (0.25 = 25%, at most 1). 0 = no floor.
+
+### `max`
+
+Default: `1.0`
+
+how far in. 1.0 = windows at their own size, no magnification; 4.0 = 400% (at most 64). Zooming stops at 1.0 on the way through: one pinch, wheel spin or held key ends there, the next one goes on.
+
 ### `step`
 
 Default: `1.1`
@@ -496,7 +508,7 @@ zoom to 1.0 when an off-screen window asks for focus
 
 Default: `0.5`
 
-zoom below which canvas windows take no pointer input: a left click navigates to the window, a drag moves it. 0 disables. The zoom floor is half of zoom-to-fit, so a low value may never be reached.
+zoom below which canvas windows take no pointer input: a left click navigates to the window, a drag moves it. 0 disables. A value at or below the zoom floor is never reached; with min = "fit" that floor is half of zoom-to-fit.
 
 ## `[snap]`
 

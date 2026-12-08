@@ -21,15 +21,15 @@ use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState};
 use smithay::utils::{Logical, Point};
 
-use crate::canvas::CAMERA_LIMIT;
+use crate::canvas::{CAMERA_LIMIT, NATIVE_ZOOM, ZOOM_MAX_LIMIT};
 use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
 use parse_helpers::{
-    Warnings, clamp_warn, collect_warn, finite_non_negative, non_negative, non_negative_or_inf,
-    parse_backend_config, parse_decoration_config, parse_effects_config, parse_focus_placement,
-    parse_output_outline, parse_output_rule, parse_pattern, parse_restore_windows,
-    parse_window_rule, positive_or_default,
+    Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
+    non_negative_or_inf, parse_backend_config, parse_decoration_config, parse_effects_config,
+    parse_focus_placement, parse_output_outline, parse_output_rule, parse_pattern,
+    parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -276,6 +276,12 @@ pub struct Config {
     /// anywhere on it moves it. `0.0` disables the feature (strict `<`
     /// comparison, so the sentinel needs no special case).
     pub zoom_interact_min: f64,
+    /// Highest zoom input reaches, `NATIVE_ZOOM` to `ZOOM_MAX_LIMIT`. At
+    /// `NATIVE_ZOOM` nothing is magnified.
+    pub zoom_max: f64,
+    /// Lowest zoom input reaches. Never above `NATIVE_ZOOM`, so a zoom of
+    /// 1.0 is always inside the range.
+    pub zoom_min: ZoomMin,
     pub snap_enabled: bool,
     pub snap_gap: f64,
     /// Inset from the usable area's edge to a window's title bar / content edge
@@ -1139,6 +1145,54 @@ impl Config {
             }
         };
 
+        let zoom_max = clamp_warn(
+            raw.zoom.max.unwrap_or(NATIVE_ZOOM),
+            NATIVE_ZOOM,
+            ZOOM_MAX_LIMIT,
+            "zoom.max",
+            &mut errors,
+        );
+        let zoom_min = match raw.zoom.min.map(parse_zoom_min) {
+            None => ZoomMin::Fit,
+            Some(Ok(ZoomMin::Fixed(floor))) if floor.is_nan() => {
+                warn_and_collect!("config: zoom.min is not a number, using \"fit\"");
+                ZoomMin::Fit
+            }
+            Some(Ok(ZoomMin::Fixed(floor))) => {
+                ZoomMin::Fixed(clamp_warn(floor, 0.0, NATIVE_ZOOM, "zoom.min", &mut errors))
+            }
+            Some(Ok(fit)) => fit,
+            Some(Err(other)) => {
+                warn_and_collect!("config: unknown zoom.min '{other}', using \"fit\"");
+                ZoomMin::Fit
+            }
+        };
+        // clamp_warn (not non_negative): folds NaN into the below-min branch
+        // → 0.0 → off, and rejects values above NATIVE_ZOOM rather than
+        // silently accepting a threshold no zoom can ever fall below.
+        let interact_min = clamp_warn(
+            raw.zoom.interact_min.unwrap_or(0.5),
+            0.0,
+            NATIVE_ZOOM,
+            "zoom.interact_min",
+            &mut errors,
+        );
+        // Pick mode is a strict `<`, so a floor at or above the threshold keeps
+        // the view out of it for good.
+        if raw.zoom.interact_min.is_some()
+            && interact_min > 0.0
+            && let ZoomMin::Fixed(floor) = zoom_min
+            && interact_min <= floor
+        {
+            corrected_warn(
+                &mut errors,
+                format!(
+                    "config: zoom.interact_min {interact_min} is never reached: zoom.min \
+                     {floor} keeps the view at or above it (0 turns it off)"
+                ),
+            );
+        }
+
         let config = Self {
             mod_key,
             focus_follows_mouse: raw.focus_follows_mouse.unwrap_or(false),
@@ -1235,16 +1289,9 @@ impl Config {
             ),
             zoom_reset_on_new_window: raw.zoom.reset_on_new_window.unwrap_or(false),
             zoom_reset_on_activation: raw.zoom.reset_on_activation.unwrap_or(true),
-            // clamp_warn (not non_negative): folds NaN into the below-min branch
-            // → 0.0 → off, and rejects values above MAX_ZOOM rather than
-            // silently accepting a threshold no zoom can ever fall below.
-            zoom_interact_min: clamp_warn(
-                raw.zoom.interact_min.unwrap_or(0.5),
-                0.0,
-                crate::canvas::MAX_ZOOM,
-                "zoom.interact_min",
-                &mut errors,
-            ),
+            zoom_interact_min: interact_min,
+            zoom_max,
+            zoom_min,
             snap_enabled: raw.snap.enabled.unwrap_or(true),
             snap_gap: finite_non_negative(raw.snap.gap, "snap.gap", 12.0, &mut errors),
             snap_outer_gap: finite_non_negative(

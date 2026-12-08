@@ -1,6 +1,7 @@
 use driftwm::config::{
     Action, BTN_RIGHT, BackgroundKind, BindingContext, Config, ContinuousAction,
     GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, RestoreWindows, ThresholdAction,
+    ZoomMin,
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
@@ -840,6 +841,121 @@ fn toml_zoom_interact_min_negative_clamps_to_zero_with_warning() {
         warnings.iter().any(|w| w.contains("interact_min")),
         "a negative value should clamp with a warning, got {warnings:?}"
     );
+}
+
+fn zoom_toml(body: &str) -> (Config, Vec<String>) {
+    Config::from_toml_collect(&format!("[zoom]\n{body}\n")).unwrap()
+}
+
+#[test]
+fn toml_zoom_max_defaults_to_native_without_warning() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert_eq!(config.zoom_max, 1.0);
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+#[test]
+fn toml_zoom_max_takes_integers_and_floats() {
+    for body in ["max = 4", "max = 4.0"] {
+        let (config, warnings) = zoom_toml(body);
+        assert_eq!(config.zoom_max, 4.0, "{body}");
+        assert!(warnings.is_empty(), "{body}: got {warnings:?}");
+    }
+}
+
+#[test]
+fn toml_zoom_max_outside_its_range_clamps_with_a_warning() {
+    for (body, expected) in [
+        ("max = 0.5", 1.0),
+        ("max = 1000", 64.0),
+        ("max = inf", 64.0),
+        ("max = nan", 1.0),
+    ] {
+        let (config, warnings) = zoom_toml(body);
+        assert_eq!(config.zoom_max, expected, "{body}");
+        assert!(
+            warnings.iter().any(|w| w.contains("zoom.max")),
+            "{body}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_zoom_min_defaults_to_fit_without_warning() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert_eq!(config.zoom_min, ZoomMin::Fit);
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+#[test]
+fn toml_zoom_min_names_fit_or_a_fixed_floor_without_warning() {
+    for (body, expected) in [
+        ("min = \"fit\"", ZoomMin::Fit),
+        ("min = 0.25", ZoomMin::Fixed(0.25)),
+        ("min = 0", ZoomMin::Fixed(0.0)),
+        ("min = 1", ZoomMin::Fixed(1.0)),
+    ] {
+        let (config, warnings) = zoom_toml(body);
+        assert_eq!(config.zoom_min, expected, "{body}");
+        assert!(warnings.is_empty(), "{body}: got {warnings:?}");
+    }
+}
+
+#[test]
+fn toml_zoom_min_outside_its_range_clamps_with_a_warning() {
+    for (body, expected) in [("min = 1.5", 1.0), ("min = -1", 0.0)] {
+        let (config, warnings) = zoom_toml(body);
+        assert_eq!(config.zoom_min, ZoomMin::Fixed(expected), "{body}");
+        assert!(
+            warnings.iter().any(|w| w.contains("zoom.min")),
+            "{body}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_zoom_min_unknown_name_or_nan_falls_back_to_fit_with_a_warning() {
+    for body in ["min = \"foo\"", "min = nan"] {
+        let (config, warnings) = zoom_toml(body);
+        assert_eq!(config.zoom_min, ZoomMin::Fit, "{body}");
+        assert!(
+            warnings.iter().any(|w| w.contains("zoom.min")),
+            "{body}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_zoom_min_of_another_type_fails_the_parse() {
+    assert!(Config::from_toml_collect("[zoom]\nmin = true\n").is_err());
+}
+
+#[test]
+fn toml_zoom_interact_min_a_fixed_floor_cannot_go_below_warns() {
+    for body in [
+        "interact_min = 0.3\nmin = 0.5",
+        "interact_min = 0.5\nmin = 0.5",
+    ] {
+        let (config, warnings) = zoom_toml(body);
+        assert!(
+            warnings.iter().any(|w| w.contains("never reached")),
+            "{body}: got {warnings:?}"
+        );
+        assert_eq!(config.zoom_min, ZoomMin::Fixed(0.5), "the floor is kept");
+    }
+}
+
+#[test]
+fn toml_zoom_interact_min_reachable_or_off_does_not_warn() {
+    for body in [
+        "min = 0.6",
+        "interact_min = 0\nmin = 0.5",
+        "interact_min = 0.3\nmin = \"fit\"",
+        "interact_min = 0.5\nmin = 0.25",
+    ] {
+        let (_, warnings) = zoom_toml(body);
+        assert!(warnings.is_empty(), "{body}: got {warnings:?}");
+    }
 }
 
 #[test]

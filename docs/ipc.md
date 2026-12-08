@@ -253,8 +253,9 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 `Size` is the one reply here that echoes a *request* rather than compositor
 state: on a set it reports the clamped size the client was asked for, which the
 client is free not to commit. Read it back with a bare `{"Resize":{}}` to see
-what the window actually has. Every other setter (`Camera`, `Zoom`, `Position`,
-`Opacity`, `Pin`) echoes state the compositor owns outright.
+what the window actually has. `Zoom` likewise echoes the clamped target the view
+animates to, not the zoom it has reached. Every other setter (`Camera`,
+`Position`, `Opacity`, `Pin`) echoes state the compositor owns outright.
 
 The `windows` array is the same shape driftwm writes to its [state file](#state-file),
 focused window first — but only while something is focused; with nothing focused

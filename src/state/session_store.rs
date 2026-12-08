@@ -76,6 +76,26 @@ impl CameraSeed {
             CameraSeed::Center { x, y } => driftwm::canvas::camera_for_center(x, y, zoom, logical),
         }
     }
+
+    /// As [`Self::resolve`] for a view saved at `saved_zoom` and shown at
+    /// `zoom` instead: the view's centre stays where it was.
+    pub fn resolve_rezoomed(
+        self,
+        saved_zoom: f64,
+        zoom: f64,
+        logical: Size<i32, Logical>,
+    ) -> Point<f64, Logical> {
+        match self {
+            CameraSeed::Camera(camera) if zoom != saved_zoom => {
+                let (w, h) = (logical.w as f64 / 2.0, logical.h as f64 / 2.0);
+                Point::from((
+                    camera.x + w / saved_zoom - w / zoom,
+                    camera.y + h / saved_zoom - h / zoom,
+                ))
+            }
+            _ => self.resolve(zoom, logical),
+        }
+    }
 }
 
 /// Runtime bookkeeping for the durable session store.
@@ -933,7 +953,7 @@ pub(crate) use driftwm::canvas::{CAMERA_LIMIT, POSITION_LIMIT};
 pub(crate) fn valid_camera_seed(camera: Point<f64, Logical>, zoom: f64) -> bool {
     within_window_range(camera.x, camera.y)
         && zoom.is_finite()
-        && (driftwm::canvas::MIN_ZOOM_FLOOR..=driftwm::canvas::MAX_ZOOM).contains(&zoom)
+        && (driftwm::canvas::MIN_ZOOM_FLOOR..=driftwm::canvas::ZOOM_MAX_LIMIT).contains(&zoom)
 }
 
 pub(crate) fn valid_canvas_point(x: f64, y: f64) -> bool {
@@ -1084,7 +1104,8 @@ mod tests {
         assert!(!valid_camera_seed(cam, -1.0));
         assert!(!valid_camera_seed(cam, f64::INFINITY));
         assert!(!valid_camera_seed(cam, f64::NAN));
-        assert!(!valid_camera_seed(cam, 1000.0), "beyond MAX_ZOOM");
+        assert!(valid_camera_seed(cam, 3.0), "magnified views restore");
+        assert!(!valid_camera_seed(cam, 1000.0), "beyond ZOOM_MAX_LIMIT");
         assert!(!valid_camera_seed(Point::from((f64::NAN, 0.0)), 1.0));
         assert!(!valid_camera_seed(Point::from((1e16, 0.0)), 1.0));
         assert!(!valid_camera_seed(Point::from((0.0, -1e16)), 1.0));

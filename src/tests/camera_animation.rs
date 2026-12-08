@@ -323,7 +323,7 @@ fn zoom_action_anchors_at_viewport_center() {
 }
 
 /// A `[zoom] step` below 1 makes zoom-out magnify, and the action still stops
-/// at `MAX_ZOOM`.
+/// at the default `max` of `NATIVE_ZOOM`.
 #[test]
 fn zoom_out_with_a_step_below_1_stops_at_the_max_zoom() {
     let mut f = Fixture::with_config(config("[zoom]\nstep = 0.5\n"));
@@ -337,7 +337,7 @@ fn zoom_out_with_a_step_below_1_stops_at_the_max_zoom() {
             .zoom_target()
             .expect("the action arms a zoom target");
         assert!(
-            target <= driftwm::canvas::MAX_ZOOM,
+            target <= driftwm::canvas::NATIVE_ZOOM,
             "press {press}: zoom target {target} is past the max zoom"
         );
         super::settle(&mut f);
@@ -1818,8 +1818,8 @@ fn a_touch_pinch_in_flight_goes_inert_once_fullscreen_locks_the_zoom() {
     f.state()
         .map_window(StageWindow::Client(window.clone()), (3000, 3000), true);
 
-    // A pinch-IN (fingers converging): `MAX_ZOOM` is 1.0 (the canvas's "actual
-    // pixels" ceiling), so a spreading pinch from zoom 1.0 clamps away to
+    // A pinch-IN (fingers converging): the default `max` is 1.0 (the canvas's
+    // "actual pixels"), so a spreading pinch from zoom 1.0 clamps away to
     // nothing — only a contraction can show a real, observable zoom change here.
     touch_down(&mut f, Point::from((300.0, 500.0)), 0);
     touch_down(&mut f, Point::from((900.0, 500.0)), 1);
@@ -1921,7 +1921,7 @@ fn arming_a_zoom_target_on_a_fullscreen_output_gets_cleared_not_ignored() {
     f.state().enter_fullscreen(&window, Some(output.clone()));
 
     // `zoom_to_anchored` arms targets without consulting fullscreen; only the
-    // eventual camera/zoom write is guarded. Zooming out since `MAX_ZOOM` is 1.0.
+    // eventual camera/zoom write is guarded. Zooming out since the default `max` is 1.0.
     f.state().zoom_to_anchored(0.5);
     assert!(
         f.state().zoom_target().is_some(),

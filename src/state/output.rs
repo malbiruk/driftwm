@@ -183,13 +183,27 @@ impl DriftWm {
         // output the retire above has just refreshed it.
         let held = self.unplugged_cameras.get(&output.name()).copied();
         if let Some((seed, saved_zoom)) = held.or_else(|| saved.get(&output.name()).copied()) {
-            let saved_cam = seed.resolve(saved_zoom, logical);
-            if super::session_store::valid_camera_seed(saved_cam, saved_zoom) {
+            // A zoom outside the configured range is clamped on the view's
+            // centre, not discarded; only one no config could allow is.
+            let zoom = if (driftwm::canvas::MIN_ZOOM_FLOOR..=driftwm::canvas::ZOOM_MAX_LIMIT)
+                .contains(&saved_zoom)
+            {
+                let lower = self
+                    .config
+                    .zoom_min
+                    .fixed_floor()
+                    .unwrap_or(driftwm::canvas::MIN_ZOOM_FLOOR);
+                saved_zoom.clamp(lower, self.config.zoom_max)
+            } else {
+                saved_zoom
+            };
+            let saved_cam = seed.resolve_rezoomed(saved_zoom, zoom, logical);
+            if super::session_store::valid_camera_seed(saved_cam, zoom) {
                 let mut os = output_state(output);
                 os.camera = saved_cam;
-                os.zoom = saved_zoom;
+                os.zoom = zoom;
                 tracing::info!(
-                    "output {}: restored camera ({:.1}, {:.1}) zoom {saved_zoom:.2}",
+                    "output {}: restored camera ({:.1}, {:.1}) zoom {zoom:.2}",
                     output.name(),
                     saved_cam.x,
                     saved_cam.y,

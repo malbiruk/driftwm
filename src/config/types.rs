@@ -919,6 +919,25 @@ impl RestoreWindows {
     }
 }
 
+/// How far out the view zooms: `[zoom] min`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ZoomMin {
+    /// `"fit"`: half the zoom that shows every window.
+    Fit,
+    /// A number: a fixed floor; 0 is no floor.
+    Fixed(f64),
+}
+
+impl ZoomMin {
+    /// The fixed floor if one is set, held above the hard floor.
+    pub fn fixed_floor(self) -> Option<f64> {
+        match self {
+            ZoomMin::Fit => None,
+            ZoomMin::Fixed(floor) => Some(floor.max(crate::canvas::MIN_ZOOM_FLOOR)),
+        }
+    }
+}
+
 /// Parsed window rule from config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {

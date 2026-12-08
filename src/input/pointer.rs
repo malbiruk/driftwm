@@ -24,7 +24,7 @@ use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
     PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
-use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
+use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
 use driftwm::window_ext::WindowExt;
 use smithay::reexports::wayland_server::Resource;
@@ -2078,7 +2078,7 @@ impl DriftWm {
                         let cur_zoom = self.zoom();
                         let base_zoom = self.zoom_target().unwrap_or(cur_zoom);
                         let target_zoom =
-                            (base_zoom * factor).clamp(self.min_zoom(), canvas::MAX_ZOOM);
+                            (base_zoom * factor).clamp(self.min_zoom(), self.config.zoom_max);
 
                         if target_zoom != base_zoom {
                             self.user_moved_camera();

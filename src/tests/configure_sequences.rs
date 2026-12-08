@@ -2177,8 +2177,8 @@ fn center_window_with_nothing_focused_restores_the_nearest_filled_windows_view()
     );
 }
 
-/// The restored zoom overrides `center-window`'s zoom reset. `MAX_ZOOM` is 1.0,
-/// so a window filled at zoom 0.5 is genuinely twice the usable width — snapping
+/// The restored zoom overrides `center-window`'s zoom reset. The default `max`
+/// is 1.0, so a window filled at zoom 0.5 is genuinely twice the usable width — snapping
 /// back to 1.0 would leave it overflowing the screen.
 #[test]
 fn center_window_restores_the_fill_zoom_instead_of_resetting_it() {
@@ -2217,10 +2217,48 @@ fn center_window_restores_the_fill_zoom_instead_of_resetting_it() {
     );
 }
 
-/// The `MAX_ZOOM + 1e-9` slack in the zoom reject. `viewport_bounds` is the
+/// A fill made while magnified is a range check on the zoom it was made at, so
+/// it restores under a `max` that allows that zoom.
+#[test]
+fn center_window_restores_a_fill_made_while_magnified() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+
+    let surface = map_settled(&mut f, id, "fill", (400, 300));
+    let window = window_by_app_id(&mut f, "fill").unwrap();
+
+    park_view(&mut f, Point::from((5000.0, 5000.0)), 3.0);
+    f.state().map_window(window.clone(), (5100, 5100), false);
+    f.state().toggle_fill_window(&window);
+    assert!(
+        f.state().stage.is_fill(&window),
+        "precondition: the fill ran"
+    );
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    let fill_camera = f.state().camera();
+
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    center_window_and_settle(&mut f, &window);
+
+    assert!(
+        (f.state().zoom() - 3.0).abs() < 1e-9,
+        "the fill zoom is restored: {}",
+        f.state().zoom()
+    );
+    let camera = f.state().camera();
+    assert!(
+        (camera.x - fill_camera.x).abs() < 1e-6 && (camera.y - fill_camera.y).abs() < 1e-6,
+        "and the camera with it: {camera:?} vs {fill_camera:?}"
+    );
+}
+
+/// The `max + 1e-9` slack in the zoom reject. `viewport_bounds` is the
 /// difference of two `screen_to_canvas` results, so from a camera that isn't a
 /// whole number the stored width comes out a fraction of an ulp shy of the
-/// usable width and the derived zoom lands just *past* `MAX_ZOOM`. Rejecting on
+/// usable width and the derived zoom lands just *past* `max`. Rejecting on
 /// that would make the restore fire or not depending on where the camera
 /// happened to be sitting when the fill ran.
 #[test]
@@ -2235,7 +2273,7 @@ fn a_fill_camera_off_the_integer_grid_still_restores() {
     let a = window_by_app_id(&mut f, "a").unwrap();
     let b = window_by_app_id(&mut f, "b").unwrap();
 
-    // Only the width feeds the `MAX_ZOOM` check, so the camera's y stays whole
+    // Only the width feeds the `max` check, so the camera's y stays whole
     // and the vertical framing exact.
     let fill_camera = Point::from((1000.008, -988.0));
     park_view(&mut f, fill_camera, 1.0);
@@ -2260,9 +2298,9 @@ fn a_fill_camera_off_the_integer_grid_still_restores() {
     let saved = f.state().stage.fill_saved(&a).unwrap();
     let stored_w = saved.viewport_bounds.x_high - saved.viewport_bounds.x_low;
     assert!(
-        1920.0 / stored_w > driftwm::canvas::MAX_ZOOM,
+        1920.0 / stored_w > driftwm::canvas::NATIVE_ZOOM,
         "precondition: the fractional camera pushed the derived zoom past \
-         MAX_ZOOM — stored width {stored_w}"
+         the default `max` — stored width {stored_w}"
     );
 
     park_view(&mut f, Point::from((4000.0, -3000.0)), 1.0);
@@ -2271,7 +2309,7 @@ fn a_fill_camera_off_the_integer_grid_still_restores() {
     let camera = f.state().camera();
     assert!(
         (camera.x - fill_camera.x).abs() < 1e-6 && (camera.y - fill_camera.y).abs() < 1e-6,
-        "a sub-ulp overshoot past MAX_ZOOM still restores: {camera:?} vs {fill_camera:?}"
+        "a sub-ulp overshoot past the default `max` still restores: {camera:?} vs {fill_camera:?}"
     );
     let zoom = f.state().zoom();
     assert!((zoom - 1.0).abs() < 1e-9);

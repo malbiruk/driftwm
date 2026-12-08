@@ -221,6 +221,21 @@ pub(super) struct ZoomConfig {
     pub trackpad_speed: Option<f64>,
     pub mouse_speed: Option<f64>,
     pub interact_min: Option<f64>,
+    pub max: Option<f64>,
+    pub min: Option<ZoomMinFile>,
+}
+
+/// `[zoom] min`: a fixed floor as a number, or the name of the dynamic one.
+///
+/// ```toml
+/// min = 0.25    # fixed floor
+/// min = "fit"   # half of zoom-to-fit
+/// ```
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum ZoomMinFile {
+    Number(f64),
+    Name(String),
 }
 
 #[derive(Serialize, Deserialize, Default)]

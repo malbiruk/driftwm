@@ -150,7 +150,7 @@ fn snap_zoom_exactly_at_boundary() {
 fn zoom_to_fit_single_small_window() {
     // 200x200 window in 1920x1080 viewport, 100 viewport-px padding
     // avail = 1720x880 → zoom_x = 1720/200 = 8.6, zoom_y = 880/200 = 4.4
-    // min = 4.4, clamped to MAX_ZOOM (1.0)
+    // min = 4.4, clamped to NATIVE_ZOOM (1.0)
     let bbox = Rectangle::<f64, Logical>::new((0.0, 0.0).into(), (200.0, 200.0).into());
     let viewport = Size::<i32, Logical>::from((1920, 1080));
     assert_eq!(zoom_to_fit(bbox, viewport, 100.0), 1.0);

@@ -474,14 +474,14 @@ impl DriftWm {
                 }
             }
             Action::ZoomIn => {
-                let new_zoom =
-                    (self.zoom() * self.config.zoom_step).clamp(self.min_zoom(), canvas::MAX_ZOOM);
+                let new_zoom = (self.zoom() * self.config.zoom_step)
+                    .clamp(self.min_zoom(), self.config.zoom_max);
                 let new_zoom = canvas::snap_zoom(new_zoom);
                 self.zoom_to_anchored(new_zoom);
             }
             Action::ZoomOut => {
-                let new_zoom =
-                    (self.zoom() / self.config.zoom_step).clamp(self.min_zoom(), canvas::MAX_ZOOM);
+                let new_zoom = (self.zoom() / self.config.zoom_step)
+                    .clamp(self.min_zoom(), self.config.zoom_max);
                 let new_zoom = canvas::snap_zoom(new_zoom);
                 self.zoom_to_anchored(new_zoom);
             }
@@ -870,7 +870,12 @@ impl DriftWm {
         self.user_moved_camera();
         let usable = self.get_usable_area();
         let vc = self.usable_center_screen();
-        let fit_zoom = canvas::zoom_to_fit(bbox, usable.size, self.config.zoom_fit_padding);
+        let mut fit_zoom = canvas::zoom_to_fit(bbox, usable.size, self.config.zoom_fit_padding);
+        // A fixed floor wins over showing everything: input could not go below
+        // it, so a view under it would jump back in at the next zoom-out.
+        if let Some(floor) = self.config.zoom_min.fixed_floor() {
+            fit_zoom = fit_zoom.max(floor);
+        }
         let bbox_cx = bbox.loc.x + bbox.size.w / 2.0;
         let bbox_cy = bbox.loc.y + bbox.size.h / 2.0;
         let new_camera: Point<f64, smithay::utils::Logical> =

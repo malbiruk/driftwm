@@ -12,12 +12,12 @@ use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
     BackendFileConfig, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
     OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile, WidgetFile,
-    WindowRuleFile,
+    WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
     BackendConfig, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement, FontWeight,
     HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings, OutputPosition, PassList,
-    Pattern, RestoreWindows, TitleAlign, WidgetKind, WindowRule,
+    Pattern, RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
 
 /// How actionable a config warning is. The error bar has room for one message,
@@ -42,6 +42,12 @@ fn push_warn(errors: &mut Warnings, severity: Severity, msg: String) {
 /// opposed to one it auto-clamped; see [`Severity`].
 pub(super) fn collect_warn(errors: &mut Warnings, msg: String) {
     push_warn(errors, Severity::Rejected, msg);
+}
+
+/// Warn about a value the compositor kept as written but that can never take
+/// effect; see [`Severity`].
+pub(super) fn corrected_warn(errors: &mut Warnings, msg: String) {
+    push_warn(errors, Severity::Corrected, msg);
 }
 
 /// Clamp into `[min, max]`, warning when out of range so invalid numeric
@@ -606,6 +612,16 @@ pub(super) fn parse_window_rule(
         output: r.output,
         layer_order: r.layer_order,
     })
+}
+
+/// The floor a `zoom.min` value names, or the unknown name back for the caller
+/// to warn about.
+pub(super) fn parse_zoom_min(raw: ZoomMinFile) -> Result<ZoomMin, String> {
+    match raw {
+        ZoomMinFile::Number(n) => Ok(ZoomMin::Fixed(n)),
+        ZoomMinFile::Name(name) if name == "fit" => Ok(ZoomMin::Fit),
+        ZoomMinFile::Name(name) => Err(name),
+    }
 }
 
 /// The mode a `restore_windows` value names, or the unknown name back for the

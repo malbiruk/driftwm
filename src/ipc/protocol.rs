@@ -24,8 +24,7 @@ pub enum WindowSelector {
 pub enum Request {
     /// Coordinates are the viewport center, Y-up.
     Camera(Option<(f64, f64)>),
-    /// Set value is clamped to the supported range (out to fit-all, in to native
-    /// — no magnification).
+    /// Set value is clamped to the `[zoom]` range.
     Zoom(Option<f64>),
     /// `short` reports the configured `input.keyboard.layout` code for the active
     /// group (e.g. `ru`) instead of the full XKB display name (e.g. `Russian`).

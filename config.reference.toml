@@ -220,6 +220,15 @@
                               # another monitor (0 = none)
 
 [zoom]
+# min = "fit"                 # how far out the view zooms. "fit": half the
+                              # zoom that shows every window. A number is a
+                              # fixed floor instead (0.25 = 25%, at most 1).
+                              # 0 = no floor.
+# max = 1.0                   # how far in. 1.0 = windows at their own size, no
+                              # magnification; 4.0 = 400% (at most 64). Zooming
+                              # stops at 1.0 on the way through: one pinch,
+                              # wheel spin or held key ends there, the next one
+                              # goes on.
 # step = 1.1                  # multiplier per keypress (1.1 = 10% per press)
 # trackpad_speed = 1.0        # trackpad pinch-zoom multiplier (1.0 = direct, 0 = off)
 # mouse_speed = 1.0           # mouse-wheel zoom multiplier (1.0 = direct, 0 = off)
@@ -230,9 +239,10 @@
                               # for focus
 # interact_min = 0.5          # zoom below which canvas windows take no
                               # pointer input: a left click navigates to the
-                              # window, a drag moves it. 0 disables. The zoom
-                              # floor is half of zoom-to-fit, so a low value
-                              # may never be reached.
+                              # window, a drag moves it. 0 disables. A value
+                              # at or below the zoom floor is never reached;
+                              # with min = "fit" that floor is half of
+                              # zoom-to-fit.
 
 [snap]
 # enabled = true               # snap windows together while dragging
