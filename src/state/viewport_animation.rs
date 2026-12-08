@@ -613,12 +613,16 @@ impl DriftWm {
         // camera, and the flight would never arrive. Each step lands between
         // the camera and the target, so one that moved nothing is as close as
         // the flight gets.
-        let new_camera = if dx * dx + dy * dy < 0.25 || (factor > 0.0 && stepped == old_camera) {
-            output_state(output).camera_target = None;
-            target
-        } else {
-            stepped
-        };
+        // Above 1 the landing is judged in screen px: half a canvas px is a
+        // visible jump there.
+        let z = output_state(output).zoom.max(1.0);
+        let new_camera =
+            if (dx * dx + dy * dy) * z * z < 0.25 || (factor > 0.0 && stepped == old_camera) {
+                output_state(output).camera_target = None;
+                target
+            } else {
+                stepped
+            };
         self.set_camera_on(output, new_camera);
 
         if is_active {
@@ -688,7 +692,7 @@ impl DriftWm {
                 let next_dx = anchor.canvas.x - (os.camera.x + anchor.screen.x / cur_zoom);
                 let next_dy = anchor.canvas.y - (os.camera.y + anchor.screen.y / cur_zoom);
                 let stalled = factor > 0.0 && next_dx * next_dx + next_dy * next_dy >= center_d2;
-                if zoom_close && (center_d2 < 0.25 || stalled) {
+                if zoom_close && (center_d2 * cur_zoom.max(1.0).powi(2) < 0.25 || stalled) {
                     // Finish both coordinates together to avoid a camera-only tail.
                     let final_camera = Point::from((
                         anchor.canvas.x - anchor.screen.x / cur_zoom,

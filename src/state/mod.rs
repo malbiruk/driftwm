@@ -608,6 +608,9 @@ pub struct OutputState {
     /// membership places the output at. Written only by `output_connected`
     /// and `update_output_from_camera`.
     pub synced_camera: CanvasLoc,
+    /// The zoom pinned windows' canvas positions were last synced at: their
+    /// canvas position depends on it as much as on the camera.
+    pub synced_zoom: f64,
     /// Physical arrangement in layout space: (0,0) for single output,
     /// from config for multi-monitor.
     pub layout_position: Point<i32, Logical>,
@@ -660,6 +663,7 @@ pub fn init_output_state(
             edge_pan_delay: None,
             last_rendered_camera: Point::from((f64::NAN, f64::NAN)),
             synced_camera: CanvasLoc::default(),
+            synced_zoom: 1.0,
             layout_position,
             home_return: None,
             fullscreen_return: None,

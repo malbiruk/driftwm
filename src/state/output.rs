@@ -237,6 +237,7 @@ impl DriftWm {
         let effective_camera = {
             let mut os = output_state(output);
             os.synced_camera = CanvasLoc::rounded(os.camera);
+            os.synced_zoom = os.zoom;
             os.camera
         };
         self.space
@@ -571,10 +572,11 @@ impl DriftWm {
             let camera = {
                 let mut os = output_state(&output);
                 let synced = CanvasLoc::rounded(os.camera);
-                if !has_geometry || os.synced_camera != synced {
+                if !has_geometry || os.synced_camera != synced || os.synced_zoom != os.zoom {
                     changed = true;
                 }
                 os.synced_camera = synced;
+                os.synced_zoom = os.zoom;
                 os.camera
             };
             self.space.map_output(&output, camera.to_i32_round());
@@ -624,6 +626,7 @@ mod tests {
             edge_pan_delay: None,
             last_rendered_camera: Point::from(camera),
             synced_camera: CanvasLoc::default(),
+            synced_zoom: 1.0,
             layout_position: Point::from(layout_position),
             home_return: None,
             fullscreen_return: None,

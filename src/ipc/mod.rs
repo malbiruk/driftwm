@@ -1365,11 +1365,29 @@ fn screenshot_target_rect(
                 if !crate::state::within_window_range(canvas_x, canvas_y) {
                     return Err("region lies past the canvas range".to_string());
                 }
-                let loc = CanvasLoc::rounded(Point::from((canvas_x, canvas_y)));
-                let size = Size::<i32, Logical>::from((
-                    (w as f64 / zoom).round() as i32,
-                    (h as f64 / zoom).round() as i32,
-                ));
+                // Above 1 the region is the smallest whole-px one holding the
+                // selection: rounding could miss its edges by half a zoom step
+                // and empty a small one.
+                let (loc, size) = if zoom > 1.0 {
+                    let far_x = canvas_x + w as f64 / zoom;
+                    let far_y = canvas_y + h as f64 / zoom;
+                    let loc = CanvasLoc::rounded(Point::from((canvas_x.floor(), canvas_y.floor())));
+                    (
+                        loc,
+                        Size::<i32, Logical>::from((
+                            (far_x.ceil() - canvas_x.floor()) as i32,
+                            (far_y.ceil() - canvas_y.floor()) as i32,
+                        )),
+                    )
+                } else {
+                    (
+                        CanvasLoc::rounded(Point::from((canvas_x, canvas_y))),
+                        Size::<i32, Logical>::from((
+                            (w as f64 / zoom).round() as i32,
+                            (h as f64 / zoom).round() as i32,
+                        )),
+                    )
+                };
                 Ok((CanvasRect::new(loc, size).to_f64(), None))
             } else {
                 let size = Size::<i32, Logical>::from((w, h));

@@ -85,9 +85,11 @@ impl PointerGrab<DriftWm> for PanGrab {
         // whatever animation is running.
         // Far out the cursor's canvas position rounds twice between two reads
         // (this grab's re-place and the warp), half a grid step each, so at a
-        // zoom of at most 1 up to one step in screen px; in range that stays
-        // below WARP_NOISE.
-        let noise = |now: f64, before: f64| WARP_NOISE.max(grid_step(now.abs().max(before.abs())));
+        // zoom of at most 1 up to one step in screen px (above 1 it is `zoom`
+        // times that); in range that stays below WARP_NOISE.
+        let noise = |now: f64, before: f64| {
+            WARP_NOISE.max(grid_step(now.abs().max(before.abs())) * zoom.max(1.0))
+        };
         let held_still = screen_delta.x.abs()
             < noise(event.location.x, self.last_clamped_location.x)
             && screen_delta.y.abs() < noise(event.location.y, self.last_clamped_location.y);
