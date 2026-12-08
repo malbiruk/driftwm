@@ -185,12 +185,14 @@ fn padded_rect(win_rect: Rectangle<i32, Physical>, pad: i32) -> Rectangle<i32, P
 
 /// What a captured mask is only valid for. The mask is the window's alpha
 /// shape rasterized at the live on-screen extent, so it goes stale on anything
-/// that moves that shape — geometry, the extent itself (i.e. zoom), the part
-/// of the window a magnified request is clipped to, and the client's blur
-/// region, which lives in the mask and nowhere else.
+/// that moves that shape — geometry, the extent itself, the window's whole
+/// on-screen size (i.e. zoom: a clipped extent can stay one size through it),
+/// the part of the window a magnified request is clipped to, and the client's
+/// blur region, which lives in the mask and nowhere else.
 pub struct MaskStamp {
     geometry_generation: u64,
     live: Size<i32, Physical>,
+    full: Size<i32, Physical>,
     clip_offset: Point<i32, Physical>,
     regions: Option<Vec<Rectangle<i32, Physical>>>,
 }
@@ -200,11 +202,13 @@ impl MaskStamp {
         &self,
         geometry_generation: u64,
         live: Size<i32, Physical>,
+        full: Size<i32, Physical>,
         clip_offset: Point<i32, Physical>,
         regions: Option<&[Rectangle<i32, Physical>]>,
     ) -> bool {
         self.geometry_generation == geometry_generation
             && self.live == live
+            && self.full == full
             && self.clip_offset == clip_offset
             && self.regions.as_deref() == regions
     }
@@ -1012,6 +1016,9 @@ pub(crate) struct BlurRequestData {
     /// Empty list = client opted out (handled at the trigger site, never
     /// constructed here).
     pub region_rects: Option<Arc<Vec<Rectangle<i32, Physical>>>>,
+    /// The size of the window's full on-screen rect: `screen_rect`'s own unless
+    /// [`Self::clipped_to_output`] cut it down.
+    pub full_size: Size<i32, Physical>,
     /// Where `screen_rect` starts inside the window's full on-screen rect:
     /// zero unless [`Self::clipped_to_output`] cut it down.
     pub clip_offset: Point<i32, Physical>,
@@ -1825,9 +1832,9 @@ pub(crate) fn process_blur_requests(
         let regions = req.region_rects.as_deref().map(|v| v.as_slice());
         let mask_stale = mask_forced[i]
             || state.render.blur_cache.get(&key).is_none_or(|c| {
-                c.mask_stamp
-                    .as_ref()
-                    .is_none_or(|s| !s.matches(geom_gen, win_size, req.clip_offset, regions))
+                c.mask_stamp.as_ref().is_none_or(|s| {
+                    !s.matches(geom_gen, win_size, req.full_size, req.clip_offset, regions)
+                })
             });
 
         let (surf_start, surf_end) = surface_ranges[i];
@@ -1929,6 +1936,7 @@ pub(crate) fn process_blur_requests(
             cache.mask_stamp = Some(MaskStamp {
                 geometry_generation: geom_gen,
                 live: win_size,
+                full: req.full_size,
                 clip_offset: req.clip_offset,
                 regions: regions.map(|r| r.to_vec()),
             });
@@ -2657,6 +2665,7 @@ mod tests {
         MaskStamp {
             geometry_generation: 7,
             live: (400, 300).into(),
+            full: (400, 300).into(),
             clip_offset: Point::default(),
             regions: None,
         }
@@ -2664,12 +2673,14 @@ mod tests {
 
     #[test]
     fn an_unchanged_mask_is_reused() {
-        assert!(captured_mask().matches(7, (400, 300).into(), Point::default(), None));
+        let size = (400, 300).into();
+        assert!(captured_mask().matches(7, size, size, Point::default(), None));
     }
 
     #[test]
     fn a_geometry_change_restages_the_mask() {
-        assert!(!captured_mask().matches(8, (400, 300).into(), Point::default(), None));
+        let size = (400, 300).into();
+        assert!(!captured_mask().matches(8, size, size, Point::default(), None));
     }
 
     /// Zoom moves the live extent without touching the geometry generation, and
@@ -2678,7 +2689,8 @@ mod tests {
     /// texture updates — an alpha multiply misaligned by the zoom step.
     #[test]
     fn a_zoom_step_inside_one_allocation_restages_the_mask() {
-        assert!(!captured_mask().matches(7, (399, 300).into(), Point::default(), None));
+        let size = (399, 300).into();
+        assert!(!captured_mask().matches(7, size, size, Point::default(), None));
     }
 
     /// A client can change its blur region without moving or resizing. The
@@ -2691,11 +2703,12 @@ mod tests {
         };
         let live = (400, 300).into();
 
-        assert!(stamp.matches(7, live, Point::default(), Some(&[rect(0, 0, 100, 100)])));
-        assert!(!stamp.matches(7, live, Point::default(), Some(&[rect(0, 0, 100, 200)])));
-        assert!(!stamp.matches(7, live, Point::default(), Some(&[])));
-        assert!(!stamp.matches(7, live, Point::default(), None));
-        assert!(!captured_mask().matches(7, live, Point::default(), Some(&[rect(0, 0, 100, 100)])));
+        let at = Point::default();
+        assert!(stamp.matches(7, live, live, at, Some(&[rect(0, 0, 100, 100)])));
+        assert!(!stamp.matches(7, live, live, at, Some(&[rect(0, 0, 100, 200)])));
+        assert!(!stamp.matches(7, live, live, at, Some(&[])));
+        assert!(!stamp.matches(7, live, live, at, None));
+        assert!(!captured_mask().matches(7, live, live, at, Some(&[rect(0, 0, 100, 100)])));
     }
 
     /// The same mask captured for another part of a clipped window is a
@@ -2704,7 +2717,30 @@ mod tests {
     #[test]
     fn a_clip_moved_inside_the_window_restages_the_mask() {
         let live = (400, 300).into();
-        assert!(!captured_mask().matches(7, live, Point::from((64, 0)), None));
+        assert!(!captured_mask().matches(7, live, live, Point::from((64, 0)), None));
+    }
+
+    /// A magnified window whose top-left edge is inside its clip keeps its clip
+    /// where it is and one size through a zoom anchored on that edge, while the
+    /// window and its rounded corners grow under it.
+    #[test]
+    fn a_zoom_that_keeps_the_clipped_extent_restages_the_mask() {
+        let clip = Size::from((1600, 1200));
+        let stamp = MaskStamp {
+            live: clip,
+            full: (2400, 1600).into(),
+            ..captured_mask()
+        };
+        assert!(stamp.matches(7, clip, (2400, 1600).into(), Point::default(), None));
+        assert!(!stamp.matches(7, clip, (3600, 2400).into(), Point::default(), None));
+    }
+
+    #[test]
+    fn a_clipped_request_keeps_its_windows_full_size() {
+        let full = rect(40, 40, 3600, 2400);
+        let req = clipped(full).unwrap();
+        assert_ne!(req.screen_rect.size, full.size, "test setup bug: clipped");
+        assert_eq!(req.full_size, full.size);
     }
 
     const OUTPUT: (i32, i32) = (1600, 1200);
@@ -2721,6 +2757,7 @@ mod tests {
             trailing_chrome: 0,
             layer: BlurLayer::Normal,
             region_rects: regions.map(Arc::new),
+            full_size: full.size,
             clip_offset: Point::default(),
         }
     }

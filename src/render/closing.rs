@@ -389,7 +389,10 @@ pub(crate) fn resize_crossfade(
         // Nothing to clip: `flatten`'s second pass would copy the first at full
         // size for no effect, so bake straight into the geometry rect instead and
         // spare a 4K-sized offscreen (a bare fullscreen bake is the common case).
-        None => bake_content(renderer, pixels, geometry, flatten_scale)?,
+        None => {
+            let max = max_texture_size(renderer);
+            bake_content(renderer, pixels, geometry, flatten_scale, max)?
+        }
         Some(clip) => {
             let chrome = CloseChrome {
                 geometry,
@@ -544,17 +547,17 @@ fn fitting_scale(size: Size<f64, Logical>, flatten_scale: f64, max: i32) -> f64 
 }
 
 /// Rasterize the captured content textures into one offscreen covering exactly
-/// `bounds` (surface-origin-local). Surfaces overhanging `bounds` are cropped by
-/// the framebuffer, which is how the live corner clip discards a CSD client's
-/// own shadow outside geometry.
+/// `bounds` (surface-origin-local), at most `max_texture` texels a side.
+/// Surfaces overhanging `bounds` are cropped by the framebuffer, which is how
+/// the live corner clip discards a CSD client's own shadow outside geometry.
 fn bake_content(
     renderer: &mut GlesRenderer,
     pixels: &ClosePixels,
     bounds: Rectangle<f64, Logical>,
     flatten_scale: f64,
+    max_texture: i32,
 ) -> Option<(TextureBuffer<GlesTexture>, Size<i32, Physical>)> {
-    let max = max_texture_size(renderer);
-    let flatten_scale = fitting_scale(bounds.size, flatten_scale, max);
+    let flatten_scale = fitting_scale(bounds.size, flatten_scale, max_texture);
     let scale = Scale::from(flatten_scale);
     let phys_size = phys_size_of(bounds, flatten_scale);
     if phys_size.w <= 0 || phys_size.h <= 0 {
@@ -602,8 +605,9 @@ fn flatten(
     flatten_scale: f64,
     chrome: Option<&CloseChrome<'_>>,
 ) -> Option<Baked> {
+    let max = max_texture_size(renderer);
     let Some(chrome) = chrome else {
-        let (buffer, texels) = bake_content(renderer, pixels, pixels.bounds, flatten_scale)?;
+        let (buffer, texels) = bake_content(renderer, pixels, pixels.bounds, flatten_scale, max)?;
         return Some((buffer, pixels.bounds, texels));
     };
 
@@ -646,7 +650,6 @@ fn flatten(
     };
     // The border's reach grows a little as the scale drops, so fitting the
     // bounds can take another round at the lowered scale.
-    let max = max_texture_size(renderer);
     let mut flatten_scale = flatten_scale;
     let (shadow_element, border_element, bounds) = loop {
         let parts = chrome_at(Scale::from(flatten_scale));
@@ -662,7 +665,7 @@ fn flatten(
     // clip shader's buffer-UV → geometry mapping is the identity below. It lies
     // inside `bounds`, so it fits at this scale too.
     let (content_buffer, content_phys) =
-        bake_content(renderer, pixels, content_rect, flatten_scale)?;
+        bake_content(renderer, pixels, content_rect, flatten_scale, max)?;
 
     let phys_size = phys_size_of(bounds, flatten_scale);
     if phys_size.w <= 0 || phys_size.h <= 0 {

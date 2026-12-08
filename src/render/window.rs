@@ -13,9 +13,10 @@ use smithay::desktop::{PopupManager, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 
 use super::chrome::{WindowChrome, barred_inner, push_border_and_shadow, push_title_bar};
+use super::elements::corner_round_rect;
 use super::{
-    OutputRenderElements, WindowRenderAnimation, nudge_run, push_corner_clipped_elements,
-    push_plain_elements, zoom_pixel_offset,
+    OutputRenderElements, WindowRenderAnimation, nudge_run, painted_rect,
+    push_corner_clipped_elements, push_plain_elements, zoom_pixel_offset,
 };
 use crate::state::RenderCache;
 
@@ -40,6 +41,10 @@ pub(super) struct WindowRun {
     pub start: usize,
     pub head: usize,
     pub trailing: usize,
+    /// The output px the window's content shows in, offset as the run is: the
+    /// bar band and body under a title bar, the corner clip, or the client's
+    /// geometry inside its surface where nothing clips it.
+    pub shown: Rectangle<i32, Physical>,
 }
 
 /// Push `window`'s whole run into `target`. `title_bar` is the window's
@@ -119,12 +124,13 @@ pub(super) fn push_window(
     // A client-decorated window that can't be clipped keeps its own shadow,
     // which ours would only double up. A barred window's frame hangs off its
     // surface origin, a client-decorated one's off its geometry.
-    let trailing = if chrome.drawn().ssd_bar || clipped {
-        let inner = if chrome.drawn().ssd_bar {
-            barred_inner(place.render_loc, geo.size, chrome.bar(), place.scale)
-        } else {
-            geometry
-        };
+    let framed = chrome.drawn().ssd_bar || clipped;
+    let inner = if chrome.drawn().ssd_bar {
+        barred_inner(place.render_loc, geo.size, chrome.bar(), place.scale)
+    } else {
+        geometry
+    };
+    let trailing = if framed {
         push_border_and_shadow(
             target,
             render,
@@ -145,14 +151,26 @@ pub(super) fn push_window(
     if let Some(overlay) = overlay {
         target.insert(overlay_at, overlay);
     }
-    nudge_run(
-        &mut target[start..],
-        zoom_pixel_offset(place.render_loc, place.scale, place.zoom),
-    );
+    let nudge = zoom_pixel_offset(place.render_loc, place.scale, place.zoom);
+    nudge_run(&mut target[start..], nudge);
+    let shown = if framed {
+        painted_rect(inner, place.scale).to_f64()
+    } else {
+        // The client draws its geometry inside a surface placed on the whole
+        // pre-zoom px, so at a fractional scale it can sit a px off where the
+        // geometry alone rounds to.
+        Rectangle::new(
+            loc_phys.to_f64() + geo.loc.to_f64().to_physical(place.scale),
+            geo.size.to_f64().to_physical(place.scale),
+        )
+    };
+    let mut shown = corner_round_rect(shown, Scale::from(place.zoom));
+    shown.loc += nudge;
     WindowRun {
         start,
         head: target.len() - start - trailing,
         trailing,
+        shown,
     }
 }
 

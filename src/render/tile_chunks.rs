@@ -876,7 +876,7 @@ pub fn chunk_render_elements(
     let canvas_h = (viewport.size.h as i32).max(1);
     // At the rounded camera, where `tile_bg.glsl`'s exact `u_camera` mapping
     // assumes it sits, whichever whole px the viewport starts at.
-    let fallback_area = Rectangle::new(relative(camera_whole), Size::from((canvas_w, canvas_h)));
+    let fallback_area = Rectangle::from_size(Size::from((canvas_w, canvas_h)));
     let fallback_opaque = vec![fallback_area];
     let period = tile_camera_period(f64::from(image_dims.0), f64::from(image_dims.1));
     let fallback_uniforms = vec![

@@ -499,3 +499,149 @@ fn magnified_background_chunks_meet_edge_to_edge_at_a_fractional_scale() {
     }
     assert!(far_edges > 0, "test setup bug: a chunk ends in view");
 }
+
+/// A tiled pyramidal RGB TIFF at `path`, one page per `(width, height)` in
+/// `levels`, cut into 256 px tiles as a pyramid tool writes them.
+fn write_tiled_pyramid(path: &std::path::Path, levels: &[(u32, u32)]) {
+    use tiff::encoder::TiffEncoder;
+    use tiff::tags::Tag;
+    const TILE: u32 = 256;
+    let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut encoder = TiffEncoder::new(file).unwrap();
+    let tile = vec![0x80u8; (TILE * TILE * 3) as usize];
+    for &(w, h) in levels {
+        let tiles = w.div_ceil(TILE) * h.div_ceil(TILE);
+        let mut page = encoder.image_directory().unwrap();
+        let offsets: Vec<u32> = (0..tiles)
+            .map(|_| page.write_data(&tile[..]).unwrap() as u32)
+            .collect();
+        let counts = vec![tile.len() as u32; tiles as usize];
+        page.write_tag(Tag::ImageWidth, w).unwrap();
+        page.write_tag(Tag::ImageLength, h).unwrap();
+        page.write_tag(Tag::BitsPerSample, &[8u16, 8, 8][..])
+            .unwrap();
+        page.write_tag(Tag::Compression, 1u16).unwrap();
+        page.write_tag(Tag::PhotometricInterpretation, 2u16)
+            .unwrap();
+        page.write_tag(Tag::SamplesPerPixel, 3u16).unwrap();
+        page.write_tag(Tag::TileWidth, TILE).unwrap();
+        page.write_tag(Tag::TileLength, TILE).unwrap();
+        page.write_tag(Tag::TileOffsets, &offsets[..]).unwrap();
+        page.write_tag(Tag::TileByteCounts, &counts[..]).unwrap();
+        page.finish().unwrap();
+    }
+}
+
+/// The pyramid's finest page is wider than the coarsest one a frame decodes
+/// whole, so the view draws it as 1024 px chunks of tiles. Centred on the
+/// canvas origin and repeating, it has a chunk edge at x = -128 and a repeat
+/// edge at y = 128.
+const PYRAMID: [(u32, u32); 2] = [(4352, 256), (2176, 128)];
+const PYRAMID_CORNER: (f64, f64) = (-128.0, 128.0);
+
+/// The rects of the image chunks a frame at zoom 4 draws around
+/// [`PYRAMID_CORNER`], once their tiles have decoded.
+fn image_chunk_rects(dir: &TempDir, scale: f64) -> Option<Vec<Rectangle<i32, Physical>>> {
+    let image = dir.path().join("pyramid.tif");
+    if !image.exists() {
+        write_tiled_pyramid(&image, &PYRAMID);
+    }
+    let toml = format!(
+        "[background]\n\
+         type = \"tile\"\n\
+         path = \"{}\"\n\
+         \n\
+         [zoom]\n\
+         max = 4\n",
+        image.display()
+    );
+    let mut scene = Scene::new(&toml, (400, 300), scale)?;
+    scene.view(
+        (
+            PYRAMID_CORNER.0 + CHUNK_CAMERA.0,
+            PYRAMID_CORNER.1 + CHUNK_CAMERA.1,
+        ),
+        4.0,
+    );
+    let output = Rectangle::from_size(Size::from(scene.physical));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let rects: Vec<_> = scene
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                OutputRenderElements::TileBgChunk(chunk) => {
+                    Some(chunk.geometry(Scale::from(scale)))
+                }
+                _ => None,
+            })
+            // The plane the chunks are drawn over spans the whole output.
+            .filter(|r| !r.contains_rect(output))
+            .collect();
+        let loading =
+            scene.f.state().render.cached_tile_chunks[&scene.output.name()].has_pending_loads();
+        if rects.len() == 4 && !loading {
+            return Some(rects);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "test setup bug: the four chunks around the corner decode, {} so far",
+            rects.len()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Image chunks place each corner on its own: at every scale the four chunks
+/// around the corner meet at one column and one row of px, within a px of
+/// where the camera puts them, though at 1.2 a chunk is 1228.8 physical px
+/// across.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn magnified_image_chunks_meet_within_a_px_of_their_corner() {
+    let _gl = gl::lock();
+    let dir = TempDir::new();
+    for scale in [2.0, 1.5, 1.2] {
+        let Some(rects) = image_chunk_rects(&dir, scale) else {
+            return;
+        };
+        let physical = (
+            (400.0 * scale).round() as i32,
+            (300.0 * scale).round() as i32,
+        );
+        let exact = (-CHUNK_CAMERA.0 * scale * 4.0, -CHUNK_CAMERA.1 * scale * 4.0);
+        let in_view = |edges: Vec<i32>, side: i32| {
+            let mut edges: Vec<i32> = edges
+                .into_iter()
+                .filter(|e| (1..side).contains(e))
+                .collect();
+            edges.sort_unstable();
+            edges.dedup();
+            edges
+        };
+        let xs = in_view(
+            rects
+                .iter()
+                .flat_map(|r| [r.loc.x, r.loc.x + r.size.w])
+                .collect(),
+            physical.0,
+        );
+        let ys = in_view(
+            rects
+                .iter()
+                .flat_map(|r| [r.loc.y, r.loc.y + r.size.h])
+                .collect(),
+            physical.1,
+        );
+        assert!(
+            xs.len() == 1 && (f64::from(xs[0]) - exact.0).abs() <= 1.0,
+            "scale {scale}: the chunks meet at x {xs:?}, exactly {}",
+            exact.0
+        );
+        assert!(
+            ys.len() == 1 && (f64::from(ys[0]) - exact.1).abs() <= 1.0,
+            "scale {scale}: the chunks meet at y {ys:?}, exactly {}",
+            exact.1
+        );
+    }
+}

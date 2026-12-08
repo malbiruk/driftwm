@@ -1001,22 +1001,9 @@ pub fn compose_frame(
 
         if wants_blur && run.head > 0 {
             let screen_rect = if zoom > 1.0 {
-                // Magnified, the frost takes the window's own pre-zoom rect
-                // through the zoom and the run's device-px offset, as the
-                // content does: the zoomed logical rect lands up to `zoom` px
-                // off the window.
-                let inner = if has_ssd {
-                    chrome::barred_inner(render_loc, geom_size, chrome.bar(), scale)
-                } else {
-                    let geo = window.geometry();
-                    Rectangle::new(render_loc + geo.loc.to_f64(), geom_size.to_f64())
-                };
-                let mut rect = elements::corner_round_rect(
-                    painted_rect(inner, scale).to_f64(),
-                    Scale::from(zoom),
-                );
-                rect.loc += zoom_pixel_offset(render_loc, scale, zoom);
-                rect
+                // Magnified, the frost covers what the run shows: the zoomed
+                // logical rect lands up to `zoom` px off the window.
+                run.shown
             } else {
                 let screen_loc: Point<i32, Logical> =
                     Point::from(((render_loc.x * zoom) as i32, (render_loc.y * zoom) as i32));
@@ -1118,6 +1105,7 @@ pub fn compose_frame(
                         BlurLayer::Normal
                     },
                     region_rects,
+                    full_size: screen_rect.size,
                     clip_offset: Point::default(),
                 };
                 // Magnified, the full rect outgrows the output by the zoom. At

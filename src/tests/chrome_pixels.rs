@@ -730,13 +730,17 @@ fn assert_no_seams_at(
         return;
     };
     scene.view(camera, zoom);
-    let frame = scene.frame();
-    let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
-    // A quarter in, clear of the centred label.
+    assert_seamless_through_the_body(&scene.frame());
+}
+
+/// [`assert_seamless`] along a row and a column through the bar-coloured bar
+/// and body, a quarter in, clear of the centred label.
+fn assert_seamless_through_the_body(frame: &RgbaImage) {
+    let (x0, y0, x1, y1) = solid_bounds(frame, BAR_RGB);
     let row_y = y1 - (y1 - y0) / 4;
     let col_x = x0 + (x1 - x0) / 4;
-    let row: Vec<_> = (0..frame.width()).map(|x| px(&frame, x, row_y)).collect();
-    let col: Vec<_> = (0..frame.height()).map(|y| px(&frame, col_x, y)).collect();
+    let row: Vec<_> = (0..frame.width()).map(|x| px(frame, x, row_y)).collect();
+    let col: Vec<_> = (0..frame.height()).map(|y| px(frame, col_x, y)).collect();
     assert_seamless(&row, "row");
     assert_seamless(&col, "column");
 }
@@ -861,16 +865,48 @@ fn a_sliding_stand_in_body_meets_its_ring_and_bar_without_seams_off_the_grid() {
     );
 
     scene.view((80.25, 60.75), 4.0);
-    let frame = scene.frame();
-    let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
-    let row: Vec<_> = (0..frame.width())
-        .map(|x| px(&frame, x, y1 - (y1 - y0) / 4))
-        .collect();
-    let col: Vec<_> = (0..frame.height())
-        .map(|y| px(&frame, x0 + (x1 - x0) / 4, y))
-        .collect();
-    assert_seamless(&row, "row");
-    assert_seamless(&col, "column");
+    assert_seamless_through_the_body(&scene.frame());
+}
+
+/// A client window under a title bar, its content painted the bar's colour, at
+/// [`BODY_LOC`].
+fn titled_window(f: &mut Fixture) {
+    let id = f.add_client();
+    let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
+    let bgra = [BAR_RGB[2], BAR_RGB[1], BAR_RGB[0], 0xFF];
+    let pixels = super::render_pixels::solid_bgra(BODY_SIZE.0, BODY_SIZE.1, bgra, false);
+    super::map_window_shm(f, id, "titled", size, BODY_SIZE, &pixels);
+    let window = window_by_app_id(f, "titled").unwrap();
+    f.state().map_window(window, BODY_LOC, false);
+}
+
+/// A client's own surface, corner-clipped under a title bar, takes the
+/// device-px offset its bar and ring take, magnified off the grid.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_titled_window_meets_its_bar_and_ring_without_seams_off_the_grid() {
+    let _gl = gl::lock();
+    let toml = format!(
+        "{}\n\
+         [[window_rules]]\n\
+         app_id = \"titled\"\n\
+         decoration = \"server\"\n",
+        styled_toml()
+    );
+    for (scale, camera) in [(1.0, (90.25, 95.75)), (1.5, (90.3, 95.7))] {
+        let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, titled_window) else {
+            return;
+        };
+        scene.view(camera, 4.0);
+        let frame = scene.frame();
+        assert!(
+            count(&frame, |p| is_solid(p, FOCUSED_RGB)
+                || is_solid(p, UNFOCUSED_RGB))
+                > 0,
+            "test setup bug: the ring is drawn at {scale}x"
+        );
+        assert_seamless_through_the_body(&frame);
+    }
 }
 
 #[test]

@@ -418,6 +418,11 @@ fn stripe_scene(name: &str) -> Option<(Fixture, Output, TempDir)> {
 /// [`stripe_scene`] with `extra` appended to its config, right after the
 /// frosted window's rule.
 fn stripe_scene_under(name: &str, extra: &str) -> Option<(Fixture, Output, TempDir)> {
+    stripe_scene_scaled(name, extra, SCALE)
+}
+
+/// [`stripe_scene_under`] on an output at `scale`.
+fn stripe_scene_scaled(name: &str, extra: &str, scale: f64) -> Option<(Fixture, Output, TempDir)> {
     let renderer = gl::surfaceless_renderer(name)?;
     let temp = TempDir::new();
     let shader = temp.path().join("stripes.glsl");
@@ -425,7 +430,7 @@ fn stripe_scene_under(name: &str, extra: &str) -> Option<(Fixture, Output, TempD
 
     let toml = config_toml(shader.to_str().unwrap(), 5, 1.5) + extra;
     let mut f = Fixture::with_config(super::config(&toml));
-    let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), SCALE);
+    let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), scale);
     install_with_blur(&mut f, renderer);
     Some((f, output, temp))
 }
@@ -1006,8 +1011,8 @@ fn a_magnified_client_blur_region_off_the_output_is_not_frosted() {
     uninstall_with_blur(&mut f, &output);
 }
 
-/// Unmagnified, a window over the output's edge is frosted whole, as it always
-/// was: a frost cut to the output would sample the blur at another phase.
+/// Unmagnified, a window over the output's edge is frosted whole: a frost cut
+/// to the output would sample the blur at another phase.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn an_unmagnified_window_over_the_edge_keeps_its_whole_frost() {
@@ -1031,9 +1036,17 @@ fn an_unmagnified_window_over_the_edge_keeps_its_whole_frost() {
     uninstall_with_blur(&mut f, &output);
 }
 
-/// The left edges of the frost and of the window's content in `output`'s live
-/// frame, each the one there is.
-fn frost_and_content_left_edges(f: &mut Fixture, output: &Output) -> (i32, i32) {
+/// Where a frosted window's frost, content and title bar are in a live frame.
+struct FrostedParts {
+    frost: Rectangle<i32, Physical>,
+    content: Rectangle<i32, Physical>,
+    bar: Option<Rectangle<i32, Physical>>,
+}
+
+/// The one frosted window's [`FrostedParts`] in `output`'s live frame at
+/// `scale`.
+fn frosted_parts(f: &mut Fixture, output: &Output, scale: f64) -> FrostedParts {
+    use crate::render::OutputRenderElements as E;
     let mut backend = f
         .state()
         .backend
@@ -1041,24 +1054,29 @@ fn frost_and_content_left_edges(f: &mut Fixture, output: &Output) -> (i32, i32) 
         .expect("the fixture has a renderer");
     let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
     f.state().backend = Some(backend);
-    let scale = Scale::from(SCALE);
-    let (mut frost, mut content) = (Vec::new(), Vec::new());
+    let scale = Scale::from(scale);
+    let (mut frost, mut content, mut bar) = (Vec::new(), Vec::new(), Vec::new());
     for element in &elements {
         match element {
-            crate::render::OutputRenderElements::Blur(e) => frost.push(e.geometry(scale).loc.x),
-            crate::render::OutputRenderElements::Window(e) => content.push(e.geometry(scale).loc.x),
-            crate::render::OutputRenderElements::CsdWindow(e) => {
-                content.push(e.geometry(scale).loc.x)
-            }
+            E::Blur(e) => frost.push(e.geometry(scale)),
+            E::Window(e) => content.push(e.geometry(scale)),
+            E::CsdWindow(e) => content.push(e.geometry(scale)),
+            E::TrimmedDecoration(e) => bar.push(e.geometry(scale)),
             _ => {}
         }
     }
-    assert_eq!(
-        (frost.len(), content.len()),
-        (1, 1),
-        "test setup bug: one frosted window"
+    assert!(
+        frost.len() == 1 && content.len() == 1 && bar.len() <= 1,
+        "test setup bug: one frosted window, {} frosts, {} surfaces, {} bars",
+        frost.len(),
+        content.len(),
+        bar.len()
     );
-    (frost[0], content[0])
+    FrostedParts {
+        frost: frost[0],
+        content: content[0],
+        bar: bar.first().copied(),
+    }
 }
 
 /// Magnified with the camera off the whole canvas px, the frost lands where its
@@ -1075,12 +1093,189 @@ fn a_magnified_window_off_the_grid_is_frosted_from_its_own_left_edge() {
     map_frosted(&mut f);
     for camera_x in [0.6, 0.3] {
         view(&mut f, (camera_x, -10.0), 4.0);
-        let (frost, content) = frost_and_content_left_edges(&mut f, &output);
+        let parts = frosted_parts(&mut f, &output, SCALE);
         assert_eq!(
-            frost, content,
+            parts.frost.loc.x, parts.content.loc.x,
             "camera {camera_x}: the frost and the window's left edges"
         );
     }
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// A camera a fraction off the whole canvas px on both axes, with the whole
+/// frosted window in view at zoom 2.
+const OFF_THE_GRID: (f64, f64) = (-50.3, -60.7);
+
+/// At a fractional scale the frost covers the window edge for edge as it is
+/// drawn, magnified off the grid.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_window_at_a_fractional_scale_is_frosted_edge_to_edge() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) =
+        stripe_scene_scaled("fractional magnified frost", ZOOM_UP_TO_8, 1.5)
+    else {
+        return;
+    };
+    map_frosted(&mut f);
+    view(&mut f, OFF_THE_GRID, 2.0);
+    let parts = frosted_parts(&mut f, &output, 1.5);
+    assert_eq!(parts.frost, parts.content);
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// Under a title bar the frost covers the bar band and the body together, as
+/// they are drawn.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_titled_window_off_the_grid_is_frosted_from_its_bar_to_its_body() {
+    let _gl = gl::lock();
+    for scale in [2.0, 1.5] {
+        let Some((mut f, output, _temp)) = stripe_scene_scaled(
+            "magnified titled frost",
+            &format!("decoration = \"server\"\n{ZOOM_UP_TO_8}"),
+            scale,
+        ) else {
+            return;
+        };
+        map_frosted(&mut f);
+        view(&mut f, OFF_THE_GRID, 2.0);
+        let parts = frosted_parts(&mut f, &output, scale);
+        let bar = parts
+            .bar
+            .expect("test setup bug: the window wears a title bar");
+        let (frost, content) = (parts.frost, parts.content);
+        assert_eq!(
+            frost.loc,
+            Point::from((content.loc.x, bar.loc.y)),
+            "scale {scale}: the frost starts at the bar's top and the body's left"
+        );
+        // The frost element takes its size through the logical grid, a px off
+        // at a fractional scale.
+        let far = |r: Rectangle<i32, Physical>| r.loc + Point::from((r.size.w, r.size.h));
+        let (frost_far, body_far) = (far(frost), far(content));
+        assert!(
+            (frost_far.x - body_far.x).abs() <= 1 && (frost_far.y - body_far.y).abs() <= 1,
+            "scale {scale}: the frost ends at {frost_far:?}, the body at {body_far:?}"
+        );
+
+        uninstall_with_blur(&mut f, &output);
+    }
+}
+
+/// Map the frosted window, its geometry `inner` logical px inset `margin` into
+/// its surface as a client drawing its own shadow does, at canvas `at`.
+fn map_frosted_with_margin(f: &mut Fixture, inner: (i32, i32), margin: i32, at: (i32, i32)) {
+    let client = f.add_client();
+    let logical = (inner.0 + 2 * margin, inner.1 + 2 * margin);
+    let texels = (logical.0 * 2, logical.1 * 2);
+    let pixels = super::render_pixels::solid_bgra(texels.0, texels.1, GHOST_BGRA, false);
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id("frosted");
+    window.commit();
+    f.roundtrip(client);
+    let window = f.client(client).window(&surface);
+    window.set_size(logical.0 as u16, logical.1 as u16);
+    window.set_geometry(margin, margin, inner.0, inner.1);
+    window.attach_shm_buffer(texels, &pixels);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    let window = super::window_by_app_id(f, "frosted").unwrap();
+    view(f, (0.0, 0.0), 1.0);
+    f.state().map_window(window, at, false);
+    super::tick_until_settled(f);
+}
+
+/// Undecorated, a window's surface is drawn unclipped from the whole pre-zoom
+/// px it is placed on, and at 1.5 its geometry sits a half px past that inside
+/// it. Magnified, the frost covers the geometry where the surface puts it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_undecorated_window_is_frosted_where_its_surface_puts_its_geometry() {
+    const INNER: (i32, i32) = (40, 30);
+    const MARGIN: i32 = 23;
+    const SCALE_1_5: f64 = 1.5;
+    const ZOOM: f64 = 8.0;
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_scaled(
+        "magnified undecorated frost",
+        &format!("decoration = \"none\"\n{ZOOM_UP_TO_8}"),
+        SCALE_1_5,
+    ) else {
+        return;
+    };
+    map_frosted_with_margin(&mut f, INNER, MARGIN, (60, 40));
+    view(&mut f, (0.0, 0.0), ZOOM);
+    let parts = frosted_parts(&mut f, &output, SCALE_1_5);
+    let device = |logical: i32| (f64::from(logical) * SCALE_1_5 * ZOOM) as i32;
+    assert_eq!(
+        parts.frost,
+        Rectangle::new(
+            parts.content.loc + Point::from((device(MARGIN), device(MARGIN))),
+            Size::from((device(INNER.0), device(INNER.1)))
+        )
+    );
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// A zoom anchored on a magnified window's rounded corner keeps that corner in
+/// the same place and its frost clipped to the same output-sized slice, while
+/// the corner itself grows with the zoom. The frost must be cut to the corner
+/// the window has at the new zoom, as it is drawn from scratch there.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_zoom_on_a_magnified_rounded_corner_recuts_its_frost() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_under(
+        "magnified frost corner zoom",
+        &format!("corner_radius = 30\n{ZOOM_UP_TO_8}"),
+    ) else {
+        return;
+    };
+    map_frosted(&mut f);
+    // At scale 2 the window's top-left corner lands at (40, 40) both times:
+    // 5 canvas px in at zoom 4, 10/3 at zoom 6.
+    view(&mut f, (-5.0, -5.0), 4.0);
+    // A new frost re-captures its mask for its first few frames whatever the
+    // view; past them, only a stale mask is.
+    let mut before = Vec::new();
+    for _ in 0..3 {
+        before = live_frame_and_frost(&mut f, &output).1;
+    }
+    view(&mut f, (-10.0 / 3.0, -10.0 / 3.0), 6.0);
+    let (zoomed, after) = live_frame_and_frost(&mut f, &output);
+    assert_eq!(
+        (before.len(), after.len()),
+        (1, 1),
+        "test setup bug: the window is frosted"
+    );
+    assert_eq!(
+        before[0], after[0],
+        "test setup bug: the frost keeps its slice through the zoom"
+    );
+
+    f.state().render.blur_cache.clear();
+    let (fresh, _) = live_frame_and_frost(&mut f, &output);
+    // On the corner's diagonal, past zoom 6's arc (360 px) and inside zoom 4's
+    // (240 px).
+    assert!(
+        !frosted(&fresh, 125, 125),
+        "the corner is cut out of the frost"
+    );
+    assert!(frosted(&fresh, 400, 400), "the window is frosted");
+    let differing = zoomed
+        .pixels()
+        .zip(fresh.pixels())
+        .filter(|(p, q)| p != q)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "the zoomed frame is the one drawn from scratch"
+    );
 
     uninstall_with_blur(&mut f, &output);
 }

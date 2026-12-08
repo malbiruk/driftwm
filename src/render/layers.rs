@@ -373,6 +373,7 @@ pub(super) fn build_layer_elements(
                         trailing_chrome,
                         layer: layer_tag,
                         region_rects,
+                        full_size: screen_rect.size,
                         clip_offset: Point::default(),
                     });
                 }
