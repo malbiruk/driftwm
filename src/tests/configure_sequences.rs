@@ -2350,6 +2350,7 @@ fn a_view_restored_from_a_fill_at_native_zoom_can_zoom_out() {
         (camera.x - fill_camera.x).abs() < 1e-6 && (camera.y - fill_camera.y).abs() < 1e-6,
         "precondition: the fill view restored, {camera:?} vs {fill_camera:?}"
     );
+    assert_eq!(f.state().zoom(), 1.0, "the fill's own zoom, exactly");
 
     let mouse = FakeDevice::mouse();
     let centre = f.state().viewport_center_canvas();

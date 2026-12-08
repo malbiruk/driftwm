@@ -129,10 +129,14 @@ pub struct TouchGestureGrab {
     /// escalation replay.
     focus: HashMap<TouchSlot, SlotDown>,
     core: TouchRecognizer,
-    /// Stops the pinch at native zoom on its way through. Built from the zoom
-    /// the view was heading to when the first finger landed, and again from
-    /// the one it heads to when a pinch starts after a lift left one finger.
+    /// Stops the pinch at native zoom on its way through. Built at the first
+    /// zoomed frame, and again when a pinch starts after a lift left one
+    /// finger.
     zoom_detent: Option<canvas::ZoomDetent>,
+    /// The zoom the view was heading to as the first finger landed, and the
+    /// zoom it was at. The first zoomed frame builds from that heading only if
+    /// the zoom has not moved since: whatever moved it set a heading of its own.
+    first_down_heading: Option<(f64, f64)>,
 }
 
 impl TouchGestureGrab {
@@ -145,12 +149,14 @@ impl TouchGestureGrab {
         heading_zoom: f64,
     ) -> Self {
         let px_per_mm = output_px_per_mm(&output, device_mm);
+        let zoom = output_state(&output).zoom;
         Self {
             start_data,
             output,
             focus: HashMap::new(),
             core: TouchRecognizer::new(px_per_mm),
-            zoom_detent: Some(canvas::ZoomDetent::starting_at(heading_zoom)),
+            zoom_detent: None,
+            first_down_heading: Some((heading_zoom, zoom)),
         }
     }
 
@@ -410,7 +416,11 @@ impl TouchGestureGrab {
         let new_zoom = self
             .zoom_detent
             .get_or_insert_with(|| {
-                canvas::ZoomDetent::starting_at(data.landing_view_on(&self.output).1)
+                let heading = match self.first_down_heading.take() {
+                    Some((heading, zoom_then)) if zoom_then == zoom => heading,
+                    _ => data.landing_view_on(&self.output).1,
+                };
+                canvas::ZoomDetent::starting_at(heading)
             })
             .apply(zoom, clamped);
         if new_zoom != zoom {

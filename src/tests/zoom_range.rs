@@ -318,6 +318,26 @@ fn the_fit_toggle_returns_from_a_fixed_min_above_the_fit_level() {
     );
 }
 
+/// The toggle back is a saved view, not a gesture: from a fit below 1 it goes
+/// past 1 to the magnified zoom it left, in one go.
+#[test]
+fn the_fit_toggle_returns_to_a_magnified_view_in_one_go() {
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    map_at(&mut f, "left", (400, 300), (0, 0));
+    map_at(&mut f, "right", (400, 300), (5467, 0));
+    park_view(&mut f, Point::from((120.0, 80.0)), 3.0);
+
+    f.state().execute_action(&Action::ZoomToFit);
+    settle(&mut f);
+    assert!(f.state().zoom() < 1.0, "precondition: the fit is below 1");
+    f.state().execute_action(&Action::ZoomToFit);
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 3.0);
+}
+
 #[test]
 fn zoom_reset_from_a_magnified_view_lands_on_native_with_the_centre_kept() {
     let mut f = Fixture::with_config(config("[zoom]\nmax = 4\n"));

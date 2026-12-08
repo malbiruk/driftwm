@@ -14,7 +14,7 @@ use super::input_backend::{
     touch_motion_screen_at, touch_up, trackpad_pinch_begin, trackpad_pinch_end,
     trackpad_pinch_update, trackpad_scroll_lift_at,
 };
-use super::{Fixture, TICK, config, park_view, settle};
+use super::{Fixture, TICK, config, map_window, park_view, settle, window_by_app_id};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 use crate::state::output_state;
@@ -402,6 +402,18 @@ fn a_wheel_run_that_comes_back_to_native_leaves_the_next_one_free() {
     assert!(heading_zoom(&mut f) > 1.0, "got {}", heading_zoom(&mut f));
 }
 
+/// At `max = 1` a run that goes out and comes back keeps the float noise it
+/// gathered on the way: the stop leaves the default config's arithmetic alone.
+#[test]
+fn by_default_a_wheel_run_that_comes_back_keeps_its_arithmetic() {
+    let mut f = fixture("", 1.0);
+
+    let last = sub_notch_spin(&mut f, false, 11, 1000);
+    sub_notch_spin(&mut f, true, 11, last + 30);
+
+    assert_eq!(heading_zoom(&mut f), 0.9999999999999994);
+}
+
 #[test]
 fn a_pinch_from_below_stops_at_native_and_returns() {
     let mut f = fixture(MAX_4, 0.6);
@@ -556,6 +568,37 @@ fn a_finger_put_back_during_a_touch_pinch_starts_a_new_pinch() {
     touch_up(&mut f, 1);
 }
 
+/// A finger rests on a window while a zoom key takes the view to 1. The pinch
+/// the next fingers make starts from 1, not from where the view was heading
+/// when the first finger landed.
+#[test]
+fn a_touch_pinch_after_a_zoom_key_moved_the_view_starts_where_it_went() {
+    let mut f = zoom_key_fixture(MAX_4, "zoom-out", 1.0);
+    let id = f.add_client();
+    map_window(&mut f, id, "w", (400, 300));
+    let window = window_by_app_id(&mut f, "w").unwrap();
+    f.state().map_window(window, (700, 400), false);
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.08);
+
+    touch_down_screen_at(&mut f, row_at(960.0), 0, 1000);
+    tap_key(&mut f);
+    settle(&mut f);
+    assert_eq!(f.state().zoom(), 1.0, "precondition: the key stopped at 1");
+    touch_down_screen_at(&mut f, row_at(560.0), 1, 1500);
+    touch_down_screen_at(&mut f, row_at(1360.0), 2, 1500);
+    for step in 1..=12u32 {
+        let d = f64::from(step) * 30.0;
+        let t = 1500 + step * 10;
+        touch_motion_screen_at(&mut f, row_at(560.0 + d), 1, t);
+        touch_motion_screen_at(&mut f, row_at(1360.0 - d), 2, t);
+    }
+
+    assert!(f.state().zoom() < 1.0, "got {}", f.state().zoom());
+    for slot in 0..3 {
+        touch_up(&mut f, slot);
+    }
+}
+
 #[test]
 fn a_small_zoom_step_can_leave_native() {
     for toml in ["[zoom]\nstep = 1.05\n", "[zoom]\nstep = 1.05\nmax = 4\n"] {
@@ -633,6 +676,80 @@ fn msg_camera_and_msg_zoom_sent_together_land_as_with_a_pause() {
     assert_near(want, Point::from((3000.0, 2000.0)), "with a pause");
     assert_near(settled_centre(&mut together), want, "together");
     assert_eq!(together.state().zoom(), paused.state().zoom());
+}
+
+/// A fling under way, one frame in.
+fn fling(f: &mut Fixture) {
+    f.state().with_output_state(|os| {
+        os.momentum.velocity = Point::from((3000.0, 1500.0));
+        os.momentum.coasting = true;
+    });
+    f.state().tick_viewports(TICK);
+}
+
+/// Fly the zoom to its landing, checking every frame that the usable centre
+/// stays on `centre`, where the zoom holds it: a fling still running carries
+/// it off until the anchor pulls it back.
+fn assert_the_zoom_holds_the_centre(f: &mut Fixture, centre: Point<f64, Logical>) {
+    for _ in 0..600 {
+        if f.state().camera_target().is_none() && f.state().zoom_target().is_none() {
+            return;
+        }
+        f.state().tick_viewports(TICK);
+        assert_near(
+            f.state().viewport_center_canvas(),
+            centre,
+            "the zoom's anchor",
+        );
+    }
+    panic!("the zoom did not land");
+}
+
+#[test]
+fn msg_zoom_stops_a_fling() {
+    let mut f = fixture("", 1.0);
+    fling(&mut f);
+    let centre = f.state().viewport_center_canvas();
+
+    dispatch(Request::Zoom(Some(0.6)), f.state()).unwrap();
+
+    assert_the_zoom_holds_the_centre(&mut f, centre);
+}
+
+#[test]
+fn a_zoom_key_stops_a_fling() {
+    let mut f = zoom_key_fixture("", "zoom-out", 1.0);
+    fling(&mut f);
+    let centre = f.state().viewport_center_canvas();
+
+    tap_key(&mut f);
+
+    assert_the_zoom_holds_the_centre(&mut f, centre);
+}
+
+#[test]
+fn quick_wheel_notches_bound_to_zoom_out_compound() {
+    let mut f = fixture(
+        "[mouse.anywhere]\n\"ctrl+wheel-down\" = \"zoom-out\"\n",
+        1.0,
+    );
+    key_press(&mut f, KEY_LEFTCTRL);
+
+    wheel(&mut f, false, 2, 1000, 20);
+
+    let heading = heading_zoom(&mut f);
+    assert!((heading - 1.0 / 1.21).abs() < 1e-12, "got {heading}");
+}
+
+/// A zoom given as a number is not a gesture: it goes past 1 in one go.
+#[test]
+fn msg_zoom_past_native_lands_there_in_one_go() {
+    let mut f = fixture(MAX_4, 0.6);
+
+    dispatch(Request::Zoom(Some(2.0)), f.state()).unwrap();
+    settle(&mut f);
+
+    assert_eq!(f.state().zoom(), 2.0);
 }
 
 /// The pointer is placed in the view before it magnifies: a magnified view

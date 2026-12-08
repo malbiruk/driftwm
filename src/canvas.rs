@@ -787,7 +787,7 @@ pub fn snap_zoom_toward_native(base: f64, z: f64) -> f64 {
 
 /// How far from `NATIVE_ZOOM` a zoom still counts as on it: float noise from a
 /// zoom that went away and came back, or from a view worked back out of a rect.
-const NATIVE_ZOOM_NOISE: f64 = 1e-9;
+pub const NATIVE_ZOOM_NOISE: f64 = 1e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DetentSide {
@@ -851,9 +851,11 @@ impl ZoomDetent {
                 proposed
             }
         };
-        // A gesture back on native zoom through float noise leaves the view on
-        // exactly it, where the next gesture starts free both ways.
-        if (zoom - NATIVE_ZOOM).abs() <= NATIVE_ZOOM_NOISE {
+        // A gesture back on native zoom from above through float noise leaves
+        // the view on exactly it, off the magnified render paths. A float step
+        // under it stays as it is: it has no side either, and with `max = 1`
+        // every result is left to the arithmetic.
+        if zoom > NATIVE_ZOOM && zoom <= NATIVE_ZOOM + NATIVE_ZOOM_NOISE {
             NATIVE_ZOOM
         } else {
             zoom
@@ -2632,9 +2634,13 @@ mod tests {
             (1.0 - 2e-16, &[(1.0 - 2e-16, 1.2, 1.2)]),
             // Nor does a base a float step off 1 restart a side.
             (0.6, &[(0.6, 1.8, 1.0), (1.0 + 2e-16, 1.1, 1.0)]),
-            // A result within float noise of 1 lands on exactly 1.
-            (1.0, &[(1.0, 1.0 + 2e-16, 1.0), (1.0, 1.0 - 2e-16, 1.0)]),
-            (0.6, &[(0.6, 1.0 - 2e-16, 1.0)]),
+            // A result a float step above 1 lands on exactly 1; one a float
+            // step under it stays as it is.
+            (
+                1.0,
+                &[(1.0, 1.0 + 2e-16, 1.0), (1.0, 1.0 - 2e-16, 1.0 - 2e-16)],
+            ),
+            (0.6, &[(0.6, 1.0 - 2e-16, 1.0 - 2e-16)]),
         ];
         for &(start, steps) in cases {
             let mut detent = ZoomDetent::starting_at(start);

@@ -8,7 +8,7 @@ use smithay::{
 
 use super::{DriftWm, StageWindow, output_state};
 use crate::grabs::SizeConstraints;
-use driftwm::canvas::{CanvasLoc, NATIVE_ZOOM, ScreenPos, screen_to_canvas};
+use driftwm::canvas::{CanvasLoc, NATIVE_ZOOM, NATIVE_ZOOM_NOISE, ScreenPos, screen_to_canvas};
 use driftwm::config;
 use driftwm::layout::snap::SnapRect;
 use driftwm::stage::FillSaved;
@@ -342,9 +342,9 @@ impl DriftWm {
         if zoom_x > max_zoom + 1e-9 {
             return None;
         }
-        // A fill made at native zoom comes back to exactly it, whatever `max`
-        // allows above: the zoom worked out of the rect is a float step off.
-        let zoom = if zoom_x <= NATIVE_ZOOM + 1e-9 {
+        // A fill made at native zoom never comes back a float step above it,
+        // whatever `max` allows: the zoom worked out of the rect can land there.
+        let zoom = if zoom_x <= NATIVE_ZOOM + NATIVE_ZOOM_NOISE {
             zoom_x.min(NATIVE_ZOOM)
         } else {
             zoom_x.min(max_zoom)
