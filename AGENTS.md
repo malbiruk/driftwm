@@ -14,7 +14,7 @@ Actively developed and released — a public, multi-contributor project, so matc
 ## Conventions
 
 - Documentation splits by audience: user-facing docs (shaders, window rules, IPC, gigapixel wallpapers) live in `docs/`; internal dev/architecture notes and profiling tooling live in `dev/docs/` and `dev/scripts/`, the VM test rig in `dev/rig/`. `README.md` stays at the repo root.
-- Config path: `~/.config/driftwm/config.toml` (respects `XDG_CONFIG_HOME`). `config.reference.toml` is the canonical option reference; `docs/config.md` is generated from it — never hand-edit (see `dev/docs/testing.md`).
+- Config path: `~/.config/driftwm/config.toml` (respects `XDG_CONFIG_HOME`). `config.reference.toml` is the canonical option reference; `docs/config.md` is generated from it — never hand-edit (see `dev/docs/testing.md`). `docs/cli.md` is generated too, from the clap command tree; its header gives the regeneration command.
 
 ## Code Style
 
@@ -42,43 +42,28 @@ Use `RUST_LOG=debug cargo run` for smithay/libinput event traces.
 
 ### Matching CI before you push
 
-`.github/workflows/ci.yml` is the source of truth. It runs, in order:
-
-```bash
-cargo fmt --check
-cargo check --locked                                    # Cargo.lock in sync
-cargo clippy --all-targets -- -D warnings
-cargo test --no-run
-cargo test -- --include-ignored --skip soak
-cargo test --bin driftwm -- --include-ignored --test-threads=1 soak
-```
-
-`dev/scripts/ci-local` runs exactly those, in that order, so you don't have to
-keep them in your head — `dev/scripts/ci-local clippy` runs a single stage
-(`fmt | lock | clippy | test | soak`).
+`.github/workflows/ci.yml` is the source of truth, and `dev/scripts/ci-local`
+runs the same commands: format check, lockfile check, clippy, tests, soak.
+`dev/scripts/ci-local clippy` runs a single stage (`fmt | lock | clippy | test |
+soak`).
 
 `.github/workflows/nix.yml` separately builds the Nix flake and runs its NixOS
 VM test. Nothing local runs it, so a crate that links a new native library also
 needs that library in `nix/package.nix`.
 
-Two ways a local run drifts from CI, worth knowing however you invoke it:
+Bare cargo commands drift from CI in two ways:
 
 - **CI lints `--all-targets`.** Plain `cargo clippy`, and `cargo clippy --bin
-  driftwm`, do not compile `#[cfg(test)]` code — so a lint inside `src/tests/`
-  passes locally and fails CI. Clippy checks without linking, so `--all-targets`
-  costs little.
-- **CI runs `--include-ignored`.** A plain `cargo test` skips ignored tests,
-  which is how they rot unnoticed. The soak test additionally wants
-  `--test-threads=1` and the process to itself: it reads fd and RSS plateaus
-  from `/proc/self`, so a neighbouring test holding a socket open lands inside
-  its measurement.
+  driftwm`, skip `#[cfg(test)]` code, so a lint inside `src/tests/` passes
+  locally and fails CI.
+- **CI runs `--include-ignored`.** Plain `cargo test` skips ignored tests. The
+  soak test also wants `--test-threads=1` and the process to itself: it reads
+  fd and RSS plateaus from `/proc/self`.
 
-**On a memory-tight machine**, `cargo test` unscoped links all 14 test targets
-at once, and that link step is what exhausts RAM. `CI_LOW_MEM=1
-dev/scripts/ci-local` builds and runs each target separately instead — same
-tests, same flags, one link at a time — and bounds parallelism via `CI_JOBS` /
-`CI_TEST_THREADS` (default 2 each). Off by default; unnecessary on a machine
-with headroom, where CI's own parallel invocations are faster.
+**On a memory-tight machine**, linking every test target at once is what
+exhausts RAM. `CI_LOW_MEM=1 dev/scripts/ci-local` builds and runs each target
+separately instead; in that mode `CI_JOBS` / `CI_TEST_THREADS` bound parallelism
+(default 2 each). Off by default: it is slower on a machine with headroom.
 
 Udev backend build deps (Fedora): `libseat-devel libdisplay-info-devel libinput-devel mesa-libgbm-devel`. Cross-distro build checks: `dev/docs/cross-distro-builds.md`.
 
@@ -93,20 +78,20 @@ Udev backend build deps (Fedora): `libseat-devel libdisplay-info-devel libinput-
 
 The compositor uses a **camera/viewport** model: the screen is a viewport onto an infinite 2D plane. Each window has absolute `(x, y)` canvas coordinates. The viewport has a camera `(cx, cy)` and zoom `z`. Screen position = `(wx - cx) * z`. Multiple monitors = multiple independent viewports on the same canvas.
 
-The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `layout`, `stage`, `protocols`, `text`, `window_ext`) and a **bin** (everything holding compositor state: `state/`, `backend/`, `render/`, `handlers/`, `input/`, `grabs/`, `ipc/`, plus the in-process test fixture under `src/tests/`). Orientation points, stable ones only — explore the tree for current detail:
+The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desktop_entry`, `layout`, `protocols`, `session`, `stage`, `text`, `window_ext`) and a **bin** (everything holding compositor state: `state/`, `backend/`, `render/`, `handlers/`, `input/`, `grabs/`, `ipc/`, `decorations`, `xwayland`, a few small helpers, plus the in-process test fixture under `src/tests/`). Orientation points, stable ones only — explore the tree for current detail:
 
 - `stage/` — the smithay-free source of truth for windows: list, z-order, positions, focus history, fullscreen/pin/fit membership. Everything window-related routes through it.
 - `state/` — the `DriftWm` struct and compositor policy (navigation, fullscreen, fit, persistence, config hot-reload).
 - `canvas.rs` + `layout/` — coordinate math, snapping, clustering, auto-placement.
 - `backend/` — winit (nested) and udev/DRM (bare metal); render loops live with their backends.
-- `render/` — frame composition, shaders (`shaders/` for GLSL), capture/screenshot paths.
+- `render/` — frame composition, shaders (GLSL in `src/shaders/`), capture/screenshot paths.
 - `handlers/` + `protocols/` — Wayland protocol implementations and delegates.
 - `input/` + `grabs/` — keyboard/pointer/gesture/touch dispatch and compositor-side grabs.
 - `ipc/` — the `driftwm msg` Unix-socket server/client (user docs: `docs/ipc.md`).
 
 ## Key Design Decisions
 
-- **CSD-first**: the compositor advertises only `close` and `fullscreen` capabilities (no maximize/minimize). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
+- **CSD-first**: the compositor advertises only the `fullscreen` and `maximize` capabilities (no minimize; maximize maps to fit-window). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
 - **Gesture-driven**: configurable gesture and mouse bindings with context-awareness (on-window/on-canvas/anywhere); unbound gestures forward to apps.
 - **Canvas background**: scrolls with the viewport (not fixed to screen); default is a GLSL dot-grid shader, static shaders are cached and only re-render on viewport changes.
 - **Widgets**: layer-shell surfaces or xdg-toplevel windows placed at canvas positions via window rules. Canvas layers bypass the layer map and render at fixed canvas coordinates.
