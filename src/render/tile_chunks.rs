@@ -12,11 +12,12 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexProgram, GlesTexture, Uniform};
 use smithay::backend::renderer::{ImportMem, Texture};
-use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size};
+use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use driftwm::canvas::rel_i32;
 
 use super::background::{shader_camera, tile_camera_period};
+use super::elements::chunk_zoom_offsets;
 use super::tile_chunks_tiff::{TiffSource, whole_lod};
 use super::tile_worker::{TileRequest, WorkerPool};
 use super::{PixelSnapRescaleElement, TileShaderElement};
@@ -741,6 +742,7 @@ pub fn chunk_render_elements(
     viewport: Rectangle<f64, Logical>,
     camera: Point<f64, Logical>,
     zoom: f64,
+    scale: Scale<f64>,
 ) -> Vec<PixelSnapRescaleElement<TileShaderElement>> {
     #[cfg(feature = "profile-with-tracy")]
     let _span = tracy_client::span!("chunk_render_elements");
@@ -857,11 +859,14 @@ pub fn chunk_render_elements(
         // `camera_whole` is integer-rounded so sub-pixel camera drift (<= 0.5
         // logical px) produces the same `area` and the same no-damage path.
         elem.resize(area, Some(opaque));
-        out.push(PixelSnapRescaleElement::from_element(
+        let mut elem = PixelSnapRescaleElement::from_element(
             elem.clone(),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
-        ));
+        );
+        let (near, far) = chunk_zoom_offsets(area, canvas_origin, camera, scale, zoom);
+        elem.nudge_corners(near, far);
+        out.push(elem);
     }
 
     // Single fallback element via `tile_bg.glsl` — the shader handles wrap
@@ -869,7 +874,9 @@ pub fn chunk_render_elements(
     // image instances the viewport spans.
     let canvas_w = (viewport.size.w as i32).max(1);
     let canvas_h = (viewport.size.h as i32).max(1);
-    let fallback_area = Rectangle::new(relative(viewport.loc), Size::from((canvas_w, canvas_h)));
+    // At the rounded camera, where `tile_bg.glsl`'s exact `u_camera` mapping
+    // assumes it sits, whichever whole px the viewport starts at.
+    let fallback_area = Rectangle::new(relative(camera_whole), Size::from((canvas_w, canvas_h)));
     let fallback_opaque = vec![fallback_area];
     let period = tile_camera_period(f64::from(image_dims.0), f64::from(image_dims.1));
     let fallback_uniforms = vec![

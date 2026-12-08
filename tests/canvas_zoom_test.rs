@@ -288,3 +288,10 @@ fn all_windows_bbox_multiple_windows() {
     assert_eq!(bbox.size.w, 700.0);
     assert_eq!(bbox.size.h, 600.0);
 }
+
+#[test]
+fn visible_canvas_rect_above_zoom_one_starts_at_the_floored_camera() {
+    let viewport = Size::<i32, Logical>::from((1920, 1080));
+    let rect = visible_canvas_rect(cam(100.6, -200.4), viewport, 8.0);
+    assert_eq!(rect.loc, cam(100.0, -201.0));
+}

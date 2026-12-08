@@ -587,9 +587,11 @@ pub fn active_bookmark(
 }
 
 /// The canvas rectangle an output shows at `camera` + `zoom`, for culling and
-/// redraw scoping. Its origin is the camera rounded to the nearest whole pixel
-/// (ties away from zero), the same rounding `update_output_from_camera` syncs
-/// each output at.
+/// redraw scoping. At or below zoom 1 its origin is the camera rounded to the
+/// nearest whole pixel (ties away from zero), the same rounding
+/// `update_output_from_camera` syncs each output at. Above 1 it is the camera
+/// floored: rounded, the last half canvas px at the left or top edge, up to
+/// `zoom / 2` device px of picture, would fall outside it.
 pub fn visible_canvas_rect(
     camera: Point<f64, Logical>,
     viewport_size: Size<i32, Logical>,
@@ -597,10 +599,12 @@ pub fn visible_canvas_rect(
 ) -> Rectangle<f64, Logical> {
     let w = (viewport_size.w as f64 / zoom).ceil() + 2.0;
     let h = (viewport_size.h as f64 / zoom).ceil() + 2.0;
-    Rectangle::new(
-        Point::from((camera.x.round(), camera.y.round())),
-        Size::from((w, h)),
-    )
+    let origin = if zoom > 1.0 {
+        Point::from((camera.x.floor(), camera.y.floor()))
+    } else {
+        Point::from((camera.x.round(), camera.y.round()))
+    };
+    Rectangle::new(origin, Size::from((w, h)))
 }
 
 /// `r` with its location and its size each rounded half away from zero, apart

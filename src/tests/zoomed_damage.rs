@@ -39,15 +39,14 @@ fn compose(f: &mut Fixture, output: &Output) -> Vec<crate::render::OutputRenderE
     elements
 }
 
-/// Map an opaque window, park the view at `zoom` with the window centred, and
-/// draw an age-0 frame followed by an idle age-1 frame. Returns the idle frame's
-/// damage rects and whether the window's content was composed as a plain
-/// `CsdWindow`: an animated one reports no opaque regions, so there would be no
-/// band to re-damage and an empty result would prove nothing.
-fn damage_of_two_frames(
+/// A fixture with `renderer` installed and an opaque window mapped, the view
+/// parked at `zoom` with the window centred, then moved by `camera_shift`
+/// canvas px.
+fn opaque_window_in_view(
     renderer: GlesRenderer,
     zoom: f64,
-) -> (Vec<Rectangle<i32, Physical>>, bool) {
+    camera_shift: f64,
+) -> (Fixture, Output) {
     let mut f = Fixture::with_config(super::config(CONFIG));
     let output = f.add_output(1, (OUTPUT.0 as u16, OUTPUT.1 as u16));
     gl::install(&mut f, renderer);
@@ -77,11 +76,36 @@ fn damage_of_two_frames(
         os.zoom = zoom;
         os.zoom_target = None;
         os.camera = Point::from((
-            centre.x - f64::from(OUTPUT.0) / 2.0 / zoom,
-            centre.y - f64::from(OUTPUT.1) / 2.0 / zoom,
+            centre.x - f64::from(OUTPUT.0) / 2.0 / zoom + camera_shift,
+            centre.y - f64::from(OUTPUT.1) / 2.0 / zoom + camera_shift,
         ));
         os.camera_target = None;
     });
+    (f, output)
+}
+
+fn teardown(mut f: Fixture, output: &Output) {
+    let name = output.name();
+    f.state().render.remove_output(&name);
+    gl::uninstall(&mut f);
+}
+
+fn has_csd_window(elements: &[crate::render::OutputRenderElements]) -> bool {
+    elements
+        .iter()
+        .any(|element| matches!(element, crate::render::OutputRenderElements::CsdWindow(_)))
+}
+
+/// Map an opaque window, park the view at `zoom` with the window centred, and
+/// draw an age-0 frame followed by an idle age-1 frame. Returns the idle frame's
+/// damage rects and whether the window's content was composed as a plain
+/// `CsdWindow`: an animated one reports no opaque regions, so there would be no
+/// band to re-damage and an empty result would prove nothing.
+fn damage_of_two_frames(
+    renderer: GlesRenderer,
+    zoom: f64,
+) -> (Vec<Rectangle<i32, Physical>>, bool) {
+    let (mut f, output) = opaque_window_in_view(renderer, zoom, 0.0);
 
     let elements = compose(&mut f, &output);
     let mut tracker = OutputDamageTracker::new(OUTPUT, 1.0, Transform::Normal);
@@ -90,14 +114,10 @@ fn damage_of_two_frames(
     if let (Some(idle), _) = tracker.damage_output(1, &elements).unwrap() {
         rects.extend(idle.iter().copied());
     }
-    let has_csd_window = elements
-        .iter()
-        .any(|element| matches!(element, crate::render::OutputRenderElements::CsdWindow(_)));
+    let has_csd_window = has_csd_window(&elements);
 
     drop(elements);
-    let name = output.name();
-    f.state().render.remove_output(&name);
-    gl::uninstall(&mut f);
+    teardown(f, &output);
     (rects, has_csd_window)
 }
 
@@ -127,4 +147,29 @@ fn an_idle_frame_has_no_damage_when_zoom_collapses_the_corner_bands() {
 
     assert!(has_csd_window, "no unanimated CsdWindow was composed");
     assert_eq!(idle_damage, vec![]);
+}
+
+/// Magnified with the camera off the whole canvas px, each frame moves the
+/// window by a device-px offset. Two frames composed apart over an idle view
+/// carry the same one, so the second damages nothing.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_idle_magnified_frame_off_the_grid_has_no_damage() {
+    let _gl = gl::lock();
+    let Some(renderer) = gl::surfaceless_renderer("zoomed damage") else {
+        return;
+    };
+    let (mut f, output) = opaque_window_in_view(renderer, 4.0, 0.3);
+
+    let first = compose(&mut f, &output);
+    let idle = compose(&mut f, &output);
+    let mut tracker = OutputDamageTracker::new(OUTPUT, 1.0, Transform::Normal);
+    tracker.damage_output(0, &first).unwrap();
+    let (damage, _) = tracker.damage_output(1, &idle).unwrap();
+    let has_csd_window = has_csd_window(&idle);
+
+    drop((first, idle));
+    teardown(f, &output);
+    assert!(has_csd_window, "no unanimated CsdWindow was composed");
+    assert_eq!(damage, None);
 }

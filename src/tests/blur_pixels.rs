@@ -1030,3 +1030,57 @@ fn an_unmagnified_window_over_the_edge_keeps_its_whole_frost() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+/// The left edges of the frost and of the window's content in `output`'s live
+/// frame, each the one there is.
+fn frost_and_content_left_edges(f: &mut Fixture, output: &Output) -> (i32, i32) {
+    let mut backend = f
+        .state()
+        .backend
+        .take()
+        .expect("the fixture has a renderer");
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    f.state().backend = Some(backend);
+    let scale = Scale::from(SCALE);
+    let (mut frost, mut content) = (Vec::new(), Vec::new());
+    for element in &elements {
+        match element {
+            crate::render::OutputRenderElements::Blur(e) => frost.push(e.geometry(scale).loc.x),
+            crate::render::OutputRenderElements::Window(e) => content.push(e.geometry(scale).loc.x),
+            crate::render::OutputRenderElements::CsdWindow(e) => {
+                content.push(e.geometry(scale).loc.x)
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        (frost.len(), content.len()),
+        (1, 1),
+        "test setup bug: one frosted window"
+    );
+    (frost[0], content[0])
+}
+
+/// Magnified with the camera off the whole canvas px, the frost lands where its
+/// window is drawn: both come from the window's pre-zoom rect and one device-px
+/// offset.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_window_off_the_grid_is_frosted_from_its_own_left_edge() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_under("magnified frost edge", ZOOM_UP_TO_8)
+    else {
+        return;
+    };
+    map_frosted(&mut f);
+    for camera_x in [0.6, 0.3] {
+        view(&mut f, (camera_x, -10.0), 4.0);
+        let (frost, content) = frost_and_content_left_edges(&mut f, &output);
+        assert_eq!(
+            frost, content,
+            "camera {camera_x}: the frost and the window's left edges"
+        );
+    }
+
+    uninstall_with_blur(&mut f, &output);
+}

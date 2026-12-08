@@ -125,6 +125,7 @@ mod window_rules;
 mod zero_relative_motion;
 mod zoom_bakes;
 mod zoom_fixes;
+mod zoom_placement;
 mod zoom_range;
 mod zoom_stop;
 mod zoom_to_fit;

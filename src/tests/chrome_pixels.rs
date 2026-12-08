@@ -794,6 +794,85 @@ fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_64() {
     assert_no_seams_at(2.0, 64.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
 }
 
+/// A camera a fraction of a canvas px off the grid: each part of the stand-in
+/// takes the same device-px offset, so one that missed it shows as a seam.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_4_off_the_grid() {
+    assert_no_seams_at(1.0, 4.0, (90.25, 95.75), BODY_LOC, BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_1_5_zoom_4_off_the_grid() {
+    assert_no_seams_at(1.5, 4.0, (90.3, 95.7), BODY_LOC, BODY_SIZE);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_8_off_the_grid() {
+    assert_no_seams_at(2.0, 8.0, (90.1, 95.45), BODY_LOC, BODY_SIZE);
+}
+
+/// Mid-slide the stand-in's ring and shadow ride the transform its bar and
+/// body ride, and take the same device-px offset under it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_sliding_stand_in_body_meets_its_ring_and_bar_without_seams_off_the_grid() {
+    let _gl = gl::lock();
+    let Some(mut scene) = Scene::new(
+        &styled_toml(),
+        SEAM_OUTPUT,
+        1.0,
+        stand_in_at(BODY_LOC, BODY_SIZE),
+    ) else {
+        return;
+    };
+    let stand_in = scene
+        .f
+        .state()
+        .stage
+        .windows()
+        .find(|w| w.suspended().is_some())
+        .cloned()
+        .unwrap();
+    let from = scene.f.state().stage.position_of(&stand_in).unwrap();
+    scene
+        .f
+        .state()
+        .map_window(stand_in.clone(), (BODY_LOC.0 + 37, BODY_LOC.1 + 23), false);
+    scene
+        .f
+        .state()
+        .animate_element_move_from(&stand_in, from, None);
+    scene.f.state().tick_window_animations_at(
+        std::time::Duration::from_millis(16),
+        std::time::Instant::now(),
+    );
+    let id = scene.f.state().stage.id_of(&stand_in).unwrap();
+    assert!(
+        scene
+            .f
+            .state()
+            .window_animations
+            .geometry_visual_rect(id)
+            .is_some(),
+        "test setup bug: the stand-in is mid-slide"
+    );
+
+    scene.view((80.25, 60.75), 4.0);
+    let frame = scene.frame();
+    let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    let row: Vec<_> = (0..frame.width())
+        .map(|x| px(&frame, x, y1 - (y1 - y0) / 4))
+        .collect();
+    let col: Vec<_> = (0..frame.height())
+        .map(|y| px(&frame, x0 + (x1 - x0) / 4, y))
+        .collect();
+    assert_seamless(&row, "row");
+    assert_seamless(&col, "column");
+}
+
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_translucent_stand_in_body_blends_over_what_is_behind_it() {
@@ -1098,4 +1177,82 @@ fn a_layer_gets_its_border_and_shadow_only_once_it_has_a_buffer() {
         count(&drawn, is_shadow) > 0,
         "the layer's shadow is drawn once it has a buffer"
     );
+}
+
+/// A canvas layer is placed like a window: its border takes the device-px
+/// offset its content takes, or one side shows the background between them.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_magnified_canvas_layer_meets_its_border_without_seams_off_the_grid() {
+    let _gl = gl::lock();
+    let toml = "[background]\n\
+        type = \"none\"\n\
+        \n\
+        [zoom]\n\
+        max = 4\n\
+        \n\
+        [[window_rules]]\n\
+        app_id = \"widget\"\n\
+        position = [0, 0]\n\
+        border_width = 3\n\
+        border_color = \"#33cc66\"\n";
+    let Some(mut scene) = Scene::new(toml, OUTPUT_LOGICAL, 1.0, |_| {}) else {
+        return;
+    };
+    let id = scene.f.add_client();
+    let created = scene
+        .f
+        .client(id)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Top, "widget");
+    let surface = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some((300, 40)),
+        ..Default::default()
+    });
+    created.commit();
+    scene.f.roundtrip(id);
+    let layer = scene.f.client(id).layer(&surface);
+    layer.set_size(300, 40);
+    layer.attach_shm_buffer(
+        (300, 40),
+        &super::render_pixels::solid_bgra(300, 40, [0, 0, 200, 255], false),
+    );
+    layer.ack_last_and_commit();
+    scene.f.double_roundtrip(id);
+
+    // The layer's content spans (-150, -20) to (150, 20) on the canvas.
+    scene.view((-160.25, -30.75), 4.0);
+    let frame = scene.frame();
+    let known = |p: &[u8; 4]| is_content(&Rgba(*p)) || *p == opaque(LAYER_BORDER_RGB);
+    let mut content = frame
+        .enumerate_pixels()
+        .filter(|(_, _, p)| is_content(p))
+        .map(|(x, y, _)| (x, y));
+    let (x, y) = content.next().expect("the layer is drawn");
+    let (x0, y0, _, y1) = content.fold((x, y, x, y), |(x0, y0, x1, y1), (x, y)| {
+        (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+    });
+    for (what, line) in [
+        (
+            "row",
+            (0..frame.width())
+                .map(|x| px(&frame, x, (y0 + y1) / 2))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "column",
+            (0..frame.height())
+                .map(|y| px(&frame, x0 + 50, y))
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        let first = line.iter().position(known).unwrap();
+        let last = line.iter().rposition(known).unwrap();
+        let seams: Vec<_> = (first..=last).filter(|&i| !known(&line[i])).collect();
+        assert!(seams.is_empty(), "{what}: seam pixels at {seams:?}");
+        assert!(
+            line[first] == opaque(LAYER_BORDER_RGB),
+            "{what}: the border is drawn"
+        );
+    }
 }

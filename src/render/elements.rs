@@ -243,17 +243,79 @@ pub fn painted_rect(rect: Rectangle<f64, Logical>, scale: Scale<f64>) -> Rectang
     )
 }
 
+/// Whole device px that carry an element placed at `placed` pre-zoom physical
+/// px, once [`corner_round_rect`] has scaled it by `zoom`, to within a px of
+/// where its exact pre-zoom position `exact` lands. Magnified, the pre-zoom
+/// grid alone moves the element in steps of `zoom` px while the camera moves
+/// smoothly. Zero at or below zoom 1 by the check, not by the arithmetic,
+/// which gives +-1 on a tie at exactly 1.
+pub fn zoom_offset_from(
+    exact: Point<f64, Physical>,
+    placed: Point<i32, Physical>,
+    zoom: f64,
+) -> Point<i32, Physical> {
+    if zoom <= 1.0 {
+        return Point::default();
+    }
+    let axis = |exact: f64, placed: i32| ((exact - f64::from(placed)) * zoom).round() as i32;
+    Point::from((axis(exact.x, placed.x), axis(exact.y, placed.y)))
+}
+
+/// [`zoom_offset_from`] for a placement at the pre-zoom logical `render_loc`,
+/// rounded onto the physical grid as smithay places a surface tree.
+pub fn zoom_pixel_offset(
+    render_loc: Point<f64, Logical>,
+    scale: Scale<f64>,
+    zoom: f64,
+) -> Point<i32, Physical> {
+    let exact = render_loc.to_physical(scale);
+    zoom_offset_from(exact, exact.to_i32_round(), zoom)
+}
+
+/// [`zoom_offset_from`] for each corner of a background chunk at canvas
+/// `origin`, drawn at the whole-px camera-relative `area`. Per corner, not per
+/// chunk: where a chunk's span is a fraction of a physical px, neighbours fall
+/// into different rounding classes, and one offset each would open a seam of
+/// up to `zoom` px between them. A corner's exact place is taken from its
+/// canvas position, so the chunks on either side of it compute the same one.
+pub fn chunk_zoom_offsets(
+    area: Rectangle<i32, Logical>,
+    origin: Point<f64, Logical>,
+    camera: Point<f64, Logical>,
+    scale: Scale<f64>,
+    zoom: f64,
+) -> (Point<i32, Physical>, Point<i32, Physical>) {
+    let corner = |placed: Point<i32, Logical>, canvas: Point<f64, Logical>| {
+        zoom_offset_from(
+            (canvas - camera).to_physical(scale),
+            placed.to_f64().to_physical(scale).to_i32_round(),
+            zoom,
+        )
+    };
+    let span = Point::<i32, Logical>::from((area.size.w, area.size.h));
+    (
+        corner(area.loc, origin),
+        corner(area.loc + span, origin + span.to_f64()),
+    )
+}
+
 /// Drop-in replacement for `smithay::backend::renderer::element::utils::RescaleRenderElement`
 /// that uses pixel-snapped corner rounding (see [`corner_round_rect`]).
 ///
 /// Used wherever a hard edge must land on the same pixel as its neighbors
 /// (window surfaces, decorations, suspended chrome); shadows keep smithay's
 /// default wrapper because their rasterized edges are soft.
+///
+/// `offset` and `far_offset` move the rounded result's near and far corners by
+/// whole device px, so a placement's elements all land on the device grid
+/// together (see [`OutputRenderElements::nudge`]).
 #[derive(Debug)]
 pub struct PixelSnapRescaleElement<E> {
     element: E,
     origin: Point<i32, Physical>,
     scale: Scale<f64>,
+    offset: Point<i32, Physical>,
+    far_offset: Point<i32, Physical>,
 }
 
 impl<E: Element> PixelSnapRescaleElement<E> {
@@ -266,7 +328,22 @@ impl<E: Element> PixelSnapRescaleElement<E> {
             element,
             origin,
             scale: scale.into(),
+            offset: Point::default(),
+            far_offset: Point::default(),
         }
+    }
+}
+
+impl<E> PixelSnapRescaleElement<E> {
+    pub fn nudge(&mut self, by: Point<i32, Physical>) {
+        self.nudge_corners(by, by);
+    }
+
+    /// Move the near and far corners apart, for a background chunk whose edges
+    /// it shares with its neighbours (see [`chunk_zoom_offsets`]).
+    pub fn nudge_corners(&mut self, near: Point<i32, Physical>, far: Point<i32, Physical>) {
+        self.offset += near;
+        self.far_offset += far;
     }
 }
 
@@ -291,7 +368,10 @@ impl<E: Element> Element for PixelSnapRescaleElement<E> {
         let mut geo = self.element.geometry(scale);
         geo.loc -= self.origin;
         let mut out = corner_round_rect(geo.to_f64(), self.scale);
-        out.loc += self.origin;
+        out.loc += self.origin + self.offset;
+        let stretch = self.far_offset - self.offset;
+        out.size.w = (out.size.w + stretch.x).max(0);
+        out.size.h = (out.size.h + stretch.y).max(0);
         out
     }
 
@@ -325,6 +405,15 @@ impl<E: Element> Element for PixelSnapRescaleElement<E> {
                     Point::from((x0, y0)),
                     Size::from(((x1 - x0).max(0), (y1 - y0).max(0))),
                 )
+            })
+            // smithay's damage tracker doesn't clip them to the element, so one
+            // whose corners close in clips them to what it draws.
+            .filter_map(|rect| {
+                if self.far_offset == self.offset {
+                    Some(rect)
+                } else {
+                    rect.intersection(Rectangle::from_size(self.geometry(scale).size))
+                }
             })
             // An empty rect doesn't overlap itself, so smithay's damage tracker
             // never sees it as still covered and re-adds it as damage every frame.
@@ -502,6 +591,107 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for TrimmedElem
     }
 }
 
+/// Moves an element by whole device px and passes everything else through,
+/// for the elements of a placement that are not pixel-snapped (the border and
+/// the shadow). Damage and opaque regions are element-local, so they follow
+/// without change.
+#[derive(Debug)]
+pub struct Nudged<E> {
+    element: E,
+    offset: Point<i32, Physical>,
+}
+
+impl<E> Nudged<E> {
+    pub fn new(element: E) -> Self {
+        Self {
+            element,
+            offset: Point::default(),
+        }
+    }
+
+    pub fn nudge(&mut self, by: Point<i32, Physical>) {
+        self.offset += by;
+    }
+}
+
+impl<E: Element> Element for Nudged<E> {
+    fn id(&self) -> &Id {
+        self.element.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.element.current_commit()
+    }
+
+    fn src(&self) -> Rectangle<f64, smithay::utils::Buffer> {
+        self.element.src()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        let mut geo = self.element.geometry(scale);
+        geo.loc += self.offset;
+        geo
+    }
+
+    fn transform(&self) -> Transform {
+        self.element.transform()
+    }
+
+    fn damage_since(
+        &self,
+        scale: Scale<f64>,
+        commit: Option<CommitCounter>,
+    ) -> DamageSet<i32, Physical> {
+        self.element.damage_since(scale, commit)
+    }
+
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        self.element.opaque_regions(scale)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.element.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.element.kind()
+    }
+
+    fn is_framebuffer_effect(&self) -> bool {
+        self.element.is_framebuffer_effect()
+    }
+}
+
+impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Nudged<E> {
+    fn draw(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&smithay::utils::user_data::UserDataMap>,
+    ) -> Result<(), GlesError> {
+        self.element
+            .draw(frame, src, dst, damage, opaque_regions, cache)
+    }
+
+    #[inline]
+    fn underlying_storage(&self, renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        self.element.underlying_storage(renderer)
+    }
+
+    fn capture_framebuffer(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        src: Rectangle<f64, smithay::utils::Buffer>,
+        dst: Rectangle<i32, Physical>,
+        cache: &smithay::utils::user_data::UserDataMap,
+    ) -> Result<(), GlesError> {
+        self.element.capture_framebuffer(frame, src, dst, cache)
+    }
+}
+
 /// Per-window affine transform applied on top of the camera zoom, so the
 /// canvas transform and the window-local lifecycle/geometry animation stay
 /// independent. `origin` and `offset` are physical; `scale` is the visual
@@ -527,6 +717,10 @@ impl<E> WindowTransformElement<E> {
             offset,
             scale,
         }
+    }
+
+    pub fn element_mut(&mut self) -> &mut E {
+        &mut self.element
     }
 
     fn transform_rect(&self, rect: Rectangle<i32, Physical>) -> Rectangle<i32, Physical> {
@@ -630,7 +824,9 @@ render_elements! {
     AnimatedTrimmedFill=WindowTransformElement<PixelSnapRescaleElement<TrimmedElement<PixelShaderElement>>>,
     AnimatedWindow=WindowTransformElement<PixelSnapRescaleElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     AnimatedCsdWindow=WindowTransformElement<PixelSnapRescaleElement<RoundedCornerElement>>,
-    AnimatedChrome=WindowTransformElement<RescaleRenderElement<PixelShaderElement>>,
+    // Border and shadow.
+    Chrome=Nudged<RescaleRenderElement<PixelShaderElement>>,
+    AnimatedChrome=WindowTransformElement<Nudged<RescaleRenderElement<PixelShaderElement>>>,
     ClosingWindow=WindowTransformElement<TextureRenderElement<GlesTexture>>,
     Layer=WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
@@ -638,10 +834,39 @@ render_elements! {
     Blur=TextureRenderElement<GlesTexture>,
 }
 
-// Shadow and Decoration share inner types with Background and Tile respectively.
-// We can't add them to render_elements! because it generates conflicting From impls.
-// Instead we construct them directly using the existing Background/Tile variants.
-// Helpers below create the elements and wrap them in the correct variant.
+impl OutputRenderElements {
+    /// Moves one element of a placement's run by `by` whole device px after
+    /// the zoom, so every part of the placement keeps its relation to the
+    /// others. An animated element moves under its transform, whose origin is
+    /// exact already. What no placement pushes, or what is placed exactly
+    /// already (closing snapshots, resize overlays), stays put.
+    pub fn nudge(&mut self, by: Point<i32, Physical>) {
+        match self {
+            Self::TileBgChunk(e) => e.nudge(by),
+            Self::Decoration(e) => e.nudge(by),
+            Self::TrimmedDecoration(e) => e.nudge(by),
+            Self::TrimmedFill(e) => e.nudge(by),
+            Self::Window(e) => e.nudge(by),
+            Self::CsdWindow(e) => e.nudge(by),
+            Self::Chrome(e) => e.nudge(by),
+            Self::AnimatedDecoration(e) => e.element_mut().nudge(by),
+            Self::AnimatedTrimmedDecoration(e) => e.element_mut().nudge(by),
+            Self::AnimatedTrimmedFill(e) => e.element_mut().nudge(by),
+            Self::AnimatedWindow(e) => e.element_mut().nudge(by),
+            Self::AnimatedCsdWindow(e) => e.element_mut().nudge(by),
+            Self::AnimatedChrome(e) => e.element_mut().nudge(by),
+            Self::Background(_)
+            | Self::TileBg(_)
+            | Self::WallpaperBg(_)
+            | Self::ClosingWindow(_)
+            | Self::Layer(_)
+            | Self::Cursor(_)
+            | Self::CursorSurface(_)
+            | Self::Blur(_) => {}
+            Self::_GenericCatcher(never) => match *never {},
+        }
+    }
+}
 
 /// Wraps a `WaylandSurfaceRenderElement` and clips it to a rounded-rectangle
 /// geometry shared by all elements of the same window. Every surface of a
@@ -1115,6 +1340,144 @@ mod tests {
         let (damage, _) = tracker.damage_output(1, &elements).unwrap();
 
         assert_eq!(damage, None);
+    }
+
+    #[test]
+    fn zoom_pixel_offset_is_zero_at_or_below_zoom_1() {
+        for zoom in [0.1, 0.5, 0.61, 0.999, 1.0] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                // Ties included: at zoom 1 exactly, `round(-0.5)` would be -1.
+                for at in [0.0, 0.25, 0.5, -0.5, 99.5, -99.5, 99.75, 1.0 / 3.0] {
+                    let loc = Point::<f64, Logical>::from((at, -at));
+                    assert_eq!(
+                        zoom_pixel_offset(loc, Scale::from(scale), zoom),
+                        Point::from((0, 0)),
+                        "zoom {zoom}, scale {scale}, at {at}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A window at canvas 100, the camera a fraction past 0: the offset carries
+    /// what the pre-zoom grid rounded away through the zoom.
+    #[test]
+    fn zoom_pixel_offset_carries_the_rounded_fraction_through_the_zoom() {
+        for (render_loc, scale, offset) in [
+            (99.75, 1.0, -2),
+            (99.5, 1.0, -4),
+            (99.25, 1.0, 2),
+            (100.0, 1.0, 0),
+            (99.7, 1.5, -4),
+        ] {
+            let loc = Point::<f64, Logical>::from((render_loc, render_loc));
+            assert_eq!(
+                zoom_pixel_offset(loc, Scale::from(scale), 8.0),
+                Point::from((offset, offset)),
+                "{render_loc} at scale {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nudge_moves_the_geometry_and_leaves_what_is_element_local() {
+        let stub = || StubElement {
+            id: Id::new(),
+            geometry: Rectangle::new(Point::from((100, 100)), Size::from((40, 30))),
+            opaque: vec![Rectangle::from_size(Size::from((40, 30)))],
+        };
+        let by = Point::<i32, Physical>::from((3, -2));
+        let scale = Scale::from(1.0);
+        fn opaque(e: &impl Element, scale: Scale<f64>) -> Vec<Rectangle<i32, Physical>> {
+            e.opaque_regions(scale).into_iter().collect()
+        }
+
+        let mut snapped = PixelSnapRescaleElement::from_element(stub(), Point::from((0, 0)), 4.0);
+        let before = (snapped.geometry(scale), opaque(&snapped, scale));
+        snapped.nudge(by);
+        assert_eq!(
+            snapped.geometry(scale),
+            Rectangle::new(before.0.loc + by, before.0.size)
+        );
+        assert_eq!(opaque(&snapped, scale), before.1);
+
+        let mut nudged = Nudged::new(stub());
+        let before = (nudged.geometry(scale), opaque(&nudged, scale));
+        nudged.nudge(by);
+        assert_eq!(
+            nudged.geometry(scale),
+            Rectangle::new(before.0.loc + by, before.0.size)
+        );
+        assert_eq!(opaque(&nudged, scale), before.1);
+    }
+
+    /// At scale 1.2 a 1024 px chunk spans 1228.8 physical px, so neighbours fall
+    /// into different rounding classes: the corner they share takes one offset.
+    #[test]
+    fn neighbouring_chunks_meet_at_the_corner_they_share() {
+        let scale = Scale::from(1.2);
+        for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let camera: f64 = -10.0 - fraction;
+            let camera_whole = camera.round();
+            let chunk = |origin: f64| {
+                let area = Rectangle::<i32, Logical>::new(
+                    Point::from(((origin - camera_whole) as i32, 0)),
+                    Size::from((1024, 1024)),
+                );
+                let (near, far) = chunk_zoom_offsets(
+                    area,
+                    Point::from((origin, 0.0)),
+                    Point::from((camera, 0.0)),
+                    scale,
+                    4.0,
+                );
+                let mut elem = PixelSnapRescaleElement::from_element(
+                    StubElement {
+                        id: Id::new(),
+                        geometry: tile_corner_round(area, scale),
+                        opaque: Vec::new(),
+                    },
+                    Point::from((0, 0)),
+                    4.0,
+                );
+                elem.nudge_corners(near, far);
+                elem.geometry(scale)
+            };
+            let (left, right) = (chunk(-1024.0), chunk(0.0));
+            assert_eq!(
+                left.loc.x + left.size.w,
+                right.loc.x,
+                "camera {camera}: the chunks meet"
+            );
+            let exact = (0.0 - camera) * 1.2 * 4.0;
+            assert!(
+                (f64::from(right.loc.x) - exact).abs() <= 1.0,
+                "camera {camera}: edge {} against {exact}",
+                right.loc.x
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_whose_corners_close_in_claims_no_opaque_px_past_its_edge() {
+        let mut elem = PixelSnapRescaleElement::from_element(
+            StubElement {
+                id: Id::new(),
+                geometry: Rectangle::from_size(Size::from((100, 100))),
+                opaque: vec![Rectangle::from_size(Size::from((100, 100)))],
+            },
+            Point::from((0, 0)),
+            4.0,
+        );
+        elem.nudge_corners(Point::from((1, 1)), Point::from((-1, -1)));
+        let scale = Scale::from(1.0);
+        let geometry = elem.geometry(scale);
+        assert_eq!(
+            geometry,
+            Rectangle::new(Point::from((1, 1)), Size::from((398, 398)))
+        );
+        let regions: Vec<_> = elem.opaque_regions(scale).into_iter().collect();
+        assert_eq!(regions, vec![Rectangle::from_size(geometry.size)]);
     }
 
     #[test]

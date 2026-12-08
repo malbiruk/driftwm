@@ -359,11 +359,11 @@ pub(super) fn push_shadow_element(
         elem.update_uniforms(fresh_uniforms);
     }
     elem.resize(shadow_area, None);
-    let elem = RescaleRenderElement::from_element(
+    let elem = super::Nudged::new(RescaleRenderElement::from_element(
         elem.clone(),
         Point::<i32, Physical>::from((0, 0)),
         zoom,
-    );
+    ));
     if let Some(animation) = animation {
         target.push(OutputRenderElements::AnimatedChrome(
             super::WindowTransformElement::new(
@@ -374,7 +374,7 @@ pub(super) fn push_shadow_element(
             ),
         ));
     } else {
-        target.push(OutputRenderElements::Background(elem));
+        target.push(OutputRenderElements::Chrome(elem));
     }
 }
 
@@ -580,11 +580,11 @@ pub(super) fn push_border_element(
         elem.update_uniforms(fresh_uniforms);
     }
     elem.resize(border_area, None);
-    let elem = RescaleRenderElement::from_element(
+    let elem = super::Nudged::new(RescaleRenderElement::from_element(
         elem.clone(),
         Point::<i32, Physical>::from((0, 0)),
         zoom,
-    );
+    ));
     if let Some(animation) = animation {
         target.push(OutputRenderElements::AnimatedChrome(
             super::WindowTransformElement::new(
@@ -595,7 +595,7 @@ pub(super) fn push_border_element(
             ),
         ));
     } else {
-        target.push(OutputRenderElements::Background(elem));
+        target.push(OutputRenderElements::Chrome(elem));
     }
 }
 

@@ -24,7 +24,9 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, T
 use driftwm::canvas::rel_i32;
 
 use super::background::shader_camera;
-use super::elements::{OutputRenderElements, PixelSnapRescaleElement, TileShaderElement};
+use super::elements::{
+    OutputRenderElements, PixelSnapRescaleElement, TileShaderElement, chunk_zoom_offsets,
+};
 use super::tile_chunks::{ChunkMeta, evict_lru_to_budget, exact_chunk_span, pick_lod};
 
 /// LOD-0 chunk span in canvas units (= LOD-0 image pixels). Matches the TIFF
@@ -378,6 +380,7 @@ impl ShaderChunkCache {
         renderer: &mut GlesRenderer,
         camera: Point<f64, Logical>,
         zoom: f64,
+        scale: Scale<f64>,
     ) -> Vec<OutputRenderElements> {
         #[cfg(feature = "profile-with-tracy")]
         let _span = tracy_client::span!("ShaderChunkCache::render_elements");
@@ -564,13 +567,14 @@ impl ShaderChunkCache {
             // no-ops when unchanged, so a static frame produces no damage.
             elem.set_src(interior_src(chunk_size, self.bake_px));
             elem.resize(area, Some(opaque));
-            out.push(OutputRenderElements::TileBgChunk(
-                PixelSnapRescaleElement::from_element(
-                    elem.clone(),
-                    Point::<i32, Physical>::from((0, 0)),
-                    zoom,
-                ),
-            ));
+            let mut elem = PixelSnapRescaleElement::from_element(
+                elem.clone(),
+                Point::<i32, Physical>::from((0, 0)),
+                zoom,
+            );
+            let (near, far) = chunk_zoom_offsets(area, origin, camera, scale, zoom);
+            elem.nudge_corners(near, far);
+            out.push(OutputRenderElements::TileBgChunk(elem));
         }
 
         // Evict last so chunks chosen for display this frame (stamped above) are

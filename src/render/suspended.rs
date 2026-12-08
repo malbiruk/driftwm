@@ -221,6 +221,7 @@ pub(super) fn push_suspended_element(
     scale: Scale<f64>,
     target: &mut Vec<OutputRenderElements>,
 ) {
+    let start = target.len();
     let size = s.size.get();
     // Every stand-in draws the same bar; a CSD-origin one already shrank its
     // body under it, so the outer footprint matches the window it replaced.
@@ -337,5 +338,9 @@ pub(super) fn push_suspended_element(
         scale,
         zoom,
         animation,
+    );
+    super::nudge_run(
+        &mut target[start..],
+        super::zoom_pixel_offset(render_loc, scale, zoom),
     );
 }

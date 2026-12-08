@@ -169,7 +169,7 @@ pub(super) fn build_canvas_layer_elements(
     // Topmost first — element lists are front-to-back (see
     // `canvas_layer_indices_sorted` for the z-order contract).
     for idx in state.canvas_layer_indices_sorted() {
-        let (surface_id, inner_logical, physical_loc) = {
+        let (surface_id, inner_logical, physical_loc, nudge) = {
             let cl = &state.canvas_layers[idx];
             let Some(pos) = cl.position else {
                 continue;
@@ -189,13 +189,19 @@ pub(super) fn build_canvas_layer_elements(
             }
             let rel_x = pos.x() - camera.x;
             let rel_y = pos.y() - camera.y;
-            let physical_loc =
-                Point::<f64, Logical>::from((rel_x, rel_y)).to_physical_precise_round(output_scale);
+            let render_loc = Point::<f64, Logical>::from((rel_x, rel_y));
+            let physical_loc = render_loc.to_physical_precise_round(output_scale);
+            let nudge = super::zoom_pixel_offset(render_loc, scale, zoom);
             let inner_logical: Rectangle<f64, Logical> = Rectangle::new(
                 (rel_x + bbox.loc.x as f64, rel_y + bbox.loc.y as f64).into(),
                 (bbox.size.w as f64, bbox.size.h as f64).into(),
             );
-            (cl.surface.wl_surface().id(), inner_logical, physical_loc)
+            (
+                cl.surface.wl_surface().id(),
+                inner_logical,
+                physical_loc,
+                nudge,
+            )
         };
 
         let applied = state.canvas_layer_applied_rule(idx);
@@ -219,6 +225,7 @@ pub(super) fn build_canvas_layer_elements(
             opacity as f32,
         );
 
+        let start = elements.len();
         let _ = push_layer_chrome(
             &mut elements,
             state,
@@ -233,6 +240,7 @@ pub(super) fn build_canvas_layer_elements(
             zoom,
             |target, elems| super::push_plain_elements(target, elems, zoom, None),
         );
+        super::nudge_run(&mut elements[start..], nudge);
     }
 
     elements

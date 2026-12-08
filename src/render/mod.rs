@@ -32,8 +32,8 @@ pub(crate) use closing::{
 };
 pub use cursor::build_cursor_elements;
 pub use elements::{
-    OutputRenderElements, PixelSnapRescaleElement, RoundedCornerElement, TileShaderElement,
-    TrimmedElement, WindowTransformElement, painted_rect, painted_size,
+    Nudged, OutputRenderElements, PixelSnapRescaleElement, RoundedCornerElement, TileShaderElement,
+    TrimmedElement, WindowTransformElement, painted_rect, painted_size, zoom_pixel_offset,
 };
 pub use error_bar::ErrorBarCache;
 pub use lifecycle::{
@@ -327,6 +327,16 @@ fn push_plain_elements(
             OutputRenderElements::Window(elem)
         }
     }));
+}
+
+/// Move one placement's whole run by `by` (see [`zoom_pixel_offset`]).
+fn nudge_run(run: &mut [OutputRenderElements], by: Point<i32, Physical>) {
+    if by == Point::default() {
+        return;
+    }
+    for elem in run {
+        elem.nudge(by);
+    }
 }
 
 /// Compose windows + SSD chrome + background for a *virtual* viewport at
@@ -990,33 +1000,52 @@ pub fn compose_frame(
         );
 
         if wants_blur && run.head > 0 {
-            let screen_loc: Point<i32, Logical> =
-                Point::from(((render_loc.x * zoom) as i32, (render_loc.y * zoom) as i32));
-            let screen_size: Size<i32, Logical> = (
-                (geom_size.w as f64 * zoom).ceil() as i32,
-                ((geom_size.h + chrome.bar()) as f64 * zoom).ceil() as i32,
-            )
-                .into();
-            let screen_rect = painted_rect(
-                Rectangle::new(
-                    if has_ssd {
-                        Point::from((
-                            screen_loc.x,
-                            screen_loc.y - (chrome.bar() as f64 * zoom) as i32,
-                        ))
-                    } else {
-                        // CSD: geometry starts at render_loc + geo.loc.
-                        let geo = window.geometry();
-                        Point::from((
-                            ((render_loc.x + geo.loc.x as f64) * zoom) as i32,
-                            ((render_loc.y + geo.loc.y as f64) * zoom) as i32,
-                        ))
-                    },
-                    screen_size,
+            let screen_rect = if zoom > 1.0 {
+                // Magnified, the frost takes the window's own pre-zoom rect
+                // through the zoom and the run's device-px offset, as the
+                // content does: the zoomed logical rect lands up to `zoom` px
+                // off the window.
+                let inner = if has_ssd {
+                    chrome::barred_inner(render_loc, geom_size, chrome.bar(), scale)
+                } else {
+                    let geo = window.geometry();
+                    Rectangle::new(render_loc + geo.loc.to_f64(), geom_size.to_f64())
+                };
+                let mut rect = elements::corner_round_rect(
+                    painted_rect(inner, scale).to_f64(),
+                    Scale::from(zoom),
+                );
+                rect.loc += zoom_pixel_offset(render_loc, scale, zoom);
+                rect
+            } else {
+                let screen_loc: Point<i32, Logical> =
+                    Point::from(((render_loc.x * zoom) as i32, (render_loc.y * zoom) as i32));
+                let screen_size: Size<i32, Logical> = (
+                    (geom_size.w as f64 * zoom).ceil() as i32,
+                    ((geom_size.h + chrome.bar()) as f64 * zoom).ceil() as i32,
                 )
-                .to_f64(),
-                Scale::from(output_scale),
-            );
+                    .into();
+                painted_rect(
+                    Rectangle::new(
+                        if has_ssd {
+                            Point::from((
+                                screen_loc.x,
+                                screen_loc.y - (chrome.bar() as f64 * zoom) as i32,
+                            ))
+                        } else {
+                            // CSD: geometry starts at render_loc + geo.loc.
+                            let geo = window.geometry();
+                            Point::from((
+                                ((render_loc.x + geo.loc.x as f64) * zoom) as i32,
+                                ((render_loc.y + geo.loc.y as f64) * zoom) as i32,
+                            ))
+                        },
+                        screen_size,
+                    )
+                    .to_f64(),
+                    Scale::from(output_scale),
+                )
+            };
             // Frost tracks the animated window's visual rect, not its instant
             // logical position (accepted cost: a frosted animation re-blurs at
             // frame rate, throttled by `animate_blur_fps` like a drag).
@@ -1226,7 +1255,7 @@ pub fn compose_frame(
     let bg_elements: Vec<OutputRenderElements> = if fullscreen_conceals {
         vec![]
     } else if let Some(cache) = state.render.cached_shader_chunks.get_mut(&output.name()) {
-        cache.render_elements(visible_rect, renderer, camera, zoom)
+        cache.render_elements(visible_rect, renderer, camera, zoom, scale)
     } else if let Some(cache) = state.render.cached_tile_chunks.get_mut(&output.name()) {
         // 8 GLES uploads/frame: decode is off-thread, so render-time per
         // blob is the only constraint. import_memory of a 256×256 RGBA8 is
@@ -1234,7 +1263,7 @@ pub fn compose_frame(
         // the slow path and drains a worker burst in one frame on fast
         // hardware. Coarser-LOD overlays + fallback plane cover undrained.
         cache.ensure_visible_loaded(visible_rect, renderer, zoom, 8);
-        tile_chunks::chunk_render_elements(cache, visible_rect, camera, zoom)
+        tile_chunks::chunk_render_elements(cache, visible_rect, camera, zoom, scale)
             .into_iter()
             .map(OutputRenderElements::TileBgChunk)
             .collect()

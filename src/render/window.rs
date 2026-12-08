@@ -14,7 +14,8 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 
 use super::chrome::{WindowChrome, barred_inner, push_border_and_shadow, push_title_bar};
 use super::{
-    OutputRenderElements, WindowRenderAnimation, push_corner_clipped_elements, push_plain_elements,
+    OutputRenderElements, WindowRenderAnimation, nudge_run, push_corner_clipped_elements,
+    push_plain_elements, zoom_pixel_offset,
 };
 use crate::state::RenderCache;
 
@@ -144,6 +145,10 @@ pub(super) fn push_window(
     if let Some(overlay) = overlay {
         target.insert(overlay_at, overlay);
     }
+    nudge_run(
+        &mut target[start..],
+        zoom_pixel_offset(place.render_loc, place.scale, place.zoom),
+    );
     WindowRun {
         start,
         head: target.len() - start - trailing,
