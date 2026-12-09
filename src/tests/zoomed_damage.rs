@@ -347,6 +347,7 @@ struct Scene {
     tracked: TrackedOutput,
     blur: bool,
     content: Content,
+    app_id: &'static str,
 }
 
 const UNDER_AT: (i32, i32) = (-300, -200);
@@ -354,13 +355,14 @@ const UNDER: (u16, u16) = (500, 350);
 const TOP: (u16, u16) = (240, 180);
 const CLIENT_RADIUS: i32 = 10;
 
-/// Per-channel slack for a magnified view. The one pixel pair seen differing is
-/// the anti-aliased rim of a rounded window, a level off at the last column of a
-/// damage rect: a partial redraw draws each damage rect as a quad of its own, so
-/// the rim's coverage is computed from texture coordinates interpolated from
-/// that rect's corner rather than the window's, and rounds a level apart. At
-/// zoom 1 and below the frames are bit-identical. A pixel left stale differs by
-/// far more.
+/// Per-channel slack for a magnified view. A pixel pair on the anti-aliased rim
+/// of a rounded window, in the last column of a damage rect, has been seen one
+/// level apart at zoom 1.5; the cause is not established. The tests at zoom 1
+/// and 0.75 compare exactly. The content is smooth between its wrap lines (a few
+/// levels per device pixel), so a level cannot by itself expose a shift of under
+/// a pixel; what exposes stale or misplaced content is everything else the
+/// scenes draw: the windows' edges, the pattern's wrap lines (jumps of about 250
+/// levels), the title bar, the frost and the corner check.
 const MAGNIFIED_ROUNDING: u8 = 1;
 
 /// What the top window paints.
@@ -382,6 +384,7 @@ impl Scene {
     /// `None` when this machine has no EGL.
     fn new(toml: &str, zoom: f64, content: Content) -> Option<Self> {
         let blur = content == Content::Ghost;
+        let app_id = if blur { "frosted" } else { "top" };
         let mut renderer = gl::surfaceless_renderer("damage-tracked frames")?;
         let tracked = TrackedOutput {
             tracker: OutputDamageTracker::new(OUTPUT, 1.0, Transform::Normal),
@@ -409,7 +412,7 @@ impl Scene {
         let top_surface = map_content(
             &mut f,
             client,
-            if blur { "frosted" } else { "top" },
+            app_id,
             TOP,
             &pixels,
             &declared_opaque(content, TOP),
@@ -435,12 +438,12 @@ impl Scene {
             tracked,
             blur,
             content,
+            app_id,
         })
     }
 
     fn top(&mut self) -> smithay::desktop::Window {
-        let app_id = if self.blur { "frosted" } else { "top" };
-        window_by_app_id(&mut self.f, app_id).expect("the top window is mapped")
+        window_by_app_id(&mut self.f, self.app_id).expect("the top window is mapped")
     }
 
     fn move_top_to(&mut self, at: (i32, i32)) {
@@ -526,33 +529,68 @@ const MOVES: [(i32, i32); 8] = [
     (61, 42),
 ];
 
+/// The device pixel `inset` px in from where canvas point `at` lands.
+fn device_pixel(scene: &Scene, at: (f64, f64), inset: u32) -> (u32, u32) {
+    let os = crate::state::output_state(&scene.output);
+    let x = ((at.0 - os.camera.x) * os.zoom).ceil() as u32 + inset;
+    let y = ((at.1 - os.camera.y) * os.zoom).ceil() as u32 + inset;
+    (x, y)
+}
+
 /// A tracker and a redraw can agree on a corner both got wrong, so the corner
 /// of a window with rounded ones is also checked against what the same frame
-/// shows once the window is gone: the window beneath.
-fn assert_corner_shows_the_window_beneath(scene: &mut Scene, with_window: &RgbaImage) {
+/// shows once the window is gone: the window beneath. The sample lies within a
+/// device pixel of the corner's anti-aliased rim, where another GL
+/// implementation may round a level or two apart; a corner left stale, or
+/// culled by an over-claimed opaque region, is transparent black or tens of
+/// levels off.
+fn assert_corner_shows_the_window_beneath(
+    scene: &Scene,
+    with_window: &RgbaImage,
+    without_window: &RgbaImage,
+) {
     let at = MOVES[MOVES.len() - 1];
-    let (camera, zoom) = {
-        let os = crate::state::output_state(&scene.output);
-        (os.camera, os.zoom)
-    };
+    let zoom = crate::state::output_state(&scene.output).zoom;
     // Inside the cut-away and inside what an over-claimed opaque region covers,
     // which starts a logical pixel in from the window's edge: 1.5 logical px
     // in, as device pixels.
     let inset = (1.5 * zoom).floor().max(1.0) as u32;
-    let x = ((f64::from(at.0) - camera.x) * zoom).ceil() as u32 + inset;
-    let y = ((f64::from(at.1) - camera.y) * zoom).ceil() as u32 + inset;
+    let (x, y) = device_pixel(scene, (f64::from(at.0), f64::from(at.1)), inset);
 
-    scene.move_top_to((3000, 3000));
-    let without_window = scene.assert_frame_matches_a_full_redraw("with the window gone");
+    let beneath = without_window.get_pixel(x, y);
     assert_eq!(
-        without_window.get_pixel(x, y).0[3],
-        255,
+        beneath.0[3], 255,
         "the corner must lie over the window beneath, or this tests nothing"
     );
-    assert_eq!(
-        with_window.get_pixel(x, y),
-        without_window.get_pixel(x, y),
-        "the rounded corner must show what is beneath it"
+    let shown = with_window.get_pixel(x, y);
+    assert!(
+        shown
+            .0
+            .iter()
+            .zip(&beneath.0)
+            .all(|(a, b)| a.abs_diff(*b) <= 2),
+        "the rounded corner must show what is beneath it: {shown:?} against {beneath:?}"
+    );
+}
+
+/// The window really draws what the scene is about: at canvas point `at`,
+/// inside the window and over the window beneath, the frame differs clearly
+/// from the frame without the window.
+fn assert_window_shows_at(
+    scene: &Scene,
+    with_window: &RgbaImage,
+    without_window: &RgbaImage,
+    at: (f64, f64),
+    what: &str,
+) {
+    let (x, y) = device_pixel(scene, at, 0);
+    let (with, without) = (with_window.get_pixel(x, y), without_window.get_pixel(x, y));
+    assert!(
+        with.0
+            .iter()
+            .zip(&without.0)
+            .any(|(a, b)| a.abs_diff(*b) > 8),
+        "{what} must change the pixel at canvas {at:?}: {with:?} against {without:?}"
     );
 }
 
@@ -563,15 +601,23 @@ fn assert_moving_window_matches_full_redraws(scene: &mut Scene) {
         scene.move_top_to(at);
         last = scene.assert_frame_matches_a_full_redraw(&format!("after moving to {at:?}"));
     }
-    assert_ne!(
-        first, last,
+    assert!(
+        first != last,
         "the window must have moved, or this tests nothing"
     );
-    if matches!(
-        scene.content,
-        Content::ClientRounded | Content::OverlappingOpaque
-    ) {
-        assert_corner_shows_the_window_beneath(scene, &last);
+
+    scene.move_top_to((3000, 3000));
+    let without = scene.assert_frame_matches_a_full_redraw("with the window gone");
+    match scene.content {
+        Content::ClientRounded | Content::OverlappingOpaque => {
+            assert_corner_shows_the_window_beneath(scene, &last, &without);
+        }
+        Content::Ghost => {
+            assert_window_shows_at(scene, &last, &without, (130.0, 100.0), "the frost");
+        }
+        Content::Opaque => {
+            assert_window_shows_at(scene, &last, &without, (100.0, 30.0), "the title bar");
+        }
     }
 }
 

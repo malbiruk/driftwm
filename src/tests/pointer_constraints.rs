@@ -478,6 +478,11 @@ fn destroying_a_defunct_oneshot_lock_leaves_its_replacement_to_arm() {
     f.double_roundtrip(id);
 
     assert!(f.state().pointer_constraint_active());
+    assert_eq!(
+        f.client(id).state.constraint_events.last(),
+        Some(&ConstraintEvent::Locked),
+        "the replacement must tell its client it is locked"
+    );
 }
 
 #[test]

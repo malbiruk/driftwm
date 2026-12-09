@@ -773,8 +773,8 @@ fn hide_and_show_counting_configures(
     show(f, id, surface);
 }
 
-/// The layer is part of the role state smithay resets on the hide, so a client
-/// that does not repeat it is still owed the layer it had.
+/// smithay's unmap reset keeps the layer and clears the rest of the pending
+/// state, so a client that does not repeat it is still on the layer it had.
 #[test]
 fn a_layer_shown_again_without_resending_its_layer_is_back_on_the_same_layer() {
     use smithay::wayland::shell::wlr_layer::Layer as ServerLayer;

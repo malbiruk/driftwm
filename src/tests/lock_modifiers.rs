@@ -19,6 +19,11 @@ const KEY_LEFTSHIFT: u32 = 42;
 /// Bit positions in the standard pc keymap's modifier mask.
 const LOCK: u32 = 1 << 1;
 const MOD2: u32 = 1 << 4;
+const SHIFT: u32 = 1;
+
+/// `wl_keyboard.key` states.
+const RELEASED: u32 = 0;
+const PRESSED: u32 = 1;
 
 fn focused_client(toml: &str) -> (Fixture, ClientId) {
     let mut f = Fixture::with_config(config(toml));
@@ -208,9 +213,8 @@ fn a_virtual_key_after_an_identical_keymap_reload_still_decodes_under_its_own_ke
     );
 }
 
-/// The protocol's order: a client acts on a modifier key and then learns the
-/// state it produced, so a `modifiers` ahead of its `key` reads as the state
-/// before the key.
+/// smithay's order: a modifier key goes out first, then the `modifiers` it
+/// caused.
 #[test]
 fn a_modifier_press_reaches_the_client_as_a_key_and_then_the_modifiers_it_causes() {
     let (mut f, id) = focused_client("");
@@ -225,9 +229,12 @@ fn a_modifier_press_reaches_the_client_as_a_key_and_then_the_modifiers_it_causes
             [
                 KeyboardEvent::Key {
                     key: KEY_LEFTSHIFT,
-                    ..
+                    state: PRESSED,
                 },
-                KeyboardEvent::Modifiers { .. }
+                KeyboardEvent::Modifiers {
+                    mods_depressed: SHIFT,
+                    ..
+                }
             ]
         ),
         "{events:?}"
@@ -251,7 +258,7 @@ fn a_modifier_release_reaches_the_client_as_a_key_and_then_the_modifiers_it_caus
             [
                 KeyboardEvent::Key {
                     key: KEY_LEFTSHIFT,
-                    ..
+                    state: RELEASED,
                 },
                 KeyboardEvent::Modifiers {
                     mods_depressed: 0,
