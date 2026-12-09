@@ -1,10 +1,11 @@
-use smithay::backend::renderer::element::surface::WaylandSurfaceTexture;
 use smithay::{
     backend::renderer::{
         element::{
             Element, Id, Kind, RenderElement, UnderlyingStorage,
-            memory::MemoryRenderBufferRenderElement, render_elements,
-            surface::WaylandSurfaceRenderElement, texture::TextureRenderElement,
+            memory::MemoryRenderBufferRenderElement,
+            render_elements,
+            surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
+            texture::TextureRenderElement,
             utils::RescaleRenderElement,
         },
         gles::{

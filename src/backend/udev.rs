@@ -430,16 +430,18 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
 /// queued.
 const MAX_PASSES: usize = 2;
 
-// The inner source's lifecycle hooks are not forwarded. Its `before_sleep`
-// would dispatch what libinput queued without making its fd readable; here the
-// events that handling a batch queues are taken by the second pass, and a call
-// that used up its passes is resumed by the wrapper's own `before_sleep`.
-
 /// Hands over each libinput drain whole, so a consumer sees a device's removal
 /// behind the releases libinput posts as it lets go of the device. The inner
 /// source must answer `PostAction::Continue` (a pass that found events drops its
 /// answer) and act on its own token whatever the readiness, since a resumed turn
 /// carries none.
+///
+/// The inner source's own `before_sleep`, which dispatches whatever libinput
+/// queued without making its fd readable, is not forwarded. What handling a
+/// batch queues is taken by the second pass, and a call that used up its passes
+/// is resumed by this wrapper's `before_sleep`; what is queued outside a batch
+/// (a session suspend or resume, a send-events change on a config reload) waits
+/// for the fd's next activity.
 struct LibinputBatches<S> {
     source: S,
     /// Set when a call used up its passes, for `before_sleep` to resume it.
