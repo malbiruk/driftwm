@@ -163,8 +163,8 @@ doing only if that port is far off.
   worth keeping them for. Tests that lose their point: the
   `an_orphaned_layer_commit_*` and `a_role_recreated_after_an_orphaned_*` pair
   in `src/tests/configure_sequences.rs`, and the `an_orphaned_lock_commit_*`
-  family with `orphan_the_role` in `src/tests/session_lock.rs`; the retake
-  and declined-role tests and the "still errors" guards test smithay's own
+  family with `orphan_the_role` and the retake and declined-role tests in
+  `src/tests/session_lock.rs`; the "still errors" guards test smithay's own
   checks and stay.
 - **`LibinputBatches` does not forward `before_sleep`.** Smithay's libinput
   source wakes itself through that hook (`NEEDS_EXTRA_LIFECYCLE_EVENTS`)
