@@ -19,6 +19,10 @@ map_to_output` so you know which one that is.
     dev/scripts/fake-pen repl                       # one device, many commands
     dev/scripts/fake-pen --dry-run stroke 0.2,0.2 0.8,0.8
 
+The repl also takes single steps that keep one pen in proximity between lines:
+`in X,Y`, `move X,Y [S]`, `hold S`, `pause S`, `down`, `up`, `out`. It answers
+every line with `ok` or `error`, so a script can drive it through a pipe.
+
 To see which stream a client gets, run it with WAYLAND_DEBUG=1 and compare
 `wl_pointer` with `zwp_tablet_tool_v2` while the pen is over it:
 
@@ -30,6 +34,7 @@ import argparse
 import fcntl
 import os
 import random
+import select
 import shlex
 import struct
 import sys
@@ -70,19 +75,20 @@ NAMES = {
 
 
 class Pen:
-    def __init__(self, rate, jitter, dry_run):
+    def __init__(self, rate, jitter, dry_run, direct=True):
         self.period = 1.0 / rate
         self.jitter = jitter
         self.dry_run = dry_run
         self.in_proximity = False
         self.tip_down = False
         self.x = self.y = 0
-        self.fd = None if dry_run else self._create()
+        self.fd = None if dry_run else self._create(direct)
 
     @staticmethod
-    def _create():
+    def _create(direct):
         fd = os.open("/dev/uinput", os.O_WRONLY)
-        fcntl.ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT)
+        if direct:
+            fcntl.ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT)
         fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
         for key in (BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS):
             fcntl.ioctl(fd, UI_SET_KEYBIT, key)
@@ -233,9 +239,43 @@ def button(pen, point):
     pen.leave()
 
 
+def step(pen, name, args, segment):
+    """The repl's single steps; the pen stays in proximity between them."""
+    if name == "in":
+        if len(args) != 1:
+            raise ValueError("in X,Y")
+        pen.enter(parse_point(args[0]))
+    elif not pen.in_proximity:
+        raise ValueError(f"{name}: the pen is out of proximity: in X,Y first")
+    elif name == "out":
+        pen.leave()
+    elif name == "down":
+        pen.press()
+    elif name == "up":
+        pen.lift()
+    elif name == "hold":
+        if len(args) != 1:
+            raise ValueError("hold SECONDS")
+        pen.hold(float(args[0]))
+    elif name == "pause":
+        # silence, like a pen held perfectly still: the kernel drops repeated reports
+        if len(args) != 1:
+            raise ValueError("pause SECONDS")
+        time.sleep(float(args[0]))
+    elif name == "move":
+        if not 1 <= len(args) <= 2:
+            raise ValueError("move X,Y [SECONDS]")
+        pen.glide(parse_point(args[0]), float(args[1]) if len(args) == 2 else segment)
+
+
+STEPS = ("in", "out", "down", "up", "hold", "pause", "move")
+
+
 def run(pen, words, segment):
     name, args = words[0], words[1:]
-    if name == "hover":
+    if name in STEPS:
+        step(pen, name, args, segment)
+    elif name == "hover":
         if not 1 <= len(args) <= 2:
             raise ValueError("hover X,Y [SECONDS]")
         hover(pen, parse_point(args[0]), float(args[1]) if len(args) == 2 else 2.0)
@@ -256,39 +296,66 @@ def run(pen, words, segment):
             raise ValueError("button X,Y")
         button(pen, parse_point(args[0]))
     else:
-        raise ValueError(f"unknown command {name!r}: hover, tap, stroke, drag, button")
+        raise ValueError(f"unknown command {name!r}: hover, tap, stroke, drag, button, "
+                         f"or a step: {', '.join(STEPS)}")
+
+
+def lines(pen):
+    """stdin's lines, re-reporting the position while idle in proximity:
+    libinput drops a pen that is silent for 50 ms."""
+    pending = b""
+    while True:
+        while b"\n" not in pending:
+            if pen.in_proximity and not pen.dry_run and not select.select([0], [], [], 0)[0]:
+                pen.hold(pen.period)
+                continue
+            chunk = os.read(0, 4096)
+            if not chunk:
+                if pending:
+                    yield pending.decode()
+                return
+            pending += chunk
+        line, pending = pending.split(b"\n", 1)
+        yield line.decode()
 
 
 def repl(pen, segment):
-    print("commands: hover X,Y [S] | tap X,Y | stroke X,Y X,Y ... | drag X,Y X,Y | button X,Y | quit")
-    for line in sys.stdin:
-        words = shlex.split(line)
-        if not words:
-            continue
-        if words[0] in ("quit", "exit"):
-            break
+    print("commands: hover X,Y [S] | tap X,Y | stroke X,Y X,Y ... | drag X,Y X,Y | button X,Y | "
+          "in X,Y | move X,Y [S] | hold S | pause S | down | up | out | quit", flush=True)
+    for line in lines(pen):
         try:
+            words = shlex.split(line)
+            if not words:
+                continue
+            if words[0] in ("quit", "exit"):
+                break
             run(pen, words, segment)
+            # the driver waits for this, so the pen's events are out before its next step
+            print("ok", flush=True)
         except ValueError as error:
-            print(error, file=sys.stderr)
+            print(error, file=sys.stderr, flush=True)
+            print("error", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Drive a virtual pen through /dev/uinput.",
-        epilog="commands: hover X,Y [SECONDS] | tap X,Y | stroke X,Y X,Y [...] | drag X,Y X,Y | button X,Y | repl",
+        epilog="commands: hover X,Y [SECONDS] | tap X,Y | stroke X,Y X,Y [...] | drag X,Y X,Y | button X,Y | repl "
+               "(which also takes the steps in X,Y | move X,Y [S] | hold S | pause S | down | up | out)",
     )
     parser.add_argument("--rate", type=float, default=200, help="reports per second (default 200)")
     parser.add_argument("--jitter", type=int, default=6, help="tremor in digitizer units, about 0.5 px (default 6)")
     parser.add_argument("--segment", type=float, default=0.4, help="seconds per stroke segment (default 0.4)")
     parser.add_argument("--settle", type=float, default=1.0, help="seconds to wait for the device to appear (default 1)")
     parser.add_argument("--dry-run", action="store_true", help="print the evdev frames instead of creating a device")
+    parser.add_argument("--indirect", action="store_true",
+                        help="a tablet without a screen (no INPUT_PROP_DIRECT), as most graphics tablets")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     if not options.command:
         parser.error("give a command, or repl")
 
-    pen = Pen(options.rate, options.jitter, options.dry_run)
+    pen = Pen(options.rate, options.jitter, options.dry_run, direct=not options.indirect)
     try:
         if not options.dry_run:
             # udev, libinput, the compositor and its clients all have to see
