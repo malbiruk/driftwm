@@ -440,8 +440,8 @@ const MAX_PASSES: usize = 2;
 /// queued without making its fd readable, is not forwarded. What handling a
 /// batch queues is taken by the second pass, and a call that used up its passes
 /// is resumed by this wrapper's `before_sleep`; what is queued outside a batch
-/// (a session suspend or resume, a send-events change on a config reload) waits
-/// for the fd's next activity.
+/// (a session suspend or resume, a send-events change from a config reload or
+/// the trackpad toggle) waits for the fd's next activity.
 struct LibinputBatches<S> {
     source: S,
     /// Set when a call used up its passes, for `before_sleep` to resume it.

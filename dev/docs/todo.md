@@ -56,11 +56,10 @@ copy stays until driftwm ports to it. Port the seat-keymap swap and its
 layout/caps/num save-restore; keep the text dedup. Everything below is worth
 doing only if that port is far off.
 
-- **Vendored order: modifiers before key, smithay's: key before modifiers.**
-  After a keymap change the vendored `deliver_key` sends the keymap and its
-  modifiers (`send_keymap`) and then the key; smithay's seat path sends the
-  key and then the `modifiers` it caused. A client `modifiers` request is
-  relayed at arrival. A port inherits smithay's order.
+- **Modifier order.** The vendored copy relays a client `modifiers` request at
+  arrival (before or after its `key`, as the client sent them); smithay's seat
+  path sends the `key` and then the `modifiers` it caused. A port inherits
+  smithay's order.
 
 - **A failed restore loses the record.** `restore_seat_keymap` takes
   `foreign_keymaps` before `KeymapFile::send` can fail, so a client whose
@@ -164,17 +163,17 @@ doing only if that port is far off.
   worth keeping them for. Tests that lose their point: the
   `an_orphaned_layer_commit_*` and `a_role_recreated_after_an_orphaned_*` pair
   in `src/tests/configure_sequences.rs`, and the `an_orphaned_lock_commit_*`
-  family with `orphan_the_role` and the retake and declined-role tests in
-  `src/tests/session_lock.rs`; the "still errors" guards test smithay's own
+  family with `orphan_the_role` in `src/tests/session_lock.rs`; the retake
+  and declined-role tests and the "still errors" guards test smithay's own
   checks and stay.
 - **`LibinputBatches` does not forward `before_sleep`.** Smithay's libinput
   source wakes itself through that hook (`NEEDS_EXTRA_LIFECYCLE_EVENTS`)
-  when libinput has events queued, so `take_startup_devices` and the resume
-  path (`src/backend/udev.rs`, `libinput.resume()` in the session handler)
-  could lean on it instead of draining by hand if the wrapper forwarded the
-  inner hook. `take_startup_devices` also keeps only `DeviceAdded` on purpose
-  (lid and tablet-mode toggles and tool proximity are dropped), which a
-  forwarded wake-up would deliver whole.
+  when libinput has events queued. `take_startup_devices` drains by hand; the
+  resume path (`libinput.resume()` in the session handler) drains nothing and
+  leaves what suspend and resume queue until the fd next wakes. Forwarding the
+  inner hook would cover both. `take_startup_devices` also keeps only
+  `DeviceAdded` on purpose (lid and tablet-mode toggles and tool proximity are
+  dropped), which a forwarded wake-up would deliver whole.
 
 ## Performance
 
