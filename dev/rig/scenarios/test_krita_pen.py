@@ -137,9 +137,6 @@ def ink(rig, name, y, x0, x1):
 
 @pytest.mark.seconds(600)
 @pytest.mark.config(TABLET)
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="a pen held still drops out of proximity, and the next proximity_in "
-                          "withholds the pointer from Krita, which then ignores the pen")
 def test_a_pen_stroke_after_the_pen_was_held_still_paints_in_krita(rig):
     guest = install_krita(rig)
     width, height = rig.state()["outputs"][0]["size"]
