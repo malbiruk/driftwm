@@ -20,9 +20,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Set in the surface data_map when a layer role on a `wl_surface` is
 /// destroyed, cleared when it takes a new one. While set, our pre-commit hook
 /// (registered early in `new_surface`) strips this surface's buffers and forces
-/// full anchors, so smithay's validation hook cannot post an error on the
-/// destroyed proxy. The surface is therefore deliberately unmappable until
-/// the next `get_layer_surface`.
+/// full anchors, so smithay's validation hook (which itself skips a commit
+/// while the role object is destroyed) cannot post an error on a second live
+/// role over the zeroed state. The surface is therefore deliberately
+/// unmappable until the next `get_layer_surface`.
 pub(crate) struct LayerDestroyedMarker(pub AtomicBool);
 
 use crate::state::{CanvasLayer, DriftWm};

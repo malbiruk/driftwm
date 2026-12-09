@@ -47,12 +47,20 @@ here. Line numbers drift; re-verify on pickup. Profiling tooling:
 
 ## Virtual keyboard
 
-The vendored protocol goes away once driftwm bumps past Smithay's virtual
-keyboard rework (upstream PR 2159, handler-based, routed through
-`process_input_event`): both vendoring reasons — the un-wrappable blanket
-dispatch, and compositor bindings from a virtual key — disappear. Port the
-seat-keymap swap and its layout/caps/num save-restore; keep the text dedup.
-Everything below is worth doing only if that bump is far off.
+Smithay's virtual keyboard is handler-based (`VirtualKeyboardHandler::
+process_virtual_keyboard_event`, events through the same input pipeline as a
+physical key), and its user data is not a blanket-dispatched generic, so
+neither vendoring reason — the un-wrappable blanket dispatch, and compositor
+bindings from a virtual key — holds against the pinned revision; the vendored
+copy stays until driftwm ports to it. Port the seat-keymap swap and its
+layout/caps/num save-restore; keep the text dedup. Everything below is worth
+doing only if that port is far off.
+
+- **Vendored order: modifiers before key, smithay's: key before modifiers.**
+  After a keymap change the vendored `deliver_key` sends the keymap and its
+  modifiers (`send_keymap`) and then the key; smithay's seat path sends the
+  key and then the `modifiers` it caused. A client `modifiers` request is
+  relayed at arrival. A port inherits smithay's order.
 
 - **A failed restore loses the record.** `restore_seat_keymap` takes
   `foreign_keymaps` before `KeymapFile::send` can fail, so a client whose
@@ -72,7 +80,7 @@ Everything below is worth doing only if that bump is far off.
   neither, or as pressed.
 - **`KeymapFormat::NoKeymap` is rejected**, then the client is fatally errored
   on its first key. Accepting it as "keycodes are in the seat's keymap" is what
-  the upstream rework does.
+  the handler-based version does.
 - **Serials go backwards within one batch.** The key's serial is minted before
   `restore_seat_keymap` mints its own for the `modifiers` resync, so the client
   sees `modifiers(N+k)` then `key(N)`. Nothing requires monotonicity; free to
@@ -141,14 +149,32 @@ Everything below is worth doing only if that bump is far off.
   proximity but not where until the next pen event. Relevant to issue 280 if
   the app binds lazily on first contact.
 
-## Next smithay bump
+## Smithay workarounds that duplicate upstream
 
-- **`remove_constraint` changes shape** (upstream `e3d461a0`): the handler takes
-  a `ConstraintRemove` enum and runs outside the constraint closure. The
-  signature at `src/handlers/mod.rs` breaks, and part of the rationale for the
-  snapshot lint in `src/input/constraint.rs` becomes moot.
-- **winit moves to `0.31.0-beta.3`** (upstream `73f2570c`); the beta.2 pin in
-  `Cargo.lock` and its note in `Cargo.toml` go with it.
+- **Layer and lock orphan-commit neutralisers.** Smithay's layer and lock
+  pre-commit hooks return early while their role object is destroyed, which
+  is what `LayerDestroyedMarker` (`src/handlers/layer_shell.rs`, set in
+  `layer_destroyed`, cleared in `new_layer_surface`), the layer branch of the
+  `new_surface` hook (`src/handlers/compositor.rs`) and
+  `neutralise_orphaned_lock_commit` (same file, with `LockRoleMarker` in
+  `src/handlers/mod.rs`) were added for. Removing them reopens one case: a
+  `wl_surface` with two live roles whose stale role is destroyed, after which
+  smithay's hook validates the live role against zeroed state and posts errors
+  on it. Decide whether that case, which needs a client protocol violation, is
+  worth keeping them for. Tests that lose their point: the
+  `an_orphaned_layer_commit_*` and `a_role_recreated_after_an_orphaned_*` pair
+  in `src/tests/configure_sequences.rs`, and the `an_orphaned_lock_commit_*`
+  family with `orphan_the_role` and the retake and declined-role tests in
+  `src/tests/session_lock.rs`; the "still errors" guards test smithay's own
+  checks and stay.
+- **`LibinputBatches` does not forward `before_sleep`.** Smithay's libinput
+  source wakes itself through that hook (`NEEDS_EXTRA_LIFECYCLE_EVENTS`)
+  when libinput has events queued, so `take_startup_devices` and the resume
+  path (`src/backend/udev.rs`, `libinput.resume()` in the session handler)
+  could lean on it instead of draining by hand if the wrapper forwarded the
+  inner hook. `take_startup_devices` also keeps only `DeviceAdded` on purpose
+  (lid and tablet-mode toggles and tool proximity are dropped), which a
+  forwarded wake-up would deliver whole.
 
 ## Performance
 

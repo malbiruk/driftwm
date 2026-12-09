@@ -46,7 +46,7 @@ After rendering, call `window.send_frame()` for each visible window. This tells 
 
 ## Input device ownership is exclusive
 
-On real hardware (udev backend), the compositor owns all input devices via libinput. No other process can read them. In nested mode (winit), the parent compositor owns input and you only see translated events — no raw gestures.
+On real hardware (udev backend), the compositor owns all input devices via libinput. No other process can read them. In nested mode (winit), the parent compositor owns input and you only see translated events: pinch and hold gestures, but no swipe.
 
 ## Serials must be monotonically increasing
 

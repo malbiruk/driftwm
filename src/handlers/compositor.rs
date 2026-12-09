@@ -86,12 +86,12 @@ impl CompositorHandler for DriftWm {
         surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     ) {
         // Registered before get_layer_surface installs smithay's validation
-        // hook, so this fires first. smithay never unregisters that hook, so
-        // every commit after a layer role is destroyed still runs it against
-        // the state `destroyed` zeroed, posting errors on the dead proxy.
-        // Neutralise those commits: full anchors satisfy size validation, and
-        // dropping the buffer satisfies the ack-before-attach check — which
-        // is what killed clients that re-arm an OSD.
+        // hook, so this fires first. smithay never unregisters that hook and
+        // `destroyed` zeroes the state it validates against; the hook skips a
+        // commit while the role's own object is destroyed, but not one on a
+        // surface that still has a live second role. Neutralise commits after
+        // a layer role is destroyed: full anchors satisfy size validation, and
+        // dropping the buffer satisfies the ack-before-attach check.
         add_pre_commit_hook::<DriftWm, _>(surface, |_state, _dh, surface| {
             with_states(surface, |states| {
                 if states
@@ -465,11 +465,10 @@ fn ensure_initial_configure(
 ///
 /// smithay registers its lock validation hook at `get_lock_surface` and never
 /// removes it, while the role's `destroyed` resets `last_acked` and leaves the
-/// dead proxy in the attributes — so every later commit on that `wl_surface`
-/// fails the hook's first, unconditional check and posts on an object that is
-/// already gone, which kills the client without ever reaching the wire. A
-/// toolkit that resets a surface's role (`attach(nullptr); commit()`) walks
-/// into this on an ordinary unlock.
+/// dead proxy in the attributes. The hook returns early while that proxy is
+/// destroyed, so an ordinary unlock is safe on its own; the exposed case is a
+/// `wl_surface` with two live roles whose stale one is destroyed (below), where
+/// the hook's first, unconditional check fails and posts on the live role.
 ///
 /// There is no destroy seam to mark, so the orphan is recognised from state
 /// shape: for a role driftwm configured, `pending_configures` empty *and*
