@@ -3289,7 +3289,6 @@ pub enum PointerLogEvent {
         button: u32,
         state: u32,
     },
-    /// Any axis event, whatever its source or value.
     Axis,
 }
 
