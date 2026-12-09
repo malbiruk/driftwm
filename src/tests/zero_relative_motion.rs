@@ -357,12 +357,12 @@ fn the_zero_relative_motion_goes_to_the_window_that_slides_under_a_resting_curso
     );
 }
 
-/// A pen withholds `wl_pointer` from a client that took its tool. A camera
-/// warp under a grab hands smithay's relative motion a focus as well, which
-/// becomes the focus the grab's release restores, so that focus has to be
-/// the withheld one or the release enters the client the pen kept it from.
+/// A pen mutes `wl_pointer` motion for a client that took its tool, relative
+/// motion included. A camera warp under a grab hands smithay's relative motion
+/// a focus as well, which becomes the focus the grab's release restores, so
+/// the warps and the release must not reach the client as motion.
 #[test]
-fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
+fn a_pan_grab_under_a_pen_sends_the_client_that_takes_its_tool_no_motion() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -381,9 +381,10 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
     f.roundtrip(id);
     assert_eq!(
         pointer_focus(&mut f),
-        None,
-        "test setup bug: the pen must withhold wl_pointer from the client"
+        Some(server_surface(&window)),
+        "test setup bug: the client under the pen must hold wl_pointer focus"
     );
+    log.clear();
 
     // Super and the tip pan the canvas, as with a mouse; the pan grab's
     // release restores focus.
@@ -415,14 +416,16 @@ fn a_grab_released_under_a_pen_does_not_enter_the_client_that_takes_its_tool() {
     key_release(&mut f, KEY_LEFTMETA);
     f.roundtrip(id);
 
-    let entered = log
-        .frames()
-        .into_iter()
-        .flatten()
-        .any(|e| matches!(e, PointerLogEvent::Enter { .. }));
+    let moved = log.frames().into_iter().flatten().any(|e| {
+        matches!(
+            e,
+            PointerLogEvent::Motion { .. } | PointerLogEvent::RelativeMotion { .. }
+        )
+    });
     assert!(
-        !entered,
-        "the grab's release must not enter the client the pen withholds: {:?}",
+        !moved,
+        "no motion or relative motion may reach the client the pen mutes \
+         across the pan and the release: {:?}",
         log.frames()
     );
 }

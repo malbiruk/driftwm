@@ -5,14 +5,11 @@
 //! the record of what its client was last told.
 
 use smithay::desktop::{PopupPointerGrab, Window};
-use smithay::input::dnd::DnDGrab;
 use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle, RelativeMotionEvent};
 use smithay::input::tablet::TabletSeatTrait;
 use smithay::input::tablet::tool::TabletToolHandle;
 use smithay::reexports::wayland_server::Resource;
-use smithay::reexports::wayland_server::protocol::{
-    wl_data_source::WlDataSource, wl_surface::WlSurface,
-};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
@@ -37,17 +34,6 @@ pub(crate) enum PointerGrabKind {
     Click,
     /// A grab that supplies its own focus and location.
     Other,
-}
-
-/// Whether a drag-and-drop holds the pointer. Its source is a client's data
-/// source, or the origin surface for a drag that carries none.
-fn pointer_drags(pointer: &PointerHandle<DriftWm>) -> bool {
-    pointer
-        .with_grab(|_, grab| {
-            grab.is::<DnDGrab<DriftWm, WlDataSource, FocusTarget>>()
-                || grab.is::<DnDGrab<DriftWm, WlSurface, FocusTarget>>()
-        })
-        .unwrap_or(false)
 }
 
 impl DriftWm {
@@ -329,6 +315,11 @@ impl DriftWm {
         let Some(focus) = pointer.current_focus() else {
             return;
         };
+        // The pen's absolute path ignores constraints, so arming one under a
+        // hovering pen would only strand the pull behind a lock.
+        if self.pen_mutes(&focus) {
+            return;
+        }
 
         // Reading the constraint and `window_origin_for_surface` both lock the
         // surface's mutex, so the region check runs against a snapshot taken
@@ -426,9 +417,6 @@ impl DriftWm {
     /// Frame handling deliberately stays with the caller. Several callers group
     /// this motion with a later `axis` or `relative_motion` under one frame, and
     /// a frame emitted here would split those groups.
-    ///
-    /// Callers pass the unfiltered pick: the pen's withholding applies here
-    /// ([`Self::wl_pointer_under`]), so the record holds what it left.
     pub(crate) fn dispatch_pointer_motion(
         &mut self,
         under: Option<(FocusTarget, Point<f64, Logical>)>,
@@ -436,7 +424,6 @@ impl DriftWm {
         serial: Serial,
         time: u32,
     ) {
-        let under = self.wl_pointer_under(under);
         let pointer = self.seat.get_pointer().unwrap();
         let grab = self.pointer_grab_kind(&pointer);
         let delivered = self.delivered_focus(&pointer, grab, under.clone());
@@ -464,9 +451,9 @@ impl DriftWm {
     ///
     /// Gated on [`zero_relative_motion_armed`]: with only absolute devices a
     /// relative event first would teach the client the wrong mode. The focus
-    /// passed is the record `dispatch_pointer_motion` just wrote (pen filtering
-    /// included), because smithay's `relative_motion` overwrites
-    /// `pending_focus`, which a grab release restores focus from.
+    /// passed is the record `dispatch_pointer_motion` just wrote, because
+    /// smithay's `relative_motion` overwrites `pending_focus`, which a grab
+    /// release restores focus from.
     ///
     /// Not folded into `dispatch_pointer_motion`: the relative device path
     /// calls that and sends its own relative motion, so two would share a
@@ -520,31 +507,52 @@ impl DriftWm {
         self.seat.tablet_seat().get_tool(self.pointer_pen.as_ref()?)
     }
 
+    /// Whether the pen owns the pointer and `target`'s client has its tool
+    /// bound, so `wl_pointer` gets enter and leave only: fed the emulated
+    /// pointer as well, a drawing app reads the tip as a second press and
+    /// restarts the stroke.
+    pub(crate) fn pen_mutes(&self, target: &FocusTarget) -> bool {
+        self.pointer_pen_tool()
+            .is_some_and(|tool| target.takes_tool(&tool))
+    }
+
+    /// Leave, then enter again, a client the pen muted on `wl_pointer`, once
+    /// `tool` has left proximity. Its idea of the pointer position is stale
+    /// from the muted motion, and some clients drop their pointer focus on
+    /// proximity-out and only an enter restores it. The enter comes from the
+    /// pull, so it never shares a frame with the leave.
+    pub(crate) fn reseat_pointer_after_pen(&mut self, tool: &TabletToolHandle<DriftWm>, time: u32) {
+        let pointer = self.seat.get_pointer().unwrap();
+        let grab_forwards = match self.pointer_grab_kind(&pointer) {
+            PointerGrabKind::Free => true,
+            // An ended menu is the pull's to tear down.
+            PointerGrabKind::Popup => self
+                .popup_grab
+                .as_ref()
+                .is_some_and(|g| !g.grab.has_ended()),
+            PointerGrabKind::Click | PointerGrabKind::Other => false,
+        };
+        // A leave would drop a lock a mouse-driven client holds.
+        if !grab_forwards || self.pointer_constraint_active() {
+            return;
+        }
+        if !pointer
+            .current_focus()
+            .is_some_and(|focus| focus.takes_tool(tool))
+        {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        self.dispatch_pointer_motion(None, pointer.current_location(), serial, time);
+        pointer.frame(self);
+        self.refresh_pointer_focus();
+    }
+
     /// Whether the pointer sits where the pen's tool is.
     pub(crate) fn pointer_at_pen(&self) -> bool {
         self.pointer_pen_tool()
             .and_then(|tool| tool.current_location())
             == Some(self.seat.get_pointer().unwrap().current_location())
-    }
-
-    /// `under` as `wl_pointer` may see it: a client with the pen's tool bound
-    /// takes the pen on tablet-v2 alone, since fed the emulated pointer as well
-    /// a drawing app reads the tip as a second press and restarts the stroke.
-    /// Cursor, hover, hot corners, click-to-focus and the grabs keep running
-    /// off the unfiltered pick; only the delivery is withheld.
-    pub(crate) fn wl_pointer_under(
-        &self,
-        under: Option<(FocusTarget, Point<f64, Logical>)>,
-    ) -> Option<(FocusTarget, Point<f64, Logical>)> {
-        let Some(tool) = self.pointer_pen_tool() else {
-            return under;
-        };
-        // A drag hands `under` to `wl_data_device` as the drop target, a
-        // stream the pen has no tablet-v2 counterpart for.
-        if pointer_drags(&self.seat.get_pointer().unwrap()) {
-            return under;
-        }
-        under.filter(|(focus, _)| !focus.takes_tool(&tool))
     }
 
     /// `under` as the live grab, if any, will hand it to the client; see
@@ -688,9 +696,6 @@ impl DriftWm {
             self.update_pointer_constraint(old_focus);
             return;
         }
-        // Withheld before the compare, which has to weigh what the dispatch
-        // below would deliver, or every pull over the pen's client re-sends.
-        let under = self.wl_pointer_under(under);
         let delivered = self.delivered_focus(&pointer, grab, under.clone());
         let focus_unchanged = delivered.as_ref().map(|(focus, _)| focus) == old_focus.as_ref();
         let lock_held = self.pointer_constraint_locked()

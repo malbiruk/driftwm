@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use smithay::{
-    backend::input::{KeyState, TabletToolDescriptor},
+    backend::input::{ButtonState, KeyState, TabletToolDescriptor},
     desktop::PopupKind,
     input::{
         Seat, SeatHandler,
@@ -34,6 +34,15 @@ use smithay::{
 };
 
 use crate::state::DriftWm;
+
+/// What `PointerTarget for FocusTarget` owes a client the pen mutes on `wl_pointer`.
+#[derive(Debug, Default)]
+pub struct PointerMute {
+    /// Buttons whose press was muted, so their release is muted too.
+    muted_presses: Vec<u32>,
+    /// Something reached the focus since its last `wl_pointer.frame`.
+    frame_owed: bool,
+}
 
 // --- FocusTarget ---
 // Newtype over WlSurface for use as SeatHandler focus types.
@@ -122,10 +131,15 @@ impl KeyboardTarget<DriftWm> for FocusTarget {
 
 impl PointerTarget<DriftWm> for FocusTarget {
     fn enter(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, event: &MotionEvent) {
+        data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::enter(&self.0, seat, data, event);
     }
 
     fn motion(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, event: &MotionEvent) {
+        if data.pen_mutes(self) {
+            return;
+        }
+        data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::motion(&self.0, seat, data, event);
     }
 
@@ -135,18 +149,51 @@ impl PointerTarget<DriftWm> for FocusTarget {
         data: &mut DriftWm,
         event: &RelativeMotionEvent,
     ) {
+        if data.pen_mutes(self) {
+            return;
+        }
+        data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::relative_motion(&self.0, seat, data, event);
     }
 
     fn button(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, event: &ButtonEvent) {
+        match event.state {
+            ButtonState::Pressed => {
+                if data.pen_mutes(self) {
+                    if !data.pointer_mute.muted_presses.contains(&event.button) {
+                        data.pointer_mute.muted_presses.push(event.button);
+                    }
+                    return;
+                }
+                data.pointer_mute
+                    .muted_presses
+                    .retain(|button| *button != event.button);
+            }
+            ButtonState::Released => {
+                let muted = &mut data.pointer_mute.muted_presses;
+                if let Some(index) = muted.iter().position(|button| *button == event.button) {
+                    muted.remove(index);
+                    return;
+                }
+            }
+        }
+        data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::button(&self.0, seat, data, event);
     }
 
     fn axis(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, frame: AxisFrame) {
+        if data.pen_mutes(self) {
+            return;
+        }
+        data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::axis(&self.0, seat, data, frame);
     }
 
     fn frame(&self, seat: &Seat<DriftWm>, data: &mut DriftWm) {
+        if data.pen_mutes(self) && !data.pointer_mute.frame_owed {
+            return;
+        }
+        data.pointer_mute.frame_owed = false;
         <WlSurface as PointerTarget<DriftWm>>::frame(&self.0, seat, data);
     }
 
@@ -310,11 +357,12 @@ impl TabletToolTarget<DriftWm> for FocusTarget {
             data,
             tool_descriptor,
         );
-        // smithay drops a client's cursor on the `wl_pointer` leave, which a
-        // client withheld from `wl_pointer` never gets; the image its tool
-        // set — hidden, for a drawing canvas — would outlive the pen's visit.
-        // A client without the tool still holds `wl_pointer` and its own
-        // cursor, which no pull would set again.
+        // smithay drops a client's cursor on the `wl_pointer` leave, which the
+        // re-seat after proximity-out may not send (it is skipped while a grab
+        // holds the pointer); the image its tool set — hidden, for a drawing
+        // canvas — would outlive the pen's visit. A client without the tool
+        // still holds `wl_pointer` and its own cursor, which no pull would set
+        // again.
         if seat
             .tablet_seat()
             .get_tool(tool_descriptor)

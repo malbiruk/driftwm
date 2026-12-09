@@ -357,6 +357,7 @@ impl DriftWm {
             lock_surfaces: HashMap::new(),
             pointer_over: PointerOver::Canvas,
             pointer_pen: None,
+            pointer_mute: super::PointerMute::default(),
             canvas_layers: Vec::new(),
             config,
             map_pending: HashMap::new(),

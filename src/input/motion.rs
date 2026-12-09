@@ -215,8 +215,6 @@ impl DriftWm {
     /// focus cascade, pick promotion, dispatch, and the per-motion side
     /// effects, in the order they have to run. Returns the pick and the canvas
     /// position it was made at, for the tablet path to forward on tablet-v2.
-    /// The pick is not what `wl_pointer` saw, since a pen withholds that from
-    /// a client that takes the tool.
     ///
     /// Both callers route through here on purpose: a second copy of this
     /// sequence silently falls behind it.

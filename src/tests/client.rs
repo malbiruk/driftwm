@@ -3263,8 +3263,8 @@ impl Dispatch<WlDataDevice, ()> for State {
     ]);
 }
 
-/// A pointer event as [`PointerLog`] records it: the ones that say where the
-/// pointer is and by how much it moved.
+/// A pointer event as [`PointerLog`] records it: where the pointer is, how much
+/// it moved, and what it pressed or scrolled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerLogEvent {
     /// Surface-local.
@@ -3284,6 +3284,13 @@ pub enum PointerLogEvent {
         dx_unaccel: f64,
         dy_unaccel: f64,
     },
+    /// `state` is the wire value: 1 pressed, 0 released.
+    Button {
+        button: u32,
+        state: u32,
+    },
+    /// Any axis event, whatever its source or value.
+    Axis,
 }
 
 /// What one `wl_pointer` and the `zwp_relative_pointer_v1` made from it have
@@ -3309,6 +3316,12 @@ impl PointerLog {
             frames.push(log.open.clone());
         }
         frames
+    }
+
+    /// Events received since the last `wl_pointer.frame`: ones a client would
+    /// not act on yet.
+    pub fn unframed(&self) -> Vec<PointerLogEvent> {
+        self.0.lock().unwrap().open.clone()
     }
 
     pub fn clear(&self) {
@@ -3412,6 +3425,15 @@ impl Dispatch<WlPointer, PointerLog> for State {
                 x: surface_x,
                 y: surface_y,
             }),
+            wl_pointer::Event::Button {
+                button, state: s, ..
+            } => log.push(PointerLogEvent::Button {
+                button,
+                state: u32::from(s),
+            }),
+            wl_pointer::Event::Axis { .. }
+            | wl_pointer::Event::AxisDiscrete { .. }
+            | wl_pointer::Event::AxisValue120 { .. } => log.push(PointerLogEvent::Axis),
             wl_pointer::Event::Frame => log.close_frame(),
             _ => (),
         }

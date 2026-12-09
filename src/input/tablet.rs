@@ -114,8 +114,8 @@ impl DriftWm {
         let time = event.time_msec();
 
         // Drives the seat pointer too, so menus and hover keep working in
-        // clients that speak no tablet protocol; a client that does is
-        // withheld from `wl_pointer` while the pen owns the pointer.
+        // clients that speak no tablet protocol; a client that does keeps only
+        // enter and leave on `wl_pointer` while the pen owns the pointer.
         self.pointer_pen = Some(event.tool());
         // The position the pick was made at: a drag this motion promoted can
         // leave fullscreen and move the camera before the pick.
@@ -210,6 +210,9 @@ impl DriftWm {
             }
         }
         tool.frame(self, time);
+        if event.state() == ProximityState::Out {
+            self.reseat_pointer_after_pen(&tool, time);
+        }
     }
 
     pub fn on_tablet_tool_tip<I: InputBackend>(&mut self, event: I::TabletToolTipEvent) {

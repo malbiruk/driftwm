@@ -55,7 +55,7 @@ pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;
 pub(crate) use edge_pan::{cursor_edge_pan_velocity, edge_pan_velocity, layer_map_output_size};
 pub use errors::ErrorSource;
-pub use focus::{FocusIntent, FocusTarget};
+pub use focus::{FocusIntent, FocusTarget, PointerMute};
 pub use layers::CanvasLayer;
 pub(crate) use layers::{
     layer_awaits_initial_commit, layer_counts_for_exclusive_focus, layer_is_mapped,
@@ -933,10 +933,12 @@ pub struct DriftWm {
 
     pub pointer_over: PointerOver,
     /// The pen that owns the seat pointer: the last device to move it, still
-    /// in proximity. While set, a client with the tool bound is withheld from
-    /// `wl_pointer` (see [`DriftWm::wl_pointer_under`]). Mouse motion clears
-    /// it, or a pen and a mouse used together would flap the client's focus.
+    /// in proximity. While set, a client with the tool bound gets `wl_pointer`
+    /// enter and leave only (see `PointerTarget for FocusTarget`). Mouse motion
+    /// clears it, or a pen and a mouse used together would flap the client's
+    /// focus.
     pub pointer_pen: Option<smithay::backend::input::TabletToolDescriptor>,
+    pub pointer_mute: PointerMute,
     pub canvas_layers: Vec<CanvasLayer>,
 
     pub config: Config,
@@ -1183,13 +1185,18 @@ pub struct DriftWm {
     /// Clock for `tick_all_animations`' dt: one per frame, not per output, so
     /// outputs rendering in one iteration don't double-tick.
     pub last_animation_tick: Instant,
-    /// The last [`PointerDelivery`] actually put on the wire. `None` while the
-    /// record can't be trusted — nothing under the cursor, or a grab that does
+    /// The last [`PointerDelivery`] put on the wire. `None` while the record
+    /// can't be trusted — nothing under the cursor, or a grab that does
     /// its own work in `motion` (every driftwm grab); smithay's click and popup
     /// grabs are recorded as what they forward. Written only by
     /// [`DriftWm::dispatch_pointer_motion`], read by
     /// [`DriftWm::refresh_pointer_focus`] to drop a re-seat the client would see
     /// as a phantom mouse move.
+    ///
+    /// It also records motions a client the pen mutes never got. The re-seat
+    /// at proximity-out, or the next mouse motion (which clears `pointer_pen`
+    /// first), brings that client back in line; any new way out of the mute
+    /// needs the same.
     pub last_pointer_delivery: Option<PointerDelivery>,
     /// The raw `under` last handed to `pointer.motion`, grabbed or not — a
     /// shadow of smithay's `pending_focus`, which `unset_grab` restores focus
