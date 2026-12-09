@@ -2,7 +2,7 @@
 //! session, pointer-lock and confine arms, plus hot corners and cursor
 //! edge-pan.
 
-use smithay::backend::input::{Event, InputBackend, PointerMotionEvent};
+use smithay::backend::input::{Event, InputBackend, InputTime, PointerMotionEvent};
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::RelativeMotionEvent;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
@@ -219,7 +219,7 @@ impl DriftWm {
         // When locked, pointer only targets the lock surface
         if self.session_lock.is_locked() {
             let serial = SERIAL_COUNTER.next_serial();
-            let time = Event::time_msec(&event);
+            let time = Event::time(&event);
             let focus = self.lock_surface_focus(&output);
             let pointer = self.seat.get_pointer().unwrap();
             self.dispatch_pointer_motion(focus, screen_pos, serial, time);
@@ -229,7 +229,7 @@ impl DriftWm {
 
         let canvas_pos = screen_to_canvas(ScreenPos(screen_pos), self.camera(), self.zoom()).0;
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         self.dispatch_absolute_motion(&output, screen_pos, canvas_pos, serial, time);
     }
 
@@ -246,7 +246,7 @@ impl DriftWm {
         screen_pos: Point<f64, smithay::utils::Logical>,
         mut canvas_pos: Point<f64, smithay::utils::Logical>,
         serial: Serial,
-        time: u32,
+        time: InputTime,
     ) -> DispatchedMotion {
         let pointer = self.seat.get_pointer().unwrap();
         let old_focus = pointer.current_focus();
@@ -301,7 +301,7 @@ impl DriftWm {
             )
             .0;
             let serial = SERIAL_COUNTER.next_serial();
-            let time = Event::time_msec(&event);
+            let time = Event::time(&event);
             let focus = self.lock_surface_focus(&output);
             self.dispatch_pointer_motion(focus, new_pos, serial, time);
             pointer.frame(self);
@@ -311,7 +311,7 @@ impl DriftWm {
         let pointer = self.seat.get_pointer().unwrap();
         let old_canvas = pointer.current_location();
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         let delta = event.delta();
 
         // Pointer lock: freeze position, only send relative motion
@@ -326,7 +326,7 @@ impl DriftWm {
                     &RelativeMotionEvent {
                         delta,
                         delta_unaccel: event.delta_unaccel(),
-                        utime: Event::time(&event),
+                        time: Event::time(&event),
                     },
                 );
                 pointer.frame(self);
@@ -488,7 +488,7 @@ impl DriftWm {
                     &RelativeMotionEvent {
                         delta,
                         delta_unaccel: event.delta_unaccel(),
-                        utime: Event::time(&event),
+                        time: Event::time(&event),
                     },
                 );
                 pointer.frame(self);
@@ -526,7 +526,7 @@ impl DriftWm {
             &RelativeMotionEvent {
                 delta,
                 delta_unaccel: event.delta_unaccel(),
-                utime: Event::time(&event),
+                time: Event::time(&event),
             },
         );
         pointer.frame(self);

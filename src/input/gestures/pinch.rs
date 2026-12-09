@@ -3,7 +3,7 @@
 
 use smithay::{
     backend::input::{
-        Event, GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, InputBackend,
+        Event, GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, InputBackend, InputTime,
     },
     input::pointer::{
         GesturePinchBeginEvent as WlPinchBegin, GesturePinchEndEvent as WlPinchEnd,
@@ -24,7 +24,7 @@ use super::GestureState;
 impl DriftWm {
     pub fn on_gesture_pinch_begin<I: InputBackend>(&mut self, event: I::GesturePinchBeginEvent) {
         let fingers = event.fingers();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
@@ -101,7 +101,7 @@ impl DriftWm {
         let scale = event.scale();
         let delta = event.delta();
         let rotation = event.rotation();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let Some(ref mut state) = self.gesture_state else {
             self.forward_pinch_update(delta, scale, rotation, time);
@@ -186,7 +186,7 @@ impl DriftWm {
 
     pub fn on_gesture_pinch_end<I: InputBackend>(&mut self, event: I::GesturePinchEndEvent) {
         let cancelled = event.cancelled();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let Some(state) = self.gesture_state.take() else {
             self.gesture_output = None;
@@ -237,7 +237,7 @@ impl DriftWm {
         self.gesture_output = None;
     }
 
-    fn forward_pinch_begin(&mut self, fingers: u32, time: u32) {
+    fn forward_pinch_begin(&mut self, fingers: u32, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_pinch_begin(
@@ -255,7 +255,7 @@ impl DriftWm {
         delta: Point<f64, Logical>,
         scale: f64,
         rotation: f64,
-        time: u32,
+        time: InputTime,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         pointer.gesture_pinch_update(
@@ -269,7 +269,7 @@ impl DriftWm {
         );
     }
 
-    fn forward_pinch_end(&mut self, cancelled: bool, time: u32) {
+    fn forward_pinch_end(&mut self, cancelled: bool, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_pinch_end(

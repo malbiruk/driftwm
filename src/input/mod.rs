@@ -25,8 +25,8 @@ pub(crate) use pointer_focus::PointerGrabKind;
 
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, ButtonState, Event, InputBackend, InputEvent, KeyState,
-        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        AbsolutePositionEvent, Axis, ButtonState, Event, InputBackend, InputEvent, InputTime,
+        KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
     },
     utils::{Point, SERIAL_COUNTER, Transform},
 };
@@ -36,21 +36,17 @@ use smithay::wayland::seat::WaylandFocus;
 use crate::state::{DriftWm, StageWindow};
 use driftwm::protocols::output_power::OutputPowerHandler;
 
-/// Milliseconds on the clock libinput stamps its events with, for the motions
-/// the compositor synthesises: a client that differences motion times must
-/// not see the compositor's own uptime interleaved with the kernel's.
-pub(crate) fn monotonic_msec() -> u32 {
-    smithay::utils::Clock::<smithay::utils::Monotonic>::new()
-        .now()
-        .as_millis()
-}
-
-/// Microseconds on the same clock as [`monotonic_msec`], for a
-/// `relative_motion` stamp that must agree with the motion beside it.
-pub(crate) fn monotonic_usec() -> u64 {
-    smithay::utils::Clock::<smithay::utils::Monotonic>::new()
-        .now()
-        .as_micros()
+/// The time on the clock libinput stamps its events with, for the events the
+/// compositor synthesises: a client that differences motion times must not
+/// see the compositor's own uptime interleaved with the kernel's. Read to the
+/// microsecond, unlike `InputTime::now()`, so a synthesised `relative_motion`
+/// agrees with the motion beside it.
+pub(crate) fn monotonic_time() -> InputTime {
+    InputTime::from_micros(
+        smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .as_micros(),
+    )
 }
 
 /// Map an absolute-position event into `output`-local screen space, honouring
@@ -279,16 +275,15 @@ impl DriftWm {
                             button: PointerButtonEvent::button_code(&event),
                             state: PointerButtonEvent::state(&event),
                             serial: SERIAL_COUNTER.next_serial(),
-                            time: Event::time_msec(&event),
+                            time: Event::time(&event),
                         },
                     );
                     pointer.frame(self);
                 }
                 InputEvent::PointerAxis { event } => {
                     let pointer = self.seat.get_pointer().unwrap();
-                    let mut frame =
-                        smithay::input::pointer::AxisFrame::new(Event::time_msec(&event))
-                            .source(event.source());
+                    let mut frame = smithay::input::pointer::AxisFrame::new(Event::time(&event))
+                        .source(self.axis_source::<I>(&event));
                     for axis in [Axis::Horizontal, Axis::Vertical] {
                         if let Some(amount) = event.amount(axis) {
                             frame = frame

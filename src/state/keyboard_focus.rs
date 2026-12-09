@@ -252,7 +252,7 @@ impl DriftWm {
                 && pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<DriftWm>>())
                     == Some(true);
             if still_the_dead_popup_grab {
-                let time = crate::input::monotonic_msec();
+                let time = crate::input::monotonic_time();
                 pointer.unset_grab(data, SERIAL_COUNTER.next_serial(), time);
             }
         });

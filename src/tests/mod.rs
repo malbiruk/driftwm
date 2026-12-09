@@ -137,6 +137,7 @@ use std::time::Duration;
 
 use driftwm::config::Config;
 use driftwm::window_ext::WindowExt;
+use smithay::backend::input::InputTime;
 use smithay::desktop::Window;
 use smithay::input::pointer::MotionEvent;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -239,7 +240,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
     let event = MotionEvent {
         location: loc,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 }
@@ -249,7 +250,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
 fn end_grab(f: &mut Fixture) {
     let pointer = f.state().seat.get_pointer().unwrap();
     let serial = SERIAL_COUNTER.next_serial();
-    pointer.unset_grab(f.state(), serial, 0);
+    pointer.unset_grab(f.state(), serial, InputTime::from_millis(0));
 }
 
 /// Map a toplevel with `app_id`, attach a buffer at `size`, and settle.

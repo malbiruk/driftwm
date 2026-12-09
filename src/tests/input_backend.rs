@@ -19,8 +19,8 @@ use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
     DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-    GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState, KeyboardKeyEvent, Keycode,
-    PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
+    GestureSwipeUpdateEvent, InputBackend, InputEvent, InputTime, KeyState, KeyboardKeyEvent,
+    Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
     ProximityState, TabletToolAxisEvent, TabletToolButtonEvent, TabletToolCapabilities,
     TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
     TabletToolTipState, TabletToolType, TouchCancelEvent, TouchDownEvent, TouchEvent,
@@ -129,13 +129,13 @@ impl Device for FakeDevice {
 }
 
 /// The `Event` half is the same two fields on every fake event, so it is
-/// written once — above all the millisecond→microsecond conversion, which
-/// smithay's provided `time_msec` divides straight back out.
+/// written once — above all the conversion of the fakes' milliseconds into
+/// smithay's `InputTime`.
 macro_rules! impl_event {
     ($($ty:ty),+ $(,)?) => {$(
         impl Event<FakeInput> for $ty {
-            fn time(&self) -> u64 {
-                u64::from(self.time) * 1000
+            fn time(&self) -> InputTime {
+                InputTime::from_millis(self.time)
             }
 
             fn device(&self) -> FakeDevice {

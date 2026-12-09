@@ -430,12 +430,10 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
 /// queued.
 const MAX_PASSES: usize = 2;
 
-// The wrapper's own `before_sleep` stands in for the inner source's lifecycle
-// hooks, which it never forwards.
-const _: () = assert!(
-    !<LibinputInputBackend as EventSource>::NEEDS_EXTRA_LIFECYCLE_EVENTS,
-    "LibinputBatches does not forward lifecycle hooks to the inner source"
-);
+// The inner source's lifecycle hooks are not forwarded. Its `before_sleep`
+// would dispatch what libinput queued without making its fd readable; here the
+// events that handling a batch queues are taken by the second pass, and a call
+// that used up its passes is resumed by the wrapper's own `before_sleep`.
 
 /// Hands over each libinput drain whole, so a consumer sees a device's removal
 /// behind the releases libinput posts as it lets go of the device. The inner

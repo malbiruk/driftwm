@@ -6,7 +6,7 @@
 
 use smithay::{
     backend::input::{
-        Event, GestureBeginEvent, GestureEndEvent, GestureSwipeUpdateEvent, InputBackend,
+        Event, GestureBeginEvent, GestureEndEvent, GestureSwipeUpdateEvent, InputBackend, InputTime,
     },
     desktop::Window,
     input::pointer::{
@@ -40,7 +40,7 @@ enum GestureTarget {
 impl DriftWm {
     pub fn on_gesture_swipe_begin<I: InputBackend>(&mut self, event: I::GestureSwipeBeginEvent) {
         let fingers = event.fingers();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
@@ -215,7 +215,7 @@ impl DriftWm {
 
     pub fn on_gesture_swipe_update<I: InputBackend>(&mut self, event: I::GestureSwipeUpdateEvent) {
         let delta = event.delta();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         let (zoom, _) = self.gesture_camera_zoom();
 
         let Some(ref mut state) = self.gesture_state else {
@@ -229,7 +229,7 @@ impl DriftWm {
                 let requested: Point<f64, Logical> =
                     (-delta.x * s / zoom, -delta.y * s / zoom).into();
                 let canvas_delta = match self.gesture_output_or_active() {
-                    Some(output) => self.drift_pan_on(requested, time, &output),
+                    Some(output) => self.drift_pan_on(requested, time.millis(), &output),
                     None => Point::from((0.0, 0.0)),
                 };
 
@@ -379,7 +379,7 @@ impl DriftWm {
 
     pub fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         let cancelled = event.cancelled();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let Some(state) = self.gesture_state.take() else {
             self.gesture_output = None;
@@ -397,7 +397,7 @@ impl DriftWm {
             }
             GestureState::SwipeMove => {
                 let serial = SERIAL_COUNTER.next_serial();
-                let time = Event::time_msec(&event);
+                let time = Event::time(&event);
                 let pointer = self.seat.get_pointer().unwrap();
                 pointer.unset_grab(self, serial, time);
             }
@@ -643,7 +643,7 @@ impl DriftWm {
         self.draggable_element_under(pos).map(GestureTarget::Canvas)
     }
 
-    fn forward_swipe_begin(&mut self, fingers: u32, time: u32) {
+    fn forward_swipe_begin(&mut self, fingers: u32, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_swipe_begin(
@@ -656,12 +656,12 @@ impl DriftWm {
         );
     }
 
-    fn forward_swipe_update(&mut self, delta: Point<f64, Logical>, time: u32) {
+    fn forward_swipe_update(&mut self, delta: Point<f64, Logical>, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         pointer.gesture_swipe_update(self, &WlSwipeUpdate { time, delta });
     }
 
-    fn forward_swipe_end(&mut self, cancelled: bool, time: u32) {
+    fn forward_swipe_end(&mut self, cancelled: bool, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_swipe_end(

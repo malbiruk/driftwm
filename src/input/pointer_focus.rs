@@ -5,6 +5,7 @@
 //! the record of what its client was last told.
 
 use driftwm::canvas::CanvasRect;
+use smithay::backend::input::InputTime;
 use smithay::desktop::{PopupPointerGrab, Window};
 use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle, RelativeMotionEvent};
 use smithay::input::tablet::TabletSeatTrait;
@@ -294,9 +295,9 @@ impl DriftWm {
 
         if !same_constraint {
             if let Some((old_s, _)) = old_c {
-                deactivate_constraint(self, &old_s, &pointer);
+                deactivate_constraint(&old_s, &pointer);
             } else if let Some(old) = &old_focus {
-                deactivate_constraint(self, &old.0, &pointer);
+                deactivate_constraint(&old.0, &pointer);
             }
         }
 
@@ -353,7 +354,7 @@ impl DriftWm {
         if let Some(previous) = self.armed_constraint.replace(constraining_surface.clone())
             && previous != constraining_surface
         {
-            deactivate_constraint(self, &previous, &pointer);
+            deactivate_constraint(&previous, &pointer);
         }
     }
 
@@ -387,7 +388,7 @@ impl DriftWm {
         if !self.focus_within_constraint(&armed) {
             self.armed_constraint = None;
             let pointer = self.seat.get_pointer().unwrap();
-            deactivate_constraint(self, &armed, &pointer);
+            deactivate_constraint(&armed, &pointer);
         }
     }
 
@@ -423,7 +424,7 @@ impl DriftWm {
         under: Option<(FocusTarget, Point<f64, Logical>)>,
         location: Point<f64, Logical>,
         serial: Serial,
-        time: u32,
+        time: InputTime,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         let grab = self.pointer_grab_kind(&pointer);
@@ -464,9 +465,9 @@ impl DriftWm {
         under: Option<(FocusTarget, Point<f64, Logical>)>,
         location: Point<f64, Logical>,
         serial: Serial,
-        utime: u64,
+        time: InputTime,
     ) {
-        self.dispatch_pointer_motion(under, location, serial, (utime / 1000) as u32);
+        self.dispatch_pointer_motion(under, location, serial, time);
         if !zero_relative_motion_armed(self.last_device_motion, self.pointer_devices) {
             return;
         }
@@ -478,7 +479,7 @@ impl DriftWm {
             &RelativeMotionEvent {
                 delta: (0.0, 0.0).into(),
                 delta_unaccel: (0.0, 0.0).into(),
-                utime,
+                time,
             },
         );
     }
@@ -522,7 +523,11 @@ impl DriftWm {
     /// from the muted motion, and some clients drop their pointer focus on
     /// proximity-out and only an enter restores it. The enter comes from the
     /// pull, so it never shares a frame with the leave.
-    pub(crate) fn reseat_pointer_after_pen(&mut self, tool: &TabletToolHandle<DriftWm>, time: u32) {
+    pub(crate) fn reseat_pointer_after_pen(
+        &mut self,
+        tool: &TabletToolHandle<DriftWm>,
+        time: InputTime,
+    ) {
         let pointer = self.seat.get_pointer().unwrap();
         // A leave would drop a lock a mouse-driven client holds.
         if self.pointer_constraint_active() {
@@ -566,7 +571,7 @@ impl DriftWm {
             self.last_pointer_under.clone(),
             pointer.current_location(),
             SERIAL_COUNTER.next_serial(),
-            crate::input::monotonic_usec(),
+            crate::input::monotonic_time(),
         );
         pointer.frame(self);
     }
@@ -780,8 +785,8 @@ impl DriftWm {
             && under == self.last_pointer_under;
         if !redundant {
             let serial = SERIAL_COUNTER.next_serial();
-            let utime = crate::input::monotonic_usec();
-            self.dispatch_compositor_pointer_motion(under, canvas_pos, serial, utime);
+            let time = crate::input::monotonic_time();
+            self.dispatch_compositor_pointer_motion(under, canvas_pos, serial, time);
             pointer.frame(self);
         }
         // Cheap, and load-bearing on the skip path: a persistent confine whose

@@ -513,7 +513,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         );
 
         let input = TouchInput {
-            time_ms: event.time,
+            time_ms: event.time.millis(),
             slot: event.slot,
             kind: TouchKind::Down {
                 location: screen,
@@ -608,7 +608,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         }
 
         let input = TouchInput {
-            time_ms: event.time,
+            time_ms: event.time.millis(),
             slot: event.slot,
             kind: TouchKind::Up,
         };
@@ -665,7 +665,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         let screen_delta = slot_down.and_then(|s| s.screen_delta);
 
         let input = TouchInput {
-            time_ms: event.time,
+            time_ms: event.time.millis(),
             slot: event.slot,
             kind: TouchKind::Motion { location: screen },
         };
@@ -702,7 +702,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     location: forward_location,
                     time: event.time,
                 }),
-                Decision::Pan(delta) => self.apply_pan(data, delta, event.time),
+                Decision::Pan(delta) => self.apply_pan(data, delta, event.time.millis()),
                 Decision::Zoom { scale, anchor } => self.apply_zoom(data, scale, anchor),
                 Decision::FireThreshold(action) => data.execute_action(&action),
                 Decision::StartWindowGrab { action } => {

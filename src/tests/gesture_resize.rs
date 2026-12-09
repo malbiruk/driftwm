@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 
-use smithay::backend::input::TouchSlot;
+use smithay::backend::input::{InputTime, TouchSlot};
 use smithay::input::pointer::MotionEvent;
 use smithay::input::touch::{
     GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, UpEvent,
@@ -48,7 +48,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
     let event = MotionEvent {
         location: loc,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 }
@@ -58,7 +58,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
 fn end_swipe(f: &mut Fixture) {
     let pointer = f.state().seat.get_pointer().unwrap();
     let serial = SERIAL_COUNTER.next_serial();
-    pointer.unset_grab(f.state(), serial, 0);
+    pointer.unset_grab(f.state(), serial, InputTime::from_millis(0));
 }
 
 fn slot() -> TouchSlot {
@@ -94,7 +94,7 @@ fn touch_motion(f: &mut Fixture, loc: Point<f64, Logical>) {
         &TouchMotionEvent {
             slot: slot(),
             location: loc,
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
 }
@@ -106,7 +106,7 @@ fn lift_finger(f: &mut Fixture) {
         &UpEvent {
             slot: slot(),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
 }

@@ -16,6 +16,7 @@
 //! re-locking the surface's user-data mutex.
 
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
+use smithay::backend::input::InputTime;
 use smithay::utils::{Logical, Point};
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -1299,7 +1300,8 @@ fn a_hint_arriving_before_the_pull_does_not_move_a_released_cursor() {
 
     let cursor = f.state().seat.get_pointer().unwrap().current_location();
     let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-    f.state().dispatch_pointer_motion(None, cursor, serial, 0);
+    f.state()
+        .dispatch_pointer_motion(None, cursor, serial, InputTime::from_millis(0));
     let pointer = f.state().seat.get_pointer().unwrap();
     pointer.frame(f.state());
 

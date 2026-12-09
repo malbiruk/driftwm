@@ -35,7 +35,7 @@ impl DriftWm {
 
     pub(super) fn on_keyboard<I: InputBackend>(&mut self, event: I::KeyboardKeyEvent) {
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         let key_state = event.state();
         let keycode = event.key_code();
         let keycode_u32: u32 = keycode.into();

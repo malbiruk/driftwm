@@ -3,7 +3,7 @@
 
 use driftwm::canvas::{CanvasLoc, Chrome};
 use driftwm::config::{Action, BTN_LEFT, Config, DecorationMode, Direction};
-use smithay::backend::input::AxisSource;
+use smithay::backend::input::{AxisSource, InputTime};
 use smithay::input::pointer::MotionEvent;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -100,7 +100,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
     let event = MotionEvent {
         location: loc,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 }
@@ -110,7 +110,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
 fn end_swipe(f: &mut Fixture) {
     let pointer = f.state().seat.get_pointer().unwrap();
     let serial = SERIAL_COUNTER.next_serial();
-    pointer.unset_grab(f.state(), serial, 0);
+    pointer.unset_grab(f.state(), serial, InputTime::from_millis(0));
 }
 
 /// A window snapped only to a suspended stand-in reflows when it grows into it,

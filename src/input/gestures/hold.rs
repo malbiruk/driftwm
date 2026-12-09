@@ -1,7 +1,7 @@
 //! Hold gesture handlers — fires a threshold action on release.
 
 use smithay::{
-    backend::input::{Event, GestureBeginEvent, GestureEndEvent, InputBackend},
+    backend::input::{Event, GestureBeginEvent, GestureEndEvent, InputBackend, InputTime},
     input::pointer::{GestureHoldBeginEvent as WlHoldBegin, GestureHoldEndEvent as WlHoldEnd},
     utils::SERIAL_COUNTER,
 };
@@ -15,7 +15,7 @@ use super::GestureState;
 impl DriftWm {
     pub fn on_gesture_hold_begin<I: InputBackend>(&mut self, event: I::GestureHoldBeginEvent) {
         let fingers = event.fingers();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
@@ -45,7 +45,7 @@ impl DriftWm {
 
     pub fn on_gesture_hold_end<I: InputBackend>(&mut self, event: I::GestureHoldEndEvent) {
         let cancelled = event.cancelled();
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         if let Some(GestureState::HoldAction { action }) = self.gesture_state.take() {
             if !cancelled {
                 self.execute_action(&action);
@@ -55,7 +55,7 @@ impl DriftWm {
         self.forward_hold_end(cancelled, time);
     }
 
-    fn forward_hold_begin(&mut self, fingers: u32, time: u32) {
+    fn forward_hold_begin(&mut self, fingers: u32, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_hold_begin(
@@ -68,7 +68,7 @@ impl DriftWm {
         );
     }
 
-    fn forward_hold_end(&mut self, cancelled: bool, time: u32) {
+    fn forward_hold_end(&mut self, cancelled: bool, time: InputTime) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
         pointer.gesture_hold_end(

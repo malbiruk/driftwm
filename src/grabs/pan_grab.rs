@@ -103,7 +103,7 @@ impl PointerGrab<DriftWm> for PanGrab {
                     -screen_delta.x * mouse_speed / zoom,
                     -screen_delta.y * mouse_speed / zoom,
                 )),
-                event.time,
+                event.time.millis(),
                 &self.output,
             )
         };

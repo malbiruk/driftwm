@@ -9,9 +9,7 @@ description = "A trackpad-first infinite canvas Wayland compositor"
 repository = "https://github.com/malbiruk/driftwm"
 
 [dependencies]
-# Cargo.lock holds winit at 0.31.0-beta.2: this smithay rev does not build
-# against beta.3, which `^0.31.0-beta.2` otherwise resolves to.
-smithay = { git = "https://github.com/Smithay/smithay.git", rev = "4cf0b62028039661477d482ec4758b687d8f4392", default-features = false, features = [
+smithay = { git = "https://github.com/Smithay/smithay.git", rev = "0eee9828df7e036d9235caf445ff68b286b3fb6a", default-features = false, features = [
     "backend_winit",
     "backend_udev",
     "backend_drm",
@@ -23,7 +21,7 @@ smithay = { git = "https://github.com/Smithay/smithay.git", rev = "4cf0b62028039
     "wayland_frontend",
     "desktop",
 ] }
-smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "4cf0b62028039661477d482ec4758b687d8f4392" }
+smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "0eee9828df7e036d9235caf445ff68b286b3fb6a" }
 libdisplay-info = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tiff = "0.11"

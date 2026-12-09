@@ -329,7 +329,11 @@ impl DriftWm {
         // per-output state on every motion. Cancel before the output goes away.
         if let Some(pointer) = self.seat.get_pointer() {
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            pointer.unset_grab(self, serial, 0);
+            pointer.unset_grab(
+                self,
+                serial,
+                smithay::backend::input::InputTime::from_millis(0),
+            );
         }
         if self.gesture_output.as_ref().is_some_and(|go| go == output) {
             self.gesture_output = None;

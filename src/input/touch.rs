@@ -13,7 +13,7 @@ use crate::state::{
 use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::window_ext::WindowExt;
 use smithay::{
-    backend::input::{Device, Event, InputBackend, TouchEvent, TouchSlot},
+    backend::input::{Device, Event, InputBackend, InputTime, TouchEvent, TouchSlot},
     desktop::Window,
     input::{
         dnd::DnDGrab,
@@ -53,16 +53,16 @@ pub enum HeldTouchEvent {
         /// Minted at the hardware down and replayed as is: drag admission
         /// compares against it.
         serial: Serial,
-        time: u32,
+        time: InputTime,
     },
     Motion {
         slot: TouchSlot,
         location: Point<f64, Logical>,
-        time: u32,
+        time: InputTime,
     },
     Up {
         slot: TouchSlot,
-        time: u32,
+        time: InputTime,
     },
 }
 
@@ -657,7 +657,7 @@ impl DriftWm {
             .touch_state
             .claim_seat_slot(event.device().id(), event.slot());
         self.touch_state.land_finger(slot, &output, screen_pos);
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
         // Locked session: forward straight to the lock surface, no gestures.
@@ -1031,7 +1031,7 @@ impl DriftWm {
             (os.camera, os.zoom)
         };
         let canvas_pos = screen_to_canvas(ScreenPos(screen_pos), camera, zoom).0;
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
 
         if self.session_lock.is_locked() {
             // A finger that was already down goes to the window it landed on,
@@ -1096,7 +1096,7 @@ impl DriftWm {
         else {
             return;
         };
-        let time = Event::time_msec(&event);
+        let time = Event::time(&event);
         let serial = SERIAL_COUNTER.next_serial();
 
         if self.session_lock.is_locked() {

@@ -19,7 +19,7 @@
 
 use std::cell::RefCell;
 
-use smithay::backend::input::ButtonState;
+use smithay::backend::input::{ButtonState, InputTime};
 use smithay::desktop::Window;
 use smithay::input::keyboard::ModifiersState;
 use smithay::input::pointer::{ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
@@ -70,7 +70,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
     let event = MotionEvent {
         location: loc,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 }
@@ -82,7 +82,7 @@ fn release(f: &mut Fixture) {
         button: BTN_LEFT,
         state: ButtonState::Released,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.button(f.state(), &event);
 }
@@ -891,7 +891,7 @@ fn client_resize_request_on_a_fitted_window_clears_the_client_maximized_state() 
         &MotionEvent {
             location: grab_at,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
     pointer.button(
@@ -900,7 +900,7 @@ fn client_resize_request_on_a_fitted_window_clears_the_client_maximized_state() 
             button: BTN_LEFT,
             state: ButtonState::Pressed,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
 
@@ -936,7 +936,7 @@ fn press_on(f: &mut Fixture, surface: &WlSurface, at: Point<f64, Logical>) {
         &MotionEvent {
             location: at,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
     pointer.button(
@@ -945,7 +945,7 @@ fn press_on(f: &mut Fixture, surface: &WlSurface, at: Point<f64, Logical>) {
             button: BTN_LEFT,
             state: ButtonState::Pressed,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
 }
@@ -1170,7 +1170,7 @@ fn press_over(f: &mut Fixture, window: &Window, loc: Point<f64, Logical>) {
         &MotionEvent {
             location: loc,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
     pointer.button(
@@ -1179,7 +1179,7 @@ fn press_over(f: &mut Fixture, window: &Window, loc: Point<f64, Logical>) {
             button: BTN_LEFT,
             state: ButtonState::Pressed,
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
 }

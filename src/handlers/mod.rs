@@ -8,6 +8,7 @@ use crate::state::{DriftWm, FocusIntent, FocusTarget};
 use driftwm::window_ext::WindowExt;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::{
+    backend::input::InputTime,
     backend::renderer::ImportDma,
     input::{
         Seat, SeatHandler, SeatState,
@@ -598,6 +599,8 @@ impl InputMethodHandler for DriftWm {
     }
 }
 
+impl smithay::wayland::text_input::TextInputActivation for DriftWm {}
+
 impl IdleInhibitHandler for DriftWm {
     fn inhibit(&mut self, surface: WlSurface) {
         self.idle_inhibiting_surfaces.insert(surface);
@@ -779,6 +782,8 @@ impl XdgDecorationHandler for DriftWm {
             toplevel.send_configure();
         }
     }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
 }
 
 use smithay::reexports::wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration::OrgKdeKwinServerDecoration;
@@ -1297,7 +1302,11 @@ impl SessionLockHandler for DriftWm {
                 // to the evicted surface, at coordinates it already had, before
                 // the clear below leaves it.
                 let pointer = self.seat.get_pointer().unwrap();
-                pointer.unset_grab(self, smithay::utils::SERIAL_COUNTER.next_serial(), 0);
+                pointer.unset_grab(
+                    self,
+                    smithay::utils::SERIAL_COUNTER.next_serial(),
+                    InputTime::from_millis(0),
+                );
                 self.seat.get_keyboard().unwrap().unset_grab(self);
                 // The lock being replaced ran these clears when it was
                 // installed; they have to repeat because a takeover from
@@ -1382,7 +1391,7 @@ impl SessionLockHandler for DriftWm {
         self.tear_down_popup_grab();
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().unwrap();
-        pointer.unset_grab(self, serial, 0);
+        pointer.unset_grab(self, serial, InputTime::from_millis(0));
         // A live `zwp_input_method_v2` keyboard grab forwards every key to the
         // IME client and never passes it on to the focused surface — so the
         // password would be typed into that client and never reach the lock

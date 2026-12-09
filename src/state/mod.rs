@@ -110,6 +110,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use driftwm::protocols::virtual_keyboard::VirtualKeyboardManagerState;
+use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
@@ -176,8 +177,8 @@ pub struct CaptureOutputState {
 /// to see if a 3-finger swipe follows (→ move window); on timeout the click
 /// is forwarded to the client (paste).
 pub struct PendingMiddleClick {
-    pub press_time: u32,
-    pub release_time: Option<u32>,
+    pub press_time: InputTime,
+    pub release_time: Option<InputTime>,
     pub timer_token: RegistrationToken,
 }
 

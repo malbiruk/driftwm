@@ -237,9 +237,9 @@ impl DriftWm {
             }
             if let Some(focus) = pointer.current_focus() {
                 if let Some((c_surf, _)) = find_constraint(&focus.0, &pointer) {
-                    deactivate_constraint(self, &c_surf, &pointer);
+                    deactivate_constraint(&c_surf, &pointer);
                 } else {
-                    deactivate_constraint(self, &focus.0, &pointer);
+                    deactivate_constraint(&focus.0, &pointer);
                 }
             }
         }
@@ -247,8 +247,8 @@ impl DriftWm {
         if pointer.is_grabbed() {
             let under = self.focus_under(new_pos);
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            let utime = crate::input::monotonic_usec();
-            self.dispatch_compositor_pointer_motion(under, new_pos, serial, utime);
+            let time = crate::input::monotonic_time();
+            self.dispatch_compositor_pointer_motion(under, new_pos, serial, time);
             pointer.frame(self);
             return;
         }
@@ -275,7 +275,7 @@ impl DriftWm {
         let Some(touch) = self.seat.get_touch() else {
             return false;
         };
-        let time = crate::input::monotonic_msec();
+        let time = crate::input::monotonic_time();
         touch.motion(
             self,
             None,

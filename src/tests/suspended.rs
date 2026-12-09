@@ -6,6 +6,7 @@
 use driftwm::canvas::{CanvasLoc, Chrome};
 use driftwm::config::{BTN_LEFT, Config};
 use driftwm::layout::snap::SnapState;
+use smithay::backend::input::InputTime;
 use smithay::input::keyboard::ModifiersState;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 
@@ -1651,7 +1652,7 @@ fn group_move_on_stand_in_carries_cluster_partner() {
     let event = MotionEvent {
         location: pt(600.0, 500.0),
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 
@@ -1718,7 +1719,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let event = MotionEvent {
             location: pt(800.0, 450.0),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         };
         pointer.motion(f.state(), None, &event);
         let after = f
@@ -1774,7 +1775,7 @@ fn suspended_resize_cluster_follows_binding_variant() {
         let event = MotionEvent {
             location: pt(800.0, 450.0),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 0,
+            time: InputTime::from_millis(0),
         };
         pointer.motion(f.state(), None, &event);
         let after = f

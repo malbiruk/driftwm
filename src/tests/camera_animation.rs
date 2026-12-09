@@ -13,6 +13,7 @@
 
 use std::time::{Duration, Instant};
 
+use smithay::backend::input::InputTime;
 use smithay::input::keyboard::ModifiersState;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -2253,7 +2254,7 @@ fn touch_drag_held_in_the_left_edge_zone() -> Fixture {
         &smithay::input::touch::MotionEvent {
             slot,
             location: Point::from((50.0, 500.0)),
-            time: 0,
+            time: InputTime::from_millis(0),
         },
     );
     f

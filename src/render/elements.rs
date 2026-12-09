@@ -1,3 +1,4 @@
+use smithay::backend::renderer::element::surface::WaylandSurfaceTexture;
 use smithay::{
     backend::renderer::{
         element::{
@@ -982,8 +983,19 @@ impl RoundedCornerElement {
         let tx = -(src_x / src_w) * (elem_w / geo_w) + elem_off_x / geo_w;
         let ty = -(src_y / src_h) * (elem_h / geo_h) + elem_off_y / geo_h;
 
+        // smithay hands the shader `1 - v` for a y-inverted texture, so the
+        // mapping takes `v` back out of it before scaling.
+        let y_inverted = matches!(
+            self.inner.texture(),
+            WaylandSurfaceTexture::Texture(texture) if texture.is_y_inverted()
+        );
+
         // Column-major 3x3: cols stored back-to-back.
-        let input_to_geo: [f32; 9] = [sx, 0.0, 0.0, 0.0, sy, 0.0, tx, ty, 1.0];
+        let input_to_geo: [f32; 9] = if y_inverted {
+            [sx, 0.0, 0.0, 0.0, -sy, 0.0, tx, sy + ty, 1.0]
+        } else {
+            [sx, 0.0, 0.0, 0.0, sy, 0.0, tx, ty, 1.0]
+        };
 
         // Logical size of the painted rect, not of `self.geometry`, so the clip
         // arc and the border's arc share a centre.

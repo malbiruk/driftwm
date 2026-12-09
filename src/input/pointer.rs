@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use smithay::{
     backend::input::{
-        Axis, AxisSource, ButtonState, Device, DeviceCapability, Event, InputBackend,
+        Axis, AxisSource, ButtonState, Device, DeviceCapability, Event, InputBackend, InputTime,
         PointerAxisEvent, PointerButtonEvent,
     },
     input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, Focus, GrabStartData},
@@ -251,9 +251,12 @@ impl DriftWm {
         let button = event.button_code();
         let button_state = event.state();
         // Only a middle press reads it: that is the button a touchpad tap emits.
+        // The nested backend's one virtual device claims gestures too, but it
+        // never sends a swipe, so holding its press back would only delay it.
         let gesture_device = button == config::BTN_MIDDLE
             && button_state == ButtonState::Pressed
-            && event.device().has_capability(DeviceCapability::Gesture);
+            && event.device().has_capability(DeviceCapability::Gesture)
+            && !self.nested_input();
         let origin = PressOrigin {
             gesture_device,
             forward_serial,
@@ -262,7 +265,7 @@ impl DriftWm {
         self.pointer_button(
             button,
             button_state,
-            Event::time_msec(&event),
+            Event::time(&event),
             origin,
             suppression,
         );
@@ -275,7 +278,7 @@ impl DriftWm {
         &mut self,
         button: u32,
         button_state: ButtonState,
-        time: u32,
+        time: InputTime,
         origin: PressOrigin,
         mut suppression: ReleaseSuppression,
     ) {
@@ -1288,7 +1291,7 @@ impl DriftWm {
         &mut self,
         button: u32,
         button_state: ButtonState,
-        time: u32,
+        time: InputTime,
         suppression: &mut ReleaseSuppression,
     ) {
         let Some(held_button) = self.held_back_press.as_ref().map(|held| held.button) else {
@@ -1317,7 +1320,7 @@ impl DriftWm {
     /// no longer reach what it landed on — a grab arrived meanwhile, or the
     /// pointer is on another output — is dropped instead, and its release
     /// with it.
-    fn deliver_held_press(&mut self, time: u32) {
+    fn deliver_held_press(&mut self, time: InputTime) {
         let Some(held) = self.held_back_press.take() else {
             return;
         };
@@ -1537,7 +1540,7 @@ impl DriftWm {
         serial: smithay::utils::Serial,
         forward_serial: smithay::utils::Serial,
         mods: smithay::input::keyboard::ModifiersState,
-        time: u32,
+        time: InputTime,
         origin: PressOrigin,
     ) -> bool {
         if !self.stage.has_pinned() {
@@ -1842,6 +1845,28 @@ impl DriftWm {
         Some(edges_from_position(pos, location.to_f64(), size))
     }
 
+    /// Whether input comes from the nested backend, whose one virtual device
+    /// stands for mouse and touchpad together.
+    fn nested_input(&self) -> bool {
+        matches!(self.backend, Some(crate::backend::Backend::Winit(_)))
+    }
+
+    /// The scroll source driftwm acts on and forwards. On the nested backend
+    /// it follows the delta kind, a line delta being a wheel and a pixel delta
+    /// continuous: the virtual device's finger scrolls report both axes on
+    /// every event, which the finger paths read as one axis stopping, and may
+    /// never report a lift.
+    pub(super) fn axis_source<I: InputBackend>(&self, event: &I::PointerAxisEvent) -> AxisSource {
+        if !self.nested_input() {
+            return event.source();
+        }
+        if event.amount_v120(Axis::Vertical).is_some() {
+            AxisSource::Wheel
+        } else {
+            AxisSource::Continuous
+        }
+    }
+
     pub(super) fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
         if self.space.outputs().next().is_none() {
             return;
@@ -1858,12 +1883,12 @@ impl DriftWm {
         let mods = keyboard.modifier_state();
         let pointer = self.seat.get_pointer().unwrap();
         let mut pos = pointer.current_location();
-        let source = event.source();
+        let source = self.axis_source::<I>(&event);
 
         // Capped once above every branch below, so whichever of them owns
         // this scroll — a client, `drift_pan`, or nothing — sees the same
         // amounts.
-        let amounts = self.damp_axis_amounts::<I>(&event);
+        let amounts = self.damp_axis_amounts::<I>(&event, source);
 
         // Discrete wheel-notch bindings (wheel-up / wheel-down) run any
         // action once per notch — volume on mod+shift+scroll and the like.
@@ -1896,7 +1921,7 @@ impl DriftWm {
                 // that ends the run, and a new spin's first event often fires
                 // no notch at all.
                 if matches!(act, Action::ZoomIn | Action::ZoomOut) {
-                    self.note_wheel_zoom_event(Event::time_msec(&event));
+                    self.note_wheel_zoom_event(Event::time(&event).millis());
                 }
                 // High-resolution wheels emit sub-notch v120 deltas;
                 // accumulate to whole notches so a flick fires the action
@@ -1914,7 +1939,7 @@ impl DriftWm {
                 // Consume sub-notch events too — the binding owns this
                 // scroll; forwarding the fractions would double-handle it.
                 self.reset_scroll_window();
-                let frame = AxisFrame::new(Event::time_msec(&event));
+                let frame = AxisFrame::new(Event::time(&event));
                 pointer.axis(self, frame);
                 pointer.frame(self);
                 return;
@@ -1951,7 +1976,7 @@ impl DriftWm {
                 }
                 Some(_) => {}
                 None => {
-                    let frame = build_client_axis_frame::<I>(&event, amounts);
+                    let frame = build_client_axis_frame::<I>(&event, source, amounts);
                     self.forward_client_axis(frame, amounts);
                     return;
                 }
@@ -2028,12 +2053,13 @@ impl DriftWm {
                         if source == AxisSource::Finger
                             && self.config.trackpad.scroll_liftoff_damping
                         {
-                            self.record_scroll_sample(amounts, Event::time_msec(&event));
+                            self.record_scroll_sample(amounts, Event::time(&event).millis());
                         }
                         let s = self.config.trackpad_speed;
                         let canvas_delta: Point<f64, smithay::utils::Logical> =
                             Point::from((h * s / self.zoom(), v * s / self.zoom()));
-                        let canvas_delta = self.drift_pan(canvas_delta, Event::time_msec(&event));
+                        let canvas_delta =
+                            self.drift_pan(canvas_delta, Event::time(&event).millis());
                         // Zero means the camera did not move: a fullscreen output
                         // refusing the pan, a `trackpad_speed` of 0, or no active
                         // output to pan. The cursor is where it already was, so
@@ -2081,7 +2107,7 @@ impl DriftWm {
                         .or_else(|| event.amount_v120(Axis::Vertical).map(|v| v * 15.0 / 120.0))
                         .unwrap_or(0.0);
                     if v != 0.0 {
-                        self.note_wheel_zoom_event(Event::time_msec(&event));
+                        self.note_wheel_zoom_event(Event::time(&event).millis());
                         let steps = -v / 30.0 * self.config.zoom_mouse_speed;
                         let factor = self.config.zoom_step.powf(steps);
                         let cur_zoom = self.zoom();
@@ -2125,7 +2151,7 @@ impl DriftWm {
             if !panned {
                 self.reset_scroll_window();
             }
-            let frame = AxisFrame::new(Event::time_msec(&event));
+            let frame = AxisFrame::new(Event::time(&event));
             pointer.axis(self, frame);
             pointer.frame(self);
             return;
@@ -2147,12 +2173,12 @@ impl DriftWm {
             )
         {
             self.reset_scroll_window();
-            let frame = AxisFrame::new(Event::time_msec(&event));
+            let frame = AxisFrame::new(Event::time(&event));
             pointer.axis(self, frame);
             pointer.frame(self);
             return;
         }
-        let frame = build_client_axis_frame::<I>(&event, amounts);
+        let frame = build_client_axis_frame::<I>(&event, source, amounts);
         self.forward_client_axis(frame, amounts);
     }
 
@@ -2198,16 +2224,17 @@ impl DriftWm {
     fn damp_axis_amounts<I: InputBackend>(
         &mut self,
         event: &I::PointerAxisEvent,
+        source: AxisSource,
     ) -> (Option<f64>, Option<f64>) {
         let raw = (event.amount(Axis::Horizontal), event.amount(Axis::Vertical));
-        if event.source() != AxisSource::Finger || !self.config.trackpad.scroll_liftoff_damping {
+        if source != AxisSource::Finger || !self.config.trackpad.scroll_liftoff_damping {
             self.reset_scroll_window();
             return raw;
         }
 
         // Motionless fingers produce no events, so a window from before a
         // pause describes a gesture that is already over.
-        let time = Event::time_msec(event);
+        let time = Event::time(event).millis();
         if self
             .scroll_window_time
             .is_some_and(|t| time.wrapping_sub(t) > SCROLL_IDLE_MS)
@@ -2256,7 +2283,7 @@ impl DriftWm {
             return;
         }
 
-        self.record_scroll_sample(amounts, frame.time);
+        self.record_scroll_sample(amounts, frame.time.millis());
         let focus = self.seat.get_pointer().unwrap().current_focus();
         self.scroll_last_frame = Some((frame, focus));
         self.send_axis_frame(frame);
@@ -2289,7 +2316,7 @@ impl DriftWm {
     /// source and in the direction of the frames before it. Only to the
     /// surface those frames went to: focus is re-picked on every scroll, and a
     /// surface that came under the cursor since never saw the gesture.
-    fn send_parting_delta(&mut self, time: u32) {
+    fn send_parting_delta(&mut self, time: InputTime) {
         let Some((template, focus)) = self.scroll_last_frame.clone() else {
             return;
         };
@@ -2396,7 +2423,7 @@ impl DriftWm {
         true
     }
 
-    pub fn flush_middle_click(&mut self, press_time: u32, release_time: Option<u32>) {
+    pub fn flush_middle_click(&mut self, press_time: InputTime, release_time: Option<InputTime>) {
         let pointer = self.seat.get_pointer().unwrap();
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         pointer.button(
@@ -2528,10 +2555,11 @@ fn cap_axis(value: &mut Option<f64>, limit: Option<f64>) {
 /// means the axis wasn't part of this event at all (send nothing).
 fn build_client_axis_frame<I: InputBackend>(
     event: &I::PointerAxisEvent,
+    source: AxisSource,
     amounts: (Option<f64>, Option<f64>),
 ) -> AxisFrame {
-    let mut frame = AxisFrame::new(Event::time_msec(event)).source(event.source());
-    let is_finger = event.source() == AxisSource::Finger;
+    let mut frame = AxisFrame::new(Event::time(event)).source(source);
+    let is_finger = source == AxisSource::Finger;
     // Finger-lift: no axis carries non-zero data. Covers both Some(0.0)
     // (newer libinput) and None-for-all-axes (older libinput). Read from
     // `amounts` so the frame has one source for its values.

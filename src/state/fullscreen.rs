@@ -352,7 +352,7 @@ impl DriftWm {
             if let Some(old) = pointer.current_focus()
                 && let Some((constraining, _)) = find_constraint(&old.0, &pointer)
             {
-                deactivate_constraint(self, &constraining, &pointer);
+                deactivate_constraint(&constraining, &pointer);
             }
             // Surface origin, not the geometry origin the stage positions by:
             // smithay subtracts it to get surface-local coordinates.
@@ -365,12 +365,12 @@ impl DriftWm {
             // holding off the transient rect until then. Keep both.
             let origin =
                 crate::input::window_origin_for_surface(self, &wl_surface).unwrap_or_default();
-            let utime = crate::input::monotonic_usec();
+            let time = crate::input::monotonic_time();
             self.dispatch_compositor_pointer_motion(
                 Some((FocusTarget(wl_surface.into_owned()), origin)),
                 new_pos,
                 serial,
-                utime,
+                time,
             );
             pointer.frame(self);
             self.maybe_activate_pointer_constraint();

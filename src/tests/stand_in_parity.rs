@@ -8,7 +8,7 @@
 //! driven with smithay's public `PointerHandle` (motion loop + a synthesized
 //! release), matching the single-motion precedent in `suspended.rs`.
 
-use smithay::backend::input::ButtonState;
+use smithay::backend::input::{ButtonState, InputTime};
 use smithay::input::pointer::{ButtonEvent, Focus, GrabStartData, MotionEvent};
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -68,7 +68,7 @@ fn motion(f: &mut Fixture, loc: Point<f64, Logical>) {
     let event = MotionEvent {
         location: loc,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.motion(f.state(), None, &event);
 }
@@ -90,7 +90,7 @@ fn release(f: &mut Fixture) {
         button: BTN_LEFT,
         state: ButtonState::Released,
         serial: SERIAL_COUNTER.next_serial(),
-        time: 0,
+        time: InputTime::from_millis(0),
     };
     pointer.button(f.state(), &event);
 }

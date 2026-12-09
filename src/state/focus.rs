@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use smithay::{
-    backend::input::{ButtonState, KeyState, TabletToolDescriptor},
+    backend::input::{ButtonState, InputTime, KeyState, TabletToolDescriptor},
     desktop::PopupKind,
     input::{
         Seat, SeatHandler,
@@ -113,7 +113,7 @@ impl KeyboardTarget<DriftWm> for FocusTarget {
         key: KeysymHandle<'_>,
         state: KeyState,
         serial: Serial,
-        time: u32,
+        time: InputTime,
     ) {
         <WlSurface as KeyboardTarget<DriftWm>>::key(&self.0, seat, data, key, state, serial, time);
     }
@@ -269,7 +269,7 @@ impl PointerTarget<DriftWm> for FocusTarget {
         <WlSurface as PointerTarget<DriftWm>>::gesture_hold_end(&self.0, seat, data, event);
     }
 
-    fn leave(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, serial: Serial, time: u32) {
+    fn leave(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, serial: Serial, time: InputTime) {
         <WlSurface as PointerTarget<DriftWm>>::leave(&self.0, seat, data, serial, time);
     }
 }
@@ -439,7 +439,7 @@ impl TabletToolTarget<DriftWm> for FocusTarget {
         seat: &Seat<DriftWm>,
         data: &mut DriftWm,
         tool_descriptor: &TabletToolDescriptor,
-        time: u32,
+        time: InputTime,
     ) {
         <WlSurface as TabletToolTarget<DriftWm>>::frame(&self.0, seat, data, tool_descriptor, time);
     }
@@ -473,7 +473,7 @@ where
         offer: Option<&mut Self::OfferData<S>>,
         seat: &Seat<D>,
         location: Point<f64, Logical>,
-        time: u32,
+        time: InputTime,
     ) {
         <WlSurface as DndFocus<D>>::motion(&self.0, data, offer, seat, location, time)
     }
