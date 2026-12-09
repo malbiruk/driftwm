@@ -523,6 +523,16 @@ impl DriftWm {
     /// pull, so it never shares a frame with the leave.
     pub(crate) fn reseat_pointer_after_pen(&mut self, tool: &TabletToolHandle<DriftWm>, time: u32) {
         let pointer = self.seat.get_pointer().unwrap();
+        // A leave would drop a lock a mouse-driven client holds.
+        if self.pointer_constraint_active() {
+            return;
+        }
+        if !pointer
+            .current_focus()
+            .is_some_and(|focus| focus.takes_tool(tool))
+        {
+            return;
+        }
         let grab_forwards = match self.pointer_grab_kind(&pointer) {
             PointerGrabKind::Free => true,
             // An ended menu is the pull's to tear down.
@@ -532,20 +542,27 @@ impl DriftWm {
                 .is_some_and(|g| !g.grab.has_ended()),
             PointerGrabKind::Click | PointerGrabKind::Other => false,
         };
-        // A leave would drop a lock a mouse-driven client holds.
-        if !grab_forwards || self.pointer_constraint_active() {
-            return;
-        }
-        if !pointer
-            .current_focus()
-            .is_some_and(|focus| focus.takes_tool(tool))
-        {
+        if !grab_forwards {
+            // The pull waits the grab out, and the record the muted motions
+            // left would read the client's stale spot as current. Forgetting
+            // it makes the first pull after the release send the motion.
+            self.last_pointer_delivery = None;
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
         self.dispatch_pointer_motion(None, pointer.current_location(), serial, time);
         pointer.frame(self);
         self.refresh_pointer_focus();
+        // Some toolkits merge a queued leave and enter for one window into a
+        // leave of the widget under the pointer; a motion after the enter
+        // makes them enter that widget again.
+        self.dispatch_compositor_pointer_motion(
+            self.last_pointer_under.clone(),
+            pointer.current_location(),
+            SERIAL_COUNTER.next_serial(),
+            crate::input::monotonic_usec(),
+        );
+        pointer.frame(self);
     }
 
     /// Whether the pointer sits where the pen's tool is.

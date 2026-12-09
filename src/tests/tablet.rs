@@ -26,10 +26,10 @@ use super::client::{
     TabletToolEvent,
 };
 use super::input_backend::{
-    FakeDevice, FakeTabletAxes, fake_tool, key_press, pen_proximity_in, pen_proximity_in_screen,
-    pen_proximity_out, pen_tip_down, pen_tip_up, pen_to, pen_to_screen_with, pen_to_with,
-    pointer_relative_motion, pointer_to, press, release, tablet_added, tablet_removed, touch_down,
-    trackpad_scroll,
+    FakeDevice, FakeTabletAxes, fake_tool, key_press, key_release, pen_proximity_in,
+    pen_proximity_in_screen, pen_proximity_out, pen_tip_down, pen_tip_up, pen_to,
+    pen_to_screen_with, pen_to_with, pointer_relative_motion, pointer_to, press, release,
+    tablet_added, tablet_removed, touch_down, trackpad_scroll,
 };
 use super::popups::grow_popup;
 use super::{
@@ -1641,7 +1641,8 @@ fn a_pen_arriving_over_the_client_the_mouse_seated_sends_it_no_leave() {
 /// Some clients drop their pointer focus when the pen leaves proximity, and
 /// only an enter restores it. The re-seat sends one at the pointer's spot, the
 /// pen's last, and in a frame of its own: a leave and an enter sharing a frame
-/// read as one event.
+/// read as one event. A motion at the same spot follows, which some toolkits
+/// need to re-enter the widget under the pointer.
 #[test]
 fn proximity_out_re_seats_the_tablet_client_in_separate_frames() {
     let mut f = Fixture::new();
@@ -1662,8 +1663,9 @@ fn proximity_out_re_seats_the_tablet_client_in_separate_frames() {
         vec![
             vec![PointerLogEvent::Leave],
             vec![PointerLogEvent::Enter { x: 100.0, y: 120.0 }],
+            vec![PointerLogEvent::Motion { x: 100.0, y: 120.0 }],
         ],
-        "a leave, then an enter at the pen's last spot, one frame each"
+        "a leave, an enter and a motion at the pen's last spot, one frame each"
     );
     assert_eq!(
         log.unframed(),
@@ -1742,6 +1744,73 @@ fn a_mouse_release_after_the_pen_took_the_pointer_still_reaches_the_client() {
         "the press and the release each reach the client, in a frame of their own"
     );
     assert_eq!(log.unframed(), Vec::new(), "and neither is left unframed");
+}
+
+/// A click grab holds the re-seat off at proximity-out, and the client's last
+/// position is the stale one the mouse left. The pull after the grab ends must
+/// still send the pen's last spot.
+#[test]
+fn a_re_seat_a_click_grab_held_off_still_sends_the_pens_last_spot_afterwards() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let (id, _surface, origin) = tablet_client_with_window(&mut f);
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, origin + Point::from((300.0, 300.0)));
+
+    let p0 = origin + Point::from((100.0, 100.0));
+    let p1 = origin + Point::from((100.0, 150.0));
+    let device = pen_in_proximity(&mut f, p0);
+    pen_to(&mut f, &device, p0);
+    pen_to(&mut f, &device, p1);
+    press(&mut f, &mouse, BTN_LEFT);
+    let pointer = f.state().seat.get_pointer().unwrap();
+    assert!(
+        pointer.is_grabbed(),
+        "precondition: the muted press installed a click grab"
+    );
+    pen_proximity_out(&mut f, &device);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.state().refresh_pointer_focus();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        f.client(id).state.pointer_positions.last(),
+        Some(&(100.0, 150.0)),
+        "the client ends on the pen's last spot, not the one the mouse left"
+    );
+}
+
+/// A Super and tip pan under a hovering pen takes the pointer off the client
+/// that takes the tool; once it ends the client is entered again.
+#[test]
+fn a_pen_pan_ends_with_the_tablet_client_entered_on_wl_pointer() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let (id, _surface, origin, log) = tablet_client_with_window_and_log(&mut f);
+    let at = origin + Point::from((100.0, 100.0));
+    let device = pen_in_proximity(&mut f, at);
+    pen_to(&mut f, &device, at);
+    f.double_roundtrip(id);
+
+    key_press(&mut f, KEY_LEFTMETA);
+    pen_tip_down(&mut f, &device);
+    pen_to(&mut f, &device, at + Point::from((20.0, 20.0)));
+    pen_tip_up(&mut f, &device);
+    key_release(&mut f, KEY_LEFTMETA);
+    f.double_roundtrip(id);
+
+    let seating: Vec<_> = logged_events(&log)
+        .into_iter()
+        .filter(|e| matches!(e, PointerLogEvent::Enter { .. } | PointerLogEvent::Leave))
+        .collect();
+    assert!(
+        matches!(
+            seating.as_slice(),
+            [.., PointerLogEvent::Leave, PointerLogEvent::Enter { .. }]
+        ),
+        "the pan takes the pointer off the client and its end enters it again: {:?}",
+        log.frames()
+    );
 }
 
 /// A frame closes what the client was sent since the last one. One sent for
@@ -1936,8 +2005,9 @@ fn proximity_out_over_the_tablet_clients_own_menu_re_seats_it() {
             vec![PointerLogEvent::Leave],
             // The default positioner centres the popup on the parent's origin.
             vec![PointerLogEvent::Enter { x: 110.0, y: 60.0 }],
+            vec![PointerLogEvent::Motion { x: 110.0, y: 60.0 }],
         ],
-        "the menu is left and re-entered in separate frames"
+        "the menu is left, re-entered and moved on in separate frames"
     );
     assert!(
         !f.client(id).popup(&popup_surface).popup_done,
@@ -2067,6 +2137,13 @@ fn a_lock_requested_under_a_hovering_pen_does_not_activate() {
         !f.state().pointer_constraint_active(),
         "a lock must not arm on a client the pen mutes"
     );
+
+    pen_proximity_out(&mut f, &device);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().pointer_constraint_active(),
+        "and the lock activates once the pen has left"
+    );
 }
 
 #[test]
@@ -2085,6 +2162,13 @@ fn a_confine_requested_under_a_hovering_pen_does_not_activate() {
     assert!(
         !f.state().pointer_constraint_active(),
         "a confine must not arm on a client the pen mutes"
+    );
+
+    pen_proximity_out(&mut f, &device);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().pointer_constraint_active(),
+        "and the confine activates once the pen has left"
     );
 }
 

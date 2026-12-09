@@ -1195,8 +1195,8 @@ pub struct DriftWm {
     ///
     /// It also records motions a client the pen mutes never got. The re-seat
     /// at proximity-out, or the next mouse motion (which clears `pointer_pen`
-    /// first), brings that client back in line; any new way out of the mute
-    /// needs the same.
+    /// first), brings that client back in line; a re-seat a grab holds off
+    /// forgets the record instead. Any new way out of the mute needs the same.
     pub last_pointer_delivery: Option<PointerDelivery>,
     /// The raw `under` last handed to `pointer.motion`, grabbed or not — a
     /// shadow of smithay's `pending_focus`, which `unset_grab` restores focus
