@@ -58,9 +58,18 @@ def launch_krita(rig, guest):
 
 def new_document(rig, size):
     rig.inp(f"goto {size[0] // 2} {size[1] // 2}")
-    rig.inp("key-down leftctrl , key n , key-up leftctrl")
-    rig.wait_for(lambda: any(w["title"].startswith("Create new document") for w in rig.windows()),
-                 "the new document dialog", 60, interval=1, error=WaitTimeout)
+    # On a fresh profile Krita replaces its main window once it has finished
+    # starting, and a shortcut sent before that is lost.
+    for attempt in range(4):
+        rig.inp("key-down leftctrl , key n , key-up leftctrl")
+        try:
+            rig.wait_for(lambda: any(w["title"].startswith("Create new document")
+                                     for w in rig.windows()),
+                         "the new document dialog", 15, interval=1, error=WaitTimeout)
+            break
+        except WaitTimeout:
+            if attempt == 3:
+                raise
     time.sleep(2)
     rig.inp("key enter")
     rig.wait_for(lambda: len(rig.windows()) == 1,
