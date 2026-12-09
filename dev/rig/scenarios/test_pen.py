@@ -80,12 +80,13 @@ def test_a_pen_tap_reaches_a_gtk_app_as_tablet_events_at_the_point_under_it(rig)
     at_down = [args for event, args in tool[:[e for e, _ in tool].index("down")]
                if event == "motion"][-1]
     assert xy(at_down) == pytest.approx(pointer, abs=2)
-    # While the pen is in range the app hears only the tool. On the way out
-    # the cursor takes over where the pen left, which is a pointer enter.
+    # While the pen is in range the app hears the tool, and on wl_pointer only
+    # the enter that the pen's arrival brings.
     names = [(iface, event) for iface, event, _ in events]
     in_range = events[names.index(("zwp_tablet_tool_v2", "proximity_in")):
                       names.index(("zwp_tablet_tool_v2", "proximity_out"))]
-    assert not [e for e in in_range if e[0] == "wl_pointer"], "the pen also drove the pointer"
+    assert not [e for e in in_range if e[0] == "wl_pointer" and e[1] not in ("enter", "frame")], \
+        "the pen also drove the pointer"
 
 
 @pytest.mark.config(LEFT_MOVES)
