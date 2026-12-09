@@ -2102,13 +2102,12 @@ fn expect_lock_surface_error(
 /// proxy is dead, so a later commit posts no `commit_before_first_ack` on an
 /// object that is already gone.
 ///
-/// Without the fix, this doesn't fail on a caught protocol error —
-/// `post_error` on a destroyed proxy is never serialized (its id is already
-/// gone from the wire's object map), so the client only sees the socket EOF.
-/// That surfaces as `Client::dispatch`'s `result.unwrap()`
-/// (`src/tests/client.rs`) panicking with a bare `Broken pipe (os error 32)` —
-/// not a `protocol_error()`, which maps `Io(_)` to `None` and so never sees it
-/// either way. Don't assert on it.
+/// No second role is live on the surface, so smithay's hook returns early on
+/// the dead role object and posts no error; the test pins that the client is
+/// still served afterwards. A `post_error` on a destroyed proxy would not be
+/// serialized (its id is gone from the wire's object map), so a failure shows
+/// as the socket EOF in `Client::dispatch`, not as a `protocol_error()`. Don't
+/// assert on one.
 #[test]
 fn an_orphaned_lock_commit_does_not_kill_the_client() {
     let mut f = Fixture::new();

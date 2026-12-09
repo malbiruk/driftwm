@@ -354,10 +354,14 @@ const UNDER: (u16, u16) = (500, 350);
 const TOP: (u16, u16) = (240, 180);
 const CLIENT_RADIUS: i32 = 10;
 
-/// Per-channel slack for a magnified texture sampled over a partial damage
-/// rect rather than the whole element, which lands a level off at the odd
-/// pixel. A pixel left stale differs by far more.
-const ROUNDING: u8 = 2;
+/// Per-channel slack for a magnified view. The one pixel pair seen differing is
+/// the anti-aliased rim of a rounded window, a level off at the last column of a
+/// damage rect: a partial redraw draws each damage rect as a quad of its own, so
+/// the rim's coverage is computed from texture coordinates interpolated from
+/// that rect's corner rather than the window's, and rounds a level apart. At
+/// zoom 1 and below the frames are bit-identical. A pixel left stale differs by
+/// far more.
+const MAGNIFIED_ROUNDING: u8 = 1;
 
 /// What the top window paints.
 #[derive(Clone, Copy, PartialEq)]
@@ -465,11 +469,20 @@ impl Scene {
         drop(elements);
         self.f.state().backend = Some(backend);
 
+        let tolerance = if crate::state::output_state(&self.output).zoom > 1.0 {
+            MAGNIFIED_ROUNDING
+        } else {
+            0
+        };
         let mut differing = 0;
         let mut first = None;
         for (x, y, t) in tracked.enumerate_pixels() {
             let r = fresh.get_pixel(x, y);
-            if t.0.iter().zip(&r.0).any(|(a, b)| a.abs_diff(*b) > ROUNDING) {
+            if t.0
+                .iter()
+                .zip(&r.0)
+                .any(|(a, b)| a.abs_diff(*b) > tolerance)
+            {
                 differing += 1;
                 first.get_or_insert((x, y, *t, *r));
             }
@@ -522,9 +535,12 @@ fn assert_corner_shows_the_window_beneath(scene: &mut Scene, with_window: &RgbaI
         let os = crate::state::output_state(&scene.output);
         (os.camera, os.zoom)
     };
-    // One device pixel in from the window's corner, inside the cut-away.
-    let x = ((f64::from(at.0) - camera.x) * zoom).ceil() as u32 + 1;
-    let y = ((f64::from(at.1) - camera.y) * zoom).ceil() as u32 + 1;
+    // Inside the cut-away and inside what an over-claimed opaque region covers,
+    // which starts a logical pixel in from the window's edge: 1.5 logical px
+    // in, as device pixels.
+    let inset = (1.5 * zoom).floor().max(1.0) as u32;
+    let x = ((f64::from(at.0) - camera.x) * zoom).ceil() as u32 + inset;
+    let y = ((f64::from(at.1) - camera.y) * zoom).ceil() as u32 + inset;
 
     scene.move_top_to((3000, 3000));
     let without_window = scene.assert_frame_matches_a_full_redraw("with the window gone");

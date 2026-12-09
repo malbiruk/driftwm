@@ -3899,13 +3899,12 @@ fn a_recreated_layer_role_gets_its_own_initial_configure() {
 /// (destroy + recreate the role on the same `wl_surface`) commits a buffer
 /// in between.
 ///
-/// Without the fix, this doesn't fail on a caught protocol error —
-/// `post_error` on a destroyed proxy is never serialized (its id is already
-/// gone from the wire's object map), so the client only sees the socket EOF.
-/// That surfaces as `Client::dispatch`'s `self.event_loop.dispatch(...)
-/// .unwrap()` (`src/tests/client.rs:359-362`) panicking with a bare
-/// `Broken pipe (os error 32)` — not a `protocol_error()`, which maps
-/// `Io(_)` to `None` and so never sees it either way. Don't assert on it.
+/// No second role is live on the surface, so smithay's hook returns early on
+/// the dead role object and posts no error; the test pins that the client is
+/// still served afterwards. A `post_error` on a destroyed proxy would not be
+/// serialized (its id is gone from the wire's object map), so a failure shows
+/// as the socket EOF in `Client::dispatch`, not as a `protocol_error()`. Don't
+/// assert on one.
 #[test]
 fn an_orphaned_layer_commit_with_a_buffer_does_not_kill_the_client() {
     let mut f = Fixture::new();
@@ -3955,12 +3954,12 @@ fn an_orphaned_layer_commit_with_a_buffer_does_not_kill_the_client() {
 /// The buffer-stripping fix above has its own poison: `LayerSurfaceCachedState`
 /// never resets `pending` on commit, so the full anchors our hook writes to
 /// neutralise the orphaned commit survive into the *next* role taken on the
-/// same `wl_surface`. Anchored on all four edges, the recreated role would be
-/// sized to the whole output regardless of what it requests — an OSD re-arming
-/// would survive the crash only to render fullscreen. The fix must reset the
-/// anchor when the new role is taken.
+/// same `wl_surface`. Anchored on all four edges, the recreated role would take
+/// a margin and sit off-centre where an unanchored one stays centred — an OSD
+/// re-arming would survive the crash only to land in the wrong place. The fix
+/// must reset the anchor when the new role is taken.
 #[test]
-fn a_role_recreated_after_an_orphaned_buffered_commit_is_not_poisoned_to_full_output_size() {
+fn a_role_recreated_after_an_orphaned_buffered_commit_does_not_inherit_its_forced_anchors() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -4001,6 +4000,10 @@ fn a_role_recreated_after_an_orphaned_buffered_commit_is_not_poisoned_to_full_ou
             .recreate_layer(&surface, None, zwlr_layer_shell_v1::Layer::Overlay, "panel");
     layer.set_configure_props(super::client::LayerConfigureProps {
         size: Some((400, 300)),
+        margin: Some(super::client::LayerMargin {
+            left: 100,
+            ..Default::default()
+        }),
         ..Default::default()
     });
     layer.commit();
@@ -4011,9 +4014,21 @@ fn a_role_recreated_after_an_orphaned_buffered_commit_is_not_poisoned_to_full_ou
         configures.contains("size: 400 × 300"),
         "the recreated role must be configured at its own requested size, got:\n{configures}"
     );
-    assert!(
-        !configures.contains("1920 × 1080"),
-        "not resurrected full anchors sizing it to the whole output, got:\n{configures}"
+    // A requested size survives full anchors, so the size cannot tell the two
+    // apart. A margin can: it moves a surface anchored on both edges of an axis
+    // and leaves an unanchored one centred.
+    let output = f.state().space.outputs().next().cloned().unwrap();
+    let map = smithay::desktop::layer_map_for_output(&output);
+    let geometry = map
+        .layers()
+        .next()
+        .and_then(|layer| map.layer_geometry(layer))
+        .expect("the recreated role is on the layer map");
+    assert_eq!(
+        geometry.loc.x,
+        (1920 - 400) / 2,
+        "an unanchored role is centred and takes no margin: the full anchors the \
+         orphaned commit wrote must not survive into it"
     );
 }
 
