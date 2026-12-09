@@ -553,6 +553,11 @@ impl DriftWm {
         self.dispatch_pointer_motion(None, pointer.current_location(), serial, time);
         pointer.frame(self);
         self.refresh_pointer_focus();
+        // A lock the pull just armed (one held off while the pen hovered)
+        // forbids the motion.
+        if pointer.current_focus().is_none() || self.pointer_constraint_locked() {
+            return;
+        }
         // Some toolkits merge a queued leave and enter for one window into a
         // leave of the widget under the pointer; a motion after the enter
         // makes them enter that widget again.

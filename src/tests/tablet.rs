@@ -2124,7 +2124,7 @@ fn a_pen_stroke_on_a_tablet_clients_bar_sends_it_no_wl_pointer_motion_or_button(
 fn a_lock_requested_under_a_hovering_pen_does_not_activate() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    let (id, surface, origin) = tablet_client_with_window(&mut f);
+    let (id, surface, origin, log) = tablet_client_with_window_and_log(&mut f);
     let at = origin + Point::from((100.0, 100.0));
     let device = pen_in_proximity(&mut f, at);
     pen_to(&mut f, &device, at);
@@ -2138,11 +2138,19 @@ fn a_lock_requested_under_a_hovering_pen_does_not_activate() {
         "a lock must not arm on a client the pen mutes"
     );
 
+    log.clear();
     pen_proximity_out(&mut f, &device);
     f.double_roundtrip(id);
     assert!(
         f.state().pointer_constraint_active(),
         "and the lock activates once the pen has left"
+    );
+    assert!(
+        !logged_events(&log)
+            .iter()
+            .any(|e| matches!(e, PointerLogEvent::Motion { .. })),
+        "a locked pointer gets no motion from the re-seat: {:?}",
+        log.frames()
     );
 }
 
