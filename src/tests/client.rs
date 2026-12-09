@@ -912,6 +912,12 @@ impl Client {
         self.state.lock_pointer(surface)
     }
 
+    /// Lock the pointer to `surface` with a one-shot lifetime: once the lock
+    /// is deactivated the object is defunct and a lock needs creating anew.
+    pub fn lock_pointer_oneshot(&mut self, surface: &WlSurface) -> ZwpLockedPointerV1 {
+        self.state.lock_pointer_oneshot(surface)
+    }
+
     /// Confine the pointer to `surface` with a persistent lifetime and no
     /// region, i.e. to the whole surface. Unlike a lock, the cursor keeps
     /// moving inside it.
@@ -1553,6 +1559,12 @@ impl State {
         let constraints = self.pointer_constraints.as_ref().unwrap();
         let pointer = self.pointer.as_ref().unwrap();
         constraints.lock_pointer(surface, pointer, None, Lifetime::Persistent, &self.qh, ())
+    }
+
+    pub fn lock_pointer_oneshot(&mut self, surface: &WlSurface) -> ZwpLockedPointerV1 {
+        let constraints = self.pointer_constraints.as_ref().unwrap();
+        let pointer = self.pointer.as_ref().unwrap();
+        constraints.lock_pointer(surface, pointer, None, Lifetime::Oneshot, &self.qh, ())
     }
 
     pub fn confine_pointer(&mut self, surface: &WlSurface) -> ZwpConfinedPointerV1 {

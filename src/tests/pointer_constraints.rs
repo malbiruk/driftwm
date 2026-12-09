@@ -445,6 +445,41 @@ fn a_lock_recreated_after_the_cursor_left_does_not_arm() {
     );
 }
 
+/// A one-shot lock is defunct once deactivated, and a client replaces it by
+/// creating another before destroying the old object.
+#[test]
+fn destroying_a_defunct_oneshot_lock_leaves_its_replacement_to_arm() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (surface, _) = shadowed_window(&mut f, id);
+    point_at_window_center(&mut f, id);
+    let defunct = f.client(id).lock_pointer_oneshot(&surface);
+    f.double_roundtrip(id);
+    assert!(
+        f.state().pointer_constraint_active(),
+        "the lock must arm, or this scenario tests nothing"
+    );
+    let window = window_by_app_id(&mut f, "game").unwrap();
+    let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
+    f.state().warp_pointer(origin - Point::from((100.0, 100.0)));
+    f.roundtrip(id);
+    assert_eq!(
+        f.client(id).state.constraint_events.last(),
+        Some(&ConstraintEvent::Unlocked),
+        "the lock must end, or this scenario tests nothing"
+    );
+    let _replacement = f.client(id).lock_pointer_oneshot(&surface);
+    f.double_roundtrip(id);
+
+    defunct.destroy();
+    f.double_roundtrip(id);
+    point_at_window_center(&mut f, id);
+    f.double_roundtrip(id);
+
+    assert!(f.state().pointer_constraint_active());
+}
+
 #[test]
 fn a_locked_pointer_neither_moves_nor_reports_absolute_motion() {
     let mut f = Fixture::new();

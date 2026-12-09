@@ -14,6 +14,7 @@ const KEY_Z: u32 = 44;
 const KEY_CAPSLOCK: u32 = 58;
 const KEY_NUMLOCK: u32 = 69;
 const KEY_LEFTCTRL: u32 = 29;
+const KEY_LEFTSHIFT: u32 = 42;
 
 /// Bit positions in the standard pc keymap's modifier mask.
 const LOCK: u32 = 1 << 1;
@@ -204,5 +205,60 @@ fn a_virtual_key_after_an_identical_keymap_reload_still_decodes_under_its_own_ke
     assert!(
         matches!((keymap_sent, modifiers), (Some(k), Some(m)) if k < m),
         "the virtual keymap, then its Shift, must precede the key: {events:?}"
+    );
+}
+
+/// The protocol's order: a client acts on a modifier key and then learns the
+/// state it produced, so a `modifiers` ahead of its `key` reads as the state
+/// before the key.
+#[test]
+fn a_modifier_press_reaches_the_client_as_a_key_and_then_the_modifiers_it_causes() {
+    let (mut f, id) = focused_client("");
+
+    key_press(&mut f, KEY_LEFTSHIFT);
+    f.roundtrip(id);
+
+    let events = f.client(id).drain_keyboard_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                KeyboardEvent::Key {
+                    key: KEY_LEFTSHIFT,
+                    ..
+                },
+                KeyboardEvent::Modifiers { .. }
+            ]
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_modifier_release_reaches_the_client_as_a_key_and_then_the_modifiers_it_causes() {
+    let (mut f, id) = focused_client("");
+    key_press(&mut f, KEY_LEFTSHIFT);
+    f.roundtrip(id);
+    f.client(id).drain_keyboard_events();
+
+    key_release(&mut f, KEY_LEFTSHIFT);
+    f.roundtrip(id);
+
+    let events = f.client(id).drain_keyboard_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                KeyboardEvent::Key {
+                    key: KEY_LEFTSHIFT,
+                    ..
+                },
+                KeyboardEvent::Modifiers {
+                    mods_depressed: 0,
+                    ..
+                }
+            ]
+        ),
+        "{events:?}"
     );
 }

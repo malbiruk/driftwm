@@ -1070,6 +1070,89 @@ fn a_pen_stroke_with_pressure_reports_pressure_per_motion() {
     );
 }
 
+/// Some drawing apps only end a stroke on a zero pressure, and the tip's `up`
+/// carries none, so the lift has to say it before the `up`.
+#[test]
+fn a_pen_lift_reaches_a_tablet_client_as_zero_pressure_and_then_up() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let (id, _surface, origin) = tablet_client_with_window(&mut f);
+
+    let at = origin + Point::from((100.0, 100.0));
+    let device = pen_in_proximity(&mut f, at);
+    pen_to(&mut f, &device, at);
+    pen_tip_down(&mut f, &device);
+    f.double_roundtrip(id);
+    f.client(id).drain_tablet_tool_events();
+
+    pen_tip_up(&mut f, &device);
+    f.double_roundtrip(id);
+
+    let events = f.client(id).drain_tablet_tool_events();
+    let pressure = events
+        .iter()
+        .position(|e| *e == TabletToolEvent::Pressure(0));
+    let up = events.iter().position(|e| *e == TabletToolEvent::Up);
+    assert!(
+        matches!((pressure, up), (Some(pressure), Some(up)) if pressure < up),
+        "the lift must send pressure 0 and then up: {events:?}"
+    );
+}
+
+/// A client owning both surfaces the pen crosses sees the two moves in one
+/// stream, so the old surface's `frame` has to close its `proximity_out` before
+/// the new surface's `proximity_in` opens: sharing one frame, the two read as
+/// a single hardware event.
+#[test]
+fn a_pen_crossing_between_two_windows_of_a_client_closes_the_first_frame_before_proximity_in() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "left", (300, 300));
+    let right = map_window(&mut f, id, "right", (300, 300));
+    f.client(id).get_tablet_seat();
+    f.double_roundtrip(id);
+    let left_window = window_by_app_id(&mut f, "left").unwrap();
+    let right_window = window_by_app_id(&mut f, "right").unwrap();
+    f.state().stage.set_position(&left_window, (-400, -150));
+    f.state().stage.set_position(&right_window, (100, -150));
+    let left_origin = f
+        .state()
+        .stage
+        .position_of_i32(&left_window)
+        .unwrap()
+        .to_f64();
+    let right_origin = f
+        .state()
+        .stage
+        .position_of_i32(&right_window)
+        .unwrap()
+        .to_f64();
+
+    let on_left = left_origin + Point::from((100.0, 100.0));
+    let device = pen_in_proximity(&mut f, on_left);
+    pen_to(&mut f, &device, on_left);
+    f.double_roundtrip(id);
+    f.client(id).drain_tablet_tool_events();
+
+    pen_to(&mut f, &device, right_origin + Point::from((100.0, 100.0)));
+    f.double_roundtrip(id);
+
+    let frames = frames(&f.client(id).drain_tablet_tool_events());
+    let leaving = frames
+        .iter()
+        .position(|frame| frame.contains(&TabletToolEvent::ProximityOut));
+    let arriving = frames.iter().position(|frame| {
+        frame.contains(&TabletToolEvent::ProximityIn {
+            surface: right.clone(),
+        })
+    });
+    assert!(
+        matches!((leaving, arriving), (Some(leaving), Some(arriving)) if leaving < arriving),
+        "proximity_out and proximity_in must fall in different frames, out first: {frames:?}"
+    );
+}
+
 /// A client that asks for the tablet seat while the pen is already over its
 /// window must be told so, or it waits for a proximity_in that only comes
 /// after the pen leaves and returns — every event until then lands on a tool

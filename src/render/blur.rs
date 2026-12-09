@@ -2109,6 +2109,22 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_region_rects_zero_exactly_what_none_of_them_covers() {
+        let win: Size<i32, Physical> = (200, 100).into();
+        let region = [
+            rect(0, 40, 200, 20),
+            rect(90, 0, 20, 100),
+            rect(50, 0, 100, 100),
+        ];
+        let outside = mask_region_complement(win, Some(&region));
+
+        assert!(!any_overlap(&outside, &region));
+        // The union is the 100-wide band plus the two 50 x 20 stubs of the
+        // wide rect either side of it, so the rest is what is left over.
+        assert_eq!(area(&outside), 200 * 100 - (100 * 100 + 2 * 50 * 20));
+    }
+
+    #[test]
     fn region_rects_reaching_past_the_window_dont_widen_the_kept_area() {
         let win: Size<i32, Physical> = (200, 100).into();
         let outside = mask_region_complement(win, Some(&[rect(150, -20, 100, 200)]));

@@ -3892,11 +3892,12 @@ fn a_recreated_layer_role_gets_its_own_initial_configure() {
     );
 }
 
-/// An orphaned commit that also attaches a buffer hits smithay's
-/// ack-before-attach check on the destroyed role (see
+/// An orphaned commit that also attaches a buffer must not kill the client.
+/// smithay's layer pre-commit hook stays registered after the role is
+/// destroyed and returns early while the role object is dead (see
 /// `dev/docs/smithay-api.md`'s Layer Shell section) — an OSD re-arming
 /// (destroy + recreate the role on the same `wl_surface`) commits a buffer
-/// in between and used to get killed.
+/// in between.
 ///
 /// Without the fix, this doesn't fail on a caught protocol error —
 /// `post_error` on a destroyed proxy is never serialized (its id is already
@@ -4040,4 +4041,36 @@ fn a_layer_surface_with_no_output_is_closed() {
         layer.configures_received.is_empty(),
         "and must not be configured for an output it was never given"
     );
+}
+
+/// Anchoring to both edges of an axis only permits the layer to span it; a size
+/// the client asked for on that axis is still the size it gets.
+#[test]
+fn a_layer_anchored_to_opposite_edges_with_a_size_is_configured_with_that_size() {
+    use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+
+    for (anchor, size) in [
+        (Anchor::Left | Anchor::Right, (600, 100)),
+        (Anchor::Top | Anchor::Bottom, (100, 500)),
+    ] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+
+        let props = super::client::LayerConfigureProps {
+            size: Some(size),
+            anchor: Some(anchor),
+            layer: Some(zwlr_layer_shell_v1::Layer::Top),
+            ..Default::default()
+        };
+        let surface = super::layer_hide_focus::create_layer(&mut f, id, "panel", props);
+
+        let configured = f
+            .client(id)
+            .layer(&surface)
+            .configures_received
+            .last()
+            .map(|(_, c)| c.size);
+        assert_eq!(configured, Some(size), "anchored {anchor:?}");
+    }
 }

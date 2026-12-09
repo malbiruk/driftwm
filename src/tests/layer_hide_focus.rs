@@ -773,6 +773,43 @@ fn hide_and_show_counting_configures(
     show(f, id, surface);
 }
 
+/// The layer is part of the role state smithay resets on the hide, so a client
+/// that does not repeat it is still owed the layer it had.
+#[test]
+fn a_layer_shown_again_without_resending_its_layer_is_back_on_the_same_layer() {
+    use smithay::wayland::shell::wlr_layer::Layer as ServerLayer;
+
+    for (layer, expected) in [
+        (Layer::Overlay, ServerLayer::Overlay),
+        (Layer::Top, ServerLayer::Top),
+        (Layer::Bottom, ServerLayer::Bottom),
+        (Layer::Background, ServerLayer::Background),
+    ] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let props = drop_down(layer, KeyboardInteractivity::None);
+        let surface = create_layer(&mut f, id, "drop-down", props);
+        show(&mut f, id, &surface);
+        hide(&mut f, id, &surface);
+
+        let without_layer = LayerConfigureProps {
+            layer: None,
+            ..props
+        };
+        recommit_hidden(&mut f, id, &surface, without_layer);
+        show(&mut f, id, &surface);
+
+        let output = f.state().space.outputs().next().cloned().unwrap();
+        let map = smithay::desktop::layer_map_for_output(&output);
+        assert_eq!(
+            map.layers_on(expected).count(),
+            1,
+            "the {layer:?} layer must come back on {expected:?}"
+        );
+    }
+}
+
 #[test]
 fn a_hidden_layer_is_configured_only_after_its_fresh_initial_commit() {
     let mut f = Fixture::new();

@@ -2054,8 +2054,8 @@ fn confirm_and_unlock(f: &mut Fixture, id: ClientId, output: &Output) {
 
 /// The full teardown a real lock screen runs: [`confirm_and_unlock`], then the
 /// role's own destroy with its `wl_surface` kept — what leaves smithay's
-/// never-removed pre-commit hook pointing at a dead proxy. The stale role stays
-/// the client's `last_lock_surface`, ready to be committed on.
+/// still-registered pre-commit hook pointing at a dead proxy. The stale role
+/// stays the client's `last_lock_surface`, ready to be committed on.
 fn orphan_the_role(f: &mut Fixture, id: ClientId, output: &Output) {
     confirm_and_unlock(f, id, output);
 
@@ -2096,11 +2096,11 @@ fn expect_lock_surface_error(
 /// The teardown a real lock screen runs: `unlock_and_destroy`, then — an
 /// event-loop turn later — the lock surfaces' own destroy, then a commit on the
 /// `wl_surface` it kept. smithay adds a pre-commit hook when the
-/// `ext_session_lock_surface_v1` role is created and never removes it, and the
-/// role's `destroyed` resets `last_acked` to `None` while leaving the dead
-/// proxy in the attributes. So the hook's first and unconditional check fails
-/// on every later commit and posts `commit_before_first_ack` on an object that
-/// is already gone.
+/// `ext_session_lock_surface_v1` role is created and keeps it after the role
+/// is destroyed, and the role's `destroyed` resets `last_acked` to `None` while
+/// leaving the dead proxy in the attributes. The hook returns early while that
+/// proxy is dead, so a later commit posts no `commit_before_first_ack` on an
+/// object that is already gone.
 ///
 /// Without the fix, this doesn't fail on a caught protocol error —
 /// `post_error` on a destroyed proxy is never serialized (its id is already
