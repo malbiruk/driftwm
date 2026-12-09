@@ -10,10 +10,7 @@ use smithay::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
         find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
     },
-    input::{
-        pointer::{CursorIcon, CursorImageStatus, Focus, GrabStartData},
-        tablet::tool::TabletToolHandle,
-    },
+    input::pointer::{CursorIcon, CursorImageStatus, Focus, GrabStartData},
     output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
@@ -500,8 +497,7 @@ impl XdgShellHandler for DriftWm {
         // not its cluster neighbors. Clients don't know about clusters, so
         // always single-window.
         let pointer = self.seat.get_pointer().unwrap();
-        let pen = self.pointer_pen_tool();
-        if let Some(start_data) = check_grab(&pointer, pen.as_ref(), &wl_surface, serial) {
+        if let Some(start_data) = check_grab(&pointer, &wl_surface) {
             if pointer_moves_or_resizes(&pointer) {
                 return;
             }
@@ -615,8 +611,7 @@ impl XdgShellHandler for DriftWm {
         };
 
         let pointer = self.seat.get_pointer().unwrap();
-        let pen = self.pointer_pen_tool();
-        let Some(start_data) = check_grab(&pointer, pen.as_ref(), &wl_surface, serial) else {
+        let Some(start_data) = check_grab(&pointer, &wl_surface) else {
             return;
         };
         if pointer_moves_or_resizes(&pointer) {
@@ -684,27 +679,12 @@ impl XdgShellHandler for DriftWm {
 /// Validate that the pointer has an active grab starting on the given surface.
 /// Returns the `GrabStartData` if the button click that started the grab
 /// originated on this surface (preventing a client from stealing another's grab).
-///
-/// A pen's press grabs the pointer with no focus when the client under it
-/// takes the tool, so the pen's own grab vouches instead, matched on the
-/// `serial` its tip carried. The pointer grab must hold that serial too,
-/// which only a press forwarded to the client gives it, not a binding's grab.
 fn check_grab(
     pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
-    pen: Option<&TabletToolHandle<DriftWm>>,
     surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-    serial: Serial,
 ) -> Option<GrabStartData<DriftWm>> {
     let start_data = pointer.grab_start_data()?;
-    let focus = match &start_data.focus {
-        Some((focus, _)) => focus.clone(),
-        None => {
-            pen.filter(|tool| tool.has_grab(serial) && pointer.has_grab(serial))?
-                .grab_start_data()?
-                .focus?
-                .0
-        }
-    };
+    let (focus, _) = start_data.focus.as_ref()?;
 
     // The button press must have been on this surface (or a child of it)
     if !focus.same_client_as(&surface.id()) {
