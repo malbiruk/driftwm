@@ -867,8 +867,8 @@ fn toml_zoom_max_takes_integers_and_floats() {
 fn toml_zoom_max_outside_its_range_clamps_with_a_warning() {
     for (body, expected) in [
         ("max = 0.5", 1.0),
-        ("max = 1000", 64.0),
-        ("max = inf", 64.0),
+        ("max = 1000", 8.0),
+        ("max = inf", 8.0),
         ("max = nan", 1.0),
     ] {
         let (config, warnings) = zoom_toml(body);

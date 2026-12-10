@@ -232,7 +232,7 @@ fn a_saved_zoom_no_config_allows_is_rejected() {
         y: -300.0,
     };
 
-    let (zoom, centre) = restored("[zoom]\nmax = 64\n", seed, 100.0);
+    let (zoom, centre) = restored("[zoom]\nmax = 8\n", seed, 100.0);
 
     assert_eq!(zoom, 1.0, "the output keeps its default view");
     assert_centre(centre, (0.0, 0.0), "default centre");
@@ -261,25 +261,28 @@ fn fullscreen_entered_while_magnified_returns_to_that_zoom() {
 
 #[test]
 fn a_wheel_run_in_ends_at_the_top_of_the_range() {
-    let mut f = Fixture::with_config(config("[zoom]\nmax = 64\n"));
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 8\n"));
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
     wheel_run(&mut f, true, 300);
 
-    assert_eq!(f.state().zoom_target(), Some(64.0));
+    assert_eq!(
+        f.state().zoom_target(),
+        Some(driftwm::canvas::ZOOM_MAX_LIMIT)
+    );
 }
 
 #[test]
 fn msg_zoom_replies_with_the_top_of_the_range() {
-    let mut f = Fixture::with_config(config("[zoom]\nmax = 64\n"));
+    let mut f = Fixture::with_config(config("[zoom]\nmax = 8\n"));
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
 
     let reply = dispatch(Request::Zoom(Some(1000.0)), f.state());
 
-    assert_eq!(reply, Ok(Response::Zoom(64.0)));
+    assert_eq!(reply, Ok(Response::Zoom(driftwm::canvas::ZOOM_MAX_LIMIT)));
 }
 
 #[test]

@@ -776,8 +776,8 @@ const MAGNIFIED_CAMERA: (f64, f64) = (90.0, 95.0);
 
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_64() {
-    assert_no_seams_at(1.0, 64.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
+fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_zoom_8() {
+    assert_no_seams_at(1.0, 8.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
 }
 
 #[test]
@@ -790,12 +790,6 @@ fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_8() {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_1_5_zoom_8() {
     assert_no_seams_at(1.5, 8.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
-}
-
-#[test]
-#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn a_stand_in_body_meets_its_ring_and_bar_without_seams_at_scale_2_zoom_64() {
-    assert_no_seams_at(2.0, 64.0, MAGNIFIED_CAMERA, BODY_LOC, BODY_SIZE);
 }
 
 /// A camera a fraction of a canvas px off the grid: each part of the stand-in

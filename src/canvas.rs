@@ -12,10 +12,10 @@ use crate::layout::snap::SnapRect;
 pub const MIN_ZOOM_FLOOR: f64 = 0.001;
 /// One canvas px is one logical screen px (100%).
 pub const NATIVE_ZOOM: f64 = 1.0;
-/// The largest `[zoom] max` accepted. Element positions reach GL as f32,
-/// exact for whole pixels up to 2^24; at 64 the largest window on a scale-3
-/// output stays well inside that.
-pub const ZOOM_MAX_LIMIT: f64 = 64.0;
+/// The largest `[zoom] max` accepted: a magnifier's range. Rendering stays
+/// exact far beyond it (element positions reach GL as f32, whole pixels up
+/// to 2^24).
+pub const ZOOM_MAX_LIMIT: f64 = 8.0;
 /// Distance from `NATIVE_ZOOM` within which a zoom settles on it.
 pub const ZOOM_SNAP_BAND: f64 = 0.05;
 
