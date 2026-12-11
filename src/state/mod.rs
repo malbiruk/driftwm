@@ -863,8 +863,14 @@ pub struct DriftWm {
     pub pending_ssd: HashSet<smithay::reexports::wayland_server::backend::ObjectId>,
     /// Supersample factor for SSD decoration buffers: `ceil` of the largest
     /// output scale. One buffer rendered at this density serves every output
-    /// (downscaling stays crisp; only upscaling blurs).
+    /// (downscaling stays crisp; only upscaling blurs). Serves what is drawn
+    /// at zoom 1: the error bar and pinned windows' bars.
     pub decoration_scale: i32,
+    /// [`Self::decoration_scale`] for title bars and stand-in labels on the
+    /// canvas: as dense as the sharpest scale an output resting zoomed in tells
+    /// its windows, so bar text stays as sharp as theirs. One value for the
+    /// compositor, as the bar caches are per window, not per output.
+    pub canvas_decoration_scale: i32,
     pub render: RenderCache,
     /// Per-window open/close/move/resize/fullscreen animation bookkeeping,
     /// keyed by stable `ElementId`. Render-only; the stage stays authoritative.

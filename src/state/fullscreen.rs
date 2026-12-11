@@ -521,6 +521,9 @@ impl DriftWm {
             // behind are told only what this zoom asks.
             os.sharp_rest = driftwm::sharp_zoom::ZoomRest::seeded(zoom);
         }
+        // The seed's factor is the restored zoom's, which the fullscreen may
+        // have entered before any rest saw it.
+        self.recompute_decoration_scale();
         // A coast's delta was measured against the parked viewport; carrying it
         // onto the restored one flings the camera off a throw the user never
         // made. This also drops the samples of a pan still in flight, so a

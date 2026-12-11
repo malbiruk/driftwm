@@ -203,7 +203,8 @@ pub(super) fn cull_rect(
 /// Emit the render elements for a suspended window into `target` (the
 /// non-widget canvas bucket). Takes the decorations and render caches as
 /// borrows disjoint from the stage, so the caller can keep its stage iterator
-/// alive.
+/// alive. Its label and bar are drawn at `canvas_scale`, the bar never below
+/// `plain_scale`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_suspended_element(
     renderer: &mut GlesRenderer,
@@ -214,7 +215,8 @@ pub(super) fn push_suspended_element(
     alpha: f32,
     animation: Option<super::WindowRenderAnimation>,
     config: &DecorationConfig,
-    decoration_scale: i32,
+    canvas_scale: i32,
+    plain_scale: i32,
     decorations: &mut HashMap<DecorationKey, WindowDecoration>,
     render: &mut RenderCache,
     zoom: f64,
@@ -240,7 +242,7 @@ pub(super) fn push_suspended_element(
     ensure_label(
         s,
         size,
-        decoration_scale,
+        canvas_scale,
         launching,
         driftwm::text::fonts_ready(),
         config,
@@ -310,7 +312,8 @@ pub(super) fn push_suspended_element(
         size.w,
         focused,
         false,
-        decoration_scale,
+        canvas_scale,
+        plain_scale,
         "",
         stand_in.drawn().corner_radius,
         config,

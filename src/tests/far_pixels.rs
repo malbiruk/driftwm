@@ -92,7 +92,7 @@ fn scene_installed(
 }
 
 /// Title bars and stand-in labels rasterize empty until the font scan lands.
-fn wait_for_fonts() {
+pub(super) fn wait_for_fonts() {
     let (fonts_loaded, loaded) = std::sync::mpsc::channel();
     driftwm::text::warm_fonts(move || {
         let _ = fonts_loaded.send(());

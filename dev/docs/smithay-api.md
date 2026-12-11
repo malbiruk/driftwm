@@ -239,6 +239,8 @@ let elem = MemoryRenderBufferRenderElement::from_buffer(
     Kind::Cursor,          // Kind enum
 )?;
 ```
+- `#[derive(Debug, Clone)] struct MemoryRenderBuffer { id: Id, inner: Arc<Mutex<..>> }`: no size accessor and no `PartialEq`. Its bytes are reachable only through `render()`, whose `RenderContext` has `resize` and `draw(|pixels: &mut [u8]| ..)`.
+- `from_buffer` gives the element the buffer's own `id`, so every clone of one buffer yields the same element `Id`, and a buffer built afresh (`from_slice`) yields a new one. A test can tell a redrawn picture from a kept one by comparing the `Id` of an element made from each (`Element::id`). `Id` equality on these is `Arc::ptr_eq`; the number inside is recycled when the last clone drops, so hold the old `Id` while comparing.
 
 ### render_output (space version)
 Source: `src/desktop/space/mod.rs`

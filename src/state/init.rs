@@ -303,6 +303,7 @@ impl DriftWm {
             decorations: HashMap::new(),
             pending_ssd: HashSet::new(),
             decoration_scale: 1,
+            canvas_decoration_scale: 1,
             render: RenderCache::new(),
             window_animations: Default::default(),
             closing_snapshots: Vec::new(),

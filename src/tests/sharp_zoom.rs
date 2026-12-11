@@ -10,25 +10,33 @@
 use std::time::{Duration, Instant};
 
 use smithay::backend::input::AxisSource;
+use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
+use smithay::backend::renderer::element::{Element, Id, Kind};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
-use smithay::utils::Point;
+use smithay::reexports::wayland_server::Resource;
+use smithay::utils::{Point, Size};
+use smithay::wayland::seat::WaylandFocus;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use driftwm::config::Action;
 
 use super::canvas_layer_membership::{commit as layer_commit, create_layer_for};
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
+use super::far_pixels::wait_for_fonts;
 use super::input_backend::{
     FakeDevice, axis_at, pointer_to, touch_cancel, touch_down_screen_at, touch_motion_screen_at,
     touch_up, trackpad_pinch_begin, trackpad_pinch_end, trackpad_pinch_update, trackpad_swipe,
 };
 use super::layer_hide_focus::{hide, show};
 use super::popups::grow_popup;
+use super::relaunch_line::fonts_loaded;
 use super::zoomed_membership::view;
 use super::{
-    Fixture, TICK, config, map_layer_popup_with, map_popup_with, map_window, settle,
+    Fixture, TICK, config, gl, map_layer_popup_with, map_popup_with, map_window, settle,
     window_by_app_id,
 };
+use crate::decorations::DecorationKey;
 use crate::state::{NavZoom, output_logical_size};
 
 const MAX_4: &str = "[zoom]\nmax = 4\n";
@@ -1871,4 +1879,325 @@ fn a_session_lock_during_a_pinch_takes_the_hand_off_the_zoom() {
     wait(&mut f, id, 300);
 
     assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+/// The density title bars and stand-in labels on the canvas are drawn at, and
+/// the one the error bar and pinned windows' bars are.
+fn bar_densities(f: &mut Fixture) -> (i32, i32) {
+    let state = f.state();
+    (state.canvas_decoration_scale, state.decoration_scale)
+}
+
+#[test]
+fn canvas_bars_are_as_dense_as_a_sharp_rest_and_the_plain_density_stays() {
+    let (mut f, output, id) = fixture(1.0);
+    rest_at(&mut f, &output, id, 1.5);
+    let sharp = bar_densities(&mut f);
+    rest_at(&mut f, &output, id, 1.0);
+
+    assert_eq!([sharp, bar_densities(&mut f)], [(2, 1), (1, 1)]);
+}
+
+#[test]
+fn with_every_factor_at_1_canvas_bars_are_as_dense_as_plain_ones() {
+    for scale in [1.0, 1.05, 1.5, 2.05] {
+        let (mut f, output, id) = fixture(scale);
+        rest_at(&mut f, &output, id, 0.5);
+        let zoomed_out = bar_densities(&mut f);
+        rest_at(&mut f, &output, id, 1.0);
+
+        let plain = scale.ceil() as i32;
+        assert_eq!(
+            [zoomed_out, bar_densities(&mut f)],
+            [(plain, plain); 2],
+            "at {scale}x"
+        );
+    }
+}
+
+/// The toggle back from home sets 150% and enters fullscreen in one action,
+/// so no settle sees that zoom: the exit brings it back, and with it the
+/// density.
+#[test]
+fn a_fullscreen_ending_on_a_sharp_view_makes_canvas_bars_sharp() {
+    let (mut f, output, id) = fixture(1.0);
+    window_at(&mut f, id, "video", (-450, -250));
+    rest_at(&mut f, &output, id, 1.5);
+    let video = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&video, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    f.state().execute_action(&Action::HomeToggle);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let home = bar_densities(&mut f);
+    f.state().execute_action(&Action::HomeToggle);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    assert!(
+        f.state().is_fullscreen(),
+        "test setup bug: back in fullscreen"
+    );
+
+    f.state().exit_fullscreen_on(&output);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!([home, bar_densities(&mut f)], [(1, 1), (2, 1)]);
+}
+
+/// On a scale-2 output resting at 150% and 200% a stand-in's name is drawn at
+/// 3 and 4, short of its own width by under a logical pixel and centred on
+/// the body to within one.
+#[test]
+fn a_stand_in_name_drawn_at_3_and_4_keeps_its_width_and_centre() {
+    if !fonts_loaded() {
+        return;
+    }
+    let (mut f, output, id) = fixture(2.0);
+    let (name, body_w) = ("Kitty Terminal", 400);
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        (-200, -150),
+        Size::from((body_w, 300)),
+        "kitty",
+        name,
+    );
+    let config = f.state().config.decorations.clone();
+
+    let mut drawn = Vec::new();
+    for zoom in [1.5, 2.0] {
+        rest_at(&mut f, &output, id, zoom);
+        let (.., scale, _, _) = f
+            .state()
+            .build_suspended_chrome_for_test(sid, false, true)
+            .unwrap();
+        let rect = f
+            .state()
+            .find_suspended(sid)
+            .unwrap()
+            .chrome
+            .borrow()
+            .label_rect
+            .unwrap();
+        let font_px = config.font_size as f32 * 4.0 / 3.0 * scale as f32;
+        let (_, text_w) = driftwm::text::fit_text(
+            name,
+            &config.font,
+            font_px,
+            config.font_weight,
+            body_w * scale,
+        );
+        let text_w = f64::from(text_w) / f64::from(scale);
+        let short_by = text_w - f64::from(rect.size.w);
+        let off_centre = f64::from(rect.loc.x) + text_w / 2.0 - f64::from(body_w) / 2.0;
+        drawn.push((
+            scale,
+            (0.0..1.0).contains(&short_by),
+            off_centre.abs() < 1.0,
+        ));
+    }
+
+    assert_eq!(drawn, [(3, true, true), (4, true, true)]);
+    f.state().dismiss_suspended(sid);
+}
+
+const SSD_MAX_4: &str = "[zoom]\n\
+    max = 4\n\
+    \n\
+    [background]\n\
+    type = \"none\"\n\
+    \n\
+    [[window_rules]]\n\
+    app_id = \"ssd\"\n\
+    decoration = \"server\"\n\
+    \n\
+    [[window_rules]]\n\
+    app_id = \"pin\"\n\
+    decoration = \"server\"\n";
+
+/// The default `max`, otherwise as [`SSD_MAX_4`].
+const SSD: &str = "[background]\n\
+    type = \"none\"\n\
+    \n\
+    [[window_rules]]\n\
+    app_id = \"ssd\"\n\
+    decoration = \"server\"\n";
+
+/// One scale-1 output under `toml`, a renderer, and a client, the font scan
+/// landed: bars and labels carry it in their keys. `None` without EGL.
+fn drawn_fixture(toml: &str) -> Option<(Fixture, Output, ClientId)> {
+    let renderer = gl::surfaceless_renderer("sharp bars")?;
+    let mut f = Fixture::with_config(config(toml));
+    let output = add_output(&mut f, 1, 1.0);
+    gl::install(&mut f, renderer);
+    wait_for_fonts();
+    let id = f.add_client();
+    Some((f, output, id))
+}
+
+fn draw(f: &mut Fixture, output: &Output) {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    f.state().backend = Some(backend);
+}
+
+/// What the damage tracker knows `buffer`'s picture by: a redrawn bar or
+/// label is a new buffer, under a new id.
+fn picture_id(
+    f: &mut Fixture,
+    buffer: &smithay::backend::renderer::element::memory::MemoryRenderBuffer,
+) -> Id {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let picture = MemoryRenderBufferRenderElement::<GlesRenderer>::from_buffer(
+        backend.renderer(),
+        (0.0, 0.0),
+        buffer,
+        None,
+        None,
+        None,
+        Kind::Unspecified,
+    )
+    .unwrap();
+    f.state().backend = Some(backend);
+    picture.id().clone()
+}
+
+/// The scale `key`'s bar was last drawn at, and its picture's id.
+fn bar(f: &mut Fixture, key: &DecorationKey) -> (i32, Id) {
+    let deco = &f.state().decorations[key];
+    let (scale, buffer) = (deco.scale, deco.title_bar.clone());
+    (scale, picture_id(f, &buffer))
+}
+
+fn bar_key(f: &mut Fixture, app_id: &str) -> DecorationKey {
+    let window = window_by_app_id(f, app_id).unwrap();
+    DecorationKey::from(window.wl_surface().unwrap().id())
+}
+
+/// With the renderer gone, dismissing stand-in `sid` arms no fade.
+fn teardown_drawn(mut f: Fixture, output: &Output, sid: crate::state::SuspendedId) {
+    f.state().render.remove_output(&output.name());
+    gl::uninstall(&mut f);
+    f.state().dismiss_suspended(sid);
+}
+
+/// On a scale-1 output, a window's and a stand-in's bars are redrawn at 2
+/// once at a 150% rest, not on the next frame nor at the 200% rest after it,
+/// and at 1 once back at 100%. A pinned window's bar stays at 1, never
+/// redrawn.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn canvas_bars_are_redrawn_once_at_each_rest_that_changes_their_density() {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    window_sized(&mut f, id, "ssd", (-450, -250), (400, 300));
+    window_sized(&mut f, id, "pin", (500, 250), (300, 200));
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    let pin = window_by_app_id(&mut f, "pin").unwrap();
+    f.state().pin_window(&pin).unwrap();
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        (50, -100),
+        Size::from((300, 200)),
+        "kitty",
+        "kitty",
+    );
+    let keys = [
+        bar_key(&mut f, "ssd"),
+        DecorationKey::from(sid),
+        bar_key(&mut f, "pin"),
+    ];
+    let bars = |f: &mut Fixture| {
+        draw(f, &output);
+        keys.iter().map(|key| bar(f, key)).collect::<Vec<_>>()
+    };
+    let scales_of = |bars: &[(i32, Id)]| bars.iter().map(|b| b.0).collect::<Vec<_>>();
+    let redrawn = |before: &[(i32, Id)], after: &[(i32, Id)]| {
+        before
+            .iter()
+            .zip(after)
+            .map(|(a, b)| a.1 != b.1)
+            .collect::<Vec<_>>()
+    };
+
+    let plain = bars(&mut f);
+    rest_at(&mut f, &output, id, 1.5);
+    let sharp = bars(&mut f);
+    let next_frame = bars(&mut f);
+    rest_at(&mut f, &output, id, 2.0);
+    let sharper = bars(&mut f);
+    rest_at(&mut f, &output, id, 1.0);
+    let back = bars(&mut f);
+
+    assert_eq!(
+        [&plain, &sharp, &sharper, &back].map(|b| scales_of(b)),
+        [vec![1, 1, 1], vec![2, 2, 1], vec![2, 2, 1], vec![1, 1, 1]]
+    );
+    assert_eq!(
+        [
+            redrawn(&plain, &sharp),
+            redrawn(&sharp, &next_frame),
+            redrawn(&next_frame, &sharper),
+            redrawn(&sharper, &back),
+        ],
+        [
+            vec![true, true, false],
+            vec![false; 3],
+            vec![false; 3],
+            vec![true, true, false],
+        ]
+    );
+    teardown_drawn(f, &output, sid);
+}
+
+/// With `max = 1` nothing rests above 100%: through zoom-outs and back no bar
+/// or label is redrawn, and neither density nor any key moves.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn with_the_default_max_no_bar_is_redrawn_through_zoom_outs_and_back() {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD) else {
+        return;
+    };
+    window_sized(&mut f, id, "ssd", (-450, -250), (400, 300));
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        (50, -100),
+        Size::from((300, 200)),
+        "kitty",
+        "kitty",
+    );
+    let window_bar = bar_key(&mut f, "ssd");
+    let stand_in_bar = DecorationKey::from(sid);
+    let drawn = |f: &mut Fixture| {
+        draw(f, &output);
+        let s = f.state().find_suspended(sid).unwrap();
+        let (label_key, label) = {
+            let chrome = s.chrome.borrow();
+            (chrome.label_key, chrome.label.clone())
+        };
+        (
+            bar_densities(f),
+            bar(f, &window_bar),
+            bar(f, &stand_in_bar),
+            label_key,
+            label.map(|label| picture_id(f, &label)),
+        )
+    };
+
+    rest_at(&mut f, &output, id, 1.0);
+    let before = drawn(&mut f);
+    let mut after = Vec::new();
+    for zoom in [0.5, 0.3, 1.0] {
+        rest_at(&mut f, &output, id, zoom);
+        after.push(drawn(&mut f));
+    }
+
+    assert_eq!(after, vec![before.clone(); 3]);
+    teardown_drawn(f, &output, sid);
 }

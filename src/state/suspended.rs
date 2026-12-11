@@ -268,7 +268,7 @@ impl DriftWm {
         crate::render::ensure_label(
             &s,
             size,
-            self.decoration_scale,
+            self.canvas_decoration_scale,
             launching,
             fonts_ready,
             &self.config.decorations,

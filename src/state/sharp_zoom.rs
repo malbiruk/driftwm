@@ -31,9 +31,11 @@ impl DriftWm {
     /// Look at each output's zoom at `now`, and arm a timer for the nearest
     /// rest still pending: an idle output draws no frame and an idle loop
     /// wakes only on input, a frame or a timer. Runs before the turn's
-    /// membership pass, so a rest reaches clients in the same turn.
+    /// membership pass, so a rest reaches clients in the same turn. A rest
+    /// that changes a factor also changes the density title bars are drawn at.
     pub fn settle_sharp_zoom(&mut self, now: Instant) {
         let mut nearest: Option<Instant> = None;
+        let mut factor_changed = false;
         for output in self.space.outputs() {
             if !self.disconnected_outputs.is_empty()
                 && self.disconnected_outputs.contains(&output.name())
@@ -49,12 +51,17 @@ impl DriftWm {
             }
             let (zoom, flying) = (os.zoom, os.zoom_flying());
             let hand_on = trackpad_hand_on || os.touch_hand_on;
+            let factor = os.sharp_rest.factor();
             if let Some(due) = os.sharp_rest.look(zoom, flying, hand_on, now) {
                 nearest = Some(nearest.map_or(due, |n| n.min(due)));
             }
+            factor_changed |= os.sharp_rest.factor() != factor;
         }
         if let Some(due) = nearest {
             self.arm_sharp_timer(due);
+        }
+        if factor_changed {
+            self.recompute_decoration_scale();
         }
     }
 
