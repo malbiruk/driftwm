@@ -387,6 +387,12 @@ Default: `100.0`
 
 screen px per pan-viewport step
 
+### `home`
+
+Default: `[0, 0]`
+
+canvas point (Y-up) home-toggle goes to and a monitor with no saved view starts centered on
+
 ### `anchors`
 
 Default: `[]`
@@ -808,7 +814,7 @@ Actions:
 - `focus-nearest <dir>` — focus the nearest window that way (see focus_placement)
 - `cycle-windows forward` — Alt-Tab style window cycling
 - `cycle-windows backward` — reverse cycle
-- `home-toggle` — jump to the origin and back
+- `home-toggle` — jump to home ([navigation] home) and back
 - `zoom-in` — step zoom in
 - `zoom-out` — step zoom out
 - `zoom-reset` — zoom to 1.0

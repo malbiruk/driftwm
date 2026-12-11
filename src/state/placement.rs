@@ -92,7 +92,7 @@ impl DriftWm {
                 cam.y + bar_f / 2.0 + align.y / z,
             ))) - Point::from((size.w / 2, size.h / 2))
         } else {
-            CanvasLoc::default()
+            CanvasLoc::rounded(self.config.home)
         }
     }
 

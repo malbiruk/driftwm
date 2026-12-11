@@ -167,9 +167,13 @@ impl DriftWm {
         };
         output.change_current_state(None, None, None, Some(position));
 
-        // Each new output gets its own camera centered on its viewport.
+        // Each new output gets its own camera, its viewport centered on home.
         let logical = output_logical_size(output);
-        let camera = Point::from((-(logical.w as f64) / 2.0, -(logical.h as f64) / 2.0));
+        let home = self.config.home;
+        let camera = Point::from((
+            home.x - logical.w as f64 / 2.0,
+            home.y - logical.h as f64 / 2.0,
+        ));
         init_output_state(output, camera, self.config.drift, position);
 
         // Restore per-output camera/zoom from the state file if available. The

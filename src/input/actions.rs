@@ -352,10 +352,11 @@ impl DriftWm {
                 let viewport_size = self.get_viewport_size();
                 let zoom = self.zoom();
                 let camera = self.camera();
+                let home = self.config.home;
 
-                // At home means zoom ≈ 1.0 AND origin visible
+                // At home means zoom ≈ 1.0 AND home visible
                 let at_home = (zoom - 1.0).abs() < 0.01
-                    && canvas::is_origin_visible(camera, viewport_size, zoom);
+                    && canvas::is_point_visible(home, camera, viewport_size, zoom);
 
                 if at_home {
                     // We're at home — return to saved position
@@ -399,7 +400,7 @@ impl DriftWm {
                     });
                     self.set_overview_return(None);
                     let vc = self.usable_center_screen();
-                    let home = Point::from((-vc.x, -vc.y));
+                    let home_camera = Point::from((home.x - vc.x, home.y - vc.y));
                     if let Some(window) = &was_fullscreen {
                         // Snap instantly — matches the instant return path and
                         // avoids animation warps that misplace the cursor.
@@ -408,13 +409,13 @@ impl DriftWm {
                         // cancel it and let the window come along instead of
                         // shrinking into a stale viewport.
                         self.cancel_window_animation(window);
-                        self.set_camera(home);
+                        self.set_camera(home_camera);
                         self.set_zoom(1.0);
                         self.update_output_from_camera();
-                        self.warp_pointer(Point::from((0.0, 0.0)));
+                        self.warp_pointer(home);
                     } else {
-                        self.set_zoom_animation_anchor(Point::from((0.0, 0.0)), vc);
-                        self.set_camera_target(Some(home));
+                        self.set_zoom_animation_anchor(home, vc);
+                        self.set_camera_target(Some(home_camera));
                         self.set_zoom_target(Some(1.0));
                     }
                 }

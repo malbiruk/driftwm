@@ -1,3 +1,4 @@
+use driftwm::canvas::CAMERA_LIMIT;
 use driftwm::config::{
     Action, BTN_RIGHT, BackgroundKind, BindingContext, Config, ContinuousAction,
     GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, RestoreWindows, ThresholdAction,
@@ -5,6 +6,7 @@ use driftwm::config::{
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
+use smithay::utils::Point;
 
 // ── Modifier helpers ─────────────────────────────────────────────────────
 
@@ -988,6 +990,82 @@ fn toml_auto_navigate_on_click_can_be_enabled() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     assert!(config.auto_navigate_on_click);
+}
+
+fn home_toml(value: &str) -> Result<(Config, Vec<String>), toml::de::Error> {
+    Config::from_toml_collect(&format!("[navigation]\nhome = {value}\nnudge_step = 42\n"))
+}
+
+fn bookmark_toml(value: &str) -> Result<(Config, Vec<String>), toml::de::Error> {
+    Config::from_toml_collect(&format!("[navigation.bookmarks]\nb = {value}\n"))
+}
+
+#[test]
+fn toml_home_defaults_to_the_origin_without_warning() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert_eq!(config.home, Point::from((0.0, 0.0)));
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+/// Written Y-up, as bookmarks and anchors are; the camera limit itself loads.
+#[test]
+fn toml_home_takes_a_y_up_canvas_point() {
+    let cam = CAMERA_LIMIT;
+    for (value, expected) in [
+        ("[3000, -2000]".to_string(), (3000.0, 2000.0)),
+        ("[-1.5, 2.5]".to_string(), (-1.5, -2.5)),
+        (format!("[{cam:?}, {:?}]", -cam), (cam, cam)),
+    ] {
+        let (config, warnings) = home_toml(&value).unwrap();
+        assert_eq!(config.home, Point::from(expected), "{value}");
+        assert!(warnings.is_empty(), "{value}: got {warnings:?}");
+    }
+}
+
+/// What a bookmark does with the same value: a warning, and the value is not
+/// used. Home stays the origin and the rest of the section loads.
+#[test]
+fn toml_home_non_finite_or_past_the_camera_limit_warns_and_stays_the_origin() {
+    let past = CAMERA_LIMIT + 1.0;
+    for (value, why) in [
+        ("[nan, 0.0]".to_string(), "non-finite"),
+        ("[0.0, inf]".to_string(), "non-finite"),
+        (format!("[{past:?}, 0.0]"), "must be within"),
+        (format!("[0.0, {:?}]", -past), "must be within"),
+    ] {
+        let (config, warnings) = home_toml(&value).unwrap();
+        assert_eq!(config.home, Point::from((0.0, 0.0)), "{value}");
+        assert_eq!(config.nudge_step, 42, "{value}: the section still loads");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("home") && warnings[0].contains(why),
+            "{value}: got {warnings:?}"
+        );
+
+        let (config, warnings) = bookmark_toml(&value).unwrap();
+        assert!(config.navigation_bookmarks.is_empty(), "bookmark {value}");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains(why),
+            "bookmark {value}: got {warnings:?}"
+        );
+    }
+}
+
+/// One number, or anything but numbers, fails the parse, for home as for a
+/// bookmark. Three numbers load as their first two, as a bookmark's do: the
+/// TOML reader stops after the two it was asked for.
+#[test]
+fn toml_home_of_another_shape_parses_as_a_bookmark_does() {
+    for value in ["[1]", "[\"a\", \"b\"]", "\"origin\"", "true"] {
+        assert!(home_toml(value).is_err(), "{value}");
+        assert!(bookmark_toml(value).is_err(), "bookmark {value}");
+    }
+
+    let (config, warnings) = home_toml("[1, 2, 3]").unwrap();
+    assert_eq!(config.home, Point::from((1.0, -2.0)));
+    assert!(warnings.is_empty(), "got {warnings:?}");
+    let (config, warnings) = bookmark_toml("[1, 2, 3]").unwrap();
+    assert_eq!(config.navigation_bookmarks["b"], [1.0, 2.0]);
+    assert!(warnings.is_empty(), "bookmark: got {warnings:?}");
 }
 
 #[test]

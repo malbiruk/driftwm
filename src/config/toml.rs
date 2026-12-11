@@ -166,6 +166,9 @@ pub(super) struct NavigationConfig {
     /// instead of failing the whole parse via `deny_unknown_fields`.
     pub friction: Option<f64>,
     pub anchors: Option<Vec<[f64; 2]>>,
+    /// The canvas point (Y-up) home-toggle goes to and a new output's view
+    /// starts centered on. Absent → the origin.
+    pub home: Option<[f64; 2]>,
     /// Named canvas points (Y-up, window-center convention) that seed the
     /// runtime bookmark registry. Absent → the compiled corner defaults;
     /// present-but-empty → no seeds (explicit-empty escape hatch).

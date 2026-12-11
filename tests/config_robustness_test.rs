@@ -77,6 +77,7 @@ const FIELDS: &[&str] = &[
     "enabled",
     "shadow",
     "font_size",
+    "home",
 ];
 
 fn key() -> impl Strategy<Value = String> {
