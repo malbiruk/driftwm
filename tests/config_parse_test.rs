@@ -389,6 +389,13 @@ fn parse_mouse_action_zoom() {
 }
 
 #[test]
+fn parse_mouse_action_adaptive_pan_is_a_drag() {
+    let result = parse_mouse_action("adaptive-pan center 500").unwrap();
+    assert!(matches!(result, MouseAction::AdaptivePan(_)));
+    assert!(result.is_drag());
+}
+
+#[test]
 fn parse_mouse_action_unknown_is_error() {
     let result = parse_mouse_action("bad-action");
     assert!(result.is_err(), "unknown mouse action should return Err");

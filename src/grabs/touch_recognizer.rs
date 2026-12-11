@@ -4,8 +4,8 @@ use smithay::backend::input::TouchSlot;
 use smithay::utils::{Logical, Point};
 
 use driftwm::config::{
-    Action, BindingContext, Config, ContinuousAction, GestureConfigEntry, GestureTrigger,
-    ThresholdAction, TouchThresholds,
+    Action, AdaptivePanAction, BindingContext, Config, ContinuousAction, GestureConfigEntry,
+    GestureTrigger, ThresholdAction, TouchThresholds,
 };
 
 use crate::input::gestures::direction_from_vector;
@@ -123,8 +123,20 @@ impl Plan {
     /// `[touch]` docs).
     fn simultaneous(&self) -> bool {
         self.translation_continuous()
+            || self.adaptive_pan_continuous()
             || (self.scale_continuous() && !self.translation_threshold())
             || self.has_preemptor()
+    }
+
+    /// Whether the base swipe is an adaptive pan (which pans continuously and
+    /// decides navigate vs momentum on duration).
+    fn adaptive_pan_continuous(&self) -> bool {
+        matches!(
+            self.swipe,
+            Some(GestureConfigEntry::Continuous(
+                ContinuousAction::AdaptivePan(_)
+            ))
+        )
     }
 
     fn is_empty(&self) -> bool {
@@ -297,6 +309,14 @@ pub struct TouchRecognizer {
     zoom_engaged: bool,
     /// Logical px per mm for this grab's panel, for physical thresholds.
     px_per_mm: f64,
+    /// Adaptive pan action config, if bound for this finger count.
+    adaptive_action: Option<AdaptivePanAction>,
+    /// Gesture start time for adaptive pan (ms).
+    adaptive_start_time: Option<u32>,
+    /// Whether adaptive pan gesture had meaningful movement.
+    adaptive_dragged: bool,
+    /// Cumulative delta for adaptive pan direction calculation.
+    adaptive_cumulative: Point<f64, Logical>,
 }
 
 impl TouchRecognizer {
@@ -325,6 +345,10 @@ impl TouchRecognizer {
             pinch_streak: 0,
             zoom_engaged: false,
             px_per_mm,
+            adaptive_action: None,
+            adaptive_start_time: None,
+            adaptive_dragged: false,
+            adaptive_cumulative: Point::from((0.0, 0.0)),
         }
     }
 
@@ -582,6 +606,21 @@ impl TouchRecognizer {
         if self.max_fingers != prev_max {
             self.plan = self.resolve_plan(cfg);
             self.higher_tier_bound = self.any_higher_tier_bound(cfg);
+
+            // Extract adaptive pan action if present
+            self.adaptive_action = match &self.plan.swipe {
+                Some(GestureConfigEntry::Continuous(ContinuousAction::AdaptivePan(action))) => {
+                    Some(action.clone())
+                }
+                _ => None,
+            };
+
+            // The configured finger-count tier becomes the gesture at this
+            // crossing. Start timing here so a slow start or a held stationary
+            // touch still counts toward the duration threshold.
+            self.adaptive_start_time = self.adaptive_action.as_ref().map(|_| time);
+            self.adaptive_dragged = false;
+            self.adaptive_cumulative = Point::from((0.0, 0.0));
         }
 
         // An early lift pinned the sequence to the app, whatever tier the finger
@@ -674,19 +713,49 @@ impl TouchRecognizer {
         self.points.remove(&slot);
 
         if self.points.is_empty() {
-            // Only a continuous pan accumulates velocity to coast. A one-shot
-            // navigate fires discrete actions (nothing to coast), and a pinch must
-            // not fling the canvas — pan runs through a zoom in the simultaneous
-            // model, so skip the coast for any gesture that engaged zoom.
-            let panned = matches!(
-                self.plan.swipe,
-                Some(GestureConfigEntry::Continuous(
-                    ContinuousAction::PanViewport
-                ))
-            );
-            if was_present && panned && self.ever_active && !self.zoom_engaged {
-                out.push(Decision::Momentum);
+            // Handle adaptive pan decision on gesture end
+            if let (Some(start_time), Some(action)) =
+                (self.adaptive_start_time, &self.adaptive_action)
+            {
+                let duration = time.saturating_sub(start_time);
+                if duration < action.threshold_ms {
+                    // Short gesture: navigate to nearest window if dragged
+                    if self.adaptive_dragged && !self.zoom_engaged {
+                        let dir = direction_from_vector(self.adaptive_cumulative);
+                        let nav_action = match action.pan_type {
+                            driftwm::config::AdaptivePanType::Center => Action::CenterNearest(dir),
+                            driftwm::config::AdaptivePanType::Focus => Action::FocusNearest(dir),
+                        };
+                        out.push(Decision::FireThreshold(nav_action));
+                    }
+                } else {
+                    // Long gesture: normal pan with momentum
+                    if self.ever_active && !self.zoom_engaged {
+                        out.push(Decision::Momentum);
+                    }
+                }
+            } else {
+                // Only a continuous pan accumulates velocity to coast. A one-shot
+                // navigate fires discrete actions (nothing to coast), and a pinch must
+                // not fling the canvas — pan runs through a zoom in the simultaneous
+                // model, so skip the coast for any gesture that engaged zoom.
+                let panned = matches!(
+                    self.plan.swipe,
+                    Some(GestureConfigEntry::Continuous(
+                        ContinuousAction::PanViewport
+                    ))
+                );
+                if was_present && panned && self.ever_active && !self.zoom_engaged {
+                    out.push(Decision::Momentum);
+                }
             }
+
+            // Reset adaptive state after decision
+            self.adaptive_action = None;
+            self.adaptive_start_time = None;
+            self.adaptive_dragged = false;
+            self.adaptive_cumulative = Point::from((0.0, 0.0));
+
             if was_present && !self.claims_blocked {
                 self.detect_tap(thresholds, time, last_three_finger_tap, &mut out);
             }
@@ -808,6 +877,14 @@ impl TouchRecognizer {
         ) {
             self.apply_pan(centroid, &mut out);
         }
+
+        // Handle AdaptivePan: pan continuously and track for time-based decision
+        if self.adaptive_action.is_some() {
+            if self.adaptive_start_time.is_none() {
+                self.adaptive_start_time = Some(time);
+            }
+            self.apply_adaptive_pan(centroid, &mut out);
+        }
         if self.plan.scale_continuous() && self.points.len() >= 2 {
             let cur_spread = self.spread(centroid);
             // Engage zoom once the spread clears both the ratio slop and the mm
@@ -835,6 +912,24 @@ impl TouchRecognizer {
         let centroid_delta = centroid - self.last_centroid;
         out.push(Decision::Pan(centroid_delta));
         self.last_centroid = centroid;
+    }
+
+    fn apply_adaptive_pan(&mut self, centroid: Point<f64, Logical>, out: &mut Vec<Decision>) {
+        let centroid_delta = centroid - self.last_centroid;
+        out.push(Decision::Pan(centroid_delta));
+        self.last_centroid = centroid;
+
+        // Accumulate for direction calculation (negated to match pan sense)
+        self.adaptive_cumulative -= centroid_delta;
+
+        // Mark as dragged once movement exceeds threshold (5px squared = 25)
+        if !self.adaptive_dragged {
+            let cum = self.adaptive_cumulative;
+            let squared = cum.x * cum.x + cum.y * cum.y;
+            if squared.is_finite() && squared >= 25.0 {
+                self.adaptive_dragged = true;
+            }
+        }
     }
 
     fn apply_zoom(&mut self, centroid: Point<f64, Logical>, out: &mut Vec<Decision>) {

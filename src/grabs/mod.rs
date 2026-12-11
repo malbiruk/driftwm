@@ -133,6 +133,7 @@ pub(crate) fn drag_map_window(
     data.map_window(element, pos, false);
 }
 
+mod adaptive_pan_grab;
 mod move_grab;
 mod navigate_grab;
 mod pan_grab;
@@ -141,9 +142,11 @@ mod screen_space_click;
 mod touch_gesture_grab;
 mod touch_recognizer;
 
+pub use adaptive_pan_grab::AdaptivePanGrab;
 pub use move_grab::MoveGrab;
 pub use navigate_grab::NavigateGrab;
 pub use pan_grab::PanGrab;
+pub(crate) use pan_grab::PanGrabState;
 pub use resize_grab::{
     ResizeGrab, ResizeState, SizeConstraints, has_bottom, has_left, has_right, has_top,
     locked_ratio_for,
