@@ -51,7 +51,7 @@ fn views(f: &mut Fixture, cameras: [(&Output, (f64, f64)); 2]) {
 
 /// Take a `layer_namespace` layer role for `output` asking for 400 x 300, and
 /// bind its scale object; no commit yet.
-fn create_layer_for(
+pub(super) fn create_layer_for(
     f: &mut Fixture,
     id: ClientId,
     output: &Output,
@@ -71,7 +71,7 @@ fn create_layer_for(
     surface
 }
 
-fn commit(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+pub(super) fn commit(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
     f.client(id).layer(surface).commit();
     f.double_roundtrip(id);
 }

@@ -16,14 +16,19 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use driftwm::config::Action;
 
+use super::canvas_layer_membership::{commit as layer_commit, create_layer_for};
 use super::client::{ClientId, PopupProps};
 use super::input_backend::{
     FakeDevice, axis_at, pointer_to, touch_cancel, touch_down_screen_at, touch_motion_screen_at,
     touch_up, trackpad_pinch_begin, trackpad_pinch_end, trackpad_pinch_update, trackpad_swipe,
 };
+use super::layer_hide_focus::show;
 use super::popups::grow_popup;
 use super::zoomed_membership::view;
-use super::{Fixture, TICK, config, map_popup_with, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, TICK, config, map_layer_popup_with, map_popup_with, map_window, settle,
+    window_by_app_id,
+};
 use crate::state::{NavZoom, output_logical_size};
 
 const MAX_4: &str = "[zoom]\nmax = 4\n";
@@ -1178,4 +1183,311 @@ fn a_window_out_of_view_is_told_plain_when_the_zoomed_output_is_unplugged() {
     f.double_roundtrip(id);
 
     assert_eq!(scales(&mut f, id, &surface), [120, 240, 120]);
+}
+
+/// Places the 400 x 300 `widget` centred on the canvas origin and `gadget`
+/// centred 700 px right of it.
+const WIDGETS: &str = r#"
+[[window_rules]]
+app_id = "widget"
+position = [0, 0]
+
+[[window_rules]]
+app_id = "gadget"
+position = [700, 0]
+"#;
+
+/// The `namespace` layer, created for `output` and shown, its scale object
+/// bound: a canvas layer when a rule places it.
+fn layer(f: &mut Fixture, id: ClientId, output: &Output, namespace: &str) -> WlSurface {
+    let surface = create_layer_for(f, id, output, namespace);
+    layer_commit(f, id, &surface);
+    show(f, id, &surface);
+    surface
+}
+
+/// With `max = 1` a canvas layer's scale log through pinches out and back in,
+/// a pan and a hotplug is the one before sharp zoom existed.
+#[test]
+fn with_the_default_max_a_canvas_layers_scale_log_is_the_one_before_sharp_zoom() {
+    let mut f = Fixture::with_config(config(WIDGETS));
+    let coarse = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    f.roundtrip(id);
+    view(&coarse, (-960.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    let widget = layer(&mut f, id, &coarse, "widget");
+    wait(&mut f, id, 1000);
+
+    // 1440 x 900 logical, its view centred on the canvas origin: a tie the
+    // sharper output wins.
+    let fine = f.add_output_scaled(2, (2880, 1800), 2.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    for (output, scale) in [(&coarse, 0.5), (&fine, 0.5), (&coarse, 2.0)] {
+        f.state().focused_output = Some(output.clone());
+        trackpad_pinch_begin(&mut f, 3);
+        trackpad_pinch_update(&mut f, scale);
+        trackpad_pinch_end(&mut f);
+        f.double_roundtrip(id);
+        wait(&mut f, id, 1000);
+    }
+
+    trackpad_swipe(&mut f, 3, Point::from((-200.0, -100.0)), 4);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    view(&coarse, (100_000.0, 0.0), 1.0);
+    view(&fine, (-720.0, -450.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    f.remove_output(&fine);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &widget), [120, 240, 120, 240]);
+}
+
+/// `max = 4` and the `WIDGETS` rules, one output of 1920 x 1080 logical px at
+/// `scale` with its view at 100% on the canvas origin, and a client that knows
+/// the output's name.
+fn layer_fixture(scale: f64) -> (Fixture, Output, ClientId) {
+    let mut f = Fixture::with_config(config(&format!("{MAX_4}{WIDGETS}")));
+    let output = add_output(&mut f, 1, scale);
+    let id = f.add_client();
+    f.roundtrip(id);
+    zoom_to(&mut f, &output, 1.0);
+    (f, output, id)
+}
+
+#[test]
+fn a_canvas_layer_at_a_rest_above_100_percent_is_told_the_sharp_scale() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+
+    rest_at(&mut f, &output, id, 1.5);
+    let at_150 = scales(&mut f, id, &widget);
+    rest_at(&mut f, &output, id, 2.0);
+    rest_at(&mut f, &output, id, 1.0);
+
+    assert_eq!(
+        [at_150, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_zoom_out_keeps_a_canvas_layers_sharp_scale_until_it_rests() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    rest_at(&mut f, &output, id, 2.0);
+
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let moving = scales(&mut f, id, &widget);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [moving, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_canvas_layer_coming_into_view_while_the_zoom_moves_stays_plain_until_it_rests() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    layer(&mut f, id, &output, "widget");
+    let gadget = layer(&mut f, id, &output, "gadget");
+    rest_at(&mut f, &output, id, 2.0);
+    assert_eq!(
+        scales(&mut f, id, &gadget),
+        [120],
+        "test setup bug: out of the 200% view"
+    );
+
+    zoom_to(&mut f, &output, 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let moving = scales(&mut f, id, &gadget);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [moving, scales(&mut f, id, &gadget)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// The 400 px widget wants 2 at a 200% rest: 800 px, past a 600 px limit, so
+/// plain; under 900 px it fits.
+#[test]
+fn the_texture_limit_guards_a_canvas_layers_sharp_scale() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    f.state().set_texture_limit(600);
+    rest_at(&mut f, &output, id, 2.0);
+    let at_600 = scales(&mut f, id, &widget);
+
+    f.state().set_texture_limit(900);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [at_600, scales(&mut f, id, &widget)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// The menu reaches 150 px past the widget's right edge: counted, the 550 px
+/// it spans would not fit twice under the 900 px limit.
+#[test]
+fn a_menu_opened_on_a_canvas_layer_at_the_texture_limit_changes_nothing() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    f.state().set_texture_limit(900);
+    rest_at(&mut f, &output, id, 2.0);
+
+    let menu = map_layer_popup_with(
+        &mut f,
+        id,
+        &widget,
+        PopupProps {
+            offset: (450, 150),
+            ..Default::default()
+        },
+    );
+    grow_popup(&mut f, id, &menu, (200, 100));
+    assert_eq!(
+        f.client(id).popup(&menu).pending_configure.pos,
+        (350, 100),
+        "test setup bug: the menu's place on the widget"
+    );
+
+    assert_eq!(scales(&mut f, id, &widget), [120, 240]);
+}
+
+#[test]
+fn a_canvas_layer_out_of_view_keeps_its_sharp_scale_until_no_view_is_zoomed_in() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    rest_at(&mut f, &output, id, 1.5);
+
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    let panned_away = scales(&mut f, id, &widget);
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        [panned_away, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+/// Two views at 150% start to show the widget together, one resting, one
+/// just zoomed there: the tie goes to the output whose rule gives the larger
+/// scale.
+#[test]
+fn a_tie_over_a_canvas_layer_goes_to_the_output_that_tells_the_sharper_scale() {
+    let mut f = Fixture::with_config(config(&format!("{MAX_4}{WIDGETS}")));
+    let resting = add_output(&mut f, 1, 1.0);
+    let moving = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    f.roundtrip(id);
+    look_at(&mut f, &resting, (10_000.0, 0.0), 1.5);
+    look_at(&mut f, &moving, (-10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let widget = layer(&mut f, id, &resting, "widget");
+
+    look_at(&mut f, &resting, (0.0, 0.0), 1.5);
+    look_at(&mut f, &moving, (0.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &widget), [120, 240]);
+}
+
+#[test]
+fn a_subsurface_and_a_popup_of_a_sharp_canvas_layer_are_told_its_scale() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    let sub = f
+        .client(id)
+        .create_subsurface(&widget, (50, 50), (100, 100));
+    f.client(id).get_fractional_scale(&sub);
+    f.double_roundtrip(id);
+    rest_at(&mut f, &output, id, 1.5);
+
+    let popup = map_layer_popup_with(&mut f, id, &widget, PopupProps::default());
+    f.client(id).get_fractional_scale(&popup);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [
+            scales(&mut f, id, &widget),
+            scales(&mut f, id, &sub),
+            scales(&mut f, id, &popup)
+        ],
+        [vec![120, 240], vec![120, 240], vec![240]]
+    );
+}
+
+/// Until its first sized commit places it, the commit path tells the widget
+/// the plain scale of the output it was created for, whatever the zoom.
+#[test]
+fn a_canvas_layer_not_yet_placed_is_told_its_creation_outputs_plain_scale_at_a_sharp_rest() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    rest_at(&mut f, &output, id, 1.5);
+
+    let widget = create_layer_for(&mut f, id, &output, "widget");
+    layer_commit(&mut f, id, &widget);
+    wait(&mut f, id, 1000);
+    let unplaced = scales(&mut f, id, &widget);
+    show(&mut f, id, &widget);
+
+    assert_eq!(
+        [unplaced, scales(&mut f, id, &widget)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+#[test]
+fn a_screen_anchored_layer_stays_plain_at_a_sharp_rest() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let panel = layer(&mut f, id, &output, "panel");
+    assert!(
+        f.state().canvas_layers.is_empty(),
+        "test setup bug: no rule places the panel on the canvas"
+    );
+
+    rest_at(&mut f, &output, id, 2.0);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &panel), [120]);
+}
+
+#[test]
+fn a_lock_surface_stays_plain_at_a_sharp_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    rest_at(&mut f, &output, id, 2.0);
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    let wl_output = f.client(id).output(&output.name());
+    let surface = f.client(id).create_lock_surface(&wl_output).surface.clone();
+    f.client(id).get_fractional_scale(&surface);
+    f.roundtrip(id);
+    let lock_surface = f.client(id).lock_surface(&surface);
+    let (w, h) = lock_surface.configures_received.last().unwrap().1;
+    lock_surface.set_size(w, h);
+    lock_surface.attach_new_buffer();
+    lock_surface.ack_last_and_commit();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &surface), [120]);
 }

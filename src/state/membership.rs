@@ -1,7 +1,7 @@
 //! Output membership of windows and canvas layers: sends clients
 //! `wl_surface.enter`/`leave` for the outputs that show each one, and the
 //! `wp_fractional_scale_v1` scale of the output that shows most of it, larger
-//! for a window while that output's zoom rests above 100%.
+//! while that output's zoom rests above 100%.
 //! Replaces the membership half of `Space::refresh`, driven from `post_render`
 //! and the idle turn via [`DriftWm::refresh_window_outputs`].
 //!
@@ -24,7 +24,10 @@ use smithay::desktop::utils::{bbox_from_surface_tree, output_update};
 use smithay::desktop::{LayerSurface, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Logical, Point, Rectangle};
+use smithay::wayland::compositor::SurfaceData;
 use smithay::wayland::fractional_scale::with_fractional_scale;
 use smithay::wayland::seat::WaylandFocus;
 
@@ -169,7 +172,17 @@ impl DriftWm {
             });
             drop(map);
 
-            send_preferred_scale(window, &desired, plain_only, self.texture_limit, any_sharp);
+            let root = window.wl_surface();
+            if let Some(scale) = scale_to_tell(
+                window.user_data(),
+                root.as_deref(),
+                &desired,
+                plain_only,
+                self.texture_limit,
+                any_sharp,
+            ) {
+                window.with_surfaces(|_, states| tell_scale(states, scale));
+            }
 
             SpaceElement::refresh(window);
         }
@@ -218,11 +231,16 @@ impl DriftWm {
             *entered = desired.iter().map(|(c, ..)| c.output.clone()).collect();
             drop(entered);
 
-            if let Some(candidate) = preferred_output(&desired, plain_scale) {
-                crate::handlers::layer_shell::send_layer_preferred_scale(
-                    &cl.surface,
-                    &candidate.output,
-                );
+            if let Some(scale) = scale_to_tell(
+                cl.surface.user_data(),
+                Some(cl.surface.wl_surface()),
+                &desired,
+                false,
+                self.texture_limit,
+                any_sharp,
+            ) {
+                cl.surface
+                    .with_surfaces(|_, states| tell_scale(states, scale));
             }
         }
 
@@ -252,9 +270,9 @@ struct Candidate {
 /// its bbox origin, and the zoom that overlap is drawn at.
 type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 
-/// The sharp scale a window holds, and the plain scale of the output that
-/// told it, while it holds one: the hold keeps it, and a window off every
-/// screen is told that plain scale again once no output lends a factor.
+/// The sharp scale a window or canvas layer holds, and the plain scale of the
+/// output that told it, while it holds one: the hold keeps it, and off every
+/// screen it is told that plain scale again once no output lends a factor.
 #[derive(Default)]
 struct SharpHeld(Cell<Option<(f64, f64)>>);
 
@@ -290,30 +308,32 @@ fn preferred_output<'a>(
         .map(|(candidate, ..)| *candidate)
 }
 
-/// Tell the client the scale its [`preferred_output`] asks: that output's own,
-/// or, resting zoomed in, its sharp one (`driftwm::sharp_zoom`), within
-/// `texture_limit`. `plain_only`: a fullscreen or pinned window, drawn at
-/// zoom 1. `set_preferred_scale` swallows repeats, so this stays inert until
-/// the scale really changes.
+/// The scale a window or canvas layer is to be told: that of its
+/// [`preferred_output`], or, resting zoomed in, that output's sharp one
+/// (`driftwm::sharp_zoom`), within `texture_limit`. `user_data` keeps what it
+/// holds; `root` is its root surface. `plain_only`: a fullscreen or pinned
+/// window, drawn at zoom 1. `set_preferred_scale` swallows repeats, so telling
+/// it stays inert until the scale really changes.
 ///
-/// Off every screen a window keeps the scale it has, unless `any_sharp` is
+/// Off every screen it keeps the scale it has (`None`), unless `any_sharp` is
 /// false (no output, placeholders included, lends a factor) and it still holds
 /// a sharp one: then it is told the plain scale it had, rather than keep the
 /// larger buffers and re-wrap in plain sight when it is next seen.
-fn send_preferred_scale(
-    window: &Window,
+fn scale_to_tell(
+    user_data: &UserDataMap,
+    root: Option<&WlSurface>,
     desired: &[Shown],
     plain_only: bool,
     texture_limit: i32,
     any_sharp: bool,
-) {
-    let record = window.user_data().get::<SharpHeld>();
+) -> Option<f64> {
+    let record = user_data.get::<SharpHeld>();
     let Some(candidate) = preferred_output(desired, |c| sharp_scale(plain_scale(c), c.factor))
     else {
-        if !any_sharp && let Some((_, plain)) = record.and_then(|r| r.0.take()) {
-            tell_scale(window, plain);
-        }
-        return;
+        return match record {
+            Some(record) if !any_sharp => record.0.take().map(|(_, plain)| plain),
+            _ => None,
+        };
     };
 
     let plain = plain_scale(candidate);
@@ -324,37 +344,34 @@ fn send_preferred_scale(
         wanted_scale(plain, candidate.factor, candidate.moving, held)
     };
     let scale = if wanted > plain {
-        fit_texture(wanted, plain, own_tree_side(window), texture_limit)
+        fit_texture(wanted, plain, own_tree_side(root), texture_limit)
     } else {
         plain
     };
 
     if scale > plain {
-        window
-            .user_data()
+        user_data
             .get_or_insert(SharpHeld::default)
             .0
             .set(Some((scale, plain)));
     } else if let Some(record) = record {
         record.0.set(None);
     }
-    tell_scale(window, scale);
+    Some(scale)
 }
 
-/// The longest side of the window's own surface tree: its subsurfaces and any
+/// The longest side of the root's own surface tree: its subsurfaces and any
 /// client shadow in, popups out, so opening a menu cannot change the scale.
-fn own_tree_side(window: &Window) -> i32 {
-    window.wl_surface().map_or(0, |root| {
-        let size = bbox_from_surface_tree(&root, (0, 0)).size;
+fn own_tree_side(root: Option<&WlSurface>) -> i32 {
+    root.map_or(0, |root| {
+        let size = bbox_from_surface_tree(root, (0, 0)).size;
         size.w.max(size.h)
     })
 }
 
-fn tell_scale(window: &Window, scale: f64) {
-    window.with_surfaces(|_surface, states| {
-        with_fractional_scale(states, |fractional| {
-            fractional.set_preferred_scale(scale);
-        });
+fn tell_scale(states: &SurfaceData, scale: f64) {
+    with_fractional_scale(states, |fractional| {
+        fractional.set_preferred_scale(scale);
     });
 }
 
