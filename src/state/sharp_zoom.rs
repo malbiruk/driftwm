@@ -35,7 +35,9 @@ impl DriftWm {
     pub fn settle_sharp_zoom(&mut self, now: Instant) {
         let mut nearest: Option<Instant> = None;
         for output in self.space.outputs() {
-            if self.disconnected_outputs.contains(&output.name()) {
+            if !self.disconnected_outputs.is_empty()
+                && self.disconnected_outputs.contains(&output.name())
+            {
                 continue;
             }
             let trackpad_hand_on = self.trackpad_pinch_on(output);
@@ -81,8 +83,12 @@ impl DriftWm {
             .map(|token| (token, due));
     }
 
-    /// Keep the texture limit a backend's renderer reports.
+    /// Keep the texture limit a backend's renderer reports. `i32::MAX` is the
+    /// failed query's answer, which leaves the safe default in place.
     pub fn set_texture_limit(&mut self, renderer_limit: i32) {
+        if renderer_limit == i32::MAX {
+            return;
+        }
         self.texture_limit = renderer_limit.min(crate::decorations::MAX_BUFFER_EXTENT);
     }
 }

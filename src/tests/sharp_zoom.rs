@@ -17,12 +17,12 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use driftwm::config::Action;
 
 use super::canvas_layer_membership::{commit as layer_commit, create_layer_for};
-use super::client::{ClientId, PopupProps};
+use super::client::{ClientId, LayerConfigureProps, PopupProps};
 use super::input_backend::{
     FakeDevice, axis_at, pointer_to, touch_cancel, touch_down_screen_at, touch_motion_screen_at,
     touch_up, trackpad_pinch_begin, trackpad_pinch_end, trackpad_pinch_update, trackpad_swipe,
 };
-use super::layer_hide_focus::show;
+use super::layer_hide_focus::{hide, show};
 use super::popups::grow_popup;
 use super::zoomed_membership::view;
 use super::{
@@ -726,6 +726,29 @@ fn two_outputs_rest_each_on_its_own_clock() {
 }
 
 #[test]
+fn a_pinch_on_one_output_does_not_hold_back_the_rest_of_another() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let held = add_output(&mut f, 1, 1.0);
+    let other = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    centred(&mut f, id, "a");
+    let b = window_at(&mut f, id, "b", (9800, -150));
+    look_at(&mut f, &held, (0.0, 0.0), 1.0);
+    look_at(&mut f, &other, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+
+    f.state().focused_output = Some(held.clone());
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.5);
+    look_at(&mut f, &other, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 300);
+
+    assert_eq!(scales(&mut f, id, &b), [120, 240]);
+    trackpad_pinch_end(&mut f);
+}
+
+#[test]
 fn on_a_scale_1_output_every_rest_above_100_percent_tells_2() {
     let (mut f, output, id) = fixture(1.0);
     let surface = centred(&mut f, id, "app");
@@ -851,7 +874,7 @@ fn a_reported_texture_limit_guards_the_sharp_scale_up_to_16384_px() {
     let (mut f, output, id) = fixture(1.0);
     let wide = window_sized(&mut f, id, "wide", (-4500, -150), (9000, 300));
     let small = window_sized(&mut f, id, "small", (-1500, 200), (3000, 300));
-    f.state().set_texture_limit(i32::MAX);
+    f.state().set_texture_limit(20_000);
     rest_at(&mut f, &output, id, 2.0);
     let unbounded = [scales(&mut f, id, &wide), scales(&mut f, id, &small)];
 
@@ -867,6 +890,23 @@ fn a_reported_texture_limit_guards_the_sharp_scale_up_to_16384_px() {
             [vec![120], vec![120, 240]],
             [vec![120], vec![120, 240, 120]]
         ]
+    );
+}
+
+#[test]
+fn a_failed_texture_limit_query_keeps_the_default_and_a_real_report_replaces_it() {
+    let (mut f, output, id) = fixture(1.0);
+    let past = window_sized(&mut f, id, "past", (-2500, -150), (5000, 300));
+    f.state().set_texture_limit(i32::MAX);
+    rest_at(&mut f, &output, id, 2.0);
+    let failed = scales(&mut f, id, &past);
+
+    f.state().set_texture_limit(20_000);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [failed, scales(&mut f, id, &past)],
+        [vec![120], vec![120, 240]]
     );
 }
 
@@ -1132,6 +1172,44 @@ fn a_subsurface_and_a_popup_of_a_sharp_window_are_told_its_scale() {
     );
 }
 
+/// A scale object bound before its surface has a role hears the active
+/// output's plain scale at once, then its window's sharp one.
+#[test]
+fn a_subsurface_whose_scale_object_was_bound_before_its_role_hears_plain_then_sharp() {
+    let (mut f, output, id) = fixture(1.0);
+    let parent = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+
+    let sub = f.client(id).create_icon_surface();
+    f.client(id).get_fractional_scale(&sub);
+    f.client(id)
+        .adopt_as_subsurface(&sub, &parent, (50, 50), (100, 100));
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    assert_eq!(scales(&mut f, id, &sub), [120, 240]);
+}
+
+#[test]
+fn a_popup_whose_scale_object_was_bound_before_its_role_hears_plain_then_sharp() {
+    let (mut f, output, id) = fixture(1.0);
+    let parent = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+
+    let popup = f.client(id).create_icon_surface();
+    f.client(id).get_fractional_scale(&popup);
+    f.client(id)
+        .adopt_as_popup(&popup, &parent, PopupProps::default());
+    f.client(id).popup(&popup).commit();
+    f.roundtrip(id);
+    let surface = f.client(id).popup(&popup);
+    surface.attach_new_buffer();
+    surface.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &popup), [120, 240]);
+}
+
 #[test]
 fn a_pinned_window_stays_plain_at_a_sharp_rest() {
     let (mut f, output, id) = fixture(1.0);
@@ -1204,6 +1282,19 @@ fn layer(f: &mut Fixture, id: ClientId, output: &Output, namespace: &str) -> WlS
     layer_commit(f, id, &surface);
     show(f, id, &surface);
     surface
+}
+
+/// Map a hidden layer again: the fresh initial commit with its whole state,
+/// which asks for a new configure, then a buffer of its size.
+fn show_again(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+    let layer = f.client(id).layer(surface);
+    layer.set_configure_props(LayerConfigureProps {
+        size: Some((400, 300)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.double_roundtrip(id);
+    show(f, id, surface);
 }
 
 /// With `max = 1` a canvas layer's scale log through pinches out and back in,
@@ -1386,6 +1477,64 @@ fn a_canvas_layer_out_of_view_keeps_its_sharp_scale_until_no_view_is_zoomed_in()
         [panned_away, scales(&mut f, id, &widget)],
         [vec![120, 240], vec![120, 240, 120]]
     );
+}
+
+#[test]
+fn a_canvas_layer_out_of_view_is_told_plain_when_the_zoomed_output_is_unplugged() {
+    let mut f = Fixture::with_config(config(&format!("{MAX_4}{WIDGETS}")));
+    let zoomed = add_output(&mut f, 1, 1.0);
+    let plain = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    f.roundtrip(id);
+    look_at(&mut f, &zoomed, (0.0, 0.0), 1.0);
+    look_at(&mut f, &plain, (-10_000.0, 0.0), 1.0);
+    let widget = layer(&mut f, id, &zoomed, "widget");
+    rest_at(&mut f, &zoomed, id, 1.5);
+    look_at(&mut f, &zoomed, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    let before = scales(&mut f, id, &widget);
+
+    f.remove_output(&zoomed);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [before, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_hidden_canvas_layer_is_told_plain_once_no_view_is_zoomed_in_and_hears_nothing_when_shown() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    rest_at(&mut f, &output, id, 1.5);
+
+    hide(&mut f, id, &widget);
+    wait(&mut f, id, 1000);
+    let hidden_zoomed = scales(&mut f, id, &widget);
+    rest_at(&mut f, &output, id, 1.0);
+    let hidden_plain = scales(&mut f, id, &widget);
+    show_again(&mut f, id, &widget);
+
+    assert_eq!(
+        [hidden_zoomed, hidden_plain, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240, 120], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_canvas_layer_hidden_and_shown_within_one_sharp_rest_hears_nothing() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let widget = layer(&mut f, id, &output, "widget");
+    rest_at(&mut f, &output, id, 1.5);
+
+    hide(&mut f, id, &widget);
+    wait(&mut f, id, 1000);
+    show_again(&mut f, id, &widget);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &widget), [120, 240]);
 }
 
 /// Two views at 150% start to show the widget together, one resting, one

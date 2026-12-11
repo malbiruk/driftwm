@@ -190,12 +190,26 @@ impl DriftWm {
         for cl in &self.canvas_layers {
             // Until its first sized commit places it, the layer keeps the enter
             // its creation sent and the commit path tells it its scale. Hidden,
-            // it keeps what it has: `output_update` would leave every surface
-            // that has no buffer.
+            // it keeps the outputs it entered: `output_update` would leave
+            // every surface that has no buffer. Its scale is judged as that of
+            // a layer no output shows: a sharp one stays while any output
+            // lends a factor and goes plain with the last, so the layer never
+            // reappears drawn at a scale no view asks for.
             let Some(pos) = cl.position else {
                 continue;
             };
             if !layer_is_mapped(&cl.surface) {
+                if let Some(scale) = scale_to_tell(
+                    cl.surface.user_data(),
+                    Some(cl.surface.wl_surface()),
+                    &[],
+                    false,
+                    self.texture_limit,
+                    any_sharp,
+                ) {
+                    cl.surface
+                        .with_surfaces(|_, states| tell_scale(states, scale));
+                }
                 continue;
             }
             // Surfaces only: a rule's border or shadow is no surface, so it is
@@ -267,7 +281,8 @@ struct Candidate {
 }
 
 /// An output that shows a window or canvas layer, the overlap measured from
-/// its bbox origin, and the zoom that overlap is drawn at.
+/// the origin its surfaces' `output_update` measures from (a window's bbox
+/// origin, a canvas layer's root surface), and the zoom it is drawn at.
 type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 
 /// The sharp scale a window or canvas layer holds, and the plain scale of the
