@@ -65,7 +65,7 @@ spots the camera jumps straight to.
 | `Mod+Ctrl` + LMB drag        | Focus nearest window (natural direction)                                                        |
 | `Alt-Tab` / `Alt-Shift-Tab`  | Cycle windows (MRU)                                                                             |
 | 4-finger pinch in / `Mod+W`  | Zoom-to-fit (overview)                                                                          |
-| 4-finger pinch out / `Mod+A` | Home toggle (origin and back)                                                                   |
+| 4-finger pinch out / `Mod+A` | Home toggle (`[navigation] home`, the origin by default, and back)                              |
 | 4-finger hold / `Mod+X`      | Center and focus the window under the pointer                                                   |
 | `Mod+C`                      | Center focused window                                                                           |
 | `Mod+1-4`                    | Jump to bookmarked canvas position                                                              |

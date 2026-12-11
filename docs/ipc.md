@@ -46,6 +46,13 @@ Pinned and fullscreen windows live in screen space, not on the canvas, so `move`
 refuses to reposition them and `resize` refuses to resize them. Reading either
 still works.
 
+On a canvas with a fixed [`[canvas] size`](config.md#canvas), `move` keeps the
+window's frame inside the border and `resize` stops each edge there; both reply
+with what was applied, which can differ from what was asked for. A window
+already outside moves inward, never farther out, and a `widget = true` widget
+goes exactly where `move` says. `camera` is navigation: it lands where asked,
+inside the canvas or not.
+
 `pin` moves a window between the two spaces without moving it visually. Like
 `move`, it refuses a fullscreen window, whose pin reads `false` until fullscreen
 ends; the `toggle-pin-to-screen` action leaves fullscreen first instead.
@@ -144,7 +151,9 @@ over the stand-in's slot), a snapshot lists both entries — count windows by
 `screenshot` re-renders the canvas rather than copying the framebuffer, so it
 reaches off-screen content; its four targets, flags, and caveats are in the
 [CLI reference](cli.md#driftwm-msg-screenshot) and their wire forms in
-[Requests](#requests).
+[Requests](#requests). Beyond a sized canvas every target but `window` is
+black, as on screen, while `[canvas] void` is on; the line along the border is
+never captured.
 
 ### Subscribing to changes
 
@@ -237,8 +246,9 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 {"Ok":{"Screenshot":{"path":"/abs/shot.png","width":1920,"height":1080}}}
 {"Ok":"Ok"}                          // action / close / suspend / relaunch / relaunch-command set, clear / bookmark delete
 {"Ok":{"DebugCounters":{"decorations":2,"stage_entries":2}}}   // abridged
-{"Ok":{"State":{"camera":[-960.0,-600.0],"zoom":1.0,"layout":"English (US)",
-  "layout_short":"us","windows":[
+{"Ok":{"State":{"camera":[-960.0,-600.0],"zoom":1.0,
+  "canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},
+  "layout":"English (US)","layout_short":"us","windows":[
   {"id":3,"app_id":"foot","title":"~","position":[0,0],"size":[800,480],
    "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal","pid":4242}
 ]}}}
@@ -255,7 +265,14 @@ state: on a set it reports the clamped size the client was asked for, which the
 client is free not to commit. Read it back with a bare `{"Resize":{}}` to see
 what the window actually has. `Zoom` likewise echoes the clamped target the view
 animates to, not the zoom it has reached. Every other setter (`Camera`,
-`Position`, `Opacity`, `Pin`) echoes state the compositor owns outright.
+`Position`, `Opacity`, `Pin`) echoes state the compositor owns outright. On a
+canvas with a fixed size, `Position` and `Size` can differ from the request:
+the window's frame stops at the border.
+
+`canvas` is the configured [`[canvas] size`](config.md#canvas): `mode` is
+`"Infinite"`, `"Fixed"` or `"Windows"`. A fixed canvas, and the box round the
+windows, also carry `position` (the center, Y-up) and `size`, in the same
+convention as a window's; an infinite canvas has neither.
 
 The `windows` array is the same shape driftwm writes to its [state file](#state-file),
 focused window first — but only while something is focused; with nothing focused
@@ -305,8 +322,8 @@ it gets one-way **event** lines:
 {"State":{"camera":[-960.0,-600.0],"zoom":1.0,"layout":"English (US)","layout_short":"us","windows":[...],"outputs":[...]}}
 ```
 
-The `State` payload is identical to the `state` reply's, so anything that reads
-one reads the other.
+The `State` payload is identical to the `state` reply's, `canvas` included, so
+anything that reads one reads the other.
 
 ### Talking to the socket directly
 

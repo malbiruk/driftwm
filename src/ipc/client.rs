@@ -16,13 +16,15 @@ use super::protocol::{
 /// omitted and write when given.
 #[derive(clap::Subcommand, Debug)]
 pub enum Msg {
-    /// Dump camera, zoom, and the window inventory.
+    /// Dump camera, zoom, the canvas, and the window inventory.
     ///
-    /// Also prints the keyboard layout, the fullscreen and pinned screen-space
-    /// inventories, layer-shell namespaces, and each output's viewport. Every
-    /// window entry carries the stable `id` other commands take as a selector.
+    /// The canvas line names the `[canvas] size` mode and, when the canvas has
+    /// a border, its center (Y-up) and size. Also prints the keyboard layout,
+    /// the fullscreen and pinned screen-space inventories, layer-shell
+    /// namespaces, and each output's viewport. Every window entry carries the
+    /// stable `id` other commands take as a selector.
     ///
-    /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"windows":[..],"outputs":[..]}}}`.
+    /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},"windows":[..],"outputs":[..]}}}`.
     State,
     /// List the effective bindings: built-in defaults merged with the config.
     ///
@@ -63,7 +65,9 @@ pub enum Msg {
     /// `move` refuses to reposition them. A widget has a canvas position and can
     /// be moved this way — a `widget = true` one only this way, since it ignores
     /// drags and nudges — but the new position lasts only until the compositor
-    /// exits.
+    /// exits. On a canvas with a fixed size the window's frame stops at the
+    /// border (a `widget = true` one goes exactly where asked), and the reply
+    /// gives the position applied.
     ///
     /// `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
     #[command(allow_negative_numbers = true)]
@@ -79,7 +83,8 @@ pub enum Msg {
     /// Dimensions are the visible frame, including any compositor-drawn title
     /// bar and border. A request is clamped to the client's declared limits —
     /// which describe the content inside that frame — and the reply echoes what
-    /// was configured, not what the client went on to commit. Refused for pinned,
+    /// was configured, not what the client went on to commit. On a canvas with
+    /// a fixed size each edge stops at the border. Refused for pinned,
     /// fullscreen and `widget = true` windows (`widget = "movable"` takes it),
     /// and while the window is under an interactive move or resize.
     ///
@@ -282,7 +287,9 @@ pub enum Msg {
     /// A canvas capture, not a screen grab: it re-renders a virtual viewport onto
     /// the canvas, reaching off-screen content at any resolution. Windows get
     /// full chrome (title bar, border, shadow); panels/layer-shells and blur are
-    /// not drawn (use `grim` for a literal grab). `-o -` streams the PNG to
+    /// not drawn (use `grim` for a literal grab). Beyond a sized canvas a scene
+    /// capture (viewport/`all`/`region`) shows black when `[canvas] void` is
+    /// on, and never the line along the border. `-o -` streams the PNG to
     /// stdout.
     ///
     /// Blur caveat: a scene capture (viewport/`all`/`region`) shows a translucent

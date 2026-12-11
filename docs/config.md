@@ -391,7 +391,7 @@ screen px per pan-viewport step
 
 Default: `[0, 0]`
 
-canvas point (Y-up) home-toggle goes to and a monitor with no saved view starts centered on
+The canvas point (Y-up) home-toggle goes to. A monitor with no saved view starts centered on it, or on the nearest point inside a sized canvas that leaves home out.
 
 ### `anchors`
 
@@ -456,11 +456,17 @@ delay before panning at an edge shared with another monitor (0 = none)
 
 ## `[canvas]`
 
+How far the canvas reaches. With a size, pans, their momentum, edge-pan, the pan keys, wheel zoom and pinches keep the view's center on the canvas. Navigation (bookmarks, home-toggle, jumping to a window, zoom-to-fit, `msg camera`) can land outside; from there the view pans inward freely and never farther out.
+
 ### `size`
 
 Default: `"infinite"`
 
-"infinite", [width, height] around the canvas origin, or "windows"
+The canvas's size:
+
+- `"infinite"` — no border
+- `[width, height]` — canvas px, centered on the origin. A window's frame, title bar and border included, stays inside through drags, keyboard moves, resizes, fit-window, fill-window, move-to-bookmark, send-to-output, `msg move`, `msg resize` and new windows. A window rule's position is used as written, and an app may grow its own window past the border. A window already outside is not pulled in: it moves inward freely and never farther out.
+- `"windows"` — the box round the windows on the canvas (widgets aside), or round home with none, never smaller than the largest monitor's usable area. It holds no window back: it follows them, and a view it leaves outside flies back onto it.
 
 ### `void`
 
@@ -470,7 +476,7 @@ black beyond the border; false = the background continues
 
 ## `[canvas.outline]`
 
-The line along the canvas's border, drawn once a size is set.
+The line just outside the canvas's border, drawn once a size is set.
 
 ### `color`
 

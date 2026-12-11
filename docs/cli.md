@@ -50,7 +50,7 @@ driftwm msg --json focus --id 5
 
 | Command | Description |
 | --- | --- |
-| [`state`](#driftwm-msg-state) | Dump camera, zoom, and the window inventory |
+| [`state`](#driftwm-msg-state) | Dump camera, zoom, the canvas, and the window inventory |
 | [`bindings`](#driftwm-msg-bindings) | List the effective bindings: built-in defaults merged with the config |
 | [`subscribe`](#driftwm-msg-subscribe) | Stream state snapshots as they change (one JSON line per event with --json) |
 | [`focus`](#driftwm-msg-focus) | Print the focused window, or focus one by `app_id` substring or `--id` |
@@ -77,11 +77,11 @@ driftwm msg --json focus --id 5
 driftwm msg state
 ```
 
-Dump camera, zoom, and the window inventory.
+Dump camera, zoom, the canvas, and the window inventory.
 
-Also prints the keyboard layout, the fullscreen and pinned screen-space inventories, layer-shell namespaces, and each output's viewport. Every window entry carries the stable `id` other commands take as a selector.
+The canvas line names the `[canvas] size` mode and, when the canvas has a border, its center (Y-up) and size. Also prints the keyboard layout, the fullscreen and pinned screen-space inventories, layer-shell namespaces, and each output's viewport. Every window entry carries the stable `id` other commands take as a selector.
 
-`--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"windows":[..],"outputs":[..]}}}`.
+`--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},"windows":[..],"outputs":[..]}}}`.
 
 ```bash
 driftwm msg --json state | jq '.Ok.State.windows'
@@ -146,7 +146,7 @@ driftwm msg move [OPTIONS] [X] [Y]
 
 Get a window's position, or move it to `<x> <y>` (visible-frame center, Y-up).
 
-Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved this way — a `widget = true` one only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits.
+Pinned and fullscreen windows live in screen space, not on the canvas, so `move` refuses to reposition them. A widget has a canvas position and can be moved this way — a `widget = true` one only this way, since it ignores drags and nudges — but the new position lasts only until the compositor exits. On a canvas with a fixed size the window's frame stops at the border (a `widget = true` one goes exactly where asked), and the reply gives the position applied.
 
 `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
 
@@ -165,7 +165,7 @@ driftwm msg resize [OPTIONS] [WIDTH] [HEIGHT]
 
 Get a window's size, or resize it to `<width> <height>`.
 
-Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. Refused for pinned, fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
+Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. On a canvas with a fixed size each edge stops at the border. Refused for pinned, fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
 
 `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
 
@@ -413,7 +413,7 @@ driftwm msg screenshot [OPTIONS] [COMMAND]
 
 Capture a canvas PNG. With no subcommand, captures the active output's current view of the canvas.
 
-A canvas capture, not a screen grab: it re-renders a virtual viewport onto the canvas, reaching off-screen content at any resolution. Windows get full chrome (title bar, border, shadow); panels/layer-shells and blur are not drawn (use `grim` for a literal grab). `-o -` streams the PNG to stdout.
+A canvas capture, not a screen grab: it re-renders a virtual viewport onto the canvas, reaching off-screen content at any resolution. Windows get full chrome (title bar, border, shadow); panels/layer-shells and blur are not drawn (use `grim` for a literal grab). Beyond a sized canvas a scene capture (viewport/`all`/`region`) shows black when `[canvas] void` is on, and never the line along the border. `-o -` streams the PNG to stdout.
 
 Blur caveat: a scene capture (viewport/`all`/`region`) shows a translucent window over a sharp backdrop, never a blurred one; a `window` capture keeps the translucency over transparent pixels. A gigapixel TIFF wallpaper uses a coarse pyramid level, softening at extreme `--scale`. Captures tile internally but cap at 16384 px/side.
 
