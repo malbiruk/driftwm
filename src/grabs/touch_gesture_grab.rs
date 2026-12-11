@@ -527,6 +527,9 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             data.touch_state.last_three_finger_tap,
             data.touch_state.holdback.is_some(),
         );
+        if self.core.finger_count() >= 2 {
+            output_state(&self.output).touch_hand_on = true;
+        }
 
         for decision in decisions {
             match decision {
@@ -623,6 +626,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         // free to go past native zoom.
         if self.core.finger_count() < 2 {
             self.zoom_detent = None;
+            output_state(&self.output).touch_hand_on = false;
         }
 
         for decision in decisions {
@@ -758,5 +762,6 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         // grab, and after any tap fired — so an unconsumed tier-crossing stash
         // can't leak into a later unrelated action.
         data.pre_exited_fullscreen = None;
+        output_state(&self.output).touch_hand_on = false;
     }
 }

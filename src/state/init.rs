@@ -441,6 +441,8 @@ impl DriftWm {
             replaying_press: false,
             unsent_buttons: HashSet::new(),
             click_navigate_timer: None,
+            sharp_timer: None,
+            texture_limit: driftwm::sharp_zoom::DEFAULT_TEXTURE_LIMIT,
             errors: init_errors,
             cursor_edge_pan: edge_pan_cursor,
             touch_state: crate::input::touch::TouchState::new(),

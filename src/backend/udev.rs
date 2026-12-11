@@ -863,6 +863,8 @@ pub fn init_udev(
     // output on its first frame)
     data.render
         .compile_shaders(data.backend.as_mut().unwrap().renderer());
+    let texture_limit = crate::render::max_texture_size(data.backend.as_mut().unwrap().renderer());
+    data.set_texture_limit(texture_limit);
 
     // 8. Build shared device state (Rc<RefCell<>> for safe sharing across calloop closures)
     let device = Rc::new(RefCell::new(DeviceData {

@@ -50,7 +50,6 @@ pub use tile_chunks::BgChunkCache;
 
 #[cfg(test)]
 pub(crate) use capture::render_elements_to_rgba;
-#[cfg(test)]
 pub(crate) use closing::max_texture_size;
 #[cfg(test)]
 pub(crate) use suspended::ensure_label;

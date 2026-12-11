@@ -442,6 +442,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let now = std::time::Instant::now();
         data.sweep_marks(now);
         data.sweep_pending_relaunches(now);
+        data.settle_sharp_zoom(now);
         data.refresh_and_flush_clients();
         // Last, so a camera animation that ticked during this iteration's
         // render is diffed at the position it actually reached.

@@ -1,6 +1,7 @@
 //! Output membership of windows and canvas layers: sends clients
 //! `wl_surface.enter`/`leave` for the outputs that show each one, and the
-//! `wp_fractional_scale_v1` scale of the output that shows most of it.
+//! `wp_fractional_scale_v1` scale of the output that shows most of it, larger
+//! for a window while that output's zoom rests above 100%.
 //! Replaces the membership half of `Space::refresh`, driven from `post_render`
 //! and the idle turn via [`DriftWm::refresh_window_outputs`].
 //!
@@ -15,18 +16,20 @@
 //! position. Screen-anchored layers belong to their layer map's output and
 //! are not judged here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use smithay::desktop::space::SpaceElement;
-use smithay::desktop::utils::output_update;
+use smithay::desktop::utils::{bbox_from_surface_tree, output_update};
 use smithay::desktop::{LayerSurface, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::fractional_scale::with_fractional_scale;
+use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::rel_i32;
+use driftwm::sharp_zoom::{fit_texture, sharp_scale, wanted_scale};
 
 use super::{DriftWm, layer_is_mapped, output_state};
 
@@ -68,24 +71,38 @@ impl DriftWm {
     /// Update the output membership of every window and canvas layer, sending
     /// `wl_surface.enter`/`leave` as it changes.
     pub fn refresh_window_outputs(&self) {
-        let candidates: Vec<(Output, f64)> = self
+        // The placeholder of the last output unplugged counts here: with every
+        // monitor off, windows keep the sharp scale its view lent them.
+        let mut any_sharp = false;
+        let candidates: Vec<Candidate> = self
             .space
             .outputs()
-            .filter(|o| !self.disconnected_outputs.contains(&o.name()))
-            .map(|o| (o.clone(), output_state(o).synced_zoom))
+            .filter_map(|o| {
+                let os = output_state(o);
+                any_sharp |= os.sharp_rest.factor() > 1.0;
+                (!self.disconnected_outputs.contains(&o.name())).then(|| Candidate {
+                    output: o.clone(),
+                    camera: os.synced_camera.to_f64(),
+                    zoom: os.synced_zoom,
+                    factor: os.sharp_rest.factor(),
+                    moving: os.sharp_moving(),
+                })
+            })
             .collect();
         // Per output, the canvas rect its view shows (its logical size only at
         // zoom 1) and its screen rect, where pins are drawn.
         let (views, screens): (Vec<_>, Vec<_>) = candidates
             .iter()
-            .map(|(o, zoom)| {
-                let camera = output_state(o).synced_camera.to_f64();
-                let size = self.space.output_geometry(o).map(|g| g.size.to_f64());
-                let view = size.map(|s| Rectangle::new(camera, s / *zoom));
+            .map(|c| {
+                let size = self
+                    .space
+                    .output_geometry(&c.output)
+                    .map(|g| g.size.to_f64());
+                let view = size.map(|s| Rectangle::new(c.camera, s / c.zoom));
                 let screen = size.map(Rectangle::from_size);
                 (
-                    (o.name(), view.unwrap_or_default()),
-                    (o.name(), screen.unwrap_or_default()),
+                    (c.output.name(), view.unwrap_or_default()),
+                    (c.output.name(), screen.unwrap_or_default()),
                 )
             })
             .unzip();
@@ -122,28 +139,29 @@ impl DriftWm {
                 }
             };
 
-            let desired: Vec<(Output, Rectangle<i32, Logical>, f64)> =
-                desired_memberships(bbox, outputs, allowed)
-                    .into_iter()
-                    .map(|(i, overlap)| {
-                        let (output, zoom) = &candidates[i];
-                        let zoom = if pin.is_some() { 1.0 } else { *zoom };
-                        (output.clone(), overlap, zoom)
-                    })
-                    .collect();
+            // Drawn at zoom 1 on their one output: told its scale alone.
+            let plain_only = allowed.is_some();
+            let desired: Vec<Shown> = desired_memberships(bbox, outputs, allowed)
+                .into_iter()
+                .map(|(i, overlap)| {
+                    let candidate = &candidates[i];
+                    let zoom = if pin.is_some() { 1.0 } else { candidate.zoom };
+                    (candidate, overlap, zoom)
+                })
+                .collect();
 
             let tracker = window.user_data().get_or_insert(WindowOutputs::default);
             let mut map = tracker.0.borrow_mut();
-            for (output, overlap, _) in &desired {
-                if map.insert(output.clone(), *overlap) != Some(*overlap) {
-                    SpaceElement::output_enter(window, output, *overlap);
+            for (candidate, overlap, _) in &desired {
+                if map.insert(candidate.output.clone(), *overlap) != Some(*overlap) {
+                    SpaceElement::output_enter(window, &candidate.output, *overlap);
                 }
             }
             // A single retain covers every leave: window moved off an output,
             // fullscreen/pin restriction, output unplugged, or output became a
             // placeholder. A leave after teardown's `leave_all` is a no-op.
             map.retain(|output, _| {
-                let keep = desired.iter().any(|(o, ..)| o == output);
+                let keep = desired.iter().any(|(c, ..)| c.output == *output);
                 if !keep {
                     SpaceElement::output_leave(window, output);
                 }
@@ -151,7 +169,7 @@ impl DriftWm {
             });
             drop(map);
 
-            send_preferred_scale(window, &desired);
+            send_preferred_scale(window, &desired, plain_only, self.texture_limit, any_sharp);
 
             SpaceElement::refresh(window);
         }
@@ -172,17 +190,16 @@ impl DriftWm {
             let local = cl.surface.bbox_with_popups();
             let mut bbox = local.to_f64();
             bbox.loc += pos.to_f64();
-            let desired: Vec<(Output, Rectangle<i32, Logical>, f64)> =
-                desired_memberships(bbox, &views, None)
-                    .into_iter()
-                    .map(|(i, mut overlap)| {
-                        // From the bbox origin to the root surface's, which is
-                        // where `output_update` measures from.
-                        overlap.loc += local.loc;
-                        let (output, zoom) = &candidates[i];
-                        (output.clone(), overlap, *zoom)
-                    })
-                    .collect();
+            let desired: Vec<Shown> = desired_memberships(bbox, &views, None)
+                .into_iter()
+                .map(|(i, mut overlap)| {
+                    // From the bbox origin to the root surface's, which is
+                    // where `output_update` measures from.
+                    overlap.loc += local.loc;
+                    let candidate = &candidates[i];
+                    (candidate, overlap, candidate.zoom)
+                })
+                .collect();
 
             // Seeded with the creation-time enter, so it is left like any other.
             let tracker = cl
@@ -190,19 +207,22 @@ impl DriftWm {
                 .user_data()
                 .get_or_insert(|| LayerOutputs(RefCell::new(vec![cl.output.clone()])));
             let mut entered = tracker.0.borrow_mut();
-            for (output, overlap, _) in &desired {
-                layer_output_update(&cl.surface, output, Some(*overlap));
+            for (candidate, overlap, _) in &desired {
+                layer_output_update(&cl.surface, &candidate.output, Some(*overlap));
             }
             for output in entered.iter() {
-                if !desired.iter().any(|(o, ..)| o == output) {
+                if !desired.iter().any(|(c, ..)| c.output == *output) {
                     layer_output_update(&cl.surface, output, None);
                 }
             }
-            *entered = desired.iter().map(|(o, ..)| o.clone()).collect();
+            *entered = desired.iter().map(|(c, ..)| c.output.clone()).collect();
             drop(entered);
 
-            if let Some(output) = preferred_output(&desired) {
-                crate::handlers::layer_shell::send_layer_preferred_scale(&cl.surface, output);
+            if let Some(candidate) = preferred_output(&desired, plain_scale) {
+                crate::handlers::layer_shell::send_layer_preferred_scale(
+                    &cl.surface,
+                    &candidate.output,
+                );
             }
         }
 
@@ -215,6 +235,33 @@ impl DriftWm {
     }
 }
 
+/// One output as the pass judges by it, read under a single lock of its state.
+struct Candidate {
+    output: Output,
+    /// The view's camera and zoom as last synced.
+    camera: Point<f64, Logical>,
+    zoom: f64,
+    /// What the output's last zoom rest lends the scales it tells.
+    factor: f64,
+    /// Read live: on the frame a zoom starts, this pass runs before the
+    /// settle has looked.
+    moving: bool,
+}
+
+/// An output that shows a window or canvas layer, the overlap measured from
+/// its bbox origin, and the zoom that overlap is drawn at.
+type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
+
+/// The sharp scale a window holds, and the plain scale of the output that
+/// told it, while it holds one: the hold keeps it, and a window off every
+/// screen is told that plain scale again once no output lends a factor.
+#[derive(Default)]
+struct SharpHeld(Cell<Option<(f64, f64)>>);
+
+fn plain_scale(candidate: &Candidate) -> f64 {
+    candidate.output.current_scale().fractional_scale()
+}
+
 /// The output whose scale a window or canvas layer is told: the one that shows
 /// most of it, counted in screen pixels (each overlap times the square of the
 /// zoom it is drawn at). Counted on the canvas, an output zoomed out to an
@@ -223,11 +270,13 @@ impl DriftWm {
 /// Neither is bound to one viewport — it can straddle several outputs at once,
 /// and panning carries it between them with no client-visible event — so
 /// membership, which already runs after every frame, is the only place the
-/// scale can follow from. Equal weight resolves to the sharper output, so a
+/// scale can follow from. Equal weight resolves to the larger `scale`, so a
 /// window split exactly down the middle is never the one that gets stretched.
-/// `None` when it is panned entirely off every output: it keeps the last scale
-/// it was given rather than be told one for an output that does not show it.
-fn preferred_output(desired: &[(Output, Rectangle<i32, Logical>, f64)]) -> Option<&Output> {
+/// `None` when it is panned entirely off every output.
+fn preferred_output<'a>(
+    desired: &[Shown<'a>],
+    scale: impl Fn(&Candidate) -> f64,
+) -> Option<&'a Candidate> {
     let weight = |r: &Rectangle<i32, Logical>, zoom: f64| {
         (i64::from(r.size.w) * i64::from(r.size.h)) as f64 * zoom * zoom
     };
@@ -236,25 +285,72 @@ fn preferred_output(desired: &[(Output, Rectangle<i32, Logical>, f64)]) -> Optio
         .max_by(|(a_out, a, a_zoom), (b_out, b, b_zoom)| {
             weight(a, *a_zoom)
                 .total_cmp(&weight(b, *b_zoom))
-                .then_with(|| {
-                    a_out
-                        .current_scale()
-                        .fractional_scale()
-                        .total_cmp(&b_out.current_scale().fractional_scale())
-                })
+                .then_with(|| scale(a_out).total_cmp(&scale(b_out)))
         })
-        .map(|(output, ..)| output)
+        .map(|(candidate, ..)| *candidate)
 }
 
-/// Tell the client to render this window at the scale of its
-/// [`preferred_output`]. `set_preferred_scale` swallows repeats, so this stays
-/// inert until the window really changes output.
-fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logical>, f64)]) {
-    let Some(output) = preferred_output(desired) else {
+/// Tell the client the scale its [`preferred_output`] asks: that output's own,
+/// or, resting zoomed in, its sharp one (`driftwm::sharp_zoom`), within
+/// `texture_limit`. `plain_only`: a fullscreen or pinned window, drawn at
+/// zoom 1. `set_preferred_scale` swallows repeats, so this stays inert until
+/// the scale really changes.
+///
+/// Off every screen a window keeps the scale it has, unless `any_sharp` is
+/// false (no output, placeholders included, lends a factor) and it still holds
+/// a sharp one: then it is told the plain scale it had, rather than keep the
+/// larger buffers and re-wrap in plain sight when it is next seen.
+fn send_preferred_scale(
+    window: &Window,
+    desired: &[Shown],
+    plain_only: bool,
+    texture_limit: i32,
+    any_sharp: bool,
+) {
+    let record = window.user_data().get::<SharpHeld>();
+    let Some(candidate) = preferred_output(desired, |c| sharp_scale(plain_scale(c), c.factor))
+    else {
+        if !any_sharp && let Some((_, plain)) = record.and_then(|r| r.0.take()) {
+            tell_scale(window, plain);
+        }
         return;
     };
 
-    let scale = output.current_scale().fractional_scale();
+    let plain = plain_scale(candidate);
+    let held = record.and_then(|r| r.0.get()).map(|(held, _)| held);
+    let wanted = if plain_only {
+        plain
+    } else {
+        wanted_scale(plain, candidate.factor, candidate.moving, held)
+    };
+    let scale = if wanted > plain {
+        fit_texture(wanted, plain, own_tree_side(window), texture_limit)
+    } else {
+        plain
+    };
+
+    if scale > plain {
+        window
+            .user_data()
+            .get_or_insert(SharpHeld::default)
+            .0
+            .set(Some((scale, plain)));
+    } else if let Some(record) = record {
+        record.0.set(None);
+    }
+    tell_scale(window, scale);
+}
+
+/// The longest side of the window's own surface tree: its subsurfaces and any
+/// client shadow in, popups out, so opening a menu cannot change the scale.
+fn own_tree_side(window: &Window) -> i32 {
+    window.wl_surface().map_or(0, |root| {
+        let size = bbox_from_surface_tree(&root, (0, 0)).size;
+        size.w.max(size.h)
+    })
+}
+
+fn tell_scale(window: &Window, scale: f64) {
     window.with_surfaces(|_surface, states| {
         with_fractional_scale(states, |fractional| {
             fractional.set_preferred_scale(scale);

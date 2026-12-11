@@ -40,6 +40,7 @@ mod render_cache;
 mod resize;
 pub(crate) mod session_lock;
 mod session_store;
+mod sharp_zoom;
 mod stage_window;
 mod suspend_conversion;
 mod suspended;
@@ -148,6 +149,7 @@ use crate::input::keyboard::TapTracker;
 use crate::input::{PointerDevices, PointerMotionKind, RelativeMotionCarry};
 use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity, ZoomDetent};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
+use driftwm::sharp_zoom::ZoomRest;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
 /// new window to its cluster — of the focused window, and of every candidate
@@ -635,6 +637,13 @@ pub struct OutputState {
     /// How fast the view moves, measured from this output's composed frames — what
     /// background shaders read as `u_camera_velocity` / `u_zoom_velocity`.
     pub view_velocity: ViewVelocity,
+    /// Whether the zoom is at rest, and the factor its last rest lends the
+    /// scale of the windows this output shows most of.
+    pub sharp_rest: ZoomRest,
+    /// Two or more fingers of a touchscreen gesture are down on this output.
+    /// Set and cleared by the gesture grab, so the settle never locks the
+    /// touch handle to ask.
+    pub touch_hand_on: bool,
 }
 
 pub fn init_output_state(
@@ -674,6 +683,8 @@ pub fn init_output_state(
             backend_owned_mode: false,
             render_only_transform: false,
             view_velocity: ViewVelocity::default(),
+            sharp_rest: ZoomRest::seeded(1.0),
+            touch_hand_on: false,
         })
     });
 }
@@ -1333,6 +1344,14 @@ pub struct DriftWm {
     /// double-click window so a second click can cancel it; a fresh press clears
     /// this via `cancel_click_navigate`.
     pub click_navigate_timer: Option<RegistrationToken>,
+
+    /// The timer that wakes an idle loop when the nearest zoom rest falls due,
+    /// and the instant it is armed for.
+    pub sharp_timer: Option<(RegistrationToken, Instant)>,
+
+    /// The widest texture the GPU takes, as a backend reports it, never above
+    /// `MAX_BUFFER_EXTENT`. Bounds the sharp scale a large window is told.
+    pub texture_limit: i32,
 
     /// Compositor-generated errors shown in the on-screen error bar, keyed by
     /// source. Empty = no bar. Use [`Self::set_error`]/[`Self::clear_error`].

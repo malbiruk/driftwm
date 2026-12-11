@@ -92,6 +92,7 @@ pub fn install(f: &mut Fixture, mut renderer: GlesRenderer) {
     assert!(corner_clip.is_some(), "the corner-clip shader compiled");
 
     let state = f.state();
+    state.set_texture_limit(crate::render::max_texture_size(&mut renderer));
     state.render.shadow_shader = shadow;
     state.render.border_shader = border;
     state.render.fill_shader = fill;

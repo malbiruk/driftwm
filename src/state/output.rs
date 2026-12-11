@@ -7,6 +7,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
+use driftwm::sharp_zoom::ZoomRest;
 use driftwm::stage::StageElement;
 
 #[cfg(test)]
@@ -238,6 +239,9 @@ impl DriftWm {
             let mut os = output_state(output);
             os.synced_camera = CanvasLoc::rounded(os.camera);
             os.synced_zoom = os.zoom;
+            // A restored view is at rest: windows that kept a sharp scale
+            // across the unplug are not told plain, then sharp again.
+            os.sharp_rest = ZoomRest::seeded(os.zoom);
             os.camera
         };
         self.space
@@ -638,6 +642,8 @@ mod tests {
             backend_owned_mode: false,
             render_only_transform: false,
             view_velocity: ViewVelocity::default(),
+            sharp_rest: ZoomRest::seeded(zoom),
+            touch_hand_on: false,
         }
     }
 

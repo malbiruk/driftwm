@@ -98,6 +98,7 @@ mod scroll_liftoff;
 mod send_to_output;
 mod session_lock;
 mod session_restore;
+mod sharp_zoom;
 mod snap_actions;
 mod soak;
 mod spawn;

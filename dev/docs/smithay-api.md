@@ -313,6 +313,11 @@ the `_with_popups` variants merge in every popup from `PopupManager::popups_for_
 both send frame callbacks to popup surface trees too, so throttling decisions keyed on a popup-less
 bbox starve visible popups.
 
+`smithay::desktop::utils::bbox_from_surface_tree(&root, loc) -> Rectangle<i32, Logical>` is the
+same popup-less box for any surface tree (root plus subsurfaces, from each surface's
+`RendererSurfaceState` view, so 0x0 before a buffer), at `loc`; it needs no `Window`. driftwm's
+`Window::bbox` is clippy-banned, so the sharp scale's texture guard measures with this.
+
 ### Input-region hit-testing: `is_in_input_region` vs `surface_under`
 `SpaceElement::is_in_input_region` for `Window` is literally
 `self.surface_under(*point, WindowSurfaceType::ALL).is_some()`
@@ -565,6 +570,20 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   so the device of an event and of its `DeviceRemoved` compare equal. The crate
   has no safe peek at libinput's queue; smithay's `before_sleep` calls
   `libinput::ffi::libinput_next_event_type` for it.
+
+### calloop timers (0.14.5, `src/sys.rs` `Poll::poll`)
+
+- `Timer::from_deadline(instant)` registers in the loop's timer wheel at
+  insertion. Each `dispatch` shortens its poll timeout to the nearest deadline,
+  then, after the poll, fires every timer whose deadline is at or before
+  `Instant::now()`. A deadline already past fires on the next dispatch, even
+  with a zero timeout (`Timer::immediate()` is `from_deadline(now)`).
+- The wall clock decides, never a time the compositor passes around: the
+  fixture's settle clock runs an hour ahead so a timer it arms never fires by
+  itself, and a test that needs one to fire sets that clock in the past.
+- `LoopHandle::remove(token)` drops a timer not yet fired; the callback
+  returning `TimeoutAction::Drop` drops a fired one, so a stored token is stale
+  once its callback has run.
 
 ## Gotchas
 

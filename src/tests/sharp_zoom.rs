@@ -1,0 +1,1181 @@
+//! Sharp zoom-in: once an output's zoom rests above 100%, the window it shows
+//! most of is told its scale times the zoom (capped at 2), rounded up to a
+//! whole number; while a zoom moves, nothing rises and nothing drops.
+//!
+//! The settle reads the server's `clock`, which only a scenario moves, and a
+//! flight lands only when a scenario ticks it. Every scale assertion compares
+//! a surface's whole log, the event sent when its scale object was bound
+//! included.
+
+use std::time::{Duration, Instant};
+
+use smithay::backend::input::AxisSource;
+use smithay::output::Output;
+use smithay::utils::Point;
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use driftwm::config::Action;
+
+use super::client::{ClientId, PopupProps};
+use super::input_backend::{
+    FakeDevice, axis_at, pointer_to, touch_cancel, touch_down_screen_at, touch_motion_screen_at,
+    touch_up, trackpad_pinch_begin, trackpad_pinch_end, trackpad_pinch_update, trackpad_swipe,
+};
+use super::popups::grow_popup;
+use super::zoomed_membership::view;
+use super::{Fixture, TICK, config, map_popup_with, map_window, settle, window_by_app_id};
+use crate::state::{NavZoom, output_logical_size};
+
+const MAX_4: &str = "[zoom]\nmax = 4\n";
+
+/// `max = 4`, one output of 1920 x 1080 logical px at `scale`, and a client.
+fn fixture(scale: f64) -> (Fixture, Output, ClientId) {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let output = add_output(&mut f, 1, scale);
+    let id = f.add_client();
+    (f, output, id)
+}
+
+/// An output of 1920 x 1080 logical px at `scale`, right of those before it.
+fn add_output(f: &mut Fixture, n: u8, scale: f64) -> Output {
+    let mode = (
+        (1920.0 * scale).round() as u16,
+        (1080.0 * scale).round() as u16,
+    );
+    f.add_output_scaled(n, mode, scale)
+}
+
+fn place(f: &mut Fixture, app_id: &str, at: (i32, i32)) {
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state().map_window(window, at, false);
+}
+
+/// A window of `size` with its top-left at canvas `at`, its scale object bound.
+fn window_sized(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+    at: (i32, i32),
+    size: (u16, u16),
+) -> WlSurface {
+    let surface = map_window(f, id, app_id, size);
+    place(f, app_id, at);
+    f.client(id).get_fractional_scale(&surface);
+    f.double_roundtrip(id);
+    surface
+}
+
+/// A 400 x 300 window with its top-left at canvas `at`.
+fn window_at(f: &mut Fixture, id: ClientId, app_id: &str, at: (i32, i32)) -> WlSurface {
+    window_sized(f, id, app_id, at, (400, 300))
+}
+
+/// A 400 x 300 window centred on the canvas origin, in view at every zoom the
+/// scenarios use.
+fn centred(f: &mut Fixture, id: ClientId, app_id: &str) -> WlSurface {
+    window_at(f, id, app_id, (-200, -150))
+}
+
+/// Centre `output`'s view on canvas `centre` at `zoom`, nothing in flight,
+/// synced as a frame syncs it. Pumps nothing.
+fn look_at(f: &mut Fixture, output: &Output, centre: (f64, f64), zoom: f64) {
+    let size = output_logical_size(output);
+    let camera = (
+        centre.0 - f64::from(size.w) / 2.0 / zoom,
+        centre.1 - f64::from(size.h) / 2.0 / zoom,
+    );
+    view(output, camera, zoom);
+    f.state().update_output_from_camera();
+}
+
+fn zoom_to(f: &mut Fixture, output: &Output, zoom: f64) {
+    look_at(f, output, (0.0, 0.0), zoom);
+}
+
+/// Let `ms` pass on the clock the settle reads, then turn the loop.
+fn wait(f: &mut Fixture, id: ClientId, ms: u64) {
+    f.state.server.clock += Duration::from_millis(ms);
+    f.double_roundtrip(id);
+}
+
+/// Zoom `output` about the canvas origin and let it rest there.
+fn rest_at(f: &mut Fixture, output: &Output, id: ClientId, zoom: f64) {
+    zoom_to(f, output, zoom);
+    f.double_roundtrip(id);
+    wait(f, id, 250);
+}
+
+/// Land whatever flies, sync the view, turn the loop. The clock stays.
+fn land(f: &mut Fixture, id: ClientId) {
+    settle(f);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+}
+
+fn scales(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<u32> {
+    f.client(id).preferred_scales_for(surface)
+}
+
+fn armed_for(f: &mut Fixture) -> Option<Instant> {
+    f.state().sharp_timer.map(|(_, at)| at)
+}
+
+fn ms(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+/// With `max = 1` nothing rests above 100%, so pinches out, a pan, a fit and
+/// a hotplug tell every window what they told it before sharp zoom existed,
+/// however long each pause.
+#[test]
+fn with_the_default_max_every_scale_log_is_the_one_before_sharp_zoom() {
+    let mut f = Fixture::new();
+    let coarse = f.add_output(1, (1920, 1080));
+    view(&coarse, (0.0, 0.0), 1.0);
+    f.state().update_output_from_camera();
+    let id = f.add_client();
+    let near = map_window(&mut f, id, "near", (400, 300));
+    let far = map_window(&mut f, id, "far", (400, 300));
+    place(&mut f, "near", (100, 100));
+    place(&mut f, "far", (2600, 1500));
+    f.client(id).get_fractional_scale(&near);
+    f.client(id).get_fractional_scale(&far);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    // 1440 x 900 logical, its view centred on the canvas origin.
+    let fine = f.add_output_scaled(2, (2880, 1800), 2.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    for output in [&coarse, &fine] {
+        f.state().focused_output = Some(output.clone());
+        trackpad_pinch_begin(&mut f, 3);
+        trackpad_pinch_update(&mut f, 0.5);
+        trackpad_pinch_end(&mut f);
+        f.double_roundtrip(id);
+        wait(&mut f, id, 1000);
+    }
+
+    f.state().focused_output = Some(coarse.clone());
+    f.state().execute_action(&Action::ZoomToFit);
+    land(&mut f, id);
+    wait(&mut f, id, 1000);
+
+    trackpad_swipe(&mut f, 3, Point::from((-200.0, -100.0)), 4);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    view(&fine, (2400.0, 1400.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    f.remove_output(&fine);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(
+        [scales(&mut f, id, &near), scales(&mut f, id, &far)],
+        [vec![120, 240, 120, 240, 120], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_still_machine_arms_no_timer() {
+    let (mut f, output, id) = fixture(1.0);
+    centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(armed_for(&mut f), None);
+}
+
+#[test]
+fn a_pinch_held_still_rests_after_a_second_not_after_300_ms() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.5);
+    assert!(
+        f.state().zoom() > 1.0,
+        "test setup bug: the pinch zoomed in"
+    );
+    f.double_roundtrip(id);
+    wait(&mut f, id, 300);
+    let after_300 = scales(&mut f, id, &surface);
+    wait(&mut f, id, 700);
+
+    assert_eq!(
+        [after_300, scales(&mut f, id, &surface)],
+        [vec![120], vec![120, 240]]
+    );
+    trackpad_pinch_end(&mut f);
+}
+
+#[test]
+fn a_pinch_ended_rests_250_ms_after_its_last_change() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.5);
+    f.double_roundtrip(id);
+    trackpad_pinch_end(&mut f);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let after_200 = scales(&mut f, id, &surface);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [after_200, scales(&mut f, id, &surface)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// While the fingers are on the pad the timer waits for a second of
+/// stillness; lifted 100 ms after the last change, it is armed again for
+/// 250 ms after that change, not left to fire 750 ms late.
+#[test]
+fn fingers_lifting_while_the_timer_waits_bring_it_forward_to_the_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    let start = f.state.server.clock;
+
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.5);
+    f.double_roundtrip(id);
+    let held = armed_for(&mut f);
+    wait(&mut f, id, 100);
+    trackpad_pinch_end(&mut f);
+    f.double_roundtrip(id);
+    let lifted = armed_for(&mut f);
+    wait(&mut f, id, 150);
+
+    assert_eq!(
+        [held, lifted],
+        [Some(start + ms(1000)), Some(start + ms(250))]
+    );
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+/// The timer fires on the wall clock, so this scenario runs the settle's
+/// clock in the past: a deadline is due the moment the loop next turns.
+/// Every pinch update pushes the deadline later; a record of the fired timer
+/// left behind would keep the settle from arming for it.
+#[test]
+fn the_rest_timer_clears_its_record_and_a_later_deadline_is_armed_after_it() {
+    let (mut f, output, id) = fixture(1.0);
+    centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    let start = Instant::now() - Duration::from_secs(60);
+    f.state.server.clock = start;
+
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.3);
+    f.state().settle_sharp_zoom(start);
+    assert_eq!(
+        armed_for(&mut f),
+        Some(start + ms(1000)),
+        "test setup bug: armed for a second of stillness"
+    );
+    let server = &mut f.state.server;
+    server
+        .event_loop
+        .dispatch(Duration::ZERO, &mut server.state)
+        .unwrap();
+    let fired = armed_for(&mut f);
+
+    trackpad_pinch_update(&mut f, 1.6);
+    f.state.server.clock = start + ms(500);
+    f.pump(1);
+
+    assert_eq!([fired, armed_for(&mut f)], [None, Some(start + ms(1500))]);
+    trackpad_pinch_end(&mut f);
+}
+
+/// Two fingers land on empty canvas below the centred window and spread, 10
+/// ms a step. They stay down.
+fn touch_spread(f: &mut Fixture) {
+    let row = |x: f64| Point::from((x, 950.0));
+    touch_down_screen_at(f, row(810.0), 0, 1000);
+    touch_down_screen_at(f, row(1110.0), 1, 1000);
+    for step in 1..=6u32 {
+        let d = f64::from(step) * 15.0;
+        touch_motion_screen_at(f, row(810.0 - d), 0, 1000 + step * 10);
+        touch_motion_screen_at(f, row(1110.0 + d), 1, 1000 + step * 10);
+    }
+}
+
+/// A touch pinch held for 300 ms, then ended by `end`: a second's wait while
+/// two fingers are down, the 250 ms rest once they are not. Returns the log
+/// after the hold and after the end.
+fn touch_pinch_ended_by(end: fn(&mut Fixture)) -> [Vec<u32>; 2] {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+
+    touch_spread(&mut f);
+    assert!(
+        f.state().zoom() > 1.0,
+        "test setup bug: the spread zoomed in"
+    );
+    f.double_roundtrip(id);
+    wait(&mut f, id, 300);
+    let held = scales(&mut f, id, &surface);
+    end(&mut f);
+    f.double_roundtrip(id);
+    let ended = scales(&mut f, id, &surface);
+    touch_up(&mut f, 0);
+    touch_up(&mut f, 1);
+    [held, ended]
+}
+
+#[test]
+fn a_touch_pinch_down_to_one_finger_rests_like_a_lifted_hand() {
+    let logs = touch_pinch_ended_by(|f| touch_up(f, 1));
+
+    assert_eq!(logs, [vec![120], vec![120, 240]]);
+}
+
+#[test]
+fn a_touch_pinch_whose_grab_is_cancelled_rests_like_a_lifted_hand() {
+    let logs = touch_pinch_ended_by(touch_cancel);
+
+    assert_eq!(logs, [vec![120], vec![120, 240]]);
+}
+
+fn wheel(f: &mut Fixture, notch: f64, time: u32) {
+    axis_at(
+        f,
+        &FakeDevice::mouse(),
+        AxisSource::Wheel,
+        (None, Some(15.0 * notch)),
+        Some(120.0 * notch),
+        time,
+    );
+}
+
+/// A wheel step in, its flight landed, then `gap` ms later a step back out to
+/// 100%. Returns the window's log a second after.
+fn two_wheel_steps(gap: u64) -> Vec<u32> {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    pointer_to(&mut f, &FakeDevice::mouse(), Point::from((600.0, 300.0)));
+
+    wheel(&mut f, -1.0, 1000);
+    land(&mut f, id);
+    assert!(f.state().zoom() > 1.0, "test setup bug: the step zoomed in");
+    wait(&mut f, id, gap);
+    wheel(&mut f, 1.0, 2000);
+    land(&mut f, id);
+    assert_eq!(f.state().zoom(), 1.0, "test setup bug: the step came back");
+    wait(&mut f, id, 1000);
+    scales(&mut f, id, &surface)
+}
+
+#[test]
+fn a_second_wheel_step_100_ms_after_the_first_lands_finds_no_rest_between() {
+    assert_eq!(two_wheel_steps(100), [120]);
+}
+
+#[test]
+fn a_second_wheel_step_400_ms_after_the_first_lands_finds_a_rest_between() {
+    assert_eq!(two_wheel_steps(400), [120, 240, 120]);
+}
+
+#[test]
+fn a_zoom_flight_never_rests_however_long_it_lasts() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+
+    f.state().execute_action(&Action::ZoomIn);
+    f.state().tick_viewports(TICK);
+    f.state().update_output_from_camera();
+    let zoom = f.state().zoom();
+    assert!(
+        zoom > 1.0 && f.state().zoom_target().is_some_and(|t| t != zoom),
+        "test setup bug: the flight is under way"
+    );
+    f.double_roundtrip(id);
+    wait(&mut f, id, 60_000);
+    let flying = scales(&mut f, id, &surface);
+    land(&mut f, id);
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        [flying, scales(&mut f, id, &surface)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// A camera flight holds a zoom target equal to the zoom: no zoom moves, so
+/// the window it brings into view is told the sharp scale the moment it is
+/// shown, before the flight lands and with no time passing.
+#[test]
+fn a_camera_flight_at_a_sharp_rest_is_not_a_zoom_moving() {
+    let (mut f, output, id) = fixture(1.0);
+    let near = centred(&mut f, id, "near");
+    let far = window_at(&mut f, id, "far", (3000, -150));
+    rest_at(&mut f, &output, id, 1.5);
+    assert_eq!(
+        [scales(&mut f, id, &near), scales(&mut f, id, &far)],
+        [vec![120, 240], vec![120]],
+        "test setup bug: only the near window is in view"
+    );
+
+    let window = window_by_app_id(&mut f, "far").unwrap();
+    f.state().navigate_to_window(&window, NavZoom::Keep);
+    let mut told_in_flight = false;
+    for _ in 0..600 {
+        if f.state().camera_target().is_none() && f.state().zoom_target().is_none() {
+            break;
+        }
+        f.state().tick_viewports(TICK);
+        f.state().update_output_from_camera();
+        f.double_roundtrip(id);
+        let flying = f.state().camera_target().is_some() || f.state().zoom_target().is_some();
+        if flying && scales(&mut f, id, &far).len() > 1 {
+            told_in_flight = true;
+        }
+    }
+
+    assert!(told_in_flight);
+    assert_eq!(
+        [scales(&mut f, id, &near), scales(&mut f, id, &far)],
+        [vec![120, 240], vec![120, 240]]
+    );
+}
+
+/// Placed where only the unplugged output's view shows it, a window is told
+/// the sharp scale the moment that output comes back at its 150% view.
+#[test]
+fn a_view_restored_above_100_percent_is_sharp_at_once() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let first = add_output(&mut f, 1, 1.0);
+    let second = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    look_at(&mut f, &first, (0.0, 0.0), 1.0);
+    look_at(&mut f, &second, (5000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    f.remove_output(&second);
+    let surface = window_at(&mut f, id, "app", (4800, -150));
+    let unplugged = scales(&mut f, id, &surface);
+
+    f.hotplug_output(2, (1920, 1080));
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [unplugged, scales(&mut f, id, &surface)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+#[test]
+fn the_only_output_unplugged_and_replugged_tells_its_sharp_windows_nothing() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+    let sharp = scales(&mut f, id, &surface);
+
+    f.remove_output(&output);
+    wait(&mut f, id, 1000);
+    let unplugged = scales(&mut f, id, &surface);
+    f.hotplug_output(1, (1920, 1080));
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(
+        [sharp, unplugged, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240], vec![120, 240]]
+    );
+}
+
+/// With every monitor off, a key or `msg zoom` still moves the placeholder's
+/// view; it lends windows the factor of its last rest regardless.
+#[test]
+fn the_placeholder_of_the_last_output_unplugged_never_settles() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+    f.remove_output(&output);
+
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+    f.hotplug_output(1, (1920, 1080));
+}
+
+/// The fullscreen parks the view at 100%, framing an `edge` window the 200%
+/// view did not show. Nothing behind the video is told anything, however long
+/// the video plays, nor is a sharp window out of every view; the video itself
+/// is told its output's plain scale.
+#[test]
+fn fullscreen_entry_and_exit_at_a_sharp_rest_tell_the_windows_behind_nothing() {
+    let (mut f, output, id) = fixture(1.0);
+    let behind = centred(&mut f, id, "behind");
+    let video = window_at(&mut f, id, "video", (-450, -250));
+    let edge = window_at(&mut f, id, "edge", (700, 300));
+    let away = centred(&mut f, id, "away");
+    rest_at(&mut f, &output, id, 2.0);
+    place(&mut f, "away", (10_000, 0));
+    f.double_roundtrip(id);
+    let logs = |f: &mut Fixture| {
+        [
+            scales(f, id, &behind),
+            scales(f, id, &video),
+            scales(f, id, &edge),
+            scales(f, id, &away),
+        ]
+    };
+    let before = logs(&mut f);
+
+    let window = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&window, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 5000);
+    let during = logs(&mut f);
+    f.state().exit_fullscreen_on(&output);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    let after = logs(&mut f);
+
+    assert_eq!(
+        [before, during, after],
+        [
+            [vec![120, 240], vec![120, 240], vec![120], vec![120, 240]],
+            [
+                vec![120, 240],
+                vec![120, 240, 120],
+                vec![120],
+                vec![120, 240]
+            ],
+            [
+                vec![120, 240],
+                vec![120, 240, 120, 240],
+                vec![120],
+                vec![120, 240]
+            ],
+        ]
+    );
+}
+
+/// Both views show the window, the second's resting at 200% sharpens it. A
+/// video goes fullscreen on the first, whose view rested at 100%, and the
+/// second pans away, leaving the window shown only behind the video: held
+/// while the video plays, plain once it ends.
+#[test]
+fn a_sharp_window_shown_only_behind_a_fullscreen_keeps_its_scale_until_it_ends() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let playing = add_output(&mut f, 1, 1.0);
+    let zoomed = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = window_at(&mut f, id, "app", (200, 100));
+    window_at(&mut f, id, "video", (-200, -150));
+    look_at(&mut f, &playing, (0.0, 0.0), 1.0);
+    look_at(&mut f, &zoomed, (400.0, 250.0), 2.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let video = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&video, Some(playing.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    look_at(&mut f, &zoomed, (-10_000.0, 0.0), 2.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    let during = scales(&mut f, id, &surface);
+    f.state().exit_fullscreen_on(&playing);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [during, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+/// The toggle back from home sets 150% and enters fullscreen in one action,
+/// so no settle ever sees that zoom before the fullscreen ends.
+#[test]
+fn the_home_toggle_into_a_fullscreen_at_150_percent_leaves_windows_sharp_after_it() {
+    let (mut f, output, id) = fixture(1.0);
+    let behind = centred(&mut f, id, "behind");
+    window_at(&mut f, id, "video", (-450, -250));
+    rest_at(&mut f, &output, id, 1.5);
+    let video = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&video, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    f.state().execute_action(&Action::HomeToggle);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    assert_eq!(f.state().zoom(), 1.0, "test setup bug: went home");
+    let home = scales(&mut f, id, &behind);
+
+    f.state().execute_action(&Action::HomeToggle);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    assert!(
+        f.state().is_fullscreen(),
+        "test setup bug: back in fullscreen"
+    );
+    f.state().exit_fullscreen_on(&output);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [home, scales(&mut f, id, &behind)],
+        [vec![120, 240, 120], vec![120, 240, 120, 240]]
+    );
+}
+
+#[test]
+fn a_fullscreen_entered_just_after_a_zoom_out_to_100_percent_leaves_windows_plain() {
+    let (mut f, output, id) = fixture(1.0);
+    let behind = centred(&mut f, id, "behind");
+    window_at(&mut f, id, "video", (-450, -250));
+    rest_at(&mut f, &output, id, 1.5);
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 100);
+
+    let video = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&video, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    f.state().exit_fullscreen_on(&output);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &behind), [120, 240, 120]);
+}
+
+#[test]
+fn a_reload_lowering_max_below_a_sharp_rest_tells_nothing() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 2.0);
+
+    f.state().reload_config_from_contents("");
+    // A backend drains the mode change the reload queues; the fixture has none.
+    f.state().pending_mode_changes.clear();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(f.state().zoom(), 2.0, "test setup bug: the view stays");
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+#[test]
+fn two_outputs_rest_each_on_its_own_clock() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let left = add_output(&mut f, 1, 1.0);
+    let right = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let a = centred(&mut f, id, "a");
+    let b = window_at(&mut f, id, "b", (9800, -150));
+    look_at(&mut f, &left, (0.0, 0.0), 1.0);
+    look_at(&mut f, &right, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+
+    look_at(&mut f, &left, (0.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    look_at(&mut f, &right, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 50);
+    let left_rested = [scales(&mut f, id, &a), scales(&mut f, id, &b)];
+    wait(&mut f, id, 200);
+
+    assert_eq!(
+        [
+            left_rested,
+            [scales(&mut f, id, &a), scales(&mut f, id, &b)]
+        ],
+        [
+            [vec![120, 240], vec![120]],
+            [vec![120, 240], vec![120, 240]]
+        ]
+    );
+}
+
+#[test]
+fn on_a_scale_1_output_every_rest_above_100_percent_tells_2() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+
+    rest_at(&mut f, &output, id, 1.1);
+    let at_110 = scales(&mut f, id, &surface);
+    rest_at(&mut f, &output, id, 1.5);
+    rest_at(&mut f, &output, id, 2.0);
+    let at_200 = scales(&mut f, id, &surface);
+    rest_at(&mut f, &output, id, 1.0);
+
+    assert_eq!(
+        [at_110, at_200, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn on_a_scale_2_output_rests_tell_3_up_to_150_percent_and_4_above() {
+    let (mut f, output, id) = fixture(2.0);
+    let surface = centred(&mut f, id, "app");
+
+    let logs = [1.25, 1.5, 1.75, 3.0].map(|zoom| {
+        rest_at(&mut f, &output, id, zoom);
+        scales(&mut f, id, &surface)
+    });
+
+    assert_eq!(
+        logs,
+        [
+            vec![240, 360],
+            vec![240, 360],
+            vec![240, 360, 480],
+            vec![240, 360, 480]
+        ]
+    );
+}
+
+#[test]
+fn a_fractional_output_scale_is_told_as_it_is_at_100_percent() {
+    let (mut f, output, id) = fixture(1.2);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.0);
+    let plain = scales(&mut f, id, &surface);
+    rest_at(&mut f, &output, id, 1.5);
+
+    assert_eq!(
+        [plain, scales(&mut f, id, &surface)],
+        [vec![144], vec![144, 240]]
+    );
+}
+
+#[test]
+fn a_scale_whole_on_paper_is_not_rounded_up_past_it() {
+    let (mut f, output, id) = fixture(1.5);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 4.0 / 3.0);
+
+    assert_eq!(scales(&mut f, id, &surface), [180, 240]);
+}
+
+/// A 1000 px window wants 4 at a 200% rest on a scale-2 output: 4000 px, past
+/// a 3000 px limit, so 3; under a 1500 px limit not even plain fits, and
+/// plain it is.
+#[test]
+fn the_texture_limit_lowers_the_sharp_scale_in_whole_steps_and_never_below_plain() {
+    let (mut f, output, id) = fixture(2.0);
+    let surface = window_sized(&mut f, id, "wide", (-500, -150), (1000, 300));
+    f.state().set_texture_limit(3000);
+    rest_at(&mut f, &output, id, 2.0);
+    let at_3000 = scales(&mut f, id, &surface);
+
+    f.state().set_texture_limit(1500);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [at_3000, scales(&mut f, id, &surface)],
+        [vec![240, 360], vec![240, 360, 240]]
+    );
+}
+
+/// The menu reaches 200 px past the window's right edge: counted, it would
+/// bring the window under the limit's next step down.
+#[test]
+fn a_menu_opened_on_a_window_at_the_texture_limit_changes_nothing() {
+    let (mut f, output, id) = fixture(2.0);
+    let surface = window_sized(&mut f, id, "wide", (-500, -150), (1000, 300));
+    f.state().set_texture_limit(3000);
+    rest_at(&mut f, &output, id, 2.0);
+
+    let menu = map_popup_with(
+        &mut f,
+        id,
+        &surface,
+        PopupProps {
+            size: (600, 200),
+            offset: (900, 0),
+            ..Default::default()
+        },
+    );
+    grow_popup(&mut f, id, &menu, (600, 200));
+
+    assert_eq!(scales(&mut f, id, &surface), [240, 360]);
+}
+
+#[test]
+fn before_any_backend_reports_a_limit_a_window_past_8192_px_stays_plain() {
+    let (mut f, output, id) = fixture(1.0);
+    let fits = window_sized(&mut f, id, "fits", (-2000, -150), (4000, 300));
+    let past = window_sized(&mut f, id, "past", (-2500, 200), (5000, 300));
+    rest_at(&mut f, &output, id, 2.0);
+
+    assert_eq!(
+        [scales(&mut f, id, &fits), scales(&mut f, id, &past)],
+        [vec![120, 240], vec![120]]
+    );
+}
+
+/// A backend's report is kept, never above the bound driftwm puts on its own
+/// buffers.
+#[test]
+fn a_reported_texture_limit_guards_the_sharp_scale_up_to_16384_px() {
+    let (mut f, output, id) = fixture(1.0);
+    let wide = window_sized(&mut f, id, "wide", (-4500, -150), (9000, 300));
+    let small = window_sized(&mut f, id, "small", (-1500, 200), (3000, 300));
+    f.state().set_texture_limit(i32::MAX);
+    rest_at(&mut f, &output, id, 2.0);
+    let unbounded = [scales(&mut f, id, &wide), scales(&mut f, id, &small)];
+
+    f.state().set_texture_limit(4096);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [
+            unbounded,
+            [scales(&mut f, id, &wide), scales(&mut f, id, &small)]
+        ],
+        [
+            [vec![120], vec![120, 240]],
+            [vec![120], vec![120, 240, 120]]
+        ]
+    );
+}
+
+#[test]
+fn a_zoom_out_keeps_the_sharp_scale_until_it_rests() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 2.0);
+
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let moving = scales(&mut f, id, &surface);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [moving, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_window_coming_into_view_while_the_zoom_moves_stays_plain_until_it_rests() {
+    let (mut f, output, id) = fixture(1.0);
+    centred(&mut f, id, "a");
+    let newcomer = window_at(&mut f, id, "b", (500, -150));
+    rest_at(&mut f, &output, id, 2.0);
+    assert_eq!(
+        scales(&mut f, id, &newcomer),
+        [120],
+        "test setup bug: out of the 200% view"
+    );
+
+    zoom_to(&mut f, &output, 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let moving = scales(&mut f, id, &newcomer);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [moving, scales(&mut f, id, &newcomer)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+#[test]
+fn a_zoom_in_tells_nothing_before_it_rests() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+
+    let logs = [1.2, 1.4, 1.6].map(|zoom| {
+        zoom_to(&mut f, &output, zoom);
+        f.double_roundtrip(id);
+        wait(&mut f, id, 100);
+        scales(&mut f, id, &surface)
+    });
+    wait(&mut f, id, 150);
+
+    assert_eq!(logs, [vec![120], vec![120], vec![120]]);
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+/// The window holds 2 from a scale-1 output and moves to a scale-3 one whose
+/// zoom moves: the hold keeps no scale below the output's own.
+#[test]
+fn a_held_scale_below_a_sharper_moving_outputs_own_gives_way_to_it() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let coarse = add_output(&mut f, 1, 1.0);
+    let fine = add_output(&mut f, 2, 3.0);
+    let id = f.add_client();
+    let surface = centred(&mut f, id, "app");
+    look_at(&mut f, &coarse, (0.0, 0.0), 2.0);
+    look_at(&mut f, &fine, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    look_at(&mut f, &fine, (10_000.0, 0.0), 1.2);
+    place(&mut f, "app", (9800, -150));
+    f.double_roundtrip(id);
+
+    // Both views showed it whole when it opened; the sharper output won the tie.
+    assert_eq!(scales(&mut f, id, &surface), [360, 120, 240, 360]);
+}
+
+/// Both outputs show the whole window; the second pinches in past the first's
+/// 150% and decides it, still moving.
+#[test]
+fn the_hold_never_drops_a_scale_when_a_moving_output_takes_the_window() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let first = add_output(&mut f, 1, 1.0);
+    let second = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = centred(&mut f, id, "app");
+    look_at(&mut f, &first, (0.0, 0.0), 1.5);
+    look_at(&mut f, &second, (0.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    let logs = [1.2, 1.4, 1.6, 1.8].map(|zoom| {
+        look_at(&mut f, &second, (0.0, 0.0), zoom);
+        f.double_roundtrip(id);
+        wait(&mut f, id, 100);
+        scales(&mut f, id, &surface)
+    });
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        logs,
+        [
+            vec![120, 240],
+            vec![120, 240],
+            vec![120, 240],
+            vec![120, 240]
+        ]
+    );
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+/// Sharpened to 4, panned away, the view rested at 130% (which tells 3), then
+/// pinched toward 180% back over the window: it keeps 4 throughout.
+#[test]
+fn the_hold_never_drops_a_scale_when_the_window_comes_back_into_a_moving_view() {
+    let (mut f, output, id) = fixture(2.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 2.0);
+    look_at(&mut f, &output, (10_000.0, 0.0), 2.0);
+    f.double_roundtrip(id);
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.3);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    let logs = [(1.45, 600.0), (1.6, 300.0), (1.8, 0.0)].map(|(zoom, x)| {
+        look_at(&mut f, &output, (x, 0.0), zoom);
+        f.double_roundtrip(id);
+        wait(&mut f, id, 100);
+        scales(&mut f, id, &surface)
+    });
+    wait(&mut f, id, 250);
+
+    assert_eq!(logs, [vec![240, 480], vec![240, 480], vec![240, 480]]);
+    assert_eq!(scales(&mut f, id, &surface), [240, 480]);
+}
+
+/// Mapped into a view resting at 150% on a scale-1.25 output, the window is
+/// told 2 by its first judgment and never plain; out of view when the zoom
+/// rests at 100%, it is told 1.25, the scale of the output that sharpened it.
+#[test]
+fn a_window_first_judged_at_a_sharp_rest_returns_to_its_outputs_plain_scale() {
+    let (mut f, output, id) = fixture(1.25);
+    rest_at(&mut f, &output, id, 1.5);
+    let surface = centred(&mut f, id, "app");
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    // Bound after that judgment, its scale object heard the 2 first.
+    assert_eq!(scales(&mut f, id, &surface), [240, 150]);
+}
+
+#[test]
+fn a_window_moved_to_a_2x_output_returns_to_that_outputs_plain_scale() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let one = add_output(&mut f, 1, 1.0);
+    let two = add_output(&mut f, 2, 2.0);
+    let id = f.add_client();
+    let surface = centred(&mut f, id, "app");
+    look_at(&mut f, &one, (0.0, 0.0), 1.5);
+    look_at(&mut f, &two, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    place(&mut f, "app", (9800, -150));
+    f.double_roundtrip(id);
+
+    look_at(&mut f, &one, (-20_000.0, 0.0), 1.5);
+    look_at(&mut f, &two, (20_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    let off_screen = scales(&mut f, id, &surface);
+    look_at(&mut f, &one, (-20_000.0, 0.0), 1.0);
+    look_at(&mut f, &two, (20_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    // Both views showed it whole when it opened; the sharper output won the tie.
+    assert_eq!(
+        [off_screen, scales(&mut f, id, &surface)],
+        [vec![240, 120, 240, 360], vec![240, 120, 240, 360, 240]]
+    );
+}
+
+/// Two views at 150% show the window whole, one resting, one just zoomed
+/// there: equal in screen pixels, the tie goes to the output whose rule gives
+/// the larger scale, the resting one.
+#[test]
+fn a_tie_goes_to_the_output_that_tells_the_sharper_scale() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let resting = add_output(&mut f, 1, 1.0);
+    let moving = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = window_at(&mut f, id, "app", (9800, -150));
+    look_at(&mut f, &resting, (0.0, 0.0), 1.5);
+    look_at(&mut f, &moving, (0.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    look_at(&mut f, &moving, (0.0, 0.0), 1.5);
+    place(&mut f, "app", (-200, -150));
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
+/// The window straddles a 100% output and a 150% one. A sliver on the zoomed
+/// one leaves it plain; mostly there, it is sharp.
+#[test]
+fn the_output_showing_most_of_a_window_decides_its_sharp_scale() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let plain = add_output(&mut f, 1, 1.0);
+    let zoomed = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = window_at(&mut f, id, "app", (1700, 400));
+    view(&plain, (0.0, 0.0), 1.0);
+    view(&zoomed, (2050.0, 300.0), 1.5);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let sliver = scales(&mut f, id, &surface);
+
+    view(&zoomed, (1800.0, 300.0), 1.5);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [sliver, scales(&mut f, id, &surface)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+#[test]
+fn a_subsurface_and_a_popup_of_a_sharp_window_are_told_its_scale() {
+    let (mut f, output, id) = fixture(1.0);
+    let parent = centred(&mut f, id, "app");
+    let sub = f
+        .client(id)
+        .create_subsurface(&parent, (50, 50), (100, 100));
+    f.client(id).get_fractional_scale(&sub);
+    f.double_roundtrip(id);
+    rest_at(&mut f, &output, id, 1.5);
+
+    let popup = map_popup_with(&mut f, id, &parent, PopupProps::default());
+    f.client(id).get_fractional_scale(&popup);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [
+            scales(&mut f, id, &parent),
+            scales(&mut f, id, &sub),
+            scales(&mut f, id, &popup)
+        ],
+        [vec![120, 240], vec![120, 240], vec![240]]
+    );
+}
+
+#[test]
+fn a_pinned_window_stays_plain_at_a_sharp_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    let pinned = centred(&mut f, id, "pin");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    f.state().pin_window(&window).unwrap();
+    rest_at(&mut f, &output, id, 2.0);
+
+    assert_eq!(scales(&mut f, id, &pinned), [120]);
+}
+
+#[test]
+fn a_window_out_of_view_keeps_its_sharp_scale_while_a_view_is_zoomed_in() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    let panned_away = scales(&mut f, id, &surface);
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+    let moving = scales(&mut f, id, &surface);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [panned_away, moving, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_window_out_of_view_is_told_plain_when_the_zoomed_output_is_unplugged() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let first = add_output(&mut f, 1, 1.0);
+    let second = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = window_at(&mut f, id, "app", (9800, -150));
+    look_at(&mut f, &first, (0.0, 0.0), 1.0);
+    look_at(&mut f, &second, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    f.remove_output(&second);
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &surface), [120, 240, 120]);
+}
