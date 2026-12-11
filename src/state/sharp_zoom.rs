@@ -30,10 +30,11 @@ impl OutputState {
 impl DriftWm {
     /// Look at each output's zoom at `now`, and arm a timer for the nearest
     /// rest still pending: an idle output draws no frame and an idle loop
-    /// wakes only on input, a frame or a timer. Runs before the turn's render
-    /// and membership pass, so a rest reaches the screen and clients in the
-    /// same turn. A rest that changes a factor can also change the density
-    /// title bars are drawn at.
+    /// wakes only on input, a frame or a timer. Runs before the turn's
+    /// membership pass, and on the udev loop before its render, so a rest
+    /// reaches clients and the screen in the same turn (the nested backend
+    /// redraws on its own timer). A rest that changes a factor can also
+    /// change the density title bars are drawn at.
     pub fn settle_sharp_zoom(&mut self, now: Instant) {
         let mut nearest: Option<Instant> = None;
         let mut factor_changed = false;

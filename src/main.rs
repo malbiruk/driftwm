@@ -434,9 +434,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting event loop — launch apps with: WAYLAND_DISPLAY={socket_name} <app>");
     let run_result = event_loop.run(None, &mut data, |data| {
         // Ahead of the render, so a rest that redraws the bars at a new density
-        // is drawn in this turn: the loop may sleep until the next input after
-        // it. A flight this render lands is looked at in the turn its frame
-        // wakes, and counts as moving until then.
+        // is drawn in this turn: after it the loop may sleep until the next
+        // input or the one-second heartbeat. A flight this render lands is
+        // looked at in the turn its frame wakes, and counts as moving until
+        // then.
         data.settle_sharp_zoom(std::time::Instant::now());
         backend::udev::render_if_needed(data);
         // Expire suspend / real-close marks a refused close left behind, and

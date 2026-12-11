@@ -2,7 +2,8 @@
 second, the windows it shows are told a whole-number preferred scale through
 wp_fractional_scale_v1, and their plain scale once it rests at or below 100%
 again; nothing is told while the zoom flies. A foot window's own protocol log
-shows what it was told, and when; an X11 window is held to its size."""
+shows what it was told, and when. The X bridge is told its plain scale only,
+so an X11 window keeps its size."""
 
 import re
 import shlex
@@ -20,6 +21,9 @@ X11_APP_ID = "rig-sharp-x11"
 STAMP = re.compile(r"^\[(\d\d):(\d\d):(\d\d\.\d+)\]")
 SCALE = re.compile(r"wp_fractional_scale_v1#\d+\.preferred_scale\((\d+)\)$")
 BUFFER = re.compile(r"create_buffer\(new id wl_buffer#\d+, \d+, (\d+), (\d+), ")
+# The bridge's own debug lines, for an event the compositor sent it.
+BRIDGE_TOLD = re.compile(r"\[rs\] <- wp_fractional_scale_v1@\d+\.preferred_scale, \((\d+)\)")
+SPAWNED = "spawned xwayland-satellite"
 # The protocol counts scales in 120ths.
 PLAIN, SHARP = 120, 240
 REST_DELAY = 0.25
@@ -30,6 +34,11 @@ READ_LAG = 0.05
 LATE = 0.6
 # Long enough before a rest that a frame in it would mean the loop was busy.
 QUIET = 0.15
+# A rest that changes the scale changes the density title bars are drawn at
+# too, so it draws a frame in its own turn: on screen just before the window
+# hears the rest, and so before it could have drawn anything in answer, which
+# takes it milliseconds. The trace reads the screen every millisecond.
+OWN_FRAME_BEFORE, OWN_FRAME_AFTER = 0.005, 0.002
 DAY = 86400
 
 
@@ -145,7 +154,9 @@ def test_a_rest_tells_a_window_its_sharp_scale_once_and_the_return_its_plain_sca
 def test_a_rest_reaches_an_idle_window_a_quarter_second_after_the_zoom_lands(rig):
     """Nothing wakes the loop between the landing and the rest: no input, no
     drawing client, no request. A rest left to the heartbeat would come up to
-    a second late, at a phase of its own, so the flight runs four times."""
+    a second late, at a phase of its own, so the flight runs four times. The
+    rest draws its own frame without waiting for anything else to wake the
+    loop."""
     client = ScaleLog(rig)
     delays = []
     for zoom, scale in ((2, SHARP), (1, PLAIN), (2, SHARP), (1, PLAIN)):
@@ -155,7 +166,10 @@ def test_a_rest_reaches_an_idle_window_a_quarter_second_after_the_zoom_lands(rig
         told, value = flight.scales[0]
         if value != scale:
             pytest.fail(f"zoom {zoom}: told {value}, not {scale}")
-        drawn = [round(told - t, 3) for t in flight.flips if told - QUIET < t < told]
+        assert any(-OWN_FRAME_BEFORE <= t - told <= OWN_FRAME_AFTER for t in flight.flips), \
+            f"zoom {zoom}: the rest drew no frame in its own turn"
+        drawn = [round(told - t, 3) for t in flight.flips
+                 if told - QUIET < t < told - OWN_FRAME_BEFORE]
         if drawn:
             pytest.fail(f"zoom {zoom}: frames just before the rest, so the loop was not idle "
                         f"(s before the rest): {drawn}")
@@ -171,12 +185,19 @@ def test_a_rest_reaches_an_idle_window_a_quarter_second_after_the_zoom_lands(rig
         f"a rest came {LATE} s late or more: {delays}"
 
 
+def bridge_told(rig):
+    """The scales the X bridge heard since this run spawned it, from its
+    protocol log in the compositor's journal."""
+    lines = rig.run("logs", "--grep", f"preferred_scale|{SPAWNED}", check=False).stdout.splitlines()
+    spawned = max((i for i, line in enumerate(lines) if SPAWNED in line), default=None)
+    if spawned is None:
+        raise RuntimeError("no spawn line for the X bridge in the journal")
+    return [int(m[1]) for line in lines[spawned:] if (m := BRIDGE_TOLD.search(line))]
+
+
 @pytest.mark.vm_only("the X client, dev/rig/lockprobe.py, is shared into the VM guest only")
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="told a scale of 2 at a rest above 100%, the X bridge halves the "
-                   "window's viewport and keeps its X size, so at the bridge's next commit the "
-                   "window shrinks to half its canvas size, until the zoom rests at 100% again")
-@pytest.mark.config({"xwayland": {"enabled": True}})
+# WAYLAND_DEBUG reaches the bridge, whose output goes to the compositor's journal.
+@pytest.mark.config({"xwayland": {"enabled": True}, "env": {"WAYLAND_DEBUG": "1"}})
 def test_an_x11_window_keeps_its_size_through_a_rest_at_200_percent_and_back(rig):
     rig.need("xwayland-satellite")
     log = f"/tmp/rig-sharp-x11-{time.monotonic_ns()}.log"
@@ -198,5 +219,9 @@ def test_an_x11_window_keeps_its_size_through_a_rest_at_200_percent_and_back(rig
         sizes = [rested_size(2), rested_size(1)]
     finally:
         rig.sh("pkill -f '[l]ockprobe.py'", check=False)
+    told = bridge_told(rig)
+    if not told:
+        pytest.fail("the X bridge logged no scale it was told")
+    assert told == [PLAIN] * len(told), "the X bridge was told a scale other than its plain one"
     assert sizes == [before["size"]] * 2, \
         f"the window's size at the 200% rest and back at 100%, from {before['size']}"

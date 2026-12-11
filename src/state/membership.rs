@@ -416,9 +416,10 @@ fn own_tree_side(root: Option<&WlSurface>) -> i32 {
     })
 }
 
-/// Told a scale above 1, the X bridge keeps an X window's pixel size and
-/// divides its Wayland size by it, so the window would shrink at every rest
-/// above 100%. Asked only where a sharp scale would be told: a client lookup.
+/// Told more than its output's plain scale, the X bridge keeps an X window's
+/// pixel size and divides its Wayland size by the scale, so the window would
+/// shrink at every rest above 100%. Asked only where a sharp scale would be
+/// told: a client lookup.
 fn from_x_bridge(root: Option<&WlSurface>) -> bool {
     root.and_then(|root| root.client()).is_some_and(|client| {
         client
