@@ -152,9 +152,8 @@ pub struct CanvasLayer {
     pub position: Option<driftwm::canvas::CanvasLoc>,
     pub namespace: String,
     /// The output it was created for, entered then unless it is a placeholder
-    /// (no monitor attached), which is never entered. Until the layer has a
-    /// position it is told this output's scale. Its logical size fills a
-    /// dimension the client requests as 0.
+    /// (no monitor attached). Until the layer has a position it is told this
+    /// output's scale. Its logical size fills a dimension the client requests as 0.
     pub output: Output,
     /// Last size sent in a configure; a changed request re-configures.
     pub configured_size: Option<smithay::utils::Size<i32, Logical>>,

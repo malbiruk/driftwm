@@ -34,16 +34,15 @@ use crate::state::{CanvasLayer, DriftWm};
 /// only offer the active output's scale, so a bar on any other output would
 /// render at the wrong density for its whole life. Membership never revisits a
 /// screen-anchored layer: unlike a window, it stays on its one output. A canvas
-/// layer is told the scale of the output it was created for until it has a
-/// position; from then on the membership pass tells it, as it does a window.
+/// layer is told its creation output's scale only until it has a position;
+/// membership takes over then.
 ///
 /// Called from the commit handlers rather than from `get_layer_surface`,
 /// because the client picks the order of `get_layer_surface` and
 /// `get_fractional_scale`: correcting at role creation misses the client that
-/// asks for the scale object second. A commit always follows, and
-/// `set_preferred_scale` swallows repeats. Every commit re-asserts it for a
-/// screen-anchored layer; a placed canvas layer's commits tell it nothing and
-/// the membership pass does.
+/// asks for the scale object second. A commit always follows, every commit
+/// re-asserts it for a screen-anchored layer, and `set_preferred_scale`
+/// swallows repeats.
 pub(crate) fn send_layer_preferred_scale(
     surface: &desktop::LayerSurface,
     output: &smithay::output::Output,

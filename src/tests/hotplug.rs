@@ -522,12 +522,10 @@ fn layer_asking_for_the_scale_last_still_gets_its_own_output() {
 
 /// A canvas layer created for the sharper of two outputs, while the coarser is
 /// the active one, hears only the sharper scale, once, though it binds its
-/// scale object after the role's first commit. That commit, which comes before
-/// the layer has a position, stores the creation output's scale, so the late
-/// object hears it. The membership pass after placement changes nothing: both
-/// default views show the widget whole, and the equal share goes to the sharper
-/// output, which is the creation output here. A widget created for the coarse
-/// output would hear the coarse scale and then the sharper one.
+/// scale object after the role's first commit (which stores the creation
+/// output's scale). Placement changes nothing: both views show the widget
+/// whole and the equal share goes to the sharper output. A widget created for
+/// the coarse output would hear the coarse scale, then the sharper one.
 #[test]
 fn canvas_layer_is_told_its_own_output_scale() {
     let mut f = Fixture::with_config(config(

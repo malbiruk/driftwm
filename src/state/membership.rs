@@ -60,8 +60,8 @@ fn desired_memberships(
 struct WindowOutputs(RefCell<HashMap<Output, Rectangle<i32, Logical>>>);
 
 /// The outputs a canvas layer is entered on, so a refresh walks its surface
-/// tree only for the outputs that show it and the ones that just stopped.
-/// `Output::enter` already makes a repeat silent; this saves the walk.
+/// tree only for outputs that show it or just stopped. Saves the walk;
+/// `Output::enter` already makes a repeat silent.
 struct LayerOutputs(RefCell<Vec<Output>>);
 
 impl DriftWm {
@@ -122,7 +122,6 @@ impl DriftWm {
                 }
             };
 
-            // Each overlap with the zoom it is drawn at.
             let desired: Vec<(Output, Rectangle<i32, Logical>, f64)> =
                 desired_memberships(bbox, outputs, allowed)
                     .into_iter()
@@ -194,7 +193,6 @@ impl DriftWm {
             for (output, overlap, _) in &desired {
                 layer_output_update(&cl.surface, output, Some(*overlap));
             }
-            // A leave after teardown's `leave_all` is a no-op.
             for output in entered.iter() {
                 if !desired.iter().any(|(o, ..)| o == output) {
                     layer_output_update(&cl.surface, output, None);
@@ -220,8 +218,7 @@ impl DriftWm {
 /// The output whose scale a window or canvas layer is told: the one that shows
 /// most of it, counted in screen pixels (each overlap times the square of the
 /// zoom it is drawn at). Counted on the canvas, an output zoomed out to an
-/// overview, which shows every window whole as a thumbnail, would win the
-/// window from the output showing most of it at full size.
+/// overview would win a window from the output showing most of it at full size.
 ///
 /// Neither is bound to one viewport — it can straddle several outputs at once,
 /// and panning carries it between them with no client-visible event — so
@@ -283,10 +280,8 @@ fn layer_output_update(
 }
 
 /// Leave every output for a canvas layer's surface tree and popups, for a role
-/// destroyed under a surface that lives on: the list of outputs it was entered
-/// on dies with the role. `Output::leave` is a no-op where nothing was entered.
-/// A dead surface (the client is gone) is skipped: its tree can no longer be
-/// walked, and the client has nothing left to tell.
+/// destroyed under a surface that lives on: the enter record dies with the role.
+/// A dead surface is skipped: its tree can no longer be walked.
 pub(crate) fn send_layer_output_leaves<'a>(
     layer: &LayerSurface,
     outputs: impl IntoIterator<Item = &'a Output>,
