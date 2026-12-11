@@ -28,6 +28,8 @@ use crate::state::{
 };
 use crate::surface_tree::focus_belongs_to_toplevel;
 
+use super::fence::frame_of;
+
 /// What a toplevel gathers before its placement pass. `pending_fit` /
 /// `pending_fullscreen` stay outside it: they keep queueing while a deferred
 /// adopt hides the window, after the entry is gone.
@@ -470,6 +472,7 @@ impl DriftWm {
     ) -> CanvasSpawn {
         let mut at_cursor = false;
         let mut behind_fullscreen = false;
+        let frame = frame_of(chrome, size);
         let pos = if let Some(rule) = rule
             && let Some((x, y)) = rule.position
         {
@@ -479,11 +482,18 @@ impl DriftWm {
             && let Some(parent_loc) = self.stage.position_of(&parent_win)
         {
             let parent_size = parent_win.geometry().size;
-            parent_loc
+            let pos = parent_loc
                 + Point::from((
                     parent_size.w / 2 - size.w / 2,
                     parent_size.h / 2 - size.h / 2,
-                ))
+                ));
+            // A dialog opens on its window, even one left outside the canvas.
+            let parent_frame = frame_of(self.element_chrome(&parent_win), parent_size);
+            if self.frame_fits(parent_loc, parent_frame) {
+                self.fenced_new(pos, frame)
+            } else {
+                pos
+            }
         } else {
             // Fullscreen takes precedence over the auto/cursor/
             // center placement handled here: a new window must
@@ -511,12 +521,16 @@ impl DriftWm {
                 .or(cursor_pos)
                 .or(auto_pos)
                 .unwrap_or_else(|| self.center_placement_pos(size, chrome));
+            // Inside before the cascade, which walks only through spots inside:
+            // fenced after it instead, a seed far out would land on the window
+            // the last one like it was pulled in onto.
+            let placed = self.fenced_new(placed, frame);
             if behind_fullscreen {
                 // Already anchored to the fullscreen window's
                 // saved home; cascade would only fight that.
                 placed
             } else {
-                self.cascade_position(placed, window)
+                self.cascade_position(placed, window, frame)
             }
         };
         CanvasSpawn {

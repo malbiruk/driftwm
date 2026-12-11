@@ -15,6 +15,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use super::{DriftWm, PendingRecenter, StageWindow};
 use driftwm::canvas::CanvasLoc;
+use driftwm::window_ext::WindowExt;
 
 impl DriftWm {
     /// Discard a recenter this window still owes from a fullscreen/fit/fill
@@ -55,13 +56,16 @@ impl DriftWm {
     /// The re-aimed entry keeps gating `reflow_grown_snapped_window` until that
     /// commit lands, the cost [`Self::drop_owed_recenter`] describes; a client
     /// that never resizes holds it only until unmap clears it.
+    ///
+    /// The fence may stop the window short of the point; the rule point it
+    /// reached is returned, and the settle aims there.
     pub(crate) fn map_window_to_rule_point(
         &mut self,
         window: &Window,
         x: i64,
         y: i64,
         activate: bool,
-    ) {
+    ) -> (i64, i64) {
         // Moving re-anchors the window, invalidating any fill restore point.
         self.stage.clear_fill(window);
 
@@ -78,19 +82,27 @@ impl DriftWm {
             window.geometry().size
         };
         let chrome = self.element_chrome(window);
-        self.map_window(
-            window.clone(),
-            driftwm::canvas::rule_to_content(x, y, size, chrome),
-            activate,
-        );
+        // A fixed widget goes wherever it is told: no hand can move it back.
+        let cur = self
+            .stage
+            .position_of(window)
+            .filter(|_| !window.widget_is_immovable());
+        let (loc, applied) = self.fenced_rule_point(cur, (x, y), size, chrome);
+        self.map_window(window.clone(), loc, activate);
 
         if let Some(surface) = owed {
-            // The rule point is the visual center outright — only the Y-up flip.
-            let center = Point::from((x as f64, -(y as f64)));
+            // The rule point is the visual center outright — only the Y-up flip
+            // — unless the fence stopped the window short of it.
+            let center = if loc == driftwm::canvas::rule_to_content(x, y, size, chrome) {
+                Point::from((x as f64, -(y as f64)))
+            } else {
+                super::visual_frame_center(loc, size, f64::from(chrome.bar))
+            };
             if let Some(pending) = self.pending_recenter.get_mut(&surface.id()) {
                 pending.target_center = center;
             }
         }
+        applied
     }
 
     /// Place `window` where its fullscreen, fit or fill exit restores it, and

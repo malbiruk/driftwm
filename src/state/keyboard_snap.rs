@@ -71,7 +71,7 @@ impl DriftWm {
                 }
             }
         };
-        self.keyboard_move_element(&element, loc, new_loc);
+        let new_loc = self.keyboard_move_element(&element, loc, new_loc);
 
         // Judged where a flight still under way lands, not at its current
         // frame: a pan heading for the previous stop would leave this one.
@@ -97,19 +97,23 @@ impl DriftWm {
         }
     }
 
-    /// Move `element` from `from` to `to`, re-anchoring it: its fill restore
-    /// point and any owed recenter go stale, and its position is session state.
+    /// Move `element` from `from` toward `to`, as far as the fence lets it, and
+    /// return where it went. Re-anchors it: its fill restore point and any owed
+    /// recenter go stale, and its position is session state.
     pub(crate) fn keyboard_move_element(
         &mut self,
         element: &StageWindow,
         from: CanvasLoc,
         to: CanvasLoc,
-    ) {
+    ) -> CanvasLoc {
+        let frame = self.element_frame(element, self.placed_element_size(element));
+        let to = self.fenced(from, to, frame);
         self.stage.clear_fill(element);
         self.drop_owed_recenter(element);
         self.map_window(element.clone(), to, false);
         self.animate_element_move_from(element, from, None);
         self.session_store_mark_dirty();
+        to
     }
 
     /// The canvas px that `step` screen px cover for `element`, keeping the

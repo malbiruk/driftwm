@@ -812,8 +812,9 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
                     let (x, y) = driftwm::canvas::content_to_rule(loc, size, chrome);
                     Ok(Response::Position { x, y })
                 }
-                Some((x, y)) => {
-                    let loc = driftwm::canvas::rule_to_content(x, y, size, chrome);
+                Some(to) => {
+                    let cur = state.stage.position_of(&element);
+                    let (loc, (x, y)) = state.fenced_rule_point(cur, to, size, chrome);
                     state.stage.set_position(&element, loc);
                     // A stand-in's canvas position is durable — coalesce the
                     // write like a pointer/touch drag does.
@@ -857,7 +858,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             // Activating is only consistent when the target already holds
             // focus; a selector can reach any window. Widgets never activate.
             let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
-            state.map_window_to_rule_point(&window, x, y, activate);
+            let (x, y) = state.map_window_to_rule_point(&window, x, y, activate);
             // The restack bumps the blur geometry generation, which frosted
             // windows over the widget's old and new rect sample.
             if window.is_widget() {

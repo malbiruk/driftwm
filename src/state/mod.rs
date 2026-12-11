@@ -15,6 +15,7 @@ mod cluster_snapshot;
 mod cursor;
 mod edge_pan;
 mod errors;
+mod fence;
 pub mod fill;
 pub mod fit;
 mod focus;

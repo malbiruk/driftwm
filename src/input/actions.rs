@@ -476,8 +476,9 @@ impl DriftWm {
                         // No live client — move the focused suspended stand-in in
                         // place, the durable path `msg move` uses for a stand-in.
                         let element = StageWindow::Suspended(s.clone());
-                        let loc =
-                            canvas::rule_to_content(rx, ry, s.size.get(), self.suspended_chrome());
+                        let cur = self.stage.position_of(&element);
+                        let chrome = self.suspended_chrome();
+                        let (loc, _) = self.fenced_rule_point(cur, (rx, ry), s.size.get(), chrome);
                         self.stage.set_position(&element, loc);
                         self.session_store_mark_dirty();
                     }
@@ -681,6 +682,12 @@ impl DriftWm {
                     center_x - geo.size.w as f64 / 2.0,
                     center_y - geo.size.h as f64 / 2.0,
                 )));
+                // A target view that lies outside the canvas gets the window on
+                // the nearest point inside, which that output may not show.
+                let new_loc = match self.stage.position_of(&element) {
+                    Some(cur) => self.fenced(cur, new_loc, self.element_frame(&element, geo.size)),
+                    None => new_loc,
+                };
                 // Relocating to another output re-anchors the element,
                 // invalidating any fill restore point.
                 self.stage.clear_fill(&element);

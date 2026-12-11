@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
 use smithay::desktop::Window;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, Chrome};
 
+use super::fence::frame_of;
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
 
 impl DriftWm {
@@ -246,7 +247,7 @@ impl DriftWm {
         let vc_screen = self.usable_center_screen();
         let vc = (camera.x + vc_screen.x / zoom, camera.y + vc_screen.y / zoom);
 
-        let pos = driftwm::layout::auto_placement::place_auto(
+        let pos = driftwm::layout::auto_placement::place_auto_within(
             &rects,
             anchor_idx,
             &eligible,
@@ -254,11 +255,19 @@ impl DriftWm {
             new_h_f,
             vc,
             self.config.snap_gap,
+            |pos| self.slot_fits(pos, new_size, chrome),
         )?;
 
         // place_auto returns frame top-left (outside border, above title bar);
         // shift inward to content top-left.
         Some(chrome.content_loc(CanvasLoc::rounded(Point::from(pos))))
+    }
+
+    /// Whether a frame whose top-left the slot search offers at `pos` lies
+    /// inside the fence.
+    fn slot_fits(&self, pos: (f64, f64), size: Size<i32, Logical>, chrome: Chrome) -> bool {
+        let loc = chrome.content_loc(CanvasLoc::rounded(Point::from(pos)));
+        self.frame_fits(loc, frame_of(chrome, size))
     }
 
     /// Placement for a new window that would otherwise land on top of a
@@ -347,7 +356,7 @@ impl DriftWm {
             anchor_rect.y + anchor_rect.h / 2.0,
         );
 
-        if let Some(pos) = driftwm::layout::auto_placement::place_auto(
+        if let Some(pos) = driftwm::layout::auto_placement::place_auto_within(
             &rects,
             0,
             &eligible,
@@ -355,6 +364,7 @@ impl DriftWm {
             new_h_f,
             vc,
             self.config.snap_gap,
+            |pos| self.slot_fits(pos, new_size, chrome),
         ) {
             return Some(chrome.content_loc(CanvasLoc::rounded(Point::from(pos))));
         }
@@ -366,9 +376,19 @@ impl DriftWm {
     }
 
     /// Walk a spawn position in title-bar-sized diagonal steps until it
-    /// doesn't sit on top of an existing window.
-    pub fn cascade_position(&self, mut pos: CanvasLoc, skip: &Window) -> CanvasLoc {
+    /// doesn't sit on top of an existing window. Under a fence a step that
+    /// would carry `frame` out turns back on that axis, and the walk stops
+    /// where it comes round to a spot and heading it already took: no spot
+    /// within reach is free.
+    pub fn cascade_position(
+        &self,
+        mut pos: CanvasLoc,
+        skip: &Window,
+        frame: Rectangle<f64, Logical>,
+    ) -> CanvasLoc {
         let step = self.config.decorations.title_bar_height;
+        let mut heading = Point::<i32, Logical>::from((step, step));
+        let mut walked = Vec::new();
         loop {
             let dominated = self.stage.windows().any(|w| {
                 w != skip
@@ -376,13 +396,37 @@ impl DriftWm {
                         (loc.x() - pos.x()).abs() <= 2.0 && (loc.y() - pos.y()).abs() <= 2.0
                     })
             });
+            if !dominated {
+                break pos;
+            }
+            if self.fence_rect().is_some() {
+                heading = self.turn_at_fence(pos, heading, frame);
+                if walked.contains(&(pos, heading)) {
+                    break pos;
+                }
+                walked.push((pos, heading));
+            }
             // Far out a step can be finer than the float grid and leave the
             // position where it was; walking on would never get anywhere.
-            let next = pos + Point::from((step, step));
-            if !dominated || next == pos {
+            let next = pos + heading;
+            if next == pos {
                 break pos;
             }
             pos = next;
         }
+    }
+
+    /// `heading`, reversed on each axis where a step from `pos` would carry
+    /// `frame` out of the fence, and stopped on one where neither way fits.
+    fn turn_at_fence(
+        &self,
+        pos: CanvasLoc,
+        heading: Point<i32, Logical>,
+        frame: Rectangle<f64, Logical>,
+    ) -> Point<i32, Logical> {
+        let fits = |step: (i32, i32)| self.frame_fits(pos + Point::from(step), frame);
+        let x = [heading.x, -heading.x].into_iter().find(|&x| fits((x, 0)));
+        let y = [heading.y, -heading.y].into_iter().find(|&y| fits((0, y)));
+        Point::from((x.unwrap_or(0), y.unwrap_or(0)))
     }
 }
