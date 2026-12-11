@@ -3304,13 +3304,16 @@ fn a_resize_bake_carries_one_texel_per_drawn_pixel() {
 fn a_close_bake_never_rasterizes_below_logical_resolution() {
     let mut f = Fixture::new();
     let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
     reset_view(&mut f);
     let rect = Rectangle::new(Point::from((100, 100)), Size::from((400, 300))).to_f64();
 
     f.state().with_output_state(|os| os.zoom = 0.5);
     f.state().update_output_from_camera();
     assert_eq!(
-        f.state().flatten_scale_for_canvas_rect(rect),
+        f.state().flatten_scale_for_canvas_rect(&window, rect),
         1.0,
         "zoomed out, the floor holds the bake at logical resolution"
     );
@@ -3324,7 +3327,7 @@ fn a_close_bake_never_rasterizes_below_logical_resolution() {
     f.state().with_output_state(|os| os.zoom = 1.0);
     f.state().update_output_from_camera();
     assert_eq!(
-        f.state().flatten_scale_for_canvas_rect(rect),
+        f.state().flatten_scale_for_canvas_rect(&window, rect),
         2.0,
         "above the floor the rect's render scale is used as-is"
     );
@@ -3332,7 +3335,7 @@ fn a_close_bake_never_rasterizes_below_logical_resolution() {
     let off_screen =
         Rectangle::new(Point::from((100_000, 100_000)), Size::from((400, 300))).to_f64();
     assert_eq!(
-        f.state().flatten_scale_for_canvas_rect(off_screen),
+        f.state().flatten_scale_for_canvas_rect(&window, off_screen),
         1.0,
         "a rect no output shows falls back to the same floor"
     );

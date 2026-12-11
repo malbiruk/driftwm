@@ -22,6 +22,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use smithay::output::Output;
 
+use super::membership::held_sharp_scale;
 use super::window_animation::{
     AnimSpace, AnimatedVisual, ContentPolicy, FrozenPicture, FullscreenCover, GeometryRole,
     MIN_ANIMATED_RESIZE,
@@ -39,9 +40,11 @@ struct RectScales {
 
 impl RectScales {
     /// The drawn scale, but no finer than a client's buffer: above zoom 1 the
-    /// extra texels of a bake would only repeat the ones it has.
-    fn capped(self) -> f64 {
-        self.drawn.min(self.output)
+    /// extra texels of a bake would only repeat the ones it has. A window told
+    /// a `sharp` scale was asked for a buffer that fine.
+    fn capped(self, sharp: Option<f64>) -> f64 {
+        let buffer = sharp.map_or(self.output, |sharp| sharp.max(self.output));
+        self.drawn.min(buffer)
     }
 }
 
@@ -1087,10 +1090,11 @@ impl DriftWm {
     /// zoomed-out bake by `1 / (output_scale · zoom)`.
     ///
     /// Magnified, that many texels would hold no more detail than the client's
-    /// buffer has, so the bake is capped at the output scale, times the stretch
-    /// where the frozen rect is larger than the picture. A fullscreen entry's
-    /// frozen rect is the window's size at the zoom it left: that zoom
-    /// magnified the picture without stretching it, so it comes off first.
+    /// buffer has, so the bake is capped at the output scale, or the sharp
+    /// scale the window holds, times the stretch where the frozen rect is
+    /// larger than the picture. A fullscreen entry's frozen rect is the
+    /// window's size at the zoom it left: that zoom magnified the picture
+    /// without stretching it, so it comes off first.
     pub(crate) fn resize_bake_scale(
         &self,
         window: &Window,
@@ -1107,8 +1111,9 @@ impl DriftWm {
             }
             None => {
                 let stage_pos = self.stage.position_of(window).unwrap_or_default();
+                let sharp = held_sharp_scale(window);
                 self.canvas_rect_scales(CanvasRect::new(stage_pos, captured).to_f64())
-                    .map_or((1.0, 1.0), |s| (s.drawn, s.capped()))
+                    .map_or((1.0, 1.0), |s| (s.drawn, s.capped(sharp)))
             }
         };
         let stretch = self
@@ -1204,12 +1209,18 @@ impl DriftWm {
             })
     }
 
-    /// Rasterization scale for a closing window's bake: the rect's capped render
-    /// scale, never below 1.0, so a zoomed-out close still bakes at full logical
-    /// resolution (as does a rect no output currently shows).
-    pub(crate) fn flatten_scale_for_canvas_rect(&self, rect: Rectangle<f64, Logical>) -> f64 {
+    /// Rasterization scale for the bake of `window` closing at canvas `rect`:
+    /// the rect's capped render scale, never below 1.0, so a zoomed-out close
+    /// still bakes at full logical resolution (as does a rect no output
+    /// currently shows).
+    pub(crate) fn flatten_scale_for_canvas_rect(
+        &self,
+        window: &Window,
+        rect: Rectangle<f64, Logical>,
+    ) -> f64 {
+        let sharp = held_sharp_scale(window);
         self.canvas_rect_scales(rect)
-            .map_or(1.0, |scales| scales.capped().max(1.0))
+            .map_or(1.0, |scales| scales.capped(sharp).max(1.0))
     }
 
     /// Flatten the captured content of a closing window into a queued snapshot
@@ -1380,8 +1391,10 @@ impl DriftWm {
         } else {
             let stage_pos = self.stage.position_of(window).unwrap_or_default();
             let window_origin = (stage_pos - geom_loc).to_f64();
-            let flatten_scale =
-                self.flatten_scale_for_canvas_rect(CanvasRect::new(stage_pos, geom_size).to_f64());
+            let flatten_scale = self.flatten_scale_for_canvas_rect(
+                window,
+                CanvasRect::new(stage_pos, geom_size).to_f64(),
+            );
             crate::render::snapshot_canvas(
                 backend.renderer(),
                 &px,

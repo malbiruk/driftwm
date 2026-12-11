@@ -276,6 +276,12 @@ type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 #[derive(Default)]
 struct SharpHeld(Cell<Option<(f64, f64)>>);
 
+/// The sharp scale `window` holds, if any.
+pub(crate) fn held_sharp_scale(window: &Window) -> Option<f64> {
+    let record = window.user_data().get::<SharpHeld>()?;
+    record.0.get().map(|(scale, _)| scale)
+}
+
 fn plain_scale(candidate: &Candidate) -> f64 {
     candidate.output.current_scale().fractional_scale()
 }

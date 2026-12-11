@@ -34,7 +34,7 @@ use crate::state::{NavZoom, output_logical_size};
 const MAX_4: &str = "[zoom]\nmax = 4\n";
 
 /// `max = 4`, one output of 1920 x 1080 logical px at `scale`, and a client.
-fn fixture(scale: f64) -> (Fixture, Output, ClientId) {
+pub(super) fn fixture(scale: f64) -> (Fixture, Output, ClientId) {
     let mut f = Fixture::with_config(config(MAX_4));
     let output = add_output(&mut f, 1, scale);
     let id = f.add_client();
@@ -50,13 +50,13 @@ fn add_output(f: &mut Fixture, n: u8, scale: f64) -> Output {
     f.add_output_scaled(n, mode, scale)
 }
 
-fn place(f: &mut Fixture, app_id: &str, at: (i32, i32)) {
+pub(super) fn place(f: &mut Fixture, app_id: &str, at: (i32, i32)) {
     let window = window_by_app_id(f, app_id).unwrap();
     f.state().map_window(window, at, false);
 }
 
 /// A window of `size` with its top-left at canvas `at`, its scale object bound.
-fn window_sized(
+pub(super) fn window_sized(
     f: &mut Fixture,
     id: ClientId,
     app_id: &str,
@@ -77,7 +77,7 @@ fn window_at(f: &mut Fixture, id: ClientId, app_id: &str, at: (i32, i32)) -> WlS
 
 /// A 400 x 300 window centred on the canvas origin, in view at every zoom the
 /// scenarios use.
-fn centred(f: &mut Fixture, id: ClientId, app_id: &str) -> WlSurface {
+pub(super) fn centred(f: &mut Fixture, id: ClientId, app_id: &str) -> WlSurface {
     window_at(f, id, app_id, (-200, -150))
 }
 
@@ -93,7 +93,7 @@ fn look_at(f: &mut Fixture, output: &Output, centre: (f64, f64), zoom: f64) {
     f.state().update_output_from_camera();
 }
 
-fn zoom_to(f: &mut Fixture, output: &Output, zoom: f64) {
+pub(super) fn zoom_to(f: &mut Fixture, output: &Output, zoom: f64) {
     look_at(f, output, (0.0, 0.0), zoom);
 }
 
@@ -104,7 +104,7 @@ fn wait(f: &mut Fixture, id: ClientId, ms: u64) {
 }
 
 /// Zoom `output` about the canvas origin and let it rest there.
-fn rest_at(f: &mut Fixture, output: &Output, id: ClientId, zoom: f64) {
+pub(super) fn rest_at(f: &mut Fixture, output: &Output, id: ClientId, zoom: f64) {
     zoom_to(f, output, zoom);
     f.double_roundtrip(id);
     wait(f, id, 250);
@@ -117,7 +117,7 @@ fn land(f: &mut Fixture, id: ClientId) {
     f.double_roundtrip(id);
 }
 
-fn scales(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<u32> {
+pub(super) fn scales(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<u32> {
     f.client(id).preferred_scales_for(surface)
 }
 
