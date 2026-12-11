@@ -387,6 +387,57 @@ fn window_shown_on_a_sharper_output_is_told_the_new_scale() {
     );
 }
 
+/// Both outputs show the window (viewports coincide, the sharp one registered
+/// first), while the coarse one is the active output.
+fn sharp_output_shows_the_window_coarse_one_is_active(f: &mut Fixture) {
+    f.add_output_scaled(1, (2880, 1800), 2.0);
+    let coarse = f.add_output_scaled(2, (1920, 1080), 1.0);
+    f.state().focused_output = Some(coarse);
+}
+
+/// A client that asks for its `wp_fractional_scale_v1` object after the
+/// compositor has stored the window's scale hears that scale once, not the
+/// active output's guess wedged between two copies of it.
+#[test]
+fn late_fractional_scale_object_hears_only_the_scale_of_the_output_showing_the_window() {
+    let mut f = Fixture::new();
+    sharp_output_shows_the_window_coarse_one_is_active(&mut f);
+    let id = f.add_client();
+
+    let surface = map_window(&mut f, id, "app", (400, 300));
+    f.client(id).get_fractional_scale(&surface);
+    f.double_roundtrip(id);
+
+    assert_eq!(f.client(id).preferred_scales_for(&surface), vec![240]);
+}
+
+/// With nothing stored yet, the object starts from the active output's scale
+/// and is corrected to the showing output's once the window is placed.
+#[test]
+fn scale_object_bound_before_the_first_commit_hears_the_active_output_then_the_showing_one() {
+    let mut f = Fixture::new();
+    sharp_output_shows_the_window_coarse_one_is_active(&mut f);
+    let id = f.add_client();
+
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id("app");
+    f.client(id).get_fractional_scale(&surface);
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(f.client(id).preferred_scales_for(&surface), vec![120, 240]);
+}
+
 /// A layer surface is told the scale of the output it is anchored to even when
 /// it asks for its `wp_fractional_scale_v1` object *after* taking the
 /// layer-shell role. The client picks that order, and the creation-time event
