@@ -1482,8 +1482,85 @@ fn a_2x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_at_an_odd_position()
 
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_3x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output() {
+    assert_sharp_window_has_no_gap(1.5, 1.5, 3, (-100, -80));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_3x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output_at_an_odd_position() {
     assert_sharp_window_has_no_gap(1.5, 1.5, 3, (-101, -81));
+}
+
+/// The client commits the buffer a client drawing at `scale` gets for `size`,
+/// rounded half up as the fractional-scale protocol rounds it, whatever scale
+/// it was told. Bar-coloured, but for the far column and row past a half-px
+/// size, which it leaves blank as a real client does.
+fn draw_plain_buffer(
+    scene: &mut Scene,
+    id: ClientId,
+    surface: &WlSurface,
+    size: (u16, u16),
+    scale: f64,
+) {
+    let extent = |n: u16| f64::from(n) * scale;
+    let texels = (extent(size.0).round() as i32, extent(size.1).round() as i32);
+    let painted = |n: u16| (extent(n) - 0.5 - 1e-3).ceil() as i32;
+    let (painted_w, painted_h) = (painted(size.0), painted(size.1));
+    let mut pixels = bar_coloured(texels.0, texels.1);
+    for y in 0..texels.1 {
+        for x in 0..texels.0 {
+            if x >= painted_w || y >= painted_h {
+                let i = ((y * texels.0 + x) * 4) as usize;
+                pixels[i..i + 4].fill(0);
+            }
+        }
+    }
+    let window = scene.f.client(id).window(surface);
+    window.attach_shm_buffer(texels, &pixels);
+    window.commit();
+    scene.f.double_roundtrip(id);
+}
+
+/// As [`assert_sharp_window_has_no_gap`], for a client that draws at the
+/// output's own scale.
+fn assert_plain_window_has_no_gap(scale: f64, zoom: f64, at: (i32, i32)) {
+    let _gl = gl::lock();
+    let size = (215, 161);
+    let Some((mut scene, id, surface)) = sharp_scene(&sharp_titled_toml(), scale, zoom, at, size)
+    else {
+        return;
+    };
+    draw_plain_buffer(&mut scene, id, &surface, size, scale);
+
+    assert_ring_and_bar_meet_the_body(&scene.frame());
+}
+
+/// At 100% the clip cuts the blank texels away, so whatever the zoomed scenes
+/// below show of them is the zoom's doing.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_plain_buffer_meets_its_ring_and_bar_at_100_percent_on_a_1_5x_output() {
+    assert_plain_window_has_no_gap(1.5, 1.0, (-100, -80));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_plain_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output() {
+    assert_plain_window_has_no_gap(1.5, 1.5, (-100, -80));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_plain_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output_at_an_odd_position()
+{
+    assert_plain_window_has_no_gap(1.5, 1.5, (-101, -81));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_plain_buffer_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1_5x_output() {
+    assert_plain_window_has_no_gap(1.5, 0.8, (-100, -80));
 }
 
 /// The pixels of the content span on the frame's middle row: every pixel from
