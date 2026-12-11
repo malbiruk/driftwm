@@ -51,7 +51,11 @@ pub(super) fn build_canvas_edge_elements(
             ))
         })
     };
-    let line = (0..4).filter_map(|i| element(i, line_color)).collect();
+    let line = if outline.opacity > 0.0 {
+        (0..4).filter_map(|i| element(i, line_color)).collect()
+    } else {
+        Vec::new()
+    };
     let void = if void {
         (4..PIECES)
             .filter_map(|i| element(i, Color32F::BLACK))

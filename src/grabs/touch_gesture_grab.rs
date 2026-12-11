@@ -430,7 +430,12 @@ impl TouchGestureGrab {
         }
         let camera_after = output_state(&self.output).camera;
         let anchor_canvas = screen_to_canvas(ScreenPos(anchor), camera_after, zoom).0;
-        let new_camera = canvas::zoom_anchor_camera(anchor_canvas, anchor, new_zoom);
+        let new_camera = data.hand_camera_on(
+            &self.output,
+            (camera_after, zoom),
+            canvas::zoom_anchor_camera(anchor_canvas, anchor, new_zoom),
+            new_zoom,
+        );
         {
             let mut os = output_state(&self.output);
             os.camera = new_camera;

@@ -3,8 +3,8 @@ use std::time::Instant;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use driftwm::canvas::{Chrome, is_finite_point};
-use driftwm::config::FocusPlacement;
+use driftwm::canvas::{CanvasBounds, Chrome, inward, is_finite_point};
+use driftwm::config::{CanvasSize, FocusPlacement};
 use driftwm::stage::StageElement;
 
 use super::{DriftWm, OutputState, StageWindow, output_logical_size, output_state};
@@ -277,6 +277,58 @@ impl DriftWm {
             screen: anchor_screen,
         });
         os.zoom_target = Some(zoom);
+    }
+
+    /// The rect hand-driven camera motion keeps the view's centre on, if the
+    /// canvas has one.
+    pub(crate) fn canvas_rect(&self) -> Option<CanvasBounds> {
+        match self.config.canvas_size {
+            CanvasSize::Fixed(rect) => Some(rect),
+            CanvasSize::Infinite | CanvasSize::Windows => None,
+        }
+    }
+
+    /// [`Self::hand_camera_on`] for the active output; `want` with none.
+    pub(crate) fn hand_camera(
+        &self,
+        from: (Point<f64, Logical>, f64),
+        want: Point<f64, Logical>,
+        zoom: f64,
+    ) -> Point<f64, Logical> {
+        match self.active_output() {
+            Some(output) => self.hand_camera_on(&output, from, want, zoom),
+            None => want,
+        }
+    }
+
+    /// The camera at `zoom` a hand may move `output`'s view to, asked for as
+    /// `want` from the view `from` (camera, zoom): the usable area's centre held
+    /// on the canvas rect by the inward rule. `want` itself with no rect.
+    pub(crate) fn hand_camera_on(
+        &self,
+        output: &Output,
+        from: (Point<f64, Logical>, f64),
+        want: Point<f64, Logical>,
+        zoom: f64,
+    ) -> Point<f64, Logical> {
+        let Some(rect) = self.canvas_rect() else {
+            return want;
+        };
+        let u = self.usable_center_screen_on(output);
+        let (cur, from_zoom) = from;
+        let axis = |lo: f64, hi: f64, u: f64, cur: f64, want: f64| {
+            let shift = u / zoom;
+            // Re-expressed as the camera that keeps `from`'s centre at `zoom`:
+            // compared as it is, a camera at another zoom reads as outside
+            // whenever the view zooms out at a wall, and the rule lets each
+            // event walk the centre out. Exactly `cur` when the zoom holds.
+            let cur = cur + (u / from_zoom - shift);
+            inward(lo - shift, hi - shift, cur, want)
+        };
+        Point::from((
+            axis(rect.left, rect.right, u.x, cur.x, want.x),
+            axis(rect.top, rect.bottom, u.y, cur.y, want.y),
+        ))
     }
 
     /// The active output's camera and zoom once its camera/zoom flight lands

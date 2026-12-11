@@ -269,7 +269,10 @@ impl DriftWm {
                     Point::from((ux * step, uy * step));
                 // Repeated key actions extend the destination instead of
                 // restarting from the partially animated camera position.
-                let target = self.camera_target().unwrap_or_else(|| self.camera()) + delta;
+                let from = self.camera_target().unwrap_or_else(|| self.camera());
+                // Judged from the destination, so only the key's own step is
+                // ever cut, never where a navigation was going.
+                let target = self.hand_camera((from, zoom), from + delta, zoom);
                 self.set_camera_target(Some(target));
             }
             Action::CenterWindow => self.center_window(),

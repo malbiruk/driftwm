@@ -25,7 +25,9 @@ use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
     PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
-use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
+use driftwm::canvas::{
+    CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas, zoom_anchor_camera,
+};
 use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
 use driftwm::window_ext::WindowExt;
 use smithay::reexports::wayland_server::Resource;
@@ -2119,12 +2121,28 @@ impl DriftWm {
 
                         if target_zoom != base_zoom {
                             self.user_moved_camera();
-                            let screen_pos =
-                                canvas_to_screen(CanvasPos(pos), self.camera(), cur_zoom).0;
+                            let camera = self.camera();
+                            let screen_pos = canvas_to_screen(CanvasPos(pos), camera, cur_zoom).0;
+                            // The rule judges where the flight lands, from the
+                            // live view and from where a flight in the air was
+                            // heading: a zoom in toward a wall overshoots it on
+                            // the way, and notches judged from the live view
+                            // alone would land out by the overshoot. The anchor
+                            // moved by the cut moves the landing by as much.
+                            let landing = zoom_anchor_camera(pos, screen_pos, target_zoom);
+                            let heading = self.landing_view();
+                            let allowed =
+                                self.hand_camera((camera, cur_zoom), landing, target_zoom);
+                            let allowed = self.hand_camera(heading, allowed, target_zoom);
+                            let anchor = if allowed == landing {
+                                pos
+                            } else {
+                                pos + (allowed - landing)
+                            };
                             self.with_output_state(|os| {
                                 os.zoom_target = Some(target_zoom);
                                 os.zoom_animation_anchor = Some(ZoomAnimationAnchor {
-                                    canvas: pos,
+                                    canvas: anchor,
                                     screen: screen_pos,
                                 });
                                 os.camera_target = None;

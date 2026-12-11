@@ -12,7 +12,7 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use driftwm::canvas::{self, CanvasPos, canvas_to_screen};
+use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
 use driftwm::config::{
     BindingContext, ContinuousAction, GestureConfigEntry, GestureTrigger, ThresholdAction,
 };
@@ -138,21 +138,23 @@ impl DriftWm {
                     let pointer = self.seat.get_pointer().unwrap();
                     let pos = pointer.current_location();
                     let screen_pos = canvas_to_screen(CanvasPos(pos), cur_camera, cur_zoom).0;
+                    let (camera, pointer_to) =
+                        self.pinch_view(pos, screen_pos, (cur_camera, cur_zoom), new_zoom);
 
                     if let Some(ref output) = self.gesture_output {
                         let mut os = crate::state::output_state(output);
                         os.overview_return = None;
-                        os.camera = canvas::zoom_anchor_camera(pos, screen_pos, new_zoom);
+                        os.camera = camera;
                         os.zoom = new_zoom;
                         drop(os);
                     } else {
                         self.set_overview_return(None);
-                        self.set_camera(canvas::zoom_anchor_camera(pos, screen_pos, new_zoom));
+                        self.set_camera(camera);
                         self.set_zoom(new_zoom);
                     }
                     self.update_output_from_camera();
 
-                    self.warp_pointer(pos);
+                    self.warp_pointer(pointer_to);
                 }
             }
             GestureState::PinchForward => {
@@ -209,17 +211,19 @@ impl DriftWm {
                     let pointer = self.seat.get_pointer().unwrap();
                     let pos = pointer.current_location();
                     let screen_pos = canvas_to_screen(CanvasPos(pos), cur_camera, cur_zoom).0;
+                    let (camera, pointer_to) =
+                        self.pinch_view(pos, screen_pos, (cur_camera, cur_zoom), snapped);
                     if let Some(ref output) = self.gesture_output {
                         let mut os = crate::state::output_state(output);
-                        os.camera = canvas::zoom_anchor_camera(pos, screen_pos, snapped);
+                        os.camera = camera;
                         os.zoom = snapped;
                         drop(os);
                     } else {
-                        self.set_camera(canvas::zoom_anchor_camera(pos, screen_pos, snapped));
+                        self.set_camera(camera);
                         self.set_zoom(snapped);
                     }
                     self.update_output_from_camera();
-                    self.warp_pointer(pos);
+                    self.warp_pointer(pointer_to);
                 }
             }
             GestureState::PinchForward => {
@@ -235,6 +239,31 @@ impl DriftWm {
             _ => {}
         }
         self.gesture_output = None;
+    }
+
+    /// The camera a pinch to `zoom` takes from the view `from`, holding the
+    /// canvas point `pos` under the cursor's `screen_pos` as far as the camera
+    /// rule lets it, and the canvas point the cursor goes to.
+    fn pinch_view(
+        &self,
+        pos: Point<f64, Logical>,
+        screen_pos: Point<f64, Logical>,
+        from: (Point<f64, Logical>, f64),
+        zoom: f64,
+    ) -> (Point<f64, Logical>, Point<f64, Logical>) {
+        let want = canvas::zoom_anchor_camera(pos, screen_pos, zoom);
+        let camera = self.gesture_output_or_active().map_or(want, |output| {
+            self.hand_camera_on(&output, from, want, zoom)
+        });
+        // A camera the rule moved does not hold `pos` under the cursor.
+        // Following `pos` the cursor would creep across the screen, and the
+        // next update would anchor on the crept cursor.
+        let pointer = if camera == want {
+            pos
+        } else {
+            screen_to_canvas(ScreenPos(screen_pos), camera, zoom).0
+        };
+        (camera, pointer)
     }
 
     fn forward_pinch_begin(&mut self, fingers: u32, time: InputTime) {

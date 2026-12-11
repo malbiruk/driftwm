@@ -288,6 +288,22 @@ fn at_thickness_zero_the_void_meets_the_canvas() {
     teardown(f, &output);
 }
 
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn at_opacity_zero_the_line_emits_no_elements() {
+    let _gl = gl::lock();
+    let toml = format!("{TOML}{CORNER_CANVAS}\n[canvas.outline]\nopacity = 0\n");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    view(&mut f, (-600.0, -450.0), 1.0);
+
+    let (line, void) = edge_ids(&mut f, &output);
+    assert_eq!((line.len(), void.len()), (0, 2), "the void and no line");
+
+    teardown(f, &output);
+}
+
 /// A window exactly the canvas's size, placed on it by hand: from its middle
 /// outward every way, the window gives way to the line and the line to the
 /// void, with no background between.
