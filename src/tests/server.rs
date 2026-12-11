@@ -71,9 +71,9 @@ impl Server {
         // makes teardown deterministic.
         self.display.dispatch_clients(&mut self.state).ok();
 
-        // The per-iteration duties main.rs's run-closure performs, minus
-        // rendering and the two sweeps (each scenario drives those with its own
-        // injected `now`); the zoom settle runs at `clock`.
+        // The per-iteration duties main.rs's run-closure performs, in its
+        // order, minus rendering and the two sweeps (each scenario drives those
+        // with its own injected `now`); the zoom settle runs first, at `clock`.
         // `write_state_file_if_dirty` is intentionally not driven — production
         // only calls it from the render loops, and a test must never write
         // $XDG_RUNTIME_DIR/driftwm/state. Anything else added to that closure
@@ -96,13 +96,9 @@ impl Server {
         self.display.dispatch_clients(&mut self.state).ok();
     }
 
-    /// `restricted` connects the client as a security-context listener does —
-    /// a sandboxed app.
-    pub fn insert_client(&mut self, stream: UnixStream, restricted: bool) {
-        let data = ClientState {
-            is_restricted: restricted,
-            ..ClientState::default()
-        };
+    /// `data` says what the client is taken for: a sandboxed app connected
+    /// through a security-context listener, or the X bridge.
+    pub fn insert_client(&mut self, stream: UnixStream, data: ClientState) {
         self.state
             .display_handle
             .insert_client(stream, Arc::new(data))

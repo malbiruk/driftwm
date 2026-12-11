@@ -246,7 +246,7 @@ impl DriftWm {
         };
         self.space
             .map_output(output, effective_camera.to_i32_round());
-        self.recompute_decoration_scale();
+        self.recompute_canvas_density();
 
         // Both are no-ops when no windows exist, so this is safe at boot too.
         self.reassign_orphaned_pinned(output);

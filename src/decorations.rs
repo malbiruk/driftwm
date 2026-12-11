@@ -159,7 +159,8 @@ fn buffer_extent(logical: i32, s: i32) -> i32 {
 
 /// The scale a buffer `extent` logical px wide is drawn at when asked for
 /// `scale`: the largest that fits `limit`, past which the texture would upload
-/// broken, but never below `floor`, where a buffer too wide is drawn clamped.
+/// broken, but never below `floor`. At `floor` nothing holds it to `limit`: a
+/// title bar is only clamped to [`MAX_BUFFER_EXTENT`], which can be past it.
 pub fn bounded_scale(extent: i32, scale: i32, floor: i32, limit: i32) -> i32 {
     scale.min(limit / extent.max(1)).max(floor)
 }

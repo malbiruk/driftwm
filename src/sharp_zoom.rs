@@ -8,16 +8,17 @@ use std::time::{Duration, Instant};
 use crate::canvas::{NATIVE_ZOOM, NATIVE_ZOOM_NOISE};
 
 /// How long a zoom with no hand on it holds still before it is at rest.
-pub const SHARP_REST_DELAY: Duration = Duration::from_millis(250);
+const SHARP_REST_DELAY: Duration = Duration::from_millis(250);
 
 /// How long a zoom with a hand on it holds still before it is at rest:
 /// fingers pausing mid-pinch are no rest, and a hand state left set by mistake
 /// costs a second, never a zoom stuck stretched.
-pub const SHARP_HELD_DELAY: Duration = Duration::from_secs(1);
+const SHARP_HELD_DELAY: Duration = Duration::from_secs(1);
 
-/// The zoom up to which a rest makes apps draw denser; past it, the picture
-/// drawn at this density is stretched.
-pub const SHARP_ZOOM_CAP: f64 = 2.0;
+/// The zoom up to which a rest makes apps draw denser. Past it the picture is
+/// stretched, or not yet where the scale rounds up to a whole number (a 1.25
+/// output at 2.0 is told 3, sharp up to 2.4).
+const SHARP_ZOOM_CAP: f64 = 2.0;
 
 /// The texture side assumed until a backend reports its GPU's.
 pub const DEFAULT_TEXTURE_LIMIT: i32 = 8192;
@@ -29,9 +30,10 @@ const WHOLE_SLACK: f64 = 1e-3;
 
 /// One output's zoom against the rest rule, and the factor its last rest lent.
 ///
-/// The zoom is moving from its first change until it has held still, and not
-/// flown, for [`SHARP_REST_DELAY`], or [`SHARP_HELD_DELAY`] with a hand on it;
-/// then it is at rest. A flight never rests, however long it lasts.
+/// The zoom is moving from its first change until it has held still for
+/// [`SHARP_REST_DELAY`], or [`SHARP_HELD_DELAY`] with a hand on it, and is not
+/// flying; then it is at rest. A flight never rests, but the time since its
+/// last change counts, so one that lands that long after it rests at once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomRest {
     /// The zoom at the last look.

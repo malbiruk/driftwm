@@ -488,7 +488,7 @@ fn a_pinned_window_bakes_at_its_output_scale_at_any_zoom() {
 
 /// What a close and a compositor resize of `app_id`'s window bake at, with
 /// nothing in flight: `(close, resize)`.
-fn bake_scales(f: &mut Fixture, app_id: &str) -> (f64, f64) {
+pub(super) fn bake_scales(f: &mut Fixture, app_id: &str) -> (f64, f64) {
     let window = window_by_app_id(f, app_id).unwrap();
     let eid = f.state().stage.id_of(&window).unwrap();
     let size = window.geometry().size;

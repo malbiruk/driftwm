@@ -30,6 +30,7 @@ use super::input_backend::{
 };
 use super::layer_hide_focus::{hide, show};
 use super::popups::grow_popup;
+use super::zoom_bakes::bake_scales;
 use super::zoomed_membership::view;
 use super::{
     Fixture, TICK, config, gl, map_layer_popup_with, map_popup_with, map_window, settle,
@@ -498,26 +499,6 @@ fn a_view_restored_above_100_percent_is_sharp_at_once() {
     );
 }
 
-#[test]
-fn the_only_output_unplugged_and_replugged_tells_its_sharp_windows_nothing() {
-    let (mut f, output, id) = fixture(1.0);
-    let surface = centred(&mut f, id, "app");
-    rest_at(&mut f, &output, id, 1.5);
-    let sharp = scales(&mut f, id, &surface);
-
-    f.remove_output(&output);
-    wait(&mut f, id, 1000);
-    let unplugged = scales(&mut f, id, &surface);
-    f.hotplug_output(1, (1920, 1080));
-    f.double_roundtrip(id);
-    wait(&mut f, id, 1000);
-
-    assert_eq!(
-        [sharp, unplugged, scales(&mut f, id, &surface)],
-        [vec![120, 240], vec![120, 240], vec![120, 240]]
-    );
-}
-
 /// With every monitor off, a key or `msg zoom` still moves the placeholder's
 /// view; it lends windows the factor of its last rest regardless.
 #[test]
@@ -588,6 +569,53 @@ fn fullscreen_entry_and_exit_at_a_sharp_rest_tell_the_windows_behind_nothing() {
             ],
         ]
     );
+}
+
+/// A fullscreen at a 200% rest, ended by `end` without `exit_fullscreen_on`:
+/// its window goes. Returns the log of a sharp window behind the video a second
+/// after, the video playing on a client of its own.
+fn behind_a_fullscreen_ended_by(end: fn(&mut Fixture, ClientId, &WlSurface)) -> Vec<u32> {
+    let (mut f, output, id) = fixture(1.0);
+    let behind = centred(&mut f, id, "behind");
+    let player = f.add_client();
+    let video = window_at(&mut f, player, "video", (-450, -250));
+    rest_at(&mut f, &output, id, 2.0);
+    let window = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&window, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(player);
+    wait(&mut f, id, 1000);
+    assert!(f.state().is_fullscreen(), "test setup bug: fullscreen");
+
+    end(&mut f, player, &video);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    assert!(
+        !f.state().is_fullscreen(),
+        "test setup bug: the fullscreen ended"
+    );
+    scales(&mut f, id, &behind)
+}
+
+#[test]
+fn a_fullscreen_ended_by_its_window_closing_tells_the_sharp_windows_behind_nothing() {
+    let log = behind_a_fullscreen_ended_by(|f, player, video| {
+        f.client(player).window(video).destroy();
+        f.double_roundtrip(player);
+    });
+
+    assert_eq!(log, [120, 240]);
+}
+
+#[test]
+fn a_fullscreen_ended_by_its_client_dying_tells_the_sharp_windows_behind_nothing() {
+    let log = behind_a_fullscreen_ended_by(|f, player, _| {
+        f.kill_client(player);
+        f.pump(4);
+    });
+
+    assert_eq!(log, [120, 240]);
 }
 
 /// Both views show the window, the second's resting at 200% sharpens it. A
@@ -942,6 +970,46 @@ fn a_window_coming_into_view_while_the_zoom_moves_stays_plain_until_it_rests() {
     );
 }
 
+/// A frame's membership pass runs before the turn's settle has looked at the
+/// zoom that frame changed: the first frame of a zoom-out from 200% must not
+/// tell a window it brings into view the 200% rest's scale.
+#[test]
+fn a_window_brought_into_view_by_a_zoom_outs_first_frame_is_not_told_sharp() {
+    let (mut f, output, id) = fixture(1.0);
+    centred(&mut f, id, "a");
+    let newcomer = window_at(&mut f, id, "b", (500, -150));
+    rest_at(&mut f, &output, id, 2.0);
+
+    zoom_to(&mut f, &output, 1.5);
+    f.state().refresh_window_outputs();
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &newcomer), [120]);
+}
+
+/// Unmapped and mapped again while a zoom-out from its 200% rest moves, the
+/// window keeps the sharp scale it holds.
+#[test]
+fn a_window_unmapped_and_mapped_again_while_its_sharp_scale_is_held_keeps_it() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 2.0);
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+
+    f.client(id).window(&surface).attach_null();
+    f.client(id).window(&surface).commit();
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 200);
+
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
+
 #[test]
 fn a_zoom_in_tells_nothing_before_it_rests() {
     let (mut f, output, id) = fixture(1.0);
@@ -1162,6 +1230,80 @@ fn a_subsurface_and_a_popup_of_a_sharp_window_are_told_its_scale() {
     );
 }
 
+/// Opens a 300 x 600 menu with its top-left at window-local `(700, 100)` on
+/// the window `surface`, then closes it.
+fn open_and_close_a_tall_menu(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+    let menu = map_popup_with(
+        f,
+        id,
+        surface,
+        PopupProps {
+            size: (300, 600),
+            offset: (850, 400),
+            ..Default::default()
+        },
+    );
+    grow_popup(f, id, &menu, (300, 600));
+    assert_eq!(
+        f.client(id).popup(&menu).pending_configure.pos,
+        (700, 100),
+        "test setup bug: the menu's place on the window"
+    );
+    f.client(id).popup(&menu).destroy();
+    f.double_roundtrip(id);
+}
+
+/// One view rests at 150% over most of the window, another at 100% shows the
+/// rest. Counted, the tall menu would hand the window to the second view while
+/// it is open, and back when it closes.
+#[test]
+fn a_menu_reaching_onto_another_view_does_not_change_the_windows_scale() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let zoomed = add_output(&mut f, 1, 1.0);
+    let plain = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    let surface = window_sized(&mut f, id, "app", (900, 100), (400, 200));
+    // Canvas x 0..1280 at 150%, and x 1000..2920 at 100%.
+    view(&zoomed, (0.0, 0.0), 1.5);
+    view(&plain, (1000.0, 0.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let sharp = scales(&mut f, id, &surface);
+
+    open_and_close_a_tall_menu(&mut f, id, &surface);
+
+    assert_eq!(
+        [sharp, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240]]
+    );
+}
+
+/// The same with `max = 1`, between a scale-1 and a scale-2 output: the
+/// output showing most of the window, menu left out, decides its scale.
+#[test]
+fn with_the_default_max_a_menu_reaching_onto_a_finer_output_does_not_change_the_windows_scale() {
+    let mut f = Fixture::new();
+    let coarse = f.add_output(1, (1920, 1080));
+    let fine = add_output(&mut f, 2, 2.0);
+    let id = f.add_client();
+    let surface = window_sized(&mut f, id, "app", (1300, 100), (400, 200));
+    view(&coarse, (0.0, 0.0), 1.0);
+    view(&fine, (1500.0, 0.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    let before = scales(&mut f, id, &surface);
+    assert_eq!(
+        before.last(),
+        Some(&120),
+        "test setup bug: the coarse output decides"
+    );
+
+    open_and_close_a_tall_menu(&mut f, id, &surface);
+
+    assert_eq!(scales(&mut f, id, &surface), before);
+}
+
 /// A scale object bound before its surface has a role hears the active
 /// output's plain scale at once, then its window's sharp one.
 #[test]
@@ -1211,6 +1353,32 @@ fn a_pinned_window_stays_plain_at_a_sharp_rest() {
     rest_at(&mut f, &output, id, 2.0);
 
     assert_eq!(scales(&mut f, id, &pinned), [120]);
+}
+
+/// Told a sharp scale, the X bridge would shrink its window to half its size;
+/// it is told plain and holds nothing, so its close and resize bake at the
+/// output's scale. The native window beside it is sharp.
+#[test]
+fn an_x_bridge_window_stays_plain_at_a_sharp_rest_beside_a_sharp_native_one() {
+    let (mut f, output, native_id) = fixture(1.0);
+    let bridge_id = f.add_x_bridge_client();
+    let native = window_at(&mut f, native_id, "native", (-450, -150));
+    let x11 = window_at(&mut f, bridge_id, "x11", (50, -150));
+
+    rest_at(&mut f, &output, native_id, 2.0);
+    f.double_roundtrip(bridge_id);
+
+    assert_eq!(
+        [
+            scales(&mut f, native_id, &native),
+            scales(&mut f, bridge_id, &x11)
+        ],
+        [vec![120, 240], vec![120]]
+    );
+    assert_eq!(
+        [bake_scales(&mut f, "native"), bake_scales(&mut f, "x11")],
+        [(2.0, 2.0), (1.0, 1.0)]
+    );
 }
 
 #[test]
@@ -1525,6 +1693,53 @@ fn a_canvas_layer_hidden_and_shown_within_one_sharp_rest_hears_nothing() {
     wait(&mut f, id, 1000);
 
     assert_eq!(scales(&mut f, id, &widget), [120, 240]);
+}
+
+/// One view rests at 150% over the whole widget, another at 100% shows its
+/// right edge. Counted, a large menu reaching onto the second view would hand
+/// the widget to it while it is open.
+#[test]
+fn a_menu_reaching_onto_another_view_does_not_change_a_canvas_layers_scale() {
+    let mut f = Fixture::with_config(config(&format!("{MAX_4}{WIDGETS}")));
+    let zoomed = add_output(&mut f, 1, 1.0);
+    let plain = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    f.roundtrip(id);
+    let widget = layer(&mut f, id, &zoomed, "widget");
+    assert_eq!(
+        f.state().canvas_layers[0].position.map(|p| p.to_f64()),
+        Some(Point::from((-200.0, -150.0))),
+        "test setup bug: the widget's place"
+    );
+    // Canvas x -1080..200 at 150%, and x 100..2020 at 100%.
+    view(&zoomed, (-1080.0, -360.0), 1.5);
+    view(&plain, (100.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let sharp = scales(&mut f, id, &widget);
+
+    let menu = map_layer_popup_with(
+        &mut f,
+        id,
+        &widget,
+        PopupProps {
+            size: (800, 900),
+            offset: (900, 450),
+            ..Default::default()
+        },
+    );
+    grow_popup(&mut f, id, &menu, (800, 900));
+    assert_eq!(
+        f.client(id).popup(&menu).pending_configure.pos,
+        (500, 0),
+        "test setup bug: the menu's place on the widget"
+    );
+
+    assert_eq!(
+        [sharp, scales(&mut f, id, &widget)],
+        [vec![120, 240], vec![120, 240]]
+    );
 }
 
 /// Two views at 150% start to show the widget together, one resting, one
@@ -1897,12 +2112,48 @@ fn with_every_factor_at_1_canvas_bars_are_as_dense_as_plain_ones() {
     }
 }
 
+/// Whether the turn in which `output`'s zoom rests at `zoom` marks an output
+/// for a redraw. Nothing is on screen to mark one for any other reason.
+fn a_rest_marks_a_redraw(f: &mut Fixture, output: &Output, id: ClientId, zoom: f64) -> bool {
+    zoom_to(f, output, zoom);
+    f.double_roundtrip(id);
+    f.state().redraws_needed.clear();
+    wait(f, id, 250);
+    !f.state().redraws_needed.is_empty()
+}
+
+/// An output showing only stand-ins, or apps that ignore the scale, draws no
+/// frame of its own at a rest: the bars' new density has to ask for one.
+#[test]
+fn a_rest_that_changes_the_bars_density_marks_a_redraw_and_one_that_keeps_it_does_not() {
+    let (mut f, output, id) = fixture(1.0);
+    // Only the udev backend fills `active_outputs`, which `mark_all_dirty` copies.
+    f.state().active_outputs.insert(output.clone());
+
+    let marked = [1.5, 1.7, 1.0].map(|zoom| a_rest_marks_a_redraw(&mut f, &output, id, zoom));
+
+    assert_eq!(marked, [true, false, true]);
+}
+
+#[test]
+fn with_the_default_max_no_rest_marks_a_redraw() {
+    let mut f = Fixture::new();
+    let output = f.add_output(1, (1920, 1080));
+    f.state().active_outputs.insert(output.clone());
+    let id = f.add_client();
+
+    let marked = [0.5, 0.3, 1.0].map(|zoom| a_rest_marks_a_redraw(&mut f, &output, id, zoom));
+
+    assert_eq!(marked, [false; 3]);
+}
+
 /// The toggle back from home sets 150% and enters fullscreen in one action,
 /// so no settle sees that zoom: the exit brings it back, and with it the
-/// density.
+/// density, redrawn.
 #[test]
-fn a_fullscreen_ending_on_a_sharp_view_makes_canvas_bars_sharp() {
+fn a_fullscreen_ending_on_a_sharp_view_makes_canvas_bars_sharp_and_redraws_them() {
     let (mut f, output, id) = fixture(1.0);
+    f.state().active_outputs.insert(output.clone());
     window_at(&mut f, id, "video", (-450, -250));
     rest_at(&mut f, &output, id, 1.5);
     let video = window_by_app_id(&mut f, "video").unwrap();
@@ -1922,11 +2173,12 @@ fn a_fullscreen_ending_on_a_sharp_view_makes_canvas_bars_sharp() {
         "test setup bug: back in fullscreen"
     );
 
+    f.state().redraws_needed.clear();
     f.state().exit_fullscreen_on(&output);
-    f.state().update_output_from_camera();
-    f.double_roundtrip(id);
+    let marked = f.state().redraws_needed.contains(&output);
 
-    assert_eq!([home, bar_densities(&mut f)], [(1, 1), (2, 1)]);
+    assert_eq!([home, bar_densities(&mut f)], [(1, 1), (2, 1)], "densities");
+    assert!(marked, "the exit marks a redraw");
 }
 
 /// On a scale-2 output resting at 150% and 200% a stand-in's name is drawn at

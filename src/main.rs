@@ -298,10 +298,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .handle()
         .insert_source(listening_socket, |stream, _, data: &mut DriftWm| {
             tracing::info!("New client connected");
-            if let Err(e) = data
-                .display_handle
-                .insert_client(stream, Arc::new(ClientState::default()))
-            {
+            let client = ClientState {
+                is_x_bridge: data.satellite.as_ref().is_some_and(|s| s.opened(&stream)),
+                ..ClientState::default()
+            };
+            if let Err(e) = data.display_handle.insert_client(stream, Arc::new(client)) {
                 tracing::warn!("Failed to insert client: {e}");
             }
         })?;
@@ -432,6 +433,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Starting event loop — launch apps with: WAYLAND_DISPLAY={socket_name} <app>");
     let run_result = event_loop.run(None, &mut data, |data| {
+        // Ahead of the render, so a rest that redraws the bars at a new density
+        // is drawn in this turn: the loop may sleep until the next input after
+        // it. A flight this render lands is looked at in the turn its frame
+        // wakes, and counts as moving until then.
+        data.settle_sharp_zoom(std::time::Instant::now());
         backend::udev::render_if_needed(data);
         // Expire suspend / real-close marks a refused close left behind, and
         // garbage-collect pending relaunches past their deadline. The fixture
@@ -442,7 +448,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let now = std::time::Instant::now();
         data.sweep_marks(now);
         data.sweep_pending_relaunches(now);
-        data.settle_sharp_zoom(now);
         data.refresh_and_flush_clients();
         // Last, so a camera animation that ticked during this iteration's
         // render is diffed at the position it actually reached.

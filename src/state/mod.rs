@@ -1376,6 +1376,9 @@ pub struct ClientState {
     /// True for clients connected via a security-context listener; denied
     /// privileged protocols (screencopy, foreign-toplevel, virtual keyboard).
     pub is_restricted: bool,
+    /// True for the X bridge driftwm spawned, whose windows are told only
+    /// their output's plain scale (`scale_to_tell`).
+    pub is_x_bridge: bool,
 }
 
 impl ClientData for ClientState {

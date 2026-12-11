@@ -108,8 +108,9 @@ pub(crate) fn ensure_label(
     fonts_ready: bool,
     config: &DecorationConfig,
 ) {
-    // The label is at most this wide in buffer pixels, so it is bounded like a
-    // bar; worked out before the key so a bounded label is not redrawn each frame.
+    // The label spans at most the padded body, in logical px, so it is bounded
+    // like a bar; worked out before the key so a bounded label is not redrawn
+    // each frame.
     let scale = bounded_scale(
         (body.w - 2 * LABEL_SIDE_PAD).max(1),
         scale,

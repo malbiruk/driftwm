@@ -30,9 +30,10 @@ impl OutputState {
 impl DriftWm {
     /// Look at each output's zoom at `now`, and arm a timer for the nearest
     /// rest still pending: an idle output draws no frame and an idle loop
-    /// wakes only on input, a frame or a timer. Runs before the turn's
-    /// membership pass, so a rest reaches clients in the same turn. A rest
-    /// that changes a factor can also change the density title bars are drawn at.
+    /// wakes only on input, a frame or a timer. Runs before the turn's render
+    /// and membership pass, so a rest reaches the screen and clients in the
+    /// same turn. A rest that changes a factor can also change the density
+    /// title bars are drawn at.
     pub fn settle_sharp_zoom(&mut self, now: Instant) {
         let mut nearest: Option<Instant> = None;
         let mut factor_changed = false;
@@ -61,7 +62,18 @@ impl DriftWm {
             self.arm_sharp_timer(due);
         }
         if factor_changed {
-            self.recompute_decoration_scale();
+            self.recompute_canvas_density();
+        }
+    }
+
+    /// Recompute the densities after an output's sharp factor changed, and
+    /// redraw every output when the canvas one moved: an output showing only
+    /// stand-ins, or apps that ignore the scale, draws no frame of its own.
+    pub(super) fn recompute_canvas_density(&mut self) {
+        let density = self.canvas_decoration_scale;
+        self.recompute_decoration_scale();
+        if self.canvas_decoration_scale != density {
+            self.mark_all_dirty();
         }
     }
 

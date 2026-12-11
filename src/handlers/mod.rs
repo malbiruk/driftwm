@@ -521,6 +521,7 @@ impl SecurityContextHandler for DriftWm {
                 let data = std::sync::Arc::new(crate::state::ClientState {
                     compositor_state: Default::default(),
                     is_restricted: true,
+                    is_x_bridge: false,
                 });
                 if let Err(err) = state.display_handle.insert_client(client, data) {
                     tracing::warn!("failed to insert restricted client: {err}");

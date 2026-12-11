@@ -34,7 +34,7 @@ use smithay::wayland::seat::WaylandFocus;
 use driftwm::canvas::rel_i32;
 use driftwm::sharp_zoom::{fit_texture, sharp_scale, wanted_scale};
 
-use super::{DriftWm, layer_is_mapped, output_state};
+use super::{ClientState, DriftWm, layer_is_mapped, output_state};
 
 /// Which outputs a window bbox belongs to: geometric overlap, restricted to a
 /// single allowed output when the window is bound to one (fullscreen home /
@@ -123,7 +123,8 @@ impl DriftWm {
             };
             // bbox_with_popups (not bbox): popup overhang past the toplevel must
             // still keep the window entered, matching Space's semantics.
-            let mut bbox = window.bbox_with_popups().to_f64();
+            let local = window.bbox_with_popups();
+            let mut bbox = local.to_f64();
 
             // A pin is drawn at its screen site at zoom 1 whatever the view's
             // zoom, so it is judged on screen: through the canvas, a zoomed
@@ -144,14 +145,26 @@ impl DriftWm {
 
             // Drawn at zoom 1 on their one output: told its scale alone.
             let plain_only = allowed.is_some();
-            let desired: Vec<Shown> = desired_memberships(bbox, outputs, allowed)
-                .into_iter()
-                .map(|(i, overlap)| {
-                    let candidate = &candidates[i];
-                    let zoom = if pin.is_some() { 1.0 } else { candidate.zoom };
-                    (candidate, overlap, zoom)
-                })
-                .collect();
+            let shown = |bbox| -> Vec<Shown> {
+                desired_memberships(bbox, outputs, allowed)
+                    .into_iter()
+                    .map(|(i, overlap)| {
+                        let candidate = &candidates[i];
+                        let zoom = if pin.is_some() { 1.0 } else { candidate.zoom };
+                        (candidate, overlap, zoom)
+                    })
+                    .collect()
+            };
+            let desired = shown(bbox);
+            // The scale is weighed on the window's own tree: an open menu
+            // reaching onto another output must not hand the window to it.
+            #[allow(clippy::disallowed_methods)] // the popup-less box is the point here
+            let own = Window::bbox(window);
+            let weighed = (own != local).then(|| {
+                let mut own = own.to_f64();
+                own.loc += bbox.loc - local.loc.to_f64();
+                shown(own)
+            });
 
             let tracker = window.user_data().get_or_insert(WindowOutputs::default);
             let mut map = tracker.0.borrow_mut();
@@ -176,7 +189,7 @@ impl DriftWm {
             if let Some(scale) = scale_to_tell(
                 window.user_data(),
                 root.as_deref(),
-                &desired,
+                weighed.as_deref().unwrap_or(&desired),
                 plain_only,
                 self.texture_limit,
                 any_sharp,
@@ -245,10 +258,20 @@ impl DriftWm {
             *entered = desired.iter().map(|(c, ..)| c.output.clone()).collect();
             drop(entered);
 
+            // Weighed on its own tree, as a window's scale is.
+            let own = cl.surface.bbox();
+            let weighed: Option<Vec<Shown>> = (own != local).then(|| {
+                let mut own = own.to_f64();
+                own.loc += pos.to_f64();
+                desired_memberships(own, &views, None)
+                    .into_iter()
+                    .map(|(i, overlap)| (&candidates[i], overlap, candidates[i].zoom))
+                    .collect()
+            });
             if let Some(scale) = scale_to_tell(
                 cl.surface.user_data(),
                 Some(cl.surface.wl_surface()),
-                &desired,
+                weighed.as_deref().unwrap_or(&desired),
                 false,
                 self.texture_limit,
                 any_sharp,
@@ -291,7 +314,8 @@ type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 #[derive(Default)]
 struct SharpHeld(Cell<Option<(f64, f64)>>);
 
-/// The sharp scale `window` holds, if any.
+/// The sharp scale `window` holds, if any: its buffer was asked to be that
+/// dense, so a close or resize bake of it may be as fine.
 pub(crate) fn held_sharp_scale(window: &Window) -> Option<f64> {
     let record = window.user_data().get::<SharpHeld>()?;
     record.0.get().map(|(scale, _)| scale)
@@ -333,8 +357,9 @@ fn preferred_output<'a>(
 /// [`preferred_output`], or, resting zoomed in, that output's sharp one
 /// (`driftwm::sharp_zoom`), within `texture_limit`. `user_data` keeps what it
 /// holds; `root` is its root surface. `plain_only`: a fullscreen or pinned
-/// window, drawn at zoom 1. `set_preferred_scale` swallows repeats, so telling
-/// it stays inert until the scale really changes.
+/// window, drawn at zoom 1. A window of the X bridge is told plain too
+/// ([`from_x_bridge`]). `set_preferred_scale` swallows repeats, so telling it
+/// stays inert until the scale really changes.
 ///
 /// Off every screen it keeps the scale it has (`None`), unless `any_sharp` is
 /// false (no output, placeholders included, lends a factor) and it still holds
@@ -364,7 +389,7 @@ fn scale_to_tell(
     } else {
         wanted_scale(plain, candidate.factor, candidate.moving, held)
     };
-    let scale = if wanted > plain {
+    let scale = if wanted > plain && !from_x_bridge(root) {
         fit_texture(wanted, plain, own_tree_side(root), texture_limit)
     } else {
         plain
@@ -382,11 +407,23 @@ fn scale_to_tell(
 }
 
 /// The longest side of the root's own surface tree: its subsurfaces and any
-/// client shadow in, popups out, so opening a menu cannot change the scale.
+/// client shadow in, popups out, as in the weighing of the outputs: opening a
+/// menu changes neither the output that decides the scale nor its bound.
 fn own_tree_side(root: Option<&WlSurface>) -> i32 {
     root.map_or(0, |root| {
         let size = bbox_from_surface_tree(root, (0, 0)).size;
         size.w.max(size.h)
+    })
+}
+
+/// Told a scale above 1, the X bridge keeps an X window's pixel size and
+/// divides its Wayland size by it, so the window would shrink at every rest
+/// above 100%. Asked only where a sharp scale would be told: a client lookup.
+fn from_x_bridge(root: Option<&WlSurface>) -> bool {
+    root.and_then(|root| root.client()).is_some_and(|client| {
+        client
+            .get_data::<ClientState>()
+            .is_some_and(|data| data.is_x_bridge)
     })
 }
 
