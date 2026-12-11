@@ -438,6 +438,58 @@ impl CanvasBounds {
         }
     }
 
+    /// The box round `frames`, grown on each axis shorter than `min` equally to
+    /// both sides, an odd pixel to the right and the bottom as in
+    /// [`Self::fixed`]; with no frame, `min` around `home`.
+    pub fn around(
+        frames: impl IntoIterator<Item = Rectangle<f64, Logical>>,
+        min: Size<f64, Logical>,
+        home: Point<f64, Logical>,
+    ) -> Self {
+        let union = frames
+            .into_iter()
+            .map(|r| Self {
+                left: r.loc.x,
+                top: r.loc.y,
+                right: r.loc.x + r.size.w,
+                bottom: r.loc.y + r.size.h,
+            })
+            .reduce(Self::union)
+            .unwrap_or(Self {
+                left: home.x,
+                top: home.y,
+                right: home.x,
+                bottom: home.y,
+            });
+        let grow = |lo: f64, hi: f64, min: f64| {
+            let short = min - (hi - lo);
+            if short > 0.0 {
+                let before = (short / 2.0).floor();
+                (lo - before, hi + short - before)
+            } else {
+                (lo, hi)
+            }
+        };
+        let (left, right) = grow(union.left, union.right, min.w);
+        let (top, bottom) = grow(union.top, union.bottom, min.h);
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// The smallest box holding both.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
     /// Edges included.
     pub fn contains(self, p: Point<f64, Logical>) -> bool {
         (self.left..=self.right).contains(&p.x) && (self.top..=self.bottom).contains(&p.y)
@@ -2826,6 +2878,98 @@ mod tests {
             ) {
                 prop_assert_eq!(inward(lo, lo - gap, cur, want), inward(lo, lo, cur, want));
             }
+        }
+
+        fn rect(x: f64, y: f64, w: f64, h: f64) -> Rectangle<f64, Logical> {
+            Rectangle::new(pt(x, y), Size::from((w, h)))
+        }
+
+        fn whole_rect() -> impl Strategy<Value = Rectangle<f64, Logical>> {
+            (-5000i32..5000, -5000i32..5000, 0i32..3000, 0i32..3000).prop_map(|(x, y, w, h)| {
+                rect(f64::from(x), f64::from(y), f64::from(w), f64::from(h))
+            })
+        }
+
+        proptest! {
+            #[test]
+            fn the_box_round_frames_holds_them_reaches_the_minimum_and_grows_evenly(
+                frames in prop::collection::vec(whole_rect(), 1..6),
+                min_w in 0i32..4000,
+                min_h in 0i32..4000,
+            ) {
+                let b = CanvasBounds::around(frames.clone(), Size::from((f64::from(min_w), f64::from(min_h))), pt(0.0, 0.0));
+                let union = frames.iter().fold(None, |acc: Option<[f64; 4]>, r| {
+                    let e = [r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h];
+                    Some(acc.map_or(e, |a| [a[0].min(e[0]), a[1].min(e[1]), a[2].max(e[2]), a[3].max(e[3])]))
+                }).unwrap();
+                for (lo, hi, u_lo, u_hi, min) in [
+                    (b.left, b.right, union[0], union[2], f64::from(min_w)),
+                    (b.top, b.bottom, union[1], union[3], f64::from(min_h)),
+                ] {
+                    prop_assert!(lo <= u_lo && hi >= u_hi, "{b:?} does not hold {union:?}");
+                    prop_assert_eq!(hi - lo, (u_hi - u_lo).max(min));
+                    let (before, after) = (u_lo - lo, hi - u_hi);
+                    prop_assert!(after == before || after == before + 1.0, "{before} before, {after} after");
+                    prop_assert!(lo.fract() == 0.0 && hi.fract() == 0.0, "{b:?} has a half-pixel edge");
+                }
+            }
+        }
+
+        #[test]
+        fn the_box_of_no_frame_is_the_minimum_round_home() {
+            assert_eq!(
+                edges(CanvasBounds::around(
+                    [],
+                    Size::from((1920.0, 1080.0)),
+                    pt(3000.0, -500.0)
+                )),
+                [2040.0, -1040.0, 3960.0, 40.0]
+            );
+            assert_eq!(
+                edges(CanvasBounds::around(
+                    [],
+                    Size::from((5.0, 3.0)),
+                    pt(0.0, 0.0)
+                )),
+                edges(CanvasBounds::fixed(5.0, 3.0))
+            );
+        }
+
+        #[test]
+        fn a_box_grows_only_on_the_axis_short_of_the_minimum() {
+            let wide = rect(-1500.0, 0.0, 3000.0, 300.0);
+            assert_eq!(
+                edges(CanvasBounds::around(
+                    [wide],
+                    Size::from((1920.0, 1080.0)),
+                    pt(0.0, 0.0)
+                )),
+                [-1500.0, -390.0, 1500.0, 690.0]
+            );
+            let apart = [
+                rect(-3000.0, -2000.0, 10.0, 10.0),
+                rect(2990.0, 1990.0, 10.0, 10.0),
+            ];
+            assert_eq!(
+                edges(CanvasBounds::around(
+                    apart,
+                    Size::from((1920.0, 1080.0)),
+                    pt(0.0, 0.0)
+                )),
+                [-3000.0, -2000.0, 3000.0, 2000.0]
+            );
+        }
+
+        #[test]
+        fn a_union_holds_both() {
+            let a = CanvasBounds::fixed(100.0, 100.0);
+            let b = CanvasBounds::around(
+                [rect(500.0, -20.0, 10.0, 10.0)],
+                Size::default(),
+                pt(0.0, 0.0),
+            );
+            assert_eq!(edges(a.union(b)), [-50.0, -50.0, 510.0, 50.0]);
+            assert_eq!(a.union(b), b.union(a));
         }
 
         #[test]

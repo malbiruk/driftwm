@@ -9,7 +9,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 
 use driftwm::canvas::CanvasBounds;
-use driftwm::config::{CanvasSize, OutputOutlineSettings};
+use driftwm::config::OutputOutlineSettings;
 
 use super::OutputRenderElements;
 
@@ -25,9 +25,8 @@ pub(super) fn build_canvas_edge_elements(
     camera: Point<f64, Logical>,
     zoom: f64,
 ) -> (Vec<OutputRenderElements>, Vec<OutputRenderElements>) {
-    let rect = match state.config.canvas_size {
-        CanvasSize::Fixed(rect) => rect,
-        CanvasSize::Infinite | CanvasSize::Windows => return (Vec::new(), Vec::new()),
+    let Some(rect) = state.canvas_rect() else {
+        return (Vec::new(), Vec::new());
     };
     let Some(mode) = output.current_mode() else {
         return (Vec::new(), Vec::new());

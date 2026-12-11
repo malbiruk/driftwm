@@ -85,11 +85,45 @@ fn a_fixed_size_reports_its_rect_centred_on_the_origin() {
     }
 }
 
+/// With no window the box is the monitor round home; a window far out moves
+/// it, and so does `msg move`.
 #[test]
-fn the_windows_mode_is_reported_with_no_rect() {
+fn the_windows_mode_reports_the_box_and_it_follows_a_move() {
+    let mut f = fixture("[canvas]\nsize = \"windows\"\n");
+    let canvas = |f: &mut Fixture| {
+        let reply = dispatch(Request::State, f.state());
+        serde_json::to_value(&reply).unwrap()["Ok"]["State"]["canvas"].clone()
+    };
     assert_eq!(
-        canvas_in_state_reply("[canvas]\nsize = \"windows\"\n"),
-        json!({ "mode": "Windows" })
+        canvas(&mut f),
+        json!({ "mode": "Windows", "position": [0, 0], "size": [1920, 1080] })
+    );
+
+    let id = f.add_client();
+    super::map_window(&mut f, id, "w", (400, 300));
+    let w = super::window_by_app_id(&mut f, "w").unwrap();
+    f.state().map_window(
+        crate::state::StageWindow::Client(w.clone()),
+        (1000, 500),
+        true,
+    );
+    assert_eq!(
+        canvas(&mut f),
+        json!({ "mode": "Windows", "position": [1200, -650], "size": [1920, 1080] })
+    );
+
+    let wid = f.state().stage.id_of(&w).unwrap().0;
+    dispatch(
+        Request::Move {
+            window: Some(crate::ipc::protocol::WindowSelector::Id(wid)),
+            to: Some((3000, 0)),
+        },
+        f.state(),
+    )
+    .unwrap();
+    assert_eq!(
+        canvas(&mut f),
+        json!({ "mode": "Windows", "position": [3000, 0], "size": [1920, 1080] })
     );
 }
 

@@ -31,6 +31,7 @@ mod canvas_camera;
 mod canvas_edge_pixels;
 mod canvas_fence;
 mod canvas_state;
+mod canvas_windows;
 mod capture_pixels;
 mod chrome_pixels;
 mod cli_docs;

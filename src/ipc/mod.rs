@@ -549,7 +549,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     StateInfo {
         camera,
         zoom,
-        canvas: canvas_info(state.config.canvas_size),
+        canvas: canvas_info(state),
         layout,
         layout_short,
         windows,
@@ -562,21 +562,17 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     }
 }
 
-fn canvas_info(size: CanvasSize) -> CanvasInfo {
-    match size {
-        CanvasSize::Infinite => CanvasInfo::default(),
-        CanvasSize::Fixed(bounds) => {
-            let (position, size) = bounds.to_rule();
-            CanvasInfo {
-                mode: CanvasMode::Fixed,
-                position: Some(position),
-                size: Some(size),
-            }
-        }
-        CanvasSize::Windows => CanvasInfo {
-            mode: CanvasMode::Windows,
-            ..CanvasInfo::default()
-        },
+fn canvas_info(state: &DriftWm) -> CanvasInfo {
+    let mode = match state.config.canvas_size {
+        CanvasSize::Infinite => CanvasMode::Infinite,
+        CanvasSize::Fixed(_) => CanvasMode::Fixed,
+        CanvasSize::Windows => CanvasMode::Windows,
+    };
+    let rule = state.canvas_rect().map(|rect| rect.to_rule());
+    CanvasInfo {
+        mode,
+        position: rule.map(|(position, _)| position),
+        size: rule.map(|(_, size)| size),
     }
 }
 

@@ -73,6 +73,7 @@ impl Server {
         // test must never write $XDG_RUNTIME_DIR/driftwm/state. Anything else
         // added to that closure has to be mirrored here, or a pump stops
         // standing in for a loop iteration and whatever was added goes untested.
+        self.state.keep_up_canvas_box();
         self.state.refresh_and_flush_clients();
         self.state.session_store_watch_cameras();
 

@@ -279,12 +279,23 @@ impl DriftWm {
         os.zoom_target = Some(zoom);
     }
 
-    /// The rect hand-driven camera motion keeps the view's centre on, if the
-    /// canvas has one.
+    /// The canvas's rect, if it has one: what hand-driven camera motion keeps
+    /// the view's centre on, where the line and the void are drawn, and what
+    /// `msg state` reports.
     pub(crate) fn canvas_rect(&self) -> Option<CanvasBounds> {
+        self.canvas_rect_connecting(None)
+    }
+
+    /// [`Self::canvas_rect`] with `connecting`, a monitor not in the registry
+    /// yet, counted at that full logical size by the box round the windows.
+    pub(crate) fn canvas_rect_connecting(
+        &self,
+        connecting: Option<Size<i32, Logical>>,
+    ) -> Option<CanvasBounds> {
         match self.config.canvas_size {
             CanvasSize::Fixed(rect) => Some(rect),
-            CanvasSize::Infinite | CanvasSize::Windows => None,
+            CanvasSize::Windows => Some(self.windows_box(connecting)),
+            CanvasSize::Infinite => None,
         }
     }
 

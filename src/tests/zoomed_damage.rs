@@ -828,3 +828,35 @@ fn the_void_and_the_line_leave_no_stale_pixels_as_the_camera_and_the_rect_move()
     reload(&mut scene, &bordered("[1200, 500]", "#ff0000"));
     scene.assert_frame_matches_a_full_redraw("a reload recoloured the line");
 }
+
+/// The box round the windows moves under a still camera when a window off the
+/// view moves: its void and line leave no stale pixels.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_void_leaves_no_stale_pixels_as_the_windows_box_moves_under_a_still_camera() {
+    let _gl = gl::lock();
+    let toml = format!("{ROUNDED}\n[canvas]\nsize = \"windows\"\n");
+    let Some(mut scene) = Scene::new(&toml, 1.0, Content::Opaque) else {
+        return;
+    };
+    scene.assert_frame_matches_a_full_redraw("the first frame");
+
+    let top = scene.top();
+    let id = scene.f.state().stage.id_of(&top).unwrap().0;
+    for (x, void_at) in [(3000, (5, 540)), (-3000, (1915, 540)), (3000, (5, 540))] {
+        crate::ipc::dispatch(
+            crate::ipc::protocol::Request::Move {
+                window: Some(crate::ipc::protocol::WindowSelector::Id(id)),
+                to: Some((x, 0)),
+            },
+            scene.f.state(),
+        )
+        .unwrap();
+        let img = scene.assert_frame_matches_a_full_redraw(&format!("the top window at {x}"));
+        assert_eq!(
+            img.get_pixel(void_at.0, void_at.1).0,
+            [0, 0, 0, 255],
+            "the void shows at {void_at:?} with the top window at {x}"
+        );
+    }
+}

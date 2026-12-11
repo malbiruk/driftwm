@@ -11,6 +11,7 @@
 
 mod activation;
 mod adoption;
+mod canvas_box;
 mod cluster_snapshot;
 mod cursor;
 mod edge_pan;
@@ -1279,6 +1280,9 @@ pub struct DriftWm {
     /// Virtual output placeholders kept when all physical outputs disconnect,
     /// so `active_output().unwrap()` doesn't panic.
     pub disconnected_outputs: HashSet<String>,
+    /// Under `size = "windows"`, the boxes the event loop compares the
+    /// windows' box with on each pass.
+    pub canvas_boxes: canvas_box::CanvasBoxes,
     /// The view held for each unplugged output's reconnect, by name, as the
     /// state file lists only mapped outputs. Taken at the unplug, and for the
     /// last monitor taken again when a monitor connecting retires its

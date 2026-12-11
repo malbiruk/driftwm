@@ -179,7 +179,7 @@ impl DriftWm {
     /// client roundtrip with real, fully-visible geometry, so it would otherwise
     /// score distance 0 and win the anchor with a rect it's about to leave.
     /// Stand-ins have no surface, so they're always eligible.
-    fn awaiting_placement(&self, w: &StageWindow) -> bool {
+    pub(crate) fn awaiting_placement(&self, w: &StageWindow) -> bool {
         w.wl_surface()
             .is_some_and(|s| self.map_pending.contains_key(&*s))
     }

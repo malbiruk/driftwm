@@ -6,7 +6,7 @@ use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
-use driftwm::config::{CanvasSize, OutputPosition};
+use driftwm::config::OutputPosition;
 use driftwm::stage::StageElement;
 
 #[cfg(test)]
@@ -171,9 +171,9 @@ impl DriftWm {
         // or on the canvas point nearest it so a fresh monitor does not open
         // on the void.
         let logical = output_logical_size(output);
-        let home = match self.config.canvas_size {
-            CanvasSize::Fixed(bounds) => bounds.nearest_inside(self.config.home),
-            _ => self.config.home,
+        let home = match self.canvas_rect_connecting(Some(logical)) {
+            Some(rect) => rect.nearest_inside(self.config.home),
+            None => self.config.home,
         };
         let camera = Point::from((
             home.x - logical.w as f64 / 2.0,

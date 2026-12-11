@@ -690,3 +690,129 @@ fn the_frost_near_the_border_follows_the_rect_under_a_still_camera() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+const WINDOWS: &str = "[canvas]\nsize = \"windows\"\n";
+
+/// A red window `size` on its own client, its content top-left at `at`.
+fn red_window_at(f: &mut Fixture, app_id: &str, size: (u16, u16), at: (i32, i32)) {
+    let client = f.add_client();
+    let texels = (i32::from(size.0), i32::from(size.1));
+    let red = solid_bgra(texels.0, texels.1, [0, 0, 255, 255], false);
+    map_window_shm(f, client, app_id, size, texels, &red);
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state().map_window(window, at, false);
+    tick_until_settled(f);
+}
+
+/// A window wider than the monitor and shorter: the line runs along its left
+/// edge, and below it the box reaches the monitor's height, the void beyond.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn under_the_windows_box_the_line_hugs_a_window_and_the_void_lies_past_the_minimum() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(&format!("{TOML}{WINDOWS}"), (800, 600), 1.0) else {
+        return;
+    };
+    red_window_at(&mut f, "wide", (1000, 200), (-500, -100));
+    // The window's left edge on column 400, the box's bottom (y 300) on row 450.
+    view(&mut f, (-900.0, -150.0), 1.0);
+
+    let img = frame(&mut f, &output);
+
+    let leftward = runs(&img, (0..=450).rev().map(|x| (x, 150)), LINE_OVER_VOID);
+    assert_eq!(
+        leftward,
+        [(Px::Window, 51), (Px::Line, 1), (Px::Void, 399)],
+        "from the window leftward"
+    );
+    let downward = runs(&img, (300..600).map(|y| (600, y)), LINE_OVER_VOID);
+    assert_eq!(
+        downward,
+        [(Px::Clear, 150), (Px::Line, 1), (Px::Void, 149)],
+        "from below the window downward"
+    );
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn under_the_windows_box_the_ids_stay_with_the_camera_and_change_with_the_box() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(&format!("{TOML}{WINDOWS}"), (800, 600), 1.0) else {
+        return;
+    };
+    red_window_at(&mut f, "w", (400, 300), (-200, -150));
+    let w = window_by_app_id(&mut f, "w").unwrap();
+    view(&mut f, (-600.0, -450.0), 1.0);
+    let first = edge_ids(&mut f, &output);
+    assert!(!first.1.is_empty(), "test setup: the void shows");
+    view(&mut f, (-613.0, -457.5), 1.0);
+    assert_eq!(edge_ids(&mut f, &output), first, "a panned camera");
+
+    let mut last = first;
+    for x in [-190, -170, -150] {
+        f.state().map_window(w.clone(), (x, -150), false);
+        let moved = edge_ids(&mut f, &output);
+        let ids: Vec<&Id> = moved.0.iter().chain(&moved.1).collect();
+        assert!(
+            last.0.iter().chain(&last.1).all(|id| !ids.contains(&id)),
+            "the box moved to {x}"
+        );
+        last = moved;
+    }
+    teardown(f, &output);
+}
+
+/// A frosted window and, far off the view, a plain one. With the plain one on
+/// the right the box's left edge runs along the frosted window's left; with it
+/// on the left, along its right. `msg move` taking it across must leave the
+/// frost as a scene that started that way draws it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_frost_beside_the_windows_box_follows_it_when_a_window_far_off_moves() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let scene_with_far_at = |x: i32| -> Option<(Fixture, Output)> {
+        let (mut f, output) = frost_scene(&white, "\"windows\"")?;
+        let client = f.add_client();
+        super::map_window(&mut f, client, "far", (300, 200));
+        let far = window_by_app_id(&mut f, "far").unwrap();
+        f.state().map_window(far, (x, -100), false);
+        tick_until_settled(&mut f);
+        view(&mut f, (-250.0, -300.0), 1.0);
+        Some((f, output))
+    };
+    let Some((mut left, left_output)) = scene_with_far_at(-3000) else {
+        return;
+    };
+    let far_left = frame(&mut left, &left_output);
+    uninstall_with_blur(&mut left, &left_output);
+
+    let Some((mut f, output)) = scene_with_far_at(3000) else {
+        return;
+    };
+    let far_right = frame(&mut f, &output);
+    assert_ne!(
+        far_right.get_pixel(545, 300),
+        far_left.get_pixel(545, 300),
+        "test setup: the void beside the window frosts its edge"
+    );
+
+    let far = window_by_app_id(&mut f, "far").unwrap();
+    let id = f.state().stage.id_of(&far).unwrap().0;
+    crate::ipc::dispatch(
+        crate::ipc::protocol::Request::Move {
+            window: Some(crate::ipc::protocol::WindowSelector::Id(id)),
+            to: Some((-2850, 0)),
+        },
+        f.state(),
+    )
+    .unwrap();
+    assert!(
+        frame(&mut f, &output) == far_left,
+        "the box moved under a still camera"
+    );
+
+    uninstall_with_blur(&mut f, &output);
+}

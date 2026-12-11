@@ -1,0 +1,682 @@
+//! `[canvas] size = "windows"`: the canvas is the box round the windows' frames,
+//! grown to the largest monitor's usable area. Nothing fences a window; the box
+//! follows them, and a view the box shrank away from flies back onto it.
+
+use smithay::desktop::Window;
+use smithay::output::Output;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use driftwm::canvas::Chrome;
+use driftwm::config::BTN_LEFT;
+
+use super::client::ClientId;
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_to_screen, press, release, trackpad_swipe,
+};
+use super::{
+    Fixture, MAX_TICKS, TICK, adopt_last_configure, config, map_top_panel, map_window,
+    server_surface, window_by_app_id,
+};
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Request, WindowSelector};
+use crate::state::{AdoptOrigin, DeferredAdopt, MapPending, StageWindow, output_state};
+
+const WINDOWS: &str = "[canvas]\nsize = \"windows\"\n";
+
+/// evdev code for Alt: Alt+drag moves a window, Alt+right-drag resizes it.
+const KEY_LEFTALT: u32 = 56;
+
+/// One 1920x1080 output under `extra` config, the canvas the windows' box.
+/// `extra` goes first, so it may hold top-level keys.
+fn fixture(extra: &str) -> (Fixture, Output) {
+    let mut f = Fixture::with_config(config(&format!("{extra}\n{WINDOWS}")));
+    let output = f.add_output(1, (1920, 1080));
+    (f, output)
+}
+
+fn pt(x: f64, y: f64) -> Point<f64, Logical> {
+    Point::from((x, y))
+}
+
+/// Map `app_id` at `size` on a client of its own, with its content top-left at
+/// `at`.
+fn window_at(
+    f: &mut Fixture,
+    app_id: &str,
+    size: (u16, u16),
+    at: (i32, i32),
+) -> (ClientId, WlSurface, Window) {
+    let id = f.add_client();
+    let surface = map_window(f, id, app_id, size);
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), at, true);
+    // A loop pass, as follows every placement outside the tests.
+    f.pump(1);
+    (id, surface, window)
+}
+
+fn focus(f: &mut Fixture, window: &Window) {
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(window, serial);
+}
+
+fn close(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+    f.client(id).window(surface).destroy();
+    f.roundtrip(id);
+}
+
+/// The canvas rect's edges: left, top, right, bottom.
+fn canvas(f: &mut Fixture) -> [f64; 4] {
+    let r = f.state().canvas_rect().expect("the windows' box");
+    [r.left, r.top, r.right, r.bottom]
+}
+
+/// `element`'s frame's edges: left, top, right, bottom.
+fn frame(f: &mut Fixture, element: &StageWindow) -> [f64; 4] {
+    let loc = f.state().stage.position_of(element).unwrap();
+    let size = driftwm::stage::StageElement::size(element);
+    let Chrome { bar, border } = f.state().element_chrome(element);
+    let (bar, border) = (f64::from(bar), f64::from(border));
+    [
+        loc.x() - border,
+        loc.y() - bar - border,
+        loc.x() + f64::from(size.w) + border,
+        loc.y() + f64::from(size.h) + border,
+    ]
+}
+
+/// Park `output`'s view with its usable centre on `at`, nothing in flight.
+fn centre_on(f: &mut Fixture, output: &Output, at: (f64, f64), zoom: f64) {
+    let u = f.state().usable_center_screen_on(output);
+    let mut os = output_state(output);
+    os.camera = pt(at.0 - u.x / zoom, at.1 - u.y / zoom);
+    os.camera_target = None;
+    os.zoom = zoom;
+    os.zoom_target = None;
+    os.zoom_animation_anchor = None;
+    os.momentum.stop();
+}
+
+/// The canvas point `output`'s view lands its usable centre on.
+fn landing_centre(f: &mut Fixture, output: &Output) -> Point<f64, Logical> {
+    let (camera, zoom) = f.state().landing_view_on(output);
+    let u = f.state().usable_center_screen_on(output);
+    camera + u.downscale(zoom)
+}
+
+/// Whether anything steers `output`'s view.
+fn in_flight(output: &Output) -> bool {
+    let os = output_state(output);
+    os.camera_target.is_some() || os.zoom_target.is_some() || os.zoom_animation_anchor.is_some()
+}
+
+/// Tick until nothing steers `output`'s view and no momentum coasts it.
+fn come_to_rest(f: &mut Fixture, output: &Output) {
+    for _ in 0..MAX_TICKS {
+        if !in_flight(output) && output_state(output).momentum.velocity == Point::default() {
+            return;
+        }
+        f.state().tick_viewports(TICK);
+    }
+    panic!("the view did not come to rest");
+}
+
+fn assert_near(got: Point<f64, Logical>, want: (f64, f64), why: &str) {
+    assert!(
+        (got.x - want.0).abs() < 1e-6 && (got.y - want.1).abs() < 1e-6,
+        "{why}: {got:?}, wanted {want:?}"
+    );
+}
+
+/// A 400x300 window at (-200, -150): its frame grown to 1920x1080.
+const ROUND_A: [f64; 4] = [-960.0, -540.0, 960.0, 540.0];
+
+#[test]
+fn the_box_of_one_window_is_the_minimum_round_its_frame() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "w", (400, 300), (1000, 500));
+
+    assert_eq!(canvas(&mut f), [240.0, 110.0, 2160.0, 1190.0]);
+}
+
+#[test]
+fn the_box_of_several_windows_is_their_frames_union() {
+    let (mut f, _) = fixture("[decorations]\nborder_width = 5\n");
+    window_at(&mut f, "a", (400, 300), (-3000, -2000));
+    window_at(&mut f, "b", (400, 300), (2600, 1700));
+
+    assert_eq!(canvas(&mut f), [-3005.0, -2005.0, 3005.0, 2005.0]);
+}
+
+#[test]
+fn with_no_window_the_box_is_the_minimum_round_home() {
+    let (mut f, _) = fixture("[navigation]\nhome = [3000, 500]\n");
+
+    assert_eq!(canvas(&mut f), [2040.0, -1040.0, 3960.0, 40.0]);
+}
+
+#[test]
+fn a_stand_in_counts_title_bar_and_all() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (5000, 0), Size::from((400, 300)), "s", "S");
+    let s = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let fs = frame(&mut f, &s);
+
+    assert_eq!(fs, [5000.0, -25.0, 5400.0, 300.0], "test setup");
+
+    assert_eq!(canvas(&mut f), [-200.0, -465.0, 5400.0, 615.0]);
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn a_widget_does_not_count() {
+    let (mut f, _) = fixture("[[window_rules]]\napp_id = \"nailed\"\nwidget = true\n");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let (_, _, nailed) = window_at(&mut f, "nailed", (400, 300), (5000, 0));
+    assert!(
+        f.state().stage.position_of(&nailed).unwrap().x() == 5000.0,
+        "test setup: the widget sits far out"
+    );
+
+    assert_eq!(canvas(&mut f), ROUND_A);
+}
+
+#[test]
+fn a_pinned_window_does_not_count() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    // Partly on screen, so it can be pinned, and reaching past the box.
+    let (_, _, p) = window_at(&mut f, "p", (1000, 300), (300, -150));
+    assert_ne!(canvas(&mut f), ROUND_A, "test setup: it counts unpinned");
+    let id = f.state().stage.id_of(&p).unwrap().0;
+
+    dispatch(
+        Request::Pin {
+            window: Some(WindowSelector::Id(id)),
+            value: Some(true),
+        },
+        f.state(),
+    )
+    .unwrap();
+
+    assert_eq!(canvas(&mut f), ROUND_A);
+}
+
+#[test]
+fn a_fullscreen_window_does_not_count() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "a", (400, 300), (3000, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    let (id, surface, w) = window_at(&mut f, "w", (400, 300), (-200, -150));
+    let alone = [2240.0, -540.0, 4160.0, 540.0];
+    assert_ne!(canvas(&mut f), alone, "test setup: it counts on the canvas");
+
+    f.client(id).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    assert!(f.state().is_window_fullscreen(&w), "test setup");
+
+    assert_eq!(canvas(&mut f), alone);
+}
+
+#[test]
+fn a_window_before_its_first_placement_does_not_count() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let (_, _, seeded) = window_at(&mut f, "seeded", (400, 300), (5000, 0));
+
+    f.state()
+        .map_pending
+        .insert(server_surface(&seeded), MapPending::default());
+
+    assert_eq!(canvas(&mut f), ROUND_A);
+}
+
+#[test]
+fn a_window_held_back_for_an_adoption_does_not_count() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let (_, _, held) = window_at(&mut f, "held", (400, 300), (5000, 0));
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (-200, -150), Size::from((400, 300)), "s", "S");
+    f.state().deferred_adoptions.push(DeferredAdopt {
+        root: server_surface(&held),
+        sid,
+        origin: AdoptOrigin::FirstCommit,
+    });
+
+    assert_eq!(canvas(&mut f)[2], 960.0);
+
+    f.state().deferred_adoptions.pop();
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn the_minimum_follows_the_largest_monitor_whichever_came_first() {
+    for sizes in [[(1920, 1080), (2560, 1440)], [(2560, 1440), (1920, 1080)]] {
+        let mut f = Fixture::with_config(config(WINDOWS));
+        f.add_output(1, sizes[0]);
+        let second = f.add_output(2, sizes[1]);
+        assert_eq!(
+            canvas(&mut f),
+            [-1280.0, -720.0, 1280.0, 720.0],
+            "{sizes:?}"
+        );
+
+        if sizes[1] == (2560, 1440) {
+            f.remove_output(&second);
+            assert_eq!(
+                canvas(&mut f),
+                [-960.0, -540.0, 960.0, 540.0],
+                "{sizes:?}: it went"
+            );
+        }
+    }
+}
+
+/// A bar takes 30 px of the monitor; once it is unplugged the bar's client
+/// goes, and the placeholder kept for the monitor shows its whole height again.
+#[test]
+fn the_minimum_ignores_the_placeholder_and_survives_the_last_unplug() {
+    let (mut f, output) = fixture("");
+    let bar = f.add_client();
+    map_top_panel(&mut f, bar, 30);
+    assert_eq!(canvas(&mut f), [-960.0, -525.0, 960.0, 525.0]);
+
+    f.remove_output(&output);
+    f.kill_client(bar);
+    f.pump(5);
+
+    assert_eq!(canvas(&mut f), [-960.0, -525.0, 960.0, 525.0]);
+    // A monitor plugged back in retires the placeholder.
+    f.add_output(2, (1920, 1080));
+}
+
+#[test]
+fn a_swipe_stops_with_the_centre_on_the_box() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+
+    trackpad_swipe(&mut f, 3, pt(6000.0, 0.0), 60);
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (-960.0, 0.0),
+        "the left edge",
+    );
+}
+
+/// Alt+drag from screen `from` through `path`, keys and button held.
+fn drag_by(f: &mut Fixture, mouse: &FakeDevice, from: (f64, f64), path: &[(f64, f64)]) {
+    key_press(f, KEY_LEFTALT);
+    pointer_to_screen(f, mouse, from.into());
+    press(f, mouse, BTN_LEFT);
+    for &p in path {
+        pointer_to_screen(f, mouse, p.into());
+        f.pump(1);
+    }
+}
+
+fn let_go(f: &mut Fixture, mouse: &FakeDevice) {
+    release(f, mouse, BTN_LEFT);
+    key_release(f, KEY_LEFTALT);
+    f.pump(1);
+}
+
+#[test]
+fn a_drag_outward_goes_where_the_cursor_takes_it_and_the_box_follows() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "c", (400, 300), (-200, -150));
+    let (_, _, w) = window_at(&mut f, "w", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 0.25);
+    assert_eq!(canvas(&mut f), ROUND_A, "test setup");
+    let mouse = FakeDevice::mouse();
+
+    drag_by(&mut f, &mouse, (960.0, 540.0), &[(400.0, 540.0)]);
+    let_go(&mut f, &mouse);
+
+    let moved = frame(&mut f, &StageWindow::Client(w));
+    assert_eq!(moved[0], -2440.0, "no fence stopped it");
+    assert_eq!(canvas(&mut f)[0], -2440.0, "the box follows it");
+}
+
+/// `w` dragged by Alt into the left edge zone and held there while the view
+/// pans after it.
+fn carry_out_left(f: &mut Fixture, mouse: &FakeDevice, ticks: usize) {
+    drag_by(f, mouse, (960.0, 540.0), &[(50.0, 540.0)]);
+    for _ in 0..ticks {
+        f.state().tick_viewports(TICK);
+        f.pump(1);
+    }
+}
+
+#[test]
+fn edge_pan_follows_a_window_dragged_out_and_the_window_leads() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "c", (400, 300), (-200, -150));
+    let (_, _, w) = window_at(&mut f, "w", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    let mouse = FakeDevice::mouse();
+
+    carry_out_left(&mut f, &mouse, 300);
+
+    let centre = f.state().viewport_center_canvas();
+    let out = frame(&mut f, &StageWindow::Client(w));
+    assert!(centre.x < -1500.0, "the view went with it: {centre:?}");
+    assert!(out[0] < centre.x, "the window leads: {out:?} {centre:?}");
+    assert_eq!(canvas(&mut f)[0], out[0]);
+    let_go(&mut f, &mouse);
+}
+
+/// `a` in the middle, `b` far right, the view on `b`'s right half.
+fn a_and_b_far_right(f: &mut Fixture, output: &Output) -> (Window, ClientId, WlSurface) {
+    let (_, _, a) = window_at(f, "a", (400, 300), (-200, -150));
+    let (id, surface, _) = window_at(f, "b", (400, 300), (3000, -150));
+    focus(f, &a);
+    centre_on(f, output, (3300.0, 0.0), 1.0);
+    f.pump(1);
+    (a, id, surface)
+}
+
+#[test]
+fn closing_the_outermost_window_flies_a_view_left_outside_onto_the_box() {
+    let (mut f, output) = fixture("");
+    let (_, id, surface) = a_and_b_far_right(&mut f, &output);
+    close(&mut f, id, &surface);
+    assert!(in_flight(&output), "a flight is armed");
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (960.0, 0.0),
+        "the nearest point of the box",
+    );
+}
+
+#[test]
+fn a_close_flies_an_output_that_is_not_the_active_one() {
+    let (mut f, first) = fixture("");
+    let second = f.add_output(2, (1920, 1080));
+    let (_, id, surface) = a_and_b_far_right(&mut f, &first);
+    centre_on(&mut f, &first, (0.0, 0.0), 1.0);
+    centre_on(&mut f, &second, (3300.0, 0.0), 1.0);
+    assert_ne!(
+        f.state().active_output().as_ref(),
+        Some(&second),
+        "test setup"
+    );
+
+    close(&mut f, id, &surface);
+
+    assert_near(landing_centre(&mut f, &second), (960.0, 0.0), "the second");
+    assert_near(
+        landing_centre(&mut f, &first),
+        (0.0, 0.0),
+        "the first stays",
+    );
+}
+
+#[test]
+fn a_close_during_a_zoom_flight_lands_on_the_box_at_the_flights_zoom() {
+    let (mut f, output) = fixture("");
+    let (_, id, surface) = a_and_b_far_right(&mut f, &output);
+    let u = f.state().usable_center_screen_on(&output);
+    f.state()
+        .set_camera_anchor(&output, pt(3300.0, 0.0), u, 0.5);
+
+    close(&mut f, id, &surface);
+    come_to_rest(&mut f, &output);
+
+    assert_eq!(f.state().zoom(), 0.5);
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (960.0, 0.0),
+        "the nearest point of the box",
+    );
+}
+
+#[test]
+fn a_view_already_outside_is_left_alone() {
+    let (mut f, output) = fixture("");
+    let (_, id, surface) = a_and_b_far_right(&mut f, &output);
+    let reply = dispatch(Request::Camera(Some((8000.0, 0.0))), f.state());
+    assert!(reply.is_ok(), "{reply:?}");
+    come_to_rest(&mut f, &output);
+    let outside = f.state().viewport_center_canvas();
+    assert!(outside.x > 3400.0, "test setup: {outside:?}");
+
+    close(&mut f, id, &surface);
+
+    assert!(!in_flight(&output));
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (outside.x, outside.y),
+        "it stays",
+    );
+}
+
+/// `b` dragged 560 px inward from under the view's centre: nothing flies while
+/// the button is down, and at the release the view, inside the box from
+/// before the drag, flies onto the box the drag left.
+#[test]
+fn at_a_drag_release_the_view_is_judged_against_the_box_before_the_drag() {
+    let (mut f, output) = fixture("");
+    a_and_b_far_right(&mut f, &output);
+    centre_on(&mut f, &output, (3200.0, 0.0), 1.0);
+    let mouse = FakeDevice::mouse();
+
+    drag_by(
+        &mut f,
+        &mouse,
+        (960.0, 540.0),
+        &[(680.0, 540.0), (400.0, 540.0)],
+    );
+    assert_eq!(canvas(&mut f)[2], 2840.0, "test setup: the box shrank");
+    assert!(!in_flight(&output), "nothing flies during the drag");
+
+    let_go(&mut f, &mouse);
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (2840.0, 0.0),
+        "onto the box",
+    );
+}
+
+/// Edge-pan carries the view out after `w`; `w` is then dragged back to the
+/// right of the screen, leaving the view outside the box, and let go.
+#[test]
+fn a_view_edge_pan_carried_out_flies_back_when_the_window_is_dragged_home() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "c", (400, 300), (-200, -150));
+    window_at(&mut f, "w", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    let mouse = FakeDevice::mouse();
+    carry_out_left(&mut f, &mouse, 300);
+    let carried = f.state().viewport_center_canvas();
+    assert!(carried.x < -1000.0, "test setup: {carried:?}");
+
+    pointer_to_screen(&mut f, &mouse, pt(1500.0, 540.0));
+    f.pump(1);
+    let left = canvas(&mut f)[0];
+    assert!(left > carried.x, "test setup: the view is outside: {left}");
+    assert!(!in_flight(&output), "nothing flies during the drag");
+    let_go(&mut f, &mouse);
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (left, 0.0),
+        "onto the box",
+    );
+}
+
+/// A stand-in on the right, its right edge 50 px right of the view's centre,
+/// resized 200 px narrower by Alt+right-drag from its right edge.
+#[test]
+fn nothing_flies_during_a_stand_ins_resize() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (2000, -150), Size::from((400, 300)), "s", "S");
+    centre_on(&mut f, &output, (2350.0, 0.0), 1.0);
+    f.pump(1);
+    let mouse = FakeDevice::mouse();
+    key_press(&mut f, KEY_LEFTALT);
+    pointer_to_screen(&mut f, &mouse, pt(990.0, 540.0));
+    press(&mut f, &mouse, driftwm::config::BTN_RIGHT);
+    pointer_to_screen(&mut f, &mouse, pt(790.0, 540.0));
+    f.pump(1);
+    assert_eq!(canvas(&mut f)[2], 2200.0, "test setup: the box shrank");
+    assert!(!in_flight(&output), "nothing flies during the resize");
+
+    release(&mut f, &mouse, driftwm::config::BTN_RIGHT);
+    key_release(&mut f, KEY_LEFTALT);
+    f.pump(1);
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (2200.0, 0.0),
+        "onto the box at the release",
+    );
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn a_fullscreen_output_does_not_fly() {
+    let (mut f, output) = fixture("");
+    let (_, id, surface) = a_and_b_far_right(&mut f, &output);
+    let (fid, fsurface, fw) = window_at(&mut f, "f", (400, 300), (3100, -150));
+    f.client(fid).window(&fsurface).set_fullscreen(None);
+    f.double_roundtrip(fid);
+    adopt_last_configure(&mut f, fid, &fsurface);
+    assert!(f.state().is_window_fullscreen(&fw), "test setup");
+    let camera = f.state().camera();
+
+    close(&mut f, id, &surface);
+
+    assert!(!in_flight(&output));
+    assert_eq!(f.state().camera(), camera);
+}
+
+/// The placeholder kept for an unplugged monitor holds the view it comes back
+/// with: a close while it is unplugged flies nothing.
+#[test]
+fn the_placeholder_of_an_unplugged_monitor_does_not_fly() {
+    let (mut f, output) = fixture("");
+    let (_, id, surface) = a_and_b_far_right(&mut f, &output);
+    f.remove_output(&output);
+    assert!(
+        f.state().disconnected_outputs.contains(&output.name()),
+        "test setup"
+    );
+
+    close(&mut f, id, &surface);
+
+    assert!(!in_flight(&output));
+    f.add_output(2, (1920, 1080));
+}
+
+/// A border of 100 makes `b`'s frame reach 3500, the view's centre at 3450; a
+/// reload taking the border away shrinks the box past the centre.
+#[test]
+fn a_reload_flies_nothing() {
+    let (mut f, output) = fixture("[decorations]\nborder_width = 100\n");
+    a_and_b_far_right(&mut f, &output);
+    centre_on(&mut f, &output, (3450.0, 0.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(&mut f)[2], 3500.0, "test setup");
+
+    f.state().reload_config_from_contents(WINDOWS);
+    // The headless fixture has no backend to drain a queued mode intent.
+    f.state().pending_mode_changes.clear();
+    f.pump(1);
+
+    assert_eq!(canvas(&mut f)[2], 3400.0, "test setup: the box shrank");
+    assert!(!in_flight(&output));
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (3450.0, 0.0),
+        "it stays",
+    );
+}
+
+/// A stand-in far out where no output shows it; the second output's view
+/// between it and `a`. The stand-in is moved to the far left with nothing
+/// marking a redraw, as a client shrinking off the view leaves it: no output
+/// showed it before or after, yet the border moved on both.
+#[test]
+fn a_box_change_no_output_shows_dirties_every_output_and_flies() {
+    let (mut f, first) = fixture("");
+    let second = f.add_output(2, (1920, 1080));
+    for output in [&first, &second] {
+        f.state().active_outputs.insert(output.clone());
+    }
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (6000, -150), Size::from((400, 300)), "s", "S");
+    let s = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    centre_on(&mut f, &first, (0.0, 0.0), 1.0);
+    centre_on(&mut f, &second, (4000.0, 0.0), 1.0);
+    f.pump(1);
+    f.state().redraws_needed.clear();
+
+    f.state().stage.set_position(&s, (-3200, -150));
+    f.pump(1);
+
+    assert!(f.state().redraws_needed.contains(&first));
+    assert!(f.state().redraws_needed.contains(&second));
+    assert_near(
+        landing_centre(&mut f, &second),
+        (200.0, 0.0),
+        "the second flies",
+    );
+    assert_near(
+        landing_centre(&mut f, &first),
+        (0.0, 0.0),
+        "the first stays",
+    );
+    f.state().dismiss_suspended(sid);
+}
+
+/// Home lies far right of the only window; a monitor plugged in starts on the
+/// box's nearest point, the box grown by the monitor's own size.
+#[test]
+fn a_new_output_starts_on_the_box_when_home_is_outside_it() {
+    let mut f = Fixture::with_config(config(&format!(
+        "[navigation]\nhome = [6000, 0]\n\n{WINDOWS}"
+    )));
+    f.add_output(1, (1280, 720));
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+
+    let second = f.add_output(2, (1920, 1080));
+
+    assert_eq!(output_state(&second).camera, pt(0.0, -540.0));
+}
+
+#[test]
+fn at_boot_the_first_output_starts_on_the_box_when_home_is_outside_it() {
+    let mut f = Fixture::with_config(config(&format!(
+        "[navigation]\nhome = [6000, 0]\n\n{WINDOWS}"
+    )));
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (-200, -150), Size::from((400, 300)), "s", "S");
+
+    let output = f.add_output(1, (1920, 1080));
+
+    assert_eq!(output_state(&output).camera, pt(0.0, -540.0));
+    f.state().dismiss_suspended(sid);
+}

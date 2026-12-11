@@ -428,6 +428,7 @@ impl DriftWm {
             pre_exited_fullscreen: None,
             cycle_navigating: false,
             disconnected_outputs: HashSet::new(),
+            canvas_boxes: Default::default(),
             unplugged_cameras: HashMap::new(),
             output_config_dirty: false,
             pending_mode_changes: HashMap::new(),
