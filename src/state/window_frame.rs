@@ -149,7 +149,11 @@ impl DriftWm {
         self.render.border_cache.remove(&key);
         self.render.shadow_cache.remove(&key);
 
-        if let Some((old_rect, new_rect)) = frames {
+        // With no room for the whole cluster at the fence, the frame grows over
+        // its neighbours; the window itself stays put whatever its frame does.
+        if let Some((old_rect, new_rect)) = frames
+            && self.cluster_push_fits(window, old_rect, new_rect)
+        {
             self.shift_fit_cluster(window, old_rect, new_rect, None);
         }
         self.refresh_stable_snap_rect(&element);

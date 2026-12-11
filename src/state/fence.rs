@@ -3,12 +3,14 @@
 //! drives and every placement of a new window. Something already outside may
 //! come in but never goes farther out, and nothing moves it by itself.
 
+use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use driftwm::canvas::{CanvasBounds, CanvasLoc, Chrome, content_to_rule, rule_to_content};
+use driftwm::canvas::{CanvasBounds, CanvasLoc, Chrome, content_to_rule, inward, rule_to_content};
 use driftwm::config::CanvasSize;
+use driftwm::layout::snap::SnapRect;
 
-use super::{DriftWm, StageWindow};
+use super::{DriftWm, StageWindow, resize_constraints};
 
 /// The frame a window wearing `chrome` occupies, relative to its content
 /// top-left.
@@ -122,5 +124,78 @@ impl DriftWm {
             },
         );
         self.fenced(cur, want, frame)
+    }
+
+    /// `element`, holding `previous` at its stage position, resized to `size` at
+    /// `loc` with each edge that moves stopped where the fence lets it go. An
+    /// axis the fence cuts below the minimum size takes the minimum back.
+    pub(crate) fn fenced_resize(
+        &self,
+        element: &StageWindow,
+        previous: Size<i32, Logical>,
+        size: Size<i32, Logical>,
+        loc: CanvasLoc,
+    ) -> (Size<i32, Logical>, CanvasLoc) {
+        let (Some(rect), Some(cur)) = (self.fence_rect(), self.stage.position_of(element)) else {
+            return (size, loc);
+        };
+        let chrome = self.element_chrome(element);
+        let edges = |loc: CanvasLoc, size| {
+            let frame = frame_of(chrome, size);
+            let tl = loc.to_f64() + frame.loc;
+            (tl.x, tl.y, tl.x + frame.size.w, tl.y + frame.size.h)
+        };
+        let (l0, t0, r0, b0) = edges(cur, previous);
+        let (l1, t1, r1, b1) = edges(loc, size);
+        let (l, r) = (
+            inward(rect.left, rect.right, l0, l1),
+            inward(rect.left, rect.right, r0, r1),
+        );
+        let (t, b) = (
+            inward(rect.top, rect.bottom, t0, t1),
+            inward(rect.top, rect.bottom, b0, b1),
+        );
+        if (l, t, r, b) == (l1, t1, r1, b1) {
+            return (size, loc);
+        }
+        let min = resize_constraints(element, chrome).min;
+        let fenced = chrome.content_size(Size::from(((r - l) as i32, (b - t) as i32)));
+        let size = Size::from((
+            if (l, r) == (l1, r1) {
+                size.w
+            } else {
+                fenced.w.max(min.w).max(1)
+            },
+            if (t, b) == (t1, b1) {
+                size.h
+            } else {
+                fenced.h.max(min.h).max(1)
+            },
+        ));
+        (
+            size,
+            chrome.content_loc(CanvasLoc::rounded(Point::from((l, t)))),
+        )
+    }
+
+    /// Whether `window`'s snap cluster can follow its frame from `from` to `to`
+    /// with every member it moves ending where the fence lets it go. A push no
+    /// hand drives moves the whole cluster or none of it: cutting single
+    /// members at the fence would leave nothing to undo them by.
+    pub(crate) fn cluster_push_fits(&self, window: &Window, from: SnapRect, to: SnapRect) -> bool {
+        let Some(rect) = self.fence_rect() else {
+            return true;
+        };
+        let mut layout = self.all_windows_with_snap_rects();
+        #[allow(clippy::mutable_key_type)]
+        let plan = self.cluster_shift_plan(window, from, to, &mut layout);
+        layout.iter().all(|(member, moved)| {
+            let Some(shift) = plan.get(member) else {
+                return true;
+            };
+            let want = Point::from((moved.x_low, moved.y_low));
+            let size = Size::from((moved.x_high - moved.x_low, moved.y_high - moved.y_low));
+            rect.inward_frame(want - shift.to_f64(), want, size) == want
+        })
     }
 }

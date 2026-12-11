@@ -240,6 +240,9 @@ impl DriftWm {
     /// which re-derives from its own rect instead. It rides in here rather than
     /// being patched on afterwards so a request that never went out (a step with
     /// nothing to grant returns below) cannot promise anything.
+    ///
+    /// Each edge the request moves stops at the fence; the size given is
+    /// returned.
     pub(crate) fn resize_element_to(
         &mut self,
         element: &StageWindow,
@@ -247,7 +250,7 @@ impl DriftWm {
         loc: CanvasLoc,
         raise: bool,
         step_axes: Option<(bool, bool)>,
-    ) {
+    ) -> Size<i32, Logical> {
         // "Nothing to do" is the caller's own question: a step is done when the
         // size its placement assumes is already the target, an absolute request
         // when it repeats the one still outstanding. Reading the request here for
@@ -257,8 +260,9 @@ impl DriftWm {
             Some(_) => self.placed_element_size(element),
             None => self.requested_element_size(element),
         };
+        let (size, loc) = self.fenced_resize(element, previous, size, loc);
         if size == previous && self.stage.position_of(element) == Some(loc) {
-            return;
+            return size;
         }
 
         // This writes a placement directly, and an owed recenter fires on the
@@ -345,6 +349,7 @@ impl DriftWm {
         // bumps this: `handle_resize_commit` returns early outside a grab, and a
         // stand-in has no commit to reach it with at all.
         self.render.blur_geometry_generation += 1;
+        size
     }
 
     /// Walk the `dir` edge of the focused element outward by `step` screen px

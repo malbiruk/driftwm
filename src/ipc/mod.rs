@@ -946,8 +946,8 @@ fn cmd_resize(
     let raise = matches!(element, StageWindow::Client(_));
     // Absolute: this rect is the whole answer, so there is no promise for a later
     // call to reconcile against.
-    state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
-    let echo = chrome.frame_size(Size::from((width, height)));
+    let given = state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
+    let echo = chrome.frame_size(given);
     Ok(Response::Size {
         width: echo.w,
         height: echo.h,

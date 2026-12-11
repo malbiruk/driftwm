@@ -11,10 +11,12 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 
 use driftwm::canvas::{CanvasLoc, Chrome, content_to_rule, rule_to_content};
-use driftwm::config::{Action, BTN_LEFT, Direction};
+use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT, DecorationMode, Direction};
 use driftwm::layout::snap::SnapRect;
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope};
+use wayland_client::protocol::wl_surface::WlSurface;
 
+use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to_screen, press, release,
     touch_down_screen_at, touch_motion_screen_at, touch_up,
@@ -22,8 +24,9 @@ use super::input_backend::{
 use super::real::TempDir;
 use super::relaunch::{begin_window, finish_window, inject_cache, present_token};
 use super::{
-    Fixture, adopt_last_configure, config, map_top_layer, map_window, park_view, server_surface,
-    settle, tick_until_settled, window_by_app_id,
+    Fixture, ack_but_keep_size, adopt_last_configure, config, last_configured, map_top_layer,
+    map_window, map_window_with_limits, park_view, server_surface, settle, tick_until_settled,
+    window_by_app_id,
 };
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response, WindowSelector};
@@ -1001,4 +1004,686 @@ fn a_canvas_layer_outside_stays_there() {
 
     let layer = f.state().canvas_layers.first().expect("a canvas layer");
     assert_eq!(layer.position, Some(CanvasLoc::from((-3100, -50))));
+}
+
+#[test]
+fn a_new_window_waits_for_its_first_commit_at_the_middle_of_a_view_outside() {
+    let mut f = fixture("");
+    park_view(&mut f, pt(-8000.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+
+    let id = f.add_client();
+    begin_window(&mut f, id, "w");
+
+    let w = window_by_app_id(&mut f, "w").unwrap();
+    assert_eq!(position(&mut f, &w), (-7040.0, 0.0));
+}
+
+/// A client window `app_id` of `size` with its content top-left at `at`.
+fn client_at(
+    f: &mut Fixture,
+    app_id: &str,
+    size: (u16, u16),
+    at: (i32, i32),
+) -> (ClientId, WlSurface, Window) {
+    let id = f.add_client();
+    let surface = map_window(f, id, app_id, size);
+    let w = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(w.clone()), at, true);
+    (id, surface, w)
+}
+
+/// Alt+right pressed at screen `at`: a resize of the window's nearest edge,
+/// carrying its snap cluster.
+fn resize_press(f: &mut Fixture, at: (f64, f64)) -> FakeDevice {
+    let mouse = FakeDevice::mouse();
+    key_press(f, KEY_LEFTALT);
+    pointer_to_screen(f, &mouse, at.into());
+    press(f, &mouse, BTN_RIGHT);
+    mouse
+}
+
+/// Run `op`, and let the client answer a configure it sends, if it sends one:
+/// acking a configure twice is a protocol error. One with no size leaves the
+/// client the size it has.
+fn and_adopt(
+    f: &mut Fixture,
+    (id, surface): (ClientId, &WlSurface),
+    op: impl FnOnce(&mut Fixture),
+) {
+    let configures = f.client(id).window(surface).configures_received.len();
+    op(f);
+    f.double_roundtrip(id);
+    let received = &f.client(id).window(surface).configures_received;
+    if received.len() > configures {
+        if received.last().unwrap().1.size == (0, 0) {
+            ack_but_keep_size(f, id, surface);
+        } else {
+            adopt_last_configure(f, id, surface);
+        }
+    }
+}
+
+/// The resize's pointer moved to screen `to`.
+fn resize_to(f: &mut Fixture, mouse: &FakeDevice, client: (ClientId, &WlSurface), to: (f64, f64)) {
+    and_adopt(f, client, |f| pointer_to_screen(f, mouse, to.into()));
+}
+
+fn resize_release(f: &mut Fixture, mouse: &FakeDevice, client: (ClientId, &WlSurface)) {
+    and_adopt(f, client, |f| {
+        release(f, mouse, BTN_RIGHT);
+        key_release(f, KEY_LEFTALT);
+    });
+}
+
+fn resize_drag(
+    f: &mut Fixture,
+    client: (ClientId, &WlSurface),
+    from: (f64, f64),
+    path: &[(f64, f64)],
+) {
+    let mouse = resize_press(f, from);
+    for &to in path {
+        resize_to(f, &mouse, client, to);
+    }
+    resize_release(f, &mouse, client);
+}
+
+/// The 400x300 window wears a title bar of 25 and a border of 5; each grab
+/// lands in the middle of the third of it nearest the edge.
+#[test]
+fn a_resize_stops_at_each_edge_and_the_opposite_edge_stays() {
+    for (grab, to, edge) in [
+        ((150.0, 0.0), (1919.0, 540.0), Edge::Right),
+        ((-150.0, 0.0), (0.0, 540.0), Edge::Left),
+        ((0.0, -100.0), (960.0, 0.0), Edge::Top),
+        ((0.0, 100.0), (960.0, 1079.0), Edge::Bottom),
+    ] {
+        let mut f = fixture(CHROME);
+        let (id, surface, w) = client_at(&mut f, "ssd", (400, 300), (-200, -150));
+        whole_canvas_in_view(&mut f);
+        let before = window_frame(&mut f, &w);
+        let from = screen_of(&mut f, grab);
+        let halfway = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+
+        resize_drag(&mut f, (id, &surface), from, &[halfway, to, to]);
+
+        let after = window_frame(&mut f, &w);
+        let (flush, opposite) = match edge {
+            Edge::Left => (after.x_low == LEFT, after.x_high == before.x_high),
+            Edge::Right => (after.x_high == RIGHT, after.x_low == before.x_low),
+            Edge::Top => (after.y_low == TOP, after.y_high == before.y_high),
+            Edge::Bottom => (after.y_high == BOTTOM, after.y_low == before.y_low),
+        };
+        assert!(
+            flush && opposite && inside(&after),
+            "{edge:?}: {before:?} -> {after:?}"
+        );
+    }
+}
+
+/// Its left edge starts 100 px outside. Grabbed there, it goes no farther
+/// out, comes in, and from there goes no farther back out than the edge.
+#[test]
+fn a_window_outside_resized_from_its_outer_edge_comes_in_and_goes_no_farther_out() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-2100, -150));
+    park_view(&mut f, pt(-2400.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    let client = (id, &surface);
+    let mouse = resize_press(&mut f, (350.0, 540.0));
+
+    resize_to(&mut f, &mouse, client, (250.0, 540.0));
+    assert_eq!(window_frame(&mut f, &w).x_low, -2100.0, "no farther out");
+    resize_to(&mut f, &mouse, client, (500.0, 540.0));
+    assert_eq!(window_frame(&mut f, &w).x_low, -1950.0, "in freely");
+    resize_to(&mut f, &mouse, client, (250.0, 540.0));
+    assert_eq!(
+        window_frame(&mut f, &w).x_low,
+        LEFT,
+        "back out to the edge only"
+    );
+
+    resize_release(&mut f, &mouse, client);
+    assert_eq!(
+        window_frame(&mut f, &w).x_high,
+        -1700.0,
+        "the right edge never moved"
+    );
+}
+
+/// Dragged by its right edge, the window's width drives and its height
+/// follows the ratio downward: near the bottom edge the height stops first,
+/// near the right edge the width.
+#[test]
+fn a_locked_aspect_ratio_stops_on_both_axes() {
+    for (at, grab, size) in [
+        ((-200, 1000), (150.0, 1150.0), (667, 500)),
+        ((1500, -150), (1850.0, 0.0), (500, 375)),
+    ] {
+        let mut f = fixture("[[window_rules]]\napp_id = \"r\"\npreserve_aspect_ratio = true\n");
+        let (id, surface, w) = client_at(&mut f, "r", (400, 300), at);
+        whole_canvas_in_view(&mut f);
+        let from = screen_of(&mut f, grab);
+
+        resize_drag(&mut f, (id, &surface), from, &[(1919.0, from.1)]);
+
+        assert_eq!(last_configured(&mut f, id, &surface), size, "at {at:?}");
+        assert!(inside(&window_frame(&mut f, &w)), "at {at:?}");
+    }
+}
+
+/// A client asking for at least `min_w` px of width while it has 400, its
+/// content top-left at `at`.
+fn under_its_minimum(
+    f: &mut Fixture,
+    app_id: &str,
+    min_w: i32,
+    at: (i32, i32),
+) -> (ClientId, WlSurface, Window) {
+    let id = f.add_client();
+    let surface = map_window_with_limits(f, id, app_id, (400, 300), (min_w, 0), (0, 0));
+    let w = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(w.clone()), at, true);
+    (id, surface, w)
+}
+
+/// The right edge has 100 px of room for a drag, and 50 for a `msg resize`
+/// to 600 px around the centre.
+#[test]
+fn a_minimum_size_wins_over_the_fence() {
+    let mut f = fixture("");
+    let (id, surface, _) = under_its_minimum(&mut f, "m", 600, (1500, -150));
+    park_view(&mut f, pt(1000.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+
+    resize_drag(&mut f, (id, &surface), (850.0, 540.0), &[(950.0, 540.0)]);
+    assert_eq!(last_configured(&mut f, id, &surface), (600, 300), "a drag");
+
+    let (_, _, w) = under_its_minimum(&mut f, "k", 600, (1550, 400));
+    assert_eq!(
+        msg_resize(&mut f, &StageWindow::Client(w), (600, 300)),
+        Response::Size {
+            width: 600,
+            height: 300
+        },
+        "msg resize"
+    );
+}
+
+/// As below, with `a` asking for at least 450 px: every size it may take
+/// pushes `c` out, so it keeps the size it had.
+#[test]
+fn a_resize_with_no_size_its_push_fits_keeps_the_size_it_had() {
+    let mut f = fixture("");
+    let (id, surface, a) = under_its_minimum(&mut f, "a", 450, (1088, -150));
+    let b = window_at(&mut f, "b", (400, 300), (1500, -150));
+    let c = window_at(&mut f, "c", (70, 300), (1930, -150));
+    window_at(&mut f, "d", (600, 300), (1400, 162));
+    park_view(&mut f, pt(1000.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+
+    resize_drag(&mut f, (id, &surface), (450.0, 540.0), &[(750.0, 540.0)]);
+
+    assert_eq!(size(&a), (400, 300));
+    assert_eq!(position(&mut f, &b), (1500.0, -150.0));
+    assert_eq!(position(&mut f, &c), (1930.0, -150.0));
+}
+
+/// `b` is docked right of `a`, 100 px from the right edge. `c`, 30 px past
+/// `b`, is too far to be docked to it and joins the cluster only through `d`
+/// beneath them all, so growing `a` moves `c` only once `b` comes within the
+/// gap of it, 18 px on. Asked to grow 300 px, `a` grows 18; shrunk back to 5
+/// px, it takes `b` along and leaves `c`.
+#[test]
+fn a_resize_whose_push_would_leave_the_canvas_stops_growing_and_leaves_no_bond() {
+    let mut f = fixture("");
+    let (id, surface, a) = client_at(&mut f, "a", (400, 300), (1088, -150));
+    let b = window_at(&mut f, "b", (400, 300), (1500, -150));
+    let c = window_at(&mut f, "c", (70, 300), (1930, -150));
+    let d = window_at(&mut f, "d", (600, 300), (1400, 162));
+    park_view(&mut f, pt(1000.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    let client = (id, &surface);
+    let mouse = resize_press(&mut f, (450.0, 540.0));
+
+    resize_to(&mut f, &mouse, client, (750.0, 540.0));
+    assert_eq!(last_configured(&mut f, id, &surface), (418, 300));
+    assert_eq!(position(&mut f, &b), (1518.0, -150.0), "b pushed 18 px");
+    for w in [&a, &b, &c, &d] {
+        assert!(
+            inside(&window_frame(&mut f, w)),
+            "{:?}",
+            window_frame(&mut f, w)
+        );
+    }
+
+    resize_to(&mut f, &mouse, client, (455.0, 540.0));
+    resize_release(&mut f, &mouse, client);
+    assert_eq!(last_configured(&mut f, id, &surface), (405, 300));
+    assert_eq!(position(&mut f, &b), (1505.0, -150.0), "b followed a back");
+    assert_eq!(
+        position(&mut f, &c),
+        (1930.0, -150.0),
+        "c never moved, so no refused size bonded it to b"
+    );
+}
+
+/// What the active output shows, as a canvas rect.
+fn view(f: &mut Fixture) -> SnapRect {
+    let (camera, zoom) = (f.state().camera(), f.state().zoom());
+    SnapRect {
+        x_low: camera.x,
+        x_high: camera.x + 1920.0 / zoom,
+        y_low: camera.y,
+        y_high: camera.y + 1080.0 / zoom,
+    }
+}
+
+/// Run `op` on `w`, let the client take what it is asked for and the view and
+/// the windows land.
+fn and_settle(f: &mut Fixture, client: (ClientId, &WlSurface), op: impl FnOnce(&mut Fixture)) {
+    and_adopt(f, client, op);
+    // A fit holds its pan until the window's own animation lets it go.
+    tick_until_settled(f);
+    settle(f);
+}
+
+fn fit(f: &mut Fixture, client: (ClientId, &WlSurface), w: &Window, snapped: bool) {
+    and_settle(f, client, |f| {
+        if snapped {
+            f.state().fit_window_snapped(w);
+        } else {
+            f.state().fit_window(w);
+        }
+    });
+}
+
+fn unfit(f: &mut Fixture, client: (ClientId, &WlSurface), w: &Window, snapped: bool) {
+    and_settle(f, client, |f| {
+        if snapped {
+            f.state().unfit_window_snapped(w);
+        } else {
+            f.state().unfit_window(w);
+        }
+    });
+}
+
+fn size(w: &Window) -> (i32, i32) {
+    let size = w.geometry().size;
+    (size.w, size.h)
+}
+
+/// 100 px from the left edge, a fit centred on the window would reach 660 px
+/// past it.
+#[test]
+fn a_fit_near_the_border_lies_inside_fills_the_view_and_unfits_to_its_place() {
+    for snapped in [false, true] {
+        let mut f = fixture("");
+        let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+        let client = (id, &surface);
+
+        fit(&mut f, client, &w, snapped);
+        let (fitted, shown) = (window_frame(&mut f, &w), view(&mut f));
+        assert_eq!(
+            (fitted.x_low, fitted.y_low, fitted.x_high, fitted.y_high),
+            (shown.x_low, shown.y_low, shown.x_high, shown.y_high),
+            "snapped {snapped}: the window fills the view"
+        );
+        assert!(
+            fitted.x_low == LEFT && inside(&shown),
+            "snapped {snapped}: at the edge, the view on the canvas: {shown:?}"
+        );
+
+        unfit(&mut f, client, &w, snapped);
+        assert_eq!(position(&mut f, &w), (-1900.0, -150.0), "snapped {snapped}");
+        assert_eq!(size(&w), (400, 300), "snapped {snapped}");
+        assert!(inside(&view(&mut f)), "snapped {snapped}: the view stays");
+    }
+}
+
+#[test]
+fn a_fit_near_the_border_unfits_to_its_place_through_a_fullscreen() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+    let client = (id, &surface);
+    fit(&mut f, client, &w, false);
+
+    and_settle(&mut f, client, |f| f.state().enter_fullscreen(&w, None));
+    and_settle(&mut f, client, |f| f.state().exit_fullscreen());
+    assert_eq!(
+        window_frame(&mut f, &w).x_low,
+        LEFT,
+        "precondition: fit again after the fullscreen"
+    );
+    unfit(&mut f, client, &w, false);
+
+    assert_eq!(position(&mut f, &w), (-1900.0, -150.0));
+}
+
+/// A maximize request on a window already fit, as an app may send.
+#[test]
+fn a_second_fit_near_the_border_keeps_the_first_ones_shift() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+    let client = (id, &surface);
+    fit(&mut f, client, &w, false);
+
+    and_settle(&mut f, client, |f| f.state().decoration_fit(&w));
+    unfit(&mut f, client, &w, false);
+
+    assert_eq!(position(&mut f, &w), (-1900.0, -150.0));
+}
+
+#[test]
+fn a_fitted_window_moved_by_hand_unfits_moved_by_as_much() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+    let client = (id, &surface);
+    fit(&mut f, client, &w, false);
+    let fitted = position(&mut f, &w);
+
+    drag(&mut f, &[KEY_LEFTALT], (960.0, 540.0), &[(1060.0, 540.0)]);
+    assert!(
+        position(&mut f, &w) == (fitted.0 + 100.0, fitted.1) && f.state().stage.is_fit(&w),
+        "precondition: moved 100 px, still fit"
+    );
+    unfit(&mut f, client, &w, false);
+
+    assert_eq!(position(&mut f, &w), (-1800.0, -150.0));
+}
+
+/// Fill takes a fit window's pre-fit size: it has to take the fit's shift
+/// with it, or the unfill comes back 660 px off.
+#[test]
+fn a_fill_of_a_window_fitted_near_the_border_unfills_to_its_place_before_the_fit() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+    let client = (id, &surface);
+    fit(&mut f, client, &w, false);
+    park_view(&mut f, pt(-2000.0, -540.0), 0.5);
+
+    and_settle(&mut f, client, |f| f.state().fill_window(&w));
+    and_settle(&mut f, client, |f| f.state().unfill_window(&w));
+
+    assert_eq!(position(&mut f, &w), (-1900.0, -150.0));
+}
+
+#[test]
+fn a_fit_of_a_window_outside_the_canvas_is_centred_on_it_as_always() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-3000, -150));
+    let client = (id, &surface);
+
+    fit(&mut f, client, &w, false);
+    assert_eq!(position(&mut f, &w), (-3760.0, -540.0));
+
+    unfit(&mut f, client, &w, false);
+    assert_eq!(position(&mut f, &w), (-3000.0, -150.0));
+}
+
+#[test]
+fn on_a_canvas_the_size_of_the_screen_a_fit_covers_exactly_the_canvas() {
+    let mut f = Fixture::with_config(config("[canvas]\nsize = [1920, 1080]\n"));
+    f.add_output(1, (1920, 1080));
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-900, -500));
+
+    fit(&mut f, (id, &surface), &w, false);
+
+    let r = window_frame(&mut f, &w);
+    assert_eq!(
+        (r.x_low, r.y_low, r.x_high, r.y_high),
+        (-960.0, -540.0, 960.0, 540.0)
+    );
+    assert_eq!(f.state().camera(), pt(-960.0, -540.0));
+}
+
+/// The view reaches 500 px past the left edge; the fill keeps `outer_gap` (12)
+/// from the view's other edges and goes flush to the canvas's.
+#[test]
+fn a_fill_of_a_window_outside_the_canvas_fills_the_view_as_always() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-2450, -150));
+    park_view(&mut f, pt(-2500.0, -540.0), 1.0);
+
+    and_settle(&mut f, (id, &surface), |f| f.state().fill_window(&w));
+
+    let r = window_frame(&mut f, &w);
+    assert_eq!(
+        (r.x_low, r.y_low, r.x_high, r.y_high),
+        (-2488.0, -528.0, -592.0, 528.0)
+    );
+}
+
+#[test]
+fn fill_stops_at_the_border_and_unfills_inside() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
+    park_view(&mut f, pt(-2500.0, -540.0), 1.0);
+    let client = (id, &surface);
+
+    and_settle(&mut f, client, |f| f.state().fill_window(&w));
+    let r = window_frame(&mut f, &w);
+    assert_eq!(
+        (r.x_low, r.y_low, r.x_high, r.y_high),
+        (LEFT, -528.0, -592.0, 528.0)
+    );
+
+    and_settle(&mut f, client, |f| f.state().unfill_window(&w));
+    assert_eq!(position(&mut f, &w), (-1900.0, -150.0));
+    assert_eq!(size(&w), (400, 300));
+}
+
+/// `n` docked right of `p`. Fitted at `p_at`, the fit reaches `n`'s far edge
+/// past the canvas's right edge (no room) or not (room).
+fn snapped_pair(f: &mut Fixture, p_at: (i32, i32)) -> (ClientId, WlSurface, Window, Window) {
+    let (id, surface, p) = client_at(f, "p", (400, 300), p_at);
+    let n = window_at(f, "n", (400, 300), (p_at.0 + 412, p_at.1));
+    (id, surface, p, n)
+}
+
+#[test]
+fn a_snapped_fit_whose_neighbour_has_no_room_pushes_nobody_and_its_exit_moves_nobody() {
+    let mut f = fixture("");
+    let (id, surface, p, n) = snapped_pair(&mut f, (1000, -150));
+    let client = (id, &surface);
+
+    fit(&mut f, client, &p, true);
+    assert_eq!(
+        window_frame(&mut f, &p).x_high,
+        RIGHT,
+        "precondition: fit at the edge"
+    );
+    assert_eq!(
+        position(&mut f, &n),
+        (1412.0, -150.0),
+        "n is covered, not pushed"
+    );
+    assert!(f.state().stage.fit_push(&p).is_none(), "no push recorded");
+    let cached = f
+        .state()
+        .stable_snap_rects
+        .get(&server_surface(&p).id())
+        .map(|r| r.x_high);
+    assert_ne!(
+        cached,
+        Some(RIGHT),
+        "the fitted rect is not p's snap identity"
+    );
+
+    unfit(&mut f, client, &p, true);
+    assert_eq!(position(&mut f, &p), (1000.0, -150.0));
+    assert_eq!(position(&mut f, &n), (1412.0, -150.0));
+}
+
+/// Near the left edge, so the fit is moved inside too, and the exit has to take
+/// that back before it measures how far `n` comes home.
+#[test]
+fn a_snapped_fit_with_room_pushes_and_its_exit_releases_as_always() {
+    let mut f = fixture("");
+    let (id, surface, p, n) = snapped_pair(&mut f, (-1900, -150));
+    let client = (id, &surface);
+
+    fit(&mut f, client, &p, true);
+    assert_eq!(
+        window_frame(&mut f, &p).x_low,
+        LEFT,
+        "precondition: moved inside"
+    );
+    assert_eq!(position(&mut f, &n), (-68.0, -150.0), "pushed past the fit");
+    assert!(f.state().stage.fit_push(&p).is_some());
+
+    unfit(&mut f, client, &p, true);
+    assert_eq!(position(&mut f, &p), (-1900.0, -150.0));
+    assert_eq!(position(&mut f, &n), (-1488.0, -150.0));
+}
+
+/// `w` opened with no title bar, docked under `n`; toggled to a server-side
+/// bar, its frame grows 25 px upward into `n`.
+#[test]
+fn a_decoration_toggle_pushes_its_neighbour_only_when_it_has_room() {
+    for (n_y, pushed_to) in [(-1500, -1500.0), (-1000, -1025.0)] {
+        let mut f = fixture("[[window_rules]]\napp_id = \"w\"\ndecoration = \"minimal\"\n");
+        let n = window_at(&mut f, "n", (400, 300), (0, n_y));
+        let w = window_at(&mut f, "w", (400, 300), (0, n_y + 312));
+        focus(&mut f, &w);
+
+        f.state()
+            .execute_action(&Action::ToggleDecoration(DecorationMode::Server));
+
+        assert_eq!(
+            f.state().element_chrome(&w).bar,
+            25,
+            "precondition: the toggle took"
+        );
+        assert_eq!(position(&mut f, &w), (0.0, f64::from(n_y + 312)));
+        assert_eq!(position(&mut f, &n), (0.0, pushed_to), "n at {n_y}");
+    }
+}
+
+#[test]
+fn a_title_bar_a_toggle_adds_to_a_window_flush_with_the_top_is_left_hanging_out() {
+    let mut f = fixture("[[window_rules]]\napp_id = \"w\"\ndecoration = \"minimal\"\n");
+    let w = window_at(&mut f, "w", (400, 300), (0, -1500));
+    focus(&mut f, &w);
+
+    f.state()
+        .execute_action(&Action::ToggleDecoration(DecorationMode::Server));
+
+    assert_eq!(position(&mut f, &w), (0.0, -1500.0));
+    assert_eq!(window_frame(&mut f, &w).y_low, TOP - 25.0);
+}
+
+fn msg_resize(f: &mut Fixture, element: &StageWindow, to: (i32, i32)) -> Response {
+    let id = f.state().stage.id_of(element).unwrap().0;
+    dispatch(
+        Request::Resize {
+            window: Some(WindowSelector::Id(id)),
+            to: Some(to),
+        },
+        f.state(),
+    )
+    .unwrap()
+}
+
+/// Each grown from 400 to 800 px wide around its centre, 100 px from the
+/// right edge: the left edge goes out 200 px, the right edge 100.
+#[test]
+fn msg_resize_stops_at_the_fence_for_a_window_and_a_stand_in_and_replies_with_the_size_given() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (1500, -150));
+    let w = StageWindow::Client(w);
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (1500, 400), Size::from((400, 300)), "s", "S");
+    let s = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+
+    for element in [&w, &s] {
+        let before = frame(&mut f, element);
+        let height = (before.y_high - before.y_low) as i32;
+
+        let mut reply = None;
+        and_adopt(&mut f, (id, &surface), |f| {
+            reply = Some(msg_resize(f, element, (800, height)));
+        });
+        let reply = reply.unwrap();
+
+        let after = frame(&mut f, element);
+        assert_eq!((after.x_low, after.x_high), (1300.0, RIGHT), "{element:?}");
+        assert_eq!(reply, Response::Size { width: 700, height }, "{element:?}");
+    }
+
+    f.state().dismiss_suspended(sid);
+}
+
+/// Each window 10 px from the edge it grows toward.
+#[test]
+fn grow_keys_stop_at_the_fence_on_every_side() {
+    for (dir, at, edge) in [
+        (Direction::Right, (1590, -150), Edge::Right),
+        (Direction::Left, (-1990, -150), Edge::Left),
+        (Direction::Up, (-200, -1490), Edge::Top),
+        (Direction::Down, (-200, 1190), Edge::Bottom),
+    ] {
+        let mut f = fixture("");
+        let (id, surface, w) = client_at(&mut f, "w", (400, 300), at);
+        focus(&mut f, &w);
+        park_view(&mut f, pt(-960.0, -540.0), 1.0);
+
+        f.state().execute_action(&Action::GrowWindow(dir));
+        f.double_roundtrip(id);
+        adopt_last_configure(&mut f, id, &surface);
+
+        let r = window_frame(&mut f, &w);
+        let flush = match edge {
+            Edge::Left => r.x_low == LEFT,
+            Edge::Right => r.x_high == RIGHT,
+            Edge::Top => r.y_low == TOP,
+            Edge::Bottom => r.y_high == BOTTOM,
+        };
+        assert!(flush && inside(&r), "{edge:?}: {r:?}");
+        assert_eq!(
+            size(&w),
+            if matches!(edge, Edge::Left | Edge::Right) {
+                (410, 300)
+            } else {
+                (400, 310)
+            },
+            "{edge:?}"
+        );
+    }
+}
+
+#[test]
+fn shrink_keys_at_the_fence_pull_the_edge_in_as_always() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (1600, -150));
+    focus(&mut f, &w);
+    park_view(&mut f, pt(-960.0, -540.0), 1.0);
+
+    f.state()
+        .execute_action(&Action::ShrinkWindow(Direction::Right));
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+
+    assert_eq!(size(&w), (380, 300));
+    assert_eq!(position(&mut f, &w), (1600.0, -150.0));
+}
+
+/// The view reaches past the right edge, so the next stop, `outer_gap` short
+/// of the view's edge, lies outside.
+#[test]
+fn resize_to_snap_stops_at_the_fence() {
+    let mut f = fixture("");
+    let (id, surface, w) = client_at(&mut f, "w", (400, 300), (1500, -150));
+    focus(&mut f, &w);
+    park_view(&mut f, pt(1000.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+
+    f.state()
+        .execute_action(&Action::ResizeToSnap(Direction::Right));
+
+    assert_eq!(last_configured(&mut f, id, &surface), (500, 300));
 }
