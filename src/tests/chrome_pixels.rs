@@ -20,6 +20,7 @@ use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 
 use super::client::{ClientId, LayerConfigureProps};
@@ -1359,4 +1360,205 @@ fn a_magnified_canvas_layer_meets_its_border_without_seams_off_the_grid() {
             "{what}: the border is drawn"
         );
     }
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+
+/// [`styled_toml`] under a title bar with zooming in allowed, for a window
+/// whose app id is `titled`.
+fn sharp_titled_toml() -> String {
+    format!("[zoom]\nmax = 4\n\n{}", titled_toml())
+}
+
+/// A window `size` big at canvas `at`, its client told its scale, and the
+/// scene's one output rested at `zoom`. The window's buffer is up to the
+/// caller to [`draw_buffer`].
+fn sharp_scene(
+    toml: &str,
+    scale: f64,
+    zoom: f64,
+    at: (i32, i32),
+    size: (u16, u16),
+) -> Option<(Scene, ClientId, WlSurface)> {
+    let mut mapped = None;
+    let mut scene = Scene::new(toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let surface = super::sharp_zoom::window_sized(f, id, "titled", at, size);
+        mapped = Some((id, surface));
+    })?;
+    let (id, surface) = mapped.unwrap();
+    let output = scene.output.clone();
+    super::sharp_zoom::rest_at(&mut scene.f, &output, id, zoom);
+    Some((scene, id, surface))
+}
+
+/// The scale the window's client was last told, in whole device px per
+/// logical px.
+fn told_scale(scene: &mut Scene, id: ClientId, surface: &WlSurface) -> f64 {
+    let told = super::sharp_zoom::scales(&mut scene.f, id, surface);
+    f64::from(*told.last().expect("the client was told a scale")) / 120.0
+}
+
+/// The client commits a buffer of `density` texels per logical px of `size`,
+/// filled by `paint(width, height)`.
+fn draw_buffer(
+    scene: &mut Scene,
+    id: ClientId,
+    surface: &WlSurface,
+    size: (u16, u16),
+    density: i32,
+    paint: fn(i32, i32) -> Vec<u8>,
+) {
+    let texels = (i32::from(size.0) * density, i32::from(size.1) * density);
+    let window = scene.f.client(id).window(surface);
+    window.attach_shm_buffer(texels, &paint(texels.0, texels.1));
+    window.commit();
+    scene.f.double_roundtrip(id);
+}
+
+fn bar_coloured(w: i32, h: i32) -> Vec<u8> {
+    let bgra = [BAR_RGB[2], BAR_RGB[1], BAR_RGB[0], 0xFF];
+    super::render_pixels::solid_bgra(w, h, bgra, false)
+}
+
+/// Columns alternating red and blue, starting with red.
+fn alternating_columns(w: i32, h: i32) -> Vec<u8> {
+    let mut buf = Vec::new();
+    for _ in 0..h {
+        for x in 0..w {
+            let [r, g, b] = if x % 2 == 0 { RED } else { BLUE };
+            buf.extend_from_slice(&[b, g, r, 0xFF]);
+        }
+    }
+    buf
+}
+
+/// An odd-sized, server-decorated window whose client draws `density` texels
+/// per logical px, at a `zoom` rest on a `scale` output, meets its ring and
+/// bar with no gap on any side.
+fn assert_sharp_window_has_no_gap(scale: f64, zoom: f64, density: i32, at: (i32, i32)) {
+    let _gl = gl::lock();
+    let size = (215, 161);
+    let Some((mut scene, id, surface)) = sharp_scene(&sharp_titled_toml(), scale, zoom, at, size)
+    else {
+        return;
+    };
+    assert_eq!(
+        told_scale(&mut scene, id, &surface),
+        f64::from(density),
+        "test setup bug: the window is told {density}"
+    );
+    draw_buffer(&mut scene, id, &surface, size, density, bar_coloured);
+
+    assert_ring_and_bar_meet_the_body(&scene.frame());
+}
+
+/// Nothing of the background shows between the bar-coloured bar and body and
+/// the ring, and the ring shows on both sides of them across and down.
+fn assert_ring_and_bar_meet_the_body(frame: &RgbaImage) {
+    assert_seamless_through_the_body(frame);
+    let (x0, y0, x1, y1) = solid_bounds(frame, BAR_RGB);
+    let row: Vec<_> = (0..frame.width())
+        .map(|x| px(frame, x, y1 - (y1 - y0) / 4))
+        .collect();
+    let col: Vec<_> = (0..frame.height())
+        .map(|y| px(frame, x0 + (x1 - x0) / 4, y))
+        .collect();
+    for (what, line) in [("row", row), ("column", col)] {
+        let (before, after) = ring_either_side(&line);
+        assert!(
+            before > 0 && after > 0,
+            "{what}: the ring is {before} px before the content and {after} after"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_2x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_at_an_even_position() {
+    assert_sharp_window_has_no_gap(1.0, 1.5, 2, (-100, -80));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_2x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_at_an_odd_position() {
+    assert_sharp_window_has_no_gap(1.0, 1.5, 2, (-101, -81));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_3x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output_at_an_odd_position() {
+    assert_sharp_window_has_no_gap(1.5, 1.5, 3, (-101, -81));
+}
+
+/// The pixels of the content span on the frame's middle row: every pixel from
+/// the first to the last that is not clear.
+fn middle_row_span(frame: &RgbaImage) -> Vec<[u8; 4]> {
+    let y = frame.height() / 2;
+    let row: Vec<_> = (0..frame.width()).map(|x| px(frame, x, y)).collect();
+    let first = row.iter().position(|p| p[3] > 0).expect("content drawn");
+    let last = row.iter().rposition(|p| p[3] > 0).unwrap();
+    row[first..=last].to_vec()
+}
+
+/// A 200 x 100 window at a 200% rest on a scale-1 output, whose client draws
+/// alternating red and blue columns at the density it was told, is drawn
+/// texel for pixel: its middle row is red and blue columns, unblurred.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_2x_buffer_at_a_200_percent_rest_is_drawn_texel_for_pixel() {
+    let _gl = gl::lock();
+    let toml = format!(
+        "[zoom]\nmax = 4\n\n{}",
+        stand_in_toml(NO_BACKGROUND, "#2a3f5f", 0, false)
+    );
+    let size = (200, 100);
+    let Some((mut scene, id, surface)) = sharp_scene(&toml, 1.0, 2.0, (-100, -50), size) else {
+        return;
+    };
+    let density = told_scale(&mut scene, id, &surface) as i32;
+    draw_buffer(&mut scene, id, &surface, size, density, alternating_columns);
+
+    let span = middle_row_span(&scene.frame());
+
+    let alternating: Vec<_> = (0..400)
+        .map(|x| opaque(if x % 2 == 0 { RED } else { BLUE }))
+        .collect();
+    assert!(
+        span == alternating,
+        "the window's row is not red and blue columns pixel for pixel: {} px wide, \
+         {} of them not red or blue",
+        span.len(),
+        span.iter()
+            .filter(|p| **p != opaque(RED) && **p != opaque(BLUE))
+            .count()
+    );
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn with_the_default_max_a_zoom_out_and_back_redraws_the_same_frame() {
+    let _gl = gl::lock();
+    let size = (215, 161);
+    let Some((mut scene, id, surface)) = sharp_scene(&titled_toml(), 1.0, 1.0, (-100, -80), size)
+    else {
+        return;
+    };
+    draw_buffer(&mut scene, id, &surface, size, 1, bar_coloured);
+    let output = scene.output.clone();
+    let before = scene.frame();
+    assert!(
+        count(&before, |p| is_solid(p, FOCUSED_RGB)
+            || is_solid(p, UNFOCUSED_RGB))
+            > 0,
+        "test setup bug: the ring is drawn"
+    );
+
+    for zoom in [0.5, 1.0] {
+        super::sharp_zoom::rest_at(&mut scene.f, &output, id, zoom);
+        scene.frame();
+    }
+
+    assert_same_pixels(&before, &scene.frame());
 }
