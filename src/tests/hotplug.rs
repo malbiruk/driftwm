@@ -438,6 +438,44 @@ fn scale_object_bound_before_the_first_commit_hears_the_active_output_then_the_s
     assert_eq!(f.client(id).preferred_scales_for(&surface), vec![120, 240]);
 }
 
+/// The membership pass stores the window's scale on its subsurfaces as well,
+/// so a subsurface that binds its scale object after a pass has run hears that
+/// scale once, not the active output's guess.
+#[test]
+fn late_fractional_scale_object_on_a_subsurface_hears_only_the_stored_scale() {
+    let mut f = Fixture::new();
+    sharp_output_shows_the_window_coarse_one_is_active(&mut f);
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "app", (400, 300));
+    let sub = f
+        .client(id)
+        .create_subsurface(&parent, (50, 50), (100, 100));
+    f.double_roundtrip(id);
+
+    f.client(id).get_fractional_scale(&sub);
+    f.double_roundtrip(id);
+
+    assert_eq!(f.client(id).preferred_scales_for(&sub), vec![240]);
+}
+
+/// A subsurface that binds in the same breath as it is created has nothing
+/// stored yet: it starts from the active output's scale, and the next pass
+/// corrects it to the showing output's.
+#[test]
+fn fractional_scale_object_on_a_fresh_subsurface_hears_the_active_output_then_the_showing_one() {
+    let mut f = Fixture::new();
+    sharp_output_shows_the_window_coarse_one_is_active(&mut f);
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "app", (400, 300));
+    let sub = f
+        .client(id)
+        .create_subsurface(&parent, (50, 50), (100, 100));
+    f.client(id).get_fractional_scale(&sub);
+    f.double_roundtrip(id);
+
+    assert_eq!(f.client(id).preferred_scales_for(&sub), vec![120, 240]);
+}
+
 /// A layer surface is told the scale of the output it is anchored to even when
 /// it asks for its `wp_fractional_scale_v1` object *after* taking the
 /// layer-shell role. The client picks that order, and the creation-time event
@@ -491,11 +529,13 @@ fn layer_asking_for_the_scale_last_still_gets_its_own_output() {
     );
 }
 
-/// A canvas layer surface — a layer whose namespace matched a window rule with
-/// a position, so it lives on the canvas instead of an output's layer map — is
-/// told its output's scale too. It takes an early return before the layer map
-/// and is in no output's layer map afterwards, so the layer-map path alone
-/// would leave it on whatever the creation-time event guessed.
+/// A canvas layer created for the sharper of two outputs, while the coarser is
+/// the active one, ends on the sharper scale though it binds its scale object
+/// after the role's first commit and so first hears the active output's. It
+/// pins the order and the end result, not which path supplies the scale: the
+/// commit before placement and the membership pass after it each would (the
+/// canvas layer membership tests pin them one by one), and both default views
+/// show the widget whole, so the pass's equal share goes to the sharper output.
 #[test]
 fn canvas_layer_is_told_its_own_output_scale() {
     let mut f = Fixture::with_config(config(

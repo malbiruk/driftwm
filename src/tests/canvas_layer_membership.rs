@@ -14,10 +14,15 @@ use super::layer_hide_focus::{hide, show};
 use super::zoomed_membership::view;
 use super::{Fixture, config};
 
-/// Places the 400 x 300 `widget` at canvas (-200, -150)..(200, 150).
+/// Places the 400 x 300 `widget`, and a second one called `gadget`, at canvas
+/// (-200, -150)..(200, 150).
 const WIDGET_AT_ORIGIN: &str = r#"
 [[window_rules]]
 app_id = "widget"
+position = [0, 0]
+
+[[window_rules]]
+app_id = "gadget"
 position = [0, 0]
 "#;
 
@@ -369,4 +374,134 @@ fn a_screen_anchored_layer_stays_on_its_output_whatever_the_views_show() {
     f.double_roundtrip(id);
 
     assert_eq!(logs(&mut f, id, &surface), on_fine);
+}
+
+/// A zoomed out view shows the canvas past the rect its logical size covers: a
+/// widget there is entered and told that output's scale.
+#[test]
+fn a_canvas_layer_in_the_far_part_of_a_zoomed_out_view_is_entered_and_told_its_scale() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    views(&mut f, [(&coarse, (-960.0, -540.0)), (&fine, AWAY)]);
+    let surface = shown_widget(&mut f, id, &coarse);
+    assert_eq!(
+        logs(&mut f, id, &surface),
+        (vec![(coarse.name(), true)], vec![120]),
+        "test setup bug: the widget is shown on the coarse output alone"
+    );
+
+    // At 50% the fine view covers canvas x -2000..880, y -1200..600. The
+    // 1440 x 900 its logical size covers, from the same camera, ends at
+    // x -560 and y -300, short of the widget.
+    view(&coarse, AWAY, 1.0);
+    view(&fine, (-2000.0, -1200.0), 0.5);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        logs(&mut f, id, &surface),
+        (
+            vec![
+                (coarse.name(), true),
+                (fine.name(), true),
+                (coarse.name(), false)
+            ],
+            vec![120, 240]
+        )
+    );
+}
+
+/// One output zoomed out to an overview shows the whole widget as a
+/// thumbnail; the other shows half of it at full size, far more screen pixels.
+/// The widget is told the second one's scale, though the overview's is the
+/// sharper.
+#[test]
+fn an_overview_does_not_win_a_canvas_layer_from_the_output_showing_most_of_it_at_full_size() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    views(&mut f, [(&coarse, AWAY), (&fine, (-720.0, -450.0))]);
+    let surface = shown_widget(&mut f, id, &fine);
+    assert_eq!(
+        logs(&mut f, id, &surface),
+        (vec![(fine.name(), true)], vec![120, 240]),
+        "test setup bug: the widget is shown on the fine output alone"
+    );
+
+    // The fine view at 25% holds the whole widget, 400 x 300 canvas px drawn
+    // as 100 x 75. The coarse one at 100% holds x 0..200 of it: 200 x 300.
+    view(&fine, (-2000.0, -1500.0), 0.25);
+    view(&coarse, (0.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        logs(&mut f, id, &surface),
+        (
+            vec![(fine.name(), true), (coarse.name(), true)],
+            vec![120, 240, 120]
+        )
+    );
+}
+
+/// A subsurface added to a widget that is already entered is entered by the
+/// next pass, like the widget itself.
+#[test]
+fn a_subsurface_added_to_an_entered_canvas_layer_is_entered() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    views(&mut f, [(&coarse, (-960.0, -540.0)), (&fine, AWAY)]);
+    let surface = shown_widget(&mut f, id, &coarse);
+    assert_eq!(
+        f.client(id).output_events_of(&surface),
+        [(coarse.name(), true)],
+        "test setup bug: the widget is entered on the coarse output"
+    );
+
+    let sub = f
+        .client(id)
+        .create_subsurface(&surface, (50, 50), (100, 100));
+    f.double_roundtrip(id);
+
+    assert_eq!(f.client(id).output_events_of(&sub), [(coarse.name(), true)]);
+}
+
+/// Destroying a widget entered on two outputs leaves the pass running for the
+/// others: a second widget keeps hearing its enters, leaves and scale.
+#[test]
+fn destroying_a_canvas_layer_entered_on_two_outputs_leaves_another_one_working() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    views(
+        &mut f,
+        [(&coarse, (100.0, -540.0)), (&fine, (-1340.0, -450.0))],
+    );
+    let doomed = shown_widget(&mut f, id, &coarse);
+    let survivor = create_layer_for(&mut f, id, &coarse, "gadget");
+    commit(&mut f, id, &survivor);
+    show(&mut f, id, &survivor);
+    assert_eq!(
+        (
+            f.client(id).outputs_of(&doomed),
+            f.client(id).outputs_of(&survivor)
+        ),
+        (
+            vec![coarse.name(), fine.name()],
+            vec![coarse.name(), fine.name()]
+        ),
+        "test setup bug: both widgets are shown on both outputs"
+    );
+
+    f.client(id).layer(&doomed).layer_surface.destroy();
+    f.client(id).layer(&doomed).surface.destroy();
+    f.double_roundtrip(id);
+    views(&mut f, [(&coarse, AWAY), (&fine, (-1340.0, -450.0))]);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        logs(&mut f, id, &survivor),
+        (
+            vec![
+                (coarse.name(), true),
+                (fine.name(), true),
+                (coarse.name(), false)
+            ],
+            vec![120, 240]
+        )
+    );
 }
