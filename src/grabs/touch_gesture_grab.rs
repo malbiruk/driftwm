@@ -161,6 +161,12 @@ impl TouchGestureGrab {
         }
     }
 
+    /// Whether two fingers are zooming the view: from the pinch's first
+    /// zoomed frame until fewer than two are down.
+    pub fn pinches(&self) -> bool {
+        self.zoom_detent.is_some()
+    }
+
     fn camera_zoom(&self) -> (Point<f64, Logical>, f64) {
         let os = output_state(&self.output);
         (os.camera, os.zoom)

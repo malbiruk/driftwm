@@ -12,7 +12,9 @@ use driftwm::config::BTN_LEFT;
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, key_press, key_release, pointer_to_screen, press, release, trackpad_swipe,
+    FakeDevice, key_press, key_release, pointer_to_screen, press, release, touch_down_screen_at,
+    touch_motion_screen_at, touch_up, trackpad_pinch_begin, trackpad_pinch_end,
+    trackpad_pinch_update, trackpad_swipe,
 };
 use super::{
     Fixture, MAX_TICKS, TICK, adopt_last_configure, config, map_top_panel, map_window,
@@ -303,6 +305,39 @@ fn the_minimum_ignores_the_placeholder_and_survives_the_last_unplug() {
     assert_eq!(canvas(&mut f), [-960.0, -525.0, 960.0, 525.0]);
     // A monitor plugged back in retires the placeholder.
     f.add_output(2, (1920, 1080));
+}
+
+#[test]
+fn a_bar_appearing_shrinks_the_minimum() {
+    let (mut f, _) = fixture("");
+    assert_eq!(canvas(&mut f), [-960.0, -540.0, 960.0, 540.0], "test setup");
+
+    let bar = f.add_client();
+    map_top_panel(&mut f, bar, 30);
+
+    assert_eq!(canvas(&mut f), [-960.0, -525.0, 960.0, 525.0]);
+}
+
+/// 2560x1440 at scale 1.25 is 2048x1152 logical px.
+#[test]
+fn the_minimum_of_a_scaled_monitor_is_its_logical_area() {
+    let mut f = Fixture::with_config(config(WINDOWS));
+    f.add_output_scaled(1, (2560, 1440), 1.25);
+
+    assert_eq!(canvas(&mut f), [-1024.0, -576.0, 1024.0, 576.0]);
+}
+
+#[test]
+fn a_monitor_turned_by_the_config_turns_the_minimum() {
+    let (mut f, _) = fixture("");
+
+    f.state().reload_config_from_contents(&format!(
+        "{WINDOWS}\n[[outputs]]\nname = \"HEADLESS-1\"\ntransform = \"90\"\n"
+    ));
+
+    assert_eq!(canvas(&mut f), [-540.0, -960.0, 540.0, 960.0]);
+    // The reload queues the backend's mode pick, which the fixture has none for.
+    f.state().pending_mode_changes.clear();
 }
 
 #[test]
@@ -686,4 +721,404 @@ fn at_boot_the_first_output_starts_on_the_box_when_home_is_outside_it() {
 
     assert_eq!(output_state(&output).camera, pt(0.0, -540.0));
     f.state().dismiss_suspended(sid);
+}
+
+/// `surface`'s client reads what the compositor sent and draws the last size
+/// asked for.
+fn answer(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, surface);
+}
+
+/// `a` in the middle, `b` far right with the view centred on it, focused.
+fn a_and_b_on_b(f: &mut Fixture, output: &Output) -> (ClientId, WlSurface, Window) {
+    window_at(f, "a", (400, 300), (-200, -150));
+    let (id, surface, b) = window_at(f, "b", (400, 300), (3000, -150));
+    focus(f, &b);
+    centre_on(f, output, (3200.0, 0.0), 1.0);
+    f.pump(1);
+    (id, surface, b)
+}
+
+/// Before `b`'s client answers, the loop passes over the fit; then it draws
+/// the fitted size and the view settles on it.
+fn assert_lands_on_fitted_b(f: &mut Fixture, output: &Output, id: ClientId, surface: &WlSurface) {
+    f.pump(2);
+    assert_near(
+        landing_centre(f, output),
+        (3200.0, 0.0),
+        "before the answer",
+    );
+    answer(f, id, surface);
+    come_to_rest(f, output);
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (3200.0, 0.0),
+        "after it",
+    );
+    assert_eq!(canvas(f)[2], 4160.0, "the box holds the fitted frame");
+}
+
+#[test]
+fn fitting_the_outermost_window_lands_the_view_on_it() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = a_and_b_on_b(&mut f, &output);
+
+    f.state().fit_window(&b);
+
+    assert_lands_on_fitted_b(&mut f, &output, id, &surface);
+}
+
+#[test]
+fn a_snapped_fit_of_the_outermost_window_lands_the_view_on_it() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = a_and_b_on_b(&mut f, &output);
+
+    f.state().fit_window_snapped(&b);
+
+    assert_lands_on_fitted_b(&mut f, &output, id, &surface);
+}
+
+#[test]
+fn a_maximize_request_from_the_outermost_window_lands_the_view_on_it() {
+    let (mut f, output) = fixture("");
+    let (id, surface, _) = a_and_b_on_b(&mut f, &output);
+
+    f.client(id).window(&surface).set_maximized();
+    f.roundtrip(id);
+
+    assert_lands_on_fitted_b(&mut f, &output, id, &surface);
+}
+
+/// The client acks the fit in one pass and draws it in a later one, as a
+/// toolkit that acks on receipt and repaints on its next frame does.
+#[test]
+fn a_fit_acked_but_not_yet_drawn_still_counts_at_the_fitted_size() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = a_and_b_on_b(&mut f, &output);
+    f.state().fit_window(&b);
+    f.double_roundtrip(id);
+    let (w, h) = f
+        .client(id)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .size;
+
+    let window = f.client(id).window(&surface);
+    window.set_size(w as u16, h as u16);
+    window.ack_last();
+    f.roundtrip(id);
+    f.pump(2);
+    assert_near(landing_centre(&mut f, &output), (3200.0, 0.0), "acked");
+
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.commit();
+    f.double_roundtrip(id);
+    come_to_rest(&mut f, &output);
+    assert_near(f.state().viewport_center_canvas(), (3200.0, 0.0), "drawn");
+}
+
+/// `b`'s right edge, 3400, under the view's centre.
+fn at_bs_wall(f: &mut Fixture, output: &Output) -> (ClientId, WlSurface, Window) {
+    let (id, surface, b) = a_and_b_on_b(f, output);
+    centre_on(f, output, (3400.0, 0.0), 1.0);
+    f.pump(1);
+    (id, surface, b)
+}
+
+#[test]
+fn growing_the_outermost_window_inward_flies_no_view_at_its_wall() {
+    let (mut f, output) = fixture("");
+    let (id, surface, _) = at_bs_wall(&mut f, &output);
+
+    f.state()
+        .execute_action(&driftwm::config::Action::GrowWindow(
+            driftwm::config::Direction::Left,
+        ));
+    f.pump(2);
+    assert!(!in_flight(&output), "before the answer");
+    answer(&mut f, id, &surface);
+
+    assert!(!in_flight(&output), "after it");
+    assert_eq!(canvas(&mut f)[2], 3400.0);
+}
+
+#[test]
+fn msg_resize_of_the_outermost_window_flies_no_view_at_its_wall() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = at_bs_wall(&mut f, &output);
+    let wid = f.state().stage.id_of(&b).unwrap().0;
+
+    dispatch(
+        Request::Resize {
+            window: Some(WindowSelector::Id(wid)),
+            to: Some((600, 300)),
+        },
+        f.state(),
+    )
+    .unwrap();
+    f.pump(2);
+    assert!(!in_flight(&output), "before the answer");
+    answer(&mut f, id, &surface);
+
+    assert!(!in_flight(&output), "after it");
+    assert_eq!(canvas(&mut f)[2], 3500.0);
+}
+
+/// A terminal rounding the size asked for down to a whole cell.
+#[test]
+fn a_client_drawing_less_than_asked_gets_the_box_on_what_it_drew() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = at_bs_wall(&mut f, &output);
+    let wid = f.state().stage.id_of(&b).unwrap().0;
+
+    dispatch(
+        Request::Resize {
+            window: Some(WindowSelector::Id(wid)),
+            to: Some((600, 300)),
+        },
+        f.state(),
+    )
+    .unwrap();
+    super::ack_with_size(&mut f, id, &surface, (550, 300));
+    f.pump(1);
+
+    assert_eq!(canvas(&mut f)[2], 3450.0);
+}
+
+/// `b` fitted with its client's answer drawn, the second output's view resting
+/// right of the fitted frame, outside the box.
+fn fitted_b_and_a_view_outside(
+    f: &mut Fixture,
+    first: &Output,
+) -> (Output, ClientId, WlSurface, Window) {
+    let (id, surface, b) = a_and_b_on_b(f, first);
+    let second = f.add_output(2, (1920, 1080));
+    f.state().fit_window(&b);
+    answer(f, id, &surface);
+    centre_on(f, &second, (4500.0, 0.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(f)[2], 4160.0, "test setup");
+    (second, id, surface, b)
+}
+
+fn assert_left_alone(f: &mut Fixture, second: &Output, id: ClientId, surface: &WlSurface) {
+    f.pump(2);
+    answer(f, id, surface);
+    f.pump(1);
+    assert!(!in_flight(second));
+    assert_near(landing_centre(f, second), (4500.0, 0.0), "it stays");
+}
+
+#[test]
+fn an_unfit_leaves_a_view_that_was_outside() {
+    let (mut f, first) = fixture("");
+    let (second, id, surface, b) = fitted_b_and_a_view_outside(&mut f, &first);
+
+    f.state().unfit_window(&b);
+
+    assert_left_alone(&mut f, &second, id, &surface);
+}
+
+#[test]
+fn a_fullscreen_exit_leaves_a_view_that_was_outside() {
+    let (mut f, first) = fixture("");
+    let second = f.add_output(2, (1920, 1080));
+    let (id, surface, b) = a_and_b_on_b(&mut f, &first);
+    f.client(id).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(id);
+    answer(&mut f, id, &surface);
+    assert!(f.state().is_window_fullscreen(&b), "test setup");
+    centre_on(&mut f, &second, (4500.0, 0.0), 1.0);
+    f.pump(1);
+
+    f.client(id).window(&surface).unset_fullscreen();
+    f.roundtrip(id);
+
+    assert_left_alone(&mut f, &second, id, &surface);
+}
+
+#[test]
+fn a_fill_flies_no_view_at_the_windows_wall() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = at_bs_wall(&mut f, &output);
+
+    f.state().fill_window(&b);
+    f.pump(2);
+    assert!(!in_flight(&output), "before the answer");
+    answer(&mut f, id, &surface);
+
+    assert!(!in_flight(&output), "after it");
+}
+
+#[test]
+fn an_unfill_leaves_a_view_that_was_outside() {
+    let (mut f, first) = fixture("");
+    let second = f.add_output(2, (1920, 1080));
+    let (id, surface, b) = at_bs_wall(&mut f, &first);
+    f.state().fill_window(&b);
+    answer(&mut f, id, &surface);
+    let right = canvas(&mut f)[2];
+    assert!(right > 4000.0 && right < 4500.0, "test setup: {right}");
+    centre_on(&mut f, &second, (4500.0, 0.0), 1.0);
+    f.pump(1);
+
+    f.state().unfill_window(&b);
+
+    assert_left_alone(&mut f, &second, id, &surface);
+}
+
+/// A swipe by `dx` from `from` at `zoom`, until the view rests at the wall.
+fn swipe_to_the_wall(f: &mut Fixture, output: &Output, from: f64, dx: f64, zoom: f64) {
+    centre_on(f, output, (from, 0.0), zoom);
+    trackpad_swipe(f, 3, pt(dx, 0.0), 60);
+    come_to_rest(f, output);
+}
+
+/// At these zooms the centre read back off a camera at the wall lands a
+/// fraction of a pixel outside the edge it was held on: -2000 on the left at
+/// 0.9, -960 on the right at 1.1.
+#[test]
+fn a_view_resting_at_the_wall_flies_when_the_window_there_closes() {
+    for (zoom, left, right, from, dx, wall, landed) in [
+        (
+            0.9,
+            (-2000, -150),
+            (1000, -150),
+            0.0,
+            6000.0,
+            -2000.0,
+            240.0,
+        ),
+        (
+            1.1,
+            (-4000, -150),
+            (-1360, -150),
+            -2500.0,
+            -6000.0,
+            -960.0,
+            -2840.0,
+        ),
+    ] {
+        let (mut f, output) = fixture("");
+        let (lid, lsurface, _) = window_at(&mut f, "l", (400, 300), left);
+        let (rid, rsurface, _) = window_at(&mut f, "r", (400, 300), right);
+        swipe_to_the_wall(&mut f, &output, from, dx, zoom);
+        let centre = f.state().viewport_center_canvas();
+        assert!((centre.x - wall).abs() < 1e-9, "test setup: {centre:?}");
+
+        if dx > 0.0 {
+            close(&mut f, lid, &lsurface);
+        } else {
+            close(&mut f, rid, &rsurface);
+        }
+
+        assert!(in_flight(&output), "zoom {zoom}: a flight is armed");
+        come_to_rest(&mut f, &output);
+        assert_near(
+            f.state().viewport_center_canvas(),
+            (landed, 0.0),
+            &format!("zoom {zoom}"),
+        );
+    }
+}
+
+/// The first close flies the view onto the right edge at -1000, where its
+/// centre reads back a hair outside; the second shrinks the box past it.
+#[test]
+fn a_view_flown_onto_an_edge_flies_again_at_the_next_shrink() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-5000, -150));
+    let (mid, msurface, _) = window_at(&mut f, "m", (400, 300), (-1400, -150));
+    let (bid, bsurface, _) = window_at(&mut f, "b", (400, 300), (2000, -150));
+    centre_on(&mut f, &output, (1000.0, 0.0), 1.1);
+    f.pump(1);
+    close(&mut f, bid, &bsurface);
+    come_to_rest(&mut f, &output);
+    let centre = f.state().viewport_center_canvas();
+    assert!((centre.x + 1000.0).abs() < 1e-9, "test setup: {centre:?}");
+
+    close(&mut f, mid, &msurface);
+
+    assert!(in_flight(&output), "a flight is armed");
+    come_to_rest(&mut f, &output);
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (-3840.0, 0.0),
+        "the box round `a`",
+    );
+}
+
+/// `b` closes halfway through a pinch over empty canvas above it: nothing flies
+/// while the fingers are down; once they lift, the view, left outside the box,
+/// flies onto it at the zoom the pinch ended at.
+fn assert_flies_after_the_pinch(
+    f: &mut Fixture,
+    output: &Output,
+    pinch_with_a_close_halfway: impl FnOnce(&mut Fixture) -> bool,
+) {
+    let flew_during = pinch_with_a_close_halfway(f);
+    assert!(!flew_during, "nothing flies while the fingers are down");
+    let zoom = f.state().zoom();
+    assert!(zoom < 0.95, "test setup: the pinch zoomed out to {zoom}");
+
+    f.pump(1);
+    assert!(in_flight(output), "a flight is armed once they lift");
+    come_to_rest(f, output);
+
+    assert_eq!(f.state().zoom(), zoom, "the pinch's zoom is kept");
+    let centre = f.state().viewport_center_canvas();
+    assert!((centre.x - 960.0).abs() < 1e-6, "onto the box: {centre:?}");
+}
+
+#[test]
+fn a_box_shrinking_during_a_trackpad_pinch_flies_the_view_only_after_it() {
+    let (mut f, output) = fixture("");
+    let (id, surface, _) = a_and_b_on_b(&mut f, &output);
+    let a = window_by_app_id(&mut f, "a").unwrap();
+    // A close of the focused window would navigate.
+    focus(&mut f, &a);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), pt(960.0, 100.0));
+
+    assert_flies_after_the_pinch(&mut f, &output, |f| {
+        trackpad_pinch_begin(f, 2);
+        trackpad_pinch_update(f, 0.9);
+        close(f, id, &surface);
+        let flew = in_flight(&output);
+        trackpad_pinch_update(f, 0.8);
+        trackpad_pinch_end(f);
+        flew || in_flight(&output)
+    });
+}
+
+#[test]
+fn a_box_shrinking_during_a_touchscreen_pinch_flies_the_view_only_after_it() {
+    let (mut f, output) = fixture("");
+    let (id, surface, _) = a_and_b_on_b(&mut f, &output);
+    let a = window_by_app_id(&mut f, "a").unwrap();
+    focus(&mut f, &a);
+    let finger = |half: f64, side: f64| pt(960.0 + side * half, 100.0);
+
+    assert_flies_after_the_pinch(&mut f, &output, |f| {
+        let mut flew = false;
+        touch_down_screen_at(f, finger(200.0, -1.0), 0, 1_000);
+        touch_down_screen_at(f, finger(200.0, 1.0), 1, 1_000);
+        for step in 1..=12u32 {
+            let half = 200.0 - 100.0 * f64::from(step) / 12.0;
+            let t = 1_000 + step * 10;
+            touch_motion_screen_at(f, finger(half, -1.0), 0, t);
+            touch_motion_screen_at(f, finger(half, 1.0), 1, t);
+            if step == 6 {
+                close(f, id, &surface);
+            }
+            flew |= in_flight(&output);
+        }
+        touch_up(f, 0);
+        touch_up(f, 1);
+        flew || in_flight(&output)
+    });
 }

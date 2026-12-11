@@ -9,9 +9,12 @@ use smithay::utils::{Logical, Rectangle, Size};
 use driftwm::canvas::{CanvasBounds, CanvasLoc};
 use driftwm::config::CanvasSize;
 use driftwm::stage::StageElement;
+use driftwm::window_ext::WindowExt;
 
-use super::DriftWm;
 use super::fence::frame_of;
+use super::{DriftWm, StageWindow};
+use crate::grabs::TouchGestureGrab;
+use crate::input::gestures::GestureState;
 
 /// What the event loop remembers of the windows' box between passes.
 #[derive(Debug, Default)]
@@ -30,16 +33,23 @@ impl DriftWm {
     /// registry yet, counted at its full logical size: at boot no minimum
     /// exists without it.
     pub(crate) fn windows_box(&self, connecting: Option<Size<i32, Logical>>) -> CanvasBounds {
-        // A window still awaiting its first placement sits on a seed at the
-        // view's centre, and would grow the box to wherever the view is.
+        // `is_canvas_window` with the pin read off the entry, so no window
+        // costs a scan of the stage. A window still awaiting its first
+        // placement sits on a seed at the view's centre, and would grow the box
+        // to wherever the view is.
         let frames = self
             .stage
-            .windows()
-            .filter(|w| self.is_canvas_window(*w) && !self.awaiting_placement(w))
-            .filter_map(|w| {
-                let loc = self.stage.position_of(w)?;
-                let frame = frame_of(self.element_chrome(w), w.size());
-                Some(Rectangle::new(loc.to_f64() + frame.loc, frame.size))
+            .entries()
+            .filter(|e| {
+                !e.pinned
+                    && !e.window.is_widget()
+                    && !self.is_window_fullscreen(e.window)
+                    && !self.hidden_by_deferred_adopt(e.window)
+                    && !self.awaiting_placement(e.window)
+            })
+            .map(|e| {
+                let frame = frame_of(self.element_chrome(e.window), placed_size(e.window));
+                Rectangle::new(e.position.to_f64() + frame.loc, frame.size)
             });
         let min = self
             .box_minimum(connecting)
@@ -88,7 +98,7 @@ impl DriftWm {
                 return;
             }
         };
-        if self.move_or_resize_grab_is_live() {
+        if self.move_or_resize_grab_is_live() || self.pinch_is_live() {
             self.canvas_boxes.settled = Some(old.union(new));
             return;
         }
@@ -96,9 +106,24 @@ impl DriftWm {
         self.fly_onto_box(old, new);
     }
 
+    /// A pinch writes the camera and the zoom on every event and leaves a
+    /// flight in the air, which would pull against it and, once the fingers
+    /// lift, land at the zoom the box changed at. A pan clears the flight.
+    fn pinch_is_live(&self) -> bool {
+        matches!(self.gesture_state, Some(GestureState::PinchZoom { .. }))
+            || self.seat.get_touch().is_some_and(|touch| {
+                touch.with_grab(|_, grab| {
+                    grab.downcast_ref::<TouchGestureGrab>()
+                        .is_some_and(TouchGestureGrab::pinches)
+                }) == Some(true)
+            })
+    }
+
     /// Every view whose landing centre `old` held and `new` does not flies to
     /// `new`'s nearest point at the zoom it lands at. A fullscreen output shows
-    /// no canvas, and a placeholder is shown nowhere.
+    /// no canvas, and a placeholder is shown nowhere. A centre within half a
+    /// screen pixel of a box counts as held: read back off a camera at a wall,
+    /// it comes out a hair either side of the edge.
     fn fly_onto_box(&mut self, old: CanvasBounds, new: CanvasBounds) {
         let outputs: Vec<Output> = self
             .space
@@ -112,7 +137,12 @@ impl DriftWm {
             let (camera, zoom) = self.landing_view_on(&output);
             let u = self.usable_center_screen_on(&output);
             let centre = camera + u.downscale(zoom);
-            if old.contains(centre) && !new.contains(centre) {
+            let held = |rect: CanvasBounds| {
+                let nearest = rect.nearest_inside(centre);
+                let reach = 0.5 / zoom;
+                (nearest.x - centre.x).abs() <= reach && (nearest.y - centre.y).abs() <= reach
+            };
+            if held(old) && !held(new) {
                 self.set_camera_anchor(&output, new.nearest_inside(centre), u, zoom);
             }
         }
@@ -125,5 +155,24 @@ impl DriftWm {
             matches!(self.config.canvas_size, CanvasSize::Windows).then(|| self.windows_box(None));
         self.canvas_boxes.drawn = current;
         self.canvas_boxes.settled = current;
+    }
+}
+
+/// The size `element`'s stage position was written for. A fit, a resize or an
+/// exit writes the position at once and asks the client for the size, so until
+/// the client has committed after acking that size, the size asked for; then
+/// what it committed, which a terminal rounds down to whole cells. Pending
+/// configures cannot tell: smithay drops one at the ack, and a toolkit acks on
+/// receipt and draws on its next frame.
+fn placed_size(element: &StageWindow) -> Size<i32, Logical> {
+    let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?))) else {
+        return element.size();
+    };
+    let asked = super::configured_window_size(window);
+    let answered = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
+    if answered == Some(asked) {
+        window.geometry().size
+    } else {
+        asked
     }
 }

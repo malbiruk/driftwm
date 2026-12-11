@@ -9,7 +9,8 @@ use image::{Rgba, RgbaImage};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::output::Output;
-use smithay::utils::{Physical, Point, Scale, Size};
+use smithay::utils::{Physical, Point, Scale, Size, Transform};
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use driftwm::canvas::CanvasBounds;
 use driftwm::config::CanvasSize;
@@ -17,6 +18,7 @@ use driftwm::config::CanvasSize;
 use crate::render::OutputRenderElements;
 
 use super::blur_pixels::{install_with_blur, uninstall_with_blur};
+use super::client::{ClientId, LayerConfigureProps};
 use super::real::TempDir;
 use super::render_pixels::solid_bgra;
 use super::{Fixture, config, gl, map_window_shm, park_view, tick_until_settled, window_by_app_id};
@@ -77,7 +79,9 @@ fn compose(f: &mut Fixture, output: &Output) -> Vec<OutputRenderElements> {
 
 fn frame(f: &mut Fixture, output: &Output) -> RgbaImage {
     let mut backend = f.state().backend.take().expect("renderer installed");
-    let size = output.current_mode().unwrap().size;
+    let size = output
+        .current_transform()
+        .transform_size(output.current_mode().unwrap().size);
     let scale = output.current_scale().fractional_scale();
     let bytes = {
         let renderer = backend.renderer();
@@ -453,6 +457,161 @@ fn a_fullscreen_window_that_conceals_the_canvas_has_no_line_or_void_under_it() {
     teardown(f, &output);
 }
 
+/// Through a fullscreen window drawn at half opacity the canvas shows: the void
+/// under it is opaque, the canvas inside the line is not.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_translucent_fullscreen_window_has_the_line_and_the_void_under_it() {
+    let _gl = gl::lock();
+    let toml = format!(
+        "{TOML}[canvas]\nsize = [100, 100]\n\n[[window_rules]]\napp_id = \"fs\"\nopacity = 0.5\n"
+    );
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    view(&mut f, (-400.0, -300.0), 1.0);
+
+    let client = f.add_client();
+    let grey = solid_bgra(800, 600, [0x60, 0x60, 0x60, 0xff], false);
+    let window = map_window_shm(&mut f, client, "fs", (800, 600), (800, 600), &grey);
+    f.client(client).window(&window).set_fullscreen(None);
+    f.double_roundtrip(client);
+    let w = f.client(client).window(&window);
+    w.set_size(800, 600);
+    w.attach_shm_buffer((800, 600), &grey);
+    w.ack_last_and_commit();
+    f.double_roundtrip(client);
+    tick_until_settled(&mut f);
+    assert!(
+        f.state().is_output_visually_fullscreen(&output)
+            && !f.state().fullscreen_conceals_canvas(&output),
+        "test setup: fullscreen, and the canvas shows through"
+    );
+
+    let (line, void) = edge_ids(&mut f, &output);
+    assert!(!line.is_empty() && !void.is_empty(), "both are drawn");
+    let img = frame(&mut f, &output);
+    let (x, y) = {
+        let os = crate::state::output_state(&output);
+        ((-os.camera.x) as u32, (-os.camera.y) as u32)
+    };
+    assert_eq!(img.get_pixel(5, 5).0[3], 255, "the void under the window");
+    assert!(
+        img.get_pixel(x, y).0[3] < 255,
+        "the canvas under the window"
+    );
+
+    teardown(f, &output);
+}
+
+/// The canvas's top-left corner at the centre of an 800x600 output turned 90
+/// degrees, 600x800: the void, the line and the canvas lie by the turned size,
+/// the void below the canvas reaching the bottom row.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn on_a_turned_output_the_line_and_the_void_lie_by_its_turned_size() {
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(&format!("{TOML}{CORNER_CANVAS}"), (800, 600), 1.0) else {
+        return;
+    };
+    output.change_current_state(None, Some(Transform::_90), None, None);
+    view(
+        &mut f,
+        centred_on((-200.0, -150.0), (600.0, 800.0), 1.0),
+        1.0,
+    );
+
+    let img = frame(&mut f, &output);
+
+    assert_eq!(
+        row(&img, 420, LINE_OVER_VOID),
+        [(Px::Void, 299), (Px::Line, 1), (Px::Clear, 300)]
+    );
+    assert_eq!(
+        column(&img, 320, LINE_OVER_VOID),
+        [
+            (Px::Void, 399),
+            (Px::Line, 1),
+            (Px::Clear, 300),
+            (Px::Line, 1),
+            (Px::Void, 99)
+        ]
+    );
+    teardown(f, &output);
+}
+
+/// A layer surface on `layer`, `size` px anchored top-left plus `anchor`, filled
+/// with `bgra`.
+fn map_filled_layer(
+    f: &mut Fixture,
+    id: ClientId,
+    layer: zwlr_layer_shell_v1::Layer,
+    size: (u32, u32),
+    anchor: zwlr_layer_surface_v1::Anchor,
+    bgra: [u8; 4],
+) {
+    let texels = (size.0 as i32, size.1 as i32);
+    let pixels = solid_bgra(texels.0, texels.1, bgra, false);
+    let created = f.client(id).create_layer(None, layer, "filled");
+    let surface = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some(size),
+        anchor: Some(anchor),
+        exclusive_zone: Some(0),
+        ..Default::default()
+    });
+    created.commit();
+    f.roundtrip(id);
+    let l = f.client(id).layer(&surface);
+    l.set_size(size.0 as u16, size.1 as u16);
+    l.attach_shm_buffer(texels, &pixels);
+    l.ack_last_and_commit();
+    f.double_roundtrip(id);
+}
+
+/// The canvas's top-left corner at (400, 300): a green bottom-layer surface over
+/// the top-left of the output draws over the void and both lines; a blue
+/// background-layer surface at the top right is hidden under the void and shows
+/// inside the canvas.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_bottom_layer_draws_over_the_void_and_the_line_and_a_background_layer_under_them() {
+    use zwlr_layer_surface_v1::Anchor;
+    let _gl = gl::lock();
+    let Some((mut f, output)) = scene(&format!("{TOML}{CORNER_CANVAS}"), (800, 600), 1.0) else {
+        return;
+    };
+    view(&mut f, (-600.0, -450.0), 1.0);
+    let client = f.add_client();
+    let (green, blue) = ([0, 255, 0, 255], [0, 0, 255, 255]);
+    map_filled_layer(
+        &mut f,
+        client,
+        zwlr_layer_shell_v1::Layer::Bottom,
+        (450, 320),
+        Anchor::Top | Anchor::Left,
+        [0, 255, 0, 255],
+    );
+    map_filled_layer(
+        &mut f,
+        client,
+        zwlr_layer_shell_v1::Layer::Background,
+        (300, 400),
+        Anchor::Top | Anchor::Right,
+        [255, 0, 0, 255],
+    );
+
+    let img = frame(&mut f, &output);
+
+    assert_eq!(img.get_pixel(100, 100).0, green, "over the void");
+    assert_eq!(img.get_pixel(420, 299).0, green, "over the top line");
+    assert_eq!(img.get_pixel(399, 310).0, green, "over the left line");
+    assert_eq!(img.get_pixel(650, 100).0, VOID, "under the void");
+    assert_eq!(img.get_pixel(650, 299).0, LINE_OVER_VOID, "under the line");
+    assert_eq!(img.get_pixel(650, 350).0, blue, "inside the canvas");
+    teardown(f, &output);
+}
+
 /// A still rect keeps its ids however the camera moves, so smithay damages
 /// only what moved. A rect that changes, by any route, gets new ones, and so
 /// does a reload that changes only the line's colour.
@@ -817,6 +976,131 @@ fn the_frost_beside_the_windows_box_follows_it_when_a_window_far_off_moves() {
     uninstall_with_blur(&mut f, &output);
 }
 
+/// Two frosted windows, canvas x 0 to 300 and 400 to 800, y -300 to 300, the
+/// view's top-left at canvas (`left`, -300). The gap between them is wider
+/// than the blur's pad and their padded rects cover more of the output than
+/// the shared backdrop is claimed at. `size` is the canvas's.
+fn shared_frost_scene(white: &Path, size: &str, left: f64) -> Option<(Fixture, Output)> {
+    let renderer = gl::surfaceless_renderer("canvas edge shared frost")?;
+    let toml = format!(
+        "{}\n[[window_rules]]\napp_id = \"frosted2\"\nblur = true\n",
+        frost_toml(white, size)
+    );
+    let mut f = Fixture::with_config(config(&toml));
+    f.skip_baseline_check();
+    let output = f.add_output(1, (800, 600));
+    install_with_blur(&mut f, renderer);
+    for (app_id, width, x) in [("frosted", 300u16, 0), ("frosted2", 400, 400)] {
+        let client = f.add_client();
+        let ghost = solid_bgra(i32::from(width), 600, [0, 0, 0, 1], false);
+        let texels = (i32::from(width), 600);
+        map_window_shm(&mut f, client, app_id, (width, 600), texels, &ghost);
+        let window = window_by_app_id(&mut f, app_id).unwrap();
+        f.state().map_window(window, (x, -300), false);
+    }
+    tick_until_settled(&mut f);
+    view(&mut f, (left, -300.0), 1.0);
+    Some((f, output))
+}
+
+/// The last frame sliced both windows' frost out of the shared backdrop: its
+/// textures there and current, and neither window with pads of its own.
+fn both_sliced_the_shared_backdrop(f: &mut Fixture, output: &Output) -> bool {
+    let name = output.name();
+    let render = &f.state().render;
+    let shared = render
+        .shared_blur
+        .get(&name)
+        .is_some_and(|s| s.textures.is_some() && !s.stale);
+    let caches: Vec<_> = render
+        .blur_cache
+        .iter()
+        .filter(|((on, _), _)| *on == name)
+        .map(|(_, cache)| cache.pads.is_none())
+        .collect();
+    shared && caches == [true, true]
+}
+
+/// The canvas's right edge crosses the right window: the line and the void
+/// are scene background, under every window, so neither window counts as
+/// over something of its own and both slice the shared backdrop.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_line_and_the_void_across_a_frosted_window_leave_it_on_the_shared_backdrop() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut f, output)) = shared_frost_scene(&white, "[1400, 2000]", 0.0) else {
+        return;
+    };
+    let (line, void) = edge_ids(&mut f, &output);
+    assert_eq!(
+        (line.len(), void.len()),
+        (1, 1),
+        "test setup: the right edge's strip and void alone"
+    );
+
+    frame(&mut f, &output);
+
+    assert!(both_sliced_the_shared_backdrop(&mut f, &output));
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// Under the windows' box, a plain window far off on the right puts the box's
+/// left edge on column 100, beside the left frosted window; far off on the
+/// left it puts no edge in view. `msg move` taking it across must leave the
+/// shared frost as a scene that started that way draws it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_shared_frost_follows_the_windows_box_when_a_window_far_off_moves() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let scene_with_far_at = |x: i32| -> Option<(Fixture, Output)> {
+        let (mut f, output) = shared_frost_scene(&white, "\"windows\"", -100.0)?;
+        let client = f.add_client();
+        super::map_window(&mut f, client, "far", (300, 200));
+        let far = window_by_app_id(&mut f, "far").unwrap();
+        f.state().map_window(far, (x, -100), false);
+        tick_until_settled(&mut f);
+        view(&mut f, (-100.0, -300.0), 1.0);
+        Some((f, output))
+    };
+    let Some((mut left, left_output)) = scene_with_far_at(-3000) else {
+        return;
+    };
+    let far_left = frame(&mut left, &left_output);
+    assert!(both_sliced_the_shared_backdrop(&mut left, &left_output));
+    uninstall_with_blur(&mut left, &left_output);
+
+    let Some((mut f, output)) = scene_with_far_at(3000) else {
+        return;
+    };
+    let far_right = frame(&mut f, &output);
+    assert!(both_sliced_the_shared_backdrop(&mut f, &output));
+    assert_ne!(
+        far_right.get_pixel(110, 300),
+        far_left.get_pixel(110, 300),
+        "test setup: the void beside the window frosts its edge"
+    );
+
+    let far = window_by_app_id(&mut f, "far").unwrap();
+    let id = f.state().stage.id_of(&far).unwrap().0;
+    crate::ipc::dispatch(
+        crate::ipc::protocol::Request::Move {
+            window: Some(crate::ipc::protocol::WindowSelector::Id(id)),
+            to: Some((-2850, 0)),
+        },
+        f.state(),
+    )
+    .unwrap();
+    let moved = frame(&mut f, &output);
+    assert!(both_sliced_the_shared_backdrop(&mut f, &output));
+    assert!(moved == far_left, "the box moved under a still camera");
+
+    uninstall_with_blur(&mut f, &output);
+}
+
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
@@ -937,6 +1221,46 @@ fn a_canvas_screenshot_in_tiles_is_the_one_drawn_in_a_single_tile() {
     for tile in [20, 7] {
         let tiled = shot(&mut f, region, 1.3, (true, None), tile);
         assert!(tiled == whole, "tiles of {tile} px");
+    }
+    teardown(f, &output);
+}
+
+/// At 1.25 px per unit the second tile of 256 px starts at canvas x 204.8, which
+/// a float holds a hair high: a window from x 206, 1.2 into that tile, has its
+/// left edge on a half pixel that rounds down, and ends at x 306, flush with the
+/// right edge of the canvas, also on a half pixel. The void starts where the
+/// window ends, with no background column between, tiled or not.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_screenshot_puts_the_void_where_a_flush_window_ends_in_any_tile() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut f, output)) =
+        capture_scene(&capture_toml(&white, "[canvas]\nsize = [612, 400]\n"))
+    else {
+        return;
+    };
+    colored_window_at(&mut f, "w", [0, 0, 255, 255], (206, 0));
+
+    for tile in [4096, 256] {
+        let img = shot(&mut f, ((0, 0), (310, 40)), 1.25, (true, None), tile);
+
+        let row: Vec<[u8; 4]> = (0..img.width()).map(|x| img.get_pixel(x, 25).0).collect();
+        let first = row
+            .iter()
+            .position(|p| *p == WINDOW_RGBA)
+            .expect("the window");
+        assert!(
+            first > 256,
+            "test setup: the window lies in the second tile"
+        );
+        assert!(
+            row[first..].iter().all(|p| *p == WINDOW_RGBA || *p == VOID),
+            "tiles of {tile} px: {:?}",
+            &row[first..]
+        );
+        assert_eq!(row.last(), Some(&VOID), "tiles of {tile} px");
     }
     teardown(f, &output);
 }

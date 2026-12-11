@@ -2008,6 +2008,23 @@ fn a_window_fitted_near_the_border_and_moved_to_a_bookmark_unfits_centred_on_it(
     );
 }
 
+/// Pinned, sent to the other output and unpinned there: a place it was told
+/// to go, as with no size.
+#[test]
+fn a_window_fitted_near_the_border_pinned_and_sent_to_another_output_unfits_as_with_no_size() {
+    let op = |f: &mut Fixture, _: &Window| {
+        for action in [
+            Action::TogglePinToScreen,
+            Action::SendToOutput(Direction::Right),
+            Action::TogglePinToScreen,
+        ] {
+            f.state().execute_action(&action);
+        }
+    };
+    let free = fitted_put_and_unfitted("", op);
+    assert_eq!(fitted_put_and_unfitted(CANVAS, op), free);
+}
+
 /// The toggle's push on `n`, flush with the top, was refused; closing `w`
 /// then moves nobody.
 #[test]

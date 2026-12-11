@@ -9,7 +9,7 @@ use std::path::Path;
 
 use image::RgbaImage;
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
+use smithay::utils::{Logical, Physical, Scale, Size};
 
 use driftwm::canvas::CanvasRect;
 
@@ -136,9 +136,9 @@ pub(crate) fn render_region(
             if include_background && isolate.is_none() {
                 elements.extend(capture_void_elements(
                     state,
-                    region.loc.to_f64(),
+                    tile_camera,
                     dpi_scale,
-                    Rectangle::new((tx, ty).into(), (tw, th).into()),
+                    Size::from((tw, th)),
                 ));
             }
             elements.extend(capture_bg.tile_elements(

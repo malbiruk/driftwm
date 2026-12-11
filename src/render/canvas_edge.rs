@@ -65,29 +65,29 @@ pub(super) fn build_canvas_edge_elements(
     (line, void)
 }
 
-/// The void for one tile of a canvas screenshot of the region whose top-left
-/// is `region`, at `dpi` px per canvas unit: `tile` is where the tile lies in
-/// the whole picture. The line is a guide on screen and stays out. Each edge
-/// lands on the whole picture's grid before the tile's offset comes off, so
-/// tiles stitch with no seam and no doubled row. Empty with no canvas rect or
-/// with `void = false`.
+/// The void for one tile of a canvas screenshot: the tile's top-left is canvas
+/// point `camera`, at `dpi` px per canvas unit, `size` px large. The line is a
+/// guide on screen and stays out. Each edge comes off the tile's own camera
+/// through the expression a window's edge goes through: past the first tile
+/// that camera is inexact, and a half pixel rounds the way it rounds for a
+/// window flush with the edge. Empty with no canvas rect or with `void = false`.
 pub(super) fn capture_void_elements(
     state: &crate::state::DriftWm,
-    region: Point<f64, Logical>,
+    camera: Point<f64, Logical>,
     dpi: f64,
-    tile: Rectangle<i32, Physical>,
+    size: Size<i32, Physical>,
 ) -> Vec<OutputRenderElements> {
     let Some(rect) = state.canvas_rect().filter(|_| state.config.canvas_void) else {
         return Vec::new();
     };
-    let edge = |x: f64, origin: f64, offset: i32| ((x - origin) * dpi).round() - f64::from(offset);
+    let edge = |x: f64, origin: f64| ((x - origin) * dpi).round();
     let edges = [
-        edge(rect.left, region.x, tile.loc.x),
-        edge(rect.top, region.y, tile.loc.y),
-        edge(rect.right, region.x, tile.loc.x),
-        edge(rect.bottom, region.y, tile.loc.y),
+        edge(rect.left, camera.x),
+        edge(rect.top, camera.y),
+        edge(rect.right, camera.x),
+        edge(rect.bottom, camera.y),
     ];
-    pieces(edges, tile.size, None)[4..]
+    pieces(edges, size, None)[4..]
         .iter()
         .flatten()
         .map(|&geometry| {
