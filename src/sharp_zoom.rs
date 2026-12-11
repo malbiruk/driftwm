@@ -337,4 +337,129 @@ mod tests {
     fn the_texture_guard_leaves_a_window_without_a_buffer_alone() {
         assert_eq!(fit_texture(2.0, 1.0, 0, 8192), 2.0);
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// An output scale the protocol can carry, 1 to 5 in steps of 1/120.
+        fn output_scale() -> impl Strategy<Value = f64> {
+            (120..=600u32).prop_map(|n| f64::from(n) / 120.0)
+        }
+
+        /// One look of a zoom: its value, a flight, a hand, and ms since the last.
+        /// Few distinct zooms, so a zoom often holds still across looks.
+        fn looks() -> impl Strategy<Value = Vec<(f64, bool, bool, u64)>> {
+            let zoom = prop::sample::select(vec![0.5, 1.0, 1.5, 2.0, 3.0]);
+            prop::collection::vec((zoom, any::<bool>(), any::<bool>(), 0..600u64), 1..30)
+        }
+
+        proptest! {
+            #[test]
+            fn a_sharp_scale_above_100_percent_is_whole_and_at_least_plain(
+                plain in output_scale(),
+                factor in 1.000_001..=2.0f64,
+            ) {
+                let scale = sharp_scale(plain, factor);
+                prop_assert_eq!(scale, scale.round());
+                prop_assert!(scale >= plain);
+            }
+
+            #[test]
+            fn a_sharp_scale_is_never_above_twice_plain_rounded_up(
+                plain in output_scale(),
+                factor in 1.000_001..=2.0f64,
+            ) {
+                prop_assert!(sharp_scale(plain, factor) <= (plain * 2.0).ceil());
+            }
+
+            #[test]
+            fn at_or_below_100_percent_the_scale_is_plain(
+                plain in output_scale(),
+                factor in 0.1..=1.0f64,
+            ) {
+                prop_assert_eq!(sharp_scale(plain, factor), plain);
+            }
+
+            #[test]
+            fn the_texture_guard_fits_the_limit_whenever_plain_fits_and_never_goes_below_plain(
+                plain in output_scale(),
+                extra in 0.0..4.0f64,
+                side in 1..20_000i32,
+                limit in 1..20_000i32,
+            ) {
+                let scale = fit_texture(plain + extra, plain, side, limit);
+                prop_assert!(scale >= plain);
+                if plain * f64::from(side) <= f64::from(limit) {
+                    prop_assert!(scale * f64::from(side) <= f64::from(limit));
+                }
+            }
+
+            #[test]
+            fn the_texture_guard_never_raises_the_scale_it_is_given(
+                plain in output_scale(),
+                extra in 0.0..4.0f64,
+                side in 1..20_000i32,
+                limit in 1..20_000i32,
+            ) {
+                prop_assert!(fit_texture(plain + extra, plain, side, limit) <= plain + extra);
+            }
+
+            #[test]
+            fn while_moving_the_wanted_scale_is_never_below_plain_nor_above_what_is_held(
+                plain in output_scale(),
+                factor in 1.0..=2.0f64,
+                held in prop::option::of(1.0..10.0f64),
+            ) {
+                let wanted = wanted_scale(plain, factor, true, held);
+                prop_assert!(wanted >= plain);
+                prop_assert!(wanted <= plain.max(held.unwrap_or(0.0)));
+            }
+
+            #[test]
+            fn a_zoom_that_never_rises_above_100_percent_lends_no_factor(
+                steps in looks().prop_map(|v| v.into_iter()
+                    .map(|(zoom, flying, hand, dt)| (zoom.min(1.0), flying, hand, dt))
+                    .collect::<Vec<_>>()),
+            ) {
+                let t0 = Instant::now();
+                let mut rest = ZoomRest::seeded(1.0);
+                let mut now = t0;
+                for (zoom, flying, hand, dt) in steps {
+                    now += Duration::from_millis(dt);
+                    rest.look(zoom, flying, hand, now);
+                    prop_assert_eq!(rest.factor(), 1.0);
+                }
+            }
+
+            #[test]
+            fn a_zoom_never_rests_at_a_look_while_it_flies(steps in looks()) {
+                let t0 = Instant::now();
+                let mut rest = ZoomRest::seeded(1.0);
+                let mut now = t0;
+                for (zoom, flying, hand, dt) in steps {
+                    now += Duration::from_millis(dt);
+                    let before = rest.factor();
+                    rest.look(zoom, flying, hand, now);
+                    if flying {
+                        prop_assert!(rest.moving(zoom, true));
+                        prop_assert_eq!(rest.factor(), before);
+                    }
+                }
+            }
+
+            #[test]
+            fn a_factor_is_one_or_a_zoom_between_100_percent_and_the_cap(steps in looks()) {
+                let mut rest = ZoomRest::seeded(1.0);
+                let mut now = Instant::now();
+                for (zoom, flying, hand, dt) in steps {
+                    now += Duration::from_millis(dt);
+                    rest.look(zoom, flying, hand, now);
+                    let factor = rest.factor();
+                    prop_assert!(factor == 1.0 || (1.0..=SHARP_ZOOM_CAP).contains(&factor));
+                }
+            }
+        }
+    }
 }

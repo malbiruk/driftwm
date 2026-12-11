@@ -1491,3 +1491,235 @@ fn a_lock_surface_stays_plain_at_a_sharp_rest() {
 
     assert_eq!(scales(&mut f, id, &surface), [120]);
 }
+
+/// A real pinch out from a 200% rest, which stops at 100% on the way through:
+/// the picture is stretched while the fingers are on the pad and for a quarter
+/// second after, then the window is told its plain scale.
+#[test]
+fn a_pinch_out_to_100_percent_tells_plain_only_at_the_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 2.0);
+
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 0.3);
+    assert_eq!(
+        f.state().zoom(),
+        1.0,
+        "test setup bug: a pinch stops at 100% on the way through"
+    );
+    f.double_roundtrip(id);
+    wait(&mut f, id, 100);
+    let fingers_down = scales(&mut f, id, &surface);
+    trackpad_pinch_end(&mut f);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 100);
+    let just_lifted = scales(&mut f, id, &surface);
+    wait(&mut f, id, 50);
+
+    assert_eq!(
+        [fingers_down, just_lifted, scales(&mut f, id, &surface)],
+        [vec![120, 240], vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+/// Zoom-to-fit flies the view out from a 150% rest to frame both windows, and
+/// back: the near window keeps its sharp scale through each flight and gets the
+/// next one a quarter second after it lands; the far one is never sharpened.
+#[test]
+fn zoom_to_fit_from_a_sharp_rest_and_back_changes_scales_only_at_each_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    let near = centred(&mut f, id, "near");
+    let far = window_at(&mut f, id, "far", (4000, -150));
+    rest_at(&mut f, &output, id, 1.5);
+
+    f.state().execute_action(&Action::ZoomToFit);
+    land(&mut f, id);
+    assert!(
+        f.state().zoom() < 1.0,
+        "test setup bug: the fit zoomed out below 100%"
+    );
+    let flown_out = scales(&mut f, id, &near);
+    wait(&mut f, id, 250);
+    let out = scales(&mut f, id, &near);
+
+    f.state().execute_action(&Action::ZoomToFit);
+    land(&mut f, id);
+    assert_eq!(f.state().zoom(), 1.5, "test setup bug: back at 150%");
+    let flown_back = scales(&mut f, id, &near);
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        [flown_out, out, flown_back, scales(&mut f, id, &near)],
+        [
+            vec![120, 240],
+            vec![120, 240, 120],
+            vec![120, 240, 120],
+            vec![120, 240, 120, 240]
+        ]
+    );
+    assert_eq!(scales(&mut f, id, &far), [120]);
+}
+
+#[test]
+fn a_window_pinned_at_a_sharp_rest_is_told_plain_and_sharp_again_when_unpinned() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+    let window = window_by_app_id(&mut f, "app").unwrap();
+
+    f.state().pin_window(&window).unwrap();
+    f.double_roundtrip(id);
+    let pinned = scales(&mut f, id, &surface);
+    f.state().unpin_window(&window, false);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [pinned, scales(&mut f, id, &surface)],
+        [vec![120, 240, 120], vec![120, 240, 120, 240]]
+    );
+}
+
+/// The window moves from the zoomed output to a scale-3 one and back while the
+/// first is zooming again: each output's own plain scale is told at once, the
+/// sharp one only at the rest.
+#[test]
+fn a_window_moved_between_outputs_of_different_scales_is_told_each_ones_plain_scale() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let coarse = add_output(&mut f, 1, 1.0);
+    let fine = add_output(&mut f, 2, 3.0);
+    let id = f.add_client();
+    let surface = centred(&mut f, id, "app");
+    look_at(&mut f, &coarse, (0.0, 0.0), 1.5);
+    look_at(&mut f, &fine, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    place(&mut f, "app", (9800, -150));
+    f.double_roundtrip(id);
+
+    look_at(&mut f, &coarse, (0.0, 0.0), 1.2);
+    place(&mut f, "app", (-200, -150));
+    f.double_roundtrip(id);
+    wait(&mut f, id, 100);
+    let moving = scales(&mut f, id, &surface);
+    wait(&mut f, id, 150);
+
+    assert_eq!(
+        [moving, scales(&mut f, id, &surface)],
+        [
+            vec![360, 120, 240, 360, 120],
+            vec![360, 120, 240, 360, 120, 240]
+        ]
+    );
+}
+
+/// The window never had a scale object while the view rested sharp; binding one
+/// then tells the sharp scale once, with no plain one before it.
+#[test]
+fn a_scale_object_bound_after_the_window_was_sharpened_hears_the_sharp_scale_once() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = map_window(&mut f, id, "app", (400, 300));
+    place(&mut f, "app", (-200, -150));
+    rest_at(&mut f, &output, id, 1.5);
+
+    f.client(id).get_fractional_scale(&surface);
+    f.double_roundtrip(id);
+    let bound = scales(&mut f, id, &surface);
+    rest_at(&mut f, &output, id, 1.0);
+
+    assert_eq!(
+        [bound, scales(&mut f, id, &surface)],
+        [vec![240], vec![240, 120]]
+    );
+}
+
+/// A subsurface created and bound at the rest hears the active output's scale
+/// that a brand-new surface gets, then its window's sharp one.
+#[test]
+fn a_subsurface_created_at_a_sharp_rest_ends_on_the_sharp_scale() {
+    let (mut f, output, id) = fixture(1.0);
+    let parent = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+
+    let sub = f
+        .client(id)
+        .create_subsurface(&parent, (50, 50), (100, 100));
+    f.client(id).get_fractional_scale(&sub);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+
+    assert_eq!(scales(&mut f, id, &sub), [120, 240]);
+}
+
+#[test]
+fn the_only_output_unplugged_and_replugged_tells_windows_in_and_out_of_view_nothing() {
+    let (mut f, output, id) = fixture(1.0);
+    let shown = centred(&mut f, id, "shown");
+    let away = window_at(&mut f, id, "away", (500, -150));
+    rest_at(&mut f, &output, id, 1.5);
+    place(&mut f, "away", (10_000, 0));
+    f.double_roundtrip(id);
+    let logs = |f: &mut Fixture| [scales(f, id, &shown), scales(f, id, &away)];
+    let before = logs(&mut f);
+
+    f.remove_output(&output);
+    wait(&mut f, id, 1000);
+    let unplugged = logs(&mut f);
+    f.hotplug_output(1, (1920, 1080));
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(
+        [before, unplugged, logs(&mut f)],
+        [
+            [vec![120, 240], vec![120, 240]],
+            [vec![120, 240], vec![120, 240]],
+            [vec![120, 240], vec![120, 240]]
+        ]
+    );
+}
+
+/// 4000 px at 200% on a scale-2 output wants 4, past the 3000 px limit, so 3;
+/// grown to 1600 px not even 2 fits twice, and plain it is.
+#[test]
+fn a_window_resized_across_the_texture_limit_at_a_sharp_rest_changes_step() {
+    let (mut f, output, id) = fixture(2.0);
+    let surface = window_sized(&mut f, id, "wide", (-500, -150), (1000, 300));
+    f.state().set_texture_limit(3000);
+    rest_at(&mut f, &output, id, 2.0);
+    let resize = |f: &mut Fixture, width: u16| {
+        let window = f.client(id).window(&surface);
+        window.set_size(width, 300);
+        window.attach_new_buffer();
+        window.commit();
+        f.double_roundtrip(id);
+    };
+
+    resize(&mut f, 1600);
+    let grown = scales(&mut f, id, &surface);
+    resize(&mut f, 1000);
+
+    assert_eq!(
+        [grown, scales(&mut f, id, &surface)],
+        [vec![240, 360, 240], vec![240, 360, 240, 360]]
+    );
+}
+
+/// The lock clears the pinch, so the hand is off the zoom: it rests a quarter
+/// second after its last change, not a second.
+#[test]
+fn a_session_lock_during_a_pinch_takes_the_hand_off_the_zoom() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    trackpad_pinch_begin(&mut f, 3);
+    trackpad_pinch_update(&mut f, 1.5);
+    f.double_roundtrip(id);
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    wait(&mut f, id, 300);
+
+    assert_eq!(scales(&mut f, id, &surface), [120, 240]);
+}
