@@ -14,7 +14,7 @@ use crate::state::output_state;
 
 /// Put `output`'s view at `camera` and `zoom` with nothing in flight. The
 /// membership pass reads the view synced by `update_output_from_camera`.
-fn view(output: &Output, camera: (f64, f64), zoom: f64) {
+pub(super) fn view(output: &Output, camera: (f64, f64), zoom: f64) {
     let mut os = output_state(output);
     os.camera = Point::from(camera);
     os.camera_target = None;

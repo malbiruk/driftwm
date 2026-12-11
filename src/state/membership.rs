@@ -1,8 +1,8 @@
-//! Per-window output membership: sends clients `wl_surface.enter`/`leave` for
-//! the outputs that show each window, and the `wp_fractional_scale_v1` scale of
-//! the output that shows most of it. Replaces the membership half of
-//! `Space::refresh`, driven from `post_render` and the idle turn via
-//! [`DriftWm::refresh_window_outputs`].
+//! Output membership of windows and canvas layers: sends clients
+//! `wl_surface.enter`/`leave` for the outputs that show each one, and the
+//! `wp_fractional_scale_v1` scale of the output that shows most of it.
+//! Replaces the membership half of `Space::refresh`, driven from `post_render`
+//! and the idle turn via [`DriftWm::refresh_window_outputs`].
 //!
 //! Where it differs from `Space`'s geometric-overlap default: an output is
 //! judged by the canvas its view shows (its camera, and its logical size over
@@ -10,19 +10,24 @@
 //! pixels; a fullscreen or pinned window belongs only to its single home
 //! output, and a pinned one is judged by its screen rect, as it is drawn; and
 //! virtual placeholder outputs (dead `wl_output` global) are never entered.
+//!
+//! A canvas layer is judged like a canvas window once it is mapped and has a
+//! position. Screen-anchored layers belong to their layer map's output and
+//! are not judged here.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use smithay::desktop::Window;
 use smithay::desktop::space::SpaceElement;
+use smithay::desktop::utils::output_update;
+use smithay::desktop::{LayerSurface, PopupManager, Window};
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::fractional_scale::with_fractional_scale;
 
 use driftwm::canvas::rel_i32;
 
-use super::{DriftWm, output_state};
+use super::{DriftWm, layer_is_mapped, output_state};
 
 /// Which outputs a window bbox belongs to: geometric overlap, restricted to a
 /// single allowed output when the window is bound to one (fullscreen home /
@@ -53,9 +58,14 @@ fn desired_memberships(
 #[derive(Default)]
 struct WindowOutputs(RefCell<HashMap<Output, Rectangle<i32, Logical>>>);
 
+/// The outputs a canvas layer is entered on, so a refresh walks its surface
+/// tree only for the outputs that show it and the ones that just stopped.
+/// `Output::enter` already makes a repeat silent; this saves the walk.
+struct LayerOutputs(RefCell<Vec<Output>>);
+
 impl DriftWm {
-    /// Update every window's output membership, sending `wl_surface.enter`/
-    /// `leave` as it changes.
+    /// Update the output membership of every window and canvas layer, sending
+    /// `wl_surface.enter`/`leave` as it changes.
     pub fn refresh_window_outputs(&self) {
         let candidates: Vec<(Output, f64)> = self
             .space
@@ -146,6 +156,57 @@ impl DriftWm {
             SpaceElement::refresh(window);
         }
 
+        for cl in &self.canvas_layers {
+            // Until its first sized commit places it, the layer keeps the enter
+            // its creation sent and the commit path tells it its scale. Hidden,
+            // it keeps what it has: `output_update` would leave every surface
+            // that has no buffer.
+            let Some(pos) = cl.position else {
+                continue;
+            };
+            if !layer_is_mapped(&cl.surface) {
+                continue;
+            }
+            // Surfaces only: a rule's border or shadow is no surface, so it is
+            // neither entered nor weighed for the scale.
+            let local = cl.surface.bbox_with_popups();
+            let mut bbox = local.to_f64();
+            bbox.loc += pos.to_f64();
+            let desired: Vec<(Output, Rectangle<i32, Logical>, f64)> =
+                desired_memberships(bbox, &views, None)
+                    .into_iter()
+                    .map(|(i, mut overlap)| {
+                        // From the bbox origin to the root surface's, which is
+                        // where `output_update` measures from.
+                        overlap.loc += local.loc;
+                        let (output, zoom) = &candidates[i];
+                        (output.clone(), overlap, *zoom)
+                    })
+                    .collect();
+
+            // Seeded with the creation-time enter, so it is left like any other.
+            let tracker = cl
+                .surface
+                .user_data()
+                .get_or_insert(|| LayerOutputs(RefCell::new(vec![cl.output.clone()])));
+            let mut entered = tracker.0.borrow_mut();
+            for (output, overlap, _) in &desired {
+                layer_output_update(&cl.surface, output, Some(*overlap));
+            }
+            // A leave after teardown's `leave_all` is a no-op.
+            for output in entered.iter() {
+                if !desired.iter().any(|(o, ..)| o == output) {
+                    layer_output_update(&cl.surface, output, None);
+                }
+            }
+            *entered = desired.iter().map(|(o, ..)| o.clone()).collect();
+            drop(entered);
+
+            if let Some(output) = preferred_output(&desired) {
+                crate::handlers::layer_shell::send_layer_preferred_scale(&cl.surface, output);
+            }
+        }
+
         // Prune dead surfaces from every registry output's enter tracking,
         // including placeholders (which windows never enter but layer surfaces
         // still can).
@@ -155,24 +216,24 @@ impl DriftWm {
     }
 }
 
-/// Tell the client which scale to render this window at: that of the output
-/// that shows most of it, counted in screen pixels (each overlap times the
-/// square of the zoom it is drawn at). Counted on the canvas, an output zoomed
-/// out to an overview, which shows every window whole as a thumbnail, would win
-/// the window from the output showing most of it at full size.
+/// The output whose scale a window or canvas layer is told: the one that shows
+/// most of it, counted in screen pixels (each overlap times the square of the
+/// zoom it is drawn at). Counted on the canvas, an output zoomed out to an
+/// overview, which shows every window whole as a thumbnail, would win the
+/// window from the output showing most of it at full size.
 ///
-/// A canvas window is not bound to one viewport — it can straddle several
-/// outputs at once, and panning carries it between them with no client-visible
-/// event — so membership, which already runs after every frame, is the only
-/// place the scale can follow from. Equal weight resolves to the sharper
-/// output, so a window split exactly down the middle is never the one that
-/// gets stretched. `set_preferred_scale` swallows repeats, so this stays inert
-/// until the window really changes output.
-fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logical>, f64)]) {
+/// Neither is bound to one viewport — it can straddle several outputs at once,
+/// and panning carries it between them with no client-visible event — so
+/// membership, which already runs after every frame, is the only place the
+/// scale can follow from. Equal weight resolves to the sharper output, so a
+/// window split exactly down the middle is never the one that gets stretched.
+/// `None` when it is panned entirely off every output: it keeps the last scale
+/// it was given rather than be told one for an output that does not show it.
+fn preferred_output(desired: &[(Output, Rectangle<i32, Logical>, f64)]) -> Option<&Output> {
     let weight = |r: &Rectangle<i32, Logical>, zoom: f64| {
         (i64::from(r.size.w) * i64::from(r.size.h)) as f64 * zoom * zoom
     };
-    let Some((output, ..)) = desired
+    desired
         .iter()
         .max_by(|(a_out, a, a_zoom), (b_out, b, b_zoom)| {
             weight(a, *a_zoom)
@@ -184,9 +245,14 @@ fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logi
                         .total_cmp(&b_out.current_scale().fractional_scale())
                 })
         })
-    else {
-        // Panned entirely off every output: keep the last scale the client was
-        // given rather than invent one for a window nobody can see.
+        .map(|(output, ..)| output)
+}
+
+/// Tell the client to render this window at the scale of its
+/// [`preferred_output`]. `set_preferred_scale` swallows repeats, so this stays
+/// inert until the window really changes output.
+fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logical>, f64)]) {
+    let Some(output) = preferred_output(desired) else {
         return;
     };
 
@@ -196,6 +262,23 @@ fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logi
             fractional.set_preferred_scale(scale);
         });
     });
+}
+
+/// `output_update` for a canvas layer's surface tree and for each of its popups,
+/// with `overlap` measured from the layer's root surface; `None` leaves them all.
+fn layer_output_update(
+    layer: &LayerSurface,
+    output: &Output,
+    overlap: Option<Rectangle<i32, Logical>>,
+) {
+    let root = layer.wl_surface();
+    output_update(output, overlap, root);
+    for (popup, location) in PopupManager::popups_for_surface(root) {
+        // Where `bbox_with_popups` puts the popup's own surface origin.
+        let origin = location - popup.geometry().loc;
+        let overlap = overlap.map(|o| Rectangle::new(o.loc - origin, o.size));
+        output_update(output, overlap, popup.wl_surface());
+    }
 }
 
 /// Send `output_leave` for every output the window is tracked on and clear the

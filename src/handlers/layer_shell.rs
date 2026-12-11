@@ -28,12 +28,14 @@ pub(crate) struct LayerDestroyedMarker(pub AtomicBool);
 
 use crate::state::{CanvasLayer, DriftWm};
 
-/// Tell a layer surface the scale of the output it is anchored to.
+/// Tell a layer surface the scale of `output`.
 ///
 /// `new_fractional_scale` fires before the surface has a layer role and can
 /// only offer the active output's scale, so a bar on any other output would
-/// render at the wrong density for its whole life. Membership never revisits
-/// it either: unlike a window, a layer surface stays on this one output.
+/// render at the wrong density for its whole life. Membership never revisits a
+/// screen-anchored layer: unlike a window, it stays on its one output. A canvas
+/// layer is told the scale of the output it was created for until it has a
+/// position; from then on the membership pass tells it, as it does a window.
 ///
 /// Called from the commit handlers rather than from `get_layer_surface`,
 /// because the client picks the order of `get_layer_surface` and
