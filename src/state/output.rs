@@ -632,6 +632,7 @@ mod tests {
             last_scroll_pan: None,
             zoom_step_detent: None,
             wheel_zoom_msec: None,
+            wheel_zoom_flight: None,
             momentum: MomentumState::new(0.96),
             panning: false,
             edge_pan_velocity: None,

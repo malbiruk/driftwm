@@ -2124,27 +2124,41 @@ impl DriftWm {
                             let camera = self.camera();
                             let screen_pos = canvas_to_screen(CanvasPos(pos), camera, cur_zoom).0;
                             // The rule judges where the flight lands, from the
-                            // live view and from where a flight in the air was
-                            // heading: a zoom in toward a wall overshoots it on
-                            // the way, and notches judged from the live view
-                            // alone would land out by the overshoot. The anchor
-                            // moved by the cut moves the landing by as much.
+                            // live view and from where the flight of a notch
+                            // before was heading: a zoom in toward a wall
+                            // overshoots it on the way, and notches judged from
+                            // the live view alone would land out by the
+                            // overshoot. A navigation the notch replaces was
+                            // never judged, so its destination judges nothing.
+                            // The anchor moved by the cut moves the landing by
+                            // as much.
                             let landing = zoom_anchor_camera(pos, screen_pos, target_zoom);
+                            let zoom_flying = self
+                                .with_output_state(|os| {
+                                    os.wheel_zoom_flight.is_some()
+                                        && os.wheel_zoom_flight
+                                            == os.zoom_animation_anchor.zip(os.zoom_target)
+                                })
+                                .unwrap_or(false);
                             let heading = self.landing_view();
-                            let allowed =
+                            let mut allowed =
                                 self.hand_camera((camera, cur_zoom), landing, target_zoom);
-                            let allowed = self.hand_camera(heading, allowed, target_zoom);
+                            if zoom_flying {
+                                allowed = self.hand_camera(heading, allowed, target_zoom);
+                            }
                             let anchor = if allowed == landing {
                                 pos
                             } else {
                                 pos + (allowed - landing)
                             };
                             self.with_output_state(|os| {
-                                os.zoom_target = Some(target_zoom);
-                                os.zoom_animation_anchor = Some(ZoomAnimationAnchor {
+                                let flight = ZoomAnimationAnchor {
                                     canvas: anchor,
                                     screen: screen_pos,
-                                });
+                                };
+                                os.zoom_target = Some(target_zoom);
+                                os.zoom_animation_anchor = Some(flight);
+                                os.wheel_zoom_flight = Some((flight, target_zoom));
                                 os.camera_target = None;
                                 os.overview_return = None;
                                 os.momentum.stop();

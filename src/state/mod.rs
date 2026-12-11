@@ -595,6 +595,10 @@ pub struct OutputState {
     /// Event time of the last wheel zoom event here: a wheel run goes on while
     /// its events come without a pause.
     pub wheel_zoom_msec: Option<u32>,
+    /// The anchor and zoom the last wheel notch here flew to: while the flight
+    /// in the air still carries them, its landing is one the camera rule
+    /// judged.
+    pub wheel_zoom_flight: Option<(ZoomAnimationAnchor, f64)>,
     pub momentum: MomentumState,
     pub panning: bool,
     pub edge_pan_velocity: Option<Point<f64, Logical>>,
@@ -659,6 +663,7 @@ pub fn init_output_state(
             last_scroll_pan: None,
             zoom_step_detent: None,
             wheel_zoom_msec: None,
+            wheel_zoom_flight: None,
             momentum: MomentumState::new(drift),
             panning: false,
             edge_pan_velocity: None,

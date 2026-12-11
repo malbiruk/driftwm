@@ -196,6 +196,37 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
+        self.place_adjacent(anchor, placing, new_size, chrome, |pos| {
+            self.slot_fits(pos, new_size, chrome)
+        })
+    }
+
+    /// [`Self::place_adjacent_to`] for `window`, which already has a place on
+    /// the canvas: outside the canvas it takes any slot, as with no fence, or
+    /// beside a cluster out there it would find none.
+    pub(crate) fn replace_adjacent_to(
+        &self,
+        anchor: &StageWindow,
+        window: &Window,
+        new_size: Size<i32, Logical>,
+        chrome: Chrome,
+    ) -> Option<CanvasLoc> {
+        let inside = self.stage.position_of(window).is_some_and(|loc| {
+            self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
+        });
+        self.place_adjacent(anchor, window, new_size, chrome, |pos| {
+            !inside || self.slot_fits(pos, new_size, chrome)
+        })
+    }
+
+    fn place_adjacent(
+        &self,
+        anchor: &StageWindow,
+        placing: &Window,
+        new_size: Size<i32, Logical>,
+        chrome: Chrome,
+        fits: impl Fn((f64, f64)) -> bool,
+    ) -> Option<CanvasLoc> {
         placing.wl_surface()?;
 
         // Widgets sit visually below windows (wallpaper-like) — neither
@@ -255,7 +286,7 @@ impl DriftWm {
             new_h_f,
             vc,
             self.config.snap_gap,
-            |pos| self.slot_fits(pos, new_size, chrome),
+            fits,
         )?;
 
         // place_auto returns frame top-left (outside border, above title bar);

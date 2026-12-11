@@ -570,6 +570,33 @@ fn a_wheel_notch_during_a_navigation_heading_outside_is_judged_from_the_live_vie
     assert_near(landed(&mut f), (LEFT, 0.0), "the landing");
 }
 
+/// A bookmark at the canvas's middle.
+const INSIDE: &str = "[navigation.bookmarks]\n\"in\" = [0, 0]\n";
+
+/// A notch replaces a navigation flying the view in from outside, the cursor
+/// at the middle of the screen: the canvas point under it holds. Judged from
+/// the navigation's destination inside, the landing would be pulled to the
+/// wall.
+#[test]
+fn a_wheel_notch_during_a_navigation_inward_from_outside_holds_the_point_under_the_cursor() {
+    let (mut f, _output) = fixture(&format!("{MAX_4}{INSIDE}"));
+    centre_on(&mut f, (-6000.0, 0.0), 1.0);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((960.0, 540.0)));
+    f.state().execute_action(&Action::GoToBookmark("in".into()));
+    f.state().tick_viewports(TICK);
+    let under = f.state().seat.get_pointer().unwrap().current_location();
+    assert!(under.x < LEFT - 100.0, "precondition: outside: {under:?}");
+
+    notch(&mut f, false, 1_000);
+
+    assert_near(
+        landed(&mut f),
+        (under.x, under.y),
+        "the point under the cursor",
+    );
+    assert!(f.state().zoom() > 1.0, "precondition: the view zoomed in");
+}
+
 /// Each pinch update writes the view at once, so the centre is on the wall
 /// after every one, and the cursor holds its screen spot as the canvas slides
 /// under it.

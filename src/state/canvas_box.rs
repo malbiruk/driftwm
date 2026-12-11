@@ -6,7 +6,7 @@
 use smithay::output::Output;
 use smithay::utils::{Logical, Rectangle, Size};
 
-use driftwm::canvas::CanvasBounds;
+use driftwm::canvas::{CanvasBounds, CanvasLoc};
 use driftwm::config::CanvasSize;
 use driftwm::stage::StageElement;
 
@@ -45,7 +45,10 @@ impl DriftWm {
             .box_minimum(connecting)
             .or(self.canvas_boxes.last_min)
             .unwrap_or_default();
-        CanvasBounds::around(frames, min.to_f64(), self.config.home)
+        // Whole edges, as a box round frames has: a fractional home would give
+        // half pixels.
+        let home = CanvasLoc::rounded(self.config.home).to_f64();
+        CanvasBounds::around(frames, min.to_f64(), home)
     }
 
     /// The largest usable area at zoom 1 among the connected monitors and

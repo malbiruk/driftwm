@@ -638,49 +638,82 @@ impl ResizeGrab {
     /// start on every tick, so a fence on them would be undone by the next one:
     /// the primary's size is what stops. Each try only resolves the shifts; the
     /// bonds the size taken forms are recorded by the apply after it.
+    ///
+    /// Each axis steps toward the size last given, which carries the members
+    /// back toward where they are whether the drag grows or shrinks, and an
+    /// axis that still overshoots keeps the size last given on that axis alone.
     fn fence_cascade(&self, data: &DriftWm, w: i32, h: i32) -> (i32, i32) {
-        let Some(rect) = data.fence_rect() else {
-            return (w, h);
-        };
-        if self.cluster_resize.members.is_empty() {
+        if data.fence_rect().is_none() || self.cluster_resize.members.is_empty() {
             return (w, h);
         }
+        let last = self.last_window_size;
+        let toward = |want: i32, last: i32, by: f64| {
+            let by = by.ceil() as i32;
+            if want > last {
+                (want - by).max(last)
+            } else {
+                (want + by).min(last)
+            }
+        };
         let (mut w, mut h) = (w, h);
         for _ in 0..4 {
-            let (shifts, _) = self.cluster_resize.resolve_shifts(
-                &data.stage,
-                w - self.initial_window_size.w,
-                h - self.initial_window_size.h,
-                data.config.snap_gap,
-            );
-            let mut over = Point::<f64, Logical>::default();
-            for (i, (dx, dy)) in shifts {
-                let m = &self.cluster_resize.members[i];
-                let Some(pos) = m
-                    .window
-                    .resolve(&data.stage)
-                    .and_then(|e| data.stage.position_of(&e))
-                else {
-                    continue;
-                };
-                let start = Point::from((m.initial_rect.x_low, m.initial_rect.y_low));
-                let size = Size::from((
-                    m.initial_rect.x_high - m.initial_rect.x_low,
-                    m.initial_rect.y_high - m.initial_rect.y_low,
-                ));
-                let want = start + Point::from((f64::from(dx), f64::from(dy)));
-                let past = want - rect.inward_frame(start + (pos - m.initial_pos), want, size);
-                over.x = over.x.max(past.x.abs());
-                over.y = over.y.max(past.y.abs());
-            }
+            let over = self.cascade_overshoot(data, w, h);
             if over == Point::default() {
                 return (w, h);
             }
-            (w, h) = self
-                .constraints
-                .clamp(w - over.x.ceil() as i32, h - over.y.ceil() as i32);
+            (w, h) = self.constraints.clamp(
+                if over.x > 0.0 {
+                    toward(w, last.w, over.x)
+                } else {
+                    w
+                },
+                if over.y > 0.0 {
+                    toward(h, last.h, over.y)
+                } else {
+                    h
+                },
+            );
         }
-        (self.last_window_size.w, self.last_window_size.h)
+        let over = self.cascade_overshoot(data, w, h);
+        (
+            if over.x > 0.0 { last.w } else { w },
+            if over.y > 0.0 { last.h } else { h },
+        )
+    }
+
+    /// How far, on each axis, the members the cascade moves for a primary of
+    /// `w` x `h` would end past where the fence lets them go.
+    fn cascade_overshoot(&self, data: &DriftWm, w: i32, h: i32) -> Point<f64, Logical> {
+        let mut over = Point::<f64, Logical>::default();
+        let Some(rect) = data.fence_rect() else {
+            return over;
+        };
+        let (shifts, _) = self.cluster_resize.resolve_shifts(
+            &data.stage,
+            w - self.initial_window_size.w,
+            h - self.initial_window_size.h,
+            data.config.snap_gap,
+        );
+        for (i, (dx, dy)) in shifts {
+            let m = &self.cluster_resize.members[i];
+            let Some(pos) = m
+                .window
+                .resolve(&data.stage)
+                .and_then(|e| data.stage.position_of(&e))
+            else {
+                continue;
+            };
+            let start = Point::from((m.initial_rect.x_low, m.initial_rect.y_low));
+            let size = Size::from((
+                m.initial_rect.x_high - m.initial_rect.x_low,
+                m.initial_rect.y_high - m.initial_rect.y_low,
+            ));
+            let want = start + Point::from((f64::from(dx), f64::from(dy)));
+            let past = want - rect.inward_frame(start + (pos - m.initial_pos), want, size);
+            over.x = over.x.max(past.x.abs());
+            over.y = over.y.max(past.y.abs());
+        }
+        over
     }
 
     /// Apply a resize for canvas (non-pinned) windows from a canvas-space

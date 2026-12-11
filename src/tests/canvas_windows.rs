@@ -158,6 +158,13 @@ fn with_no_window_the_box_is_the_minimum_round_home() {
 }
 
 #[test]
+fn with_no_window_a_fractional_home_gives_whole_edges() {
+    let (mut f, _) = fixture("[navigation]\nhome = [3000.5, 500.5]\n");
+
+    assert_eq!(canvas(&mut f), [2041.0, -1041.0, 3961.0, 39.0]);
+}
+
+#[test]
 fn a_stand_in_counts_title_bar_and_all() {
     let (mut f, _) = fixture("");
     window_at(&mut f, "a", (400, 300), (-200, -150));
