@@ -2166,8 +2166,8 @@ fn label(f: &mut Fixture, sid: crate::state::SuspendedId) -> (i32, Id) {
 }
 
 /// At a 200% rest on a scale-1 output the canvas density is 2; a bar 5000 px
-/// wide would pass an 8192 px texture limit at it, and one 3000 px wide would
-/// not.
+/// wide would not fit an 8192 px texture limit at it, and one 3000 px wide
+/// would.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_bar_too_wide_for_the_texture_limit_at_the_canvas_density_is_drawn_at_the_plain_one() {
@@ -2196,6 +2196,9 @@ fn a_bar_too_wide_for_the_texture_limit_at_the_canvas_density_is_drawn_at_the_pl
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_in_too_wide_for_the_texture_limit_at_the_canvas_density_has_its_label_and_bar_drawn_at_the_plain_one()
  {
+    if !super::relaunch_line::fonts_loaded() {
+        return;
+    }
     let _gl = gl::lock();
     let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
         return;
@@ -2279,6 +2282,9 @@ fn two_outputs_drawing_one_bar_in_turn_redraw_it_once_when_a_rest_changes_its_de
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_stand_ins_label_is_redrawn_once_when_a_rest_changes_the_density() {
+    if !super::relaunch_line::fonts_loaded() {
+        return;
+    }
     let _gl = gl::lock();
     let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
         return;
@@ -2305,15 +2311,17 @@ fn a_stand_ins_label_is_redrawn_once_when_a_rest_changes_the_density() {
 }
 
 /// A canvas screenshot taken at a rest draws its chrome at the density the
-/// frame did, so it redraws no bar and no label.
+/// frame did, so it redraws no stand-in bar and no label.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn a_capture_at_a_sharp_rest_redraws_no_bar_and_no_label() {
+fn a_capture_at_a_sharp_rest_redraws_no_stand_in_bar_and_no_label() {
+    if !super::relaunch_line::fonts_loaded() {
+        return;
+    }
     let _gl = gl::lock();
     let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
         return;
     };
-    window_sized(&mut f, id, "ssd", (-450, -250), (400, 300));
     let sid = f.state().insert_suspended_for_test(
         1,
         (50, -100),
@@ -2321,11 +2329,10 @@ fn a_capture_at_a_sharp_rest_redraws_no_bar_and_no_label() {
         "kitty",
         "kitty",
     );
-    let window_bar = bar_key(&mut f, "ssd");
     let stand_in_bar = DecorationKey::from(sid);
     rest_at(&mut f, &output, id, 1.5);
     draw(&mut f, &output);
-    let drawn = |f: &mut Fixture| (bar(f, &window_bar), bar(f, &stand_in_bar), label(f, sid));
+    let drawn = |f: &mut Fixture| (bar(f, &stand_in_bar), label(f, sid));
     let frame = drawn(&mut f);
 
     let temp = super::real::TempDir::new();

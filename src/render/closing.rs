@@ -517,7 +517,7 @@ fn phys_size_of(bounds: Rectangle<f64, Logical>, flatten_scale: f64) -> Size<i32
 
 /// The widest texture side the renderer allocates. smithay has no accessor for
 /// it, and an offscreen past it is created without complaint and only fails at
-/// bind, which would drop the bake.
+/// bind, which would drop the bake. `None` when the query fails.
 pub(crate) fn max_texture_size(renderer: &mut GlesRenderer) -> Option<i32> {
     use smithay::backend::renderer::gles::ffi;
     renderer
