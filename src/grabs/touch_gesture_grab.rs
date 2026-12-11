@@ -608,6 +608,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     set_last_tap,
                     outcome,
                 } => self.apply_tap(data, focus_at, set_last_tap, outcome),
+                Decision::FireThreshold(action) => data.execute_action(&action),
                 Decision::UnsetGrab => handle.unset_grab(self, data),
                 other => unreachable!("unexpected decision from up: {other:?}"),
             }

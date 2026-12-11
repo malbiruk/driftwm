@@ -1729,7 +1729,7 @@ fn panning_output_b_still_works_while_output_a_is_fullscreen() {
         .seat
         .get_pointer()
         .unwrap()
-        .with_grab(|_, g| g.downcast_ref::<PanGrab>().map(|p| p.output.clone()))
+        .with_grab(|_, g| g.downcast_ref::<PanGrab>().map(|p| p.pan.output.clone()))
         .flatten();
     assert_eq!(
         grab_output,

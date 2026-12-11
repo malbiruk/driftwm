@@ -968,6 +968,8 @@ Mouse actions:
 - `zoom` — drag or scroll to zoom
 - `center-nearest` — park the nearest window in the drag's pan sense (drag right looks left)
 - `focus-nearest` — focus-nearest in the drag's pan sense
+- `adaptive-pan center <ms>` — adaptive pan: center nearest if drag <ms, else pan
+- `adaptive-pan focus <ms>` — adaptive pan: focus nearest if drag <ms, else pan
 
 Button and wheel-up / wheel-down triggers also take any [keybindings] action.
 
@@ -999,6 +1001,12 @@ Button and wheel-up / wheel-down triggers also take any [keybindings] action.
 | `"mod+ctrl+left"` | `focus-nearest` | direction from the drag, pan sense |
 | `"mod+trackpad-scroll"` | `pan-viewport` |  |
 | `"mod+wheel-scroll"` | `zoom` |  |
+
+**Example: adaptive pan on a mouse drag**
+
+```toml
+"mod+right" = "adaptive-pan center 400"  # <400ms drag: center nearest, >=400ms: pan
+```
 
 ## `[gestures]`
 
@@ -1037,6 +1045,8 @@ Continuous actions, locked to their triggers:
 
 - `pan-viewport` — swipe
 - `zoom` — pinch
+- `adaptive-pan center <ms>` — adaptive pan: center nearest window if gesture <ms, else pan
+- `adaptive-pan focus <ms>` — adaptive pan: focus nearest window if gesture <ms, else pan
 - `move-window` — swipe or doubletap-swipe
 - `move-snapped-windows` — swipe or doubletap-swipe
 - `resize-window` — swipe or doubletap-swipe
@@ -1074,6 +1084,13 @@ The mod+3-finger lines repeat the 4-finger ones for small trackpads.
 | `"3-finger-swipe"` | `pan-viewport` | continuous (per-frame dx/dy) |
 | `"4-finger-swipe"` | `focus-nearest` | threshold, direction from the swipe |
 | `"mod+3-finger-swipe"` | `focus-nearest` |  |
+
+**Example: adaptive pan with modifier gestures**
+
+```toml
+"mod+shift+3-finger-swipe" = "adaptive-pan center 500"  # <500ms: center nearest, >=500ms: pan
+"mod+4-finger-swipe" = "adaptive-pan focus 300"   # <300ms: focus nearest, >=300ms: pan
+```
 
 **Example: per-direction overrides (threshold only)**
 
@@ -1190,6 +1207,12 @@ These act on the window under the fingers; 1–2 fingers on a window go to the a
 | `"5-finger-pinch-in"` | `zoom-to-fit` | threshold |
 | `"5-finger-pinch-out"` | `home-toggle` | threshold |
 | `"3-finger-tap"` | `center-window` |  |
+
+**Example: adaptive pan for one-finger swipes that start over a window**
+
+```toml
+"1-finger-swipe" = "adaptive-pan center 800"
+```
 
 ## `[xwayland]`
 

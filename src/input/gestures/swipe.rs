@@ -30,6 +30,10 @@ use crate::state::{ClusterMember, DriftWm, StageWindow};
 
 use super::{GestureState, direction_from_vector};
 
+/// Minimum squared gesture delta distance for a swipe to count as a "drag"
+/// rather than noise. Matches AdaptivePanGrab's CLICK_THRESHOLD_SQ (5px → 25).
+const SWIPE_DRAG_THRESHOLD_SQ: f64 = 25.0;
+
 /// What a move or resize gesture landed on. Pinned is always a live client —
 /// see `MoveGrab::apply_pinned_move` / `ResizeGrab::apply_pinned_resize`.
 enum GestureTarget {
@@ -144,6 +148,14 @@ impl DriftWm {
                         // Swipe doesn't produce scale — treat as pan
                         self.gesture_state = Some(GestureState::SwipePan);
                     }
+                    ContinuousAction::AdaptivePan(adaptive_action) => {
+                        self.gesture_state = Some(GestureState::SwipeAdaptivePan {
+                            start_time: std::time::Instant::now(),
+                            cumulative: Point::from((0.0, 0.0)),
+                            action: adaptive_action.clone(),
+                            dragged: false,
+                        });
+                    }
                 }
             }
             Some(GestureConfigEntry::Threshold(action)) => {
@@ -217,6 +229,46 @@ impl DriftWm {
         let delta = event.delta();
         let time = Event::time_msec(&event);
         let (zoom, _) = self.gesture_camera_zoom();
+
+        // Handle SwipeAdaptivePan separately to avoid borrow conflicts
+        if let Some(GestureState::SwipeAdaptivePan { .. }) = self.gesture_state.as_ref() {
+            let s = self.config.trackpad_speed;
+            let requested: Point<f64, Logical> = (-delta.x * s / zoom, -delta.y * s / zoom).into();
+
+            let canvas_delta = self
+                .gesture_output_or_active()
+                .map(|o| self.drift_pan_on(requested, time, &o))
+                .unwrap_or_else(|| Point::from((0.0, 0.0)));
+
+            // Update cumulative and dragged state after the mutable borrow is done
+            // Negate delta to match AdaptivePanGrab's behavior (pan sense)
+            if let Some(GestureState::SwipeAdaptivePan {
+                cumulative,
+                dragged,
+                ..
+            }) = self.gesture_state.as_mut()
+            {
+                *cumulative -= Point::from((delta.x, delta.y));
+
+                // Mark as dragged once movement exceeds threshold
+                if !*dragged {
+                    let cum = *cumulative;
+                    if cum.x * cum.x + cum.y * cum.y >= SWIPE_DRAG_THRESHOLD_SQ {
+                        *dragged = true;
+                    }
+                }
+            }
+
+            // Skip the warp at zero: it still flags a pointer resync, which
+            // flushes a same-position motion to the focused client every
+            // gesture frame.
+            if canvas_delta.x != 0.0 || canvas_delta.y != 0.0 {
+                let pointer = self.seat.get_pointer().unwrap();
+                let pos = pointer.current_location();
+                self.warp_pointer(pos + canvas_delta);
+            }
+            return;
+        }
 
         let Some(ref mut state) = self.gesture_state else {
             self.forward_swipe_update(delta, time);
@@ -393,6 +445,37 @@ impl DriftWm {
                     self.launch_momentum_on(&output);
                 } else {
                     self.launch_momentum();
+                }
+            }
+            GestureState::SwipeAdaptivePan {
+                start_time,
+                cumulative,
+                action,
+                dragged,
+            } => {
+                if cancelled {
+                    // Cancelled gesture: just clear state
+                    return;
+                }
+                let duration = start_time.elapsed();
+                if duration < std::time::Duration::from_millis(action.threshold_ms as u64) {
+                    // Short gesture: navigate to nearest window
+                    // Only execute if gesture had meaningful movement (dragged)
+                    if dragged {
+                        let dir = super::direction_from_vector(cumulative);
+                        let action = match action.pan_type {
+                            driftwm::config::AdaptivePanType::Center => Action::CenterNearest(dir),
+                            driftwm::config::AdaptivePanType::Focus => Action::FocusNearest(dir),
+                        };
+                        self.execute_action(&action);
+                    }
+                } else {
+                    // Long gesture: normal pan with momentum
+                    if let Some(output) = self.gesture_output.clone() {
+                        self.launch_momentum_on(&output);
+                    } else {
+                        self.launch_momentum();
+                    }
                 }
             }
             GestureState::SwipeMove => {

@@ -6,7 +6,7 @@ mod swipe;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
-use driftwm::config::{Action, Direction, ThresholdAction};
+use driftwm::config::{Action, AdaptivePanAction, Direction, ThresholdAction};
 
 use crate::state::DriftWm;
 
@@ -30,6 +30,14 @@ pub enum GestureState {
         right: Option<ThresholdAction>,
         /// 8-direction fallback from the Swipe trigger's threshold action.
         directional: Option<ThresholdAction>,
+    },
+    /// Adaptive pan — pan viewport, but navigate to nearest window if gesture is short.
+    SwipeAdaptivePan {
+        start_time: std::time::Instant,
+        cumulative: Point<f64, Logical>,
+        action: AdaptivePanAction,
+        /// True once gesture has moved past the minimum distance threshold.
+        dragged: bool,
     },
     /// Continuous pinch → cursor-anchored zoom. `min_zoom` is captured at begin
     /// (it does a full window scan) so update events don't recompute it.
