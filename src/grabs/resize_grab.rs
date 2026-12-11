@@ -639,42 +639,24 @@ impl ResizeGrab {
     /// the primary's size is what stops. Each try only resolves the shifts; the
     /// bonds the size taken forms are recorded by the apply after it.
     ///
-    /// Each axis steps toward the size last given, which carries the members
-    /// back toward where they are whether the drag grows or shrinks, and an
-    /// axis that still overshoots keeps the size last given on that axis alone.
+    /// An axis that still overshoots after the tries keeps the size last given
+    /// on that axis alone: the other one follows the pointer.
     fn fence_cascade(&self, data: &DriftWm, w: i32, h: i32) -> (i32, i32) {
         if data.fence_rect().is_none() || self.cluster_resize.members.is_empty() {
             return (w, h);
         }
-        let last = self.last_window_size;
-        let toward = |want: i32, last: i32, by: f64| {
-            let by = by.ceil() as i32;
-            if want > last {
-                (want - by).max(last)
-            } else {
-                (want + by).min(last)
-            }
-        };
         let (mut w, mut h) = (w, h);
         for _ in 0..4 {
             let over = self.cascade_overshoot(data, w, h);
             if over == Point::default() {
                 return (w, h);
             }
-            (w, h) = self.constraints.clamp(
-                if over.x > 0.0 {
-                    toward(w, last.w, over.x)
-                } else {
-                    w
-                },
-                if over.y > 0.0 {
-                    toward(h, last.h, over.y)
-                } else {
-                    h
-                },
-            );
+            (w, h) = self
+                .constraints
+                .clamp(w - over.x.ceil() as i32, h - over.y.ceil() as i32);
         }
         let over = self.cascade_overshoot(data, w, h);
+        let last = self.last_window_size;
         (
             if over.x > 0.0 { last.w } else { w },
             if over.y > 0.0 { last.h } else { h },

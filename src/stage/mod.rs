@@ -598,6 +598,17 @@ impl<W: StageElement> Stage<W> {
         self.fit_saved(window).map(|saved| saved.size)
     }
 
+    /// Forget how far the fit moved `window`, keeping the rest of its fit
+    /// record: a window told where to go has no earlier place to return to.
+    pub fn drop_fit_shift<Q>(&mut self, window: &Q)
+    where
+        W: PartialEq<Q>,
+    {
+        if let Some(saved) = self.entry_mut(window).and_then(|e| e.fit_saved.as_mut()) {
+            saved.shift = Point::default();
+        }
+    }
+
     /// Clear fit state, returning what it saved (the unfit path).
     pub fn take_fit_saved<Q>(&mut self, window: &Q) -> Option<FitSaved>
     where

@@ -1946,11 +1946,15 @@ fn a_reload_that_shrinks_the_canvas_mid_resize_fences_the_next_motion() {
     resize_release(&mut f, &mouse, client);
 }
 
-/// Fitted 100 px from the left edge, sent to a second output whose view lies
-/// on the canvas, and unfitted there: it comes back at its own size, inside.
-#[test]
-fn a_window_fitted_near_the_border_sent_to_another_output_unfits_inside() {
-    let mut f = fixture("");
+/// A bookmark at rule point (500, 200).
+const BOOKMARK: &str = "[navigation.bookmarks]\n\"b\" = [500, 200]\n";
+
+/// Fitted 100 px from the left edge of the canvas under `toml`, put somewhere
+/// by `op`, and unfitted: where it comes back. A second output's view lies on
+/// the canvas.
+fn fitted_put_and_unfitted(toml: &str, op: impl FnOnce(&mut Fixture, &Window)) -> (f64, f64) {
+    let mut f = Fixture::with_config(config(&format!("{toml}{BOOKMARK}")));
+    f.add_output(1, (1920, 1080));
     let second = f.add_output(2, (1920, 1080));
     output_state(&second).camera = pt(0.0, -540.0);
     let (id, surface, w) = client_at(&mut f, "w", (400, 300), (-1900, -150));
@@ -1958,17 +1962,49 @@ fn a_window_fitted_near_the_border_sent_to_another_output_unfits_inside() {
     focus(&mut f, &w);
     fit(&mut f, client, &w, false);
 
-    and_settle(&mut f, client, |f| {
-        f.state()
-            .execute_action(&Action::SendToOutput(Direction::Right))
-    });
+    and_settle(&mut f, client, |f| op(f, &w));
     unfit(&mut f, client, &w, false);
 
-    assert_eq!(size(&w), (400, 300));
-    assert!(
-        inside(&window_frame(&mut f, &w)),
-        "{:?}",
-        window_frame(&mut f, &w)
+    assert_eq!(size(&w), (400, 300), "{toml:?}");
+    position(&mut f, &w)
+}
+
+/// A place it is told to go voids the place the fit's shift would bring it
+/// back to: each unfits centred where it went, as with no size.
+fn unfits_where_it_was_put(op: fn(&mut Fixture, &Window), want: (f64, f64)) {
+    assert_eq!(fitted_put_and_unfitted("", op), want, "no size");
+    assert_eq!(fitted_put_and_unfitted(CANVAS, op), want, "a fixed size");
+}
+
+#[test]
+fn a_window_fitted_near_the_border_and_sent_to_another_output_unfits_centred_there() {
+    unfits_where_it_was_put(
+        |f, _| {
+            f.state()
+                .execute_action(&Action::SendToOutput(Direction::Right))
+        },
+        (760.0, -150.0),
+    );
+}
+
+#[test]
+fn a_window_fitted_near_the_border_and_moved_to_a_point_unfits_centred_on_it() {
+    unfits_where_it_was_put(
+        |f, w| {
+            msg_move(f, &StageWindow::Client(w.clone()), (500, 200));
+        },
+        (300.0, -350.0),
+    );
+}
+
+#[test]
+fn a_window_fitted_near_the_border_and_moved_to_a_bookmark_unfits_centred_on_it() {
+    unfits_where_it_was_put(
+        |f, _| {
+            f.state()
+                .execute_action(&Action::MoveToBookmark("b".into()))
+        },
+        (300.0, -350.0),
     );
 }
 

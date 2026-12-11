@@ -689,8 +689,10 @@ impl DriftWm {
                     None => new_loc,
                 };
                 // Relocating to another output re-anchors the element,
-                // invalidating any fill restore point.
+                // invalidating any fill restore point, and a fit's unfit centres
+                // on where it was sent.
                 self.stage.clear_fill(&element);
+                self.stage.drop_fit_shift(&element);
                 self.map_window(element.clone(), new_loc, true);
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 self.raise_and_focus_element(&element, serial);

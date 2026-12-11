@@ -66,8 +66,10 @@ impl DriftWm {
         y: i64,
         activate: bool,
     ) -> (i64, i64) {
-        // Moving re-anchors the window, invalidating any fill restore point.
+        // Moving re-anchors the window, invalidating any fill restore point,
+        // and a fit's unfit centres on where the window was told to go.
         self.stage.clear_fill(window);
+        self.stage.drop_fit_shift(window);
 
         let owed = window
             .wl_surface()
