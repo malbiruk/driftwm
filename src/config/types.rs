@@ -938,6 +938,17 @@ impl ZoomMin {
     }
 }
 
+/// How far the canvas reaches: `[canvas] size`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CanvasSize {
+    /// `"infinite"`: no edges.
+    Infinite,
+    /// `[w, h]`: a fixed rect around the origin.
+    Fixed(crate::canvas::CanvasBounds),
+    /// `"windows"`: the box around the windows.
+    Windows,
+}
+
 /// Parsed window rule from config.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {

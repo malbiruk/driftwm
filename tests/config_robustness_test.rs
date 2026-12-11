@@ -45,6 +45,7 @@ const SECTIONS: &[&str] = &[
     "[touch]",
     "[decorations]",
     "[navigation]",
+    "[canvas]",
     "[snap]",
     "[zoom]",
     "[backend]",

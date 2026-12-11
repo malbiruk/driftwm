@@ -27,9 +27,9 @@ use defaults::{
 };
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
-    non_negative_or_inf, parse_backend_config, parse_decoration_config, parse_effects_config,
-    parse_focus_placement, parse_output_outline, parse_output_rule, parse_pattern,
-    parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
+    non_negative_or_inf, parse_backend_config, parse_canvas_size, parse_decoration_config,
+    parse_effects_config, parse_focus_placement, parse_output_outline, parse_output_rule,
+    parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -315,6 +315,7 @@ pub struct Config {
     /// The canvas point (internal, Y-down) home-toggle goes to and a new
     /// output's view starts centered on.
     pub home: Point<f64, Logical>,
+    pub canvas_size: CanvasSize,
     /// The bookmark registry seed: named canvas points (Y-up, window-center
     /// convention) that populate `DriftWm::bookmarks` at startup. This is a
     /// seed only — the live registry is the source of truth once running.
@@ -1158,6 +1159,18 @@ impl Config {
             None => Point::from((0.0, 0.0)),
         };
 
+        let canvas_size = parse_canvas_size(raw.canvas.size, &mut errors);
+        if let CanvasSize::Fixed(bounds) = canvas_size
+            && !bounds.contains(home)
+        {
+            corrected_warn(
+                &mut errors,
+                "config: [navigation] home lies outside canvas.size; home-toggle still goes \
+                 there, a new monitor starts at the nearest point inside"
+                    .to_string(),
+            );
+        }
+
         let restore_windows = match raw.session.restore_windows.map(parse_restore_windows) {
             None => RestoreWindows::StandIn,
             Some(Ok(mode)) => mode,
@@ -1391,6 +1404,7 @@ impl Config {
                 .map(|[x, y]| Point::from((x, -y)))
                 .collect(),
             home,
+            canvas_size,
             navigation_bookmarks,
             autostart: raw.autostart.unwrap_or_default(),
             env: raw.env,

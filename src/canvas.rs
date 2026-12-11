@@ -404,6 +404,96 @@ pub fn rule_to_content(x: i64, y: i64, size: Size<i32, Logical>, chrome: Chrome)
     chrome.content_loc(rule_to_internal(x, y, chrome.frame_size(size)))
 }
 
+/// The inward rule on one axis: `want` held to `[lo, hi]`, except that a value
+/// already outside may stay or move toward the interval, never farther out and
+/// never past `want`, so nothing jumps. An empty interval is the point `lo`: a
+/// frame wider than the canvas keeps its top-left, and so its title bar,
+/// reachable.
+pub fn inward(lo: f64, hi: f64, cur: f64, want: f64) -> f64 {
+    let hi = hi.max(lo);
+    want.clamp(lo.min(cur), hi.max(cur))
+}
+
+/// The canvas's edges when `[canvas] size` gives it some, in internal
+/// coordinates (Y-down). All f64, so a canvas of 9e15 behaves like one of 4000.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasBounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl CanvasBounds {
+    /// A canvas of `w` x `h` around the origin. Whole sizes give whole edges, so
+    /// a window can sit flush; an odd pixel goes to the right and the bottom.
+    pub fn fixed(w: f64, h: f64) -> Self {
+        let left = -(w / 2.0).floor();
+        let top = -(h / 2.0).floor();
+        Self {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        }
+    }
+
+    /// Edges included.
+    pub fn contains(self, p: Point<f64, Logical>) -> bool {
+        (self.left..=self.right).contains(&p.x) && (self.top..=self.bottom).contains(&p.y)
+    }
+
+    pub fn nearest_inside(self, p: Point<f64, Logical>) -> Point<f64, Logical> {
+        Point::from((
+            p.x.clamp(self.left, self.right),
+            p.y.clamp(self.top, self.bottom),
+        ))
+    }
+
+    /// [`inward`] for a point, such as the view's centre.
+    pub fn inward_point(
+        self,
+        cur: Point<f64, Logical>,
+        want: Point<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        Point::from((
+            inward(self.left, self.right, cur.x, want.x),
+            inward(self.top, self.bottom, cur.y, want.y),
+        ))
+    }
+
+    /// [`inward`] for a frame of `size`, given and returning its top-left.
+    pub fn inward_frame(
+        self,
+        cur: Point<f64, Logical>,
+        want: Point<f64, Logical>,
+        size: Size<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        Point::from((
+            inward(self.left, self.right - size.w, cur.x, want.x),
+            inward(self.top, self.bottom - size.h, cur.y, want.y),
+        ))
+    }
+
+    /// The rect as IPC reports a window's frame: its centre, Y-up, then its
+    /// size. Sizes are i64, since a canvas may be wider than any window.
+    pub fn to_rule(self) -> ([i64; 2], [i64; 2]) {
+        // Whole floats convert exactly, and `as` saturates past the i64 ends.
+        let (left, top) = (self.left as i64, self.top as i64);
+        let (w, h) = (
+            (self.right - self.left) as i64,
+            (self.bottom - self.top) as i64,
+        );
+        (
+            [
+                left.saturating_add(w / 2),
+                top.saturating_add(h / 2).saturating_neg(),
+            ],
+            [w, h],
+        )
+    }
+}
+
 fn saturate_i32(v: i64) -> i32 {
     v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
@@ -518,15 +608,6 @@ pub fn is_point_visible(
         && point.x <= camera.x + visible_w
         && camera.y <= point.y
         && point.y <= camera.y + visible_h
-}
-
-/// Check whether the canvas origin (0, 0) is visible in the current viewport.
-pub fn is_origin_visible(
-    camera: Point<f64, Logical>,
-    viewport_size: Size<i32, Logical>,
-    zoom: f64,
-) -> bool {
-    is_point_visible(Point::from((0.0, 0.0)), camera, viewport_size, zoom)
 }
 
 /// A rival bookmark must be at least this fraction of the incumbent's distance
@@ -2691,6 +2772,177 @@ mod tests {
         ];
         for (base, z, want) in cases {
             assert_eq!(snap_zoom_toward_native(base, z), want, "{base} -> {z}");
+        }
+    }
+
+    mod bounds {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn edges(b: CanvasBounds) -> [f64; 4] {
+            [b.left, b.top, b.right, b.bottom]
+        }
+
+        fn distance_out(v: f64, lo: f64, hi: f64) -> f64 {
+            (lo - v).max(v - hi).max(0.0)
+        }
+
+        // Small whole values make ties with the interval's ends common; the wide
+        // range reaches past the position limit.
+        fn coord() -> impl Strategy<Value = f64> {
+            prop_oneof![(-40i32..40).prop_map(f64::from), -9.1e15..9.1e15f64]
+        }
+
+        proptest! {
+            #[test]
+            fn the_inward_rule_never_moves_out_and_never_jumps(
+                lo in coord(),
+                hi in coord(),
+                cur in coord(),
+                want in coord(),
+            ) {
+                let got = inward(lo, hi, cur, want);
+                let hi = hi.max(lo);
+                let (from, to) = (distance_out(cur, lo, hi), distance_out(got, lo, hi));
+                prop_assert!(to <= from, "{got} is farther out than {cur}");
+                if from == 0.0 {
+                    prop_assert_eq!(to, 0.0, "an inside value left the interval");
+                }
+                if distance_out(want, lo, hi) == 0.0 {
+                    prop_assert_eq!(got, want, "an inside want was altered");
+                }
+                prop_assert!(
+                    cur.min(want) <= got && got <= cur.max(want),
+                    "{got} is not between {cur} and {want}"
+                );
+            }
+
+            #[test]
+            fn an_empty_interval_is_the_point_lo_from_every_cur(
+                lo in coord(),
+                gap in prop_oneof![(1i32..40).prop_map(f64::from), 1.0..1e15f64],
+                cur in coord(),
+                want in coord(),
+            ) {
+                prop_assert_eq!(inward(lo, lo - gap, cur, want), inward(lo, lo, cur, want));
+            }
+        }
+
+        #[test]
+        fn a_fixed_canvas_lies_around_the_origin_with_an_odd_pixel_right_and_down() {
+            assert_eq!(
+                edges(CanvasBounds::fixed(4000.0, 3000.0)),
+                [-2000.0, -1500.0, 2000.0, 1500.0]
+            );
+            assert_eq!(edges(CanvasBounds::fixed(5.0, 3.0)), [-2.0, -1.0, 3.0, 2.0]);
+            assert_eq!(edges(CanvasBounds::fixed(1.0, 1.0)), [0.0, 0.0, 1.0, 1.0]);
+        }
+
+        #[test]
+        fn a_canvas_near_the_position_limit_keeps_whole_edges_and_stops_exactly() {
+            let odd = 8_999_999_999_999_999.0;
+            let b = CanvasBounds::fixed(odd, 9e15);
+            assert_eq!(
+                edges(b),
+                [-4_499_999_999_999_999.0, -4.5e15, 4.5e15, 4.5e15]
+            );
+            assert_eq!(
+                b.inward_point(pt(4.5e15 - 10.0, 0.0), pt(4.6e15, -4.6e15)),
+                pt(4.5e15, -4.5e15)
+            );
+            assert_eq!(
+                b.inward_frame(
+                    pt(4.5e15 - 5000.0, 0.0),
+                    pt(4.5e15, 0.0),
+                    Size::from((1000.0, 600.0))
+                ),
+                pt(4.5e15 - 1000.0, 0.0)
+            );
+        }
+
+        #[test]
+        fn a_point_stops_on_the_edge_and_one_outside_moves_only_inward() {
+            let b = CanvasBounds::fixed(4000.0, 3000.0);
+            assert_eq!(
+                b.inward_point(pt(0.0, 0.0), pt(5000.0, -9000.0)),
+                pt(2000.0, -1500.0)
+            );
+            let outside = pt(3000.0, 0.0);
+            assert_eq!(b.inward_point(outside, pt(3500.0, 0.0)), outside);
+            assert_eq!(b.inward_point(outside, pt(2500.0, 0.0)), pt(2500.0, 0.0));
+            assert_eq!(b.inward_point(outside, pt(-5000.0, 0.0)), pt(-2000.0, 0.0));
+        }
+
+        #[test]
+        fn a_frame_stops_flush_and_one_wider_than_the_canvas_keeps_its_left_edge() {
+            let b = CanvasBounds::fixed(4000.0, 3000.0);
+            let frame = Size::from((800.0, 600.0));
+            assert_eq!(
+                b.inward_frame(pt(0.0, 0.0), pt(5000.0, 5000.0), frame),
+                pt(1200.0, 900.0)
+            );
+            assert_eq!(
+                b.inward_frame(pt(0.0, 0.0), pt(-5000.0, -5000.0), frame),
+                pt(-2000.0, -1500.0)
+            );
+
+            let wide = Size::from((5000.0, 600.0));
+            for want in [-3000.0, -1000.0, 0.0, 3000.0] {
+                assert_eq!(
+                    b.inward_frame(pt(-2000.0, 0.0), pt(want, 0.0), wide).x,
+                    -2000.0,
+                    "want {want}"
+                );
+            }
+            assert_eq!(
+                b.inward_frame(pt(500.0, 0.0), pt(600.0, 0.0), wide).x,
+                500.0
+            );
+            assert_eq!(
+                b.inward_frame(pt(500.0, 0.0), pt(-3000.0, 0.0), wide).x,
+                -2000.0
+            );
+            // Left of the canvas but right of where its right edge would allow:
+            // it can still be brought in.
+            assert_eq!(
+                b.inward_frame(pt(-2500.0, 0.0), pt(0.0, 0.0), wide).x,
+                -2000.0
+            );
+        }
+
+        #[test]
+        fn the_edges_are_inside_and_an_outside_point_has_a_nearest_inside_one() {
+            let b = CanvasBounds::fixed(4000.0, 3000.0);
+            assert!(b.contains(pt(-2000.0, 1500.0)));
+            assert!(b.contains(pt(2000.0, -1500.0)));
+            assert!(!b.contains(pt(2000.5, 0.0)));
+            assert!(!b.contains(pt(0.0, -1501.0)));
+            assert_eq!(b.nearest_inside(pt(9000.0, 100.0)), pt(2000.0, 100.0));
+            assert_eq!(b.nearest_inside(pt(-9000.0, -9000.0)), pt(-2000.0, -1500.0));
+            assert_eq!(b.nearest_inside(pt(10.0, 20.0)), pt(10.0, 20.0));
+        }
+
+        #[test]
+        fn the_rule_form_is_a_windows_centre_y_up_and_size() {
+            assert_eq!(
+                CanvasBounds::fixed(4000.0, 3000.0).to_rule(),
+                ([0, 0], [4000, 3000])
+            );
+            assert_eq!(CanvasBounds::fixed(5.0, 3.0).to_rule(), ([0, 0], [5, 3]));
+            let off_centre = CanvasBounds {
+                left: 100.0,
+                top: -300.0,
+                right: 401.0,
+                bottom: -100.0,
+            };
+            let window = internal_to_rule(loc(100.0, -300.0), Size::from((301, 200)));
+            assert_eq!(off_centre.to_rule(), ([window.0, window.1], [301, 200]));
+            assert_eq!(window, (250, 200));
+            let far = CanvasBounds::fixed(9e15, 9e15).to_rule();
+            assert_eq!(
+                far,
+                ([0, 0], [9_000_000_000_000_000, 9_000_000_000_000_000])
+            );
         }
     }
 }

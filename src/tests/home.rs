@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
-use driftwm::config::Action;
+use driftwm::config::{Action, Config};
 
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, map_top_panel, map_window, park_view,
@@ -66,6 +66,46 @@ fn a_new_output_starts_centred_on_home() {
 
     assert_eq!(f.state().camera(), Point::from((2040.0, 1460.0)));
     assert_eq!(output_state(&second).camera, Point::from((2360.0, 1640.0)));
+}
+
+/// The canvas reaches x ±2000 and y ±1500, so home lies past its
+/// bottom-right corner. The config says so once and loads.
+fn home_outside_the_canvas() -> Config {
+    let toml = format!("{HOME}[canvas]\nsize = [4000, 3000]\n");
+    let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("home"),
+        "got {warnings:?}"
+    );
+    config
+}
+
+#[test]
+fn a_new_output_starts_centred_on_the_canvas_point_nearest_a_home_outside_it() {
+    let mut f = Fixture::with_config(home_outside_the_canvas());
+    f.add_output(1, (1920, 1080));
+    let second = f.add_output(2, (1280, 720));
+
+    assert_eq!(f.state().camera(), Point::from((1040.0, 960.0)));
+    assert_eq!(output_state(&second).camera, Point::from((1360.0, 1140.0)));
+}
+
+#[test]
+fn a_new_output_starts_centred_on_a_home_inside_the_canvas() {
+    let mut f = fixture(&format!("{HOME}[canvas]\nsize = [8000, 6000]\n"));
+
+    assert_eq!(f.state().camera(), Point::from((2040.0, 1460.0)));
+}
+
+#[test]
+fn home_toggle_goes_to_a_home_outside_the_canvas() {
+    let mut f = Fixture::with_config(home_outside_the_canvas());
+    f.add_output(1, (1920, 1080));
+    park_view(&mut f, away(), 1.0);
+
+    toggle(&mut f);
+
+    assert_near(landed(&mut f).0, home(), "home");
 }
 
 #[test]

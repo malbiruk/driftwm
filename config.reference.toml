@@ -221,6 +221,10 @@
 # latency_ms = 120            # delay before panning at an edge shared with
                               # another monitor (0 = none)
 
+[canvas]
+# size = "infinite"           # "infinite", [width, height] around the canvas
+                              # origin, or "windows"
+
 [zoom]
 # min = "fit"                 # how far out the view zooms. "fit": half the
                               # zoom that shows every window. A number is a

@@ -15,15 +15,16 @@ use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
 use driftwm::canvas::{CanvasLoc, CanvasRect, REL_I32_BOUND};
-use driftwm::config::{Config, ContextBindings, ModKey};
+use driftwm::config::{CanvasSize, Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
 pub mod client;
 pub mod protocol;
 
 use self::protocol::{
-    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, RelaunchCommandInfo, Reply, Request,
-    Response, ScreenshotTarget, StateInfo, WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, CanvasInfo, CanvasMode, CanvasPoint, Event, OutputInfo,
+    RelaunchCommandInfo, Reply, Request, Response, ScreenshotTarget, StateInfo, WindowSelector,
+    socket_path,
 };
 
 /// Reject a command line longer than this (without a newline) — bounds the
@@ -548,6 +549,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     StateInfo {
         camera,
         zoom,
+        canvas: canvas_info(state.config.canvas_size),
         layout,
         layout_short,
         windows,
@@ -557,6 +559,24 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
         canvas_layers,
         outputs,
         active_bookmark,
+    }
+}
+
+fn canvas_info(size: CanvasSize) -> CanvasInfo {
+    match size {
+        CanvasSize::Infinite => CanvasInfo::default(),
+        CanvasSize::Fixed(bounds) => {
+            let (position, size) = bounds.to_rule();
+            CanvasInfo {
+                mode: CanvasMode::Fixed,
+                position: Some(position),
+                size: Some(size),
+            }
+        }
+        CanvasSize::Windows => CanvasInfo {
+            mode: CanvasMode::Windows,
+            ..CanvasInfo::default()
+        },
     }
 }
 

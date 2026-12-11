@@ -454,6 +454,14 @@ Default: `120`
 
 delay before panning at an edge shared with another monitor (0 = none)
 
+## `[canvas]`
+
+### `size`
+
+Default: `"infinite"`
+
+"infinite", [width, height] around the canvas origin, or "windows"
+
 ## `[zoom]`
 
 ### `min`
