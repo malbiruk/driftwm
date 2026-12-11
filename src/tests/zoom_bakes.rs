@@ -93,7 +93,7 @@ fn crossfade_texels(f: &mut Fixture, window: &StageWindow) -> Size<i32, smithay:
 
 fn texture_limit(f: &mut Fixture) -> i32 {
     let mut backend = f.state().backend.take().expect("renderer installed");
-    let limit = crate::render::max_texture_size(backend.renderer());
+    let limit = crate::render::max_texture_size(backend.renderer()).unwrap_or(i32::MAX);
     f.state().backend = Some(backend);
     limit
 }
@@ -270,8 +270,8 @@ fn a_fullscreen_exit_into_a_magnified_view_bakes_one_texel_per_drawn_pixel() {
     }
 }
 
-/// A close above zoom 1 bakes at the output scale, never finer: at scale 2 and
-/// zoom 4 that is 2, and at scale 1 it is 1.
+/// A close above zoom 1 bakes at the output scale for a window told no sharp
+/// scale: at scale 2 and zoom 4 that is 2, and at scale 1 it is 1.
 #[test]
 fn a_magnified_close_bakes_at_the_output_scale() {
     for (scale, expected) in [(2.0, 2.0), (1.0, 1.0)] {
@@ -391,8 +391,8 @@ fn set_view(output: &smithay::output::Output, zoom: f64) {
     os.zoom = zoom;
 }
 
-/// A compositor resize bakes the old picture at the output scale at every zoom
-/// above 1, never at the scale the zoom draws it at.
+/// A compositor resize bakes the old picture of a window told no sharp scale at
+/// the output scale at every zoom above 1, not at the scale the zoom draws it at.
 #[test]
 fn a_magnified_resize_bakes_at_the_output_scale_across_the_range() {
     for scale in [1.0, 1.5, 2.0] {

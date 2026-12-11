@@ -88,9 +88,9 @@ impl WindowDecoration {
 
     /// Re-render if width, focus, pinned, scale, title, or corner radius
     /// changed. Returns true if rebuilt. `scale` is lowered for a bar too wide
-    /// to fit a buffer at it, never below `floor` (see [`bar_scale`]); the
-    /// lowered one is what is compared, so a bounded bar is not re-rendered on
-    /// every frame.
+    /// to fit `texture_limit` at it, never below `floor` (see
+    /// [`bounded_scale`]); the lowered one is what is compared, so a bounded
+    /// bar is not re-rendered on every frame.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -99,11 +99,12 @@ impl WindowDecoration {
         pinned: bool,
         scale: i32,
         floor: i32,
+        texture_limit: i32,
         title: &str,
         corner_radius: i32,
         config: &DecorationConfig,
     ) -> bool {
-        let scale = bar_scale(width, scale, floor);
+        let scale = bounded_scale(width, scale, floor, texture_limit);
         let fonts_ready = driftwm::text::fonts_ready();
         if width == self.width
             && focused == self.focused
@@ -156,12 +157,11 @@ fn buffer_extent(logical: i32, s: i32) -> i32 {
     logical.max(1).saturating_mul(s).min(MAX_BUFFER_EXTENT)
 }
 
-/// The scale a bar `width` logical px wide is drawn at when asked for `scale`:
-/// the largest that fits [`MAX_BUFFER_EXTENT`], whose clamp would draw it
-/// narrower and stretch its text, but never below `floor`, where a bar too
-/// wide is drawn clamped as it always was.
-fn bar_scale(width: i32, scale: i32, floor: i32) -> i32 {
-    scale.min(MAX_BUFFER_EXTENT / width.max(1)).max(floor)
+/// The scale a buffer `extent` logical px wide is drawn at when asked for
+/// `scale`: the largest that fits `limit`, past which the texture would upload
+/// broken, but never below `floor`, where a buffer too wide is drawn clamped.
+pub fn bounded_scale(extent: i32, scale: i32, floor: i32, limit: i32) -> i32 {
+    scale.min(limit / extent.max(1)).max(floor)
 }
 
 fn rgba_len(w: i32, h: i32) -> usize {
@@ -565,9 +565,29 @@ mod tests {
         let mut deco = WindowDecoration::new(200, true, &config);
         // Settle first: `new` renders at a placeholder scale, and the font scan
         // may land between calls.
-        deco.update(200, true, false, 1, 1, "", config.corner_radius, &config);
-        assert!(!deco.update(200, true, false, 1, 1, "", config.corner_radius, &config));
-        assert!(deco.update(200, true, false, 1, 1, "", 0, &config));
+        deco.update(
+            200,
+            true,
+            false,
+            1,
+            1,
+            MAX_BUFFER_EXTENT,
+            "",
+            config.corner_radius,
+            &config,
+        );
+        assert!(!deco.update(
+            200,
+            true,
+            false,
+            1,
+            1,
+            MAX_BUFFER_EXTENT,
+            "",
+            config.corner_radius,
+            &config
+        ));
+        assert!(deco.update(200, true, false, 1, 1, MAX_BUFFER_EXTENT, "", 0, &config));
         assert_eq!(deco.corner_radius, 0);
     }
 
@@ -585,8 +605,8 @@ mod tests {
             .expect("the font scan finishes");
         let config = DecorationConfig::default();
         let mut deco = WindowDecoration::new(5000, true, &config);
-        deco.update(5000, true, false, 4, 1, "", 8, &config);
-        let redrawn = deco.update(5000, true, false, 4, 1, "", 8, &config);
+        deco.update(5000, true, false, 4, 1, MAX_BUFFER_EXTENT, "", 8, &config);
+        let redrawn = deco.update(5000, true, false, 4, 1, MAX_BUFFER_EXTENT, "", 8, &config);
 
         let h = (config.title_bar_height * 3) as usize;
         assert_eq!(
@@ -596,10 +616,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_is_bounded_to_the_largest_scale_that_fits_the_limit_and_never_below_the_floor() {
+        let at = |width, floor, limit| bounded_scale(width, 4, floor, limit);
+        assert_eq!(
+            [
+                at(2000, 1, 8192),
+                at(3000, 1, 8192),
+                at(5000, 1, 8192),
+                at(5000, 2, 8192),
+                at(2000, 1, 16384),
+            ],
+            [4, 2, 1, 2, 4]
+        );
+    }
+
+    #[test]
     fn a_title_bar_too_wide_at_its_floor_is_drawn_clamped_at_the_floor() {
         let config = DecorationConfig::default();
         let mut deco = WindowDecoration::new(20_000, true, &config);
-        deco.update(20_000, true, false, 4, 2, "", 8, &config);
+        deco.update(20_000, true, false, 4, 2, MAX_BUFFER_EXTENT, "", 8, &config);
 
         let h = (config.title_bar_height * 2) as usize;
         assert_eq!(

@@ -390,7 +390,7 @@ pub(crate) fn resize_crossfade(
         // size for no effect, so bake straight into the geometry rect instead and
         // spare a 4K-sized offscreen (a bare fullscreen bake is the common case).
         None => {
-            let max = max_texture_size(renderer);
+            let max = max_texture_size(renderer).unwrap_or(i32::MAX);
             bake_content(renderer, pixels, geometry, flatten_scale, max)?
         }
         Some(clip) => {
@@ -518,7 +518,7 @@ fn phys_size_of(bounds: Rectangle<f64, Logical>, flatten_scale: f64) -> Size<i32
 /// The widest texture side the renderer allocates. smithay has no accessor for
 /// it, and an offscreen past it is created without complaint and only fails at
 /// bind, which would drop the bake.
-pub(crate) fn max_texture_size(renderer: &mut GlesRenderer) -> i32 {
+pub(crate) fn max_texture_size(renderer: &mut GlesRenderer) -> Option<i32> {
     use smithay::backend::renderer::gles::ffi;
     renderer
         .with_context(|gl| unsafe {
@@ -528,7 +528,6 @@ pub(crate) fn max_texture_size(renderer: &mut GlesRenderer) -> i32 {
         })
         .ok()
         .filter(|&size| size > 0)
-        .unwrap_or(i32::MAX)
 }
 
 /// `flatten_scale`, lowered just enough that `size` baked at it fits a texture
@@ -605,7 +604,7 @@ fn flatten(
     flatten_scale: f64,
     chrome: Option<&CloseChrome<'_>>,
 ) -> Option<Baked> {
-    let max = max_texture_size(renderer);
+    let max = max_texture_size(renderer).unwrap_or(i32::MAX);
     let Some(chrome) = chrome else {
         let (buffer, texels) = bake_content(renderer, pixels, pixels.bounds, flatten_scale, max)?;
         return Some((buffer, pixels.bounds, texels));

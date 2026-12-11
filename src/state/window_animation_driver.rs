@@ -34,7 +34,8 @@ use super::{DriftWm, PendingView, StageWindow, output_logical_size, output_state
 struct RectScales {
     /// The max `output_scale·zoom`: how finely it is drawn.
     drawn: f64,
-    /// The max output scale: the finest buffer a client there is asked for.
+    /// The max output scale: the finest buffer a client is asked for unless it
+    /// is told a sharp scale.
     output: f64,
 }
 

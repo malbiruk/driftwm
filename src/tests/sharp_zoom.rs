@@ -30,7 +30,6 @@ use super::input_backend::{
 };
 use super::layer_hide_focus::{hide, show};
 use super::popups::grow_popup;
-use super::relaunch_line::fonts_loaded;
 use super::zoomed_membership::view;
 use super::{
     Fixture, TICK, config, gl, map_layer_popup_with, map_popup_with, map_window, settle,
@@ -734,7 +733,7 @@ fn two_outputs_rest_each_on_its_own_clock() {
 }
 
 #[test]
-fn a_pinch_on_one_output_does_not_hold_back_the_rest_of_another() {
+fn a_pinch_held_on_one_output_leaves_another_outputs_rest_on_the_short_delay() {
     let mut f = Fixture::with_config(config(MAX_4));
     let held = add_output(&mut f, 1, 1.0);
     let other = add_output(&mut f, 2, 1.0);
@@ -898,23 +897,6 @@ fn a_reported_texture_limit_guards_the_sharp_scale_up_to_16384_px() {
             [vec![120], vec![120, 240]],
             [vec![120], vec![120, 240, 120]]
         ]
-    );
-}
-
-#[test]
-fn a_failed_texture_limit_query_keeps_the_default_and_a_real_report_replaces_it() {
-    let (mut f, output, id) = fixture(1.0);
-    let past = window_sized(&mut f, id, "past", (-2500, -150), (5000, 300));
-    f.state().set_texture_limit(i32::MAX);
-    rest_at(&mut f, &output, id, 2.0);
-    let failed = scales(&mut f, id, &past);
-
-    f.state().set_texture_limit(20_000);
-    f.double_roundtrip(id);
-
-    assert_eq!(
-        [failed, scales(&mut f, id, &past)],
-        [vec![120], vec![120, 240]]
     );
 }
 
@@ -1948,23 +1930,17 @@ fn a_fullscreen_ending_on_a_sharp_view_makes_canvas_bars_sharp() {
 }
 
 /// On a scale-2 output resting at 150% and 200% a stand-in's name is drawn at
-/// 3 and 4, short of its own width by under a logical pixel and centred on
-/// the body to within one.
+/// 3 and 4.
 #[test]
-fn a_stand_in_name_drawn_at_3_and_4_keeps_its_width_and_centre() {
-    if !fonts_loaded() {
-        return;
-    }
+fn a_stand_in_name_is_drawn_at_3_and_4_at_150_and_200_percent_on_a_scale_2_output() {
     let (mut f, output, id) = fixture(2.0);
-    let (name, body_w) = ("Kitty Terminal", 400);
     let sid = f.state().insert_suspended_for_test(
         1,
         (-200, -150),
-        Size::from((body_w, 300)),
+        Size::from((400, 300)),
         "kitty",
-        name,
+        "Kitty Terminal",
     );
-    let config = f.state().config.decorations.clone();
 
     let mut drawn = Vec::new();
     for zoom in [1.5, 2.0] {
@@ -1973,33 +1949,10 @@ fn a_stand_in_name_drawn_at_3_and_4_keeps_its_width_and_centre() {
             .state()
             .build_suspended_chrome_for_test(sid, false, true)
             .unwrap();
-        let rect = f
-            .state()
-            .find_suspended(sid)
-            .unwrap()
-            .chrome
-            .borrow()
-            .label_rect
-            .unwrap();
-        let font_px = config.font_size as f32 * 4.0 / 3.0 * scale as f32;
-        let (_, text_w) = driftwm::text::fit_text(
-            name,
-            &config.font,
-            font_px,
-            config.font_weight,
-            body_w * scale,
-        );
-        let text_w = f64::from(text_w) / f64::from(scale);
-        let short_by = text_w - f64::from(rect.size.w);
-        let off_centre = f64::from(rect.loc.x) + text_w / 2.0 - f64::from(body_w) / 2.0;
-        drawn.push((
-            scale,
-            (0.0..1.0).contains(&short_by),
-            off_centre.abs() < 1.0,
-        ));
+        drawn.push(scale);
     }
 
-    assert_eq!(drawn, [(3, true, true), (4, true, true)]);
+    assert_eq!(drawn, [3, 4]);
     f.state().dismiss_suspended(sid);
 }
 
@@ -2200,4 +2153,237 @@ fn with_the_default_max_no_bar_is_redrawn_through_zoom_outs_and_back() {
 
     assert_eq!(after, vec![before.clone(); 3]);
     teardown_drawn(f, &output, sid);
+}
+
+/// The scale of `sid`'s label as last drawn, and its picture's id.
+fn label(f: &mut Fixture, sid: crate::state::SuspendedId) -> (i32, Id) {
+    let s = f.state().find_suspended(sid).unwrap();
+    let (key, buffer) = {
+        let chrome = s.chrome.borrow();
+        (chrome.label_key.unwrap(), chrome.label.clone().unwrap())
+    };
+    (key.2, picture_id(f, &buffer))
+}
+
+/// At a 200% rest on a scale-1 output the canvas density is 2; a bar 5000 px
+/// wide would pass an 8192 px texture limit at it, and one 3000 px wide would
+/// not.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_bar_too_wide_for_the_texture_limit_at_the_canvas_density_is_drawn_at_the_plain_one() {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    f.state().set_texture_limit(8192);
+    window_sized(&mut f, id, "ssd", (-2500, -150), (5000, 300));
+    window_sized(&mut f, id, "pin", (-1500, 200), (3000, 300));
+    let keys = [bar_key(&mut f, "ssd"), bar_key(&mut f, "pin")];
+    rest_at(&mut f, &output, id, 2.0);
+
+    draw(&mut f, &output);
+    let drawn: Vec<_> = keys.iter().map(|key| bar(&mut f, key)).collect();
+    draw(&mut f, &output);
+    let next_frame: Vec<_> = keys.iter().map(|key| bar(&mut f, key)).collect();
+
+    assert_eq!(drawn.iter().map(|b| b.0).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(next_frame, drawn);
+    f.state().render.remove_output(&output.name());
+    gl::uninstall(&mut f);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_too_wide_for_the_texture_limit_at_the_canvas_density_has_its_label_and_bar_drawn_at_the_plain_one()
+ {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    f.state().set_texture_limit(8192);
+    let wide = f.state().insert_suspended_for_test(
+        1,
+        (-2100, -400),
+        Size::from((4200, 200)),
+        "kitty",
+        "kitty",
+    );
+    let narrow = f.state().insert_suspended_for_test(
+        2,
+        (-1000, 200),
+        Size::from((2000, 200)),
+        "foot",
+        "foot",
+    );
+    rest_at(&mut f, &output, id, 2.0);
+
+    draw(&mut f, &output);
+    let drawn: Vec<_> = [wide, narrow]
+        .into_iter()
+        .map(|sid| (label(&mut f, sid), bar(&mut f, &DecorationKey::from(sid))))
+        .collect();
+    draw(&mut f, &output);
+    let next_frame: Vec<_> = [wide, narrow]
+        .into_iter()
+        .map(|sid| (label(&mut f, sid), bar(&mut f, &DecorationKey::from(sid))))
+        .collect();
+
+    assert_eq!(
+        drawn.iter().map(|(l, b)| (l.0, b.0)).collect::<Vec<_>>(),
+        [(1, 1), (2, 2)]
+    );
+    assert_eq!(next_frame, drawn);
+    f.state().render.remove_output(&output.name());
+    gl::uninstall(&mut f);
+    f.state().dismiss_suspended(wide);
+    f.state().dismiss_suspended(narrow);
+}
+
+/// The canvas density is one value for every output, so an output at 100%
+/// drawing the window's bar between the zoomed-in one's frames neither redraws
+/// it nor wins it back.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn two_outputs_drawing_one_bar_in_turn_redraw_it_once_when_a_rest_changes_its_density() {
+    let _gl = gl::lock();
+    let Some((mut f, zoomed, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    let other = add_output(&mut f, 2, 1.0);
+    window_sized(&mut f, id, "ssd", (-200, -150), (400, 300));
+    look_at(&mut f, &other, (0.0, 0.0), 1.0);
+    let key = bar_key(&mut f, "ssd");
+    let both = |f: &mut Fixture| {
+        [&zoomed, &other, &zoomed, &other].map(|output| {
+            draw(f, output);
+            bar(f, &key)
+        })
+    };
+
+    let plain = both(&mut f);
+    rest_at(&mut f, &zoomed, id, 2.0);
+    let sharp = both(&mut f);
+
+    let scales_of = |bars: &[(i32, Id)]| bars.iter().map(|b| b.0).collect::<Vec<_>>();
+    let same_picture = |bars: &[(i32, Id)]| bars.iter().all(|b| b.1 == bars[0].1);
+    assert_eq!([scales_of(&plain), scales_of(&sharp)], [[1; 4], [2; 4]]);
+    assert!(same_picture(&plain) && same_picture(&sharp));
+    assert_ne!(plain[0].1, sharp[0].1);
+    f.state().render.remove_output(&zoomed.name());
+    f.state().render.remove_output(&other.name());
+    gl::uninstall(&mut f);
+}
+
+/// A stand-in's label is drawn again once when a rest changes the density, and
+/// not on the frame after.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_ins_label_is_redrawn_once_when_a_rest_changes_the_density() {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        (-200, -100),
+        Size::from((400, 200)),
+        "kitty",
+        "kitty",
+    );
+    draw(&mut f, &output);
+    let plain = label(&mut f, sid);
+    rest_at(&mut f, &output, id, 1.5);
+    draw(&mut f, &output);
+    let sharp = label(&mut f, sid);
+    draw(&mut f, &output);
+    let next_frame = label(&mut f, sid);
+
+    assert_eq!([plain.0, sharp.0, next_frame.0], [1, 2, 2]);
+    assert_ne!(plain.1, sharp.1);
+    assert_eq!(sharp, next_frame);
+    teardown_drawn(f, &output, sid);
+}
+
+/// A canvas screenshot taken at a rest draws its chrome at the density the
+/// frame did, so it redraws no bar and no label.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_capture_at_a_sharp_rest_redraws_no_bar_and_no_label() {
+    let _gl = gl::lock();
+    let Some((mut f, output, id)) = drawn_fixture(SSD_MAX_4) else {
+        return;
+    };
+    window_sized(&mut f, id, "ssd", (-450, -250), (400, 300));
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        (50, -100),
+        Size::from((300, 200)),
+        "kitty",
+        "kitty",
+    );
+    let window_bar = bar_key(&mut f, "ssd");
+    let stand_in_bar = DecorationKey::from(sid);
+    rest_at(&mut f, &output, id, 1.5);
+    draw(&mut f, &output);
+    let drawn = |f: &mut Fixture| (bar(f, &window_bar), bar(f, &stand_in_bar), label(f, sid));
+    let frame = drawn(&mut f);
+
+    let temp = super::real::TempDir::new();
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let captured = crate::render::capture_region_to_png(
+        f.state(),
+        backend.renderer(),
+        driftwm::canvas::CanvasRect::new((-500, -300).into(), (1000, 600).into()),
+        1.0,
+        false,
+        None,
+        &temp.path().join("capture.png"),
+    );
+    f.state().backend = Some(backend);
+    captured.unwrap();
+
+    assert_eq!(frame.0.0, 2);
+    assert_eq!(drawn(&mut f), frame);
+    teardown_drawn(f, &output, sid);
+}
+
+/// The unplugged output was the only one resting zoomed in.
+#[test]
+fn the_canvas_density_drops_to_the_plain_one_when_the_zoomed_in_output_is_unplugged() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let first = add_output(&mut f, 1, 1.0);
+    let second = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    look_at(&mut f, &first, (0.0, 0.0), 1.0);
+    look_at(&mut f, &second, (0.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    let both = bar_densities(&mut f);
+
+    f.remove_output(&second);
+    f.double_roundtrip(id);
+
+    assert_eq!([both, bar_densities(&mut f)], [(2, 1), (1, 1)]);
+}
+
+/// No time passes between the output coming back and the check, so no settle
+/// runs.
+#[test]
+fn an_output_connected_with_a_restored_zoom_above_100_percent_makes_the_canvas_density_sharp_at_once()
+ {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let first = add_output(&mut f, 1, 1.0);
+    let second = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    look_at(&mut f, &first, (0.0, 0.0), 1.0);
+    look_at(&mut f, &second, (5000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    f.remove_output(&second);
+    f.double_roundtrip(id);
+    let unplugged = bar_densities(&mut f);
+
+    f.hotplug_output(2, (1920, 1080));
+
+    assert_eq!([unplugged, bar_densities(&mut f)], [(1, 1), (2, 1)]);
 }

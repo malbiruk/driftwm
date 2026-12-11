@@ -269,6 +269,8 @@ impl DriftWm {
             &s,
             size,
             self.canvas_decoration_scale,
+            self.decoration_scale,
+            self.texture_limit,
             launching,
             fonts_ready,
             &self.config.decorations,

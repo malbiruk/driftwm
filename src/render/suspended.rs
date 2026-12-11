@@ -19,7 +19,7 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform
 use driftwm::canvas::{CanvasLoc, CanvasRect};
 use driftwm::config::DecorationConfig;
 
-use crate::decorations::{DecorationKey, WindowDecoration};
+use crate::decorations::{DecorationKey, WindowDecoration, bounded_scale};
 use crate::render::PixelSnapRescaleElement;
 use crate::render::chrome::{
     DrawnChrome, WindowChrome, barred_inner, push_border_and_shadow, push_chrome, push_fill,
@@ -97,14 +97,25 @@ fn text_line(
 /// `chrome` cell. `fonts_ready` is part of the key so a label built before the
 /// background font scan completes re-rasters with text once it lands, rather
 /// than keeping its empty launch-time text forever.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ensure_label(
     s: &SuspendedWindow,
     body: Size<i32, Logical>,
     scale: i32,
+    floor: i32,
+    texture_limit: i32,
     launching: bool,
     fonts_ready: bool,
     config: &DecorationConfig,
 ) {
+    // The label is at most this wide in buffer pixels, so it is bounded like a
+    // bar; worked out before the key so a bounded label is not redrawn each frame.
+    let scale = bounded_scale(
+        (body.w - 2 * LABEL_SIDE_PAD).max(1),
+        scale,
+        floor,
+        texture_limit,
+    );
     let key = (body.w, body.h, scale, launching, fonts_ready);
     let line_text = relaunch_line_text(s);
     {
@@ -203,8 +214,8 @@ pub(super) fn cull_rect(
 /// Emit the render elements for a suspended window into `target` (the
 /// non-widget canvas bucket). Takes the decorations and render caches as
 /// borrows disjoint from the stage, so the caller can keep its stage iterator
-/// alive. Its label and bar are drawn at `canvas_scale`, the bar never below
-/// `plain_scale`.
+/// alive. Its label and bar are drawn at `canvas_scale`, lowered to fit
+/// `texture_limit` but never below `plain_scale`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_suspended_element(
     renderer: &mut GlesRenderer,
@@ -217,6 +228,7 @@ pub(super) fn push_suspended_element(
     config: &DecorationConfig,
     canvas_scale: i32,
     plain_scale: i32,
+    texture_limit: i32,
     decorations: &mut HashMap<DecorationKey, WindowDecoration>,
     render: &mut RenderCache,
     zoom: f64,
@@ -243,6 +255,8 @@ pub(super) fn push_suspended_element(
         s,
         size,
         canvas_scale,
+        plain_scale,
+        texture_limit,
         launching,
         driftwm::text::fonts_ready(),
         config,
@@ -314,6 +328,7 @@ pub(super) fn push_suspended_element(
         false,
         canvas_scale,
         plain_scale,
+        texture_limit,
         "",
         stand_in.drawn().corner_radius,
         config,

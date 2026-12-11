@@ -32,7 +32,7 @@ impl DriftWm {
     /// rest still pending: an idle output draws no frame and an idle loop
     /// wakes only on input, a frame or a timer. Runs before the turn's
     /// membership pass, so a rest reaches clients in the same turn. A rest
-    /// that changes a factor also changes the density title bars are drawn at.
+    /// that changes a factor can also change the density title bars are drawn at.
     pub fn settle_sharp_zoom(&mut self, now: Instant) {
         let mut nearest: Option<Instant> = None;
         let mut factor_changed = false;
@@ -90,12 +90,9 @@ impl DriftWm {
             .map(|token| (token, due));
     }
 
-    /// Keep the texture limit a backend's renderer reports. `i32::MAX` is the
-    /// failed query's answer, which leaves the safe default in place.
+    /// Keep the texture limit a backend's renderer reports; a backend whose
+    /// query failed reports nothing and the safe default stays.
     pub fn set_texture_limit(&mut self, renderer_limit: i32) {
-        if renderer_limit == i32::MAX {
-            return;
-        }
         self.texture_limit = renderer_limit.min(crate::decorations::MAX_BUFFER_EXTENT);
     }
 }
