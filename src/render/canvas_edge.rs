@@ -65,6 +65,43 @@ pub(super) fn build_canvas_edge_elements(
     (line, void)
 }
 
+/// The void for one tile of a canvas screenshot of the region whose top-left
+/// is `region`, at `dpi` px per canvas unit: `tile` is where the tile lies in
+/// the whole picture. The line is a guide on screen and stays out. Each edge
+/// lands on the whole picture's grid before the tile's offset comes off, so
+/// tiles stitch with no seam and no doubled row. Empty with no canvas rect or
+/// with `void = false`.
+pub(super) fn capture_void_elements(
+    state: &crate::state::DriftWm,
+    region: Point<f64, Logical>,
+    dpi: f64,
+    tile: Rectangle<i32, Physical>,
+) -> Vec<OutputRenderElements> {
+    let Some(rect) = state.canvas_rect().filter(|_| state.config.canvas_void) else {
+        return Vec::new();
+    };
+    let edge = |x: f64, origin: f64, offset: i32| ((x - origin) * dpi).round() - f64::from(offset);
+    let edges = [
+        edge(rect.left, region.x, tile.loc.x),
+        edge(rect.top, region.y, tile.loc.y),
+        edge(rect.right, region.x, tile.loc.x),
+        edge(rect.bottom, region.y, tile.loc.y),
+    ];
+    pieces(edges, tile.size, None)[4..]
+        .iter()
+        .flatten()
+        .map(|&geometry| {
+            OutputRenderElements::Solid(SolidColorRenderElement::new(
+                Id::new(),
+                geometry,
+                CommitCounter::default(),
+                Color32F::BLACK,
+                Kind::Unspecified,
+            ))
+        })
+        .collect()
+}
+
 /// The ids for `rect`, minted afresh whenever the rect differs from the one they
 /// were minted for. The damage tracker compares an element's geometry and alpha
 /// but not its colour, and the blur's backdrop fingerprints compare background
@@ -115,10 +152,27 @@ fn edge_rects(
         };
         (placed * zoom).round() + offset
     };
-    let left = device_px(rect.left, camera.x);
-    let right = device_px(rect.right, camera.x);
-    let top = device_px(rect.top, camera.y);
-    let bottom = device_px(rect.bottom, camera.y);
+    let t = (thickness > 0).then(|| (f64::from(thickness) * scale).round().max(1.0));
+    pieces(
+        [
+            device_px(rect.left, camera.x),
+            device_px(rect.top, camera.y),
+            device_px(rect.right, camera.x),
+            device_px(rect.bottom, camera.y),
+        ],
+        size,
+        t,
+    )
+}
+
+/// The line's strips, `t` px thick, and the void's rects round a rect whose
+/// device edges are `[left, top, right, bottom]`, each cut to an output `size`
+/// device px large, in the order of [`PIECES`]. The edges narrow only once cut.
+fn pieces(
+    [left, top, right, bottom]: [f64; 4],
+    size: Size<i32, Physical>,
+    t: Option<f64>,
+) -> [Option<Rectangle<i32, Physical>>; PIECES] {
     let (w, h) = (f64::from(size.w), f64::from(size.h));
     let cut = |x0: f64, x1: f64, y0: f64, y1: f64| {
         let (x0, x1, y0, y1) = (x0.max(0.0), x1.min(w), y0.max(0.0), y1.min(h));
@@ -129,7 +183,6 @@ fn edge_rects(
             )
         })
     };
-    let t = (thickness > 0).then(|| (f64::from(thickness) * scale).round().max(1.0));
     [
         t.and_then(|t| cut(left - t, right + t, top - t, top)),
         t.and_then(|t| cut(left - t, right + t, bottom, bottom + t)),

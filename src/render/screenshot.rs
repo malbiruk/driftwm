@@ -9,10 +9,11 @@ use std::path::Path;
 
 use image::RgbaImage;
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Physical, Scale, Size};
+use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
 
 use driftwm::canvas::CanvasRect;
 
+use super::canvas_edge::capture_void_elements;
 use super::capture::render_elements_to_rgba;
 use super::capture_background::CaptureBackground;
 use super::{OutputRenderElements, compose_capture_elements};
@@ -48,6 +49,38 @@ pub fn capture_region_to_png(
     isolate: Option<&crate::state::StageWindow>,
     path: &Path,
 ) -> Result<Capture, String> {
+    let img = render_region(
+        state,
+        renderer,
+        region,
+        dpi_scale,
+        include_background,
+        isolate,
+        MAX_TILE,
+    )?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    write_png(&img, path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+
+    Ok(Capture {
+        width: img.width(),
+        height: img.height(),
+    })
+}
+
+/// The picture [`capture_region_to_png`] writes, rendered in tiles of at most
+/// `max_tile` px a side.
+pub(crate) fn render_region(
+    state: &mut crate::state::DriftWm,
+    renderer: &mut GlesRenderer,
+    region: CanvasRect,
+    dpi_scale: f64,
+    include_background: bool,
+    isolate: Option<&crate::state::StageWindow>,
+    max_tile: i32,
+) -> Result<RgbaImage, String> {
     if !(dpi_scale.is_finite() && dpi_scale > 0.0) {
         return Err("scale must be a positive number".into());
     }
@@ -75,10 +108,10 @@ pub fn capture_region_to_png(
 
     let mut ty = 0;
     while ty < total_h {
-        let th = (total_h - ty).min(MAX_TILE);
+        let th = (total_h - ty).min(max_tile);
         let mut tx = 0;
         while tx < total_w {
-            let tw = (total_w - tx).min(MAX_TILE);
+            let tw = (total_w - tx).min(max_tile);
 
             // Virtual camera = region origin + this tile's pixel offset back in
             // canvas units, so the tile's top-left maps to (0,0) of its buffer.
@@ -91,15 +124,28 @@ pub fn capture_region_to_png(
                 (th as f64 / dpi_scale).ceil() as i32,
             ));
 
-            let elements = compose_capture_elements(
+            let mut elements = compose_capture_elements(
                 state,
                 renderer,
                 tile_camera,
                 dpi_scale,
                 tile_logical,
-                &capture_bg,
                 isolate,
             );
+            // Between the widgets and the background, as on screen.
+            if include_background && isolate.is_none() {
+                elements.extend(capture_void_elements(
+                    state,
+                    region.loc.to_f64(),
+                    dpi_scale,
+                    Rectangle::new((tx, ty).into(), (tw, th).into()),
+                ));
+            }
+            elements.extend(capture_bg.tile_elements(
+                tile_camera,
+                tile_logical,
+                state.start_time.elapsed().as_secs_f32(),
+            ));
             let refs: Vec<&OutputRenderElements> = elements.iter().collect();
             let bytes = render_elements_to_rgba(
                 renderer,
@@ -123,18 +169,8 @@ pub fn capture_region_to_png(
         ty += th;
     }
 
-    let img = RgbaImage::from_raw(total_w as u32, total_h as u32, buf)
-        .ok_or("internal error: capture buffer size mismatch")?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    write_png(&img, path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-
-    Ok(Capture {
-        width: total_w as u32,
-        height: total_h as u32,
-    })
+    RgbaImage::from_raw(total_w as u32, total_h as u32, buf)
+        .ok_or_else(|| "internal error: capture buffer size mismatch".into())
 }
 
 /// Write `img` to a new file beside `path`, then rename it into place: a

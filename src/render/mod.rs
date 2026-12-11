@@ -42,6 +42,8 @@ pub use lifecycle::{
     take_presentation_feedback, update_primary_scanout_output,
 };
 pub use screenshot::capture_region_to_png;
+#[cfg(test)]
+pub(crate) use screenshot::render_region;
 pub use shader_chunks::ShaderChunkCache;
 pub use shaders::{
     BorderPhysKey, FillCacheEntry, ShadowPhysKey, compile_border_shader,
@@ -341,15 +343,14 @@ fn nudge_run(run: &mut [OutputRenderElements], by: Point<i32, Physical>) {
     }
 }
 
-/// Compose windows + SSD chrome + background for a *virtual* viewport at
-/// top-left canvas coord `camera`, `dpi_scale` pixels per canvas unit. DPI is
-/// folded into the render scale with zoom fixed at 1.0, so elements need no
-/// rescale.
+/// Compose windows + SSD chrome for a *virtual* viewport at top-left canvas
+/// coord `camera`, `dpi_scale` pixels per canvas unit; the caller adds the void
+/// and the background beneath. DPI is folded into the render scale with zoom
+/// fixed at 1.0, so elements need no rescale.
 ///
 /// Draws each window through the same `push_window` as `compose_frame`, but
 /// omits blur (the one framebuffer-sampling effect, which would seam across
-/// capture tiles), window animations, coverage (there is no output) and the
-/// live per-output background caches (uses `capture_bg` instead). Everything
+/// capture tiles), window animations and coverage (there is no output). Everything
 /// emitted is a deterministic function of canvas position, so adjacent tiles
 /// stitch with no overlap margin. Layer surfaces, cursor, output outlines, and
 /// the error bar are excluded.
@@ -370,7 +371,6 @@ pub(crate) fn compose_capture_elements(
     camera: Point<f64, Logical>,
     dpi_scale: f64,
     viewport_logical: Size<i32, Logical>,
-    capture_bg: &capture_background::CaptureBackground,
     isolate: Option<&crate::state::StageWindow>,
 ) -> Vec<OutputRenderElements> {
     let zoom = 1.0;
@@ -516,16 +516,10 @@ pub(crate) fn compose_capture_elements(
     } else {
         build_canvas_layer_elements(state, renderer, output_scale, camera, zoom, visible_rect)
     };
-    let bg = capture_bg.tile_elements(
-        camera,
-        viewport_logical,
-        state.start_time.elapsed().as_secs_f32(),
-    );
-    let mut all = Vec::with_capacity(normal.len() + canvas_layers.len() + widgets.len() + bg.len());
+    let mut all = Vec::with_capacity(normal.len() + canvas_layers.len() + widgets.len());
     all.extend(normal);
     all.extend(canvas_layers);
     all.extend(widgets);
-    all.extend(bg);
     all
 }
 

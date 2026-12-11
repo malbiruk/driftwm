@@ -816,3 +816,193 @@ fn the_frost_beside_the_windows_box_follows_it_when_a_window_far_off_moves() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+/// A white canvas background from `white`, no shadows, and `extra`.
+fn capture_toml(white: &Path, extra: &str) -> String {
+    format!(
+        "[background]\n\
+         type = \"shader\"\n\
+         path = \"{}\"\n\
+         \n\
+         [decorations]\n\
+         shadow = false\n\
+         \n\
+         [[window_rules]]\n\
+         app_id = \"nailed\"\n\
+         widget = true\n\
+         \n\
+         {extra}",
+        white.display()
+    )
+}
+
+/// A fixture with a renderer, one 800x600 output, and its background drawn
+/// once so the capture finds it compiled.
+fn capture_scene(toml: &str) -> Option<(Fixture, Output)> {
+    let (mut f, output) = scene(toml, (800, 600), 1.0)?;
+    frame(&mut f, &output);
+    Some((f, output))
+}
+
+/// A canvas screenshot of the region at `at`, `size` canvas units large, at
+/// `dpi`, in tiles of at most `tile` px a side.
+fn shot(
+    f: &mut Fixture,
+    (at, size): ((i32, i32), (i32, i32)),
+    dpi: f64,
+    (background, isolate): (bool, Option<&crate::state::StageWindow>),
+    tile: i32,
+) -> RgbaImage {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let img = crate::render::render_region(
+        f.state(),
+        backend.renderer(),
+        driftwm::canvas::CanvasRect::new(at.into(), size.into()),
+        dpi,
+        background,
+        isolate,
+        tile,
+    );
+    f.state().backend = Some(backend);
+    img.expect("render the region")
+}
+
+fn colored_window_at(f: &mut Fixture, app_id: &str, bgra: [u8; 4], at: (i32, i32)) {
+    let client = f.add_client();
+    let pixels = solid_bgra(100, 40, bgra, false);
+    map_window_shm(f, client, app_id, (100, 40), (100, 40), &pixels);
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state().map_window(window, at, false);
+    tick_until_settled(f);
+}
+
+/// The region x 100 to 300, y -100 to 100 of a canvas reaching x 200: the
+/// void from column 100 on, a red window and a blue widget across the border
+/// drawn over it, and no line anywhere.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_screenshot_across_the_border_shows_the_void_under_the_windows_and_no_line() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut f, output)) = capture_scene(&capture_toml(&white, CORNER_CANVAS)) else {
+        return;
+    };
+    colored_window_at(&mut f, "w", [0, 0, 255, 255], (150, -80));
+    colored_window_at(&mut f, "nailed", [255, 0, 0, 255], (150, 20));
+
+    let img = shot(&mut f, ((100, -100), (200, 200)), 1.0, (true, None), 4096);
+
+    let px = |x: u32, y: u32| img.get_pixel(x, y).0;
+    assert_eq!((px(99, 100), px(100, 100)), (WHITE, VOID), "the border");
+    assert_eq!(px(199, 100), VOID, "the void to the far side");
+    assert_eq!(px(120, 40), WINDOW_RGBA, "the window over the void");
+    assert_eq!(px(120, 140), BLUE, "the widget over the void");
+    assert!(
+        img.pixels()
+            .all(|p| !near(*p, LINE_OVER_VOID) && !near(*p, LINE_OVER_CLEAR)),
+        "no line"
+    );
+    teardown(f, &output);
+}
+
+/// At 1.3 px per unit, tiles of 20 px put tile boundaries in the void and the
+/// border across a tile, on both axes: the stitched picture is the one a
+/// single tile draws.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_screenshot_in_tiles_is_the_one_drawn_in_a_single_tile() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut f, output)) = capture_scene(&capture_toml(&white, CORNER_CANVAS)) else {
+        return;
+    };
+    let region = ((150, -170), (100, 60));
+
+    let whole = shot(&mut f, region, 1.3, (true, None), 4096);
+    assert_eq!(
+        (whole.get_pixel(64, 50).0, whole.get_pixel(66, 50).0),
+        (WHITE, VOID),
+        "test setup: the right border near column 65"
+    );
+    assert_eq!(
+        (whole.get_pixel(30, 25).0, whole.get_pixel(30, 27).0),
+        (VOID, WHITE),
+        "test setup: the top border near row 26"
+    );
+    for tile in [20, 7] {
+        let tiled = shot(&mut f, region, 1.3, (true, None), tile);
+        assert!(tiled == whole, "tiles of {tile} px");
+    }
+    teardown(f, &output);
+}
+
+/// With `void = false`, with no size, without the background and for a single
+/// window, the region across where the border is shows no black.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_screenshot_has_no_void_without_one_without_a_size_without_background_or_of_one_window()
+{
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let region = ((100, -100), (200, 200));
+    for (extra, isolated, background, want) in [
+        (
+            "[canvas]\nsize = [400, 300]\nvoid = false\n",
+            false,
+            true,
+            WHITE,
+        ),
+        ("", false, true, WHITE),
+        (CORNER_CANVAS, false, false, CLEAR),
+        (CORNER_CANVAS, true, true, WHITE),
+    ] {
+        let Some((mut f, output)) = capture_scene(&capture_toml(&white, extra)) else {
+            return;
+        };
+        colored_window_at(&mut f, "w", [0, 0, 255, 255], (0, -80));
+        let w = crate::state::StageWindow::Client(window_by_app_id(&mut f, "w").unwrap());
+        let isolate = isolated.then_some(&w);
+
+        let img = shot(&mut f, region, 1.0, (background, isolate), 4096);
+
+        let what = format!("{extra:?} isolated {isolated} background {background}");
+        assert_eq!(img.get_pixel(150, 150).0, want, "{what}: past the border");
+        assert!(img.pixels().all(|p| p.0 != VOID), "{what}: no black");
+        teardown(f, &output);
+    }
+}
+
+/// The box round one window at the origin is the minimum, 800x600, round it:
+/// the void starts at x 400.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn under_the_windows_box_a_canvas_screenshot_has_the_void_from_the_box() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut f, output)) =
+        capture_scene(&capture_toml(&white, "[canvas]\nsize = \"windows\"\n"))
+    else {
+        return;
+    };
+    colored_window_at(&mut f, "w", [0, 0, 255, 255], (-50, -20));
+    assert_eq!(
+        f.state().canvas_rect().map(|r| r.right),
+        Some(400.0),
+        "test setup"
+    );
+
+    let img = shot(&mut f, ((300, -50), (200, 100)), 1.0, (true, None), 4096);
+
+    assert_eq!(
+        (img.get_pixel(99, 50).0, img.get_pixel(100, 50).0),
+        (WHITE, VOID)
+    );
+    teardown(f, &output);
+}
