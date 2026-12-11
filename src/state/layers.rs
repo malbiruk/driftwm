@@ -151,7 +151,8 @@ pub struct CanvasLayer {
     /// Internal canvas position (Y-down, top-left). None until first commit reveals size.
     pub position: Option<driftwm::canvas::CanvasLoc>,
     pub namespace: String,
-    /// The output it was created for, entered then. Until the layer has a
+    /// The output it was created for, entered then unless it is a placeholder
+    /// (no monitor attached), which is never entered. Until the layer has a
     /// position it is told this output's scale. Its logical size fills a
     /// dimension the client requests as 0.
     pub output: Output,

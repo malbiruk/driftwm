@@ -329,10 +329,9 @@ decoration = "server"
 /// keeps the one it has. It is panning the survivor onto the window — the
 /// moment the window is actually shown at 1.5 — that re-sends.
 ///
-/// Assertions are on the tail of the log, not the whole of it: the protocol
-/// makes the compositor send one `preferred_scale` as the object is created,
-/// and at that moment the surface has no geometry, so `new_fractional_scale`
-/// can only offer the active output's scale.
+/// The whole log is asserted: the scale object is bound after the window is
+/// placed, so it hears the stored scale of the coarse output once as it is
+/// created, and the pan adds exactly one more.
 #[test]
 fn window_shown_on_a_sharper_output_is_told_the_new_scale() {
     let mut f = Fixture::new();
@@ -354,9 +353,9 @@ fn window_shown_on_a_sharper_output_is_told_the_new_scale() {
     );
     let on_coarse = f.client(id).preferred_scales_for(&surface);
     assert_eq!(
-        on_coarse.last(),
-        Some(&120),
-        "and is told to render 1:1 for it, got {on_coarse:?}"
+        on_coarse,
+        vec![120],
+        "and is told to render 1:1 for it, once"
     );
 
     f.remove_output(&coarse);
@@ -374,21 +373,16 @@ fn window_shown_on_a_sharper_output_is_told_the_new_scale() {
     f.state().refresh_window_outputs();
     f.double_roundtrip(id);
 
-    let on_fine = f.client(id).preferred_scales_for(&surface);
     assert_eq!(
-        on_fine.last(),
-        Some(&180),
-        "shown at 1.5, the client is told 1.5, got {on_fine:?}"
-    );
-    assert_eq!(
-        on_fine.len(),
-        on_coarse.len() + 1,
-        "re-sent exactly once, not once per frame: {on_fine:?}"
+        f.client(id).preferred_scales_for(&surface),
+        vec![120, 180],
+        "shown at 1.5, the client is told 1.5, once and not once per frame"
     );
 }
 
-/// Both outputs show the window (viewports coincide, the sharp one registered
-/// first), while the coarse one is the active output.
+/// Both outputs show the window whole, so the equal share goes to the output
+/// with the larger scale (registration order plays no part), while the coarse
+/// one is the active output.
 fn sharp_output_shows_the_window_coarse_one_is_active(f: &mut Fixture) {
     f.add_output_scaled(1, (2880, 1800), 2.0);
     let coarse = f.add_output_scaled(2, (1920, 1080), 1.0);
@@ -478,11 +472,9 @@ fn fractional_scale_object_on_a_fresh_subsurface_hears_the_active_output_then_th
 
 /// A layer surface is told the scale of the output it is anchored to even when
 /// it asks for its `wp_fractional_scale_v1` object *after* taking the
-/// layer-shell role. The client picks that order, and the creation-time event
-/// can only carry the active output's scale, so correcting the scale where the
-/// role is created loses the race: the guess lands after the correction. The
-/// correction therefore lives in the commit path, where every commit
-/// re-asserts it.
+/// layer-shell role. The client picks that order. The role's first commit
+/// stores the output's scale, so an object bound after it hears that scale
+/// once, and the active output's scale is never sent to it.
 #[test]
 fn layer_asking_for_the_scale_last_still_gets_its_own_output() {
     let mut f = Fixture::new();
@@ -521,21 +513,21 @@ fn layer_asking_for_the_scale_last_still_gets_its_own_output() {
     layer.ack_last_and_commit();
     f.double_roundtrip(id);
 
-    let scales = f.client(id).preferred_scales_for(&surface);
     assert_eq!(
-        scales.last(),
-        Some(&180),
-        "the bar renders for its own 1.5 output, not the active 1.0 one, got {scales:?}"
+        f.client(id).preferred_scales_for(&surface),
+        vec![180],
+        "the bar renders for its own 1.5 output, not the active 1.0 one"
     );
 }
 
 /// A canvas layer created for the sharper of two outputs, while the coarser is
-/// the active one, ends on the sharper scale though it binds its scale object
-/// after the role's first commit and so first hears the active output's. It
-/// pins the order and the end result, not which path supplies the scale: the
-/// commit before placement and the membership pass after it each would (the
-/// canvas layer membership tests pin them one by one), and both default views
-/// show the widget whole, so the pass's equal share goes to the sharper output.
+/// the active one, hears only the sharper scale, once, though it binds its
+/// scale object after the role's first commit. That commit, which comes before
+/// the layer has a position, stores the creation output's scale, so the late
+/// object hears it. The membership pass after placement changes nothing: both
+/// default views show the widget whole, and the equal share goes to the sharper
+/// output, which is the creation output here. A widget created for the coarse
+/// output would hear the coarse scale and then the sharper one.
 #[test]
 fn canvas_layer_is_told_its_own_output_scale() {
     let mut f = Fixture::with_config(config(
@@ -581,11 +573,10 @@ position = [0, 0]
         1,
         "the rule put it on the canvas, not in a layer map"
     );
-    let scales = f.client(id).preferred_scales_for(&surface);
     assert_eq!(
-        scales.last(),
-        Some(&180),
-        "the widget renders for its own 1.5 output, got {scales:?}"
+        f.client(id).preferred_scales_for(&surface),
+        vec![180],
+        "the widget renders for its own 1.5 output"
     );
 }
 

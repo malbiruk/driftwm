@@ -22,6 +22,7 @@ use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::output_update;
 use smithay::desktop::{LayerSurface, PopupManager, Window};
 use smithay::output::Output;
+use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::fractional_scale::with_fractional_scale;
 
@@ -278,6 +279,23 @@ fn layer_output_update(
         let origin = location - popup.geometry().loc;
         let overlap = overlap.map(|o| Rectangle::new(o.loc - origin, o.size));
         output_update(output, overlap, popup.wl_surface());
+    }
+}
+
+/// Leave every output for a canvas layer's surface tree and popups, for a role
+/// destroyed under a surface that lives on: the list of outputs it was entered
+/// on dies with the role. `Output::leave` is a no-op where nothing was entered.
+/// A dead surface (the client is gone) is skipped: its tree can no longer be
+/// walked, and the client has nothing left to tell.
+pub(crate) fn send_layer_output_leaves<'a>(
+    layer: &LayerSurface,
+    outputs: impl IntoIterator<Item = &'a Output>,
+) {
+    if !layer.wl_surface().is_alive() {
+        return;
+    }
+    for output in outputs {
+        layer_output_update(layer, output, None);
     }
 }
 

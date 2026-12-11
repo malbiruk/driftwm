@@ -505,3 +505,45 @@ fn destroying_a_canvas_layer_entered_on_two_outputs_leaves_another_one_working()
         )
     );
 }
+
+/// A client may destroy the layer role and keep the `wl_surface`; the surface
+/// and its subsurfaces must not stay entered on the outputs that showed them.
+#[test]
+fn destroying_the_role_of_a_canvas_layer_leaves_every_output_for_its_whole_tree() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    views(
+        &mut f,
+        [(&coarse, (100.0, -540.0)), (&fine, (-1340.0, -450.0))],
+    );
+    let surface = shown_widget(&mut f, id, &coarse);
+    let sub = f
+        .client(id)
+        .create_subsurface(&surface, (270, 50), (60, 60));
+    f.double_roundtrip(id);
+    let entered_on_both = vec![(coarse.name(), true), (fine.name(), true)];
+    assert_eq!(
+        (
+            f.client(id).output_events_of(&surface),
+            f.client(id).output_events_of(&sub)
+        ),
+        (entered_on_both.clone(), entered_on_both),
+        "test setup bug: the widget and its subsurface are entered on both outputs"
+    );
+
+    f.client(id).layer(&surface).layer_surface.destroy();
+    f.double_roundtrip(id);
+
+    let entered_then_left = vec![
+        (coarse.name(), true),
+        (fine.name(), true),
+        (coarse.name(), false),
+        (fine.name(), false),
+    ];
+    assert_eq!(
+        (
+            f.client(id).output_events_of(&surface),
+            f.client(id).output_events_of(&sub)
+        ),
+        (entered_then_left.clone(), entered_then_left)
+    );
+}
