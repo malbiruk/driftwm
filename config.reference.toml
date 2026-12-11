@@ -230,6 +230,12 @@
                               # stops at 1.0 on the way through: one pinch,
                               # wheel spin or held key ends there, the next one
                               # goes on.
+                              # Above 1.0, apps redraw larger once the view
+                              # comes to rest and the picture is fitted to the
+                              # zoom: text stays sharp up to 2.0, a terminal
+                              # may re-wrap its lines, a window takes four
+                              # times the memory or more. Beyond 2.0, and for
+                              # X11 apps, the picture is stretched.
 # step = 1.1                  # multiplier per keypress (1.1 = 10% per press)
 # trackpad_speed = 1.0        # trackpad pinch-zoom multiplier (1.0 = direct, 0 = off)
 # mouse_speed = 1.0           # mouse-wheel zoom multiplier (1.0 = direct, 0 = off)

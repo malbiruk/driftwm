@@ -460,7 +460,7 @@ how far out the view zooms. "fit": half the zoom that shows every window. A numb
 
 Default: `1.0`
 
-how far in. 1.0 = windows at their own size, no magnification; 4.0 = 400% (at most 64). Zooming stops at 1.0 on the way through: one pinch, wheel spin or held key ends there, the next one goes on.
+how far in. 1.0 = windows at their own size, no magnification; 4.0 = 400% (at most 64). Zooming stops at 1.0 on the way through: one pinch, wheel spin or held key ends there, the next one goes on. Above 1.0, apps redraw larger once the view comes to rest and the picture is fitted to the zoom: text stays sharp up to 2.0, a terminal may re-wrap its lines, a window takes four times the memory or more. Beyond 2.0, and for X11 apps, the picture is stretched.
 
 ### `step`
 

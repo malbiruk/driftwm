@@ -18,6 +18,14 @@ A window, stand-in or widget sits at a `CanvasLoc` (`src/canvas.rs`): two f64s h
 - **The wire is i64.** IPC, the state file, the session file and a window rule's `position` carry rule-convention numbers (`internal_to_rule` / `rule_to_internal`, chrome-aware `content_to_rule` / `rule_to_content`) as i64. Pin-to-screen positions are output-relative and stay i32.
 - **Typed numbers are capped, hand motion is not.** `msg camera`, bookmarks (set, restored or seeded by the config) and config anchors stay within `CAMERA_LIMIT` (9e15); `msg move`, a screenshot region, a window rule's `position`, and a restored session entry or camera within `POSITION_LIMIT` (9 007 000 000 000 000, under 2^53, so a typed number lands on exactly that pixel). A pan, drag or fling can take the view or a window past both; a window moved past `POSITION_LIMIT` is saved where it is and dropped at the next restore.
 
+## Sharp zoom-in: one place tells a scale, one value draws each picture
+
+While an output's zoom rests above 100%, windows and canvas layers are told a larger whole-number scale and driftwm's own canvas pictures are drawn as dense. Three rules keep that consistent:
+
+- **The membership pass is the only sender of a window's or canvas layer's preferred scale** (`scale_to_tell` in `src/state/membership.rs`, which also holds a sharp scale while the zoom moves and bounds it by the texture limit). The one exception is a scale object bound late, which `new_fractional_scale` seeds with the plain scale only when none is stored. A scale told from anywhere else is overwritten by the next pass, and the window flips between two.
+- **A zoom set where the settle does not look must seed `sharp_rest` and call `recompute_decoration_scale`.** An output holding a fullscreen return view is skipped by `settle_sharp_zoom`, so `restore_fullscreen_view` does both itself; an output's new view that skips both leaves the canvas density at the old rest.
+- **CPU-drawn pictures pick their density by where they are shown.** Title bars and stand-in labels on the canvas use `canvas_decoration_scale`, lowered through `bounded_scale` to fit the texture limit (a buffer past it uploads as opaque black), never below `decoration_scale`. A picture drawn at zoom 1 (a pinned bar, the error bar) uses `decoration_scale`, since a denser one would be shrunk without mipmaps. The canvas value is one number for every output, so a frame on an output at 100% draws the bar at the same density and redraws nothing.
+
 ## Never block the event loop
 
 calloop is single-threaded. A 50ms DNS lookup, a slow file read, a stuck subprocess — anything that blocks the main thread freezes the entire compositor. All I/O must be async or offloaded.
