@@ -610,7 +610,8 @@ pub struct OutputState {
     /// and `update_output_from_camera`.
     pub synced_camera: CanvasLoc,
     /// The zoom pinned windows' canvas positions were last synced at: their
-    /// canvas position depends on it as much as on the camera.
+    /// canvas position depends on it as much as on the camera. Window
+    /// membership sizes the output's view by it.
     pub synced_zoom: f64,
     /// Physical arrangement in layout space: (0,0) for single output,
     /// from config for multi-monitor.

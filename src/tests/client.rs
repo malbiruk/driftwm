@@ -1080,6 +1080,17 @@ impl Client {
             .collect()
     }
 
+    /// Every `wl_surface.enter` (true) and `leave` (false) `surface` has
+    /// received, by output name, oldest first.
+    pub fn output_events_of(&self, surface: &WlSurface) -> Vec<(String, bool)> {
+        self.state
+            .surface_output_events
+            .iter()
+            .filter(|(s, ..)| s == surface)
+            .map(|(_, output, entered)| (self.state.outputs[output].clone(), *entered))
+            .collect()
+    }
+
     /// `org_kde_kwin_server_decoration_manager.create` for `surface`.
     pub fn create_kde_decoration(&mut self, surface: &WlSurface) -> OrgKdeKwinServerDecoration {
         let manager = self.state.kde_decoration_manager.as_ref().unwrap();

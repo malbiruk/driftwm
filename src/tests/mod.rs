@@ -130,6 +130,7 @@ mod zoom_range;
 mod zoom_stop;
 mod zoom_to_fit;
 mod zoomed_damage;
+mod zoomed_membership;
 
 use fixture::Fixture;
 

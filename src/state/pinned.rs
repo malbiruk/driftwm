@@ -163,8 +163,8 @@ impl DriftWm {
 
     /// Re-anchor each pinned window's canvas location to the point its fixed
     /// `screen_pos` currently maps to. Without this the loc freezes at placement
-    /// and drifts off its output as the camera pans — triggering spurious
-    /// `output_leave` and the visibility culls, which would freeze the pinned
+    /// and drifts off its output as the camera pans — triggering the
+    /// visibility culls, which would freeze the pinned
     /// window at 0 FPS. Only the position is touched: this runs on every camera
     /// move, and a re-map would raise each pinned window to the top of the
     /// z-order every time, above windows the user put there — including one

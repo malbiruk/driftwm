@@ -1,11 +1,14 @@
 //! Per-window output membership: sends clients `wl_surface.enter`/`leave` for
-//! the outputs each window overlaps, and the `wp_fractional_scale_v1` scale of
-//! the output each window overlaps most. Replaces the membership half of
+//! the outputs that show each window, and the `wp_fractional_scale_v1` scale of
+//! the output that shows most of it. Replaces the membership half of
 //! `Space::refresh`, driven from `post_render` and the idle turn via
 //! [`DriftWm::refresh_window_outputs`].
 //!
-//! Two behaviours differ from `Space`'s geometric-overlap default: a
-//! fullscreen or pinned window belongs only to its single home output, and
+//! Where it differs from `Space`'s geometric-overlap default: an output is
+//! judged by the canvas its view shows (its camera, and its logical size over
+//! its zoom), not by its logical size alone; "most" is counted in screen
+//! pixels; a fullscreen or pinned window belongs only to its single home
+//! output, and a pinned one is judged by its screen rect, as it is drawn; and
 //! virtual placeholder outputs (dead `wl_output` global) are never entered.
 
 use std::cell::RefCell;
@@ -54,19 +57,27 @@ impl DriftWm {
     /// Update every window's output membership, sending `wl_surface.enter`/
     /// `leave` as it changes.
     pub fn refresh_window_outputs(&self) {
-        let candidates: Vec<(Output, Rectangle<f64, Logical>)> = self
+        let candidates: Vec<(Output, f64)> = self
             .space
             .outputs()
             .filter(|o| !self.disconnected_outputs.contains(&o.name()))
-            .map(|o| {
-                let geo = self.space.output_geometry(o).map(|g| {
-                    Rectangle::new(output_state(o).synced_camera.to_f64(), g.size.to_f64())
-                });
-                (o.clone(), geo.unwrap_or_default())
-            })
+            .map(|o| (o.clone(), output_state(o).synced_zoom))
             .collect();
-        let named: Vec<(String, Rectangle<f64, Logical>)> =
-            candidates.iter().map(|(o, geo)| (o.name(), *geo)).collect();
+        // Per output, the canvas rect its view shows (its logical size only at
+        // zoom 1) and its screen rect, where pins are drawn.
+        let (views, screens): (Vec<_>, Vec<_>) = candidates
+            .iter()
+            .map(|(o, zoom)| {
+                let camera = output_state(o).synced_camera.to_f64();
+                let size = self.space.output_geometry(o).map(|g| g.size.to_f64());
+                let view = size.map(|s| Rectangle::new(camera, s / *zoom));
+                let screen = size.map(Rectangle::from_size);
+                (
+                    (o.name(), view.unwrap_or_default()),
+                    (o.name(), screen.unwrap_or_default()),
+                )
+            })
+            .unzip();
 
         // Suspended elements have no surface to enter/leave — clients only.
         let windows: Vec<Window> = self
@@ -82,23 +93,38 @@ impl DriftWm {
             // bbox_with_popups (not bbox): popup overhang past the toplevel must
             // still keep the window entered, matching Space's semantics.
             let mut bbox = window.bbox_with_popups().to_f64();
-            bbox.loc += (pos - window.geometry().loc).to_f64();
 
-            // A window is never both fullscreen and pinned (stage invariant).
-            let allowed = self
-                .stage
-                .fullscreen_output_of(window)
-                .or_else(|| self.stage.pin_of(window).map(|s| s.output.as_str()));
+            // A pin is drawn at its screen site at zoom 1 whatever the view's
+            // zoom, so it is judged on screen: through the canvas, a zoomed
+            // view would cut its overlap short and leave the subsurfaces and
+            // popups past the cut. A window is never both fullscreen and
+            // pinned (stage invariant).
+            let pin = self.stage.pin_of(window);
+            let (outputs, allowed) = match pin {
+                Some(site) => {
+                    bbox.loc += site.screen_pos.to_f64() - window.geometry().loc.to_f64();
+                    (&screens, Some(site.output.as_str()))
+                }
+                None => {
+                    bbox.loc += (pos - window.geometry().loc).to_f64();
+                    (&views, self.stage.fullscreen_output_of(window))
+                }
+            };
 
-            let desired: Vec<(Output, Rectangle<i32, Logical>)> =
-                desired_memberships(bbox, &named, allowed)
+            // Each overlap with the zoom it is drawn at.
+            let desired: Vec<(Output, Rectangle<i32, Logical>, f64)> =
+                desired_memberships(bbox, outputs, allowed)
                     .into_iter()
-                    .map(|(i, overlap)| (candidates[i].0.clone(), overlap))
+                    .map(|(i, overlap)| {
+                        let (output, zoom) = &candidates[i];
+                        let zoom = if pin.is_some() { 1.0 } else { *zoom };
+                        (output.clone(), overlap, zoom)
+                    })
                     .collect();
 
             let tracker = window.user_data().get_or_insert(WindowOutputs::default);
             let mut map = tracker.0.borrow_mut();
-            for (output, overlap) in &desired {
+            for (output, overlap, _) in &desired {
                 if map.insert(output.clone(), *overlap) != Some(*overlap) {
                     SpaceElement::output_enter(window, output, *overlap);
                 }
@@ -107,7 +133,7 @@ impl DriftWm {
             // fullscreen/pin restriction, output unplugged, or output became a
             // placeholder. A leave after teardown's `leave_all` is a no-op.
             map.retain(|output, _| {
-                let keep = desired.iter().any(|(o, _)| o == output);
+                let keep = desired.iter().any(|(o, ..)| o == output);
                 if !keep {
                     SpaceElement::output_leave(window, output);
                 }
@@ -129,26 +155,36 @@ impl DriftWm {
     }
 }
 
-/// Tell the client which scale to render this window at: that of the output it
-/// overlaps most.
+/// Tell the client which scale to render this window at: that of the output
+/// that shows most of it, counted in screen pixels (each overlap times the
+/// square of the zoom it is drawn at). Counted on the canvas, an output zoomed
+/// out to an overview, which shows every window whole as a thumbnail, would win
+/// the window from the output showing most of it at full size.
 ///
 /// A canvas window is not bound to one viewport — it can straddle several
 /// outputs at once, and panning carries it between them with no client-visible
 /// event — so membership, which already runs after every frame, is the only
-/// place the scale can follow from. Equal overlap resolves to the sharper
+/// place the scale can follow from. Equal weight resolves to the sharper
 /// output, so a window split exactly down the middle is never the one that
 /// gets stretched. `set_preferred_scale` swallows repeats, so this stays inert
 /// until the window really changes output.
-fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logical>)]) {
-    let area = |r: &Rectangle<i32, Logical>| i64::from(r.size.w) * i64::from(r.size.h);
-    let Some((output, _)) = desired.iter().max_by(|(a_out, a), (b_out, b)| {
-        area(a).cmp(&area(b)).then_with(|| {
-            a_out
-                .current_scale()
-                .fractional_scale()
-                .total_cmp(&b_out.current_scale().fractional_scale())
+fn send_preferred_scale(window: &Window, desired: &[(Output, Rectangle<i32, Logical>, f64)]) {
+    let weight = |r: &Rectangle<i32, Logical>, zoom: f64| {
+        (i64::from(r.size.w) * i64::from(r.size.h)) as f64 * zoom * zoom
+    };
+    let Some((output, ..)) = desired
+        .iter()
+        .max_by(|(a_out, a, a_zoom), (b_out, b, b_zoom)| {
+            weight(a, *a_zoom)
+                .total_cmp(&weight(b, *b_zoom))
+                .then_with(|| {
+                    a_out
+                        .current_scale()
+                        .fractional_scale()
+                        .total_cmp(&b_out.current_scale().fractional_scale())
+                })
         })
-    }) else {
+    else {
         // Panned entirely off every output: keep the last scale the client was
         // given rather than invent one for a window nobody can see.
         return;
