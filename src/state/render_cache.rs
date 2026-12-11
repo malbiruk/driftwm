@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use driftwm::canvas::CanvasBounds;
+use smithay::backend::renderer::element::Id;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::backend::renderer::gles::element::PixelShaderElement;
 use smithay::backend::renderer::gles::{GlesPixelProgram, GlesRenderer, GlesTexProgram};
@@ -84,6 +86,9 @@ pub struct RenderCache {
     /// [`crate::render::OutlineBufferKey`].
     pub cached_outlines:
         HashMap<String, HashMap<crate::render::OutlineBufferKey, MemoryRenderBuffer>>,
+    /// The canvas line's and the void's element ids, with the canvas rect they
+    /// were minted for. Shared by every output.
+    pub canvas_edge_ids: Option<(CanvasBounds, [Id; 8])>,
     /// Pass-through fragment shader cloned into each `BgChunkCache`.
     pub chunk_bg_shader: Option<GlesTexProgram>,
     pub cached_tile_chunks: HashMap<String, crate::render::BgChunkCache>,
@@ -123,6 +128,7 @@ impl RenderCache {
             wallpaper_shader: None,
             cached_error_bar: HashMap::new(),
             cached_outlines: HashMap::new(),
+            canvas_edge_ids: None,
             chunk_bg_shader: None,
             cached_tile_chunks: HashMap::new(),
             cached_shader_chunks: HashMap::new(),

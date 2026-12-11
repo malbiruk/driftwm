@@ -218,6 +218,8 @@ pub(super) struct SessionFileConfig {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct CanvasFileConfig {
     pub size: Option<CanvasSizeFile>,
+    pub void: Option<bool>,
+    pub outline: OutputOutlineConfig,
 }
 
 /// `[canvas] size`: a width and a height, or the name of an extent.

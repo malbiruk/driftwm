@@ -1,0 +1,676 @@
+//! The line along a canvas's border and the void beyond it, drawn by a real
+//! GL context through `compose_frame`.
+//!
+//! `#[ignore]`d like the other GL scenarios; each takes [`gl::lock`] first.
+
+use std::path::{Path, PathBuf};
+
+use image::{Rgba, RgbaImage};
+use smithay::backend::renderer::Color32F;
+use smithay::backend::renderer::element::{Element, Id};
+use smithay::output::Output;
+use smithay::utils::{Physical, Point, Scale, Size};
+
+use driftwm::canvas::CanvasBounds;
+use driftwm::config::CanvasSize;
+
+use crate::render::OutputRenderElements;
+
+use super::blur_pixels::{install_with_blur, uninstall_with_blur};
+use super::real::TempDir;
+use super::render_pixels::solid_bgra;
+use super::{Fixture, config, gl, map_window_shm, park_view, tick_until_settled, window_by_app_id};
+
+/// Nothing behind the canvas, so a pixel the void and the line leave alone
+/// reads clear.
+const TOML: &str = "[background]\n\
+    type = \"none\"\n\
+    \n\
+    [decorations]\n\
+    shadow = false\n\
+    \n\
+    [zoom]\n\
+    max = 2\n";
+
+const CORNER_CANVAS: &str = "[canvas]\nsize = [400, 300]\n";
+
+/// The default line, half-transparent white, over the void and over nothing.
+const LINE_OVER_VOID: [u8; 4] = [128, 128, 128, 255];
+const LINE_OVER_CLEAR: [u8; 4] = [128, 128, 128, 128];
+const VOID: [u8; 4] = [0, 0, 0, 255];
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+const WINDOW_RGBA: [u8; 4] = [255, 0, 0, 255];
+
+/// A fixture with a renderer and one output of `physical` px at `scale`.
+/// `None` when this machine has no EGL.
+fn scene(toml: &str, physical: (u16, u16), scale: f64) -> Option<(Fixture, Output)> {
+    let renderer = gl::surfaceless_renderer("canvas edge")?;
+    let mut f = Fixture::with_config(config(toml));
+    f.skip_baseline_check();
+    let output = f.add_output_scaled(1, physical, scale);
+    gl::install(&mut f, renderer);
+    Some((f, output))
+}
+
+fn teardown(mut f: Fixture, output: &Output) {
+    f.state().render.remove_output(&output.name());
+    gl::uninstall(&mut f);
+}
+
+fn view(f: &mut Fixture, camera: (f64, f64), zoom: f64) {
+    park_view(f, Point::from(camera), zoom);
+    f.state().update_output_from_camera();
+}
+
+/// The camera that puts the canvas point `at` on the centre of an output
+/// `logical` px wide and high.
+fn centred_on(at: (f64, f64), logical: (f64, f64), zoom: f64) -> (f64, f64) {
+    (at.0 - logical.0 / 2.0 / zoom, at.1 - logical.1 / 2.0 / zoom)
+}
+
+fn compose(f: &mut Fixture, output: &Output) -> Vec<OutputRenderElements> {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let elements = crate::render::compose_frame(f.state(), backend.renderer(), output, Vec::new());
+    f.state().backend = Some(backend);
+    elements
+}
+
+fn frame(f: &mut Fixture, output: &Output) -> RgbaImage {
+    let mut backend = f.state().backend.take().expect("renderer installed");
+    let size = output.current_mode().unwrap().size;
+    let scale = output.current_scale().fractional_scale();
+    let bytes = {
+        let renderer = backend.renderer();
+        let elements = crate::render::compose_frame(f.state(), renderer, output, Vec::new());
+        let refs: Vec<&OutputRenderElements> = elements.iter().collect();
+        crate::render::render_elements_to_rgba(
+            renderer,
+            Size::<i32, Physical>::from((size.w, size.h)),
+            Scale::from(scale),
+            &refs,
+        )
+    };
+    f.state().backend = Some(backend);
+    RgbaImage::from_raw(size.w as u32, size.h as u32, bytes.unwrap()).unwrap()
+}
+
+/// The ids of a frame's line elements and of its void elements, in order.
+fn edge_ids(f: &mut Fixture, output: &Output) -> (Vec<Id>, Vec<Id>) {
+    let (mut line, mut void) = (Vec::new(), Vec::new());
+    for element in compose(f, output) {
+        if let OutputRenderElements::Solid(solid) = element {
+            if solid.color() == Color32F::BLACK {
+                void.push(solid.id().clone());
+            } else {
+                line.push(solid.id().clone());
+            }
+        }
+    }
+    (line, void)
+}
+
+fn solid_count(elements: &[OutputRenderElements]) -> usize {
+    elements
+        .iter()
+        .filter(|e| matches!(e, OutputRenderElements::Solid(_)))
+        .count()
+}
+
+/// What a pixel shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Px {
+    Void,
+    Line,
+    Clear,
+    Window,
+    Other(Rgba<u8>),
+}
+
+fn near(p: Rgba<u8>, want: [u8; 4]) -> bool {
+    p.0.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1)
+}
+
+fn classify(p: Rgba<u8>, line: [u8; 4]) -> Px {
+    if p.0 == VOID {
+        Px::Void
+    } else if p.0 == CLEAR {
+        Px::Clear
+    } else if near(p, line) {
+        Px::Line
+    } else if p.0 == WINDOW_RGBA {
+        Px::Window
+    } else {
+        Px::Other(p)
+    }
+}
+
+/// Runs of one kind of pixel along `points`, with their lengths.
+fn runs(
+    img: &RgbaImage,
+    points: impl Iterator<Item = (u32, u32)>,
+    line: [u8; 4],
+) -> Vec<(Px, usize)> {
+    let mut runs: Vec<(Px, usize)> = Vec::new();
+    for (x, y) in points {
+        let px = classify(*img.get_pixel(x, y), line);
+        match runs.last_mut() {
+            Some((kind, n)) if *kind == px => *n += 1,
+            _ => runs.push((px, 1)),
+        }
+    }
+    runs
+}
+
+fn row(img: &RgbaImage, y: u32, line: [u8; 4]) -> Vec<(Px, usize)> {
+    runs(img, (0..img.width()).map(|x| (x, y)), line)
+}
+
+fn column(img: &RgbaImage, x: u32, line: [u8; 4]) -> Vec<(Px, usize)> {
+    runs(img, (0..img.height()).map(|y| (x, y)), line)
+}
+
+/// The line's width in device px at the default thickness of 1.
+fn line_px(scale: f64) -> usize {
+    scale.round().max(1.0) as usize
+}
+
+/// From the void into the canvas, and out again if the far edge shows: the
+/// line between them, `t` px wide, and nothing else.
+fn assert_void_line_canvas(scan: &[(Px, usize)], t: usize, what: &str) {
+    let kinds: Vec<Px> = scan.iter().map(|r| r.0).collect();
+    assert!(
+        kinds == [Px::Void, Px::Line, Px::Clear]
+            || kinds == [Px::Void, Px::Line, Px::Clear, Px::Line, Px::Void],
+        "{what}: {scan:?}"
+    );
+    assert_eq!(scan[1].1, t, "{what}: the near line, {scan:?}");
+    if kinds.len() == 5 {
+        assert_eq!(scan[3].1, t, "{what}: the far line, {scan:?}");
+    }
+}
+
+/// With the canvas's top-left corner at the output's centre: the void is
+/// black, the line is the half-white blend over it, its corner blended once,
+/// and the canvas is left as it was.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_line_lies_between_the_void_and_the_canvas_at_every_zoom_and_scale() {
+    let _gl = gl::lock();
+    for scale in [1.0, 1.5, 2.0] {
+        let Some((mut f, output)) = scene(&format!("{TOML}{CORNER_CANVAS}"), (800, 600), scale)
+        else {
+            return;
+        };
+        let t = line_px(scale);
+        for zoom in [0.5, 1.0, 1.5] {
+            let what = format!("scale {scale}, zoom {zoom}");
+            let logical = (800.0 / scale, 600.0 / scale);
+            view(&mut f, centred_on((-200.0, -150.0), logical, zoom), zoom);
+            let img = frame(&mut f, &output);
+
+            // The canvas reaches at least 150 device px right of and below
+            // the centre.
+            let across = row(&img, 320, LINE_OVER_VOID);
+            assert_void_line_canvas(&across, t, &format!("{what}, row 320"));
+            let down = column(&img, 420, LINE_OVER_VOID);
+            assert_void_line_canvas(&down, t, &format!("{what}, column 420"));
+
+            let left = (across[0].1 + t) as u32;
+            let top = (down[0].1 + t) as u32;
+            for x in left - t as u32..left {
+                for y in top - t as u32..top {
+                    assert_eq!(
+                        classify(*img.get_pixel(x, y), LINE_OVER_VOID),
+                        Px::Line,
+                        "{what}: the corner at ({x}, {y}) is blended once"
+                    );
+                }
+            }
+        }
+        teardown(f, &output);
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn without_the_void_the_line_blends_over_the_background_and_its_corner_once() {
+    let _gl = gl::lock();
+    let toml = format!("{TOML}{CORNER_CANVAS}void = false\n");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    view(&mut f, (-600.0, -450.0), 1.0);
+
+    let (line, void) = edge_ids(&mut f, &output);
+    assert_eq!((line.len(), void.len()), (2, 0), "the line and no void");
+    let img = frame(&mut f, &output);
+    let line = Px::Line;
+    let clear = Px::Clear;
+    assert_eq!(
+        row(&img, 320, LINE_OVER_CLEAR),
+        [(clear, 399), (line, 1), (clear, 400)]
+    );
+    assert_eq!(
+        column(&img, 420, LINE_OVER_CLEAR),
+        [(clear, 299), (line, 1), (clear, 300)]
+    );
+    assert_eq!(
+        classify(*img.get_pixel(399, 299), LINE_OVER_CLEAR),
+        line,
+        "the corner is blended once"
+    );
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn at_thickness_zero_the_void_meets_the_canvas() {
+    let _gl = gl::lock();
+    let toml = format!("{TOML}{CORNER_CANVAS}\n[canvas.outline]\nthickness = 0\n");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    view(&mut f, (-600.0, -450.0), 1.0);
+
+    let (line, void) = edge_ids(&mut f, &output);
+    assert_eq!((line.len(), void.len()), (0, 2), "the void and no line");
+    let img = frame(&mut f, &output);
+    assert_eq!(
+        row(&img, 320, LINE_OVER_VOID),
+        [(Px::Void, 400), (Px::Clear, 400)]
+    );
+    assert_eq!(
+        column(&img, 420, LINE_OVER_VOID),
+        [(Px::Void, 300), (Px::Clear, 300)]
+    );
+
+    teardown(f, &output);
+}
+
+/// A window exactly the canvas's size, placed on it by hand: from its middle
+/// outward every way, the window gives way to the line and the line to the
+/// void, with no background between.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_flush_with_the_canvas_edge_meets_the_line_with_no_gap() {
+    let _gl = gl::lock();
+    for scale in [1.0, 2.0] {
+        let physical = ((800.0 * scale) as u16, (600.0 * scale) as u16);
+        let toml = format!("{TOML}[canvas]\nsize = [300, 200]\n");
+        let Some((mut f, output)) = scene(&toml, physical, scale) else {
+            return;
+        };
+        let client = f.add_client();
+        let texels = ((300.0 * scale) as i32, (200.0 * scale) as i32);
+        let red = solid_bgra(texels.0, texels.1, [0, 0, 255, 255], false);
+        map_window_shm(&mut f, client, "flush", (300, 200), texels, &red);
+        let window = window_by_app_id(&mut f, "flush").unwrap();
+        f.state().map_window(window, (-150, -100), false);
+        tick_until_settled(&mut f);
+
+        let t = line_px(scale);
+        let (w, h) = (u32::from(physical.0), u32::from(physical.1));
+        let (cx, cy) = (w / 2, h / 2);
+        for zoom in [0.5, 1.0, 1.5] {
+            view(&mut f, centred_on((0.0, 0.0), (800.0, 600.0), zoom), zoom);
+            let img = frame(&mut f, &output);
+            for (side, scan) in [
+                (
+                    "left",
+                    runs(&img, (0..=cx).rev().map(|x| (x, cy)), LINE_OVER_VOID),
+                ),
+                (
+                    "right",
+                    runs(&img, (cx..w).map(|x| (x, cy)), LINE_OVER_VOID),
+                ),
+                (
+                    "top",
+                    runs(&img, (0..=cy).rev().map(|y| (cx, y)), LINE_OVER_VOID),
+                ),
+                (
+                    "bottom",
+                    runs(&img, (cy..h).map(|y| (cx, y)), LINE_OVER_VOID),
+                ),
+            ] {
+                let kinds: Vec<Px> = scan.iter().map(|r| r.0).collect();
+                assert_eq!(
+                    kinds,
+                    [Px::Window, Px::Line, Px::Void],
+                    "scale {scale}, zoom {zoom}, {side}: {scan:?}"
+                );
+                assert_eq!(
+                    scan[1].1, t,
+                    "scale {scale}, zoom {zoom}, {side}: the line, {scan:?}"
+                );
+            }
+        }
+        teardown(f, &output);
+    }
+}
+
+/// At the right edge of a canvas of 9e15 the frame is the one a canvas with
+/// its right edge near the origin makes, the line on the column the edge
+/// lands on.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn at_the_edge_of_a_canvas_of_9e15_the_edge_is_drawn_where_it_lands() {
+    let _gl = gl::lock();
+    let mut frames = Vec::new();
+    for (size, camera) in [
+        ("[9e15, 9e15]", (4.5e15 - 400.0, -300.0)),
+        ("[400, 3000]", (200.0 - 400.0, -300.0)),
+    ] {
+        let toml = format!("{TOML}[canvas]\nsize = {size}\n");
+        let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+            return;
+        };
+        view(&mut f, camera, 1.0);
+        frames.push(frame(&mut f, &output));
+        teardown(f, &output);
+    }
+    let (far, near) = (&frames[0], &frames[1]);
+    assert_eq!(
+        row(far, 300, LINE_OVER_VOID),
+        [(Px::Clear, 400), (Px::Line, 1), (Px::Void, 399)]
+    );
+    assert!(far == near, "the far frame is the near one");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_wholly_off_the_output_draws_nothing_from_inside_and_all_void_from_outside() {
+    let _gl = gl::lock();
+    let toml = format!("{TOML}[canvas]\nsize = [1000, 1000]\n");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+
+    view(&mut f, (-400.0, -300.0), 1.0);
+    assert_eq!(solid_count(&compose(&mut f, &output)), 0, "inside");
+    let img = frame(&mut f, &output);
+    assert!(img.pixels().all(|p| p.0 == CLEAR), "inside: nothing drawn");
+
+    view(&mut f, (2000.0, 0.0), 1.0);
+    let (line, _) = edge_ids(&mut f, &output);
+    assert!(line.is_empty(), "outside: no line");
+    let img = frame(&mut f, &output);
+    assert!(img.pixels().all(|p| p.0 == VOID), "outside: all void");
+
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_fullscreen_window_that_conceals_the_canvas_has_no_line_or_void_under_it() {
+    let _gl = gl::lock();
+    // Small enough that the void shows from any view.
+    let toml = format!("{TOML}[canvas]\nsize = [100, 100]\n");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    assert!(
+        solid_count(&compose(&mut f, &output)) > 0,
+        "test setup: the void shows before the fullscreen"
+    );
+
+    let client = f.add_client();
+    let opaque = solid_bgra(800, 600, [0x60, 0x60, 0x60, 0xff], false);
+    let window = map_window_shm(&mut f, client, "fs", (800, 600), (800, 600), &opaque);
+    f.client(client).window(&window).set_fullscreen(None);
+    f.double_roundtrip(client);
+    // A fullscreen window that paints nothing conceals no canvas, so it paints
+    // again at its fullscreen size.
+    let w = f.client(client).window(&window);
+    w.set_size(800, 600);
+    w.attach_shm_buffer((800, 600), &opaque);
+    w.ack_last_and_commit();
+    f.double_roundtrip(client);
+    tick_until_settled(&mut f);
+    assert!(
+        f.state().fullscreen_conceals_canvas(&output),
+        "test setup: the canvas is concealed"
+    );
+
+    assert_eq!(solid_count(&compose(&mut f, &output)), 0);
+
+    teardown(f, &output);
+}
+
+/// A still rect keeps its ids however the camera moves, so smithay damages
+/// only what moved. A rect that changes, by any route, gets new ones, and so
+/// does a reload that changes only the line's colour.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_ids_stay_with_a_still_rect_and_change_with_the_rect_or_a_reload() {
+    let _gl = gl::lock();
+    let toml = format!("{TOML}{CORNER_CANVAS}");
+    let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
+        return;
+    };
+    let disjoint = |a: &(Vec<Id>, Vec<Id>), b: &(Vec<Id>, Vec<Id>)| {
+        let b: Vec<&Id> = b.0.iter().chain(&b.1).collect();
+        a.0.iter().chain(&a.1).all(|id| !b.contains(&id))
+    };
+
+    view(&mut f, (-600.0, -450.0), 1.0);
+    let first = edge_ids(&mut f, &output);
+    assert_eq!((first.0.len(), first.1.len()), (2, 2), "test setup");
+    view(&mut f, (-613.0, -457.5), 1.0);
+    assert_eq!(edge_ids(&mut f, &output), first, "a panned camera");
+    view(&mut f, (-613.0, -457.5), 1.25);
+    assert_eq!(edge_ids(&mut f, &output), first, "a zoomed camera");
+
+    f.state().config.canvas_size = CanvasSize::Fixed(CanvasBounds::fixed(402.0, 300.0));
+    let moved = edge_ids(&mut f, &output);
+    assert!(
+        disjoint(&moved, &first),
+        "the rect moved: {moved:?} {first:?}"
+    );
+
+    f.state()
+        .reload_config_from_contents(&format!("{TOML}[canvas]\nsize = [500, 300]\n"));
+    let reloaded = edge_ids(&mut f, &output);
+    assert!(disjoint(&reloaded, &moved), "a reload that moved the rect");
+
+    f.state().reload_config_from_contents(&format!(
+        "{TOML}[canvas]\nsize = [500, 300]\n\n[canvas.outline]\ncolor = \"#ff0000\"\n"
+    ));
+    let recoloured = edge_ids(&mut f, &output);
+    assert!(
+        disjoint(&recoloured, &reloaded),
+        "a reload that recoloured the line"
+    );
+
+    teardown(f, &output);
+}
+
+/// Front to back: the canvas line, other monitors' outlines, the void, the
+/// background. The line red, the outline green, the background white.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_line_draws_over_monitor_outlines_which_draw_over_the_void_over_the_background() {
+    let _gl = gl::lock();
+    let Some(renderer) = gl::surfaceless_renderer("canvas edge order") else {
+        return;
+    };
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let mut f = Fixture::with_config(config(&format!(
+        "[background]\ntype = \"shader\"\npath = \"{}\"\n\n\
+         [canvas]\nsize = [400, 300]\n\n\
+         [canvas.outline]\ncolor = \"#ff0000\"\nopacity = 1.0\n\n\
+         [output.outline]\ncolor = \"#00ff00\"\nopacity = 1.0\n",
+        white.display()
+    )));
+    f.skip_baseline_check();
+    let output = f.add_output(1, (800, 600));
+    let other = f.add_output(2, (800, 600));
+    gl::install(&mut f, renderer);
+    // On this output the canvas's top-left corner is at (400, 300) and its
+    // top line on row 299; the other output's view is outlined from about
+    // (-100, 50), its right edge near column 700.
+    for (on, camera) in [(&output, (-600.0, -450.0)), (&other, (-700.0, -400.0))] {
+        let mut os = crate::state::output_state(on);
+        os.camera = Point::from(camera);
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+    }
+
+    let img = frame(&mut f, &output);
+    assert_eq!(
+        img.get_pixel(100, 100).0,
+        VOID,
+        "the void covers the background"
+    );
+    assert_eq!(
+        img.get_pixel(600, 450).0,
+        [255, 255, 255, 255],
+        "test setup: the background shows inside the canvas"
+    );
+    let green = [0, 255, 0, 255];
+    assert_eq!(
+        img.get_pixel(100, 50).0,
+        green,
+        "the outline draws over the void"
+    );
+    let outline_column = (450..800)
+        .find(|&x| img.get_pixel(x, 200).0 == green)
+        .expect("test setup: the outline's right edge crosses row 200");
+    assert_eq!(
+        img.get_pixel(outline_column, 299).0,
+        [255, 0, 0, 255],
+        "the line draws over the outline where they cross"
+    );
+
+    f.state().render.remove_output(&other.name());
+    teardown(f, &output);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn with_no_size_configured_a_frame_has_no_line_and_no_void() {
+    let _gl = gl::lock();
+    for toml in [
+        "",
+        "[canvas]\nvoid = true\n\n[canvas.outline]\nthickness = 4\nopacity = 1.0\n",
+    ] {
+        let Some((mut f, output)) = scene(toml, (800, 600), 1.0) else {
+            return;
+        };
+        assert_eq!(solid_count(&compose(&mut f, &output)), 0, "{toml:?}");
+        teardown(f, &output);
+    }
+}
+
+/// Frost over a white canvas, with the frosted window's rule.
+fn frost_toml(white: &Path, size: &str) -> String {
+    format!(
+        "[background]\n\
+         type = \"shader\"\n\
+         path = \"{}\"\n\
+         \n\
+         [effects]\n\
+         blur_radius = 5\n\
+         blur_strength = 1.5\n\
+         animate_blur_fps = 0\n\
+         \n\
+         [decorations]\n\
+         border_width = 0\n\
+         corner_radius = 0\n\
+         shadow = false\n\
+         \n\
+         [canvas]\n\
+         size = {size}\n\
+         \n\
+         [[window_rules]]\n\
+         app_id = \"frosted\"\n\
+         blur = true\n",
+        white.display()
+    )
+}
+
+/// A white background shader in `dir`.
+fn white_shader(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("white.glsl");
+    std::fs::write(
+        &path,
+        "precision highp float;\n\
+         varying vec2 v_coords;\n\
+         void main() {\n\
+         \x20   gl_FragColor = vec4(1.0);\n\
+         }\n",
+    )
+    .unwrap();
+    path
+}
+
+/// A frosted window spanning canvas x 0 to 300, from device column 250 to
+/// 550, under a canvas `size` whose right edge crosses it.
+fn frost_scene(white: &Path, size: &str) -> Option<(Fixture, Output)> {
+    let renderer = gl::surfaceless_renderer("canvas edge frost")?;
+    let mut f = Fixture::with_config(config(&frost_toml(white, size)));
+    f.skip_baseline_check();
+    let output = f.add_output(1, (800, 600));
+    install_with_blur(&mut f, renderer);
+    let client = f.add_client();
+    let ghost = solid_bgra(300, 200, [0, 0, 0, 1], false);
+    map_window_shm(&mut f, client, "frosted", (300, 200), (300, 200), &ghost);
+    let window = window_by_app_id(&mut f, "frosted").unwrap();
+    f.state().map_window(window, (0, -100), false);
+    tick_until_settled(&mut f);
+    view(&mut f, (-250.0, -300.0), 1.0);
+    Some((f, output))
+}
+
+/// The rect moving under a still camera refreshes the frost behind a window
+/// near the border: by a reload, and by the rect changing on its own, as a
+/// rect drawn from the windows will.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_frost_near_the_border_follows_the_rect_under_a_still_camera() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let white = white_shader(&temp);
+    let Some((mut wide_scene, wide_output)) = frost_scene(&white, "[400, 2000]") else {
+        return;
+    };
+    let wide = frame(&mut wide_scene, &wide_output);
+    uninstall_with_blur(&mut wide_scene, &wide_output);
+
+    let red = |img: &RgbaImage, x: u32| i32::from(img.get_pixel(x, 300)[0]);
+    // The edge is at device column 450. Just inside it the frost darkens with
+    // the void it blurs in; well inside it sees only the white canvas.
+    assert!(
+        red(&wide, 440) + 30 < red(&wide, 260),
+        "the frost blurs in the void, got {} beside the edge and {} inside",
+        red(&wide, 440),
+        red(&wide, 260)
+    );
+
+    let Some((mut f, output)) = frost_scene(&white, "[300, 2000]") else {
+        return;
+    };
+    let narrow = frame(&mut f, &output);
+    assert_ne!(
+        narrow.get_pixel(425, 300),
+        wide.get_pixel(425, 300),
+        "test setup: the two edges frost column 425 differently"
+    );
+
+    f.state().config.canvas_size = CanvasSize::Fixed(CanvasBounds::fixed(400.0, 2000.0));
+    assert!(
+        frame(&mut f, &output) == wide,
+        "the rect changed on its own"
+    );
+
+    f.state()
+        .reload_config_from_contents(&frost_toml(&white, "[300, 2000]"));
+    assert!(
+        frame(&mut f, &output) == narrow,
+        "a reload changed the rect"
+    );
+
+    uninstall_with_blur(&mut f, &output);
+}

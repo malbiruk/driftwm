@@ -316,6 +316,9 @@ pub struct Config {
     /// output's view starts centered on.
     pub home: Point<f64, Logical>,
     pub canvas_size: CanvasSize,
+    /// Black beyond the border of a canvas with a size.
+    pub canvas_void: bool,
+    pub canvas_outline: OutputOutlineSettings,
     /// The bookmark registry seed: named canvas points (Y-up, window-center
     /// convention) that populate `DriftWm::bookmarks` at startup. This is a
     /// seed only — the live registry is the source of truth once running.
@@ -1377,6 +1380,7 @@ impl Config {
             ),
             output_outline: parse_output_outline(
                 raw.output.outline.unwrap_or_default(),
+                "output.outline",
                 &mut errors,
             ),
             nav_anchors: raw
@@ -1405,6 +1409,8 @@ impl Config {
                 .collect(),
             home,
             canvas_size,
+            canvas_void: raw.canvas.void.unwrap_or(true),
+            canvas_outline: parse_output_outline(raw.canvas.outline, "canvas.outline", &mut errors),
             navigation_bookmarks,
             autostart: raw.autostart.unwrap_or_default(),
             env: raw.env,

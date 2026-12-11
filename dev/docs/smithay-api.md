@@ -240,6 +240,34 @@ let elem = MemoryRenderBufferRenderElement::from_buffer(
 )?;
 ```
 
+### SolidColorRenderElement
+Source: `src/backend/renderer/element/solid.rs` (rev `0eee9828`)
+```rust
+let elem = SolidColorRenderElement::new(
+    id,                    // impl Into<Id>; Id::new() mints one
+    geometry,              // Rectangle<i32, Physical>: device px, no scale applied
+    commit,                // impl Into<CommitCounter>
+    color,                 // impl Into<Color32F>: drawn AS GIVEN, so premultiply it
+    Kind::Unspecified,
+);
+```
+- No buffer, no texture, any renderer: `draw` is `frame.draw_solid(dst, damage,
+  color)`, which GLES blends with `ONE, ONE_MINUS_SRC_ALPHA`, hence premultiplied.
+  `from_buffer(&SolidColorBuffer, loc, scale, alpha, kind)` multiplies every
+  channel by `alpha`; `new` does not touch the colour.
+- Opaque region: the whole rect when `color.is_opaque()` (`a == 1.0`), else
+  none. `alpha()` is `color.a()`; `underlying_storage` is
+  `UnderlyingStorage::SolidColor(color)`.
+- The damage tracker (`damage/mod.rs`, `ElementInstanceState::matches`) compares
+  an element's src, geometry, transform, alpha, z-index and
+  `is_framebuffer_effect` with the last frame's, and its commit through
+  `damage_since` (the default damages the whole geometry when the commit
+  differs). It never compares the colour: recoloured under a kept id and commit
+  at the same alpha, nothing repaints, so mint a new id (or bump the commit).
+  Moved under a kept id, the old and the new geometry are damaged by themselves.
+- `Color32F`: `new(r, g, b, a)`, `BLACK`, `TRANSPARENT`, `From<[f32; 4]>`,
+  `Mul<f32>` (every channel).
+
 ### render_output (space version)
 Source: `src/desktop/space/mod.rs`
 ```rust

@@ -1414,7 +1414,7 @@ impl DecorationConfig {
     pub const RESIZE_BORDER_WIDTH: i32 = 8;
 }
 
-/// Settings for drawing outlines of other monitors' viewports.
+/// Settings for a line: other monitors' viewports, or the canvas's border.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutputOutlineSettings {
     pub color: [u8; 4],

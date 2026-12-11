@@ -462,6 +462,32 @@ Default: `"infinite"`
 
 "infinite", [width, height] around the canvas origin, or "windows"
 
+### `void`
+
+Default: `true`
+
+black beyond the border; false = the background continues
+
+## `[canvas.outline]`
+
+The line along the canvas's border, drawn once a size is set.
+
+### `color`
+
+Default: `"#ffffff"`
+
+### `thickness`
+
+Default: `1`
+
+screen pixels at every zoom; 0 = no line
+
+### `opacity`
+
+Default: `0.5`
+
+0.0–1.0
+
 ## `[zoom]`
 
 ### `min`

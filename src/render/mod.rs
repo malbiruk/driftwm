@@ -1,5 +1,6 @@
 mod background;
 mod blur;
+mod canvas_edge;
 mod capture;
 mod capture_background;
 mod chrome;
@@ -56,6 +57,7 @@ pub(crate) use closing::max_texture_size;
 pub(crate) use suspended::ensure_label;
 
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
+use canvas_edge::build_canvas_edge_elements;
 use layers::{build_canvas_layer_elements, build_layer_elements};
 use window::{WindowPlacement, push_window};
 
@@ -1240,6 +1242,12 @@ pub fn compose_frame(
         build_output_outline_elements(state, renderer, output, camera, zoom, viewport_size)
     };
 
+    let (canvas_line_elements, canvas_void_elements) = if fullscreen_conceals {
+        (Vec::new(), Vec::new())
+    } else {
+        build_canvas_edge_elements(state, output, camera, zoom)
+    };
+
     let bg_elements: Vec<OutputRenderElements> = if fullscreen_conceals {
         vec![]
     } else if let Some(cache) = state.render.cached_shader_chunks.get_mut(&output.name()) {
@@ -1313,7 +1321,9 @@ pub fn compose_frame(
             + canvas_layer_elements.len()
             + zoomed_widgets.len()
             + bottom_elements.len()
+            + canvas_line_elements.len()
             + outline_elements.len()
+            + canvas_void_elements.len()
             + bg_elements.len()
             + background_layer_elements.len(),
     );
@@ -1321,7 +1331,9 @@ pub fn compose_frame(
     // Everything from bottom_elements down is scene background for the
     // shared animated blur (below all windows and widgets).
     let background_suffix = bottom_elements.len()
+        + canvas_line_elements.len()
         + outline_elements.len()
+        + canvas_void_elements.len()
         + bg_elements.len()
         + background_layer_elements.len();
     all_elements.extend(cursor_elements);
@@ -1333,7 +1345,9 @@ pub fn compose_frame(
     all_elements.extend(canvas_layer_elements);
     all_elements.extend(zoomed_widgets);
     all_elements.extend(bottom_elements);
+    all_elements.extend(canvas_line_elements);
     all_elements.extend(outline_elements);
+    all_elements.extend(canvas_void_elements);
     all_elements.extend(bg_elements);
     all_elements.extend(background_layer_elements);
     let background_start = all_elements.len() - background_suffix;

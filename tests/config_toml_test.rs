@@ -1,8 +1,8 @@
 use driftwm::canvas::{CAMERA_LIMIT, CanvasBounds, POSITION_LIMIT};
 use driftwm::config::{
     Action, BTN_RIGHT, BackgroundKind, BindingContext, CanvasSize, Config, ContinuousAction,
-    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, RestoreWindows, ThresholdAction,
-    ZoomMin,
+    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, OutputOutlineSettings,
+    RestoreWindows, ThresholdAction, ZoomMin,
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
@@ -1196,6 +1196,75 @@ fn toml_home_inside_or_on_the_edge_of_a_canvas_or_with_no_fixed_size_says_nothin
     ] {
         let (_, warnings) = home_and_canvas_toml(home, size);
         assert!(warnings.is_empty(), "{home} in {size}: got {warnings:?}");
+    }
+}
+
+#[test]
+fn toml_canvas_void_and_outline_default_to_black_and_a_half_white_line() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert!(config.canvas_void);
+    assert_eq!(
+        config.canvas_outline,
+        OutputOutlineSettings {
+            color: [0xFF, 0xFF, 0xFF, 0xFF],
+            thickness: 1,
+            opacity: 0.5,
+        }
+    );
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+/// Read whatever the size, and dormant without a warning while it is infinite.
+#[test]
+fn toml_canvas_void_and_outline_keys_are_read_without_warning() {
+    for size in ["", "size = \"infinite\"\n", "size = [4000, 3000]\n"] {
+        let (config, warnings) = Config::from_toml_collect(&format!(
+            "[canvas]\n{size}void = false\n\n[canvas.outline]\ncolor = \"#ff000080\"\n\
+             thickness = 3\nopacity = 0.25\n"
+        ))
+        .unwrap();
+        assert!(!config.canvas_void, "{size}");
+        assert_eq!(
+            config.canvas_outline,
+            OutputOutlineSettings {
+                color: [0xFF, 0x00, 0x00, 0x80],
+                thickness: 3,
+                opacity: 0.25,
+            },
+            "{size}"
+        );
+        assert!(warnings.is_empty(), "{size}: got {warnings:?}");
+    }
+}
+
+/// The two tables share a parser, and each warning names the table it came
+/// from.
+#[test]
+fn toml_outline_warnings_name_their_own_table() {
+    for (section, other) in [
+        ("canvas.outline", "output.outline"),
+        ("output.outline", "canvas.outline"),
+    ] {
+        for (key, value) in [
+            ("color", "\"white\""),
+            ("thickness", "-1"),
+            ("opacity", "2.0"),
+        ] {
+            let (config, warnings) =
+                Config::from_toml_collect(&format!("[{section}]\n{key} = {value}\n")).unwrap();
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].contains(section)
+                    && !warnings[0].contains(other),
+                "[{section}] {key} = {value}: got {warnings:?}"
+            );
+            let untouched = if other == "canvas.outline" {
+                &config.canvas_outline
+            } else {
+                &config.output_outline
+            };
+            assert_eq!(*untouched, OutputOutlineSettings::default(), "[{other}]");
+        }
     }
 }
 

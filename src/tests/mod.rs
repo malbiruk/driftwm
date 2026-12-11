@@ -27,6 +27,7 @@ mod bookmarks;
 mod button_actions;
 mod camera_animation;
 mod camera_zoom_ipc;
+mod canvas_edge_pixels;
 mod canvas_state;
 mod capture_pixels;
 mod chrome_pixels;

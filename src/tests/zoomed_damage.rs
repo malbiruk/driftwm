@@ -791,3 +791,40 @@ fn a_rounded_window_with_overlapping_opaque_rects_moving_over_another_leaves_no_
     };
     assert_moving_window_matches_full_redraws(&mut scene);
 }
+
+/// [`ROUNDED`] with a canvas of `size` and a line of `color`.
+fn bordered(size: &str, color: &str) -> String {
+    format!("{ROUNDED}\n[canvas]\nsize = {size}\n\n[canvas.outline]\ncolor = \"{color}\"\n")
+}
+
+fn reload(scene: &mut Scene, toml: &str) {
+    scene.f.state().reload_config_from_contents(toml);
+    // The headless fixture has no backend to drain a queued mode intent.
+    scene.f.state().pending_mode_changes.clear();
+}
+
+/// The void and the line move with the camera and with the rect, and a
+/// recoloured line repaints, with no stale pixels left behind.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_void_and_the_line_leave_no_stale_pixels_as_the_camera_and_the_rect_move() {
+    let _gl = gl::lock();
+    let Some(mut scene) = Scene::new(&bordered("[1000, 600]", "#ffffff"), 1.0, Content::Opaque)
+    else {
+        return;
+    };
+    let first = scene.assert_frame_matches_a_full_redraw("the first frame");
+    assert_eq!(first.get_pixel(5, 5).0, [0, 0, 0, 255], "the void shows");
+
+    for (dx, dy) in [(37.0, 11.0), (-90.5, 23.25), (5.0, -61.0)] {
+        scene.f.state().with_output_state(|os| {
+            os.camera.x += dx;
+            os.camera.y += dy;
+        });
+        scene.assert_frame_matches_a_full_redraw(&format!("the camera moved by ({dx}, {dy})"));
+    }
+    reload(&mut scene, &bordered("[1200, 500]", "#ffffff"));
+    scene.assert_frame_matches_a_full_redraw("a reload moved the rect");
+    reload(&mut scene, &bordered("[1200, 500]", "#ff0000"));
+    scene.assert_frame_matches_a_full_redraw("a reload recoloured the line");
+}

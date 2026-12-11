@@ -228,8 +228,10 @@ pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
     }
 }
 
+/// `section` is the table's dotted name, which every warning carries.
 pub(super) fn parse_output_outline(
     raw: OutputOutlineConfig,
+    section: &str,
     errors: &mut Warnings,
 ) -> OutputOutlineSettings {
     let defaults = OutputOutlineSettings::default();
@@ -237,7 +239,7 @@ pub(super) fn parse_output_outline(
         Some(s) => parse_color(&s).unwrap_or_else(|| {
             collect_warn(
                 errors,
-                format!("config: invalid output outline color '{s}', using default"),
+                format!("config: invalid {section} color '{s}', using default"),
             );
             defaults.color
         }),
@@ -249,14 +251,14 @@ pub(super) fn parse_output_outline(
             raw.thickness.unwrap_or(defaults.thickness),
             0,
             i32::MAX,
-            "output.outline.thickness",
+            &format!("{section}.thickness"),
             errors,
         ),
         opacity: clamp_warn(
             raw.opacity.unwrap_or(defaults.opacity),
             0.0,
             1.0,
-            "output.outline.opacity",
+            &format!("{section}.opacity"),
             errors,
         ),
     }

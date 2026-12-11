@@ -136,6 +136,8 @@ impl DriftWm {
         // Outline strips bake the configured colour into their pixels, so a
         // colour edit must not keep sampling the old buffers.
         self.render.cached_outlines.clear();
+        // Kept ids would keep a recoloured canvas line looking as it was.
+        self.render.canvas_edge_ids = None;
 
         // Validate cursor theme before committing. XCURSOR_* reaches
         // children via child_env (rebuilt by `Config::from_raw`); cursor
