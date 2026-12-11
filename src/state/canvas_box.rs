@@ -3,8 +3,11 @@
 //! from the stage when it needs it; once per event-loop pass it is compared
 //! with the box last drawn and with the box views were last kept on.
 
+use std::cell::RefCell;
+
 use smithay::output::Output;
 use smithay::utils::{Logical, Rectangle, Size};
+use smithay::wayland::compositor::with_states;
 
 use driftwm::canvas::{CanvasBounds, CanvasLoc};
 use driftwm::config::CanvasSize;
@@ -13,7 +16,7 @@ use driftwm::window_ext::WindowExt;
 
 use super::fence::frame_of;
 use super::{DriftWm, StageWindow};
-use crate::grabs::TouchGestureGrab;
+use crate::grabs::{ResizeState, TouchGestureGrab};
 use crate::input::gestures::GestureState;
 
 /// What the event loop remembers of the windows' box between passes.
@@ -158,16 +161,26 @@ impl DriftWm {
     }
 }
 
-/// The size `element`'s stage position was written for. A fit, a resize or an
-/// exit writes the position at once and asks the client for the size, so until
-/// the client has committed after acking that size, the size asked for; then
-/// what it committed, which a terminal rounds down to whole cells. Pending
+/// The size `element`'s stage position was written for. A fit, a step resize
+/// or an exit writes the position at once and asks the client for the size, so
+/// until the client has committed after acking that size, the size asked for;
+/// then what it committed, which a terminal rounds down to whole cells. Pending
 /// configures cannot tell: smithay drops one at the ack, and a toolkit acks on
 /// receipt and draws on its next frame.
 fn placed_size(element: &StageWindow) -> Size<i32, Logical> {
     let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?))) else {
         return element.size();
     };
+    // A resize grab moves the window only as each size is committed.
+    let resize_grab = with_states(toplevel.wl_surface(), |states| {
+        states
+            .data_map
+            .get::<RefCell<ResizeState>>()
+            .is_some_and(|state| !matches!(*state.borrow(), ResizeState::Idle))
+    });
+    if resize_grab {
+        return window.geometry().size;
+    }
     let asked = super::configured_window_size(window);
     let answered = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
     if answered == Some(asked) {

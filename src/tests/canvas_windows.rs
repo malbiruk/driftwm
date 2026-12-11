@@ -17,8 +17,8 @@ use super::input_backend::{
     trackpad_pinch_update, trackpad_swipe,
 };
 use super::{
-    Fixture, MAX_TICKS, TICK, adopt_last_configure, config, map_top_panel, map_window,
-    server_surface, window_by_app_id,
+    Fixture, MAX_TICKS, TICK, ack_but_keep_size, adopt_last_configure, config, map_top_panel,
+    map_window, server_surface, window_by_app_id,
 };
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, WindowSelector};
@@ -1121,4 +1121,123 @@ fn a_box_shrinking_during_a_touchscreen_pinch_flies_the_view_only_after_it() {
         touch_up(f, 1);
         flew || in_flight(&output)
     });
+}
+
+/// `a` in the middle, `b` 400x300 at (3000, 1500), right of and below every
+/// other window, the view centred on it: `b` spans screen x 760 to 1160 and y
+/// 390 to 690, and the box's right and bottom edges are its own.
+fn b_far_right_and_below(f: &mut Fixture, output: &Output) -> (ClientId, WlSurface, StageWindow) {
+    window_at(f, "a", (400, 300), (-200, -150));
+    let (id, surface, b) = window_at(f, "b", (400, 300), (3000, 1500));
+    centre_on(f, output, (3200.0, 1650.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(f), [-200.0, -150.0, 3400.0, 1800.0], "test setup");
+    (id, surface, StageWindow::Client(b))
+}
+
+/// Run `op` and let a loop pass go by before `b`'s client answers what it was
+/// sent, then one after: the box's edge `edge` beside `b`'s frame's on each.
+fn step_answered_late(
+    f: &mut Fixture,
+    (id, surface): (ClientId, &WlSurface),
+    b: &StageWindow,
+    edge: usize,
+    op: impl FnOnce(&mut Fixture),
+) -> [(f64, f64); 2] {
+    let configures = f.client(id).window(surface).configures_received.len();
+    op(f);
+    f.pump(1);
+    let before = (canvas(f)[edge], frame(f, b)[edge]);
+    f.double_roundtrip(id);
+    let received = &f.client(id).window(surface).configures_received;
+    if received.len() > configures {
+        if received.last().unwrap().1.size == (0, 0) {
+            ack_but_keep_size(f, id, surface);
+        } else {
+            adopt_last_configure(f, id, surface);
+        }
+    }
+    f.pump(1);
+    [before, (canvas(f)[edge], frame(f, b)[edge])]
+}
+
+/// Alt+right-drag `b` from screen `from` through `path` and let go, its client
+/// answering every step a loop pass late.
+fn resize_answered_late(
+    f: &mut Fixture,
+    client: (ClientId, &WlSurface),
+    b: &StageWindow,
+    (from, path): ((f64, f64), &[(f64, f64)]),
+    edge: usize,
+) -> Vec<(f64, f64)> {
+    let mouse = FakeDevice::mouse();
+    let mut seen = Vec::new();
+    seen.extend(step_answered_late(f, client, b, edge, |f| {
+        key_press(f, KEY_LEFTALT);
+        pointer_to_screen(f, &mouse, pt(from.0, from.1));
+        press(f, &mouse, driftwm::config::BTN_RIGHT);
+    }));
+    for &(x, y) in path {
+        seen.extend(step_answered_late(f, client, b, edge, |f| {
+            pointer_to_screen(f, &mouse, pt(x, y));
+        }));
+    }
+    seen.extend(step_answered_late(f, client, b, edge, |f| {
+        release(f, &mouse, driftwm::config::BTN_RIGHT);
+        key_release(f, KEY_LEFTALT);
+    }));
+    seen
+}
+
+#[test]
+fn a_left_edge_drag_keeps_the_boxs_right_edge_on_the_windows_fixed_one() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = b_far_right_and_below(&mut f, &output);
+    let path = [(780.0, 540.0), (740.0, 540.0), (700.0, 540.0)];
+
+    let seen = resize_answered_late(&mut f, (id, &surface), &b, ((810.0, 540.0), &path), 2);
+
+    assert!(seen.iter().all(|&(edge, _)| edge == 3400.0), "{seen:?}");
+    assert_eq!(
+        frame(&mut f, &b),
+        [2890.0, 1500.0, 3400.0, 1800.0],
+        "grown 110 leftwards"
+    );
+    assert_eq!(canvas(&mut f)[2], 3400.0, "on the final frame");
+}
+
+#[test]
+fn a_top_edge_drag_keeps_the_boxs_bottom_edge_on_the_windows_fixed_one() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = b_far_right_and_below(&mut f, &output);
+    let path = [(960.0, 420.0), (960.0, 380.0), (960.0, 350.0)];
+
+    let seen = resize_answered_late(&mut f, (id, &surface), &b, ((960.0, 440.0), &path), 3);
+
+    assert!(seen.iter().all(|&(edge, _)| edge == 1800.0), "{seen:?}");
+    assert_eq!(
+        frame(&mut f, &b),
+        [3000.0, 1410.0, 3400.0, 1800.0],
+        "grown 90 upwards"
+    );
+    assert_eq!(canvas(&mut f)[3], 1800.0, "on the final frame");
+}
+
+/// The box's right edge is the frame last drawn on every pass: a size asked
+/// for and not yet drawn does not reach it.
+#[test]
+fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = b_far_right_and_below(&mut f, &output);
+    let path = [(1130.0, 540.0), (1170.0, 540.0), (1200.0, 540.0)];
+
+    let seen = resize_answered_late(&mut f, (id, &surface), &b, ((1110.0, 540.0), &path), 2);
+
+    assert!(seen.iter().all(|&(edge, drawn)| edge == drawn), "{seen:?}");
+    assert_eq!(
+        frame(&mut f, &b),
+        [3000.0, 1500.0, 3490.0, 1800.0],
+        "grown 90 rightwards"
+    );
+    assert_eq!(canvas(&mut f)[2], 3490.0, "on the final frame");
 }
