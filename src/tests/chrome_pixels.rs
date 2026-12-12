@@ -1942,6 +1942,110 @@ fn a_titled_window_starts_its_close_fade_from_its_live_frame_on_a_1_5x_output() 
     assert_close_fade_starts_from_the_live_frame("titled", 1.5);
 }
 
+/// Walking out from `centre` along its row and its column, past the frame's
+/// content and its ring: the first px past the ring is shadow, not blank.
+fn assert_ring_meets_its_shadow(frame: &RgbaImage, centre: (u32, u32), what: &str) {
+    let is_ring = |p: &Rgba<u8>| is_solid(p, FOCUSED_RGB) || is_solid(p, UNFOCUSED_RGB);
+    let (cx, cy) = (i64::from(centre.0), i64::from(centre.1));
+    for (side, step) in [
+        ("left", (-1, 0)),
+        ("right", (1, 0)),
+        ("top", (0, -1)),
+        ("bottom", (0, 1)),
+    ] {
+        let at = |i: i64| frame.get_pixel((cx + step.0 * i) as u32, (cy + step.1 * i) as u32);
+        let ring = (0..).find(|&i| is_ring(at(i))).unwrap();
+        let past = (ring..).find(|&i| !is_ring(at(i))).unwrap();
+        assert!(
+            is_shadow(at(past)),
+            "{what}, {side}: past the ring at {:?} is {:?}",
+            (cx + step.0 * past, cy + step.1 * past),
+            at(past)
+        );
+    }
+}
+
+/// Four windows with a 1 px ring at whole positions, their tops one px apart,
+/// on a `scale` output, under cameras a tenth of a px apart, at 100% and
+/// zoomed: on every side the ring meets its shadow. Then all four close, and
+/// the fades' first frame holds the same.
+fn assert_rings_meet_their_shadows(scale: f64) {
+    let _gl = gl::lock();
+    let toml = BASE.replace("border_width = 2", "border_width = 1");
+    let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
+    let at = |i: i32| (60 + 261 * i, 100 + i);
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let surfaces: Vec<_> = (0..4)
+            .map(|i| {
+                let app_id = format!("w{i}");
+                let t = texels(size, scale);
+                let surface = super::map_window_shm(f, id, &app_id, size, t, &pattern(t.0, t.1));
+                let window = window_by_app_id(f, &app_id).unwrap();
+                f.state().map_window(window, at(i), false);
+                surface
+            })
+            .collect();
+        mapped = Some((id, surfaces));
+    }) else {
+        return;
+    };
+    let (id, surfaces) = mapped.unwrap();
+    let centres = |camera: f64, zoom: f64| -> Vec<(u32, u32)> {
+        (0..4)
+            .map(|i| {
+                let (x, y) = at(i);
+                let on_screen =
+                    |v: i32, half: i32| ((f64::from(v + half) - camera) * zoom * scale) as u32;
+                (on_screen(x, BODY_SIZE.0 / 2), on_screen(y, BODY_SIZE.1 / 2))
+            })
+            .collect()
+    };
+    for zoom in [1.4, 1.0] {
+        for k in 0..10 {
+            let camera = f64::from(k) / 10.0;
+            scene.view((camera, camera), zoom);
+            let frame = scene.frame();
+            for (i, centre) in centres(camera, zoom).into_iter().enumerate() {
+                assert_ring_meets_its_shadow(
+                    &frame,
+                    centre,
+                    &format!("window {i} under camera {camera} at zoom {zoom}"),
+                );
+            }
+        }
+    }
+
+    scene.view((0.0, 0.0), 1.0);
+    scene.frame();
+    for surface in &surfaces {
+        scene.f.client(id).window(surface).destroy();
+        scene.f.roundtrip(id);
+    }
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        4,
+        "test setup bug: every window closes with a fade"
+    );
+    let frame = scene.frame();
+    for (i, centre) in centres(0.0, 1.0).into_iter().enumerate() {
+        assert_ring_meets_its_shadow(&frame, centre, &format!("window {i}'s close fade"));
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_25x_output() {
+    assert_rings_meet_their_shadows(1.25);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_5x_output() {
+    assert_rings_meet_their_shadows(1.5);
+}
+
 /// A client-decorated window whose 215 x 161 geometry sits 20 px inside its
 /// surface, as a client drawing its own shadow places it, at a 150% rest on a
 /// 1.5x output. Its client draws at the output's scale: the geometry

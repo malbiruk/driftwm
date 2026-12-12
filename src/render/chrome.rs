@@ -220,17 +220,13 @@ pub(super) fn push_border_and_shadow(
     let Some(shader) = render.shadow_shader.as_ref() else {
         return 0;
     };
-    let bw = chrome.border_width as f64;
-    let body: Rectangle<f64, Logical> = Rectangle::new(
-        (inner.loc.x - bw, inner.loc.y - bw).into(),
-        (inner.size.w + 2.0 * bw, inner.size.h + 2.0 * bw).into(),
-    );
     push_shadow_element(
         target,
         &mut render.shadow_cache,
         key,
         shader,
-        body,
+        inner,
+        chrome.border_width,
         outer_corner_radius(chrome.corner_radius as f32, chrome.border_width as f32),
         alpha,
         scale,

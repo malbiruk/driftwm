@@ -634,13 +634,10 @@ fn flatten(
             None => content_rect,
         };
         let shadow_element = chrome.shadow_shader.map(|shader| {
-            let bw = chrome.border_width as f64;
             shaders::bake_shadow_element(
                 shader,
-                Rectangle::new(
-                    (body.loc.x - bw, body.loc.y - bw).into(),
-                    (body.size.w + 2.0 * bw, body.size.h + 2.0 * bw).into(),
-                ),
+                body,
+                chrome.border_width,
                 shaders::outer_corner_radius(chrome.corner_radius[2], chrome.border_width as f32),
                 scale,
             )
