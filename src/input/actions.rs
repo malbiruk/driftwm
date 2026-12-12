@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 
-use crate::state::{DriftWm, HomeReturn, NavZoom, RevealPan, StageWindow};
+use crate::state::{DriftWm, HomeReturn, NavZoom, RevealPan, StageWindow, ZoomAnimationAnchor};
 use driftwm::canvas::{self, CanvasLoc};
 use driftwm::config::{Action, Direction, LayoutSwitch, Modifiers, SendEvents, TrackpadState};
 use driftwm::window_ext::WindowExt;
@@ -255,25 +255,49 @@ impl DriftWm {
             Action::ResizeToSnap(dir) => self.resize_to_snap_focused(dir),
             Action::PanViewport(dir) => {
                 self.user_moved_camera();
-                let Some(zoom) = self.with_output_state(|os| {
-                    os.zoom_target = None;
-                    os.zoom_animation_anchor = None;
-                    os.overview_return = None;
-                    os.zoom
-                }) else {
-                    return;
-                };
+                // Built on where the view is heading, so a flight in the air
+                // keeps its zoom and its destination, and repeated presses
+                // extend it instead of restarting from the frame in between.
+                let (from, zoom) = self.landing_view();
                 let step = self.config.pan_step / zoom;
                 let (ux, uy) = dir.to_unit_vec();
                 let delta: Point<f64, smithay::utils::Logical> =
                     Point::from((ux * step, uy * step));
-                // Repeated key actions extend the destination instead of
-                // restarting from the partially animated camera position.
-                let from = self.camera_target().unwrap_or_else(|| self.camera());
                 // Judged from the destination, so only the key's own step is
                 // ever cut, never where a navigation was going.
-                let target = self.hand_camera((from, zoom), from + delta, zoom);
-                self.set_camera_target(Some(target));
+                let shift = self.hand_camera((from, zoom), from + delta, zoom) - from;
+                let flight = self
+                    .with_output_state(|os| {
+                        os.overview_return = None;
+                        os.zoom_animation_anchor
+                    })
+                    .flatten();
+                match flight {
+                    // The zoom tick steers by the anchor alone and drops a
+                    // bare target, so the step rides on the anchor.
+                    Some(anchor) => {
+                        self.with_output_state(|os| {
+                            let moved = ZoomAnimationAnchor {
+                                canvas: anchor.canvas + shift,
+                                ..anchor
+                            };
+                            // Refused past f64, as `set_camera_target` refuses
+                            // a target: the flight would never land.
+                            if !canvas::is_finite_point(moved.canvas) {
+                                return;
+                            }
+                            // A wheel flight stays the wheel's own: the step
+                            // was judged from its landing.
+                            if let Some((wheel, wheel_zoom)) = os.wheel_zoom_flight
+                                && wheel == anchor
+                            {
+                                os.wheel_zoom_flight = Some((moved, wheel_zoom));
+                            }
+                            os.zoom_animation_anchor = Some(moved);
+                        });
+                    }
+                    None => self.set_camera_target(Some(from + shift)),
+                }
             }
             Action::CenterWindow => self.center_window(),
             Action::FocusCenter => {

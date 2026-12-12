@@ -2132,14 +2132,32 @@ impl DriftWm {
                             // never judged, so its destination judges nothing.
                             // The anchor moved by the cut moves the landing by
                             // as much.
-                            let landing = zoom_anchor_camera(pos, screen_pos, target_zoom);
-                            let zoom_flying = self
+                            let own_flight = self
                                 .with_output_state(|os| {
-                                    os.wheel_zoom_flight.is_some()
-                                        && os.wheel_zoom_flight
-                                            == os.zoom_animation_anchor.zip(os.zoom_target)
+                                    os.wheel_zoom_flight
+                                        .filter(|&flight| {
+                                            Some(flight)
+                                                == os.zoom_animation_anchor.zip(os.zoom_target)
+                                        })
+                                        .map(|(anchor, _)| anchor)
                                 })
-                                .unwrap_or(false);
+                                .flatten();
+                            let zoom_flying = own_flight.is_some();
+                            // Its own flight still owes the point under its
+                            // anchor the rest of the way, a pan key's step
+                            // included: a pivot on the live point alone would
+                            // drop what is left.
+                            let pivot = match own_flight {
+                                Some(flight) => {
+                                    pos + (zoom_anchor_camera(
+                                        flight.canvas,
+                                        flight.screen,
+                                        cur_zoom,
+                                    ) - camera)
+                                }
+                                None => pos,
+                            };
+                            let landing = zoom_anchor_camera(pivot, screen_pos, target_zoom);
                             let heading = self.landing_view();
                             let mut allowed =
                                 self.hand_camera((camera, cur_zoom), landing, target_zoom);
@@ -2147,9 +2165,9 @@ impl DriftWm {
                                 allowed = self.hand_camera(heading, allowed, target_zoom);
                             }
                             let anchor = if allowed == landing {
-                                pos
+                                pivot
                             } else {
-                                pos + (allowed - landing)
+                                pivot + (allowed - landing)
                             };
                             self.with_output_state(|os| {
                                 let flight = ZoomAnimationAnchor {

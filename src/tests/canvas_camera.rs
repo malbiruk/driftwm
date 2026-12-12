@@ -457,20 +457,74 @@ fn pan_keys_stop_with_the_centre_on_the_wall() {
 /// A bookmark past the left wall, Y-up.
 const OUTSIDE: &str = "[navigation.bookmarks]\n\"b\" = [-3000, 0]\n";
 
-/// A pan key adds its step to where a navigation is going, and the rule judges
-/// only that step: the destination outside stands, a step farther out is
-/// dropped, a step back in is taken. Pressed in the navigation's first frame:
-/// after it the zoom tick steers by the anchor alone, and a pan key drops the
-/// navigation for a step from the live view.
+/// A pan key adds its step to where a navigation is going, on whatever frame
+/// of the flight it is pressed, and the rule judges only that step: the
+/// destination outside stands, a step farther out is dropped, a step back in
+/// is taken.
 #[test]
 fn a_pan_key_during_a_navigation_leaves_its_destination_and_judges_only_its_own_step() {
-    for (key, want) in [(KEY_Z, -3000.0), (KEY_X, -2900.0)] {
+    for frames in [0, 6] {
+        for (key, want) in [(KEY_Z, -3000.0), (KEY_X, -2900.0)] {
+            let (mut f, _output) = fixture(&format!("{PAN_KEYS}{OUTSIDE}"));
+            f.state().execute_action(&Action::GoToBookmark("b".into()));
+            for _ in 0..frames {
+                f.state().tick_viewports(TICK);
+            }
+            assert!(
+                f.state().zoom_target().is_some(),
+                "precondition: the navigation flies"
+            );
+
+            tap(&mut f, key);
+
+            assert_near(
+                landed(&mut f),
+                (want, 0.0),
+                &format!("pressed {frames} frames in"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pan_key_during_a_zoom_flight_near_a_wall_lands_on_it_at_the_zoom() {
+    let (mut f, _output) = fixture(PAN_KEYS);
+    centre_on(&mut f, (-1950.0, 0.0), 1.0);
+    f.state().execute_action(&Action::ZoomOut);
+    let target = f.state().zoom_target().expect("precondition: a zoom flies");
+    for _ in 0..3 {
+        f.state().tick_viewports(TICK);
+    }
+
+    tap(&mut f, KEY_Z);
+
+    assert_near(landed(&mut f), (LEFT, 0.0), "the step stops on the wall");
+    assert_eq!(f.state().zoom(), target, "the zoom lands at its target");
+}
+
+/// A zoom key keeps a navigation's destination outside; a pan key on top is
+/// judged as its own step from there.
+#[test]
+fn a_pan_key_during_a_zoom_flight_heading_outside_judges_only_its_own_step() {
+    for (key, steps) in [(KEY_Z, 0.0), (KEY_X, 1.0)] {
         let (mut f, _output) = fixture(&format!("{PAN_KEYS}{OUTSIDE}"));
         f.state().execute_action(&Action::GoToBookmark("b".into()));
+        f.state().tick_viewports(TICK);
+        f.state().execute_action(&Action::ZoomOut);
+        let target = f.state().zoom_target().expect("precondition: a zoom flies");
+        for _ in 0..3 {
+            f.state().tick_viewports(TICK);
+        }
 
         tap(&mut f, key);
 
-        assert_near(landed(&mut f), (want, 0.0), "the view lands");
+        let step = f.state().config.pan_step / target;
+        assert_near(
+            landed(&mut f),
+            (-3000.0 + steps * step, 0.0),
+            "the view lands",
+        );
+        assert_eq!(f.state().zoom(), target, "the zoom lands at its target");
     }
 }
 

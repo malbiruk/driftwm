@@ -106,6 +106,7 @@ impl DriftWm {
             output_state(&o).overview_return = val;
         }
     }
+    #[cfg(test)]
     pub fn camera_target(&self) -> Option<Point<f64, Logical>> {
         self.active_output()
             .and_then(|o| output_state(&o).camera_target)

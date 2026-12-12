@@ -1,6 +1,7 @@
-//! Camera and zoom animations. `pan-viewport` extends `camera_target` and lets
-//! the viewport tick lerp the camera there, warping the pointer by each camera
-//! delta so the cursor keeps its screen position.
+//! Camera and zoom animations. `pan-viewport` extends where the view is
+//! heading (`camera_target`, or a zoom flight's anchor) and lets the viewport
+//! tick move the camera there, warping the pointer by each camera delta so the
+//! cursor keeps its screen position.
 //! Combined zoom+camera animations pin the anchor's canvas point at a fixed
 //! screen point while zoom lerps to target, and finish both coordinates in the
 //! same tick — zoom snaps to target but keeps animating while the anchor is
@@ -13,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use smithay::backend::input::InputTime;
+use smithay::backend::input::{AxisSource, InputTime};
 use smithay::input::keyboard::ModifiersState;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -25,13 +26,13 @@ use crate::state::{StageWindow, ZoomAnimationAnchor, output_state};
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, key_press, key_release, pen_proximity_in_screen, pointer_relative_motion,
+    FakeDevice, axis_at, key_press, key_release, pen_proximity_in_screen, pointer_relative_motion,
     pointer_relative_motion_at, pointer_to, press, release, tablet_added, touch_down, touch_motion,
     touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
 };
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, end_grab, map_top_panel, map_window,
-    motion, tick_until_settled, window_by_app_id, window_position,
+    motion, park_view, settle, tick_until_settled, window_by_app_id, window_position,
 };
 
 const TICK: Duration = Duration::from_millis(16);
@@ -176,6 +177,135 @@ fn pan_keeps_pointer_screen_position() {
     assert!(
         f.state().camera_target().is_none(),
         "camera animation did not converge within {MAX_TICKS} ticks"
+    );
+}
+
+/// A 1920x1080 output parked at the origin at zoom 1, nothing in flight.
+fn parked(toml: &str) -> Fixture {
+    let mut f = Fixture::with_config(config(toml));
+    f.add_output(1, (1920, 1080));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    f
+}
+
+/// A zoom out armed and flown `frames` frames: the usable centre it holds and
+/// the zoom it lands at.
+fn zoom_out_flying(f: &mut Fixture, frames: usize) -> (Point<f64, Logical>, f64) {
+    let centre = f.state().viewport_center_canvas();
+    f.state().execute_action(&Action::ZoomOut);
+    let target = f.state().zoom_target().expect("precondition: a zoom flies");
+    for _ in 0..frames {
+        f.state().tick_viewports(TICK);
+    }
+    (centre, target)
+}
+
+/// How far the usable centre lands from `centre`.
+fn landed_shift(f: &mut Fixture, centre: Point<f64, Logical>) -> Point<f64, Logical> {
+    settle(f);
+    f.state().viewport_center_canvas() - centre
+}
+
+#[test]
+fn a_pan_key_during_a_zoom_flight_lands_at_its_zoom_with_the_centre_one_step_over() {
+    let mut f = parked("");
+    let (centre, target) = zoom_out_flying(&mut f, 3);
+
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Right));
+
+    let step = f.state().config.pan_step / target;
+    let shift = landed_shift(&mut f, centre);
+    assert_eq!(f.state().zoom(), target, "the zoom lands at its target");
+    assert!(
+        approx(shift, Point::from((step, 0.0)), 1e-6),
+        "the centre lands one step over: {shift:?}, wanted {step}"
+    );
+}
+
+/// The step is screen px at the zoom the view lands at, not at the frame the
+/// key arrives on.
+#[test]
+fn a_pan_keys_step_is_sized_for_the_zoom_the_flight_lands_at() {
+    let mut f = parked("[zoom]\nstep = 2.0\n");
+    let (centre, target) = zoom_out_flying(&mut f, 1);
+    assert_eq!(target, 0.5, "precondition: the flight lands at 0.5");
+    let live = f.state().zoom();
+    assert!(live > 0.8, "precondition: the live zoom {live} is near 1");
+
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Right));
+
+    let step = f.state().config.pan_step / 0.5;
+    let shift = landed_shift(&mut f, centre);
+    assert!(
+        approx(shift, Point::from((step, 0.0)), 1e-6),
+        "{shift:?}, wanted {step}"
+    );
+}
+
+#[test]
+fn two_quick_pan_keys_during_a_zoom_flight_add_up_to_two_steps() {
+    let mut f = parked("");
+    let (centre, target) = zoom_out_flying(&mut f, 2);
+
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Right));
+    f.state().tick_viewports(TICK);
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Right));
+
+    let step = f.state().config.pan_step / target;
+    let shift = landed_shift(&mut f, centre);
+    assert!(
+        approx(shift, Point::from((2.0 * step, 0.0)), 1e-6),
+        "{shift:?}, wanted {}",
+        2.0 * step
+    );
+}
+
+/// Wheel notch, pan key, wheel notch, with no frame between the last two: the
+/// view lands where the two notches alone land, one step over at the zoom the
+/// first notch was flying to.
+#[test]
+fn a_pan_key_between_two_wheel_notches_keeps_its_whole_step() {
+    let run = |pan: bool| {
+        let mut f = parked("");
+        pointer_to(&mut f, &FakeDevice::mouse(), Point::from((500.0, 300.0)));
+        let notch = |f: &mut Fixture, time: u32| {
+            axis_at(
+                f,
+                &FakeDevice::mouse(),
+                AxisSource::Wheel,
+                (None, Some(15.0)),
+                Some(120.0),
+                time,
+            );
+        };
+        notch(&mut f, 1_000);
+        let heading = f.state().zoom_target().expect("precondition: a zoom flies");
+        f.state().tick_viewports(TICK);
+        f.state().tick_viewports(TICK);
+        if pan {
+            f.state()
+                .execute_action(&Action::PanViewport(Direction::Right));
+        }
+        notch(&mut f, 1_040);
+        let step = f.state().config.pan_step / heading;
+        settle(&mut f);
+        (f.state().camera(), f.state().zoom(), heading, step)
+    };
+    let (alone, zoom, first, step) = run(false);
+    let (panned, panned_zoom, _, _) = run(true);
+
+    assert!(
+        zoom < first,
+        "precondition: the second notch zooms on from {first}: {zoom}"
+    );
+    assert_eq!(panned_zoom, zoom, "the pan key leaves the zoom alone");
+    assert!(
+        approx(panned, alone + Point::from((step, 0.0)), 1e-6),
+        "{panned:?}, wanted {alone:?} one step of {step} to the right"
     );
 }
 
