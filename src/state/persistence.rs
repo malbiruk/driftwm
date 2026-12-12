@@ -666,7 +666,7 @@ impl DriftWm {
             Some(dir) => {
                 std::fs::create_dir_all(dir).is_ok()
                     && driftwm::session::write_private(
-                        &dir.join("state.tmp"),
+                        &state_tmp_path(dir),
                         &dir.join("state"),
                         content.as_bytes(),
                         false,
@@ -740,6 +740,12 @@ pub fn state_file_dir_for(
     runtime_dir.map(|dir| dir.join("driftwm"))
 }
 
+/// Per process, so two sessions of one user never rename each other's
+/// half-written file into place.
+fn state_tmp_path(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join(format!("state.{}.tmp", std::process::id()))
+}
+
 fn state_file_dir() -> Option<std::path::PathBuf> {
     std::env::var("XDG_RUNTIME_DIR")
         .ok()
@@ -751,7 +757,7 @@ impl DriftWm {
     pub fn remove_state_file(&self) {
         if let Some(dir) = &self.state_file.dir {
             let _ = std::fs::remove_file(dir.join("state"));
-            let _ = std::fs::remove_file(dir.join("state.tmp"));
+            let _ = std::fs::remove_file(state_tmp_path(dir));
         }
     }
 }

@@ -83,6 +83,65 @@ fn the_state_file_is_written_and_removed_in_the_directory_it_is_given() {
     assert!(!state_dir.path().join("state").exists());
 }
 
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_write_leaves_only_the_state_file_and_the_removal_leaves_nothing() {
+    let socket_dir = TempDir::new();
+    let state_dir = TempDir::new();
+    let (mut f, _subscriber) = subscribed_fixture(&socket_dir);
+    f.state().state_file.dir = Some(state_dir.path().to_path_buf());
+
+    change_state_and_write(&mut f);
+    assert_eq!(names_in(state_dir.path()), ["state"]);
+
+    // What an interrupted write of this process leaves behind.
+    std::fs::write(
+        state_dir
+            .path()
+            .join(format!("state.{}.tmp", std::process::id())),
+        "partial",
+    )
+    .unwrap();
+    f.state().remove_state_file();
+    assert!(names_in(state_dir.path()).is_empty());
+}
+
+#[test]
+fn another_instances_temp_file_is_neither_used_nor_deleted() {
+    let socket_dir = TempDir::new();
+    let state_dir = TempDir::new();
+    let (mut f, _subscriber) = subscribed_fixture(&socket_dir);
+    f.state().state_file.dir = Some(state_dir.path().to_path_buf());
+    let foreign = [
+        state_dir.path().join("state.tmp"),
+        state_dir.path().join("state.4000000000.tmp"),
+    ];
+    for path in &foreign {
+        std::fs::write(path, "half-written by someone else").unwrap();
+    }
+
+    change_state_and_write(&mut f);
+    let written = std::fs::read_to_string(state_dir.path().join("state")).unwrap();
+    assert!(written.contains("zoom="), "state file content: {written:?}");
+    f.state().remove_state_file();
+
+    for path in &foreign {
+        assert_eq!(
+            std::fs::read_to_string(path).as_deref().ok(),
+            Some("half-written by someone else"),
+            "{path:?}"
+        );
+    }
+}
+
 /// With nothing to write, the writer still records the change as written;
 /// otherwise its dirty checks never settle, and every pass past the throttle
 /// rebuilds the file's content.
