@@ -41,6 +41,7 @@ mod far_camera;
 mod far_pixels;
 mod far_robustness;
 mod far_sweep;
+mod fill_output;
 mod fit_close;
 mod focus_center;
 mod focus_nearest;
