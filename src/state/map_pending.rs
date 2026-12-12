@@ -362,6 +362,11 @@ impl DriftWm {
             if matches!(placement, Placement::Canvas(_)) {
                 self.record_young_window(window, root, pending.anchor.take(), false);
             }
+            // One hidden for a deferred adopt may yet take a slot; its reveal
+            // tells.
+            if !matches!(placement, Placement::Adopted) && !hidden_for_adopt {
+                self.window_placed_fresh(window);
+            }
         } else {
             self.map_pending.insert(root.clone(), pending);
         }

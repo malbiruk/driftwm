@@ -38,8 +38,8 @@ use super::input_backend::{
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
-    Fixture, PositionOfI32, config, give_ssd, keyboard_focus, map_window, park_view,
-    server_surface, settle,
+    Fixture, PositionOfI32, adopt_last_configure, config, give_ssd, keyboard_focus, map_window,
+    park_view, server_surface, settle, tick_until_settled,
 };
 
 const SPLASH: (u16, u16) = (800, 600);
@@ -804,6 +804,113 @@ fn a_main_window_placed_while_the_splash_holds_the_slot_keeps_it_lost() {
     tear_down(&mut f);
 }
 
+/// The app's next window, asking for fullscreen before its first buffer.
+fn open_fullscreen(f: &mut Fixture, app: ClientId, parent: Option<&ClientSurface>) -> Window {
+    let surface = begin_window(f, app, "app");
+    if let Some(parent) = parent {
+        let parent = f.client(app).window(parent).xdg_toplevel.clone();
+        f.client(app).window(&surface).set_parent(Some(&parent));
+    }
+    f.client(app).window(&surface).set_fullscreen(None);
+    f.roundtrip(app);
+    finish_window(f, app, &surface, MAIN);
+    let window = window_of(f, "app", &surface);
+    assert!(
+        f.state().is_window_fullscreen(&window),
+        "precondition: it opened fullscreen"
+    );
+    window
+}
+
+/// Test 14, fullscreen. A main window that opens fullscreen stands on its own
+/// all the same.
+#[test]
+fn a_main_window_opening_fullscreen_keeps_the_slot_lost() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    open_fullscreen(&mut f, app, None);
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_lost(&mut f, sid);
+}
+
+/// Test 14, pinned. As does one a rule pins to the screen.
+#[test]
+fn a_main_window_pinned_by_a_rule_keeps_the_slot_lost() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\ntitle = \"main\"\npinned_to_screen = true\n",
+    ));
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    let m_surface = begin_window(&mut f, app, "app");
+    f.client(app).window(&m_surface).set_title("main");
+    f.roundtrip(app);
+    finish_window(&mut f, app, &m_surface, MAIN);
+    let m = window_of(&mut f, "app", &m_surface);
+    assert!(f.state().is_pinned(&m), "precondition: the rule pinned it");
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_lost(&mut f, sid);
+}
+
+/// Test 14, revealed. The main window waited hidden to adopt a stand-in the
+/// user was dragging, which was dismissed before the drag let go: shown where
+/// it was placed, it stands on its own after all.
+#[test]
+fn a_main_window_revealed_from_a_deferred_adopt_keeps_the_slot_lost() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    let dragged =
+        f.state()
+            .insert_suspended_for_test(101, (200, 600), Size::from((500, 350)), "app", "app");
+    assert!(f.state().relaunch_suspended(dragged));
+    f.state().take_relaunch_spawns_for_test();
+    let token = f.state().pending_relaunch_token_for_test(dragged).unwrap();
+    f.state().arm_interactive_move(&dragged);
+    let m_surface = begin_window(&mut f, app, "app");
+    present_token(&mut f, app, &m_surface, token);
+    finish_window(&mut f, app, &m_surface, MAIN);
+    assert_eq!(
+        f.counters()["deferred_adoptions"],
+        1,
+        "precondition: hidden for the adopt"
+    );
+    f.state().dismiss_suspended(dragged);
+    f.state().disarm_interactive_move(&dragged);
+    f.pump(1);
+    assert_eq!(
+        f.counters()["deferred_adoptions"],
+        0,
+        "precondition: revealed"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_lost(&mut f, sid);
+}
+
+/// A dialog of the app is not its main window, fullscreen or not.
+#[test]
+fn a_fullscreen_dialog_of_the_splash_leaves_the_slot_to_come_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    open_fullscreen(&mut f, app, Some(&s_surface));
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_back(&mut f, sid);
+    tear_down(&mut f);
+}
+
 /// Test 15. However the user closes the splash, the close touched it, so the
 /// slot stays lost as today.
 fn close_the_splash(
@@ -895,17 +1002,26 @@ fn a_slot_given_back_under_suspend_on_close_is_the_one_stand_in() {
     tear_down(&mut f);
 }
 
-/// Test 17. Nothing comes for the slot given back: the wait runs out as for a
-/// relaunch that never showed, and the stand-in stays for a relaunch by hand.
+/// Test 17. Nothing comes for the slot given back: the wait, counted from the
+/// give-back, runs out as for a relaunch that never showed, and the stand-in
+/// stays for a relaunch by hand.
 #[test]
 fn a_slot_given_back_that_nothing_takes_stays_for_a_relaunch_by_hand() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     let sid = pending_slot(&mut f, &tmp);
+    f.state()
+        .age_pending_relaunch_for_test(sid, Duration::from_secs(4));
     let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
     client_close(&mut f, app, &s_surface);
     assert_slot_back(&mut f, sid);
 
+    f.state()
+        .sweep_pending_relaunches(Instant::now() + Duration::from_secs(28));
+    assert!(
+        f.state().is_suspended_launching(sid),
+        "past the first wait, still waiting"
+    );
     f.state()
         .sweep_pending_relaunches(Instant::now() + Duration::from_secs(31));
 
@@ -945,6 +1061,49 @@ fn a_main_window_too_late_for_the_slot_given_back_dismisses_it() {
         "the returned stand-in is dismissed"
     );
     assert!(!f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+/// Test 18, fullscreen. The same for a main window that opens fullscreen: only
+/// the match having run out keeps it from adopting the slot.
+#[test]
+fn a_main_window_opening_fullscreen_too_late_dismisses_the_slot_given_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    client_close(&mut f, app, &s_surface);
+    assert_slot_back(&mut f, sid);
+    f.state().age_pending_relaunch_for_test(sid, PAST_THE_MATCH);
+
+    open_fullscreen(&mut f, app, None);
+
+    assert_slot_lost(&mut f, sid);
+}
+
+/// A stand-in of the app the user relaunched by hand while the returned one
+/// waits is a launch of its own, which a main window placed fresh leaves be.
+#[test]
+fn a_main_window_placed_fresh_spares_a_slot_relaunched_by_hand() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    client_close(&mut f, app, &s_surface);
+    assert_slot_back(&mut f, sid);
+    let by_hand =
+        f.state()
+            .insert_suspended_for_test(101, (200, 600), Size::from((500, 350)), "app", "app");
+    assert!(f.state().relaunch_suspended(by_hand));
+    f.state().take_relaunch_spawns_for_test();
+    // Neither matches by app id any more, so the main window is placed fresh.
+    f.state().age_pending_relaunch_for_test(sid, PAST_THE_MATCH);
+    f.state().expire_relaunch_fallback_for_test(by_hand);
+
+    open(&mut f, app, "app", MAIN);
+
+    assert_eq!(stand_ins(&mut f), [by_hand], "only the returned one went");
+    assert!(f.state().is_suspended_launching(by_hand));
     tear_down(&mut f);
 }
 
@@ -1156,7 +1315,50 @@ fn a_splash_whose_client_dies_gives_its_slot_back() {
     tear_down(&mut f);
 }
 
-/// Test 26. A splash gone fullscreen gives no slot back, as today.
+/// The splash asked to be maximized, which pushed its neighbour aside: the slot
+/// comes back at its own size, and the neighbour comes home.
+#[test]
+fn a_maximized_splash_giving_its_slot_back_brings_its_neighbour_home() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let gap = f.state().config.snap_gap;
+    let slot = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let slot_frame = f.state().visual_frame_rect(&slot).unwrap();
+    let neighbour = place(&mut f, "n", (300, 300), (0, 0));
+    let own = frame(&mut f, &neighbour);
+    let loc = f.state().stage.position_of_i32(&neighbour).unwrap();
+    let docked = (
+        loc.x + (slot_frame.x_high + gap - own.x_low) as i32,
+        loc.y + (slot_frame.y_low - own.y_low) as i32,
+    );
+    f.state()
+        .map_window(StageWindow::Client(neighbour.clone()), docked, false);
+    let docked = Point::from(docked);
+    let (app, s, s_surface) = splash_in_slot(&mut f, (400, 300));
+    assert!(
+        adjacent(&mut f, &s, &neighbour),
+        "precondition: the neighbour docks on the splash"
+    );
+    f.client(app).window(&s_surface).set_maximized();
+    f.double_roundtrip(app);
+    adopt_last_configure(&mut f, app, &s_surface);
+    settle(&mut f);
+    tick_until_settled(&mut f);
+    assert_ne!(
+        f.state().stage.position_of_i32(&neighbour),
+        Some(docked),
+        "precondition: the maximize pushed the neighbour aside"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_back(&mut f, sid);
+    assert_eq!(f.state().stage.position_of_i32(&neighbour), Some(docked));
+    tear_down(&mut f);
+}
+
+/// Test 26, control. A splash gone fullscreen gives no slot back, as today.
 #[test]
 fn a_fullscreen_splash_gives_no_slot_back() {
     let tmp = TempDir::new();

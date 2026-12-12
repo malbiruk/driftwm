@@ -132,24 +132,30 @@ impl DriftWm {
                 slot: None,
             },
         );
-        // One hidden for a deferred adopt may be waiting for a slot of the app.
-        if leads && !self.root_hidden_by_deferred_adopt(root) {
-            self.leading_window_placed_fresh(&app_id);
-        }
     }
 
-    /// A window leading `app_id` was placed fresh, beside wherever a slot of
-    /// the app would come back: a young adopter of the app keeps its slot, and
-    /// a slot already given back goes.
-    fn leading_window_placed_fresh(&mut self, app_id: &str) {
-        for (window, young) in &mut self.young_windows.0 {
+    /// `window` was placed fresh rather than into a stand-in's slot. If it
+    /// leads its app it stands beside wherever a slot of the app would come
+    /// back: a young adopter of the app keeps its slot, and a slot already
+    /// given back goes.
+    pub(super) fn window_placed_fresh(&mut self, window: &Window) {
+        let app_id = window.app_id_or_class().unwrap_or_default();
+        if app_id.is_empty()
+            || window.parent_surface().is_some()
+            || window.is_modal()
+            || window.is_widget()
+            || self.app_has_real_window(window, &app_id)
+        {
+            return;
+        }
+        for (adopter, young) in &mut self.young_windows.0 {
             if let Some(slot) = &mut young.slot
-                && window.app_id_or_class().as_deref() == Some(app_id)
+                && adopter.app_id_or_class().as_deref() == Some(app_id.as_str())
             {
                 slot.blocked = true;
             }
         }
-        self.dismiss_returned_slots(app_id);
+        self.dismiss_returned_slots(&app_id);
     }
 
     /// Whether `app_id` has a placed client window, other than `window`, that
@@ -238,6 +244,7 @@ impl DriftWm {
         // twice.
         self.standin_fades.retain(|fade| fade.suspended.id != sid);
         self.stage.drop_from_focus_history(window);
+        self.release_fit_push(window);
         self.stage.clear_fit(window);
         self.stage.clear_restore_size(window);
         self.stage.clear_fill(window);

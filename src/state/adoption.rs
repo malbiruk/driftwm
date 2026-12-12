@@ -296,6 +296,7 @@ impl DriftWm {
         // the window has the slot.
         if cause != RevealCause::Adopt {
             self.apply_queued_geometry_request(root);
+            self.window_placed_fresh(&window);
         }
     }
 
