@@ -63,6 +63,7 @@ impl fmt::Display for Action {
             Action::ExecTerminal => f.write_str("exec-terminal"),
             Action::ExecLauncher => f.write_str("exec-launcher"),
             Action::Spawn(cmd) => write!(f, "spawn {cmd}"),
+            Action::SpawnLocked(cmd) => write!(f, "spawn-locked {cmd}"),
             Action::CloseWindow => f.write_str("close-window"),
             Action::SuspendWindow => f.write_str("suspend-window"),
             Action::NudgeWindow(d) => write!(f, "nudge-window {d}"),

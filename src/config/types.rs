@@ -66,6 +66,7 @@ pub enum Action {
     ExecTerminal,
     ExecLauncher,
     Spawn(String),
+    SpawnLocked(String),
     CloseWindow,
     SuspendWindow,
     NudgeWindow(Direction),
@@ -129,6 +130,7 @@ impl Action {
                 | Action::PanViewport(_)
                 | Action::CycleWindows { .. }
                 | Action::Spawn(_)
+                | Action::SpawnLocked(_)
         )
     }
 
@@ -139,6 +141,7 @@ impl Action {
             self,
             Action::ToggleFullscreen
                 | Action::Spawn(_)
+                | Action::SpawnLocked(_)
                 | Action::ReloadConfig
                 | Action::SwitchLayout(_)
                 | Action::ToggleCursorPan

@@ -342,70 +342,70 @@ pub(super) fn default_bindings(mod_key: ModKey) -> HashMap<KeyCombo, Action> {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioRaiseVolume),
             },
-            Action::Spawn("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+".into()),
+            Action::SpawnLocked("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioLowerVolume),
             },
-            Action::Spawn("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-".into()),
+            Action::SpawnLocked("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioMute),
             },
-            Action::Spawn("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle".into()),
+            Action::SpawnLocked("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86MonBrightnessUp),
             },
-            Action::Spawn("brightnessctl set +5%".into()),
+            Action::SpawnLocked("brightnessctl set +5%".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86MonBrightnessDown),
             },
-            Action::Spawn("brightnessctl set 5%-".into()),
+            Action::SpawnLocked("brightnessctl set 5%-".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioPlay),
             },
-            Action::Spawn("playerctl play-pause".into()),
+            Action::SpawnLocked("playerctl play-pause".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioPause),
             },
-            Action::Spawn("playerctl play-pause".into()),
+            Action::SpawnLocked("playerctl play-pause".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioNext),
             },
-            Action::Spawn("playerctl next".into()),
+            Action::SpawnLocked("playerctl next".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioPrev),
             },
-            Action::Spawn("playerctl previous".into()),
+            Action::SpawnLocked("playerctl previous".into()),
         ),
         (
             KeyCombo {
                 modifiers: Modifiers::EMPTY,
                 sym: Keysym::from(keysyms::KEY_XF86AudioStop),
             },
-            Action::Spawn("playerctl stop".into()),
+            Action::SpawnLocked("playerctl stop".into()),
         ),
         // Screenshot
         (

@@ -210,7 +210,7 @@ impl DriftWm {
             Action::Exec(cmd) => self.exec_command(cmd),
             Action::ExecTerminal => self.exec_command(&detect_terminal(&self.config.child_env)),
             Action::ExecLauncher => self.exec_command(&detect_launcher(&self.config.child_env)),
-            Action::Spawn(cmd) => {
+            Action::Spawn(cmd) | Action::SpawnLocked(cmd) => {
                 tracing::info!("Spawning (no cursor): {cmd}");
                 crate::state::spawn_command(cmd, &self.config.child_env);
             }

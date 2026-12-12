@@ -111,6 +111,10 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             let cmd = arg.ok_or("spawn requires a command argument")?;
             Ok(Action::Spawn(cmd.to_string()))
         }
+        "spawn-locked" => {
+            let cmd = arg.ok_or("spawn-locked requires a command argument")?;
+            Ok(Action::SpawnLocked(cmd.to_string()))
+        }
         "exec-terminal" => Ok(Action::ExecTerminal),
         "exec-launcher" => Ok(Action::ExecLauncher),
         "close-window" => Ok(Action::CloseWindow),
@@ -294,6 +298,7 @@ pub const ACTION_NAMES: &[(&str, &str)] = &[
     ("set-trackpad", "set-trackpad toggle"),
     ("shrink-window", "shrink-window up"),
     ("spawn", "spawn foo"),
+    ("spawn-locked", "spawn-locked foo"),
     ("suspend-window", "suspend-window"),
     ("switch-layout", "switch-layout next"),
     ("toggle-cursor-pan", "toggle-cursor-pan"),
@@ -659,6 +664,7 @@ mod tests {
             Action::ExecTerminal => "exec-terminal",
             Action::ExecLauncher => "exec-launcher",
             Action::Spawn(_) => "spawn",
+            Action::SpawnLocked(_) => "spawn-locked",
             Action::CloseWindow => "close-window",
             Action::SuspendWindow => "suspend-window",
             Action::NudgeWindow(_) => "nudge-window",

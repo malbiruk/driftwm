@@ -49,11 +49,11 @@ anchors = [[0, 0]]
 # apps — it replaces the plain launcher on mod+d.
 "mod+d" = "exec ~/.config/driftwm/scripts/spotlight.sh"
 # Route media keys through swayosd for on-screen feedback.
-"XF86AudioRaiseVolume" = "spawn swayosd-client --output-volume raise"
-"XF86AudioLowerVolume" = "spawn swayosd-client --output-volume lower"
-"XF86AudioMute" = "spawn swayosd-client --output-volume mute-toggle"
-"XF86MonBrightnessUp" = "spawn swayosd-client --brightness raise"
-"XF86MonBrightnessDown" = "spawn swayosd-client --brightness lower"
+"XF86AudioRaiseVolume" = "spawn-locked swayosd-client --output-volume raise"
+"XF86AudioLowerVolume" = "spawn-locked swayosd-client --output-volume lower"
+"XF86AudioMute" = "spawn-locked swayosd-client --output-volume mute-toggle"
+"XF86MonBrightnessUp" = "spawn-locked swayosd-client --brightness raise"
+"XF86MonBrightnessDown" = "spawn-locked swayosd-client --brightness lower"
 # Screenshot the focused window straight to the clipboard.
 "ctrl+print" = "spawn driftwm msg screenshot window -o - | wl-copy"
 "mod+alt+shift+q" = "exec systemctl poweroff"

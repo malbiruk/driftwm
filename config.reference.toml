@@ -429,6 +429,7 @@
 # #   exec-terminal           — launch $TERMINAL, else the first terminal found
 # #   exec-launcher           — launch $LAUNCHER, else the first launcher found
 # #   spawn <cmd>             — run a command (no loading cursor; keeps fullscreen)
+# #   spawn-locked <cmd>      — like spawn, and also runs while the screen is locked (key bindings only). Whatever is bound this way runs for anyone at the keyboard of a locked session, so use it for commands with no window: a window opens behind the lock
 # #   close-window            — close the focused window
 # #   suspend-window          — close the focused window, leaving a suspended stand-in (needs a .desktop entry or a relaunch command); on a stand-in, dismiss it
 # #   nudge-window <dir>      — move the focused window by nudge_step screen px
@@ -518,16 +519,16 @@
 # "mod+alt+right" = "send-to-output right"
 # "mod+l" = "spawn swaylock -f -c 000000 -kl"
 # "mod+ctrl+shift+q" = "quit"
-# "XF86AudioRaiseVolume" = "spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
-# "XF86AudioLowerVolume" = "spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
-# "XF86AudioMute" = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
-# "XF86MonBrightnessUp" = "spawn brightnessctl set +5%"
-# "XF86MonBrightnessDown" = "spawn brightnessctl set 5%-"
-# "XF86AudioPlay" = "spawn playerctl play-pause"
-# "XF86AudioPause" = "spawn playerctl play-pause"
-# "XF86AudioNext" = "spawn playerctl next"
-# "XF86AudioPrev" = "spawn playerctl previous"
-# "XF86AudioStop" = "spawn playerctl stop"
+# "XF86AudioRaiseVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
+# "XF86AudioLowerVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+# "XF86AudioMute" = "spawn-locked wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+# "XF86MonBrightnessUp" = "spawn-locked brightnessctl set +5%"
+# "XF86MonBrightnessDown" = "spawn-locked brightnessctl set 5%-"
+# "XF86AudioPlay" = "spawn-locked playerctl play-pause"
+# "XF86AudioPause" = "spawn-locked playerctl play-pause"
+# "XF86AudioNext" = "spawn-locked playerctl next"
+# "XF86AudioPrev" = "spawn-locked playerctl previous"
+# "XF86AudioStop" = "spawn-locked playerctl stop"
 # "Print" = "spawn grim - | wl-copy"
 # "shift+Print" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"
 # # Example: built-in window capture (isolated window + shadow) to clipboard

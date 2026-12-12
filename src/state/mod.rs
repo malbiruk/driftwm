@@ -483,6 +483,10 @@ pub fn monotonic_now() -> std::time::Duration {
 /// is the only way config-defined env vars reach children.
 pub fn spawn_command(cmd: &str, env: &HashMap<String, String>) {
     use std::os::unix::process::CommandExt;
+    #[cfg(test)]
+    if capture_spawn(cmd) {
+        return;
+    }
     let mut child = std::process::Command::new("sh");
     child.args(["-c", cmd]).envs(env);
     // SAFETY: `prepare_child` makes only async-signal-safe calls.
@@ -490,6 +494,42 @@ pub fn spawn_command(cmd: &str, env: &HashMap<String, String>) {
         child.pre_exec(prepare_child);
     }
     log_err("spawn command", child.spawn());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Commands `spawn_command` recorded instead of forking, on a thread that
+    /// opted in with [`capture_spawns`]. Per-thread, so each test sees its own.
+    static CAPTURED_SPAWNS: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Record the commands this thread spawns instead of running them, until the
+/// thread ends. Tests that need the real fork do not call it.
+#[cfg(test)]
+pub fn capture_spawns() {
+    CAPTURED_SPAWNS.with(|c| *c.borrow_mut() = Some(Vec::new()));
+}
+
+#[cfg(test)]
+fn capture_spawn(cmd: &str) -> bool {
+    CAPTURED_SPAWNS.with(|c| {
+        c.borrow_mut()
+            .as_mut()
+            .map(|v| v.push(cmd.to_string()))
+            .is_some()
+    })
+}
+
+/// Drain the commands captured since [`capture_spawns`] or the last drain.
+#[cfg(test)]
+pub fn take_captured_spawns() -> Vec<String> {
+    CAPTURED_SPAWNS.with(|c| {
+        c.borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    })
 }
 
 /// Saved viewport state for HomeToggle return, plus the optional fullscreen window to restore.

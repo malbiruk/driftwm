@@ -6,11 +6,11 @@ use smithay::{
         input::{Event, InputBackend, KeyState, KeyboardKeyEvent},
         session::Session,
     },
-    input::keyboard::{FilterResult, keysyms},
+    input::keyboard::{FilterResult, KeysymHandle, ModifiersState, keysyms},
     utils::SERIAL_COUNTER,
 };
 
-use driftwm::config::Modifiers;
+use driftwm::config::{Action, Modifiers};
 
 use crate::state::DriftWm;
 
@@ -33,6 +33,26 @@ impl DriftWm {
         self.tap.reset();
     }
 
+    /// The binding for this key press: the plain lookup, then the same chord on
+    /// the layout's Latin key when `layout_independent` is on.
+    fn key_binding(
+        &self,
+        modifiers: &ModifiersState,
+        handle: &KeysymHandle<'_>,
+    ) -> Option<&Action> {
+        let sym = handle.modified_sym();
+        self.config.lookup(modifiers, sym).or_else(|| {
+            if !self.config.layout_independent {
+                return None;
+            }
+            let raw_sym = handle.raw_latin_sym_or_raw_current_sym()?;
+            if raw_sym == sym {
+                return None;
+            }
+            self.config.lookup(modifiers, raw_sym)
+        })
+    }
+
     pub(super) fn on_keyboard<I: InputBackend>(&mut self, event: I::KeyboardKeyEvent) {
         let serial = SERIAL_COUNTER.next_serial();
         let time = Event::time(&event);
@@ -44,7 +64,8 @@ impl DriftWm {
         let seat = self.seat.clone();
         driftwm::protocols::virtual_keyboard::restore_seat_keymap(self, &seat);
 
-        // When session is locked, only allow VT switching — forward everything else
+        // While locked only the VT switch and `spawn-locked` bindings are acted
+        // on; every other key, bound or not, belongs to the lock surface.
         if self.session_lock.is_locked() {
             let keyboard = self.seat.get_keyboard().unwrap();
             keyboard.input::<(), _>(
@@ -53,18 +74,36 @@ impl DriftWm {
                 key_state,
                 serial,
                 time,
-                |state, _modifiers, handle| {
-                    if key_state == KeyState::Pressed {
-                        let raw = handle.modified_sym().raw();
-                        if (0x1008FE01..=0x1008FE0C).contains(&raw) {
-                            let vt = (raw - 0x1008FE01 + 1) as i32;
-                            state.reset_held_input_state();
-                            if let Some(ref mut session) = state.session
-                                && let Err(e) = session.change_vt(vt)
-                            {
-                                tracing::warn!("Failed to switch to VT{vt}: {e}");
-                            }
+                |state, modifiers, handle| {
+                    if key_state == KeyState::Released {
+                        // The press was swallowed, so the lock surface must not
+                        // see a release without it.
+                        return if state.suppressed_keys.remove(&keycode_u32) {
+                            FilterResult::Intercept(())
+                        } else {
+                            FilterResult::Forward
+                        };
+                    }
+                    let raw = handle.modified_sym().raw();
+                    if (0x1008FE01..=0x1008FE0C).contains(&raw) {
+                        let vt = (raw - 0x1008FE01 + 1) as i32;
+                        state.reset_held_input_state();
+                        if let Some(ref mut session) = state.session
+                            && let Err(e) = session.change_vt(vt)
+                        {
+                            tracing::warn!("Failed to switch to VT{vt}: {e}");
                         }
+                        return FilterResult::Forward;
+                    }
+                    // The plain spawn path, with no repeat: a release missed at
+                    // the lock boundary would otherwise repeat the key until the
+                    // unlock.
+                    if let Some(Action::SpawnLocked(cmd)) = state.key_binding(modifiers, &handle) {
+                        let cmd = cmd.clone();
+                        tracing::info!("Spawning (locked): {cmd}");
+                        crate::state::spawn_command(&cmd, &state.config.child_env);
+                        state.suppressed_keys.insert(keycode_u32);
+                        return FilterResult::Intercept(());
                     }
                     FilterResult::Forward
                 },
@@ -159,18 +198,9 @@ impl DriftWm {
                     }
                 }
 
-                if let Some(action) = state.config.lookup(modifiers, sym) {
+                if let Some(action) = state.key_binding(modifiers, &handle).cloned() {
                     state.suppressed_keys.insert(keycode_u32);
-                    return FilterResult::Intercept(Some(action.clone()));
-                }
-
-                if state.config.layout_independent
-                    && let Some(raw_sym) = handle.raw_latin_sym_or_raw_current_sym()
-                    && raw_sym != sym
-                    && let Some(action) = state.config.lookup(modifiers, raw_sym)
-                {
-                    state.suppressed_keys.insert(keycode_u32);
-                    return FilterResult::Intercept(Some(action.clone()));
+                    return FilterResult::Intercept(Some(action));
                 }
 
                 // Enter over a focused suspended window relaunches it (bindings

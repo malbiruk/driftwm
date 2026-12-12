@@ -2208,3 +2208,43 @@ fn check_from_bad_value_is_ok_with_warnings() {
     let warnings = Config::check_from(&path).unwrap();
     assert!(!warnings.is_empty());
 }
+
+#[test]
+fn spawn_locked_without_a_command_is_a_config_error_like_spawn() {
+    assert!(parse_action("spawn").is_err());
+    assert!(parse_action("spawn-locked").is_err());
+    assert_eq!(
+        parse_action("spawn-locked playerctl next"),
+        Ok(Action::SpawnLocked("playerctl next".into()))
+    );
+
+    let (_, warnings) =
+        Config::from_toml_collect("[keybindings]\n\"XF86AudioMute\" = \"spawn-locked\"\n").unwrap();
+    assert!(!warnings.is_empty(), "a bare spawn-locked binding warns");
+}
+
+#[test]
+fn the_default_volume_brightness_and_media_keys_run_while_locked() {
+    let config = Config::from_toml("").unwrap();
+    for name in [
+        "XF86AudioRaiseVolume",
+        "XF86AudioLowerVolume",
+        "XF86AudioMute",
+        "XF86MonBrightnessUp",
+        "XF86MonBrightnessDown",
+        "XF86AudioPlay",
+        "XF86AudioPause",
+        "XF86AudioNext",
+        "XF86AudioPrev",
+        "XF86AudioStop",
+    ] {
+        let sym = parse::parse_key_combo(name, ModKey::Super).unwrap().sym;
+        assert!(
+            matches!(
+                config.lookup(&ModifiersState::default(), sym),
+                Some(Action::SpawnLocked(_))
+            ),
+            "{name} should be bound to spawn-locked"
+        );
+    }
+}
