@@ -234,6 +234,7 @@ fn token_adopt_pre_first_commit_preserves_slot_id_and_geometry() {
         "z-slot survived the settle, not just the adopt"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, bg, &bg_surface);
 }
@@ -283,6 +284,7 @@ fn token_adopt_of_csd_stand_in_reassembles_full_geometry() {
         "configured to the reassembled full size (body + bar)"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -334,6 +336,7 @@ fn token_adopt_of_csd_stand_in_uses_bar_height_at_adopt_time() {
         "configured to body + the current bar height, not the default"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -425,6 +428,7 @@ fn adopt_seeds_the_stable_rect_when_the_client_settles() {
         "the adopted live window stayed in the cluster"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -515,6 +519,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_beside_a_neighbor() {
         "and paid it off with a rect the client has actually drawn"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -574,6 +579,7 @@ fn adopt_early_ack_straggler_keeps_the_slot_without_a_neighbor() {
         "and paid it off with a rect the client has actually drawn"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -605,6 +611,7 @@ fn an_adopt_that_never_settles_drops_its_owed_rect_on_close() {
         "precondition: the adopt left a rect owed"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     assert_eq!(
         f.state().debug_counters()["pending_adopt_settle"],
@@ -693,6 +700,7 @@ fn an_adopted_window_that_jumps_size_without_settling_keeps_the_slot() {
         "a size that isn't the adopt's leaves the rect owed"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -790,6 +798,7 @@ fn token_adopt_post_first_commit_focuses_adopted_window() {
     assert_eq!(token_count(&mut f), 0);
 
     settle_resize(&mut f, cid, &surface, (500, 350));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -887,6 +896,7 @@ fn already_open_same_app_window_is_adopted() {
         "seeded at the stand-in's slot, not the window's pre-adopt footprint"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -926,6 +936,7 @@ fn already_open_adopt_focuses_and_activates_the_window() {
     );
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -977,6 +988,7 @@ fn adopt_of_an_already_fit_window_clears_the_client_maximized_state() {
     );
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -1054,6 +1066,7 @@ fn adopt_drops_an_owed_fit_exit_recenter_so_it_cannot_pull_the_window_out_of_the
         "the adopt configure's own settle must not re-map the window out of the stand-in's slot"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -1117,6 +1130,7 @@ fn later_token_rehomes_an_already_adopted_window() {
     assert_eq!(token_count(&mut f), 0, "both tokens were deregistered");
 
     settle_resize(&mut f, cid, &surface, (500, 350));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -1167,6 +1181,7 @@ fn identity_fallback_adopts_fifo_within_window() {
 
     settle_resize(&mut f, cid, &s1, (400, 300));
     settle_resize(&mut f, cid, &s2, (500, 350));
+    f.touch_all_windows();
     client_close(&mut f, cid, &s1);
     client_close(&mut f, cid, &s2);
 }
@@ -1481,6 +1496,7 @@ fn adopt_of_unfocused_window_keeps_focus_history() {
     );
 
     settle_resize(&mut f, cid, &a, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &a);
     client_close(&mut f, bid, &b);
 }
@@ -1558,6 +1574,7 @@ fn mid_move_grab_defers_adoption_then_adopts_when_it_ends() {
     );
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -1653,6 +1670,7 @@ fn first_commit_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -1725,6 +1743,7 @@ fn token_adopt_defers_under_a_stand_in_drag_then_lands_on_release() {
     );
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -1843,6 +1862,7 @@ fn a_token_re_presented_under_the_grab_stays_one_deferred_adopt() {
     assert!(!suspended_present(&mut f));
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -1959,6 +1979,7 @@ fn assert_a_deferred_first_commit_adopt_wins(case: DeferredAdoptCase) {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -2227,6 +2248,7 @@ fn an_adopt_deferred_by_a_client_resize_lands_when_the_resize_settles() {
     assert_eq!(f.state().debug_counters()["deferred_adoptions"], 0);
 
     settle_resize(&mut f, cid, &existing, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &existing);
 }
 
@@ -2590,6 +2612,7 @@ fn a_hidden_adopt_takes_no_focus_or_history_until_it_is_revealed() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, other, &other_surface);
 }
@@ -2624,6 +2647,7 @@ fn a_hidden_adopt_is_not_activated_until_it_is_revealed() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -2777,6 +2801,7 @@ fn center_window_never_flies_the_camera_to_a_hidden_adopt() {
     f.state().disarm_interactive_move(&sid);
     f.pump(1);
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -2976,6 +3001,7 @@ fn the_loser_of_a_two_window_race_is_revealed_where_it_stands() {
     );
 
     settle_resize(&mut f, winner_cid, &winner_surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, winner_cid, &winner_surface);
     client_close(&mut f, loser_cid, &loser_surface);
 }
@@ -3130,6 +3156,7 @@ fn a_second_token_on_a_hidden_window_leaves_it_hidden() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, under, &under_surface);
 }
@@ -3405,6 +3432,7 @@ fn a_hidden_adopt_that_unfullscreens_is_revealed_windowed() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -3536,6 +3564,7 @@ fn a_reveal_does_not_unhide_the_entry_still_waiting_behind_it() {
     );
 
     settle_resize(&mut f, released_cid, &released_surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, released_cid, &released_surface);
     f.state().disarm_interactive_move(&held);
     f.pump(1);
@@ -3910,6 +3939,7 @@ fn a_close_does_not_follow_into_a_hidden_adopt() {
 
     f.state().disarm_interactive_move(&sid);
     f.pump(1);
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, other, &other_surface);
 }
@@ -4046,6 +4076,7 @@ fn an_adopt_that_beats_the_flush_ends_the_hiding_itself() {
     );
 
     settle_resize(&mut f, cid, &surface, (400, 300));
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, other, &other_surface);
 }
@@ -4107,6 +4138,7 @@ fn assert_an_immediate_adopt_drops_the_request(
         "nothing is left queued to apply against the adopted slot later"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -4372,6 +4404,7 @@ fn relaunch_command_survives_suspend_and_flows_back_onto_the_adopting_window() {
 
     let adopted = mapped_client(&mut f, "myapp").expect("relaunched window adopted the slot");
     assert_eq!(RelaunchCommand::get(&adopted), Some(command));
+    f.touch_all_windows();
     client_close(&mut f, cid2, &surface);
 }
 
@@ -4452,6 +4485,7 @@ fn relaunch_command_set_over_ipc_survives_suspend_session_relaunch_and_adoption(
         Some(info(command, Some("notes"))),
         "the adopting window inherits the command and label"
     );
+    f.touch_all_windows();
     client_close(&mut f, cid2, &surface);
 }
 

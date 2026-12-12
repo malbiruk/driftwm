@@ -132,6 +132,22 @@ impl Fixture {
         self.skip_baseline = true;
     }
 
+    /// Count every window on the stage as one the user has worked in, so that
+    /// none going away reads as a splash screen: it gives no stand-in slot
+    /// back, and leaves its stand-in under `suspend_on_close`.
+    pub fn touch_all_windows(&mut self) {
+        let windows: Vec<_> = self
+            .state()
+            .stage
+            .windows()
+            .filter_map(|w| w.client())
+            .cloned()
+            .collect();
+        for window in &windows {
+            self.state().touch_young_window(window);
+        }
+    }
+
     pub fn add_output(&mut self, n: u8, size: (u16, u16)) -> Output {
         let (output, global) = headless::add_output(self.state(), n, size);
         self.output_globals.insert(output.name(), global);
@@ -271,7 +287,8 @@ impl Drop for Fixture {
         }
 
         // Tear down whatever the scenario left connected before checking for
-        // drainage.
+        // drainage. The disconnects are the teardown, not an app going away.
+        self.touch_all_windows();
         for id in self.client_tokens.keys().copied().collect::<Vec<_>>() {
             self.kill_client(id);
         }

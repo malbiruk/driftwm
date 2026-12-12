@@ -1,18 +1,23 @@
 //! The splash hand-off: a window nobody has touched since it was placed (a
 //! splash screen, for all anything can tell) is young, and while one leads its
-//! app, the app's next windows anchor where it did instead of on it.
+//! app, the app's next windows anchor where it did instead of on it. A young
+//! window that took a stand-in's slot and goes away untouched gives the slot
+//! back to the app's next window.
 //!
-//! Most scenarios share one layout, at zoom 1 on a 1920×1080 output: W, another
-//! app's 400×300 window, sits at the canvas origin with the focus; the app's
-//! 800×600 splash S docks on W's right and takes the focus, and the camera lands
-//! on it. With the camera there an anchor on S picks S's far side for a 400×300
-//! window, so docking against W tells the hand-off apart from a chain off S.
+//! Most anchor scenarios share one layout, at zoom 1 on a 1920×1080 output: W,
+//! another app's 400×300 window, sits at the canvas origin with the focus; the
+//! app's 800×600 splash S docks on W's right and takes the focus, and the camera
+//! lands on it. With the camera there an anchor on S picks S's far side for a
+//! 400×300 window, so docking against W tells the hand-off apart from a chain
+//! off S.
 
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use driftwm::config::{BTN_LEFT, Config};
 use driftwm::layout::cluster::adjacent_side;
 use driftwm::layout::snap::SnapRect;
+use driftwm::session::Origin;
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -22,7 +27,7 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
 use crate::ipc::dispatch;
 use crate::ipc::protocol::Request;
-use crate::state::StageWindow;
+use crate::state::{FocusIntent, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::input_backend::{
@@ -31,7 +36,10 @@ use super::input_backend::{
 };
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
-use super::{Fixture, config, keyboard_focus, map_window, park_view, server_surface, settle};
+use super::{
+    Fixture, PositionOfI32, config, give_ssd, keyboard_focus, map_window, park_view,
+    server_surface, settle,
+};
 
 const SPLASH: (u16, u16) = (800, 600);
 const MAIN: (u16, u16) = (400, 300);
@@ -519,4 +527,541 @@ fn a_fullscreen_splash_keeps_the_main_window_behind_it() {
         !adjacent(&mut f, &m, &l.w),
         "M docks beside the splash's own place, not against W (M at {at:?})"
     );
+}
+
+/// Where a stand-in's slot stands: its body position and size.
+const SLOT: (i32, i32) = (1000, 400);
+const SLOT_SIZE: (i32, i32) = (400, 300);
+/// Past a hand relaunch's match by app id, well inside its time to live.
+const PAST_THE_MATCH: Duration = Duration::from_secs(6);
+const KEY_Z: u32 = 44;
+
+/// A stand-in of `app` at [`SLOT`] holding the focus, the camera on the canvas
+/// origin.
+fn standing_slot(f: &mut Fixture, tmp: &TempDir) -> SuspendedId {
+    f.add_output(1, (1920, 1080));
+    inject_cache(f, tmp, &["app"]);
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    let sid = f
+        .state()
+        .insert_suspended_for_test(100, SLOT, Size::from(SLOT_SIZE), "app", "app");
+    f.state().focus_and_raise_suspended(sid);
+    sid
+}
+
+/// [`standing_slot`] with a relaunch by hand in flight.
+fn pending_slot(f: &mut Fixture, tmp: &TempDir) -> SuspendedId {
+    let sid = standing_slot(f, tmp);
+    assert!(f.state().relaunch_suspended(sid));
+    f.state().take_relaunch_spawns_for_test();
+    sid
+}
+
+/// The app's splash, on a client of its own, taking the slot by app id.
+fn splash_in_slot(f: &mut Fixture, size: (u16, u16)) -> (ClientId, Window, ClientSurface) {
+    let app = f.add_client();
+    let (s, s_surface) = open(f, app, "app", size);
+    assert_eq!(
+        f.state().stage.position_of_i32(&s),
+        Some(Point::from(SLOT)),
+        "the splash took the slot"
+    );
+    (app, s, s_surface)
+}
+
+fn stand_ins(f: &mut Fixture) -> Vec<SuspendedId> {
+    f.state()
+        .stage
+        .windows()
+        .filter_map(|w| w.suspended().map(|s| s.id))
+        .collect()
+}
+
+/// The stand-in `sid` back in the slot, waiting for the app's next window.
+fn assert_slot_back(f: &mut Fixture, sid: SuspendedId) {
+    let back = f.state().find_suspended(sid).expect("the slot came back");
+    assert_eq!(
+        f.state()
+            .stage
+            .position_of_i32(&StageWindow::Suspended(back.clone())),
+        Some(Point::from(SLOT)),
+        "at the slot"
+    );
+    assert_eq!(back.size.get(), Size::from(SLOT_SIZE), "at the slot's size");
+    assert!(
+        f.state().is_suspended_launching(sid),
+        "waiting for the app's next window"
+    );
+}
+
+/// Leave nothing for the fixture's teardown: no stand-in stays.
+fn tear_down(f: &mut Fixture) {
+    for sid in stand_ins(f) {
+        f.state().dismiss_suspended(sid);
+    }
+}
+
+/// Test 13. The splash took the slot and goes away untouched: the same stand-in
+/// stands in the slot again, waiting, with nothing spawned, and the main window
+/// takes the slot after it. The camera stays where it was.
+#[test]
+fn a_splash_that_goes_away_untouched_gives_its_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let standin = f.state().find_suspended(sid).unwrap();
+    let command = RelaunchCommand::new(vec!["app".into(), "--project".into()], None);
+    *standin.relaunch_command.borrow_mut() = command.clone();
+    let eid = f
+        .state()
+        .stage
+        .id_of(&StageWindow::Suspended(standin.clone()))
+        .unwrap();
+    // Slow enough that only its token lets the splash in: the main window then
+    // matches by app id only on a time counted from the give-back.
+    f.state().age_pending_relaunch_for_test(sid, PAST_THE_MATCH);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let view = (f.state().camera(), f.state().zoom());
+    let app = f.add_client();
+    let s_surface = begin_window(&mut f, app, "app");
+    present_token(&mut f, app, &s_surface, token);
+    finish_window(&mut f, app, &s_surface, SPLASH);
+    let s = window_of(&mut f, "app", &s_surface);
+    assert_eq!(
+        f.state().stage.id_of(&s),
+        Some(eid),
+        "the splash took the slot"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_back(&mut f, sid);
+    let back = f.state().find_suspended(sid).unwrap();
+    assert!(Rc::ptr_eq(&back, &standin), "the same stand-in");
+    assert_eq!(back.origin, Origin::Explicit);
+    assert_eq!(*back.relaunch_command.borrow(), command);
+    assert_eq!(
+        f.state().stage.id_of(&StageWindow::Suspended(back)),
+        Some(eid),
+        "in the window's place"
+    );
+    assert!(
+        f.state().take_relaunch_spawns_for_test().is_empty(),
+        "nothing spawned: the app is running"
+    );
+    assert!(
+        matches!(f.state().window_focus, Some(FocusIntent::Suspended(id)) if id == sid),
+        "the stand-in has the focus the splash held"
+    );
+
+    let (m, _) = open(&mut f, app, "app", MAIN);
+
+    assert_eq!(
+        f.state().stage.id_of(&m),
+        Some(eid),
+        "the main window took the slot"
+    );
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(
+        (f.state().camera(), f.state().zoom()),
+        view,
+        "the camera never moved"
+    );
+    tear_down(&mut f);
+}
+
+/// Test 14. The main window mapped while the splash held the slot, so it stands
+/// on its own: the slot stays lost when the splash goes.
+#[test]
+fn a_main_window_placed_while_the_splash_holds_the_slot_keeps_it_lost() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    let (m, _) = open(&mut f, app, "app", MAIN);
+    assert_ne!(
+        f.state().stage.position_of_i32(&m),
+        Some(Point::from(SLOT)),
+        "precondition: the main window was placed fresh"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert!(
+        stand_ins(&mut f).is_empty(),
+        "no stand-in beside the main window"
+    );
+    assert!(!f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+/// Test 15. However the user closes the splash, the close touched it, so the
+/// slot stays lost as today.
+fn close_the_splash(
+    f: &mut Fixture,
+    tmp: &TempDir,
+    close: impl FnOnce(&mut Fixture, &Window),
+) -> SuspendedId {
+    let sid = pending_slot(f, tmp);
+    let (app, s, s_surface) = splash_in_slot(f, (400, 300));
+    close(f, &s);
+    f.roundtrip(app);
+    assert!(
+        f.client(app).window(&s_surface).close_requested,
+        "the app was asked to close"
+    );
+    client_close(f, app, &s_surface);
+    sid
+}
+
+fn assert_slot_lost(f: &mut Fixture, sid: SuspendedId) {
+    assert!(stand_ins(f).is_empty(), "no stand-in");
+    assert!(!f.state().is_suspended_launching(sid));
+}
+
+#[test]
+fn closing_the_splash_by_the_close_binding_gives_no_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[keybindings]\n\"z\" = \"close-window\"\n"));
+    let sid = close_the_splash(&mut f, &tmp, |f, _| {
+        key_press(f, KEY_Z);
+        key_release(f, KEY_Z);
+    });
+    assert_slot_lost(&mut f, sid);
+}
+
+#[test]
+fn closing_the_splash_by_msg_close_gives_no_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = close_the_splash(&mut f, &tmp, |f, _| {
+        dispatch(Request::Close(None), f.state()).unwrap();
+    });
+    assert_slot_lost(&mut f, sid);
+}
+
+#[test]
+fn closing_the_splash_by_its_title_bar_button_gives_no_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = close_the_splash(&mut f, &tmp, |f, s| {
+        give_ssd(f, s);
+        // The close button of a 400 px wide window under a 25 px bar.
+        let button = Point::from((f64::from(SLOT.0 + 400 - 20), f64::from(SLOT.1 - 12)));
+        click(f, &FakeDevice::mouse(), button, BTN_LEFT);
+    });
+    assert_slot_lost(&mut f, sid);
+}
+
+/// `msg suspend` leaves the stand-in a suspend always leaves: a fresh one, not
+/// waiting for anything.
+#[test]
+fn suspending_the_splash_by_msg_suspend_leaves_a_stand_in_of_its_own() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = close_the_splash(&mut f, &tmp, |f, _| {
+        dispatch(Request::Suspend(None), f.state()).unwrap();
+    });
+    let ids = stand_ins(&mut f);
+    assert_eq!(ids.len(), 1, "the suspend's stand-in");
+    assert_ne!(ids[0], sid, "not the slot");
+    assert!(!f.state().is_suspended_launching(ids[0]));
+    assert!(!f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+/// Test 16. Under `suspend_on_close` the splash leaves no stand-in of its own:
+/// the slot it gives back is the one stand-in, waiting.
+#[test]
+fn a_slot_given_back_under_suspend_on_close_is_the_one_stand_in() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nsuspend_on_close = true\n"));
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_eq!(stand_ins(&mut f), [sid], "one stand-in: the slot");
+    assert_slot_back(&mut f, sid);
+    tear_down(&mut f);
+}
+
+/// Test 17. Nothing comes for the slot given back: the wait runs out as for a
+/// relaunch that never showed, and the stand-in stays for a relaunch by hand.
+#[test]
+fn a_slot_given_back_that_nothing_takes_stays_for_a_relaunch_by_hand() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    client_close(&mut f, app, &s_surface);
+    assert_slot_back(&mut f, sid);
+
+    f.state()
+        .sweep_pending_relaunches(Instant::now() + Duration::from_secs(31));
+
+    assert_eq!(stand_ins(&mut f), [sid], "the stand-in stays");
+    assert!(!f.state().is_suspended_launching(sid), "no longer waiting");
+    assert!(f.state().relaunch_suspended(sid));
+    assert_eq!(
+        f.state().take_relaunch_spawns_for_test().len(),
+        1,
+        "a relaunch by hand spawns the app"
+    );
+    tear_down(&mut f);
+}
+
+/// Test 18. The main window comes after the slot given back stopped matching by
+/// app id: it is placed fresh, and the returned stand-in goes rather than stand
+/// beside it as a placeholder.
+#[test]
+fn a_main_window_too_late_for_the_slot_given_back_dismisses_it() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    client_close(&mut f, app, &s_surface);
+    assert_slot_back(&mut f, sid);
+    f.state().age_pending_relaunch_for_test(sid, PAST_THE_MATCH);
+
+    let (m, _) = open(&mut f, app, "app", MAIN);
+
+    assert_ne!(
+        f.state().stage.position_of_i32(&m),
+        Some(Point::from(SLOT)),
+        "the main window was placed fresh"
+    );
+    assert!(
+        stand_ins(&mut f).is_empty(),
+        "the returned stand-in is dismissed"
+    );
+    assert!(!f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+/// Test 20. The splash took the oldest slot by app id, then its token moved it
+/// into its own: going away untouched, it gives back the slot it moved into,
+/// and the one it left stays lost.
+#[test]
+fn a_splash_moved_by_a_late_token_gives_back_the_slot_it_moved_into() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    pending_slot(&mut f, &tmp);
+    let own =
+        f.state()
+            .insert_suspended_for_test(101, (200, 600), Size::from((500, 350)), "app", "app");
+    assert!(f.state().relaunch_suspended(own));
+    let token = f.state().pending_relaunch_token_for_test(own).unwrap();
+    let (app, s, s_surface) = splash_in_slot(&mut f, SPLASH);
+    present_token(&mut f, app, &s_surface, token);
+    assert_eq!(
+        f.state().stage.position_of_i32(&s),
+        Some(Point::from((200, 600))),
+        "precondition: the token moved the splash"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_eq!(
+        stand_ins(&mut f),
+        [own],
+        "only the slot it moved into comes back"
+    );
+    assert!(f.state().is_suspended_launching(own));
+    tear_down(&mut f);
+}
+
+/// Test 22. Under `suspend_on_close` a window that goes away untouched leaves
+/// no stand-in: it may well have been a splash.
+#[test]
+fn a_young_window_going_away_untouched_leaves_no_stand_in() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nsuspend_on_close = true\n"));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    let app = f.add_client();
+    let (_, surface) = open(&mut f, app, "app", SPLASH);
+
+    client_close(&mut f, app, &surface);
+
+    assert!(stand_ins(&mut f).is_empty());
+}
+
+/// Test 22, control. Touched first, it leaves a stand-in, as today.
+#[test]
+fn a_touched_window_going_away_leaves_a_stand_in() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nsuspend_on_close = true\n"));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    let app = f.add_client();
+    let (x, surface) = open(&mut f, app, "app", SPLASH);
+    settle(&mut f);
+    let at = center(&mut f, &x);
+    click(&mut f, &FakeDevice::mouse(), at, BTN_LEFT);
+
+    client_close(&mut f, app, &surface);
+
+    assert_eq!(stand_ins(&mut f).len(), 1);
+    tear_down(&mut f);
+}
+
+/// Test 23. In an app already running, the user's own next window is no
+/// leader: it neither keeps the adopter's slot from coming back nor dismisses
+/// the returned stand-in.
+#[test]
+fn a_window_opened_in_a_running_app_leaves_the_slot_given_back_alone() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = standing_slot(&mut f, &tmp);
+    let app = f.add_client();
+    let (real, _) = open(&mut f, app, "app", MAIN);
+    f.state()
+        .raise_and_focus(&real, SERIAL_COUNTER.next_serial());
+    key_press(&mut f, KEY_A);
+    key_release(&mut f, KEY_A);
+    assert!(f.state().relaunch_suspended(sid));
+    let (relaunched, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    let (opened, _) = open(&mut f, app, "app", MAIN);
+    assert_ne!(
+        f.state().stage.position_of_i32(&opened),
+        Some(Point::from(SLOT)),
+        "precondition: the user's window was placed fresh"
+    );
+
+    client_close(&mut f, relaunched, &s_surface);
+    assert_slot_back(&mut f, sid);
+
+    f.state().age_pending_relaunch_for_test(sid, PAST_THE_MATCH);
+    let (again, _) = open(&mut f, app, "app", MAIN);
+    assert_ne!(
+        f.state().stage.position_of_i32(&again),
+        Some(Point::from(SLOT)),
+        "precondition: the user's window was placed fresh"
+    );
+    assert_slot_back(&mut f, sid);
+    tear_down(&mut f);
+}
+
+/// Test 24. A client-decorated stand-in comes back at its body, under its bar,
+/// with nothing of the window left on its entry.
+#[test]
+fn a_client_decorated_slot_comes_back_at_its_body() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    let sid =
+        f.state()
+            .insert_suspended_csd_for_test(100, SLOT, Size::from(SLOT_SIZE), "app", "app");
+    f.state().focus_and_raise_suspended(sid);
+    assert!(f.state().relaunch_suspended(sid));
+    let app = f.add_client();
+    let (s, s_surface) = open(&mut f, app, "app", SPLASH);
+    let bar = f.state().config.decorations.title_bar_height;
+    assert_eq!(
+        f.state().stage.position_of_i32(&s),
+        Some(Point::from((SLOT.0, SLOT.1 - bar))),
+        "precondition: the window took the slot, bar and all"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_back(&mut f, sid);
+    let back = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let eid = f.state().stage.id_of(&back).unwrap();
+    assert!(
+        f.state().window_animations.geometry_space(eid).is_none(),
+        "no chase left from the adoption"
+    );
+    assert_eq!(f.state().stage.restore_size(&back), None, "no restore size");
+    assert!(
+        !f.state()
+            .stage
+            .focus_history()
+            .iter()
+            .any(|w| w.client() == Some(&s)),
+        "the window left the focus history"
+    );
+    tear_down(&mut f);
+}
+
+/// Test 24, the fade. The adoption fades the stand-in out over the window that
+/// took its slot; a give-back while that runs must not draw it twice.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_give_back_during_the_adoption_fade_draws_one_stand_in() {
+    let _gl = super::gl::lock();
+    let Some(renderer) = super::gl::surfaceless_renderer("give-back mid fade") else {
+        return;
+    };
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let output = f.state().space.outputs().next().cloned().unwrap();
+    super::gl::install(&mut f, renderer);
+    let (app, _, s_surface) = splash_in_slot(&mut f, SPLASH);
+    assert!(
+        f.state()
+            .standin_fades
+            .iter()
+            .any(|fade| fade.suspended.id == sid),
+        "precondition: the adoption fades the stand-in out"
+    );
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_back(&mut f, sid);
+    assert!(
+        f.state()
+            .standin_fades
+            .iter()
+            .all(|fade| fade.suspended.id != sid),
+        "drawn once: the fade that held it is gone"
+    );
+    tear_down(&mut f);
+    for _ in 0..super::MAX_TICKS {
+        if f.state().standin_fades.is_empty() {
+            break;
+        }
+        f.state().tick_window_animations(super::TICK);
+    }
+    f.state().render.remove_output(&output.name());
+    super::gl::uninstall(&mut f);
+}
+
+/// Test 25. The splash's client dies without destroying its window: the slot
+/// still comes back.
+#[test]
+fn a_splash_whose_client_dies_gives_its_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, _, _) = splash_in_slot(&mut f, SPLASH);
+
+    f.kill_client(app);
+    f.pump(3);
+
+    assert_slot_back(&mut f, sid);
+    tear_down(&mut f);
+}
+
+/// Test 26. A splash gone fullscreen gives no slot back, as today.
+#[test]
+fn a_fullscreen_splash_gives_no_slot_back() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = pending_slot(&mut f, &tmp);
+    let (app, s, s_surface) = splash_in_slot(&mut f, SPLASH);
+    f.client(app).window(&s_surface).set_fullscreen(None);
+    f.double_roundtrip(app);
+    f.client(app).window(&s_surface).ack_last_and_commit();
+    f.double_roundtrip(app);
+    assert!(f.state().is_window_fullscreen(&s));
+
+    client_close(&mut f, app, &s_surface);
+
+    assert_slot_lost(&mut f, sid);
+    tear_down(&mut f);
 }

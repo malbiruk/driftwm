@@ -46,7 +46,8 @@ fn inject_cache(f: &mut Fixture, tmp: &TempDir, stems: &[&str]) {
     f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![tmp.path().to_path_buf()]));
 }
 
-/// Map a client at `app_id`/`size` and park it at a known canvas position.
+/// Map a client at `app_id`/`size` and park it at a known canvas position, as
+/// a window the user has worked in: an untouched one closes without a stand-in.
 /// Returns the client-side surface (to destroy later) and the server window.
 fn map_at(
     f: &mut Fixture,
@@ -62,6 +63,7 @@ fn map_at(
     let window = window_by_app_id(f, app_id).unwrap();
     f.state()
         .map_window(StageWindow::Client(window.clone()), pos, true);
+    f.state().touch_young_window(&window);
     (surface, window)
 }
 

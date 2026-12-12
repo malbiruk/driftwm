@@ -301,6 +301,17 @@ impl XdgShellHandler for DriftWm {
         // can't match above; sweep any fullscreen entry it left behind.
         self.reap_dead_fullscreen();
 
+        // A young window that adopted a stand-in's slot gives it back, in place
+        // of the conversion below; a fullscreen one does not.
+        if let Some(window) = &window
+            && fs_output.is_none()
+            && self.give_back_slot(window, &wl_surface)
+        {
+            self.cleanup_surface_state(&wl_surface);
+            self.forget_young_window(&wl_surface);
+            return;
+        }
+
         // A live suspend mark, or an eligible client-initiated close under
         // `suspend_on_close`, converts the window into a compositor-drawn
         // stand-in in place instead of destroying it. Runs before the

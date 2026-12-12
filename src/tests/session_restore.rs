@@ -2434,6 +2434,7 @@ fn a_suspend_on_close_conversion_during_teardown_does_not_rewrite_the_file() {
     map_at(&mut f, b, "beta", (200, 200), (-300, 100));
     let c = f.add_client();
     map_at(&mut f, c, "gamma", (300, 300), (900, -400));
+    f.touch_all_windows();
 
     f.state().session_store_write_now();
     let before = session::read(&path);

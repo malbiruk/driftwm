@@ -1139,6 +1139,7 @@ struct Converted {
 fn converted(mut s: Stacked, close: impl FnOnce(&mut Stacked)) -> Converted {
     let tmp = TempDir::new();
     inject_cache(&mut s.f, &tmp, &["p"]);
+    s.f.touch_all_windows();
     close(&mut s);
     let f = &mut s.f;
     let stand_in = f
@@ -1639,6 +1640,7 @@ fn assert_trio_docked(f: &mut Fixture, trio: &Trio, when: &str) {
 /// The session file after `"c"` and then `"d"` close into stand-ins.
 fn session_after_closing_in_turn(mut s: Docked) -> Vec<SessionEntry> {
     s.f.state().config.session.suspend_on_close = true;
+    s.f.touch_all_windows();
     for surface in [&s.c_surface, &s.d_surface] {
         client_close(&mut s.f, s.id, surface);
     }

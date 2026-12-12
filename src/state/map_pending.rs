@@ -166,8 +166,6 @@ impl DriftWm {
         let may_focus = self.may_focus_on_map(window, applied.as_ref());
 
         let placement = if let Some(sid) = adopted_sid {
-            // The body-size configure rides `send_map_configure` below.
-            self.adopt_relaunched(window, root, sid);
             // An adopted window keeps the stand-in's canvas rect;
             // drop any fullscreen/fit intent the client queued
             // before its first commit so it can't apply against the
@@ -175,6 +173,10 @@ impl DriftWm {
             // skipped for the adopted case too).
             self.pending_fullscreen.remove(root);
             self.pending_fit.remove(root);
+            // Its youth starts here, for the adopt to keep the slot in.
+            self.record_young_window(window, root, None, true);
+            // The body-size configure rides `send_map_configure` below.
+            self.adopt_relaunched(window, root, sid);
             Placement::Adopted
         } else if let Some((w, h)) = forced_size {
             // One-shot: when a rule forces a size, first commit
@@ -357,9 +359,8 @@ impl DriftWm {
 
                 self.apply_queued_geometry_request(root);
             }
-            if matches!(placement, Placement::Canvas(_) | Placement::Adopted) {
-                let adopted = matches!(placement, Placement::Adopted);
-                self.record_young_window(window, root, pending.anchor.take(), adopted);
+            if matches!(placement, Placement::Canvas(_)) {
+                self.record_young_window(window, root, pending.anchor.take(), false);
             }
         } else {
             self.map_pending.insert(root.clone(), pending);

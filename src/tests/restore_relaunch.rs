@@ -13,6 +13,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::state::{FocusTarget, SuspendedId};
 
+use super::input_backend::{key_press, key_release};
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
@@ -324,6 +325,7 @@ fn assert_each_window_of_an_app_lands_in_its_own_slot(token_first: bool) {
     assert!(stand_ins(&mut f).is_empty());
     assert_eq!(spawned(&mut f).len(), 3, "each stand-in launched once");
 
+    f.touch_all_windows();
     for (cid, surface) in windows {
         client_close(&mut f, cid, &surface);
     }
@@ -550,6 +552,7 @@ fn start_up_adoptions_keep_the_camera_and_only_the_focused_window_takes_focus() 
         "the camera stays where the session left it"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, beta_client, &beta_surface);
     client_close(&mut f, alpha_client, &alpha_surface);
 }
@@ -667,6 +670,7 @@ fn a_slow_window_of_a_start_up_relaunch_still_takes_its_slot() {
     );
     assert!(stand_ins(&mut f).is_empty(), "the stand-in was adopted");
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -800,6 +804,7 @@ fn a_slow_token_less_relaunch_saves_one_window_where_it_was() {
         "one window of the app, where it was saved"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -846,6 +851,7 @@ fn three_slow_windows_of_one_app_each_land_in_their_own_slot() {
     assert!(stand_ins(&mut f).is_empty());
     assert_eq!(spawned(&mut f).len(), 3, "each stand-in launched once");
 
+    f.touch_all_windows();
     for (cid, surface) in windows {
         client_close(&mut f, cid, &surface);
     }
@@ -882,6 +888,7 @@ fn assert_a_slow_window_under_a_rule_takes_its_slot(rule: &str, check: fn(&mut F
     let window = client_in(&mut f, eid).unwrap();
     check(&mut f, &window);
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
 }
 
@@ -961,6 +968,7 @@ fn a_widget_opened_during_a_slow_start_up_relaunch_leaves_the_slot_to_the_apps_n
         "that ended the relaunch"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &surface);
     client_close(&mut f, widget_client, &widget_surface);
 }
@@ -1095,6 +1103,7 @@ fn a_dialog_opened_during_a_slow_start_up_relaunch_leaves_the_slot_to_the_apps_n
         "that ended the next window's relaunch"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, next_client, &next_surface);
     client_close(&mut f, cid, &dialog_surface);
     client_close(&mut f, cid, &parent);
@@ -1162,6 +1171,7 @@ fn a_parentless_modal_opened_during_a_slow_start_up_relaunch_leaves_the_slot_alo
     );
 
     dismiss_all(&mut f);
+    f.touch_all_windows();
     client_close(&mut f, cid, &modal_surface);
     client_close(&mut f, cid, &parent);
 }
@@ -1235,6 +1245,7 @@ fn a_dialog_presenting_the_next_relaunchs_token_takes_its_slot() {
         "the adopt ended the next window's relaunch"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, cid, &dialog_surface);
     client_close(&mut f, cid, &parent);
 }
@@ -1300,6 +1311,7 @@ fn a_hand_relaunch_beside_a_start_up_one_of_its_app_keeps_its_own_window() {
         "alone again, the start-up relaunch takes a slow window by app id"
     );
 
+    f.touch_all_windows();
     client_close(&mut f, b_client, &b_surface);
     client_close(&mut f, a_client, &a_surface);
 }
@@ -1386,4 +1398,132 @@ fn a_window_opened_by_hand_during_a_start_up_relaunch_shifts_the_app_one_slot_al
     client_close(&mut f, b_client, &b_surface);
     client_close(&mut f, a_client, &a_surface);
     client_close(&mut f, user_client, &user_surface);
+}
+
+const KEY_A: u32 = 30;
+
+/// Two windows of one app, each relaunching behind a splash that takes its slot
+/// and goes away before the app's real window maps: each real window still
+/// lands in a slot, oldest first, and the queue launched the second slot as
+/// soon as the first splash took the first.
+#[test]
+fn windows_behind_a_splash_each_land_in_a_slot_oldest_first() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let mut f = Fixture::with_config(config(RELAUNCH, ""));
+    f.state().take_relaunch_spawns_for_test();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    restore(
+        &mut f,
+        &session_dir,
+        three_windows_of_one_app().into_iter().take(2).collect(),
+    );
+    let [
+        (first, first_slot, first_pos),
+        (second, second_slot, second_pos),
+    ] = slots(&mut f)[..]
+    else {
+        panic!("two stand-ins come back");
+    };
+    f.state().start_restored_relaunches();
+    assert_eq!(launching(&mut f), [first]);
+
+    let splash_client = f.add_client();
+    let splash = map_window(&mut f, splash_client, "alpha", (200, 150));
+    assert_eq!(
+        launching(&mut f),
+        [second],
+        "the queue launched the next slot at once"
+    );
+    client_close(&mut f, splash_client, &splash);
+
+    let real_client = f.add_client();
+    let real = map_window(&mut f, real_client, "alpha", (300, 200));
+    assert_eq!(
+        client_at(&mut f, first_slot),
+        Some(first_pos),
+        "the first real window took the oldest slot"
+    );
+    let first_window = client_in(&mut f, first_slot).unwrap();
+    f.state()
+        .raise_and_focus(&first_window, SERIAL_COUNTER.next_serial());
+    key_press(&mut f, KEY_A);
+    key_release(&mut f, KEY_A);
+
+    let splash_client = f.add_client();
+    let splash = map_window(&mut f, splash_client, "alpha", (200, 150));
+    client_close(&mut f, splash_client, &splash);
+    let next_client = f.add_client();
+    let next = map_window(&mut f, next_client, "alpha", (300, 200));
+
+    assert_eq!(
+        (
+            client_at(&mut f, first_slot),
+            client_at(&mut f, second_slot)
+        ),
+        (Some(first_pos), Some(second_pos)),
+        "each real window ended in a slot"
+    );
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(spawned(&mut f).len(), 2, "each stand-in launched once");
+
+    let next_window = client_in(&mut f, second_slot).unwrap();
+    f.state()
+        .raise_and_focus(&next_window, SERIAL_COUNTER.next_serial());
+    key_press(&mut f, KEY_A);
+    key_release(&mut f, KEY_A);
+    client_close(&mut f, next_client, &next);
+    client_close(&mut f, real_client, &real);
+}
+
+/// A restored window's slot that a splash gave back is still the window open at
+/// the last save: the next save keeps it so, and the next start relaunches it.
+#[test]
+fn a_restored_slot_given_back_still_relaunches_at_the_next_start() {
+    let session_dir = TempDir::new();
+    let cache = TempDir::new();
+    let saved = {
+        let mut f = Fixture::with_config(config(RELAUNCH, ""));
+        f.state().take_relaunch_spawns_for_test();
+        f.add_output(1, (1920, 1080));
+        inject_cache(&mut f, &cache, &["alpha"]);
+        restore(&mut f, &session_dir, vec![record("alpha", Origin::Quit)]);
+        let [(_, slot, pos)] = slots(&mut f)[..] else {
+            panic!("the window comes back as one stand-in");
+        };
+        f.state().start_restored_relaunches();
+        let cid = f.add_client();
+        let splash = map_window(&mut f, cid, "alpha", (300, 200));
+        assert_eq!(
+            client_at(&mut f, slot),
+            Some(pos),
+            "the splash took the slot"
+        );
+
+        client_close(&mut f, cid, &splash);
+
+        let back: Vec<_> = slots(&mut f).into_iter().map(|(_, e, p)| (e, p)).collect();
+        assert_eq!(back, [(slot, pos)], "the slot came back");
+        f.state().session_store_write_now();
+        let saved = session::read(&session_dir.path().join("session.json"));
+        spawned(&mut f);
+        dismiss_all(&mut f);
+        saved
+    };
+
+    let next_dir = TempDir::new();
+    let mut next = Fixture::with_config(config(RELAUNCH, ""));
+    next.state().take_relaunch_spawns_for_test();
+    next.add_output(1, (1920, 1080));
+    inject_cache(&mut next, &cache, &["alpha"]);
+    restore(&mut next, &next_dir, saved.entries);
+    next.state().start_restored_relaunches();
+
+    assert_eq!(
+        spawned(&mut next),
+        ["'alpha'"],
+        "the slot relaunches at the next start"
+    );
+    dismiss_all(&mut next);
 }

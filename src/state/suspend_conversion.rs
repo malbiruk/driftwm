@@ -357,6 +357,11 @@ impl DriftWm {
         if self.queues_geometry_request(surface) {
             return None;
         }
+        // Nobody touched it since it appeared: likely a splash screen, which
+        // would leave a stand-in at every launch of its app.
+        if self.is_young(window) {
+            return None;
+        }
 
         // Eligibility + identity read from the snapshot when the surface unmapped
         // before destroying (the live reads are wiped by then), else live.
