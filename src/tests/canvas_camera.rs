@@ -469,6 +469,79 @@ fn edge_pan_under_a_pan_keys_flight_reaches_the_wall_and_never_carries_its_targe
     assert_near(landed(&mut f), (LEFT, 0.0), "the flight lands on the wall");
 }
 
+/// Wheel notches of twice the zoom each.
+const NOTCH_DOUBLES: &str = "[zoom]\nmax = 4\nstep = 2.0\nmouse_speed = 2.0\n";
+
+/// A notch in toward the wall from the cursor resting over the void in the
+/// top-left corner zone, whose edge-pan moves the flight up, then a second
+/// notch: the edge-pan leaves the flight the wheel's own, so the second is
+/// judged from where the first is heading and lands on the wall. Judged from
+/// the live view alone, which overshoots the wall mid-flight, it lands out.
+#[test]
+fn a_wheel_flight_an_edge_pan_moved_still_judges_the_next_notch_from_its_landing() {
+    let (mut f, _output) = fixture(&format!("{CURSOR_PAN}{NOTCH_DOUBLES}"));
+    centre_on(&mut f, (LEFT, 0.0), 1.0);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((0.0, 100.0)));
+    notch(&mut f, false, 1_000);
+    assert_eq!(f.state().zoom_target(), Some(2.0), "precondition");
+    let heading = landing_centre(&mut f).y;
+    for _ in 0..3 {
+        cursor_edge_pan_frame(&mut f);
+    }
+    assert!(
+        landing_centre(&mut f).y < heading,
+        "precondition: the edge-pan moved the flight up"
+    );
+
+    notch(&mut f, false, 1_040);
+    assert_eq!(f.state().zoom_target(), Some(4.0), "precondition");
+    for _ in 0..MAX_TICKS {
+        if f.state().zoom_target().is_none() {
+            break;
+        }
+        cursor_edge_pan_frame(&mut f);
+    }
+
+    assert_eq!(f.state().zoom_target(), None, "the zoom lands");
+    let landed = centre(&mut f).x;
+    assert!(
+        (landed - LEFT).abs() < 1e-6,
+        "on the wall, not past it: {landed}"
+    );
+}
+
+/// A notch in toward the wall over the void is cut; a notch out before it
+/// lands lands where the two land with the first let to finish.
+#[test]
+fn a_notch_out_during_a_cut_notch_in_lands_as_after_a_pause() {
+    for (wall, _, void) in WALLS {
+        let run = |pause: bool| {
+            let (mut f, _output) = fixture(MAX_4);
+            centre_on(&mut f, wall, 1.0);
+            pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from(void));
+            notch(&mut f, false, 1_000);
+            if pause {
+                settle(&mut f);
+            } else {
+                f.state().tick_viewports(TICK);
+                f.state().tick_viewports(TICK);
+            }
+            notch(&mut f, true, 1_040);
+            settle(&mut f);
+            (centre(&mut f), f.state().zoom())
+        };
+        let (paused, paused_zoom) = run(true);
+        let (quick, quick_zoom) = run(false);
+
+        assert_eq!(quick_zoom, paused_zoom, "{wall:?}: the zoom");
+        assert_near(
+            quick,
+            (paused.x, paused.y),
+            &format!("{wall:?}: the centre"),
+        );
+    }
+}
+
 const KEY_X: u32 = 45;
 const PAN_KEYS: &str =
     "[keybindings]\n\"z\" = \"pan-viewport left\"\n\"x\" = \"pan-viewport right\"\n";

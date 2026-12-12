@@ -320,9 +320,17 @@ impl DriftWm {
         self.user_moved_camera();
         {
             let mut os = output_state(output);
-            if let Some(mut anchor) = anchor {
-                anchor.canvas += step;
-                os.zoom_animation_anchor = Some(anchor);
+            if let Some(anchor) = anchor {
+                let mut moved = anchor;
+                moved.canvas += step;
+                // A wheel flight stays the wheel's own: the step was judged
+                // from its landing.
+                if let Some((wheel, wheel_zoom)) = os.wheel_zoom_flight
+                    && wheel == anchor
+                {
+                    os.wheel_zoom_flight = Some((moved, wheel_zoom));
+                }
+                os.zoom_animation_anchor = Some(moved);
             }
             if let Some(target) = target {
                 os.camera_target = Some(target + step);

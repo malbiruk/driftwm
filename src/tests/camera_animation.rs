@@ -265,6 +265,18 @@ fn two_quick_pan_keys_during_a_zoom_flight_add_up_to_two_steps() {
     );
 }
 
+/// A wheel notch zooming out at event time `time`.
+fn wheel_notch_out_at(f: &mut Fixture, time: u32) {
+    axis_at(
+        f,
+        &FakeDevice::mouse(),
+        AxisSource::Wheel,
+        (None, Some(15.0)),
+        Some(120.0),
+        time,
+    );
+}
+
 /// Wheel notch, pan key, wheel notch, with no frame between the last two: the
 /// view lands where the two notches alone land, one step over at the zoom the
 /// first notch was flying to.
@@ -273,17 +285,7 @@ fn a_pan_key_between_two_wheel_notches_keeps_its_whole_step() {
     let run = |pan: bool| {
         let mut f = parked("");
         pointer_to(&mut f, &FakeDevice::mouse(), Point::from((500.0, 300.0)));
-        let notch = |f: &mut Fixture, time: u32| {
-            axis_at(
-                f,
-                &FakeDevice::mouse(),
-                AxisSource::Wheel,
-                (None, Some(15.0)),
-                Some(120.0),
-                time,
-            );
-        };
-        notch(&mut f, 1_000);
+        wheel_notch_out_at(&mut f, 1_000);
         let heading = f.state().zoom_target().expect("precondition: a zoom flies");
         f.state().tick_viewports(TICK);
         f.state().tick_viewports(TICK);
@@ -291,7 +293,7 @@ fn a_pan_key_between_two_wheel_notches_keeps_its_whole_step() {
             f.state()
                 .execute_action(&Action::PanViewport(Direction::Right));
         }
-        notch(&mut f, 1_040);
+        wheel_notch_out_at(&mut f, 1_040);
         let step = f.state().config.pan_step / heading;
         settle(&mut f);
         (f.state().camera(), f.state().zoom(), heading, step)
@@ -304,6 +306,46 @@ fn a_pan_key_between_two_wheel_notches_keeps_its_whole_step() {
         "precondition: the second notch zooms on from {first}: {zoom}"
     );
     assert_eq!(panned_zoom, zoom, "the pan key leaves the zoom alone");
+    assert!(
+        approx(panned, alone + Point::from((step, 0.0)), 1e-6),
+        "{panned:?}, wanted {alone:?} one step of {step} to the right"
+    );
+}
+
+/// As above with a resting cursor's edge-pan moving the flight between the pan
+/// key and the second notch: the flight stays the wheel's own, so the second
+/// notch still carries the rest of the step. The edge-pan travels the same with
+/// and without the key.
+#[test]
+fn a_pan_keys_step_between_two_wheel_notches_survives_an_edge_pan_in_between() {
+    let run = |pan: bool| {
+        let mut f = parked(CURSOR_PAN_ON);
+        let mouse = FakeDevice::mouse();
+        pointer_to_screen(&mut f, &mouse, Point::from((500.0, 300.0)));
+        wheel_notch_out_at(&mut f, 1_000);
+        let heading = f.state().zoom_target().expect("precondition: a zoom flies");
+        f.state().tick_viewports(TICK);
+        if pan {
+            f.state()
+                .execute_action(&Action::PanViewport(Direction::Right));
+        }
+        pointer_to_screen(&mut f, &mouse, Point::from((50.0, 300.0)));
+        assert!(
+            { output_state(&f.state().active_output().unwrap()).edge_pan_velocity }.is_some(),
+            "precondition: the cursor rests in the zone"
+        );
+        for _ in 0..3 {
+            resting_cursor_frame(&mut f);
+        }
+        wheel_notch_out_at(&mut f, 1_040);
+        pointer_to_screen(&mut f, &mouse, Point::from((500.0, 300.0)));
+        let step = f.state().config.pan_step / heading;
+        settle(&mut f);
+        (f.state().camera(), step)
+    };
+    let (alone, step) = run(false);
+    let (panned, _) = run(true);
+
     assert!(
         approx(panned, alone + Point::from((step, 0.0)), 1e-6),
         "{panned:?}, wanted {alone:?} one step of {step} to the right"
