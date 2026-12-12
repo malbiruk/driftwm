@@ -1,15 +1,17 @@
 //! `zoom.interact_min` ("pick mode"): below the threshold a canvas window or
 //! stand-in stops receiving pointer input and becomes one uniform click/drag
 //! target — a left click centers it on release, a drag past the slop moves it,
-//! and pointer focus is suppressed over it in both cascades. Above the
-//! threshold (or with the feature off at `0.0`) nothing changes.
+//! a middle click closes it, and pointer focus is suppressed over it in both
+//! cascades. Above the threshold (or with the feature off at `0.0`) nothing
+//! changes.
 
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
-use driftwm::config::{BTN_LEFT, BTN_RIGHT, BindingContext, Config, MouseAction};
+use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BindingContext, Config, MouseAction};
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::ModifiersState;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
 use smithay::utils::{IsAlive, Point, Rectangle, SERIAL_COUNTER, Size};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 
 use crate::state::{PickTarget, StageWindow};
@@ -63,6 +65,26 @@ fn map_client_with_id_at(
     f.state()
         .map_window(StageWindow::Client(window.clone()), pos, false);
     (id, window)
+}
+
+/// [`map_client_with_id_at`] that also hands back the client's own surface, so
+/// a scenario can read what that window received.
+fn map_client_side_at(
+    f: &mut Fixture,
+    app_id: &str,
+    pos: (i32, i32),
+) -> (ClientId, WlSurface, smithay::desktop::Window) {
+    let id = f.add_client();
+    let surface = map_window(f, id, app_id, (400, 300));
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), pos, true);
+    (id, surface, window)
+}
+
+fn close_requested(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> bool {
+    f.roundtrip(id);
+    f.client(id).window(surface).close_requested
 }
 
 /// Map a client and park it at a known canvas position, so a body point is
@@ -660,30 +682,238 @@ fn left_press_records_swallowed_button() {
     );
 }
 
-/// A non-left press is swallowed and recorded (so its release doesn't forward a
-/// phantom to a client that never saw the press), but it arms no center — only
-/// a left click picks.
+/// A right press is swallowed and recorded (so its release doesn't forward a
+/// phantom to a client that never saw the press), but it arms nothing and its
+/// click closes nothing: right is a two-finger tap on a trackpad.
 #[test]
-fn non_left_press_is_swallowed_without_arming() {
+fn right_press_is_swallowed_without_arming() {
     let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
-    let _window = map_client_at(&mut f, "w", (400, 300), (500, 400));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
     f.state().set_zoom(0.3);
 
-    let pointer = pointer(&mut f);
-    let serial = SERIAL_COUNTER.next_serial();
-    let consumed = f
-        .state()
-        .try_pick_button(&pointer, pt(700.0, 550.0), BTN_RIGHT, serial, mods());
-
-    assert!(consumed, "a right press over a window is consumed too");
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, pt(700.0, 550.0));
+    press(&mut f, &mouse, BTN_RIGHT);
     assert!(
         f.state().swallowed_buttons.contains(&BTN_RIGHT),
         "the right press is recorded for release suppression"
     );
     assert!(
         f.state().pending_pick.is_none(),
-        "a non-left press arms no center"
+        "a right press arms nothing"
+    );
+    release(&mut f, &mouse, BTN_RIGHT);
+
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "a right click closes nothing"
+    );
+}
+
+/// A middle click on a window in pick mode asks it to close the way its close
+/// button does, so under `suspend_on_close` the window leaves a stand-in.
+#[test]
+fn a_middle_click_in_pick_mode_closes_the_window_as_its_close_button_does() {
+    let tmp = super::real::TempDir::new();
+    std::fs::write(
+        tmp.path().join("myapp.desktop"),
+        "[Desktop Entry]\nType=Application\nName=myapp\nExec=myapp\n",
+    )
+    .unwrap();
+    let mut f = Fixture::with_config(config(
+        "[zoom]\ninteract_min = 0.5\n[session]\nsuspend_on_close = true",
+    ));
+    f.add_output(1, (1920, 1080));
+    f.state().desktop_entry_cache = Some(driftwm::desktop_entry::DesktopEntryCache::new(vec![
+        tmp.path().to_path_buf(),
+    ]));
+    let (id, surface, _window) = map_client_side_at(&mut f, "myapp", (500, 400));
+    f.state().set_zoom(0.3);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "the window is asked to close"
+    );
+    f.client(id).window(&surface).destroy();
+    f.roundtrip(id);
+    f.dispatch();
+    let sid = f
+        .state()
+        .stage
+        .windows()
+        .find_map(|w| w.suspended().map(|s| s.id))
+        .expect("the close was not marked real, so suspend_on_close converted it");
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn a_middle_click_in_pick_mode_dismisses_a_stand_in() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
+    f.state().set_zoom(0.3);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 650.0), BTN_MIDDLE);
+
+    let dismissed = f.state().find_suspended(sid).is_none();
+    f.state().dismiss_suspended(sid);
+    assert!(dismissed, "the stand-in is dismissed");
+}
+
+/// A middle press dragged past the click slop is no click: it closes nothing,
+/// and unlike a left drag it moves nothing either.
+#[test]
+fn a_middle_drag_in_pick_mode_closes_and_moves_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    let before = f.state().stage.position_of_i32(&window).unwrap();
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, pt(700.0, 550.0));
+    press(&mut f, &mouse, BTN_MIDDLE);
+    // 300 canvas px at zoom 0.3 is 90 screen px, far past the 5 px slop.
+    pointer_to(&mut f, &mouse, pt(1000.0, 550.0));
+    pointer_to(&mut f, &mouse, pt(1100.0, 550.0));
+    release(&mut f, &mouse, BTN_MIDDLE);
+
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "a drag closes nothing"
+    );
+    assert_eq!(
+        f.state().stage.position_of_i32(&window).unwrap(),
+        before,
+        "a middle drag moves nothing"
+    );
+}
+
+/// A held-modifier binding on middle still wins over the close.
+#[test]
+fn a_modifier_middle_binding_runs_instead_of_the_close() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    key_press(&mut f, KEY_LEFTALT);
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+    key_release(&mut f, KEY_LEFTALT);
+
+    assert!(
+        f.state().stage.is_fit(&window),
+        "the default alt+middle fit ran"
+    );
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "the binding's press closes nothing"
+    );
+}
+
+/// A bare middle binding that drags the view still passes through: the drag
+/// pans and closes nothing.
+#[test]
+fn a_bare_middle_pan_drag_in_pick_mode_pans_and_closes_nothing() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [zoom]
+        interact_min = 0.5
+        [mouse.anywhere]
+        "middle" = "pan-viewport"
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, pt(700.0, 550.0));
+    let camera = f.state().camera();
+    press(&mut f, &mouse, BTN_MIDDLE);
+    pointer_to(&mut f, &mouse, pt(1000.0, 550.0));
+    pointer_to(&mut f, &mouse, pt(1100.0, 550.0));
+    release(&mut f, &mouse, BTN_MIDDLE);
+
+    assert_ne!(f.state().camera(), camera, "the middle drag panned");
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "a pan closes nothing"
+    );
+}
+
+#[test]
+fn a_middle_click_above_the_threshold_closes_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.8);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "above the threshold a middle click is the client's"
+    );
+}
+
+/// A middle click while a left press is still held closes the window, and the
+/// left release afterwards centres nothing: the middle press was the newer
+/// interaction.
+#[test]
+fn a_middle_click_during_a_held_left_press_closes_and_the_left_release_does_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, pt(700.0, 550.0));
+    press(&mut f, &mouse, BTN_LEFT);
+    press(&mut f, &mouse, BTN_MIDDLE);
+    release(&mut f, &mouse, BTN_MIDDLE);
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "the middle click closes the window"
+    );
+    clear_targets(&mut f);
+    release(&mut f, &mouse, BTN_LEFT);
+
+    assert_eq!(
+        f.state().zoom_target(),
+        None,
+        "the left release picks nothing"
+    );
+    assert_eq!(
+        f.state().camera_target(),
+        None,
+        "the left release pans nowhere"
+    );
+}
+
+#[test]
+fn a_middle_click_in_pick_mode_never_reaches_the_client() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, _surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+
+    f.roundtrip(id);
+    assert!(
+        !f.client(id)
+            .state
+            .pointer_buttons
+            .iter()
+            .any(|&(button, _)| button == BTN_MIDDLE),
+        "neither the press nor the release is forwarded"
     );
 }
 

@@ -559,9 +559,10 @@ impl DriftWm {
         t > 0.0 && self.zoom() < t
     }
 
-    /// Arm a pick-mode left click for `target` at press time (canvas coords).
-    /// Fired on release by `resolve_pick` if the pointer barely moved and we're
-    /// still below the threshold; cancelled by `maybe_promote_pick` on a drag.
+    /// Arm a pick-mode left or middle click for `target` at press time (canvas
+    /// coords). Fired on release by `resolve_pick` if the pointer barely moved
+    /// and we're still below the threshold; cancelled by `maybe_promote_pick`
+    /// on a drag.
     pub(crate) fn arm_pick(
         &mut self,
         target: PickTarget,
@@ -580,11 +581,12 @@ impl DriftWm {
         });
     }
 
-    /// Resolve a pick armed by `arm_pick` at button release: center the target
-    /// (resetting zoom, carrying the viewport back above the threshold, so a
-    /// pick is a one-shot navigation, not a mode). A drag already cancelled the
-    /// pick via `maybe_promote_pick`, so a surviving pending means the click
-    /// stayed within slop.
+    /// Resolve a pick armed by `arm_pick` at button release: a left click
+    /// centers the target (resetting zoom, carrying the viewport back above the
+    /// threshold, so a pick is a one-shot navigation, not a mode), a middle
+    /// click closes it. A drag already cancelled the pick via
+    /// `maybe_promote_pick`, so a surviving pending means the click stayed
+    /// within slop.
     ///
     /// A pick is by definition below `zoom_interact_min`, so it always re-frames
     /// from zoomed out — which is exactly when a filled window needs its own
@@ -616,6 +618,20 @@ impl DriftWm {
         // Zoomed above the threshold while holding — respect that deliberate
         // zoom rather than stomping it back to 1.0.
         if !self.pick_mode() {
+            return;
+        }
+        // The close button's way: a plain request, not marked as a real
+        // close, so `suspend_on_close` and an app's own "save changes?" act
+        // as usual.
+        if pending.button == driftwm::config::BTN_MIDDLE {
+            match pending.target {
+                PickTarget::Client(window) => {
+                    if window.alive() {
+                        window.send_close();
+                    }
+                }
+                PickTarget::Suspended(id) => self.dismiss_suspended(id),
+            }
             return;
         }
         match pending.target {

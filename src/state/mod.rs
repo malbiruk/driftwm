@@ -218,10 +218,11 @@ pub enum PickTarget {
     Suspended(SuspendedId),
 }
 
-/// A left click armed in pick mode (below `zoom_interact_min`). On release
-/// within the slop it centers the target; a drag past the slop promotes to a
-/// move (and cancels this). Mirrors `PendingClickNavigate` — press screen
-/// coords and output make the slop comparison zoom- and output-safe.
+/// A left or middle click armed in pick mode (below `zoom_interact_min`). On
+/// release within the slop a left click centers the target and a middle click
+/// closes it; a drag past the slop cancels this, and a left one promotes to a
+/// move. Mirrors `PendingClickNavigate` — press screen coords and output make
+/// the slop comparison zoom- and output-safe.
 pub struct PendingPick {
     pub target: PickTarget,
     pub press_screen_pos: Point<f64, Logical>,
@@ -1411,7 +1412,7 @@ pub struct DriftWm {
     /// Click armed for auto-navigate on release (see `auto_navigate_on_click`).
     pub pending_click_navigate: Option<PendingClickNavigate>,
 
-    /// Left click armed in pick mode (see `PendingPick`, `arm_pick`).
+    /// Left or middle click armed in pick mode (see `PendingPick`, `arm_pick`).
     pub pending_pick: Option<PendingPick>,
 
     /// A bare drag binding's press waiting to become a drag or a click.

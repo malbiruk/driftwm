@@ -952,9 +952,10 @@ impl DriftWm {
     }
 
     /// Dispatch a button press in pick mode (below `zoom_interact_min`), where a
-    /// canvas window or stand-in is one uniform target: the whole body picks or
-    /// drag-moves it, chrome and all. Returns `true` when consumed. Bypassed
-    /// above the threshold, and empty canvas falls through to on-canvas bindings.
+    /// canvas window or stand-in is one uniform target: the whole body picks,
+    /// drag-moves or middle-click closes it, chrome and all. Returns `true`
+    /// when consumed. Bypassed above the threshold, and empty canvas falls
+    /// through to on-canvas bindings.
     pub(crate) fn try_pick_button(
         &mut self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
@@ -996,20 +997,22 @@ impl DriftWm {
 
         // Record the swallowed press so its release is swallowed too (drained in
         // track_held_button). Focus + raise like the suspended-tail precedent; a
-        // left press also arms the center to fire on release.
+        // left press also arms the center and a middle press the close, both to
+        // fire on release. Not right: that is a two-finger tap on a trackpad.
         self.swallowed_buttons.insert(button);
         match &target {
             PickTarget::Client(window) => self.raise_and_focus(window, serial),
             PickTarget::Suspended(id) => self.focus_and_raise_suspended(*id),
         }
-        if button == config::BTN_LEFT {
+        if button == config::BTN_LEFT || button == config::BTN_MIDDLE {
             self.arm_pick(target, pos, button);
         }
         true
     }
 
-    /// Once a pick-mode press has dragged past the click slop, promote it to a
-    /// move grab (drag anywhere moves the target) and cancel the armed center.
+    /// Once a pick-mode press has dragged past the click slop, cancel it, and
+    /// for a left press promote it to a move grab (drag anywhere moves the
+    /// target).
     /// Called from both motion handlers before `pointer.motion` so the grab sees
     /// the triggering event. Returns `true` when it installed a grab.
     pub(crate) fn maybe_promote_pick(
@@ -1053,6 +1056,11 @@ impl DriftWm {
         // A drag, not a click: drop the center (else dragging past the slop and
         // back within it would move *and* center).
         self.cancel_pick();
+        // Only a left drag moves: a middle press closes on a click or does
+        // nothing.
+        if button != config::BTN_LEFT {
+            return false;
+        }
         match target {
             PickTarget::Client(window) => {
                 let Some(initial_window_location) = self.stage.position_of(&window) else {
