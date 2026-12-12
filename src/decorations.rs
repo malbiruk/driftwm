@@ -235,13 +235,12 @@ pub fn resize_edge_at(
     window_loc: Point<f64, Logical>,
     window_size: Size<i32, Logical>,
     bar_height: i32,
-    border_width: i32,
+    border_width: f64,
 ) -> Option<xdg_toplevel::ResizeEdge> {
-    let bw = border_width as f64;
-    let left = window_loc.x - bw;
-    let right = window_loc.x + f64::from(window_size.w) + bw;
-    let top = window_loc.y - f64::from(bar_height) - bw;
-    let bottom = window_loc.y + f64::from(window_size.h) + bw;
+    let left = window_loc.x - border_width;
+    let right = window_loc.x + f64::from(window_size.w) + border_width;
+    let top = window_loc.y - f64::from(bar_height) - border_width;
+    let bottom = window_loc.y + f64::from(window_size.h) + border_width;
 
     if pos.x < left || pos.x >= right || pos.y < top || pos.y >= bottom {
         return None;
@@ -261,7 +260,62 @@ pub fn resize_edge_at(
     let in_right = pos.x >= inner_right;
     let in_top = pos.y < inner_top;
     let in_bottom = pos.y >= inner_bottom;
+    edge_from_sides(in_left, in_right, in_top, in_bottom)
+}
 
+/// [`resize_edge_at`] with the band inside the window + title bar instead,
+/// each side's band capped at a fifth of the frame along its axis so most of
+/// a small frame stays clear of it.
+pub fn inner_resize_edge_at(
+    pos: Point<f64, Logical>,
+    window_loc: Point<f64, Logical>,
+    window_size: Size<i32, Logical>,
+    bar_height: i32,
+    border_width: f64,
+) -> Option<xdg_toplevel::ResizeEdge> {
+    let frame = frame_rect(window_loc, window_size, bar_height);
+    if !frame.contains(pos) {
+        return None;
+    }
+    let bw_x = border_width.min(frame.size.w / 5.0);
+    let bw_y = border_width.min(frame.size.h / 5.0);
+    edge_from_sides(
+        pos.x < frame.loc.x + bw_x,
+        pos.x >= frame.loc.x + frame.size.w - bw_x,
+        pos.y < frame.loc.y + bw_y,
+        pos.y >= frame.loc.y + frame.size.h - bw_y,
+    )
+}
+
+/// The window + title bar a resize band is measured from.
+pub fn frame_rect(
+    window_loc: Point<f64, Logical>,
+    window_size: Size<i32, Logical>,
+    bar_height: i32,
+) -> Rectangle<f64, Logical> {
+    Rectangle::new(
+        Point::from((window_loc.x, window_loc.y - f64::from(bar_height))),
+        Size::from((
+            f64::from(window_size.w),
+            f64::from(window_size.h + bar_height),
+        )),
+    )
+}
+
+/// How far `pos` lies from `frame` by a resize band's measure: the larger of
+/// the horizontal and vertical distance, 0 inside.
+pub fn frame_distance(frame: Rectangle<f64, Logical>, pos: Point<f64, Logical>) -> f64 {
+    let dx = (frame.loc.x - pos.x).max(pos.x - (frame.loc.x + frame.size.w));
+    let dy = (frame.loc.y - pos.y).max(pos.y - (frame.loc.y + frame.size.h));
+    dx.max(dy).max(0.0)
+}
+
+fn edge_from_sides(
+    in_left: bool,
+    in_right: bool,
+    in_top: bool,
+    in_bottom: bool,
+) -> Option<xdg_toplevel::ResizeEdge> {
     Some(match (in_left, in_right, in_top, in_bottom) {
         (true, _, true, _) => xdg_toplevel::ResizeEdge::TopLeft,
         (_, true, true, _) => xdg_toplevel::ResizeEdge::TopRight,
@@ -774,7 +828,7 @@ mod tests {
     // Layout: window_loc=(100,200), size=300x400, bar=25, border=8
     // Outer bbox: x=[92,408), y=[167,608); interior: x=[100,400), y=[175,600)
     fn edge_at(px: f64, py: f64) -> Option<ResizeEdge> {
-        resize_edge_at(pt(px, py), loc(100, 200), sz(300, 400), 25, 8)
+        resize_edge_at(pt(px, py), loc(100, 200), sz(300, 400), 25, 8.0)
     }
 
     #[test]

@@ -102,6 +102,7 @@ mod relaunch;
 mod relaunch_line;
 mod render_pixels;
 mod resize_actions;
+mod resize_band;
 mod resize_ipc;
 mod resize_parity;
 mod restore_relaunch;
@@ -866,6 +867,22 @@ fn assert_resize_entered(
         !toplevel.with_pending_state(|s| s.states.contains(xdg_toplevel::State::Maximized)),
         "the fit clear was mirrored to the client, or its restore button is dead"
     );
+}
+
+/// The edge `window` is being resized by, if a resize entry seeded one.
+fn resizing_edge(
+    window: &Window,
+) -> Option<smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge> {
+    use crate::grabs::ResizeState;
+    use smithay::wayland::compositor::with_states;
+    use std::cell::RefCell;
+
+    with_states(&server_surface(window), |states| {
+        match *states.data_map.get::<RefCell<ResizeState>>()?.borrow() {
+            ResizeState::Resizing { edges, .. } => Some(edges),
+            _ => None,
+        }
+    })
 }
 
 /// Install a live client [`ResizeGrab`] over `window`, entering the resize

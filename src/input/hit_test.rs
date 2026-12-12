@@ -4,8 +4,9 @@
 
 use smithay::desktop::space::SpaceElement;
 use smithay::desktop::{Window, WindowSurfaceType};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 use smithay::reexports::wayland_server::Resource;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
@@ -14,6 +15,7 @@ use std::rc::Rc;
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
 use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, screen_space_focus_loc};
+use driftwm::window_ext::WindowExt;
 
 /// What a decoration hit-test landed on: a live client window, or a suspended
 /// window (routed through the same decoration channel — see the suspended hit
@@ -98,11 +100,12 @@ impl DriftWm {
         point: Point<f64, Logical>,
         mut skip: impl FnMut(&Window) -> bool,
     ) -> Option<(&Window, Point<f64, Logical>)> {
+        let zoom = self.zoom();
         for entry in self.stage.entries().rev() {
             match entry.window {
-                StageWindow::Suspended(s) => {
+                StageWindow::Suspended(_) => {
                     if self
-                        .suspended_decoration_hit(s, entry.position, point)
+                        .suspended_decoration_hit(entry.window, entry.position, point, zoom)
                         .is_some()
                     {
                         return None;
@@ -169,15 +172,21 @@ impl DriftWm {
         mut accept: impl FnMut(&StageWindow, HitKind) -> bool,
     ) -> Option<(StageWindow, HitKind)> {
         let active = self.active_output();
+        let zoom = self.zoom();
 
         for entry in self.stage.entries().rev() {
             let element = entry.window;
             match element {
-                StageWindow::Suspended(s) => {
-                    let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) else {
+                StageWindow::Suspended(_) => {
+                    let Some(hit) = self
+                        .pick_band_hit(element, entry.position.to_f64(), pos, zoom)
+                        .or_else(|| {
+                            self.suspended_decoration_hit(element, entry.position, pos, zoom)
+                                .map(HitKind::Decoration)
+                        })
+                    else {
                         continue;
                     };
-                    let hit = HitKind::Decoration(hit);
                     if accept(element, hit) {
                         return Some((element.clone(), hit));
                     }
@@ -201,6 +210,12 @@ impl DriftWm {
                     }
                     let render_location = loc - w.geometry().loc.to_f64();
 
+                    if let Some(hit) = self.pick_band_hit(element, loc, pos, zoom)
+                        && accept(element, hit)
+                    {
+                        return Some((element.clone(), hit));
+                    }
+
                     // Content before chrome, matching `surface_under`. A CSD
                     // window's shadow surface overlaps its own compositor resize
                     // margin and such clients usually declare no input region,
@@ -220,7 +235,7 @@ impl DriftWm {
                         return Some((element.clone(), HitKind::Content));
                     }
 
-                    if let Some(hit) = self.decoration_hit_for(w, loc, pos) {
+                    if let Some(hit) = self.decoration_hit_for(element, loc, pos, zoom) {
                         let hit = HitKind::Decoration(hit);
                         if accept(element, hit) {
                             return Some((element.clone(), hit));
@@ -241,29 +256,35 @@ impl DriftWm {
         }
     }
 
-    /// The pick target under a canvas position: a suspended stand-in occluding
-    /// the point, or a non-widget canvas window taken as one uniform target —
-    /// its content, its SSD title bar and close button, and while
-    /// `resize_on_border` is on its resize borders and CSD margin all count,
-    /// because `draggable_element_under` accepts every band
-    /// `decoration_hit_for` reports. Shared by `try_pick_button`, the hover
-    /// affordance, and the scroll fallback so the three agree on exactly what a
-    /// click below the threshold hits and where the affordance appears. Pinned,
-    /// fullscreen and widget windows are excluded (the walk skips pins and
-    /// off-output fullscreen; `is_canvas_window` rejects the rest, including
-    /// the movable widget `draggable_element_under` offers to gestures), so a
-    /// widget stays interactive below the threshold.
+    /// The pick target under a canvas position, with the edge of its resize
+    /// band when the point is on one: a suspended stand-in occluding the point,
+    /// or a non-widget canvas window taken as one uniform target — its
+    /// content, its SSD title bar and close button all count, and the band
+    /// inside its frame (`resize_band_at`) is reported as its edge. Shared by
+    /// `try_pick_button`, the hover affordance, and the scroll fallback so the
+    /// three agree on exactly what a click below the threshold hits and where
+    /// the affordance appears. Pinned, fullscreen and widget windows are
+    /// excluded (the walk skips pins and off-output fullscreen;
+    /// `is_canvas_window` rejects the rest, including the movable widget
+    /// `draggable_element_under` offers to gestures), so a widget stays
+    /// interactive below the threshold.
     pub(crate) fn pick_target_under(
         &self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
-    ) -> Option<PickTarget> {
-        match self
-            .draggable_element_under(canvas_pos)
-            .filter(|e| self.is_canvas_window(e))?
-        {
-            StageWindow::Suspended(s) => Some(PickTarget::Suspended(s.id)),
-            StageWindow::Client(w) => Some(PickTarget::Client(w)),
+    ) -> Option<(PickTarget, Option<ResizeEdge>)> {
+        let (element, hit) = self.topmost_under(canvas_pos, |_, _| true)?;
+        if !self.is_canvas_window(&element) {
+            return None;
         }
+        let edge = match hit {
+            HitKind::Decoration(DecorationHit::ResizeBorder(edge)) => Some(edge),
+            _ => None,
+        };
+        let target = match element {
+            StageWindow::Suspended(s) => PickTarget::Suspended(s.id),
+            StageWindow::Client(w) => PickTarget::Client(w),
+        };
+        Some((target, edge))
     }
 
     /// The stage element a move or resize gesture at `canvas_pos` may drag — a
@@ -313,7 +334,10 @@ impl DriftWm {
         mut accept: impl FnMut(HitKind) -> bool,
     ) -> Option<Window> {
         let output_name = self.pinned_hit_output()?;
-        for window in self.stage.windows().rev().filter_map(|w| w.client()) {
+        for element in self.stage.windows().rev() {
+            let Some(window) = element.client() else {
+                continue;
+            };
             let Some(p) = self.stage.pin_of(window) else {
                 continue;
             };
@@ -328,8 +352,11 @@ impl DriftWm {
                 Some(HitKind::Content)
             } else {
                 let origin = p.screen_pos.to_f64();
-                self.decoration_hit_for(window, origin, screen_pos)
-                    .or_else(|| self.resize_margin_hit_for(window, origin, screen_pos))
+                self.decoration_hit_for(element, origin, screen_pos, 1.0)
+                    .or_else(|| {
+                        self.resize_band_at(element, origin, screen_pos, 1.0)
+                            .map(DecorationHit::ResizeBorder)
+                    })
                     .map(HitKind::Decoration)
             };
             if let Some(hit) = hit
@@ -352,8 +379,8 @@ impl DriftWm {
         widget_filter: Option<bool>,
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
         let bar_height = self.config.decorations.title_bar_height;
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
         let active_output = self.active_output();
+        let zoom = self.zoom();
 
         for entry in self.stage.entries().rev() {
             let Some(window) = entry.window.client() else {
@@ -403,31 +430,17 @@ impl DriftWm {
             // Then check decoration areas for this window. These are compositor chrome
             // (not client surface content), so hitting them terminates the z-order
             // walk (occluding anything beneath) while yielding no client pointer focus.
-            let size = window.geometry().size;
+            let width = window.geometry().size.w;
             if self
                 .decorations
                 .contains_key(&DecorationKey::Surface(wl_surface.id()))
+                && (crate::decorations::close_button_contains(pos, loc, width, bar_height)
+                    || crate::decorations::title_bar_contains(pos, loc, width, bar_height))
             {
-                if crate::decorations::close_button_contains(pos, loc, size.w, bar_height)
-                    || crate::decorations::title_bar_contains(pos, loc, size.w, bar_height)
-                    || crate::decorations::resize_edge_at(pos, loc, size, bar_height, border_width)
-                        .is_some()
-                {
-                    return None;
-                }
-            } else {
-                // CSD: compositor-side resize margin strictly outside the client
-                // rect. Catches Zed-class clients that drop their own edge handles
-                // on seeing our Tiled hint. Clients that kept their handles
-                // (Brave, Nautilus) own the inside; we own the outside — no overlap.
-                let immovable = rule.as_ref().is_some_and(|r| r.widget_is_immovable());
-                let is_fullscreen = self.is_window_fullscreen(window);
-                if !immovable
-                    && !is_fullscreen
-                    && crate::decorations::resize_edge_at(pos, loc, size, 0, border_width).is_some()
-                {
-                    return None;
-                }
+                return None;
+            }
+            if self.resize_band_at(entry.window, loc, pos, zoom).is_some() {
+                return None;
             }
         }
         None
@@ -462,9 +475,11 @@ impl DriftWm {
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
         let output_name = self.pinned_hit_output()?;
         let bar_height = self.config.decorations.title_bar_height;
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
 
-        for window in self.stage.windows().rev().filter_map(|w| w.client()) {
+        for element in self.stage.windows().rev() {
+            let Some(window) = element.client() else {
+                continue;
+            };
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
@@ -489,36 +504,24 @@ impl DriftWm {
                 return Some((FocusTarget(surface), adjusted));
             }
 
-            let size = window.geometry().size;
+            let width = window.geometry().size.w;
             let origin = p.screen_pos.to_f64();
             if self
                 .decorations
                 .contains_key(&DecorationKey::Surface(wl_surface.id()))
+                && (crate::decorations::close_button_contains(
+                    screen_pos, origin, width, bar_height,
+                ) || crate::decorations::title_bar_contains(
+                    screen_pos, origin, width, bar_height,
+                ))
             {
-                if crate::decorations::close_button_contains(screen_pos, origin, size.w, bar_height)
-                    || crate::decorations::title_bar_contains(
-                        screen_pos, origin, size.w, bar_height,
-                    )
-                    || crate::decorations::resize_edge_at(
-                        screen_pos,
-                        origin,
-                        size,
-                        bar_height,
-                        border_width,
-                    )
-                    .is_some()
-                {
-                    return None;
-                }
-            } else {
-                let immovable = driftwm::config::applied_rule(&wl_surface)
-                    .is_some_and(|r| r.widget_is_immovable());
-                if !immovable
-                    && crate::decorations::resize_edge_at(screen_pos, origin, size, 0, border_width)
-                        .is_some()
-                {
-                    return None;
-                }
+                return None;
+            }
+            if self
+                .resize_band_at(element, origin, screen_pos, 1.0)
+                .is_some()
+            {
+                return None;
             }
         }
         None
@@ -551,9 +554,11 @@ impl DriftWm {
             return PinnedChrome::Miss;
         };
         let bar_height = self.config.decorations.title_bar_height;
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
 
-        for window in self.stage.windows().rev().filter_map(|w| w.client()) {
+        for element in self.stage.windows().rev() {
+            let Some(window) = element.client() else {
+                continue;
+            };
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
@@ -580,38 +585,22 @@ impl DriftWm {
                 return PinnedChrome::Covered;
             }
 
-            let size = window.geometry().size;
+            let width = window.geometry().size.w;
             if self
                 .decorations
                 .contains_key(&DecorationKey::Surface(wl_surface.id()))
             {
-                if crate::decorations::close_button_contains(screen_pos, loc, size.w, bar_height) {
+                if crate::decorations::close_button_contains(screen_pos, loc, width, bar_height) {
                     return PinnedChrome::Hit(window.clone(), DecorationHit::CloseButton);
                 }
-                if crate::decorations::title_bar_contains(screen_pos, loc, size.w, bar_height) {
+                if crate::decorations::title_bar_contains(screen_pos, loc, width, bar_height) {
                     return PinnedChrome::Hit(window.clone(), DecorationHit::TitleBar);
                 }
-                if self.config.resize_on_border
-                    && let Some(edge) = crate::decorations::resize_edge_at(
-                        screen_pos,
-                        loc,
-                        size,
-                        bar_height,
-                        border_width,
-                    )
-                {
-                    return PinnedChrome::Hit(window.clone(), DecorationHit::ResizeBorder(edge));
-                }
-            } else {
-                let immovable = driftwm::config::applied_rule(&wl_surface)
-                    .is_some_and(|r| r.widget_is_immovable());
-                if self.config.resize_on_border
-                    && !immovable
-                    && let Some(edge) =
-                        crate::decorations::resize_edge_at(screen_pos, loc, size, 0, border_width)
-                {
-                    return PinnedChrome::Hit(window.clone(), DecorationHit::ResizeBorder(edge));
-                }
+            }
+            if self.config.resize_on_border
+                && let Some(edge) = self.resize_band_at(element, loc, screen_pos, 1.0)
+            {
+                return PinnedChrome::Hit(window.clone(), DecorationHit::ResizeBorder(edge));
             }
 
             // Content occludes a lower window's decoration margin. Toplevel-only:
@@ -638,12 +627,15 @@ impl DriftWm {
         pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<(DecoTarget, DecorationHit)> {
         let active = self.active_output();
+        let zoom = self.zoom();
 
         // Iterate in z-order (topmost first, matching stage.entries().rev())
         for entry in self.stage.entries().rev() {
             let window = match entry.window {
                 StageWindow::Suspended(s) => {
-                    if let Some(hit) = self.suspended_decoration_hit(s, entry.position, pos) {
+                    if let Some(hit) =
+                        self.suspended_decoration_hit(entry.window, entry.position, pos, zoom)
+                    {
                         return Some((DecoTarget::Suspended(s.clone()), hit));
                     }
                     // Outside this suspended window's frame — a lower element
@@ -695,7 +687,7 @@ impl DriftWm {
                 return None;
             }
 
-            if let Some(hit) = self.decoration_hit_for(window, loc, pos) {
+            if let Some(hit) = self.decoration_hit_for(entry.window, loc, pos, zoom) {
                 return Some((DecoTarget::Client(window.clone()), hit));
             }
 
@@ -716,26 +708,27 @@ impl DriftWm {
         None
     }
 
-    /// Which chrome band of `window` covers `pos`, given the window's canvas
-    /// position — SSD title bar / close button / resize border, or the
-    /// compositor-side CSD resize margin. Pure geometry: the caller owns the
-    /// z-order walk, the pinned / off-output-fullscreen skips, and the occlusion
-    /// stop. `loc` is passed in because `Stage::position_of` is a linear scan and
-    /// both callers already hold it.
+    /// Which chrome band of `element` covers `pos`, given its position — SSD
+    /// title bar / close button, or its resize band while `resize_on_border`
+    /// lets the band resize. The caller owns the z-order walk, the pinned /
+    /// off-output-fullscreen skips, and the occlusion stop. `loc` is passed in
+    /// because `Stage::position_of` is a linear scan and every caller already
+    /// holds it; `zoom` is as for `resize_band_at`.
     fn decoration_hit_for(
         &self,
-        window: &Window,
+        element: &StageWindow,
         loc: Point<f64, Logical>,
         pos: Point<f64, Logical>,
+        zoom: f64,
     ) -> Option<DecorationHit> {
-        let wl_surface = window.wl_surface()?;
+        let wl_surface = element.wl_surface()?;
 
         if self
             .decorations
             .contains_key(&DecorationKey::Surface(wl_surface.id()))
         {
             let bar_height = self.config.decorations.title_bar_height;
-            let width = window.geometry().size.w;
+            let width = element.geometry().size.w;
             if crate::decorations::close_button_contains(pos, loc, width, bar_height) {
                 return Some(DecorationHit::CloseButton);
             }
@@ -746,44 +739,147 @@ impl DriftWm {
         if !self.config.resize_on_border {
             return None;
         }
-        self.resize_margin_hit_for(window, loc, pos)
+        self.resize_band_at(element, loc, pos, zoom)
+            .map(DecorationHit::ResizeBorder)
     }
 
-    /// The compositor's resize margin around `window`: the band strictly outside
-    /// its rect, and outside its title bar too when the frame is ours. Ungated —
-    /// the margin is part of the window whether or not `resize_on_border` lets it
-    /// be dragged, so membership asks here while `decoration_hit_for` reaches it
-    /// only when the option is on.
-    fn resize_margin_hit_for(
+    /// Below the threshold a pick target's band lies inside its frame, so the
+    /// pick offers it ahead of the content and chrome it covers. Touch and the
+    /// chrome walks keep the chrome first: a finger cannot drag a band.
+    fn pick_band_hit(
         &self,
-        window: &Window,
+        element: &StageWindow,
         loc: Point<f64, Logical>,
         pos: Point<f64, Logical>,
-    ) -> Option<DecorationHit> {
-        let wl_surface = window.wl_surface()?;
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
-        let size = window.geometry().size;
-
-        if self
-            .decorations
-            .contains_key(&DecorationKey::Surface(wl_surface.id()))
-        {
-            let bar_height = self.config.decorations.title_bar_height;
-            return crate::decorations::resize_edge_at(pos, loc, size, bar_height, border_width)
-                .map(DecorationHit::ResizeBorder);
-        }
-
-        // CSD: only the outer resize margin (see surface_under). The geometry
-        // test leads so the rule lookup and the fullscreen scan run only for a
-        // point actually in the margin — the walks that call this visit every
-        // window on every pointer motion.
-        let edge = crate::decorations::resize_edge_at(pos, loc, size, 0, border_width)?;
-        if driftwm::config::applied_rule(&wl_surface).is_some_and(|r| r.widget_is_immovable())
-            || self.is_window_fullscreen(window)
-        {
+        zoom: f64,
+    ) -> Option<HitKind> {
+        if !(self.config.resize_on_border && self.pick_mode_at(zoom)) || element.is_widget() {
             return None;
         }
-        Some(DecorationHit::ResizeBorder(edge))
+        self.resize_band_at(element, loc, pos, zoom)
+            .map(|edge| HitKind::Decoration(DecorationHit::ResizeBorder(edge)))
+    }
+
+    /// The edge of `element`'s resize band that `pos` lands in, `element` at
+    /// `loc`: the one answer the walks behind hover, the cursor, the press,
+    /// touch and the binding context share, so they never disagree about whose
+    /// band a point is. Ungated — the band is part of the element whether or
+    /// not `resize_on_border` lets it be dragged, so membership asks here while
+    /// the channels that drag it gate it.
+    ///
+    /// `RESIZE_BORDER_WIDTH` screen px wide at every zoom, `zoom` being that of
+    /// the output `pos` was resolved on; a pin's walks are in screen space
+    /// already, so they pass 1. The band lies outside the frame (the content
+    /// plus the title bar we draw): a client that drops its own edge handles on
+    /// our Tiled hint still gets one there, and one that kept them owns the
+    /// inside. A neighbour may take part of it (`neighbour_takes`). Below
+    /// `zoom_interact_min` a pick target's content takes no input, so its band
+    /// lies inside its frame instead and nothing outside the frame is its own.
+    fn resize_band_at(
+        &self,
+        element: &StageWindow,
+        loc: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+        zoom: f64,
+    ) -> Option<ResizeEdge> {
+        let (size, bar) = self.band_frame(element);
+        let width = f64::from(driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH) / zoom;
+        let pick = self.pick_mode_at(zoom);
+        // The geometry leads so the rule lookups and the scans run only for a
+        // point actually in a band: the walks that call this visit every
+        // element on every pointer motion.
+        if let Some(edge) = crate::decorations::resize_edge_at(pos, loc, size, bar, width) {
+            let inward = pick && !element.is_widget();
+            return (!inward
+                && self.has_resize_band(element)
+                && !self.neighbour_takes(element, loc, pos, pick))
+            .then_some(edge);
+        }
+        let edge = pick
+            .then(|| crate::decorations::inner_resize_edge_at(pos, loc, size, bar, width))
+            .flatten()?;
+        (!element.is_widget() && self.has_resize_band(element)).then_some(edge)
+    }
+
+    /// `element`'s content size, and the height of the title bar we draw over
+    /// it: every stand-in draws one, a client only in our frame.
+    fn band_frame(&self, element: &StageWindow) -> (Size<i32, Logical>, i32) {
+        let bar = self.config.decorations.title_bar_height;
+        match element {
+            StageWindow::Suspended(s) => (s.size.get(), bar),
+            StageWindow::Client(w) => (
+                w.geometry().size,
+                if self.in_our_frame(w) { bar } else { 0 },
+            ),
+        }
+    }
+
+    fn in_our_frame(&self, window: &Window) -> bool {
+        window.wl_surface().is_some_and(|s| {
+            self.decorations
+                .contains_key(&DecorationKey::Surface(s.id()))
+        })
+    }
+
+    /// Whether `element` has a resize band at all: every stand-in and every
+    /// window in our frame does, a client-drawn one unless it is an immovable
+    /// widget or fullscreen.
+    fn has_resize_band(&self, element: &StageWindow) -> bool {
+        match element {
+            StageWindow::Suspended(_) => true,
+            StageWindow::Client(w) => {
+                self.in_our_frame(w) || !(w.widget_is_immovable() || self.is_window_fullscreen(w))
+            }
+        }
+    }
+
+    /// Whether another element takes `pos` out of `owner`'s outer band. Only
+    /// one beside `owner` can, their frames not overlapping (one stacked on it
+    /// keeps the z-order answer); it does when its frame covers `pos`, or when
+    /// it has an outer band of its own and its frame is nearer `pos`, an exact
+    /// tie going to the higher of the two. So a band never covers a
+    /// neighbour's frame, and in a shared gap each owns the half nearest it.
+    /// A pin lives in screen space and has no neighbours on the canvas.
+    fn neighbour_takes(
+        &self,
+        owner: &StageWindow,
+        loc: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+        pick: bool,
+    ) -> bool {
+        if self.stage.is_pinned(owner) {
+            return false;
+        }
+        let (size, bar) = self.band_frame(owner);
+        let frame = crate::decorations::frame_rect(loc, size, bar);
+        let distance = crate::decorations::frame_distance(frame, pos);
+        let mut above_owner = false;
+        for entry in self.stage.entries() {
+            if entry.window == owner {
+                above_owner = true;
+                continue;
+            }
+            let (size, bar) = self.band_frame(entry.window);
+            let other = crate::decorations::frame_rect(entry.position.to_f64(), size, bar);
+            if other.overlaps(frame) {
+                continue;
+            }
+            let takes = other.contains(pos) || {
+                let other_distance = crate::decorations::frame_distance(other, pos);
+                (other_distance < distance || (other_distance == distance && above_owner))
+                    && self.has_resize_band(entry.window)
+                    && !(pick && !entry.window.is_widget())
+            };
+            // What is not drawn on this canvas is nobody's neighbour.
+            if takes
+                && !entry.pinned
+                && !self.is_window_fullscreen(entry.window)
+                && !self.hidden_by_deferred_adopt(entry.window)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether `pos` lands in the resize margin of any canvas element. The
@@ -797,18 +893,10 @@ impl DriftWm {
     /// the answer is the same whichever of the two the pointer is really over.
     pub(super) fn resize_margin_under(&self, pos: Point<f64, Logical>) -> bool {
         let active = self.active_output();
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
+        let zoom = self.zoom();
 
-        self.stage.entries().any(|entry| match entry.window {
-            StageWindow::Suspended(s) => crate::decorations::resize_edge_at(
-                pos,
-                entry.position.to_f64(),
-                s.size.get(),
-                self.config.decorations.title_bar_height,
-                border_width,
-            )
-            .is_some(),
-            StageWindow::Client(w) => {
+        self.stage.entries().any(|entry| {
+            if let StageWindow::Client(w) = entry.window {
                 let Some(wl_surface) = w.wl_surface() else {
                     return false;
                 };
@@ -822,9 +910,9 @@ impl DriftWm {
                 {
                     return false;
                 }
-                self.resize_margin_hit_for(w, entry.position.to_f64(), pos)
-                    .is_some()
             }
+            self.resize_band_at(entry.window, entry.position.to_f64(), pos, zoom)
+                .is_some()
         })
     }
 
@@ -839,37 +927,40 @@ impl DriftWm {
         self.stage
             .windows()
             .rev()
-            .filter_map(|w| w.client())
-            .find(|&window| {
-                self.stage.pin_of(window).is_some_and(|p| {
+            .find(|&element| {
+                self.stage.pin_of(element).is_some_and(|p| {
                     p.output == output_name
                         && self
-                            .resize_margin_hit_for(window, p.screen_pos.to_f64(), screen_pos)
+                            .resize_band_at(element, p.screen_pos.to_f64(), screen_pos, 1.0)
                             .is_some()
                 })
             })
+            .and_then(|element| element.client())
             .cloned()
     }
 
     /// Which region of a suspended window's frame `pos` lands in, or `None` if
     /// outside the frame entirely. The whole content+chrome is an opaque hit
-    /// target (Body / Label / TitleBar / CloseButton); the outer margin is a
+    /// target (Body / Label / TitleBar / CloseButton); its resize band is a
     /// resize border. Pure geometry — suspended windows are never pinned or
     /// fullscreen. `loc` is the stand-in's canvas position, passed in for the
     /// same reason `decoration_hit_for` takes one: every caller is a z-order
-    /// walk that already holds it.
+    /// walk that already holds it. `None` for a client element.
     fn suspended_decoration_hit(
         &self,
-        s: &Rc<SuspendedWindow>,
+        element: &StageWindow,
         loc: CanvasLoc,
         pos: Point<f64, smithay::utils::Logical>,
+        zoom: f64,
     ) -> Option<DecorationHit> {
+        let StageWindow::Suspended(s) = element else {
+            return None;
+        };
         let size = s.size.get();
         // Every stand-in draws the same bar; a CSD-origin one shrank its body
         // under it, so the bar band and close button sit at the same offsets as
         // an SSD-origin stand-in's.
         let bar = self.config.decorations.title_bar_height;
-        let border_width = driftwm::config::DecorationConfig::RESIZE_BORDER_WIDTH;
         let loc = loc.to_f64();
 
         if crate::decorations::close_button_contains(pos, loc, size.w, bar) {
@@ -902,13 +993,11 @@ impl DriftWm {
             }
             return Some(DecorationHit::Body);
         }
-        if self.config.resize_on_border
-            && let Some(edge) =
-                crate::decorations::resize_edge_at(pos, loc, size, bar, border_width)
-        {
-            return Some(DecorationHit::ResizeBorder(edge));
+        if !self.config.resize_on_border {
+            return None;
         }
-        None
+        self.resize_band_at(element, loc, pos, zoom)
+            .map(DecorationHit::ResizeBorder)
     }
 
     /// Find a canvas-positioned layer surface under the given canvas position.

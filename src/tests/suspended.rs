@@ -616,9 +616,8 @@ fn hover_on_a_widgets_title_bar_over_a_stand_in_focuses_neither() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A client's own invisible resize margin can overhang a suspended stand-in
-/// beneath it. The margin is chrome belonging to the client, not a target on
-/// its own, so hover rejects it and continues the walk — landing on the
+/// A client's own invisible resize margin can reach over a neighbouring
+/// stand-in. A band never covers a neighbour's frame, so hover lands on the
 /// stand-in's body, since it's what's genuinely there.
 #[test]
 fn hover_on_a_clients_resize_margin_overhanging_a_stand_in_focuses_the_stand_in() {
@@ -647,7 +646,7 @@ fn hover_on_a_clients_resize_margin_overhanging_a_stand_in_focuses_the_stand_in(
 
     assert!(
         matches!(f.state().window_focus, Some(FocusIntent::Suspended(s)) if s == sid),
-        "the margin must reject-and-continue to the stand-in beneath it"
+        "the margin over a neighbour's frame is the neighbour's"
     );
 
     f.state().dismiss_suspended(sid);

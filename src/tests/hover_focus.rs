@@ -302,9 +302,8 @@ fn hover_on_the_csd_resize_margin_over_empty_canvas_does_not_focus() {
     );
 }
 
-/// Window A's resize margin can overhang window B's content — a click there
-/// still resizes A, but hover must reject-and-continue past A's margin to
-/// focus B underneath.
+/// Window A's resize margin can reach over neighbour B's content: the point is
+/// B's, so hover focuses B.
 #[test]
 fn hover_on_a_resize_margin_overhanging_another_window_focuses_that_window() {
     let mut f = Fixture::with_config(config("focus_follows_mouse = true\n"));
@@ -329,7 +328,7 @@ fn hover_on_a_resize_margin_overhanging_another_window_focuses_that_window() {
 
     assert!(
         is_activated(&b),
-        "the overhanging margin must reject-and-continue to the window beneath it"
+        "the margin over a neighbour's frame is the neighbour's"
     );
     assert!(!is_activated(&a));
 }

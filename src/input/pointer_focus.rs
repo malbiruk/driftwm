@@ -821,6 +821,11 @@ impl DriftWm {
         // button press does not), and motion hovers at the cursor on the same
         // event.
         let view = Some((self.camera(), self.zoom()));
+        // Read before the stamp below: the band is sized in screen px, so a
+        // zoom moves it under a cursor that never moved. The view is stamped
+        // only beside a cursor update (here and on motion), so its zoom is the
+        // one the cursor was last chosen at.
+        let zoomed = self.hover_viewport.map(|(_, zoom)| zoom) != Some(self.zoom());
         if self.hover_viewport != view {
             if self.hover_follows_camera && !self.cursor.hidden_by_touch {
                 self.maybe_hover_focus(canvas_pos);
@@ -833,7 +838,7 @@ impl DriftWm {
         // the zoom and no pointer motion, and a latched affordance has to clear
         // on the frame that steps back above the threshold, which already reads
         // `pick_mode() == false` — hence the bare bool as the second disjunct.
-        if !redundant || self.pick_mode() || self.cursor.decoration_cursor {
+        if !redundant || zoomed || self.pick_mode() || self.cursor.decoration_cursor {
             self.update_decoration_cursor(canvas_pos);
         }
     }
@@ -852,20 +857,21 @@ impl DriftWm {
         if self.cursor.grab_cursor {
             return;
         }
-        // Pick mode: the whole body of a canvas window / stand-in is a click
-        // target, so advertise it with a Pointer cursor and suppress the
-        // chrome hit-test below, which would otherwise show a resize/close
-        // cursor over a target that only picks or moves — a visible lie. Placed
-        // before the `pointer_over.is_layer()` return so the clear arm still runs over
-        // empty canvas backed by a Background layer, killing the affordance latch
-        // (the early return would skip the only code that clears it). Falls
-        // through — not returns — with no pick target, so layer-surface and
-        // pinned-window cursors served past the returns below keep working.
+        // Pick mode: the body of a canvas window / stand-in is a click target,
+        // so advertise it with a Pointer cursor, and its band with the resize
+        // cursor, and suppress the chrome hit-test below, which would
+        // otherwise show a close cursor over a target that only picks or moves
+        // — a visible lie. Placed before the `pointer_over.is_layer()` return
+        // so the clear arm still runs over empty canvas backed by a Background
+        // layer, killing the affordance latch (the early return would skip the
+        // only code that clears it). Falls through — not returns — with no pick
+        // target, so layer-surface and pinned-window cursors served past the
+        // returns below keep working.
         if self.pick_mode() {
-            let over_pick_target = self.pick_target_under(canvas_pos).is_some();
-            if over_pick_target {
+            if let Some((_, edge)) = self.pick_target_under(canvas_pos) {
+                let icon = edge.map_or(CursorIcon::Pointer, crate::input::pointer::resize_cursor);
                 self.cursor.decoration_cursor = true;
-                self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Pointer);
+                self.cursor.cursor_status = CursorImageStatus::Named(icon);
                 self.clear_all_close_hovered();
                 return;
             }

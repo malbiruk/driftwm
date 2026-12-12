@@ -991,7 +991,7 @@ impl DriftWm {
         // the hover affordance and the scroll fallback can't disagree on what a
         // click hits — chrome included, which an element_under (surface-bbox)
         // lookup would miss, leaving the SSD title bar / close / borders live.
-        let Some(target) = self.pick_target_under(pos) else {
+        let Some((target, edge)) = self.pick_target_under(pos) else {
             // Empty canvas (or a widget / canvas layer, which stay interactive):
             // fall through to the normal on-canvas dispatch.
             return false;
@@ -1005,6 +1005,41 @@ impl DriftWm {
         match &target {
             PickTarget::Client(window) => self.raise_and_focus(window, serial),
             PickTarget::Suspended(id) => self.focus_and_raise_suspended(*id),
+        }
+        // A left press on the band resizes, as on a border above the
+        // threshold; the grab it starts is focus-less on this button, so the
+        // release still ends it.
+        if button == config::BTN_LEFT
+            && let Some(edge) = edge
+        {
+            let want_cluster = self.config.decoration_resize_snapped;
+            match target {
+                PickTarget::Client(window) => {
+                    self.start_compositor_resize_with_edge(
+                        pointer,
+                        &window,
+                        pos,
+                        button,
+                        serial,
+                        Some(edge),
+                        want_cluster,
+                    );
+                }
+                PickTarget::Suspended(id) => {
+                    if let Some(s) = self.find_suspended(id) {
+                        self.start_suspended_resize(
+                            pointer,
+                            &s,
+                            pos,
+                            button,
+                            serial,
+                            Some(edge),
+                            want_cluster,
+                        );
+                    }
+                }
+            }
+            return true;
         }
         if button == config::BTN_LEFT || button == config::BTN_MIDDLE {
             self.arm_pick(target, pos, button);
@@ -2497,6 +2532,7 @@ impl DriftWm {
             return None;
         }
         self.pick_target_under(pointer.current_location())
+            .map(|(target, _)| target)
     }
 
     /// Give up waiting on a buffered three-finger tap. A tap that landed on a

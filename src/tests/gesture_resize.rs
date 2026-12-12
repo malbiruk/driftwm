@@ -767,12 +767,11 @@ size = [400, 300]
     );
 }
 
-/// Unlike hover (which rejects a client's own resize border and continues to
-/// whatever's beneath it), gesture targeting accepts every band the walk
-/// offers — so window A's margin overhanging window B's content resolves to
-/// A, the window whose margin it actually is.
+/// Gesture targeting accepts every band the walk offers, but a band never
+/// covers a neighbour's frame: window A's margin reaching over neighbour B's
+/// content leaves the point to B.
 #[test]
-fn draggable_element_under_resolves_a_resize_margin_to_its_owner() {
+fn draggable_element_under_leaves_a_neighbours_frame_to_the_neighbour() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
@@ -792,8 +791,8 @@ fn draggable_element_under_resolves_a_resize_margin_to_its_owner() {
     let overhang = pt(396.0, 150.0);
     assert_eq!(
         f.state().draggable_element_under(overhang),
-        Some(StageWindow::Client(a)),
-        "the margin must resolve to its owner, not the window it overhangs"
+        Some(StageWindow::Client(b)),
+        "the margin over a neighbour's frame is the neighbour's"
     );
 }
 

@@ -10,6 +10,7 @@ use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BindingContext, Config, M
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::ModifiersState;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 use smithay::utils::{IsAlive, Point, Rectangle, SERIAL_COUNTER, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
@@ -21,7 +22,9 @@ use super::input_backend::{
     FakeDevice, click, key_press, key_release, pointer_to, pointer_to_screen, press, release,
     trackpad_scroll, trackpad_swipe,
 };
-use super::{Fixture, PositionOfI32, config, give_ssd, map_window, settle, window_by_app_id};
+use super::{
+    Fixture, PositionOfI32, config, give_ssd, map_window, resizing_edge, settle, window_by_app_id,
+};
 
 /// The evdev code `key_press` reports Alt as, the modifier of the default
 /// `alt+left` move binding.
@@ -202,10 +205,12 @@ fn stand_in_press_arms_and_bypasses_close_button() {
     let sid = f
         .state()
         .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
-    f.state().set_zoom(0.3);
+    // At 0.3 the whole 25 px bar lies in the 8 screen px top band, which
+    // resizes; at 0.45 the band is 17.8 px and the bar's lower part clears it.
+    f.state().set_zoom(0.45);
 
     // The close button sits on the right of the 25px bar band.
-    let close = pt(500.0 + 400.0 - 20.0, 500.0 - 12.0);
+    let close = pt(500.0 + 400.0 - 20.0, 500.0 - 3.0);
     let pointer = pointer(&mut f);
     let serial = SERIAL_COUNTER.next_serial();
     let consumed = f
@@ -581,10 +586,12 @@ fn chrome_below_threshold_is_one_pick_target() {
     f.add_output(1, (1920, 1080));
     let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     give_ssd(&mut f, &window);
-    f.state().set_zoom(0.3);
+    // At 0.3 the whole 25 px bar lies in the 8 screen px top band, which
+    // resizes; at 0.45 the band is 17.8 px and the bar's lower part clears it.
+    f.state().set_zoom(0.45);
 
     // A point in the SSD title-bar band, above the window rect (bar height 25).
-    let bar = pt(550.0, 388.0);
+    let bar = pt(550.0, 397.0);
     let pointer = pointer(&mut f);
     let serial = SERIAL_COUNTER.next_serial();
     let consumed = f
@@ -1506,4 +1513,162 @@ fn alt_drag_moves_a_movable_widget_below_threshold() {
 
 fn mods() -> ModifiersState {
     ModifiersState::default()
+}
+
+/// The cursor the pointer shows once moved onto canvas `at`.
+fn cursor_at(f: &mut Fixture, at: Point<f64, smithay::utils::Logical>) -> CursorImageStatus {
+    pointer_to(f, &FakeDevice::mouse(), at);
+    f.state().cursor.cursor_status.clone()
+}
+
+fn named(icon: CursorIcon) -> CursorImageStatus {
+    CursorImageStatus::Named(icon)
+}
+
+/// Below the threshold content takes no input, so the band lies just inside
+/// the frame, and nothing outside the frame is the window's.
+#[test]
+fn in_pick_mode_the_band_lies_inside_the_frame_and_resizes_its_edge() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
+    f.state().set_zoom(0.3);
+
+    assert_eq!(
+        cursor_at(&mut f, pt(895.0, 550.0)),
+        named(CursorIcon::EResize),
+        "just inside the right edge"
+    );
+    assert_eq!(
+        cursor_at(&mut f, pt(700.0, 550.0)),
+        named(CursorIcon::Pointer),
+        "the middle picks"
+    );
+    assert_eq!(
+        cursor_at(&mut f, pt(905.0, 550.0)),
+        CursorImageStatus::default_named(),
+        "just outside is the canvas"
+    );
+
+    pointer_to(&mut f, &FakeDevice::mouse(), pt(895.0, 550.0));
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert_eq!(resizing_edge(&window), Some(ResizeEdge::Right));
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    assert!(!pointer(&mut f).is_grabbed(), "the release ends the resize");
+}
+
+/// A thumbnail 30 px tall on screen: a fifth of it, 6 px, is band at the top
+/// and at the bottom, and the 18 px between pick and drag.
+#[test]
+fn in_pick_mode_a_small_thumbnails_band_is_capped_at_a_fifth_of_it() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let window = map_client_at(&mut f, "w", (400, 100), (500, 400));
+    f.state().with_output_state(|os| {
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom = 0.3;
+        os.zoom_target = None;
+    });
+    // On screen the thumbnail spans x 150..270 and y 120..150.
+    let mouse = FakeDevice::mouse();
+    let cursor_at_screen_y = |f: &mut Fixture, y: f64| {
+        pointer_to_screen(f, &FakeDevice::mouse(), pt(210.0, y));
+        f.state().cursor.cursor_status.clone()
+    };
+
+    for y in [121.0, 125.5] {
+        assert_eq!(
+            cursor_at_screen_y(&mut f, y),
+            named(CursorIcon::NResize),
+            "y {y}"
+        );
+    }
+    for y in [126.5, 135.0, 143.5] {
+        assert_eq!(
+            cursor_at_screen_y(&mut f, y),
+            named(CursorIcon::Pointer),
+            "y {y}"
+        );
+    }
+    for y in [144.5, 149.0] {
+        assert_eq!(
+            cursor_at_screen_y(&mut f, y),
+            named(CursorIcon::SResize),
+            "y {y}"
+        );
+    }
+
+    let before = f.state().stage.position_of_i32(&window).unwrap();
+    pointer_to_screen(&mut f, &mouse, pt(210.0, 135.0));
+    press(&mut f, &mouse, BTN_LEFT);
+    // The first motion past the slop starts the move, the second drags it.
+    pointer_to_screen(&mut f, &mouse, pt(260.0, 135.0));
+    pointer_to_screen(&mut f, &mouse, pt(310.0, 135.0));
+    release(&mut f, &mouse, BTN_LEFT);
+    assert_ne!(
+        f.state().stage.position_of_i32(&window).unwrap(),
+        before,
+        "a drag between the bands moves it"
+    );
+}
+
+#[test]
+fn in_pick_mode_without_resize_on_border_the_edge_picks() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [zoom]
+        interact_min = 0.5
+        [mouse]
+        resize_on_border = false
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    map_client_at(&mut f, "w", (400, 300), (500, 400));
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+
+    assert_eq!(
+        cursor_at(&mut f, pt(895.0, 550.0)),
+        named(CursorIcon::Pointer)
+    );
+    click(&mut f, &FakeDevice::mouse(), pt(895.0, 550.0), BTN_LEFT);
+    assert_eq!(f.state().zoom_target(), Some(1.0), "the click picks");
+}
+
+#[test]
+fn in_pick_mode_a_middle_click_on_the_band_closes_and_a_scroll_there_pans() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(895.0, 550.0));
+    let camera = f.state().camera();
+    trackpad_scroll(&mut f, &FakeDevice::touchpad());
+    assert_ne!(f.state().camera(), camera, "the scroll panned");
+
+    click(&mut f, &FakeDevice::mouse(), pt(895.0, 550.0), BTN_MIDDLE);
+    assert!(close_requested(&mut f, id, &surface));
+}
+
+#[test]
+fn in_pick_mode_a_stand_in_has_its_band_inside_its_frame() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
+    f.state().set_zoom(0.3);
+
+    let cursor = cursor_at(&mut f, pt(895.0, 650.0));
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    pointer_to(&mut f, &FakeDevice::mouse(), pt(995.0, 650.0));
+    release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    let width = f.state().find_suspended(sid).unwrap().size.get().w;
+
+    f.state().dismiss_suspended(sid);
+    assert_eq!(cursor, named(CursorIcon::EResize));
+    assert!(width > 400, "the drag from the band widened it, to {width}");
 }

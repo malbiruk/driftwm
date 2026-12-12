@@ -555,8 +555,13 @@ impl DriftWm {
     /// output's current zoom — no stored flag. Strict `<`, so the `0.0` sentinel
     /// (feature off) is handled by the `t > 0.0` guard.
     pub(crate) fn pick_mode(&self) -> bool {
+        self.pick_mode_at(self.zoom())
+    }
+
+    /// [`Self::pick_mode`] on an output at `zoom`.
+    pub(crate) fn pick_mode_at(&self, zoom: f64) -> bool {
         let t = self.config.zoom_interact_min;
-        t > 0.0 && self.zoom() < t
+        t > 0.0 && zoom < t
     }
 
     /// Arm a pick-mode left or middle click for `target` at press time (canvas
