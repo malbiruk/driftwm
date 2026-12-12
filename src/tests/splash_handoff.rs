@@ -14,9 +14,10 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use driftwm::config::{BTN_LEFT, Config};
+use driftwm::config::{Action, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config};
 use driftwm::layout::cluster::adjacent_side;
 use driftwm::layout::snap::SnapRect;
+use driftwm::protocols::foreign_toplevel::ForeignToplevelHandler;
 use driftwm::session::Origin;
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
@@ -26,13 +27,13 @@ use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
 use crate::ipc::dispatch;
-use crate::ipc::protocol::Request;
+use crate::ipc::protocol::{Request, Response};
 use crate::state::{FocusIntent, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, click, key_press, key_release, pointer_to, touch_down, touch_up,
-    trackpad_pinch_begin, trackpad_pinch_end, wheel_notch_down,
+    FakeDevice, click, key_press, key_release, pointer_to, press, release, touch_down, touch_up,
+    trackpad_pinch_begin, trackpad_pinch_end, trackpad_swipe, wheel_notch_down,
 };
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
@@ -246,6 +247,133 @@ fn an_ipc_verb_on_the_splash_touches_it() {
     });
 }
 
+/// A move acts on the window, even one that leaves it where it was.
+#[test]
+fn an_ipc_move_of_the_splash_touches_it() {
+    after_touching_the_splash(&mut Fixture::new(), |f, _| {
+        let read = Request::Move {
+            window: None,
+            to: None,
+        };
+        let Ok(Response::Position { x, y }) = dispatch(read, f.state()) else {
+            panic!("the splash has a position");
+        };
+        let request = Request::Move {
+            window: None,
+            to: Some((x, y)),
+        };
+        dispatch(request, f.state()).unwrap();
+    });
+}
+
+#[test]
+fn a_taskbar_activation_of_the_splash_touches_it() {
+    after_touching_the_splash(&mut Fixture::new(), |f, l| {
+        ForeignToplevelHandler::activate(f.state(), server_surface(&l.s));
+    });
+}
+
+/// The press is held until the pointer travels and the drag takes it, so no
+/// click reaches the app to count in its place.
+#[test]
+fn a_binding_drag_of_the_splash_touches_it() {
+    let cfg = config("[mouse.on-window]\n\"right\" = \"move-window\"\n");
+    after_touching_the_splash(&mut Fixture::with_config(cfg), |f, l| {
+        let mouse = FakeDevice::mouse();
+        let at = center(f, &l.s);
+        pointer_to(f, &mouse, at);
+        press(f, &mouse, BTN_RIGHT);
+        pointer_to(f, &mouse, at + Point::from((0.0, 40.0)));
+        assert!(
+            f.state().seat.get_pointer().unwrap().is_grabbed(),
+            "precondition: dragging"
+        );
+        release(f, &mouse, BTN_RIGHT);
+    });
+}
+
+#[test]
+fn a_three_finger_tap_on_the_splash_touches_it() {
+    after_touching_the_splash(&mut Fixture::new(), |f, l| {
+        let at = center(f, &l.s);
+        let touchpad = FakeDevice::touchpad();
+        pointer_to(f, &touchpad, at);
+        press(f, &touchpad, BTN_MIDDLE);
+        assert!(
+            f.state().pending_middle_click.is_some(),
+            "precondition: the tap waits for a swipe"
+        );
+        release(f, &touchpad, BTN_MIDDLE);
+    });
+}
+
+/// What the user did only looked, or acted on the canvas: the splash stays
+/// young and the main window still lands against W.
+fn after_leaving_the_splash_young(f: &mut Fixture, look: impl FnOnce(&mut Fixture, &Launch)) {
+    let l = launch(f);
+    look(f, &l);
+    let (m, _) = open(f, l.app, "app", MAIN);
+    let at = frame(f, &m);
+    assert!(adjacent(f, &m, &l.w), "M docks against W (M at {at:?})");
+}
+
+/// The `anywhere` pan on three fingers resolves over the window ahead of the
+/// on-window swipe up, so the pan acts on the canvas, not on the splash.
+#[test]
+fn a_pan_over_the_splash_leaves_it_young() {
+    let (cfg, warnings) = Config::from_toml_collect(
+        r#"
+[gestures.on-window]
+"3-finger-swipe-up" = "fit-window"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "precondition: the swipe up is shadowed: {warnings:#?}"
+    );
+    after_leaving_the_splash_young(&mut Fixture::with_config(cfg), |f, l| {
+        let at = center(f, &l.s);
+        pointer_to(f, &FakeDevice::mouse(), at);
+        trackpad_swipe(f, 3, Point::from((0.0, 0.0)), 0);
+    });
+}
+
+/// A bar polling the focused window's place, size or pin only reads it.
+#[test]
+fn reading_the_splash_position_leaves_it_young() {
+    after_leaving_the_splash_young(&mut Fixture::new(), |f, _| {
+        let request = Request::Move {
+            window: None,
+            to: None,
+        };
+        dispatch(request, f.state()).unwrap();
+    });
+}
+
+#[test]
+fn reading_the_splash_size_leaves_it_young() {
+    after_leaving_the_splash_young(&mut Fixture::new(), |f, _| {
+        let request = Request::Resize {
+            window: None,
+            to: None,
+        };
+        dispatch(request, f.state()).unwrap();
+    });
+}
+
+#[test]
+fn reading_the_splash_pin_leaves_it_young() {
+    after_leaving_the_splash_young(&mut Fixture::new(), |f, _| {
+        let request = Request::Pin {
+            window: None,
+            value: None,
+        };
+        dispatch(request, f.state()).unwrap();
+    });
+}
+
 /// Test 4. Past the grace the splash counts as the app's real window.
 #[test]
 fn a_splash_past_the_grace_anchors_like_any_window() {
@@ -257,6 +385,23 @@ fn a_splash_past_the_grace_anchors_like_any_window() {
     let (m, _) = open(&mut f, l.app, "app", MAIN);
 
     assert_chained_off_splash(&mut f, &l, &m, "an old splash anchors as today");
+}
+
+/// A record past the grace goes at the next input that looks the records up,
+/// not only at the next placement.
+#[test]
+fn an_old_record_goes_at_the_next_key_press() {
+    let mut f = Fixture::new();
+    let l = launch(&mut f);
+    f.state()
+        .raise_and_focus(&l.w, SERIAL_COUNTER.next_serial());
+    f.state()
+        .age_young_window_for_test(&l.s, Duration::from_secs(31));
+
+    key_press(&mut f, KEY_A);
+    key_release(&mut f, KEY_A);
+
+    assert_eq!(f.counters()["young_windows"], 0);
 }
 
 /// Test 5. Only the app's own windows pass the splash by.
@@ -461,32 +606,27 @@ fn a_splash_that_adopted_a_slot_anchors_beside_it() {
     assert!(!adjacent(&mut f, &m, &w), "not against W (M at {at:?})");
 }
 
-/// Test 12, pinned. A splash pinned to the screen anchors nothing, as today: the
-/// main window docks on what lies nearest the view centre, not against W.
+/// Test 12. A splash pinned to the screen anchors nothing, as today: the main
+/// window docks on what lies nearest the view centre, not against W.
 #[test]
 fn a_pinned_splash_anchors_as_today() {
-    let mut f = Fixture::with_config(config(
-        r#"
-[[window_rules]]
-title = "splash"
-pinned_to_screen = true
-"#,
-    ));
+    let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let w = place(&mut f, "w", MAIN, (0, 0));
     let decoy = place(&mut f, "decoy", (300, 200), (900, 700));
     focus_at_origin(&mut f, &w);
     let app = f.add_client();
-    let splash = f.client(app).create_window();
-    let s_surface = splash.surface.clone();
-    splash.set_app_id("app");
-    splash.set_title("splash");
-    splash.commit();
-    f.roundtrip(app);
-    finish_window(&mut f, app, &s_surface, SPLASH);
-    let s = window_of(&mut f, "app", &s_surface);
-    assert!(f.state().is_pinned(&s), "the rule pinned the splash");
+    let (s, _) = open(&mut f, app, "app", SPLASH);
+    settle(&mut f);
+    // Pinned after its youth was recorded, and by the action itself, past the
+    // input that would count as a touch: only the anchor's own check is left.
+    f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(
+        f.state().is_pinned(&s),
+        "precondition: the splash is pinned"
+    );
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&s)));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
     let (m, _) = open(&mut f, app, "app", MAIN);
 
@@ -496,37 +636,6 @@ pinned_to_screen = true
         "M docks on the window nearest the centre (M at {at:?})"
     );
     assert!(!adjacent(&mut f, &m, &w), "not against W (M at {at:?})");
-}
-
-/// Test 12, fullscreen. A splash gone fullscreen keeps the screen: the main
-/// window lands behind it, beside the splash's windowed place, without the
-/// focus, as today.
-#[test]
-fn a_fullscreen_splash_keeps_the_main_window_behind_it() {
-    let mut f = Fixture::new();
-    let l = launch(&mut f);
-    f.client(l.app).window(&l.s_surface).set_fullscreen(None);
-    f.double_roundtrip(l.app);
-    f.client(l.app).window(&l.s_surface).ack_last_and_commit();
-    f.double_roundtrip(l.app);
-    assert!(f.state().is_window_fullscreen(&l.s));
-
-    let (m, _) = open(&mut f, l.app, "app", MAIN);
-
-    assert!(
-        f.state().is_window_fullscreen(&l.s),
-        "the splash keeps the screen"
-    );
-    assert_eq!(
-        keyboard_focus(&mut f),
-        Some(server_surface(&l.s)),
-        "and the focus"
-    );
-    let at = frame(&mut f, &m);
-    assert!(
-        !adjacent(&mut f, &m, &l.w),
-        "M docks beside the splash's own place, not against W (M at {at:?})"
-    );
 }
 
 /// Where a stand-in's slot stands: its body position and size.

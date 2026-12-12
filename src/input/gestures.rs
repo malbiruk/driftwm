@@ -8,7 +8,9 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
 use driftwm::canvas::ZoomDetent;
-use driftwm::config::{Action, BindingContext, Direction, GestureTrigger, ThresholdAction};
+use driftwm::config::{
+    Action, BindingContext, Direction, GestureConfigEntry, GestureTrigger, ThresholdAction,
+};
 
 use crate::state::DriftWm;
 
@@ -89,20 +91,31 @@ impl DriftWm {
         }
     }
 
-    /// A gesture begun on a window with one of `triggers` bound in the
-    /// on-window table acts on that window, as a gesture resize does without
-    /// pressing a button. An `anywhere` binding reached over it (the default
-    /// pans and zooms) acts on whatever lies under the pointer.
+    /// A gesture begun on a window whose binding resolves from the on-window
+    /// table acts on that window, as a gesture resize does without pressing a
+    /// button. An `anywhere` binding reached over it (the default pans and
+    /// zooms) acts on whatever lies under the pointer. A continuous action on
+    /// the first of `triggers` is what the gesture does, whatever the rest are
+    /// bound to.
     fn touch_young_window_by_gesture(
         &mut self,
         context: BindingContext,
         mods: &ModifiersState,
         triggers: &[GestureTrigger],
     ) {
-        if context == BindingContext::OnWindow
-            && triggers
-                .iter()
-                .any(|t| self.config.gesture_bound_on_window(mods, t))
+        if context != BindingContext::OnWindow {
+            return;
+        }
+        let resolving = match triggers
+            .first()
+            .and_then(|t| self.config.gesture_lookup(mods, t, context))
+        {
+            Some(GestureConfigEntry::Continuous(_)) => &triggers[..1],
+            _ => triggers,
+        };
+        if resolving
+            .iter()
+            .any(|t| self.config.gesture_bound_on_window(mods, t))
         {
             self.touch_young_window_under_pointer();
         }

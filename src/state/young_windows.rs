@@ -65,6 +65,12 @@ impl YoungWindows {
     fn get(&self, window: &Window) -> Option<&YoungWindow> {
         self.0.get(window).filter(|y| y.young())
     }
+
+    /// Drop the records past the grace, so that the input paths skip their
+    /// lookups again once the last placement is that old.
+    fn prune(&mut self) {
+        self.0.retain(|_, y| y.young());
+    }
 }
 
 impl DriftWm {
@@ -75,6 +81,7 @@ impl DriftWm {
 
     /// [`Self::touch_young_window`] for the canvas window under the pointer.
     pub(crate) fn touch_young_window_under_pointer(&mut self) {
+        self.young_windows.prune();
         if self.young_windows.0.is_empty() || self.pointer_over.is_screen_space() {
             return;
         }
@@ -86,6 +93,7 @@ impl DriftWm {
 
     /// [`Self::touch_young_window`] for the window holding the keyboard.
     pub(crate) fn touch_focused_young_window(&mut self) {
+        self.young_windows.prune();
         if self.young_windows.0.is_empty() {
             return;
         }
@@ -103,7 +111,7 @@ impl DriftWm {
         anchor: Option<StageWindow>,
         adopted: bool,
     ) {
-        self.young_windows.0.retain(|_, y| y.young());
+        self.young_windows.prune();
         let app_id = window.app_id_or_class().unwrap_or_default();
         if app_id.is_empty()
             || window.parent_surface().is_some()

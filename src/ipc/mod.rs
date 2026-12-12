@@ -827,7 +827,6 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             };
         }
     };
-    state.touch_young_window(&window);
     match to {
         None => {
             if not_on_screen_yet(state, &window) {
@@ -844,6 +843,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             Ok(Response::Position { x, y })
         }
         Some((x, y)) => {
+            state.touch_young_window(&window);
             // A pinned window renders at its pin, a fullscreen one at its
             // camera park, and one whose placement is still to come — or that
             // is held back for a deferred adopt — is about to be put somewhere:
@@ -883,9 +883,6 @@ fn cmd_resize(
     state: &mut DriftWm,
 ) -> Reply {
     let element = element_by_selector(state, window.as_ref())?;
-    if let StageWindow::Client(window) = &element {
-        state.touch_young_window(window);
-    }
 
     // Fullscreen-aware because the read arm below answers before the canvas
     // guard; on the set path the guard rejects a fullscreen window anyway.
@@ -906,6 +903,9 @@ fn cmd_resize(
         });
     };
 
+    if let StageWindow::Client(window) = &element {
+        state.touch_young_window(window);
+    }
     if width <= 0 || height <= 0 {
         return Err("size must be positive".to_string());
     }
@@ -1012,11 +1012,11 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         StageWindow::Client(window) => window,
         StageWindow::Suspended(_) => return Err("stand-ins can't be pinned".to_string()),
     };
-    state.touch_young_window(&window);
     let pinned = state.is_pinned(&window);
     let Some(value) = value else {
         return Ok(Response::Pin(pinned));
     };
+    state.touch_young_window(&window);
     // Fullscreen holds the pin for its duration — entry stashes it, exit
     // restores it — so neither direction is settable until the window leaves.
     if state.is_window_fullscreen(&window) {
