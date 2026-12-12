@@ -79,7 +79,7 @@ impl DriftWm {
                             return;
                         }
                         // Not over a moveable window — flush and fall through
-                        self.flush_middle_click(pending.press_time, pending.release_time);
+                        self.flush_middle_click(pending, true);
                     }
                     GestureConfigEntry::Continuous(
                         action @ (ContinuousAction::ResizeWindow
@@ -94,16 +94,16 @@ impl DriftWm {
                             return;
                         }
                         // Not over a resizable element — flush and fall through
-                        self.flush_middle_click(pending.press_time, pending.release_time);
+                        self.flush_middle_click(pending, true);
                     }
                     _ => {
                         // Non-window continuous/threshold: flush middle click, fall through to Swipe lookup
-                        self.flush_middle_click(pending.press_time, pending.release_time);
+                        self.flush_middle_click(pending, true);
                     }
                 }
             } else {
                 // No DoubletapSwipe binding — flush middle click
-                self.flush_middle_click(pending.press_time, pending.release_time);
+                self.flush_middle_click(pending, true);
             }
         }
 

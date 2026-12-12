@@ -179,11 +179,15 @@ pub struct CaptureOutputState {
 }
 
 /// Buffered middle-click from a 3-finger tap. Held for DOUBLE_TAP_WINDOW_MS
-/// to see if a 3-finger swipe follows (→ move window); on timeout the click
-/// is forwarded to the client (paste).
+/// to see if a 3-finger swipe follows (→ move window); on timeout a tap on a
+/// pick target closes it, and any other click is forwarded to the client
+/// (paste).
 pub struct PendingMiddleClick {
     pub press_time: InputTime,
     pub release_time: Option<InputTime>,
+    /// The pick target the tap landed on in pick mode, the only thing its
+    /// flush may close; `None` makes it a paste whatever the zoom is by then.
+    pub pick: Option<PickTarget>,
     pub timer_token: RegistrationToken,
 }
 
@@ -212,7 +216,7 @@ pub struct PendingClickNavigate {
 
 /// What a pick-mode press landed on: a canvas client window or a suspended
 /// stand-in. Below `zoom_interact_min` both are one uniform click/drag target.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum PickTarget {
     Client(Window),
     Suspended(SuspendedId),

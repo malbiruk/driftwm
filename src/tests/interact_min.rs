@@ -18,8 +18,8 @@ use crate::state::{PickTarget, StageWindow};
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, click, key_press, key_release, pointer_to, press, release, trackpad_scroll,
-    trackpad_swipe,
+    FakeDevice, click, key_press, key_release, pointer_to, pointer_to_screen, press, release,
+    trackpad_scroll, trackpad_swipe,
 };
 use super::{Fixture, PositionOfI32, config, give_ssd, map_window, settle, window_by_app_id};
 
@@ -683,32 +683,34 @@ fn left_press_records_swallowed_button() {
     );
 }
 
-/// A right press is swallowed and recorded (so its release doesn't forward a
-/// phantom to a client that never saw the press), but it arms nothing and its
-/// click closes nothing: right is a two-finger tap on a trackpad.
+/// A right click on a pick target reaches no client and closes nothing (right
+/// is a two-finger tap on a trackpad), and leaves the next left click its pick.
 #[test]
-fn right_press_is_swallowed_without_arming() {
+fn a_right_click_in_pick_mode_reaches_no_client_and_closes_nothing() {
     let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
     f.state().set_zoom(0.3);
+    clear_targets(&mut f);
 
-    let mouse = FakeDevice::mouse();
-    pointer_to(&mut f, &mouse, pt(700.0, 550.0));
-    press(&mut f, &mouse, BTN_RIGHT);
-    assert!(
-        f.state().swallowed_buttons.contains(&BTN_RIGHT),
-        "the right press is recorded for release suppression"
-    );
-    assert!(
-        f.state().pending_pick.is_none(),
-        "a right press arms nothing"
-    );
-    release(&mut f, &mouse, BTN_RIGHT);
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_RIGHT);
 
+    f.roundtrip(id);
+    assert_eq!(
+        f.client(id).state.pointer_buttons,
+        Vec::new(),
+        "the client sees no right button"
+    );
     assert!(
         !close_requested(&mut f, id, &surface),
         "a right click closes nothing"
+    );
+    assert_eq!(f.state().zoom_target(), None, "a right click picks nothing");
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_LEFT);
+    assert_eq!(
+        f.state().zoom_target(),
+        Some(1.0),
+        "the next left click still picks"
     );
 }
 
@@ -869,6 +871,31 @@ fn a_bare_middle_pan_click_in_pick_mode_closes_the_window() {
         close_requested(&mut f, id, &surface),
         "a click that did not drag closes the window"
     );
+}
+
+/// Pick mode's own clicks are hardcoded: a bare middle action binding does not
+/// run over a pick target, and the click closes it.
+#[test]
+fn a_bare_middle_action_binding_in_pick_mode_yields_to_the_close() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [zoom]
+        interact_min = 0.5
+        [mouse.on-window]
+        "middle" = "fit-window"
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "the click closes the window"
+    );
+    assert!(!f.state().stage.is_fit(&window), "the binding did not run");
 }
 
 #[test]
@@ -1111,6 +1138,200 @@ fn a_touchpad_middle_press_held_past_its_buffer_and_dragged_closes_nothing() {
         f.state().stage.position_of_i32(&window).unwrap(),
         before,
         "a middle drag moves nothing"
+    );
+}
+
+/// A tap made above the threshold was a paste, not a close, even if the zoom
+/// drops into pick mode before its buffer gives up.
+#[test]
+fn a_three_finger_tap_made_above_the_threshold_never_closes() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.6);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    f.state().set_zoom(0.3);
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(700.0, 550.0));
+    f.state().flush_pending_middle_click();
+
+    assert!(!close_requested(&mut f, id, &surface));
+}
+
+/// A tap made in pick mode was a close, never a paste: when the zoom leaves
+/// pick mode before its buffer gives up, it is dropped.
+#[test]
+fn a_three_finger_tap_in_pick_mode_is_dropped_when_the_zoom_leaves_pick_mode() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    f.state().set_zoom(0.8);
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(700.0, 550.0));
+    f.state().flush_pending_middle_click();
+
+    assert!(!close_requested(&mut f, id, &surface));
+    assert_eq!(middle_buttons(&mut f, id), Vec::new(), "nothing is pasted");
+}
+
+#[test]
+fn a_three_finger_tap_closes_nothing_once_the_pointer_moves_to_another_window() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (a_id, a_surface, _a) = map_client_side_at(&mut f, "a", (500, 400));
+    let (b_id, b_surface, _b) = map_client_side_at(&mut f, "b", (1500, 400));
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(1700.0, 550.0));
+    f.state().flush_pending_middle_click();
+
+    assert!(!close_requested(&mut f, a_id, &a_surface));
+    assert!(!close_requested(&mut f, b_id, &b_surface));
+}
+
+#[test]
+fn a_three_finger_tap_closes_nothing_once_a_pan_brings_another_window_under_the_pointer() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (a_id, a_surface, _a) = map_client_side_at(&mut f, "a", (500, 400));
+    let (b_id, b_surface, _b) = map_client_side_at(&mut f, "b", (1500, 400));
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    // The pointer keeps its screen pixel while the canvas slides under it.
+    let applied = f.state().drift_pan(pt(1000.0, 0.0), 0);
+    let pos = pointer(&mut f).current_location();
+    f.state().warp_pointer(pos + applied);
+    let pos = pointer(&mut f).current_location();
+    assert!(
+        (1500.0..1900.0).contains(&pos.x),
+        "setup: b is under the pointer, at {pos:?}"
+    );
+    f.state().flush_pending_middle_click();
+
+    assert!(!close_requested(&mut f, a_id, &a_surface));
+    assert!(!close_requested(&mut f, b_id, &b_surface));
+}
+
+/// A swipe right after a pick-mode tap means the tap was the swipe's hesitant
+/// start: with no double-tap move bound, the swipe runs and nothing closes.
+#[test]
+fn a_swipe_after_a_three_finger_tap_in_pick_mode_closes_nothing() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [zoom]
+        interact_min = 0.5
+        [gestures.on-window]
+        "3-finger-doubletap-swipe" = "none"
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+    let camera = f.state().camera();
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    trackpad_swipe(&mut f, 3, pt(60.0, 0.0), 4);
+    f.state().flush_pending_middle_click();
+
+    assert_ne!(f.state().camera(), camera, "the swipe's own pan ran");
+    assert!(!close_requested(&mut f, id, &surface));
+}
+
+#[test]
+fn a_three_finger_tap_closes_its_window_when_the_pointer_stays_on_it() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(800.0, 600.0));
+    f.state().flush_pending_middle_click();
+
+    assert!(close_requested(&mut f, id, &surface));
+}
+
+#[test]
+fn a_three_finger_tap_dismisses_nothing_once_the_pointer_moves_to_another_stand_in() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let first =
+        f.state()
+            .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
+    let second =
+        f.state()
+            .insert_suspended_for_test(2, (1500, 500), Size::from((400, 300)), "t", "T");
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 650.0));
+    pointer_to(&mut f, &FakeDevice::touchpad(), pt(1700.0, 650.0));
+    f.state().flush_pending_middle_click();
+
+    let kept = [first, second].map(|sid| f.state().find_suspended(sid).is_some());
+    f.state().dismiss_suspended(first);
+    f.state().dismiss_suspended(second);
+    assert_eq!(kept, [true, true], "neither stand-in is dismissed");
+}
+
+/// A dropped tap whose finger is still down: the lift that follows must not
+/// reach the client either, which never saw the press.
+#[test]
+fn a_dropped_three_finger_tap_held_past_its_buffer_sends_no_lone_release() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    let touchpad = FakeDevice::touchpad();
+    pointer_to(&mut f, &touchpad, pt(700.0, 550.0));
+    press(&mut f, &touchpad, BTN_MIDDLE);
+    f.state().set_zoom(0.8);
+    pointer_to(&mut f, &touchpad, pt(700.0, 550.0));
+    f.state().flush_pending_middle_click();
+    release(&mut f, &touchpad, BTN_MIDDLE);
+
+    assert!(!close_requested(&mut f, id, &surface));
+    assert_eq!(middle_buttons(&mut f, id), Vec::new());
+}
+
+/// A pin takes a press before the pick does, so a tap on one in pick mode is
+/// the plain paste it is at any zoom.
+#[test]
+fn a_three_finger_tap_on_a_pinned_window_in_pick_mode_reaches_it() {
+    let mut f = Fixture::with_config(config(
+        r#"
+        [zoom]
+        interact_min = 0.5
+        [[window_rules]]
+        app_id = "pin"
+        pinned_to_screen = true
+    "#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "pin", (400, 300));
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    f.state().set_zoom(0.3);
+    let site = f.state().stage.pin_of(&window).expect("pinned").screen_pos;
+
+    let touchpad = FakeDevice::touchpad();
+    pointer_to_screen(
+        &mut f,
+        &touchpad,
+        pt(f64::from(site.x) + 200.0, f64::from(site.y) + 150.0),
+    );
+    press(&mut f, &touchpad, BTN_MIDDLE);
+    release(&mut f, &touchpad, BTN_MIDDLE);
+    f.state().flush_pending_middle_click();
+
+    assert_eq!(
+        middle_buttons(&mut f, id),
+        vec![(BTN_MIDDLE, 1), (BTN_MIDDLE, 0)]
     );
 }
 

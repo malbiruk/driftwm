@@ -334,8 +334,9 @@ impl DriftWm {
                 // Cancel any existing pending click first
                 if let Some(old) = self.pending_middle_click.take() {
                     self.loop_handle.remove(old.timer_token);
-                    self.flush_middle_click(old.press_time, old.release_time);
+                    self.flush_middle_click(old, false);
                 }
+                let pick = self.middle_click_pick_target();
                 let timer = Timer::from_duration(Duration::from_millis(
                     super::gestures::DOUBLE_TAP_WINDOW_MS,
                 ));
@@ -349,6 +350,7 @@ impl DriftWm {
                     self.pending_middle_click = Some(PendingMiddleClick {
                         press_time: time,
                         release_time: None,
+                        pick,
                         timer_token: token,
                     });
                     return;
@@ -2481,11 +2483,47 @@ impl DriftWm {
         true
     }
 
-    pub fn flush_middle_click(&mut self, press_time: InputTime, release_time: Option<InputTime>) {
-        // Only pick mode gives a middle click a meaning of its own (it closes
-        // the target), so only there does the tap take an unbuffered press's
-        // path; elsewhere it stays a plain paste to whatever the pointer is on.
-        if self.pick_mode() {
+    /// What a middle press at the pointer would close: the pick target under
+    /// it in pick mode, unless a grab, a fullscreen window, a layer or a pin
+    /// takes the press before the pick does. Reads `pointer_over` as the last
+    /// pick left it.
+    fn middle_click_pick_target(&self) -> Option<PickTarget> {
+        let pointer = self.seat.get_pointer().unwrap();
+        if !self.pick_mode()
+            || pointer.is_grabbed()
+            || self.is_fullscreen()
+            || self.pointer_over.is_screen_space()
+        {
+            return None;
+        }
+        self.pick_target_under(pointer.current_location())
+    }
+
+    /// Give up waiting on a buffered three-finger tap. A tap that landed on a
+    /// pick target closes that target if it is still what a press would
+    /// close, and is dropped otherwise, never pasted; any other tap is pasted.
+    /// `swipe_follows`: a swipe began instead of the timer running out, so
+    /// the tap was most likely its hesitant start and closes nothing.
+    pub fn flush_middle_click(&mut self, pending: PendingMiddleClick, swipe_follows: bool) {
+        let PendingMiddleClick {
+            press_time,
+            release_time,
+            pick,
+            ..
+        } = pending;
+        if let Some(target) = pick {
+            let unchanged = !swipe_follows && {
+                self.refresh_pointer_focus();
+                self.middle_click_pick_target() == Some(target)
+            };
+            if !unchanged {
+                if release_time.is_none() {
+                    // No client saw the press, so the release still to come
+                    // must not reach one either.
+                    self.unsent_buttons.insert(config::BTN_MIDDLE);
+                }
+                return;
+            }
             // Not marked as a gesture device's, so the press is not buffered
             // again.
             let origin = PressOrigin {
@@ -2548,7 +2586,7 @@ impl DriftWm {
         let Some(pending) = self.pending_middle_click.take() else {
             return;
         };
-        self.flush_middle_click(pending.press_time, pending.release_time);
+        self.flush_middle_click(pending, false);
     }
 }
 
