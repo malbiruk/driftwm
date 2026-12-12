@@ -8,6 +8,7 @@ use std::time::Duration;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Point, SERIAL_COUNTER};
+use smithay::wayland::session_lock::SessionLockHandler;
 
 use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
 
@@ -246,6 +247,37 @@ fn a_quick_touch_drag_lifted_over_fullscreen_leaves_it_and_centres_the_nearest_w
     assert_centred_on_a(&mut f);
 }
 
+/// A finger past the dead zone that moves less than a step needs and lifts at
+/// once leaves the view where it lifted: the speed its motions banked does not
+/// fling it once the auto-launch deadline passes.
+#[test]
+fn a_quick_touch_drag_too_short_to_step_does_not_coast_after_the_lift() {
+    let mut f = Fixture::with_config(config(
+        "[touch.on-canvas]\n\"1-finger-swipe\" = \"adaptive-pan center 600000\"\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    touch_down_screen_at(&mut f, ON_CANVAS.into(), 0, 1_000);
+    touch_motion_screen_at(&mut f, Point::from((1010.0, 900.0)), 0, 1_010);
+    touch_motion_screen_at(&mut f, Point::from((1012.0, 900.0)), 0, 1_020);
+    touch_motion_screen_at(&mut f, Point::from((1014.0, 900.0)), 0, 1_030);
+    touch_up(&mut f, 0);
+    let lifted_at = f.state().camera();
+    assert_ne!(
+        lifted_at,
+        Point::from((0.0, 0.0)),
+        "precondition: the finger panned"
+    );
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    for _ in 0..10 {
+        f.state().tick_viewports(TICK);
+    }
+
+    assert_eq!(f.state().camera(), lifted_at, "the view stays put");
+}
+
 /// An adaptive drag whose grab a window move takes over never sees its own
 /// release. Its output must not go on holding momentum back: the next fling
 /// there coasts and comes to rest.
@@ -336,6 +368,61 @@ fn an_adaptive_drag_released_after_a_pen_made_another_output_active_flings_where
     );
 }
 
+/// As above, released within the threshold: the step lands on the output the
+/// drag panned, and the pen's output keeps its view.
+#[test]
+fn a_quick_drag_released_after_a_pen_made_another_output_active_steps_where_it_panned() {
+    let mut f = Fixture::with_config(config(
+        "[input.tablet]\nmap_to_output = \"HEADLESS-2\"\n\n\
+         [mouse.on-canvas]\n\"left\" = \"adaptive-pan center 600000\"\n",
+    ));
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1280, 720));
+    f.skip_baseline_check();
+    focused_middle_of_three(&mut f);
+    // The windows' own map animations, so the rest below is the step's.
+    tick_until_settled(&mut f);
+    for output in [&out1, &out2] {
+        let mut os = output_state(output);
+        os.camera = Point::from((0.0, 0.0));
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+    }
+    let pen = FakeDevice::tablet();
+    tablet_added(&mut f, &pen);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to_screen(&mut f, &mouse, Point::from((600.0, 450.0)));
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_relative_motion(&mut f, &mouse, Point::from((40.0, 0.0)));
+    pen_proximity_in_screen(&mut f, &pen, Point::from((640.0, 360.0)));
+    assert_eq!(
+        f.state().active_output(),
+        Some(out2.clone()),
+        "precondition: the pen made its own output the active one"
+    );
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+
+    assert!(comes_to_rest(&mut f, &out1), "the step comes to rest");
+    assert!(comes_to_rest(&mut f, &out2), "nothing runs on for ever");
+    let centre = {
+        let os = output_state(&out1);
+        os.camera + Point::from((960.0 / os.zoom, 540.0 / os.zoom))
+    };
+    assert!(
+        (centre.x - 250.0).abs() < 1.0 && (centre.y - 500.0).abs() < 1.0,
+        "the drag's output centres a: its view's centre is {centre:?}"
+    );
+    assert_eq!(
+        output_state(&out2).camera,
+        Point::from((0.0, 0.0)),
+        "the pen's output keeps its view"
+    );
+}
+
 /// An adaptive drag that takes over from a pan holds the camera from the
 /// start, so momentum that auto-launches under the still hand leaves the
 /// camera where the hand holds it.
@@ -408,6 +495,75 @@ fn a_quick_release_that_barely_moved_leaves_no_coast() {
     assert_eq!(f.state().camera(), released_at, "the camera stays put");
 }
 
+/// A drag that ends back where it began has no direction: its quick release
+/// steps nowhere and leaves no coast, as one that barely moved.
+#[test]
+fn a_quick_wiggle_back_to_where_it_began_steps_nowhere() {
+    let mut f = Fixture::with_config(config(LEFT_STEPS_TO_FOCUS));
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let (_a, b, _c) = focused_middle_of_three(&mut f);
+    // Above b, where a release read as a drag up would step.
+    let id = f.add_client();
+    window_at(&mut f, id, "d", (700, 100));
+    origin_view(&mut f);
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&b, serial);
+    let mouse = FakeDevice::mouse();
+    pointer_to_screen(&mut f, &mouse, ON_CANVAS.into());
+
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((30.0, 0.0)), 1_000);
+    pointer_relative_motion_at(&mut f, &mouse, Point::from((-30.0, 0.0)), 1_010);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+    assert_eq!(f.state().focused_window(), Some(b), "no step");
+
+    let released_at = f.state().camera();
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    for _ in 0..10 {
+        f.state().tick_viewports(TICK);
+    }
+    assert_eq!(f.state().camera(), released_at, "no coast");
+}
+
+/// The step runs after everything that came in with the release. A session
+/// lock among it leaves the step undone: no flight under the lock screen, and
+/// the focus it finds at unlock is the one it locked on.
+#[test]
+fn a_quick_drag_released_as_the_session_locks_steps_nowhere() {
+    let mut f = Fixture::with_config(config(LEFT_STEPS_TO_CENTRE));
+    let output = f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let (_a, b, _c) = focused_middle_of_three(&mut f);
+    // The windows' own map animations, so any animation below is the step's.
+    tick_until_settled(&mut f);
+    let locker = f.add_client();
+    let mouse = FakeDevice::mouse();
+    pointer_to_screen(&mut f, &mouse, ON_CANVAS.into());
+
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_relative_motion(&mut f, &mouse, Point::from((40.0, 0.0)));
+    release(&mut f, &mouse, BTN_LEFT);
+    f.client(locker).lock_session();
+    f.client(locker).flush();
+    f.state.server.dispatch_clients();
+    assert!(
+        f.state().session_lock.is_locked(),
+        "precondition: the lock landed before the step's idle callback"
+    );
+    f.pump(1);
+
+    assert!(
+        !f.state().output_has_active_animations(&output),
+        "no flight under the lock"
+    );
+    f.state().unlock();
+    f.pump(1);
+    assert_eq!(f.state().focused_window(), Some(b), "b keeps the focus");
+}
+
 #[test]
 fn a_quick_swipe_steps_in_the_pan_sense() {
     let mut f = Fixture::with_config(config(
@@ -439,6 +595,32 @@ fn a_slow_swipe_coasts_as_a_pan_swipe_does() {
 
     assert!(coasting(&output), "the lift launched its fling");
     assert_eq!(f.state().focused_window(), Some(b), "and stepped nowhere");
+}
+
+/// A quick swipe too short to step leaves the view where it lifted: the speed
+/// its updates banked does not fling it once the auto-launch deadline passes.
+#[test]
+fn a_quick_swipe_too_short_to_step_does_not_coast_after_the_lift() {
+    let mut f = Fixture::with_config(config(
+        "[gestures.anywhere]\n\"3-finger-swipe\" = \"adaptive-pan focus 600000\"\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+
+    trackpad_swipe(&mut f, 3, Point::from((-4.0, 0.0)), 2);
+    let lifted_at = f.state().camera();
+    assert_ne!(
+        lifted_at,
+        Point::from((0.0, 0.0)),
+        "precondition: the swipe panned"
+    );
+    std::thread::sleep(PAST_MOMENTUM_DEADLINE);
+    f.pump(1);
+    for _ in 0..10 {
+        f.state().tick_viewports(TICK);
+    }
+
+    assert_eq!(f.state().camera(), lifted_at, "the view stays put");
 }
 
 /// A cancelled swipe steps nowhere and ends as a cancelled pan swipe does: it

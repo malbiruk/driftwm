@@ -28,11 +28,7 @@ use crate::grabs::{MoveGrab, ResizeGrab};
 use crate::input::pointer::{edges_from_position, resize_cursor};
 use crate::state::{ClusterMember, DriftWm, StageWindow};
 
-use super::{GestureState, direction_from_vector};
-
-/// Minimum squared gesture delta distance for a swipe to count as a "drag"
-/// rather than noise. Matches AdaptivePanGrab's CLICK_THRESHOLD_SQ (5px → 25).
-const SWIPE_DRAG_THRESHOLD_SQ: f64 = 25.0;
+use super::{GestureState, adaptive_step, direction_from_vector};
 
 /// What a move or resize gesture landed on. Pinned is always a live client —
 /// see `MoveGrab::apply_pinned_move` / `ResizeGrab::apply_pinned_resize`.
@@ -165,7 +161,6 @@ impl DriftWm {
                             start_time: std::time::Instant::now(),
                             cumulative: Point::from((0.0, 0.0)),
                             action: adaptive_action.clone(),
-                            dragged: false,
                         });
                     }
                 }
@@ -252,23 +247,12 @@ impl DriftWm {
                 .map(|o| self.drift_pan_on(requested, time.millis(), &o))
                 .unwrap_or_else(|| Point::from((0.0, 0.0)));
 
-            // Update cumulative and dragged state after the mutable borrow is done
+            // Update cumulative after the mutable borrow is done
             // Negate delta to match AdaptivePanGrab's behavior (pan sense)
-            if let Some(GestureState::SwipeAdaptivePan {
-                cumulative,
-                dragged,
-                ..
-            }) = self.gesture_state.as_mut()
+            if let Some(GestureState::SwipeAdaptivePan { cumulative, .. }) =
+                self.gesture_state.as_mut()
             {
                 *cumulative -= Point::from((delta.x, delta.y));
-
-                // Mark as dragged once movement exceeds threshold
-                if !*dragged {
-                    let cum = *cumulative;
-                    if cum.x * cum.x + cum.y * cum.y >= SWIPE_DRAG_THRESHOLD_SQ {
-                        *dragged = true;
-                    }
-                }
             }
 
             // Skip the warp at zero: it still flags a pointer resync, which
@@ -463,7 +447,6 @@ impl DriftWm {
                 start_time,
                 cumulative,
                 action,
-                dragged,
             } => {
                 let duration = start_time.elapsed();
                 // A cancelled swipe steps nowhere: it ends as a pan swipe does.
@@ -471,14 +454,13 @@ impl DriftWm {
                     && duration < std::time::Duration::from_millis(action.threshold_ms as u64)
                 {
                     // Short gesture: navigate to nearest window
-                    // Only execute if gesture had meaningful movement (dragged)
-                    if dragged {
-                        let dir = super::direction_from_vector(cumulative);
-                        let action = match action.pan_type {
-                            driftwm::config::AdaptivePanType::Center => Action::CenterNearest(dir),
-                            driftwm::config::AdaptivePanType::Focus => Action::FocusNearest(dir),
-                        };
-                        self.execute_action(&action);
+                    if let Some(output) = self.gesture_output.clone() {
+                        // Step or not, the pan stops where it is: the last
+                        // update re-armed the auto-launch, which would fling it.
+                        crate::state::output_state(&output).momentum.stop();
+                        if let Some(step) = adaptive_step(&action, cumulative) {
+                            self.step_adaptive_pan_on(&output, &step);
+                        }
                     }
                 } else {
                     // Long gesture: normal pan with momentum

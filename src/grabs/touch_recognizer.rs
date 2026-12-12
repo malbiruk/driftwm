@@ -8,7 +8,7 @@ use driftwm::config::{
     GestureTrigger, ThresholdAction, TouchThresholds,
 };
 
-use crate::input::gestures::direction_from_vector;
+use crate::input::gestures::{adaptive_step, direction_from_vector};
 
 /// Per-frame pinch-zoom deadzone (on the spread ratio). The spread metric is
 /// noisy, so a pure pan would wobble the zoom; ignore scale changes inside this
@@ -236,6 +236,9 @@ pub enum Decision {
     StartWindowGrab { action: ContinuousAction },
     /// Last-finger-up momentum coast.
     Momentum,
+    /// Last-finger-up of an adaptive pan within its threshold: the pan stops
+    /// where it is, and the step, if it has one, runs on the touch output.
+    AdaptiveQuickLift(Option<Action>),
     /// A clean tap fired: raise+focus the window under `focus_at` (screen-space),
     /// record `set_last_tap` as the last 3-finger tap, then act on `outcome`.
     Tap {
@@ -313,8 +316,6 @@ pub struct TouchRecognizer {
     adaptive_action: Option<AdaptivePanAction>,
     /// Gesture start time for adaptive pan (ms).
     adaptive_start_time: Option<u32>,
-    /// Whether adaptive pan gesture had meaningful movement.
-    adaptive_dragged: bool,
     /// Cumulative delta for adaptive pan direction calculation.
     adaptive_cumulative: Point<f64, Logical>,
 }
@@ -347,7 +348,6 @@ impl TouchRecognizer {
             px_per_mm,
             adaptive_action: None,
             adaptive_start_time: None,
-            adaptive_dragged: false,
             adaptive_cumulative: Point::from((0.0, 0.0)),
         }
     }
@@ -619,7 +619,6 @@ impl TouchRecognizer {
             // crossing. Start timing here so a slow start or a held stationary
             // touch still counts toward the duration threshold.
             self.adaptive_start_time = self.adaptive_action.as_ref().map(|_| time);
-            self.adaptive_dragged = false;
             self.adaptive_cumulative = Point::from((0.0, 0.0));
         }
 
@@ -719,14 +718,14 @@ impl TouchRecognizer {
             {
                 let duration = time.saturating_sub(start_time);
                 if duration < action.threshold_ms {
-                    // Short gesture: navigate to nearest window if dragged
-                    if self.adaptive_dragged && !self.zoom_engaged {
-                        let dir = direction_from_vector(self.adaptive_cumulative);
-                        let nav_action = match action.pan_type {
-                            driftwm::config::AdaptivePanType::Center => Action::CenterNearest(dir),
-                            driftwm::config::AdaptivePanType::Focus => Action::FocusNearest(dir),
+                    // Short gesture: navigate to nearest window
+                    if self.ever_active {
+                        let step = if self.zoom_engaged {
+                            None
+                        } else {
+                            adaptive_step(action, self.adaptive_cumulative)
                         };
-                        out.push(Decision::FireThreshold(nav_action));
+                        out.push(Decision::AdaptiveQuickLift(step));
                     }
                 } else {
                     // Long gesture: normal pan with momentum
@@ -753,7 +752,6 @@ impl TouchRecognizer {
             // Reset adaptive state after decision
             self.adaptive_action = None;
             self.adaptive_start_time = None;
-            self.adaptive_dragged = false;
             self.adaptive_cumulative = Point::from((0.0, 0.0));
 
             if was_present && !self.claims_blocked {
@@ -921,15 +919,6 @@ impl TouchRecognizer {
 
         // Accumulate for direction calculation (negated to match pan sense)
         self.adaptive_cumulative -= centroid_delta;
-
-        // Mark as dragged once movement exceeds threshold (5px squared = 25)
-        if !self.adaptive_dragged {
-            let cum = self.adaptive_cumulative;
-            let squared = cum.x * cum.x + cum.y * cum.y;
-            if squared.is_finite() && squared >= 25.0 {
-                self.adaptive_dragged = true;
-            }
-        }
     }
 
     fn apply_zoom(&mut self, centroid: Point<f64, Logical>, out: &mut Vec<Decision>) {

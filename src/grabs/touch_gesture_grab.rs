@@ -654,7 +654,14 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     set_last_tap,
                     outcome,
                 } => self.apply_tap(data, focus_at, set_last_tap, outcome),
-                Decision::FireThreshold(action) => data.execute_action(&action),
+                Decision::AdaptiveQuickLift(step) => {
+                    // The last motion re-armed the auto-launch, which would
+                    // fling the pan after the lift.
+                    output_state(&self.output).momentum.stop();
+                    if let Some(step) = step {
+                        data.step_adaptive_pan_on(&self.output, &step);
+                    }
+                }
                 Decision::UnsetGrab => handle.unset_grab(self, data),
                 other => unreachable!("unexpected decision from up: {other:?}"),
             }

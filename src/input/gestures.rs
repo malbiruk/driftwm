@@ -9,8 +9,8 @@ use smithay::utils::{Logical, Point};
 
 use driftwm::canvas::ZoomDetent;
 use driftwm::config::{
-    Action, AdaptivePanAction, BindingContext, Direction, GestureConfigEntry, GestureTrigger,
-    ThresholdAction,
+    Action, AdaptivePanAction, AdaptivePanType, BindingContext, Direction, GestureConfigEntry,
+    GestureTrigger, ThresholdAction,
 };
 
 use crate::state::DriftWm;
@@ -41,8 +41,6 @@ pub enum GestureState {
         start_time: std::time::Instant,
         cumulative: Point<f64, Logical>,
         action: AdaptivePanAction,
-        /// True once gesture has moved past the minimum distance threshold.
-        dragged: bool,
     },
     /// Continuous pinch → cursor-anchored zoom. `min_zoom` is captured at begin
     /// (it does a full window scan) so update events don't recompute it.
@@ -66,6 +64,10 @@ pub enum GestureState {
 }
 
 pub(crate) const DOUBLE_TAP_WINDOW_MS: u64 = 300;
+
+/// Squared distance, in the drag's own units, a quick adaptive pan has to end
+/// from where it began for its step to have a direction: 5.
+const ADAPTIVE_STEP_MIN_SQ: f64 = 25.0;
 
 impl DriftWm {
     /// Read camera/zoom from the pinned gesture output, falling back to active output.
@@ -100,6 +102,18 @@ impl DriftWm {
         }
     }
 
+    /// Run an adaptive pan's quick-release `step` on `output`, the one the drag
+    /// panned. The navigation acts on the active output, which another input
+    /// can have moved elsewhere mid-drag. A pointer's step runs after its
+    /// release, so the session can have locked or `output` gone by then.
+    pub(crate) fn step_adaptive_pan_on(&mut self, output: &Output, step: &Action) {
+        if self.session_lock.is_locked() || !self.space.outputs().any(|o| o == output) {
+            return;
+        }
+        self.focused_output = Some(output.clone());
+        self.execute_action(step);
+    }
+
     /// A gesture begun on a window whose binding resolves from the on-window
     /// table acts on that window, as a gesture resize does without pressing a
     /// button. An `anywhere` binding reached over it (the default pans and
@@ -129,6 +143,23 @@ impl DriftWm {
             self.touch_young_window_under_pointer();
         }
     }
+}
+
+/// The step an adaptive pan released within its threshold takes: to the
+/// nearest window in the sense its net movement `net` panned. A drag that ends
+/// about where it began, even after going far, has no direction to step in.
+pub(crate) fn adaptive_step(
+    action: &AdaptivePanAction,
+    net: Point<f64, Logical>,
+) -> Option<Action> {
+    if net.x * net.x + net.y * net.y < ADAPTIVE_STEP_MIN_SQ {
+        return None;
+    }
+    let dir = direction_from_vector(net);
+    Some(match action.pan_type {
+        AdaptivePanType::Center => Action::CenterNearest(dir),
+        AdaptivePanType::Focus => Action::FocusNearest(dir),
+    })
 }
 
 /// Map a 2D vector to the nearest of 8 directions (4 cardinal + 4 diagonal).

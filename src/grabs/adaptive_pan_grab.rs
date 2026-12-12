@@ -7,9 +7,9 @@ use smithay::{
 };
 
 use crate::grabs::PanGrabState;
-use crate::input::gestures::direction_from_vector;
+use crate::input::gestures::adaptive_step;
 use crate::state::{DriftWm, output_state};
-use driftwm::config::{Action, AdaptivePanAction, AdaptivePanType};
+use driftwm::config::AdaptivePanAction;
 
 /// Pointer grab that pans the viewport and can navigate to the nearest window
 /// depending on gesture duration. If the gesture is short (< threshold_ms),
@@ -50,17 +50,13 @@ impl PointerGrab<DriftWm> for AdaptivePanGrab {
             let duration = self.start_time.elapsed();
             if duration < std::time::Duration::from_millis(self.action.threshold_ms as u64) {
                 // Short gesture: navigate to nearest window
-                if self.pan.dragged {
-                    let dir = direction_from_vector(self.cumulative);
-                    let action = match self.action.pan_type {
-                        AdaptivePanType::Center => Action::CenterNearest(dir),
-                        AdaptivePanType::Focus => Action::FocusNearest(dir),
-                    };
+                if let Some(step) = adaptive_step(&self.action, self.cumulative) {
+                    let output = self.pan.output.clone();
                     // Deferred: the action can exit fullscreen, which warps the
                     // pointer — outer pointer calls from inside this grab callback
                     // would deadlock on the pointer mutex.
                     data.loop_handle.insert_idle(move |data| {
-                        data.execute_action(&action);
+                        data.step_adaptive_pan_on(&output, &step);
                     });
                 }
                 // No fling, step or not: `unset` finds the flag still set and

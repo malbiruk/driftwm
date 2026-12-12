@@ -135,6 +135,10 @@ fn is_momentum(d: &Decision) -> bool {
     matches!(d, Decision::Momentum)
 }
 
+fn is_adaptive_step(d: &Decision) -> bool {
+    matches!(d, Decision::AdaptiveQuickLift(Some(_)))
+}
+
 /// The decisions that mean a system gesture claimed the sequence — forbidden once
 /// the sequence is pinned to the app (`claims_blocked`) or when nothing is bound.
 fn is_gesture_claim(d: &Decision) -> bool {
@@ -148,6 +152,7 @@ fn is_gesture_claim(d: &Decision) -> bool {
             | Decision::PreExitFullscreen
             | Decision::Tap { .. }
             | Decision::Momentum
+            | Decision::AdaptiveQuickLift(_)
             | Decision::Discard
     )
 }
@@ -174,7 +179,7 @@ fn adaptive_pan_duration_starts_when_its_finger_tier_is_reached() {
     let decisions = run_all(&cfg, &inputs);
 
     assert_eq!(
-        count(&decisions, is_fire),
+        count(&decisions, is_adaptive_step),
         0,
         "gesture should not snap: {decisions:?}"
     );
@@ -204,13 +209,13 @@ fn adaptive_pan_released_quickly_after_a_drag_steps_once_in_the_pan_sense() {
 
     let decisions = run_all(&cfg, &inputs);
 
-    let steps: Vec<&Decision> = decisions.iter().filter(|d| is_fire(d)).collect();
+    let steps: Vec<&Decision> = decisions.iter().filter(|d| is_adaptive_step(d)).collect();
     assert!(
         matches!(
             steps.as_slice(),
-            [Decision::FireThreshold(Action::CenterNearest(
+            [Decision::AdaptiveQuickLift(Some(Action::CenterNearest(
                 Direction::Left
-            ))]
+            )))]
         ),
         "a drag right steps left, once: {decisions:?}"
     );
@@ -257,7 +262,7 @@ fn adaptive_pan_pinch_does_not_navigate_on_short_release() {
         "the pinch should zoom: {decisions:?}"
     );
     assert_eq!(
-        count(&decisions, is_fire),
+        count(&decisions, is_adaptive_step),
         0,
         "a zooming adaptive pan must not navigate on release: {decisions:?}"
     );
