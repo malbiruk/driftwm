@@ -162,7 +162,7 @@ impl DriftWm {
         let effective = self.mapping_decoration_mode(window, applied.as_ref());
         let chrome = self.mapping_chrome(root, &effective);
 
-        let may_focus = may_focus_on_map(applied.as_ref());
+        let may_focus = self.may_focus_on_map(window, applied.as_ref());
 
         let placement = if let Some(sid) = adopted_sid {
             // The body-size configure rides `send_map_configure` below.
@@ -585,12 +585,37 @@ fn send_map_configure(
     toplevel.send_configure();
 }
 
-/// Whether the rules let a window's map hand it the focus (its activation, the
-/// raise or camera flight onto it, the reveal of a deferred adopt); callers add
-/// vetoes of their own. A `focus_on_open = false` window still takes focus
-/// later through normal interaction (hover with focus-follows-mouse, or a
-/// click). A queued fullscreen or maximize, and an adopt into a focused
-/// stand-in's slot, take the focus regardless.
-pub(super) fn may_focus_on_map(rule: Option<&AppliedWindowRule>) -> bool {
-    rule.is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false))
+impl DriftWm {
+    /// Whether a window's map hands it the focus (its activation, the raise or
+    /// camera flight onto it, the reveal of a deferred adopt); callers add
+    /// vetoes of their own. A window that stays unfocused still takes focus
+    /// later through normal interaction (hover with focus-follows-mouse, or a
+    /// click). Unfocused are: a widget, a `focus_on_open = false` window, and a
+    /// dialog whose parent is not the window the focus intent names, so a dialog
+    /// opened from a window nobody is working in doesn't pull the keyboard away.
+    /// A queued fullscreen or maximize, and an adopt into a focused stand-in's
+    /// slot, take the focus regardless.
+    pub(super) fn may_focus_on_map(
+        &self,
+        window: &Window,
+        rule: Option<&AppliedWindowRule>,
+    ) -> bool {
+        rule.is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false))
+            && !self.opens_beside_unfocused_parent(window)
+    }
+
+    /// Only the direct parent counts, and one that no longer resolves to a
+    /// window leaves an ordinary window behind. Reads the focus intent so a
+    /// launcher holding the keyboard doesn't make the parent look unfocused.
+    fn opens_beside_unfocused_parent(&self, window: &Window) -> bool {
+        let Some(parent) = window
+            .parent_surface()
+            .filter(|p| self.window_for_surface(p).is_some())
+        else {
+            return false;
+        };
+        !self
+            .window_focus_surface()
+            .is_some_and(|t| focus_belongs_to_toplevel(&t.0, &parent))
+    }
 }

@@ -40,6 +40,7 @@ mod client_teardown;
 mod config_reload;
 mod configure_sequences;
 mod cycle_windows;
+mod dialog_focus;
 mod exec_detect;
 mod ext_workspace;
 mod far_background_pixels;

@@ -1380,7 +1380,7 @@ Supported fields:
 - `position` — [x, y] of the visual frame's center, Y-up: canvas coords, or output-relative (origin at the output center) when pinned_to_screen.
 - `size` — [width, height] of the visual frame (content plus driftwm's title bar and border) at open; you and the app can resize it later (widget = true blocks resizing by hand).
 - `fullscreen` — true: open the window fullscreen.
-- `focus_on_open` — false: map the window without focusing it or moving the camera to it (default: true).
+- `focus_on_open` — false: map the window without focusing it or moving the camera to it (default: true). A dialog takes focus only when its parent has it.
 - `widget` — a widget sits below normal windows, skipped by navigation and Alt-Tab:
   - widget = true — can't be moved or resized by hand (`msg move` still works)
   - widget = "movable" — drags, gestures, nudges and `msg resize` reach it too, and it snaps to other widgets

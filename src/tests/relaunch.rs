@@ -3884,6 +3884,9 @@ fn a_close_does_not_follow_into_a_hidden_adopt() {
     f.client(cid).window(&dialog).set_parent(Some(&parent));
     finish_window(&mut f, cid, &dialog, (200, 100));
     let dialog_win = window_by_app_id(&mut f, "myapp-dialog").unwrap();
+    // It opens unfocused, its parent not being the focused window.
+    f.state()
+        .raise_and_focus(&dialog_win, smithay::utils::SERIAL_COUNTER.next_serial());
     assert_eq!(
         f.state().focused_window(),
         Some(dialog_win),

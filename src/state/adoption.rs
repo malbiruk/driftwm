@@ -12,7 +12,6 @@ use smithay::wayland::seat::WaylandFocus;
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
-use crate::state::map_pending::may_focus_on_map;
 use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
@@ -248,7 +247,8 @@ impl DriftWm {
         // window is absent from the focus history entirely: Alt-Tab skips it,
         // and an adopt that follows finds no history slot to restore. Widgets
         // and `focus_on_open = false` keep their exemption.
-        let may_focus = may_focus_on_map(driftwm::config::applied_rule(root).as_ref());
+        let may_focus =
+            self.may_focus_on_map(&window, driftwm::config::applied_rule(root).as_ref());
         // The background arm of the placement never focuses or raises a window
         // it tucked behind a fullscreen one, and the reveal stands in for that
         // placement. Asked against the membership as it is now, since the
