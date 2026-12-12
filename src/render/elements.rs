@@ -832,6 +832,7 @@ render_elements! {
     Chrome=Nudged<RescaleRenderElement<PixelShaderElement>>,
     AnimatedChrome=WindowTransformElement<Nudged<RescaleRenderElement<PixelShaderElement>>>,
     ClosingWindow=WindowTransformElement<TextureRenderElement<GlesTexture>>,
+    ClosingSnapshot=WindowTransformElement<TrimmedElement<TextureRenderElement<GlesTexture>>>,
     Layer=WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
     CursorSurface=smithay::backend::renderer::element::Wrap<WaylandSurfaceRenderElement<GlesRenderer>>,
@@ -865,6 +866,7 @@ impl OutputRenderElements {
             | Self::TileBg(_)
             | Self::WallpaperBg(_)
             | Self::ClosingWindow(_)
+            | Self::ClosingSnapshot(_)
             | Self::Layer(_)
             | Self::Cursor(_)
             | Self::CursorSurface(_)

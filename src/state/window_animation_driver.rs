@@ -1305,11 +1305,9 @@ impl DriftWm {
                 mode,
                 &self.config.decorations,
             );
-            let focused = self
-                .seat
-                .get_keyboard()
-                .and_then(|kb| kb.current_focus())
-                .is_some_and(|f| f.0 == *surface);
+            // The live frame's test: a popup holding the keyboard keeps the
+            // window's ring focused.
+            let focused = self.focus_root_window().as_ref() == Some(window);
             let border_color = if focused {
                 driftwm::config::effective_border_color_focused(
                     applied.as_ref(),

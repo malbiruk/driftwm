@@ -437,7 +437,7 @@ pub(crate) struct ClosingSnapshot {
     canvas_rect: Rectangle<f64, Logical>,
     /// `Some((output, screen_rect))` for pinned/fullscreen closes, which render
     /// only on their home output under zoom 1.
-    pinned: Option<(String, Rectangle<i32, Logical>)>,
+    pinned: Option<(String, Rectangle<f64, Logical>)>,
     /// Fade in place at scale 1 (the close→stand-in conversion crossfade).
     alpha_only: bool,
     /// Shrink amplitude for a normal close (`effects.animation_scale`).
@@ -620,8 +620,9 @@ fn flatten(
         return Some((buffer, pixels.bounds, texels));
     };
 
-    // Every piece is built where the live frame drew it and rounds as it did;
-    // the offscreen then starts on the px the snapshot's corner rounds to.
+    // Every piece is built where the live frame drew it, rounded at the flatten
+    // scale: on the live frame's px when that is its output's scale. The
+    // offscreen starts on the px the snapshot's corner rounds to.
     let content_rect = Rectangle::new(origin + chrome.geometry.loc, chrome.geometry.size);
     let content_size = content_rect.size.to_i32_round();
     let chrome_at = |scale: Scale<f64>| {
@@ -681,8 +682,7 @@ fn flatten(
     };
     let scale = Scale::from(flatten_scale);
 
-    // Pass 1: content into a texture covering exactly the geometry rect, so the
-    // clip shader's buffer-UV → geometry mapping is the identity below. It lies
+    // Pass 1: content into a texture of the geometry rect's whole px. It lies
     // inside `bounds`, so it fits at this scale too.
     let (content_buffer, content_phys) =
         bake_content(renderer, pixels, chrome.geometry, flatten_scale, max)?;
@@ -697,14 +697,22 @@ fn flatten(
         Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Abgr8888, buffer_size).ok()?;
 
     // Elements needing `renderer` are built before the frame borrows it. The
-    // content element is placed so its full extent lands on the geometry rect.
-    let content_element = TextureRenderElement::from_texture_buffer(
-        content_rect.loc.to_physical(scale),
-        &content_buffer,
-        None,
-        Some(super::texel_src(content_phys)),
-        Some(content_phys.to_f64().to_logical(scale).to_i32_round()),
-        Kind::Unspecified,
+    // content is drawn one texel per px from its rounded corner, the px the clip
+    // below assumes, not where its own logical size would round to.
+    let content_dst = Rectangle::new(
+        content_rect.loc.to_physical_precise_round(scale),
+        content_phys,
+    );
+    let content_element = TrimmedElement::from_element(
+        TextureRenderElement::from_texture_buffer(
+            content_dst.loc.to_f64(),
+            &content_buffer,
+            None,
+            Some(super::texel_src(content_phys)),
+            None,
+            Kind::Unspecified,
+        ),
+        content_dst,
     );
     let bar_element = chrome.bar.and_then(|(buf, bar_height)| {
         // Placed and trimmed as the live bar, so the baked ring keeps its inner
@@ -796,16 +804,20 @@ fn flatten(
         }
     }
     let buffer = TextureBuffer::from_texture(renderer, texture, 1, Transform::Normal, None);
+    // The bake's own px rect: worked out again from these logical values, its
+    // edges land next to whole px, never on a tie the draw could round away.
+    let baked = bake_rect.to_f64().to_logical(scale);
     Some((
         buffer,
-        Rectangle::new(bounds.loc - origin, bounds.size),
+        Rectangle::new(baked.loc - origin, baked.size),
         phys_size,
     ))
 }
 
 /// Build a closing snapshot for a normal (canvas) window from captured pixels.
-/// `camera` is the view the window was last drawn under: the bake rounds as
-/// that frame did.
+/// `camera` is the view the window was last drawn under: the bake builds its
+/// pieces where that frame drew them, on its px when `flatten_scale` is that
+/// output's scale.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn snapshot_canvas(
     renderer: &mut GlesRenderer,
@@ -856,11 +868,7 @@ pub(crate) fn snapshot_screen(
         flatten_scale.max(1.0),
         chrome,
     )?;
-    let loc = Point::from((
-        screen_origin.x + bounds.loc.x.round() as i32,
-        screen_origin.y + bounds.loc.y.round() as i32,
-    ));
-    let screen_rect = Rectangle::new(loc, bounds.size.to_i32_round());
+    let screen_rect = Rectangle::new(screen_origin.to_f64() + bounds.loc, bounds.size);
     Some(ClosingSnapshot {
         buffer,
         texels,
@@ -894,7 +902,7 @@ impl ClosingSnapshot {
                 if pin_output != output_name {
                     return None;
                 }
-                (screen_rect.loc.to_f64(), screen_rect.size.to_f64())
+                (screen_rect.loc, screen_rect.size)
             } else {
                 (
                     Point::from((
@@ -924,9 +932,15 @@ impl ClosingSnapshot {
             Some(screen_size.to_i32_round()),
             Kind::Unspecified,
         );
-        Some(OutputRenderElements::ClosingWindow(
+        // Placed by its edges rather than its corner and a whole logical size,
+        // so drawn where it was baked it covers exactly the bake's px.
+        let dst = super::elements::corner_round_rect(
+            Rectangle::new(loc_phys, size_phys),
+            Scale::from(1.0),
+        );
+        Some(OutputRenderElements::ClosingSnapshot(
             WindowTransformElement::new(
-                texture,
+                TrimmedElement::from_element(texture, dst),
                 center,
                 Point::default(),
                 Scale::from(close_scale),

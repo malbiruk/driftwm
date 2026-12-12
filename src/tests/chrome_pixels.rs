@@ -20,7 +20,7 @@ use image::{Rgba, RgbaImage};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Size};
 
 use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -28,6 +28,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 
 use super::client::{ClientId, LayerConfigureProps};
 use super::{Fixture, config, gl, tick_until_settled, window_by_app_id, window_position};
+use crate::state::FocusTarget;
 
 const SCALES: [f64; 2] = [1.0, 1.5];
 const OUTPUT_LOGICAL: (u16, u16) = (800, 600);
@@ -2044,6 +2045,258 @@ fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_25x_output() {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_5x_output() {
     assert_rings_meet_their_shadows(1.5);
+}
+
+/// Walking out from `centre` of bar-coloured content along its row and its
+/// column: on every side the content ends on the ring, and the ring is
+/// `stroke` px.
+fn assert_content_meets_a_whole_ring(
+    frame: &RgbaImage,
+    centre: (u32, u32),
+    stroke: i64,
+    what: &str,
+) {
+    let is_ring = |p: &Rgba<u8>| is_solid(p, FOCUSED_RGB) || is_solid(p, UNFOCUSED_RGB);
+    let (cx, cy) = (i64::from(centre.0), i64::from(centre.1));
+    for (side, step) in [
+        ("left", (-1, 0)),
+        ("right", (1, 0)),
+        ("top", (0, -1)),
+        ("bottom", (0, 1)),
+    ] {
+        let at = |i: i64| frame.get_pixel((cx + step.0 * i) as u32, (cy + step.1 * i) as u32);
+        let past = (0..).find(|&i| !is_solid(at(i), BAR_RGB)).unwrap();
+        let ring = (past..).find(|&i| !is_ring(at(i))).unwrap() - past;
+        assert_eq!(
+            ring,
+            stroke,
+            "{what}, {side}: past the content at {:?} is {:?}",
+            (cx + step.0 * past, cy + step.1 * past),
+            at(past)
+        );
+    }
+}
+
+/// Four client-decorated windows `size` big with a 1 px ring, their clients
+/// drawing at the output's scale, at whole positions whose corners land on
+/// different fractions of a px under a camera off the grid, on a `scale`
+/// output. In the live frame, and in the fades' first frame once all four
+/// close, each content meets its ring and the ring's stroke is whole on every
+/// side.
+fn assert_close_fades_meet_their_rings(size: (u16, u16), scale: f64) {
+    let _gl = gl::lock();
+    let toml = BASE.replace("border_width = 2", "border_width = 1");
+    let camera = (0.7, 0.25);
+    let at = |i: i32| (60 + 251 * i, 100 + i);
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let (texels, pixels) = plain_buffer(size, scale);
+        let surfaces: Vec<_> = (0..4)
+            .map(|i| {
+                let app_id = format!("w{i}");
+                let surface = super::map_window_shm(f, id, &app_id, size, texels, &pixels);
+                let window = window_by_app_id(f, &app_id).unwrap();
+                f.state().map_window(window, at(i), false);
+                surface
+            })
+            .collect();
+        mapped = Some((id, surfaces));
+    }) else {
+        return;
+    };
+    let (id, surfaces) = mapped.unwrap();
+    let stroke = scale.round().max(1.0) as i64;
+    let centres: Vec<_> = (0..4)
+        .map(|i| {
+            let (x, y) = at(i);
+            let on_screen = |v: i32, len: u16, camera: f64| {
+                ((f64::from(v) + f64::from(len) / 2.0 - camera) * scale) as u32
+            };
+            (
+                on_screen(x, size.0, camera.0),
+                on_screen(y, size.1, camera.1),
+            )
+        })
+        .collect();
+
+    scene.view(camera, 1.0);
+    let live = scene.frame();
+    for (i, &centre) in centres.iter().enumerate() {
+        assert_content_meets_a_whole_ring(&live, centre, stroke, &format!("window {i}, live"));
+    }
+
+    for surface in &surfaces {
+        scene.f.client(id).window(surface).destroy();
+        scene.f.roundtrip(id);
+    }
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        4,
+        "test setup bug: every window closes with a fade"
+    );
+    let fade = scene.frame();
+    for (i, &centre) in centres.iter().enumerate() {
+        assert_content_meets_a_whole_ring(&fade, centre, stroke, &format!("window {i}'s fade"));
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_101_wide_window_starts_its_close_fade_meeting_a_whole_ring_on_a_1_25x_output() {
+    assert_close_fades_meet_their_rings((101, 101), 1.25);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_101_wide_window_starts_its_close_fade_meeting_a_whole_ring_on_a_1_5x_output() {
+    assert_close_fades_meet_their_rings((101, 101), 1.5);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_215_wide_window_starts_its_close_fade_meeting_a_whole_ring_on_a_1_25x_output() {
+    assert_close_fades_meet_their_rings((215, 161), 1.25);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_215_wide_window_starts_its_close_fade_meeting_a_whole_ring_on_a_1_5x_output() {
+    assert_close_fades_meet_their_rings((215, 161), 1.5);
+}
+
+/// As [`assert_close_fades_meet_their_rings`], for a window pinned to the
+/// screen, whose fade is drawn in screen space: pinned at (100, 101) on a
+/// 1.25x output, its top lands a quarter px past a whole one, and its baked
+/// picture's width 0.6 of a logical px past a whole one.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_pinned_window_starts_its_close_fade_meeting_a_whole_ring_on_a_1_25x_output() {
+    let _gl = gl::lock();
+    let (size, scale, at) = ((215u16, 161u16), 1.25, (100, 101));
+    let toml = BASE.replace("border_width = 2", "border_width = 1");
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let (texels, pixels) = plain_buffer(size, scale);
+        let surface = super::map_window_shm(f, id, "pinned", size, texels, &pixels);
+        let window = window_by_app_id(f, "pinned").unwrap();
+        f.state().map_window(window.clone(), at, false);
+        mapped = Some((id, surface, window));
+    }) else {
+        return;
+    };
+    let (id, surface, window) = mapped.unwrap();
+    scene.view((0.0, 0.0), 1.0);
+    scene.f.state().pin_window(&window).unwrap();
+    tick_until_settled(&mut scene.f);
+    assert_eq!(
+        scene.f.state().stage.pin_of(&window).unwrap().screen_pos,
+        Point::from(at),
+        "test setup bug: the window is pinned where it was mapped"
+    );
+    let centre = (
+        ((f64::from(at.0) + f64::from(size.0) / 2.0) * scale) as u32,
+        ((f64::from(at.1) + f64::from(size.1) / 2.0) * scale) as u32,
+    );
+    assert_content_meets_a_whole_ring(&scene.frame(), centre, 1, "live");
+
+    scene.f.client(id).window(&surface).destroy();
+    scene.f.roundtrip(id);
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        1,
+        "test setup bug: the window closes with a fade"
+    );
+    assert_content_meets_a_whole_ring(&scene.frame(), centre, 1, "fade");
+}
+
+/// A client-decorated window with a 1 px ring and its shadow, at canvas x 129
+/// under a camera at x 0.7 on a 1.5x output: the left edge of what the fade
+/// draws is 169.5 px, a tie, wherever it is worked out from logical values.
+/// The fade's first frame draws the ring on the live frame's px.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_close_fade_draws_its_ring_on_the_live_px_where_its_edge_rounds_off_a_tie() {
+    let _gl = gl::lock();
+    let scale = 1.5;
+    let toml = BASE.replace("border_width = 2", "border_width = 1");
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
+        let t = texels(size, scale);
+        let surface = super::map_window_shm(f, id, "tie", size, t, &pattern(t.0, t.1));
+        let window = window_by_app_id(f, "tie").unwrap();
+        f.state().map_window(window, (129, 100), false);
+        mapped = Some((id, surface));
+    }) else {
+        return;
+    };
+    let (id, surface) = mapped.unwrap();
+    scene.view((0.7, 0.0), 1.0);
+    let live = scene.frame();
+
+    scene.f.client(id).window(&surface).destroy();
+    scene.f.roundtrip(id);
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        1,
+        "test setup bug: the window closes with a fade"
+    );
+    let fade = scene.frame();
+    assert_eq!(
+        solid_bounds(&fade, FOCUSED_RGB),
+        solid_bounds(&live, FOCUSED_RGB),
+        "the fade's ring (left) against the live ring (right)"
+    );
+}
+
+/// A popup holding the keyboard keeps its window's ring focused in the live
+/// frame, and so in the close fade's first frame.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_close_fade_keeps_the_focused_ring_while_a_popup_holds_the_keyboard() {
+    let _gl = gl::lock();
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(BASE, SEAM_OUTPUT, 1.0, |f| {
+        let id = f.add_client();
+        let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
+        let t = texels(size, 1.0);
+        let surface = super::map_window_shm(f, id, "parent", size, t, &pattern(t.0, t.1));
+        let window = window_by_app_id(f, "parent").unwrap();
+        f.state().map_window(window, BODY_LOC, false);
+        super::map_popup(f, id, &surface);
+        mapped = Some((id, surface));
+    }) else {
+        return;
+    };
+    let (id, surface) = mapped.unwrap();
+    let window = window_by_app_id(&mut scene.f, "parent").unwrap();
+    let popup = super::first_popup_surface(&super::server_surface(&window)).expect("popup tracked");
+    let keyboard = scene.f.state().seat.get_keyboard().unwrap();
+    keyboard.set_focus(
+        scene.f.state(),
+        Some(FocusTarget(popup)),
+        SERIAL_COUNTER.next_serial(),
+    );
+    let focused_ring = |frame: &RgbaImage| {
+        count(frame, |p| is_solid(p, FOCUSED_RGB)) > 0
+            && count(frame, |p| is_solid(p, UNFOCUSED_RGB)) == 0
+    };
+    assert!(
+        focused_ring(&scene.frame()),
+        "test setup bug: the live ring is focused while the popup holds the keyboard"
+    );
+
+    scene.f.client(id).window(&surface).destroy();
+    scene.f.roundtrip(id);
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        1,
+        "test setup bug: the window closes with a fade"
+    );
+    assert!(focused_ring(&scene.frame()), "the fade's ring is focused");
 }
 
 /// A client-decorated window whose 215 x 161 geometry sits 20 px inside its
