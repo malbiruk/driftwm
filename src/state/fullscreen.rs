@@ -517,7 +517,14 @@ impl DriftWm {
             let mut os = super::output_state(output);
             os.camera = camera;
             os.zoom = zoom;
+            // The view the fullscreen parked is back, at rest: the windows
+            // behind are told only what this zoom asks.
+            os.sharp_rest = driftwm::sharp_zoom::ZoomRest::seeded(zoom);
         }
+        // The seed's factor is the restored zoom's, which the fullscreen may
+        // have entered before any rest saw it. Redrawn as at a rest: not every
+        // exit comes with input or a request that asks for a frame.
+        self.recompute_canvas_density();
         // A coast's delta was measured against the parked viewport; carrying it
         // onto the restored one flings the camera off a throw the user never
         // made. This also drops the samples of a pan still in flight, so a

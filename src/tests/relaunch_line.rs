@@ -26,7 +26,7 @@ const SIDE_PAD: i32 = 24;
 
 /// Load the font scan synchronously. `false` when the machine has no fonts, in
 /// which case the caller returns early: nothing can rasterize.
-fn fonts_loaded() -> bool {
+pub(super) fn fonts_loaded() -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     driftwm::text::warm_fonts(move || {
         let _ = tx.send(());

@@ -50,7 +50,6 @@ pub use tile_chunks::BgChunkCache;
 
 #[cfg(test)]
 pub(crate) use capture::render_elements_to_rgba;
-#[cfg(test)]
 pub(crate) use closing::max_texture_size;
 #[cfg(test)]
 pub(crate) use suspended::ensure_label;
@@ -420,7 +419,9 @@ pub(crate) fn compose_capture_elements(
                     1.0,
                     None,
                     &state.config.decorations,
+                    state.canvas_decoration_scale,
                     state.decoration_scale,
+                    state.texture_limit,
                     &mut state.decorations,
                     &mut state.render,
                     zoom,
@@ -707,7 +708,9 @@ pub fn compose_frame(
                     1.0,
                     animation,
                     &state.config.decorations,
+                    state.canvas_decoration_scale,
                     state.decoration_scale,
+                    state.texture_limit,
                     &mut state.decorations,
                     &mut state.render,
                     zoom,
@@ -968,12 +971,21 @@ pub fn compose_frame(
                 .window_title()
                 .or_else(|| window.app_id_or_class())
                 .unwrap_or_default();
+            // A pinned bar is drawn at zoom 1, where a buffer as dense as the
+            // canvas wants would be shrunk without mipmaps.
+            let bar_scale = if shows_pinned {
+                state.decoration_scale
+            } else {
+                state.canvas_decoration_scale
+            };
             if let Some(deco) = state.decorations.get_mut(chrome.key()) {
                 deco.update(
                     geom_size.w,
                     is_focused,
                     shows_pinned,
+                    bar_scale,
                     state.decoration_scale,
+                    state.texture_limit,
                     &deco_title,
                     chrome.drawn().corner_radius,
                     &state.config.decorations,
@@ -1181,7 +1193,9 @@ pub fn compose_frame(
                 fade.alpha,
                 fade.animation,
                 &state.config.decorations,
+                state.canvas_decoration_scale,
                 state.decoration_scale,
+                state.texture_limit,
                 &mut state.decorations,
                 &mut state.render,
                 zoom,

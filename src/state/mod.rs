@@ -40,6 +40,7 @@ mod render_cache;
 mod resize;
 pub(crate) mod session_lock;
 mod session_store;
+mod sharp_zoom;
 mod stage_window;
 mod suspend_conversion;
 mod suspended;
@@ -62,6 +63,7 @@ pub(crate) use layers::{
     layer_just_mapped, layer_owes_initial_configure, reset_layer_map_record,
 };
 pub use map_pending::MapPending;
+pub(crate) use membership::send_layer_output_leaves;
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{StateFileBaseline, read_all_per_output_state, state_file_dir_for};
@@ -147,6 +149,7 @@ use crate::input::keyboard::TapTracker;
 use crate::input::{PointerDevices, PointerMotionKind, RelativeMotionCarry};
 use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity, ZoomDetent};
 use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
+use driftwm::sharp_zoom::ZoomRest;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
 /// new window to its cluster — of the focused window, and of every candidate
@@ -610,7 +613,8 @@ pub struct OutputState {
     /// and `update_output_from_camera`.
     pub synced_camera: CanvasLoc,
     /// The zoom pinned windows' canvas positions were last synced at: their
-    /// canvas position depends on it as much as on the camera.
+    /// canvas position depends on it as much as on the camera. Window
+    /// membership sizes the output's view by it.
     pub synced_zoom: f64,
     /// Physical arrangement in layout space: (0,0) for single output,
     /// from config for multi-monitor.
@@ -633,6 +637,13 @@ pub struct OutputState {
     /// How fast the view moves, measured from this output's composed frames — what
     /// background shaders read as `u_camera_velocity` / `u_zoom_velocity`.
     pub view_velocity: ViewVelocity,
+    /// Whether the zoom is at rest, and the factor its last rest lends the
+    /// scale of the windows this output shows most of.
+    pub sharp_rest: ZoomRest,
+    /// Two or more fingers of a touchscreen gesture are down on this output.
+    /// Set and cleared by the gesture grab, so the settle never locks the
+    /// touch handle to ask.
+    pub touch_hand_on: bool,
 }
 
 pub fn init_output_state(
@@ -672,6 +683,8 @@ pub fn init_output_state(
             backend_owned_mode: false,
             render_only_transform: false,
             view_velocity: ViewVelocity::default(),
+            sharp_rest: ZoomRest::seeded(1.0),
+            touch_hand_on: false,
         })
     });
 }
@@ -850,8 +863,14 @@ pub struct DriftWm {
     pub pending_ssd: HashSet<smithay::reexports::wayland_server::backend::ObjectId>,
     /// Supersample factor for SSD decoration buffers: `ceil` of the largest
     /// output scale. One buffer rendered at this density serves every output
-    /// (downscaling stays crisp; only upscaling blurs).
+    /// (downscaling stays crisp; only upscaling blurs). Serves what is drawn
+    /// at zoom 1: the error bar and pinned windows' bars.
     pub decoration_scale: i32,
+    /// [`Self::decoration_scale`] for title bars and stand-in labels on the
+    /// canvas: as dense as the sharpest scale an output resting zoomed in tells
+    /// its windows, so bar text stays as sharp as theirs. One value for the
+    /// compositor, as the bar caches are per window, not per output.
+    pub canvas_decoration_scale: i32,
     pub render: RenderCache,
     /// Per-window open/close/move/resize/fullscreen animation bookkeeping,
     /// keyed by stable `ElementId`. Render-only; the stage stays authoritative.
@@ -1332,6 +1351,14 @@ pub struct DriftWm {
     /// this via `cancel_click_navigate`.
     pub click_navigate_timer: Option<RegistrationToken>,
 
+    /// The timer that wakes an idle loop when the nearest zoom rest falls due,
+    /// and the instant it is armed for.
+    pub sharp_timer: Option<(RegistrationToken, Instant)>,
+
+    /// The widest texture the GPU takes, as a backend reports it, never above
+    /// `MAX_BUFFER_EXTENT`. Bounds the sharp scale a large window is told.
+    pub texture_limit: i32,
+
     /// Compositor-generated errors shown in the on-screen error bar, keyed by
     /// source. Empty = no bar. Use [`Self::set_error`]/[`Self::clear_error`].
     pub errors: BTreeMap<ErrorSource, String>,
@@ -1349,6 +1376,9 @@ pub struct ClientState {
     /// True for clients connected via a security-context listener; denied
     /// privileged protocols (screencopy, foreign-toplevel, virtual keyboard).
     pub is_restricted: bool,
+    /// True for the X bridge driftwm spawned, whose windows are told only
+    /// their output's plain scale (`scale_to_tell`).
+    pub is_x_bridge: bool,
 }
 
 impl ClientData for ClientState {

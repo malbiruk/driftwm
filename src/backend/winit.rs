@@ -58,6 +58,9 @@ pub fn init_winit(
         let mut backend = data.backend.take().unwrap();
         crate::render::init_background(data, backend.renderer(), size.to_logical(1), "winit");
         data.render.compile_shaders(backend.renderer());
+        if let Some(limit) = crate::render::max_texture_size(backend.renderer()) {
+            data.set_texture_limit(limit);
+        }
         data.backend = Some(backend);
     }
 

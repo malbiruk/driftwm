@@ -262,7 +262,11 @@ impl FractionalScaleHandler for DriftWm {
             .unwrap_or(1.0);
         smithay::wayland::compositor::with_states(&surface, |data| {
             smithay::wayland::fractional_scale::with_fractional_scale(data, |fractional| {
-                fractional.set_preferred_scale(scale);
+                // smithay already sent a stored scale to the new object; the
+                // active output's guess would only flicker over the right one.
+                if fractional.preferred_scale().is_none() {
+                    fractional.set_preferred_scale(scale);
+                }
             });
         });
     }
@@ -517,6 +521,7 @@ impl SecurityContextHandler for DriftWm {
                 let data = std::sync::Arc::new(crate::state::ClientState {
                     compositor_state: Default::default(),
                     is_restricted: true,
+                    is_x_bridge: false,
                 });
                 if let Err(err) = state.display_handle.insert_client(client, data) {
                     tracing::warn!("failed to insert restricted client: {err}");

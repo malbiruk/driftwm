@@ -16,7 +16,7 @@ use driftwm::config::Config;
 use super::client::{Client, ClientId};
 use super::headless;
 use super::server::Server;
-use crate::state::DriftWm;
+use crate::state::{ClientState, DriftWm};
 
 /// Drives the whole graph: an outer calloop loop that nests the server's loop
 /// and every client's loop by their epoll fds. Reading a nested loop's fd means
@@ -173,18 +173,30 @@ impl Fixture {
     }
 
     pub fn add_client(&mut self) -> ClientId {
-        self.connect_client(false)
+        self.connect_client(ClientState::default())
     }
 
     /// A client connected through a security-context listener — a sandboxed
     /// app, denied the privileged globals.
     pub fn add_restricted_client(&mut self) -> ClientId {
-        self.connect_client(true)
+        self.connect_client(ClientState {
+            is_restricted: true,
+            ..ClientState::default()
+        })
     }
 
-    fn connect_client(&mut self, restricted: bool) -> ClientId {
+    /// A client taken for the X bridge driftwm spawned, which production
+    /// recognises by its process id: every fixture client shares the test's.
+    pub fn add_x_bridge_client(&mut self) -> ClientId {
+        self.connect_client(ClientState {
+            is_x_bridge: true,
+            ..ClientState::default()
+        })
+    }
+
+    fn connect_client(&mut self, data: ClientState) -> ClientId {
         let (sock1, sock2) = UnixStream::pair().unwrap();
-        self.state.server.insert_client(sock1, restricted);
+        self.state.server.insert_client(sock1, data);
 
         let client = Client::new(sock2);
         let id = client.id;

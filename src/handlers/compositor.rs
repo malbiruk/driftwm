@@ -617,10 +617,14 @@ impl DriftWm {
             self.canvas_layers[idx].configured_size = Some(size);
         }
 
-        crate::handlers::layer_shell::send_layer_preferred_scale(
-            &self.canvas_layers[idx].surface,
-            &self.canvas_layers[idx].output,
-        );
+        // Placed, it is shown wherever a view covers it, and the membership
+        // pass tells it the scale of the output showing most of it.
+        if self.canvas_layers[idx].position.is_none() {
+            crate::handlers::layer_shell::send_layer_preferred_scale(
+                &self.canvas_layers[idx].surface,
+                &self.canvas_layers[idx].output,
+            );
+        }
 
         let layer = self.canvas_layers[idx].surface.clone();
         self.drop_unmapped_layer_claims(&layer);

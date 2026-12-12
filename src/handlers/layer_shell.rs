@@ -28,18 +28,21 @@ pub(crate) struct LayerDestroyedMarker(pub AtomicBool);
 
 use crate::state::{CanvasLayer, DriftWm};
 
-/// Tell a layer surface the scale of the output it is anchored to.
+/// Tell a layer surface the scale of `output`.
 ///
 /// `new_fractional_scale` fires before the surface has a layer role and can
 /// only offer the active output's scale, so a bar on any other output would
-/// render at the wrong density for its whole life. Membership never revisits
-/// it either: unlike a window, a layer surface stays on this one output.
+/// render at the wrong density for its whole life. Membership never revisits a
+/// screen-anchored layer: unlike a window, it stays on its one output. A canvas
+/// layer is told its creation output's scale only until it has a position;
+/// membership takes over then.
 ///
 /// Called from the commit handlers rather than from `get_layer_surface`,
 /// because the client picks the order of `get_layer_surface` and
 /// `get_fractional_scale`: correcting at role creation misses the client that
-/// asks for the scale object second. A commit always follows, every later one
-/// re-asserts it, and `set_preferred_scale` swallows repeats.
+/// asks for the scale object second. A commit always follows, every commit
+/// re-asserts it for a screen-anchored layer, and `set_preferred_scale`
+/// swallows repeats.
 pub(crate) fn send_layer_preferred_scale(
     surface: &desktop::LayerSurface,
     output: &smithay::output::Output,
@@ -211,6 +214,16 @@ impl WlrLayerShellHandler for DriftWm {
         let surface_id = crate::decorations::DecorationKey::Surface(surface.wl_surface().id());
         self.render.border_cache.remove(&surface_id);
         self.render.shadow_cache.remove(&surface_id);
+
+        // The surface may outlive its role, and the enter record dies with the
+        // role, so leave every output while the layer is still known.
+        if let Some(cl) = self
+            .canvas_layers
+            .iter()
+            .find(|cl| cl.surface.wl_surface() == surface.wl_surface())
+        {
+            crate::state::send_layer_output_leaves(&cl.surface, self.space.outputs());
+        }
 
         // Remove from canvas layers if it was one
         self.canvas_layers

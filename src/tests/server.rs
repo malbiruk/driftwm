@@ -1,6 +1,6 @@
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -23,6 +23,10 @@ pub struct Server {
     pub event_loop: EventLoop<'static, DriftWm>,
     pub state: DriftWm,
     display: Display<DriftWm>,
+    /// The time the zoom settle runs at on every pump, moved only by the
+    /// scenario. It starts an hour ahead of the wall clock, so a timer the
+    /// settle arms never fires on its own while a test runs.
+    pub clock: Instant,
 }
 
 impl Server {
@@ -49,6 +53,7 @@ impl Server {
             event_loop,
             state,
             display,
+            clock: Instant::now() + Duration::from_secs(3600),
         }
     }
 
@@ -66,13 +71,15 @@ impl Server {
         // makes teardown deterministic.
         self.display.dispatch_clients(&mut self.state).ok();
 
-        // The per-iteration duties main.rs's run-closure performs, minus
-        // rendering and the clock-driven sweeps (each scenario drives those with
-        // its own injected `now`). `write_state_file_if_dirty` is intentionally
-        // not driven — production only calls it from the render loops, and a
-        // test must never write $XDG_RUNTIME_DIR/driftwm/state. Anything else
-        // added to that closure has to be mirrored here, or a pump stops
-        // standing in for a loop iteration and whatever was added goes untested.
+        // The per-iteration duties main.rs's run-closure performs, in its
+        // order, minus rendering and the two sweeps (each scenario drives those
+        // with its own injected `now`); the zoom settle runs first, at `clock`.
+        // `write_state_file_if_dirty` is intentionally not driven — production
+        // only calls it from the render loops, and a test must never write
+        // $XDG_RUNTIME_DIR/driftwm/state. Anything else added to that closure
+        // has to be mirrored here, or a pump stops standing in for a loop
+        // iteration and whatever was added goes untested.
+        self.state.settle_sharp_zoom(self.clock);
         self.state.refresh_and_flush_clients();
         self.state.session_store_watch_cameras();
 
@@ -89,13 +96,9 @@ impl Server {
         self.display.dispatch_clients(&mut self.state).ok();
     }
 
-    /// `restricted` connects the client as a security-context listener does —
-    /// a sandboxed app.
-    pub fn insert_client(&mut self, stream: UnixStream, restricted: bool) {
-        let data = ClientState {
-            is_restricted: restricted,
-            ..ClientState::default()
-        };
+    /// `data` says what the client is taken for: a sandboxed app connected
+    /// through a security-context listener, or the X bridge.
+    pub fn insert_client(&mut self, stream: UnixStream, data: ClientState) {
         self.state
             .display_handle
             .insert_client(stream, Arc::new(data))

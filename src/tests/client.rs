@@ -806,6 +806,26 @@ impl Client {
             .create_subsurface_with_role(parent, position, size)
     }
 
+    pub fn adopt_as_subsurface(
+        &mut self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+        position: (i32, i32),
+        size: (u16, u16),
+    ) {
+        self.state
+            .adopt_as_subsurface(surface, parent, position, size);
+    }
+
+    pub fn adopt_as_popup(
+        &mut self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+        props: PopupProps,
+    ) -> &mut Popup {
+        self.state.adopt_as_popup(surface, parent, props)
+    }
+
     pub fn set_opaque_region(&mut self, surface: &WlSurface, rects: &[(i32, i32, i32, i32)]) {
         self.state.set_opaque_region(surface, rects);
     }
@@ -1080,6 +1100,17 @@ impl Client {
             .collect()
     }
 
+    /// Every `wl_surface.enter` (true) and `leave` (false) `surface` has
+    /// received, by output name, oldest first.
+    pub fn output_events_of(&self, surface: &WlSurface) -> Vec<(String, bool)> {
+        self.state
+            .surface_output_events
+            .iter()
+            .filter(|(s, ..)| s == surface)
+            .map(|(_, output, entered)| (self.state.outputs[output].clone(), *entered))
+            .collect()
+    }
+
     /// `org_kde_kwin_server_decoration_manager.create` for `surface`.
     pub fn create_kde_decoration(&mut self, surface: &WlSurface) -> OrgKdeKwinServerDecoration {
         let manager = self.state.kde_decoration_manager.as_ref().unwrap();
@@ -1288,21 +1319,37 @@ impl State {
         position: (i32, i32),
         size: (u16, u16),
     ) -> (WlSurface, WlSubsurface) {
-        let compositor = self.compositor.as_ref().unwrap();
+        let surface = self
+            .compositor
+            .as_ref()
+            .unwrap()
+            .create_surface(&self.qh, ());
+        let subsurface = self.adopt_as_subsurface(&surface, parent, position, size);
+        (surface, subsurface)
+    }
+
+    /// Give a role-less `surface` (see `create_icon_surface`) the subsurface
+    /// role under `parent`, as [`Self::create_subsurface`] does a new one.
+    pub fn adopt_as_subsurface(
+        &mut self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+        position: (i32, i32),
+        size: (u16, u16),
+    ) -> WlSubsurface {
         let subcompositor = self.subcompositor.as_ref().unwrap();
         let viewporter = self.viewporter.as_ref().unwrap();
         let spbm = self.spbm.as_ref().unwrap();
 
-        let surface = compositor.create_surface(&self.qh, ());
-        let subsurface = subcompositor.get_subsurface(&surface, parent, &self.qh, ());
+        let subsurface = subcompositor.get_subsurface(surface, parent, &self.qh, ());
         subsurface.set_position(position.0, position.1);
-        let viewport = viewporter.get_viewport(&surface, &self.qh, ());
+        let viewport = viewporter.get_viewport(surface, &self.qh, ());
         viewport.set_destination(i32::from(size.0), i32::from(size.1));
         let buffer = spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         parent.commit();
-        (surface, subsurface)
+        subsurface
     }
 
     /// Set `surface`'s pending opaque region to the union of `rects`
@@ -1457,13 +1504,43 @@ impl State {
             })
             .unwrap();
 
+        let surface = self
+            .compositor
+            .as_ref()
+            .unwrap()
+            .create_surface(&self.qh, ());
+        self.create_popup_on(surface, &parent_xdg, props)
+    }
+
+    /// [`Self::create_popup_with`] on a role-less `surface` (see
+    /// `create_icon_surface`), whose parent is the toplevel `parent`.
+    pub fn adopt_as_popup(
+        &mut self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+        props: PopupProps,
+    ) -> &mut Popup {
+        let parent_xdg = self
+            .windows
+            .iter()
+            .find(|w| w.surface == *parent)
+            .unwrap()
+            .xdg_surface
+            .clone();
+        self.create_popup_on(surface.clone(), &parent_xdg, props)
+    }
+
+    fn create_popup_on(
+        &mut self,
+        surface: WlSurface,
+        parent_xdg: &XdgSurface,
+        props: PopupProps,
+    ) -> &mut Popup {
         let positioner = self.build_positioner(props);
 
-        let compositor = self.compositor.as_ref().unwrap();
         let xdg_wm_base = self.xdg_wm_base.as_ref().unwrap();
-        let surface = compositor.create_surface(&self.qh, ());
         let xdg_surface = xdg_wm_base.get_xdg_surface(&surface, &self.qh, ());
-        let xdg_popup = xdg_surface.get_popup(Some(&parent_xdg), &positioner, &self.qh, ());
+        let xdg_popup = xdg_surface.get_popup(Some(parent_xdg), &positioner, &self.qh, ());
         positioner.destroy();
 
         self.finish_popup(surface, xdg_surface, xdg_popup)

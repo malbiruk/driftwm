@@ -14,11 +14,14 @@
 //! Trade-off: ~30MB resident even if no X11 client ever runs. Acceptable;
 //! if upstream fixes the listenfd path we can revisit.
 
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 
 use smithay::reexports::rustix;
 use smithay::reexports::rustix::io::Errno;
+use smithay::reexports::rustix::net::sockopt::socket_peercred;
+use smithay::reexports::rustix::process::Pid;
 
 use crate::state::DriftWm;
 
@@ -27,8 +30,15 @@ const MAX_DISPLAY: u32 = 50;
 pub struct Satellite {
     /// Held for the satellite's lifetime; satellite exits when its Wayland
     /// connection closes on drop. SIGCHLD is SIG_IGN so the kernel auto-reaps.
-    #[allow(dead_code)]
     child: Child,
+}
+
+impl Satellite {
+    /// Whether `stream`, a Wayland connection just accepted, was opened by
+    /// the satellite: every X11 window arrives through it.
+    pub fn opened(&self, stream: &UnixStream) -> bool {
+        socket_peercred(stream).is_ok_and(|peer| peer.pid == Pid::from_child(&self.child))
+    }
 }
 
 /// Spawn `xwayland-satellite :N` eagerly and hand `DISPLAY=:N` to children;

@@ -239,6 +239,8 @@ let elem = MemoryRenderBufferRenderElement::from_buffer(
     Kind::Cursor,          // Kind enum
 )?;
 ```
+- `#[derive(Debug, Clone)] struct MemoryRenderBuffer { id: Id, inner: Arc<Mutex<..>> }`: no size accessor and no `PartialEq`. Its bytes are reachable only through `render()`, whose `RenderContext` has `resize` and `draw(|pixels: &mut [u8]| ..)`.
+- `from_buffer` gives the element the buffer's own `id`, so every clone of one buffer yields the same element `Id`, and a buffer built afresh (`from_slice`) yields a new one. A test can tell a redrawn picture from a kept one by comparing the `Id` of an element made from each (`Element::id`). `Id` equality on these is `Arc::ptr_eq`; the number inside is recycled when the last clone drops, so hold the old `Id` while comparing.
 
 ### render_output (space version)
 Source: `src/desktop/space/mod.rs`
@@ -312,6 +314,11 @@ the `_with_popups` variants merge in every popup from `PopupManager::popups_for_
 (source: `src/desktop/space/wayland/window.rs`). `Window::send_frame` and `LayerSurface::send_frame`
 both send frame callbacks to popup surface trees too, so throttling decisions keyed on a popup-less
 bbox starve visible popups.
+
+`smithay::desktop::utils::bbox_from_surface_tree(&root, loc) -> Rectangle<i32, Logical>` is the
+same popup-less box for any surface tree (root plus subsurfaces, from each surface's
+`RendererSurfaceState` view, so 0x0 before a buffer), at `loc`; it needs no `Window`. driftwm's
+`Window::bbox` is clippy-banned, so the sharp scale's texture guard measures with this.
 
 ### Input-region hit-testing: `is_in_input_region` vs `surface_under`
 `SpaceElement::is_in_input_region` for `Window` is literally
@@ -566,6 +573,20 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   has no safe peek at libinput's queue; smithay's `before_sleep` calls
   `libinput::ffi::libinput_next_event_type` for it.
 
+### calloop timers (0.14.5, `src/sys.rs` `Poll::poll`)
+
+- `Timer::from_deadline(instant)` registers in the loop's timer wheel at
+  insertion. Each `dispatch` shortens its poll timeout to the nearest deadline,
+  then, after the poll, fires every timer whose deadline is at or before
+  `Instant::now()`. A deadline already past fires on the next dispatch, even
+  with a zero timeout (`Timer::immediate()` is `from_deadline(now)`).
+- The wall clock decides, never a time the compositor passes around: the
+  fixture's settle clock runs an hour ahead so a timer it arms never fires by
+  itself, and a test that needs one to fire sets that clock in the past.
+- `LoopHandle::remove(token)` drops a timer not yet fired; the callback
+  returning `TimeoutAction::Drop` drops a fired one, so a stored token is stale
+  once its callback has run.
+
 ## Gotchas
 
 ### Compositor / Protocol Essentials
@@ -649,6 +670,8 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **No accessor for `GL_MAX_TEXTURE_SIZE`** (rev `0eee9828`) — `GlesRenderer` doesn't expose it, and `Capability` is only `Instancing`, `Blit`, `_10Bit`, `Renderbuffer`, `Fencing`, `ExportFence`, `Debug`. Ask the context: `renderer.with_context(|gl| unsafe { gl.GetIntegerv(ffi::MAX_TEXTURE_SIZE, &mut v) })`. Surfaceless llvmpipe answers 16384.
 - **A y-inverted `GlesTexture` samples with `v' = 1 - v` (rev `0eee9828`).** `gles/mod.rs` (~2794) premultiplies the texture matrix by `[1,0,0, 0,-1,0, 0,1,1]` when `texture.0.y_inverted`: a flip of y plus a translation of 1 on y, so the coordinates stay inside 0..1. `GlesTexture::is_y_inverted()` (`gles/texture.rs`) and `WaylandSurfaceRenderElement::texture() -> &WaylandSurfaceTexture<R>` (`Texture(R::TextureId)` or `SolidColor(Color32F)`) expose it. It is false for shm imports and for offscreen textures (`create_buffer`), `import_memory(.., flipped)` stores `flipped`, and dmabuf/EGL imports take the buffer's own flag. A custom texture shader that samples such a texture itself compensates in its own matrix (`compute_uniforms`, `src/render/elements.rs`).
 - **`Offscreen<GlesTexture>::create_buffer` past that limit returns `Ok`** — it calls `TexImage2D` without checking the GL error, so the oversized texture only fails at `bind` (`CheckFramebufferStatus`, `GlesError::FramebufferBindingError`). Size a bake before allocating it; an `ok()?` on the allocation catches nothing.
+- **`import_memory` uploads without checking the GL error** (`gles/mod.rs`, `TexImage2D` then `BindTexture(0)`) — a memory buffer (`MemoryRenderBuffer`) wider or taller than the texture limit returns `Ok` with an incomplete texture, which samples opaque black. Bound the buffer before building it.
+- **`wp_fractional_scale` keeps a surface's preferred scale in its `data_map`** (`wayland/fractional_scale/mod.rs`) — `with_fractional_scale(states, |s| ..)` reaches `FractionalScaleState`, whose `set_preferred_scale` stores the value whether or not the client bound an object (the event goes out only when one exists, and only when the value changed), and `preferred_scale()` reads it back. `get_fractional_scale` sends the stored value to the new object before `FractionalScaleHandler::new_fractional_scale` runs.
 
 ### Layer Shell
 
@@ -718,6 +741,8 @@ driftwm drives per-window `wl_surface.enter`/`leave` itself (`DriftWm::refresh_w
 - **`Space::refresh` semantics (replaced)** — retained alive elements, diffed each element's bbox against every mapped output's geometry (`output_geometry(o).unwrap_or_else(Rectangle::zero)`), sent `output_enter`/`output_leave` on change, called `SpaceElement::refresh` per element, then `Output::cleanup` per output.
 - **`Output::cleanup(&self)`** — prunes dead surfaces from the output's own enter tracking. **`Output::leave_all(&self)`** — sends `wl_surface.leave` for every surface currently entered on the output (used on placeholder-output teardown).
 - **`UserDataMap`** is a lock-free append-only boxed list: a `&T` from `get`/`get_or_insert` stays valid across a later `insert_if_missing` of a *different* type, so holding one userdata borrow while a `SpaceElement` method touches another userdata entry is sound.
+- **`Output::enter(&self, &WlSurface)` / `Output::leave(&self, &WlSurface)`** (`wayland/output/mod.rs`) — the output keeps its own set of entered surfaces (weak): `enter` sends `wl_surface.enter` (one per bound `wl_output` of the surface's client) only on insertion, `leave` only on removal, so a repeat is silent either way. `leave_all` empties the set, so a later `leave` is a no-op. The set is private: nothing tells whether a surface is entered.
+- **`smithay::desktop::utils::output_update(output: &Output, output_overlap: Option<Rectangle<i32, Logical>>, surface: &WlSurface)`** — walks `surface`'s tree: enters each surface whose rect overlaps `output_overlap`, leaves the rest. The overlap is measured from `surface`'s own origin (the walk starts at `(0, 0)` there), not from a bbox origin. `None` leaves every surface, and so does a surface without a buffer, its children with it. The `SpaceElement` impl on `Window` is built on it; for a `LayerSurface` (no `SpaceElement`) call it on the root and on each popup from `PopupManager::popups_for_surface(root)`, whose surface origin is `location - popup.geometry().loc` from the root's, as `LayerSurface::bbox_with_popups` places it.
 - `WlPointerHandle::leave` (`seat/pointer.rs`) sends its own `wl_pointer.frame` on version 5 and later; `enter` does not, so an enter is closed by the caller's `pointer.frame`.
 - `PointerTarget::replace`'s default is leave the old target, reset the cursor, enter the new one, so it goes through the target's `leave` and `enter`.
 - `allow_setting_cursor` (`seat/pointer.rs`) accepts `wl_pointer.set_cursor` on the serial of the last enter, or on a pointer grab started on the client.

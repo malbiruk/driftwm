@@ -27,6 +27,7 @@ mod bookmarks;
 mod button_actions;
 mod camera_animation;
 mod camera_zoom_ipc;
+mod canvas_layer_membership;
 mod capture_pixels;
 mod chrome_pixels;
 mod cli_docs;
@@ -97,6 +98,7 @@ mod scroll_liftoff;
 mod send_to_output;
 mod session_lock;
 mod session_restore;
+mod sharp_zoom;
 mod snap_actions;
 mod soak;
 mod spawn;
@@ -130,6 +132,7 @@ mod zoom_range;
 mod zoom_stop;
 mod zoom_to_fit;
 mod zoomed_damage;
+mod zoomed_membership;
 
 use fixture::Fixture;
 

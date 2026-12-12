@@ -7,6 +7,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
+use driftwm::sharp_zoom::{ZoomRest, sharp_scale};
 use driftwm::stage::StageElement;
 
 #[cfg(test)]
@@ -238,11 +239,14 @@ impl DriftWm {
             let mut os = output_state(output);
             os.synced_camera = CanvasLoc::rounded(os.camera);
             os.synced_zoom = os.zoom;
+            // A restored view is at rest: windows that kept a sharp scale
+            // across the unplug are not told plain, then sharp again.
+            os.sharp_rest = ZoomRest::seeded(os.zoom);
             os.camera
         };
         self.space
             .map_output(output, effective_camera.to_i32_round());
-        self.recompute_decoration_scale();
+        self.recompute_canvas_density();
 
         // Both are no-ops when no windows exist, so this is safe at boot too.
         self.reassign_orphaned_pinned(output);
@@ -590,15 +594,24 @@ impl DriftWm {
         }
     }
 
-    /// Recompute `decoration_scale` from current outputs. Call after output
-    /// add/remove/scale change so SSD buffers re-render at the right density.
+    /// Recompute `decoration_scale` and `canvas_decoration_scale` from current
+    /// outputs. Call after output add/remove/scale change, and whenever an
+    /// output's sharp factor changes, so SSD buffers re-render at the right
+    /// density. With every factor at 1 the two are equal.
+    ///
+    /// An output holding a fullscreen return view counts with the factor it
+    /// rested at, which its settle keeps: entering and leaving a fullscreen
+    /// that restores the same zoom redraws no bar.
     pub fn recompute_decoration_scale(&mut self) {
-        let max_scale = self
-            .space
-            .outputs()
-            .map(|o| o.current_scale().fractional_scale())
-            .fold(1.0_f64, f64::max);
-        self.decoration_scale = max_scale.ceil() as i32;
+        let (mut plain, mut canvas) = (1.0_f64, 1.0_f64);
+        for output in self.space.outputs() {
+            let scale = output.current_scale().fractional_scale();
+            let factor = output_state(output).sharp_rest.factor();
+            plain = plain.max(scale);
+            canvas = canvas.max(sharp_scale(scale, factor));
+        }
+        self.decoration_scale = plain.ceil() as i32;
+        self.canvas_decoration_scale = canvas.ceil() as i32;
     }
 }
 
@@ -638,6 +651,8 @@ mod tests {
             backend_owned_mode: false,
             render_only_transform: false,
             view_velocity: ViewVelocity::default(),
+            sharp_rest: ZoomRest::seeded(zoom),
+            touch_hand_on: false,
         }
     }
 
