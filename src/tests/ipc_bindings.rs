@@ -321,6 +321,35 @@ mod_key = "alt"
 }
 
 #[test]
+fn adaptive_pan_bindings_are_listed_as_written_and_load_back() {
+    let listed = assert_listing_loads_back(
+        r#"
+[mouse.anywhere]
+"mod+right" = "adaptive-pan center 400"
+
+[gestures.anywhere]
+"mod+4-finger-swipe" = "adaptive-pan focus 300"
+
+[touch.anywhere]
+"4-finger-swipe" = "adaptive-pan center 800"
+"#,
+    );
+
+    assert_eq!(
+        action_of(&listed.mouse, "super+right"),
+        Some("adaptive-pan center 400")
+    );
+    assert_eq!(
+        action_of(&listed.gestures, "super+4-finger-swipe"),
+        Some("adaptive-pan focus 300")
+    );
+    assert_eq!(
+        action_of(&listed.touch, "4-finger-swipe"),
+        Some("adaptive-pan center 800")
+    );
+}
+
+#[test]
 fn every_mouse_button_is_listed_by_name_and_loads_back() {
     let trigger = |name: &str| format!("ctrl+{name}");
     let lines: String = MOUSE_BUTTONS

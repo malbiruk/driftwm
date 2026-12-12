@@ -9,7 +9,7 @@ use smithay::utils::{Logical, Point, Size};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
-use crate::grabs::{NavigateGrab, PanGrab};
+use crate::grabs::{AdaptivePanGrab, NavigateGrab, PanGrab};
 use crate::state::StageWindow;
 
 use super::client::{ClientId, LayerConfigureProps};
@@ -441,6 +441,40 @@ fn mod_ctrl_drag_over_a_layer_starts_focus_nearest() {
         assert!(
             navigating,
             "{layer:?}: mod+ctrl+left must start focus-nearest over a layer"
+        );
+        assert_eq!(
+            layer_buttons(&mut f, id),
+            Vec::new(),
+            "{layer:?}: the grab consumed the click, so the layer must see no button"
+        );
+    }
+}
+
+/// A mod+drag bound to adaptive-pan starts its grab over a layer too, and the
+/// grab owns the release.
+#[test]
+fn mod_drag_bound_to_adaptive_pan_over_a_layer_starts_its_grab() {
+    for layer in LAYERS {
+        let mut f = Fixture::with_config(config(
+            "[mouse.anywhere]\n\"mod+right\" = \"adaptive-pan center 0\"\n",
+        ));
+        let id = pointer_on_layer(&mut f, layer);
+
+        key_press(&mut f, KEY_LEFTMETA);
+        press(&mut f, &FakeDevice::mouse(), BTN_RIGHT);
+        let adaptive = f
+            .state()
+            .seat
+            .get_pointer()
+            .unwrap()
+            .with_grab(|_, g| g.is::<AdaptivePanGrab>())
+            .unwrap_or(false);
+        release(&mut f, &FakeDevice::mouse(), BTN_RIGHT);
+        key_release(&mut f, KEY_LEFTMETA);
+
+        assert!(
+            adaptive,
+            "{layer:?}: mod+right must start its adaptive drag over a layer"
         );
         assert_eq!(
             layer_buttons(&mut f, id),

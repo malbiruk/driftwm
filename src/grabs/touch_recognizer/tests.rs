@@ -186,6 +186,42 @@ fn adaptive_pan_duration_starts_when_its_finger_tier_is_reached() {
 }
 
 #[test]
+fn adaptive_pan_released_quickly_after_a_drag_steps_once_in_the_pan_sense() {
+    let cfg =
+        Config::from_toml("[touch.anywhere]\n\"3-finger-swipe\" = \"adaptive-pan center 300\"\n")
+            .unwrap();
+    let inputs = [
+        down(0, 100.0, 200.0, false, 0),
+        down(1, 200.0, 200.0, false, 5),
+        down(2, 300.0, 200.0, false, 10),
+        motion(0, 140.0, 200.0, 20),
+        motion(1, 240.0, 200.0, 21),
+        motion(2, 340.0, 200.0, 22),
+        up(0, 60),
+        up(1, 61),
+        up(2, 62),
+    ];
+
+    let decisions = run_all(&cfg, &inputs);
+
+    let steps: Vec<&Decision> = decisions.iter().filter(|d| is_fire(d)).collect();
+    assert!(
+        matches!(
+            steps.as_slice(),
+            [Decision::FireThreshold(Action::CenterNearest(
+                Direction::Left
+            ))]
+        ),
+        "a drag right steps left, once: {decisions:?}"
+    );
+    assert_eq!(
+        count(&decisions, is_momentum),
+        0,
+        "and does not coast: {decisions:?}"
+    );
+}
+
+#[test]
 fn adaptive_pan_pinch_does_not_navigate_on_short_release() {
     let cfg = Config::from_toml(
         "[touch.anywhere]\n\

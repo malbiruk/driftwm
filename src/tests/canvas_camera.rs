@@ -159,6 +159,59 @@ fn a_touchscreen_drag_stops_with_the_centre_on_the_wall() {
     assert_near(centre(&mut f), (LEFT, 0.0), "and its coast stays there");
 }
 
+const POINTER_ADAPTIVE: &str = "[mouse.on-canvas]\n\"left\" = \"adaptive-pan center 0\"\n";
+const SWIPE_ADAPTIVE: &str =
+    "[gestures.anywhere]\n\"3-finger-swipe\" = \"adaptive-pan center 0\"\n";
+const TOUCH_ADAPTIVE: &str = "[touch.on-canvas]\n\"1-finger-swipe\" = \"adaptive-pan center 0\"\n";
+
+#[test]
+fn an_adaptive_canvas_drag_stops_with_the_centre_on_the_wall() {
+    let (mut f, output) = fixture(POINTER_ADAPTIVE);
+    centre_on(&mut f, (-1500.0, 0.0), 1.0);
+    let mouse = FakeDevice::mouse();
+    pointer_to_screen(&mut f, &mouse, Point::from((20.0, 400.0)));
+
+    press(&mut f, &mouse, BTN_LEFT);
+    for n in 0..30 {
+        pointer_relative_motion_at(&mut f, &mouse, Point::from((60.0, 0.0)), 1_000 + n * 10);
+    }
+    release(&mut f, &mouse, BTN_LEFT);
+
+    assert_near(centre(&mut f), (LEFT, 0.0), "the drag stops on the wall");
+    come_to_rest(&mut f, &output);
+    assert_near(centre(&mut f), (LEFT, 0.0), "and its coast stays there");
+}
+
+#[test]
+fn an_adaptive_swipe_stops_with_the_centre_on_each_edge() {
+    for (fingers, wall) in SWIPES {
+        let (mut f, output) = fixture(SWIPE_ADAPTIVE);
+
+        trackpad_swipe(&mut f, 3, Point::from(fingers), 60);
+
+        assert_near(centre(&mut f), wall, "the swipe stops on the wall");
+        come_to_rest(&mut f, &output);
+        assert_near(centre(&mut f), wall, "and its coast stays there");
+    }
+}
+
+#[test]
+fn an_adaptive_touchscreen_drag_stops_with_the_centre_on_the_wall() {
+    let (mut f, output) = fixture(TOUCH_ADAPTIVE);
+    centre_on(&mut f, (-1000.0, 0.0), 1.0);
+
+    touch_down_screen_at(&mut f, Point::from((100.0, 500.0)), 0, 1_000);
+    for n in 1..=34u32 {
+        let x = 100.0 + f64::from(n) * 50.0;
+        touch_motion_screen_at(&mut f, Point::from((x, 500.0)), 0, 1_000 + n * 10);
+    }
+    touch_up(&mut f, 0);
+
+    assert_near(centre(&mut f), (LEFT, 0.0), "the drag stops on the wall");
+    come_to_rest(&mut f, &output);
+    assert_near(centre(&mut f), (LEFT, 0.0), "and its coast stays there");
+}
+
 /// The centre the rule holds is the usable area's, below a 100 px bar.
 #[test]
 fn with_a_bar_the_centre_held_on_the_wall_is_the_usable_areas() {
@@ -877,6 +930,24 @@ fn a_view_msg_camera_takes_outside_stays_and_pans_inward_freely_and_never_farthe
     assert_near(centre(&mut f), BEYOND, "a swipe farther out goes nowhere");
     tap(&mut f, KEY_Z);
     assert_near(landed(&mut f), BEYOND, "nor does a pan key");
+
+    let s = f.state().config.trackpad_speed;
+    trackpad_swipe(&mut f, 3, Point::from((-400.0, 300.0)), 10);
+    assert_near(
+        centre(&mut f),
+        (BEYOND.0 + 400.0 * s, -300.0 * s),
+        "a swipe inward goes the whole way, and along the wall too",
+    );
+}
+
+#[test]
+fn an_adaptive_swipe_from_a_view_outside_pans_inward_freely_and_never_farther_out() {
+    let (mut f, output) = fixture(SWIPE_ADAPTIVE);
+    centre_on(&mut f, BEYOND, 1.0);
+
+    trackpad_swipe(&mut f, 3, Point::from((400.0, 0.0)), 10);
+    come_to_rest(&mut f, &output);
+    assert_near(centre(&mut f), BEYOND, "a swipe farther out goes nowhere");
 
     let s = f.state().config.trackpad_speed;
     trackpad_swipe(&mut f, 3, Point::from((-400.0, 300.0)), 10);

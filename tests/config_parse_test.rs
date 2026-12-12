@@ -396,6 +396,57 @@ fn parse_mouse_action_adaptive_pan_is_a_drag() {
 }
 
 #[test]
+fn parse_mouse_action_adaptive_pan_with_bad_arguments_says_what_is_wrong() {
+    for (action, problem) in [
+        ("adaptive-pan centre 400", "expected 'center' or 'focus'"),
+        (
+            "adaptive-pan center soon",
+            "threshold must be a number (ms)",
+        ),
+        (
+            "adaptive-pan center",
+            "expected 'adaptive-pan <center|focus> <ms>'",
+        ),
+    ] {
+        let err = parse_mouse_action(action).unwrap_err();
+        assert!(err.contains(problem), "{action}: {err}");
+    }
+}
+
+#[test]
+fn adaptive_pan_swipe_with_bad_arguments_says_what_is_wrong() {
+    use driftwm::config::{GestureTrigger, parse_touch_config_entry};
+    let swipe = GestureTrigger::Swipe { fingers: 3 };
+
+    let gesture = parse_gesture_config_entry(&swipe, "adaptive-pan center soon").unwrap_err();
+    assert!(
+        gesture.contains("threshold must be a number (ms)"),
+        "{gesture}"
+    );
+    let touch = parse_touch_config_entry(&swipe, "adaptive-pan centre 400").unwrap_err();
+    assert!(touch.contains("expected 'center' or 'focus'"), "{touch}");
+}
+
+/// A scroll has no drag for adaptive-pan to time, so only a button takes it.
+#[test]
+fn adaptive_pan_takes_a_button_trigger_and_no_scroll_trigger() {
+    for trigger in ["trackpad-scroll", "wheel-scroll", "wheel-up", "wheel-down"] {
+        let toml = format!("[mouse.anywhere]\n\"ctrl+{trigger}\" = \"adaptive-pan center 400\"\n");
+        let (_, warnings) = Config::from_toml_collect(&toml).unwrap();
+        assert!(
+            matches!(warnings.as_slice(), [w] if w.contains("adaptive-pan requires a button trigger")),
+            "{trigger}: {warnings:?}"
+        );
+    }
+
+    let (_, warnings) = Config::from_toml_collect(
+        "[mouse.anywhere]\n\"ctrl+right\" = \"adaptive-pan center 400\"\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "a button: {warnings:?}");
+}
+
+#[test]
 fn parse_mouse_action_unknown_is_error() {
     let result = parse_mouse_action("bad-action");
     assert!(result.is_err(), "unknown mouse action should return Err");

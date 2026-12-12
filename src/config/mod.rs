@@ -728,8 +728,18 @@ impl Config {
                 parse_mouse_binding(key, mod_key)
                     .map_err(|e| format!("config: invalid mouse binding '{key}': {e}"))
             },
-            |_, key, action| {
+            |binding, key, action| {
                 parse_mouse_action(action)
+                    .and_then(|parsed| {
+                        if matches!(parsed, MouseAction::AdaptivePan(_))
+                            && !matches!(binding.trigger, MouseTrigger::Button(_))
+                        {
+                            return Err("adaptive-pan requires a button trigger \
+                                        (needs a drag to time)"
+                                .to_string());
+                        }
+                        Ok(parsed)
+                    })
                     .map_err(|e| format!("config: invalid mouse binding '{key}' = '{action}': {e}"))
             },
             &mut errors,

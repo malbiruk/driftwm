@@ -2557,7 +2557,6 @@ impl DriftWm {
         from_empty_canvas: bool,
         action: AdaptivePanAction,
     ) -> bool {
-        self.set_panning(true);
         let Some(output) = self.active_output() else {
             return false;
         };
@@ -2584,6 +2583,9 @@ impl DriftWm {
         // flight left running would fly on under the hand.
         self.cancel_animations_on(&grab.pan.output);
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        // After the install, since a pan grab it replaces clears the flag on
+        // its way out.
+        self.set_panning(true);
         true
     }
 
@@ -2713,7 +2715,12 @@ fn viewport_drag_passes_through(binding: Option<&MouseAction>, button: u32) -> b
     button != config::BTN_LEFT
         && matches!(
             binding,
-            Some(MouseAction::PanViewport | MouseAction::CenterNearest | MouseAction::FocusNearest)
+            Some(
+                MouseAction::PanViewport
+                    | MouseAction::CenterNearest
+                    | MouseAction::FocusNearest
+                    | MouseAction::AdaptivePan(_)
+            )
         )
 }
 

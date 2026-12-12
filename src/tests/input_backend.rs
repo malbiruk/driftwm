@@ -389,12 +389,13 @@ impl GestureSwipeUpdateEvent<FakeInput> for FakeSwipeUpdateEvent {
 
 pub struct FakeSwipeEndEvent {
     device: FakeDevice,
+    cancelled: bool,
     time: u32,
 }
 
 impl GestureEndEvent<FakeInput> for FakeSwipeEndEvent {
     fn cancelled(&self) -> bool {
-        false
+        self.cancelled
     }
 }
 
@@ -1140,6 +1141,21 @@ fn tip(f: &mut Fixture, device: &FakeDevice, tip_state: TabletToolTipState) {
 /// A whole trackpad swipe: `fingers` land, travel `delta` in `steps` equal
 /// updates, and lift.
 pub fn trackpad_swipe(f: &mut Fixture, fingers: u32, delta: Point<f64, Logical>, steps: u32) {
+    swipe(f, fingers, delta, steps, false);
+}
+
+/// [`trackpad_swipe`] that libinput ends as cancelled, as when another finger
+/// lands mid-swipe.
+pub fn trackpad_swipe_cancelled(
+    f: &mut Fixture,
+    fingers: u32,
+    delta: Point<f64, Logical>,
+    steps: u32,
+) {
+    swipe(f, fingers, delta, steps, true);
+}
+
+fn swipe(f: &mut Fixture, fingers: u32, delta: Point<f64, Logical>, steps: u32, cancelled: bool) {
     let device = FakeDevice::touchpad();
     f.state()
         .process_input_event::<FakeInput>(InputEvent::GestureSwipeBegin {
@@ -1163,6 +1179,7 @@ pub fn trackpad_swipe(f: &mut Fixture, fingers: u32, delta: Point<f64, Logical>,
         .process_input_event::<FakeInput>(InputEvent::GestureSwipeEnd {
             event: FakeSwipeEndEvent {
                 device,
+                cancelled,
                 time: next_time(),
             },
         });

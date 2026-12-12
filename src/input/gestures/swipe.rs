@@ -465,12 +465,11 @@ impl DriftWm {
                 action,
                 dragged,
             } => {
-                if cancelled {
-                    // Cancelled gesture: just clear state
-                    return;
-                }
                 let duration = start_time.elapsed();
-                if duration < std::time::Duration::from_millis(action.threshold_ms as u64) {
+                // A cancelled swipe steps nowhere: it ends as a pan swipe does.
+                if !cancelled
+                    && duration < std::time::Duration::from_millis(action.threshold_ms as u64)
+                {
                     // Short gesture: navigate to nearest window
                     // Only execute if gesture had meaningful movement (dragged)
                     if dragged {

@@ -332,9 +332,8 @@ pub fn parse_mouse_action(s: &str) -> Result<MouseAction, String> {
         "center-nearest" => Ok(MouseAction::CenterNearest),
         "focus-nearest" => Ok(MouseAction::FocusNearest),
         other => {
-            // Try adaptive-pan parsing first
-            if let Ok(action) = parse_adaptive_pan_action(other) {
-                return Ok(MouseAction::AdaptivePan(action));
+            if other.split_whitespace().next() == Some("adaptive-pan") {
+                return parse_adaptive_pan_action(other).map(MouseAction::AdaptivePan);
             }
             let action = parse_action(other)?;
             Ok(MouseAction::Action(action))
@@ -484,6 +483,11 @@ fn parse_threshold_action(s: &str) -> Result<Option<ThresholdAction>, String> {
     }
     if parse_continuous_action(s).is_some() {
         return Ok(None);
+    }
+    // A well-formed adaptive-pan is continuous, so one reaching here has bad
+    // arguments, which its own parser names.
+    if s.split_whitespace().next() == Some("adaptive-pan") {
+        return parse_adaptive_pan_action(s).map(|_| None);
     }
     match parse_action(s) {
         Ok(action) => Ok(Some(ThresholdAction::Fixed(action))),

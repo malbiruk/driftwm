@@ -13,7 +13,7 @@ use super::{
     keyboard_focus, map_top_layer, map_window, server_surface, window_by_app_id,
 };
 use crate::decorations::DecorationHit;
-use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
+use crate::grabs::{AdaptivePanGrab, MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
 use crate::input::DecoTarget;
 use crate::state::{DriftWm, FocusTarget, StageWindow};
 use driftwm::config::{
@@ -41,6 +41,11 @@ const KEY_LEFTMETA: u32 = 125;
 const BACK_PANS: &str = r#"
 [mouse.anywhere]
 "back" = "pan-viewport"
+"#;
+
+const BACK_ADAPTIVE_PANS: &str = r#"
+[mouse.anywhere]
+"back" = "adaptive-pan center 0"
 "#;
 
 const MIDDLE_MOVES: &str = r#"
@@ -363,6 +368,7 @@ fn a_bare_drag_bindings_click_reaches_the_client() {
         "pan-viewport",
         "center-nearest",
         "focus-nearest",
+        "adaptive-pan center 400",
     ] {
         let toml = format!("[mouse.on-window]\n\"middle\" = \"{action}\"\n");
         let (mut f, id, _) = browser(&toml, 1.0);
@@ -383,11 +389,12 @@ fn a_bare_drag_bindings_click_reaches_the_client() {
 #[test]
 fn a_bare_drag_binding_starts_its_grab_past_the_slop() {
     type GrabIs = fn(&mut Fixture) -> bool;
-    let cases: [(&str, GrabIs); 4] = [
+    let cases: [(&str, GrabIs); 5] = [
         ("move-snapped-windows", grab_is::<MoveGrab>),
         ("resize-window", grab_is::<ResizeGrab>),
         ("center-nearest", grab_is::<NavigateGrab>),
         ("focus-nearest", grab_is::<NavigateGrab>),
+        ("adaptive-pan center 400", grab_is::<AdaptivePanGrab>),
     ];
     for (action, grab_is_expected) in cases {
         let toml = format!("[mouse.on-window]\n\"middle\" = \"{action}\"\n");
@@ -609,14 +616,16 @@ fn pick_mode(toml: &str) -> (Fixture, ClientId, Window) {
 /// Panning while zoomed out is what a Back drag is for.
 #[test]
 fn a_back_drag_over_a_window_pans_in_pick_mode() {
-    let (mut f, _, window) = pick_mode(BACK_PANS);
+    for toml in [BACK_PANS, BACK_ADAPTIVE_PANS] {
+        let (mut f, _, window) = pick_mode(toml);
 
-    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
-    nudge(&mut f, 20.0);
-    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+        press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+        nudge(&mut f, 20.0);
+        release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
 
-    assert!((f.state().camera().x + 20.0 / 0.3).abs() < 1e-6);
-    assert_eq!(window_pos(&mut f, &window), Point::from((0, 0)));
+        assert!((f.state().camera().x + 20.0 / 0.3).abs() < 1e-6, "{toml}");
+        assert_eq!(window_pos(&mut f, &window), Point::from((0, 0)), "{toml}");
+    }
 }
 
 /// A pick target takes no pointer input, so the click is the compositor's:
@@ -683,14 +692,16 @@ fn stand_in(toml: &str, at: (f64, f64)) -> (Fixture, crate::state::SuspendedId) 
 /// pans over it.
 #[test]
 fn a_back_drag_over_a_stand_in_pans() {
-    let (mut f, sid) = stand_in(BACK_PANS, (800.0, 550.0));
+    for toml in [BACK_PANS, BACK_ADAPTIVE_PANS] {
+        let (mut f, sid) = stand_in(toml, (800.0, 550.0));
 
-    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
-    nudge(&mut f, 20.0);
-    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+        press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+        nudge(&mut f, 20.0);
+        release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
 
-    assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)));
-    f.state().dismiss_suspended(sid);
+        assert_eq!(f.state().camera(), Point::from((-20.0, 0.0)), "{toml}");
+        f.state().dismiss_suspended(sid);
+    }
 }
 
 #[test]

@@ -1025,7 +1025,7 @@ Mouse actions:
 - `adaptive-pan center <ms>` — adaptive pan: center nearest if drag <ms, else pan
 - `adaptive-pan focus <ms>` — adaptive pan: focus nearest if drag <ms, else pan
 
-Button and wheel-up / wheel-down triggers also take any [keybindings] action.
+Button and wheel-up / wheel-down triggers also take any [keybindings] action. adaptive-pan takes a button trigger only.
 
 ## `[mouse.on-window]`
 

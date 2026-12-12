@@ -146,6 +146,19 @@ impl PanGrabState {
             data.clear_focus_to_empty_canvas(serial);
         }
     }
+
+    /// For the grab's `unset`. A release that flings has already cleared the
+    /// flag and launched its fling. Any other end (another grab taking over,
+    /// an unplug, an adaptive pan's quick release) finds it set, which would
+    /// hold every later fling on this output back, so the pan stops where it
+    /// is.
+    pub(super) fn stop_if_held(&self) {
+        let mut os = output_state(&self.output);
+        if os.panning {
+            os.panning = false;
+            os.momentum.stop();
+        }
+    }
 }
 
 impl PointerGrab<DriftWm> for PanGrab {
@@ -176,15 +189,8 @@ impl PointerGrab<DriftWm> for PanGrab {
         }
     }
 
-    /// A release has already cleared the flag and launched its fling. Any other
-    /// end (another grab taking over, an unplug) finds it set, which would hold
-    /// every later fling on this output back, so the pan stops where it is.
     fn unset(&mut self, _data: &mut DriftWm) {
-        let mut os = output_state(&self.pan.output);
-        if os.panning {
-            os.panning = false;
-            os.momentum.stop();
-        }
+        self.pan.stop_if_held();
     }
 
     crate::grabs::forward_pointer_grab_methods!();

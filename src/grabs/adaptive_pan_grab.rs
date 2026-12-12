@@ -8,7 +8,7 @@ use smithay::{
 
 use crate::grabs::PanGrabState;
 use crate::input::gestures::direction_from_vector;
-use crate::state::DriftWm;
+use crate::state::{DriftWm, output_state};
 use driftwm::config::{Action, AdaptivePanAction, AdaptivePanType};
 
 /// Pointer grab that pans the viewport and can navigate to the nearest window
@@ -56,14 +56,20 @@ impl PointerGrab<DriftWm> for AdaptivePanGrab {
                         AdaptivePanType::Center => Action::CenterNearest(dir),
                         AdaptivePanType::Focus => Action::FocusNearest(dir),
                     };
-                    // Execute the action
-                    data.execute_action(&action);
+                    // Deferred: the action can exit fullscreen, which warps the
+                    // pointer — outer pointer calls from inside this grab callback
+                    // would deadlock on the pointer mutex.
+                    data.loop_handle.insert_idle(move |data| {
+                        data.execute_action(&action);
+                    });
                 }
-                // If not dragged or no window found, just clear panning without momentum
-                data.set_panning(false);
+                // No fling, step or not: `unset` finds the flag still set and
+                // stops the pan before its auto-launch can coast.
             } else {
                 // Long gesture: normal pan with momentum
-                data.set_panning(false);
+                // The grab's own output, not the active one: a pen or a touch
+                // can make another output active mid-drag.
+                output_state(&self.pan.output).panning = false;
                 data.launch_momentum_on(&self.pan.output);
             }
 
@@ -71,7 +77,9 @@ impl PointerGrab<DriftWm> for AdaptivePanGrab {
         }
     }
 
-    fn unset(&mut self, _data: &mut DriftWm) {}
+    fn unset(&mut self, _data: &mut DriftWm) {
+        self.pan.stop_if_held();
+    }
 
     crate::grabs::forward_pointer_grab_methods!();
 }
