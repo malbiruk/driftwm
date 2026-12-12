@@ -27,7 +27,7 @@ uniform float tint;
 #endif
 
 uniform float aa_scale; // output_scale * zoom — keeps AA band ~1 output px wide
-uniform vec2 geo_size; // window geometry size (pre-zoom physical)
+uniform vec2 geo_size; // the clip rect as drawn, in logical px (device px / aa_scale)
 uniform vec4 corner_radius; // (top_left, top_right, bottom_right, bottom_left)
 uniform mat3 input_to_geo; // buffer UV → geometry-normalized [0,1]²
 uniform vec4 sample_bounds; // (min, max) buffer UV of the painted texels

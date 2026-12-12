@@ -1325,15 +1325,10 @@ impl DriftWm {
             );
             let bar_h = self.config.decorations.title_bar_height;
             let deco_key = crate::decorations::DecorationKey::Surface(id.clone());
-            let bar = self.decorations.get(&deco_key).map(|d| {
-                (
-                    &d.title_bar,
-                    Rectangle::new(
-                        Point::from((geom_loc.x as f64, (geom_loc.y - bar_h) as f64)),
-                        Size::from((geom_size.w as f64, bar_h as f64)),
-                    ),
-                )
-            });
+            let bar = self
+                .decorations
+                .get(&deco_key)
+                .map(|d| (&d.title_bar, bar_h));
             Some(crate::render::CloseChrome {
                 geometry: Rectangle::new(geom_loc.to_f64(), geom_size.to_f64()),
                 corner_radius,
@@ -1388,10 +1383,15 @@ impl DriftWm {
                 window,
                 CanvasRect::new(stage_pos, geom_size).to_f64(),
             );
+            let camera = self
+                .output_for_window(window)
+                .map(|o| output_state(&o).camera)
+                .unwrap_or_default();
             crate::render::snapshot_canvas(
                 backend.renderer(),
                 &px,
                 window_origin,
+                camera,
                 flatten_scale,
                 scale_amplitude,
                 alpha_only,

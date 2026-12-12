@@ -296,9 +296,10 @@ impl Drop for Scene {
             self.f.state().dismiss_suspended(id);
         }
         // A fade armed while the renderer was installed holds its stand-in's
-        // caches until it runs out.
+        // caches, or a closed window's picture, until it runs out.
         for _ in 0..super::MAX_TICKS {
-            if self.f.state().standin_fades.is_empty() {
+            let state = self.f.state();
+            if state.standin_fades.is_empty() && state.closing_snapshots.is_empty() {
                 break;
             }
             self.f.state().tick_window_animations(super::TICK);
@@ -1858,6 +1859,87 @@ fn a_subsurface_inside_its_window_shows_the_toplevel_through_its_blank_far_colum
         (181, opaque(BAR_RGB)),
         "the subsurface's painted texels, then the toplevel"
     );
+}
+
+/// The focused window `app_id` at [`BODY_LOC`] on a `scale` output under
+/// [`titled_toml`], closed: the close fade's first frame, before the fade has
+/// moved, is the window's last live frame, content, ring, shadow and bar. Under
+/// a camera at the origin and one a px off it, so at 1.5x each edge's half px
+/// rounds both ways.
+fn assert_close_fade_starts_from_the_live_frame(app_id: &str, scale: f64) {
+    let _gl = gl::lock();
+    for camera in [(0.0, 0.0), (1.0, 1.0)] {
+        let mut mapped = None;
+        let Some(mut scene) = Scene::new(&titled_toml(), SEAM_OUTPUT, scale, |f| {
+            let id = f.add_client();
+            let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
+            let t = texels(size, scale);
+            let surface = super::map_window_shm(f, id, app_id, size, t, &pattern(t.0, t.1));
+            let window = window_by_app_id(f, app_id).unwrap();
+            f.state().map_window(window, BODY_LOC, false);
+            mapped = Some((id, surface));
+        }) else {
+            return;
+        };
+        let (id, surface) = mapped.unwrap();
+        scene.view(camera, 1.0);
+        let live = scene.frame();
+        assert!(
+            count(&live, is_shadow) > 0 && count(&live, |p| is_solid(p, FOCUSED_RGB)) > 0,
+            "test setup bug: the window wears a focused ring and a shadow"
+        );
+
+        scene.f.client(id).window(&surface).destroy();
+        scene.f.roundtrip(id);
+        assert_eq!(
+            scene.f.state().closing_snapshots.len(),
+            1,
+            "test setup bug: the window closes with a fade"
+        );
+
+        // The bake runs the ring's and shadow's shaders on its own target, where
+        // a fragment's coords can differ in the last float bit and tip an edge
+        // px's rounding by one.
+        let fade = scene.frame();
+        let off: Vec<_> = live
+            .enumerate_pixels()
+            .filter(|&(x, y, p)| {
+                let q = fade.get_pixel(x, y);
+                p.0.iter().zip(q.0).any(|(a, b)| a.abs_diff(b) > 1)
+            })
+            .map(|(x, y, p)| (x, y, *p, *fade.get_pixel(x, y)))
+            .collect();
+        assert!(
+            off.is_empty(),
+            "under camera {camera:?}, {} px differ; first (x, y, live, fade) = {:?}",
+            off.len(),
+            off.first()
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_client_decorated_window_starts_its_close_fade_from_its_live_frame_on_a_1x_output() {
+    assert_close_fade_starts_from_the_live_frame("csd", 1.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_client_decorated_window_starts_its_close_fade_from_its_live_frame_on_a_1_5x_output() {
+    assert_close_fade_starts_from_the_live_frame("csd", 1.5);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_starts_its_close_fade_from_its_live_frame_on_a_1x_output() {
+    assert_close_fade_starts_from_the_live_frame("titled", 1.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_starts_its_close_fade_from_its_live_frame_on_a_1_5x_output() {
+    assert_close_fade_starts_from_the_live_frame("titled", 1.5);
 }
 
 /// A client-decorated window whose 215 x 161 geometry sits 20 px inside its

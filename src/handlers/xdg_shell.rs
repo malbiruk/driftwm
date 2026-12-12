@@ -344,6 +344,21 @@ impl XdgShellHandler for DriftWm {
         }
 
         if let Some(ref window) = window {
+            // Flatten the dying window into a fade-out snapshot before it leaves
+            // the stage (fullscreen closes fade screen-space on the home output),
+            // and before focus moves on, so its ring keeps the colour it was
+            // drawn in. Skip when the surface is already dead — `destroyed`
+            // (which fires first on a client disconnect) then owns the snapshot,
+            // so this can't stack a second double-alpha fade for the same window.
+            if wl_surface.alive() {
+                self.snapshot_closing_window(
+                    window,
+                    &wl_surface,
+                    fs_output.as_ref(),
+                    fullscreen_centre,
+                    false,
+                );
+            }
             // Pick a window to follow when the destroyed one was focused.
             // Priority: explicit parent (xdg_toplevel.set_parent), then the
             // MRU history entry that's spatially related (cluster member or
@@ -463,20 +478,6 @@ impl XdgShellHandler for DriftWm {
                         self.set_window_focus(None, serial);
                     }
                 }
-            }
-            // Flatten the dying window into a fade-out snapshot before it leaves
-            // the stage (fullscreen closes fade screen-space on the home output).
-            // Skip when the surface is already dead — `destroyed` (which fires
-            // first on a client disconnect) then owns the snapshot, so this
-            // can't stack a second double-alpha fade for the same window.
-            if wl_surface.alive() {
-                self.snapshot_closing_window(
-                    window,
-                    &wl_surface,
-                    fs_output.as_ref(),
-                    fullscreen_centre,
-                    false,
-                );
             }
             self.unmap_window(window);
             // The window left the stage; the durable record must follow, or a
