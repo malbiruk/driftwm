@@ -615,6 +615,33 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   returning `TimeoutAction::Drop` drops a fired one, so a stored token is stale
   once its callback has run.
 
+### Listening sockets and source errors (rev `0eee9828`, wayland-server 0.31.13, calloop 0.14.5)
+
+- smithay's `wayland::socket::ListeningSocketSource` is a
+  `Generic<ListeningSocket>` (`Interest::READ`, `Mode::Level`) whose
+  `process_events` runs `while let Some(client) = socket.accept()? { .. }`, so
+  every accept error but `WouldBlock` (EMFILE included) leaves
+  `process_events` as an `Err`. Its only constructors, `new_auto()`
+  (`wayland-1` to `wayland-32`) and `with_name(name)`, bind under
+  `$XDG_RUNTIME_DIR`; it cannot wrap a socket bound elsewhere. driftwm uses its
+  own source instead (`src/listener.rs`).
+- `wayland_server::ListeningSocket` (`smithay::reexports::wayland_server`):
+  `bind(name)`, `bind_auto(basename, range)` and `bind_absolute(PathBuf)`, all
+  `-> Result<Self, BindError>`; `accept(&self) ->
+  io::Result<Option<UnixStream>>` (`WouldBlock` is `Ok(None)`);
+  `socket_name() -> Option<&OsStr>`, `Some` only from `bind` / `bind_auto`. It
+  is `AsFd`, so it goes into a `Generic` as is. Dropped, it removes the socket
+  and its `.lock` file.
+- calloop wraps a source's `Err` (for a `Generic`, its callback's) in
+  `Error::OtherError` (`sources/mod.rs` ~330) and `dispatch` returns it with
+  `?` (`loop_logic.rs` ~527), skipping that dispatch's remaining events;
+  `EventLoop::run` returns it at once, and `main` then ends the session.
+- `PostAction::Disable` unregisters the source once its callback returns;
+  `LoopHandle::enable(&token)` registers it again, but not from that source's
+  own callback (its dispatcher is borrowed): a timer's callback can. A callback
+  is never handed its own `RegistrationToken`: share it through an
+  `Rc<Cell<Option<_>>>` filled once `insert_source` returns.
+
 ## Gotchas
 
 ### Compositor / Protocol Essentials

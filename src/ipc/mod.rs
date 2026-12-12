@@ -105,8 +105,7 @@ impl IpcServer {
         // Each connection's callback holds a clone; calloop drops it with the
         // source, so the count is the live connections plus this one.
         let slots = Rc::new(());
-        let source = Generic::new(listener, Interest::READ, Mode::Level);
-        event_loop.insert_source(source, move |_, listener, state| {
+        crate::listener::insert_listener(event_loop, "IPC", listener, move |listener, state| {
             loop {
                 match listener.accept() {
                     Ok((stream, _)) if Rc::strong_count(&slots) > max_connections => {
@@ -116,16 +115,16 @@ impl IpcServer {
                         refuse_connection(stream, max_connections);
                     }
                     Ok((stream, _)) => accept_client(state, stream, slots.clone()),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                    // A transient accept error (e.g. fd exhaustion) must never
-                    // tear down the compositor — log and keep serving.
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+                    Err(e) if crate::listener::out_of_resources(&e) => return Err(e),
+                    // Any other accept error must never tear down the
+                    // compositor — log and keep serving.
                     Err(e) => {
                         tracing::warn!("IPC accept error: {e}");
-                        break;
+                        return Ok(());
                     }
                 }
             }
-            Ok(PostAction::Continue)
         })?;
 
         Ok(Self { socket_path })

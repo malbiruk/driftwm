@@ -6,43 +6,27 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::ListeningSocket;
 
 use super::fixture::Fixture;
 use crate::ipc::protocol::{Reply, Request};
-use crate::state::{ClientState, DriftWm};
+use crate::state::DriftWm;
 
 impl Fixture {
     /// Add a real wayland listening socket to the server loop. Binds inside
     /// `dir` (a private temp dir) with an absolute path so the live session's
-    /// `$XDG_RUNTIME_DIR` sockets and lockfiles are never touched; `new_auto`
+    /// `$XDG_RUNTIME_DIR` sockets and lockfiles are never touched; `bind_auto`
     /// probes those, so it's deliberately avoided. Returns the absolute socket
     /// path — libwayland reads it verbatim from a child's `WAYLAND_DISPLAY`,
     /// which is never set on our own process env.
     pub fn listen(&mut self, dir: &Path) -> String {
         let path = dir.join("wayland-0");
         let socket = ListeningSocket::bind_absolute(path.clone()).expect("bind wayland socket");
-        let source = Generic::new(socket, Interest::READ, Mode::Level);
         let handle = self.state().loop_handle.clone();
-        handle
-            .insert_source(source, |_, socket, state: &mut DriftWm| {
-                while let Some(stream) = socket.accept()? {
-                    if let Err(e) = state
-                        .display_handle
-                        .insert_client(stream, Arc::new(ClientState::default()))
-                    {
-                        tracing::warn!("test listen: failed to insert client: {e}");
-                    }
-                }
-                Ok(PostAction::Continue)
-            })
-            .expect("insert listening socket source");
+        crate::listener::listen_wayland(&handle, socket).expect("insert listening socket source");
         path.to_string_lossy().into_owned()
     }
 

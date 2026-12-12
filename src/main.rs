@@ -4,6 +4,7 @@ mod grabs;
 mod handlers;
 mod input;
 mod ipc;
+mod listener;
 mod region;
 mod render;
 mod signals;
@@ -14,8 +15,7 @@ mod tests;
 mod xwayland;
 
 use clap::Parser;
-use state::{ClientState, DriftWm};
-use std::sync::Arc;
+use state::DriftWm;
 
 /// A trackpad-first infinite canvas Wayland compositor.
 ///
@@ -223,9 +223,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(smithay::reexports::calloop::PostAction::Continue)
         })?;
 
-    let listening_socket = smithay::wayland::socket::ListeningSocketSource::new_auto()?;
+    // From wayland-1 up: wayland-0 is where a client with no WAYLAND_DISPLAY
+    // looks, which may be another compositor's.
+    let listening_socket =
+        smithay::reexports::wayland_server::ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket_name = listening_socket
         .socket_name()
+        .expect("a socket bound by name has one")
         .to_string_lossy()
         .into_owned();
     tracing::info!("Listening on WAYLAND_DISPLAY={socket_name}");
@@ -287,18 +291,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("Failed to send READY=1 to systemd: {e}");
     }
 
-    event_loop
-        .handle()
-        .insert_source(listening_socket, |stream, _, data: &mut DriftWm| {
-            tracing::info!("New client connected");
-            let client = ClientState {
-                is_x_bridge: data.satellite.as_ref().is_some_and(|s| s.opened(&stream)),
-                ..ClientState::default()
-            };
-            if let Err(e) = data.display_handle.insert_client(stream, Arc::new(client)) {
-                tracing::warn!("Failed to insert client: {e}");
-            }
-        })?;
+    listener::listen_wayland(&event_loop.handle(), listening_socket)?;
 
     // inotify watch instead of an mtime poll, so an idle session never wakes
     // the CPU. Watch the directory, not the file: editor atomic-saves replace

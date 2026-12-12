@@ -55,7 +55,7 @@ fn sent_before_close(f: &mut Fixture, stream: &mut UnixStream) -> Option<String>
 }
 
 /// Send one request on `stream` and wait for its reply.
-fn answered(f: &mut Fixture, stream: &mut UnixStream) -> bool {
+pub(super) fn answered(f: &mut Fixture, stream: &mut UnixStream) -> bool {
     stream.write_all(&request_line()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
@@ -67,7 +67,7 @@ fn answered(f: &mut Fixture, stream: &mut UnixStream) -> bool {
     false
 }
 
-fn connect(ipc: &Path) -> UnixStream {
+pub(super) fn connect(ipc: &Path) -> UnixStream {
     UnixStream::connect(ipc).expect("connect ipc socket")
 }
 

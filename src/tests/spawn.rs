@@ -51,6 +51,7 @@ fn nofile() -> libc::rlimit {
 
 #[test]
 fn a_child_gets_the_open_file_limit_driftwm_started_with() {
+    let _limit = super::fd_exhaustion::hold_nofile_limit();
     // Start one under the hard limit, so the raise shows whatever this machine
     // hands the test.
     let hard = nofile().rlim_max;
