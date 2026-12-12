@@ -1000,56 +1000,22 @@ impl DriftWm {
         // Record the swallowed press so its release is swallowed too (drained in
         // track_held_button). Focus + raise like the suspended-tail precedent; a
         // left press also arms the center and a middle press the close, both to
-        // fire on release. Not right: that is a two-finger tap on a trackpad.
+        // fire on release, the band's edge kept for a left drag to resize. Not
+        // right: that is a two-finger tap on a trackpad.
         self.swallowed_buttons.insert(button);
         match &target {
             PickTarget::Client(window) => self.raise_and_focus(window, serial),
             PickTarget::Suspended(id) => self.focus_and_raise_suspended(*id),
         }
-        // A left press on the band resizes, as on a border above the
-        // threshold; the grab it starts is focus-less on this button, so the
-        // release still ends it.
-        if button == config::BTN_LEFT
-            && let Some(edge) = edge
-        {
-            let want_cluster = self.config.decoration_resize_snapped;
-            match target {
-                PickTarget::Client(window) => {
-                    self.start_compositor_resize_with_edge(
-                        pointer,
-                        &window,
-                        pos,
-                        button,
-                        serial,
-                        Some(edge),
-                        want_cluster,
-                    );
-                }
-                PickTarget::Suspended(id) => {
-                    if let Some(s) = self.find_suspended(id) {
-                        self.start_suspended_resize(
-                            pointer,
-                            &s,
-                            pos,
-                            button,
-                            serial,
-                            Some(edge),
-                            want_cluster,
-                        );
-                    }
-                }
-            }
-            return true;
-        }
         if button == config::BTN_LEFT || button == config::BTN_MIDDLE {
-            self.arm_pick(target, pos, button);
+            self.arm_pick(target, pos, button, edge);
         }
         true
     }
 
     /// Once a pick-mode press has dragged past the click slop, cancel it, and
     /// for a left press promote it to a move grab (drag anywhere moves the
-    /// target).
+    /// target), or from the band to a resize of that edge.
     /// Called from both motion handlers before `pointer.motion` so the grab sees
     /// the triggering event. Returns `true` when it installed a grab.
     pub(crate) fn maybe_promote_pick(
@@ -1063,6 +1029,7 @@ impl DriftWm {
         let output = pending.output.clone();
         let press_screen_pos = pending.press_screen_pos;
         let target = pending.target.clone();
+        let edge = pending.edge;
 
         // A release lost while locked or after an output drop never reaches the
         // resolve tail, leaving the pick armed. Without this, the first drag
@@ -1097,6 +1064,35 @@ impl DriftWm {
         // nothing.
         if button != config::BTN_LEFT {
             return false;
+        }
+        if let Some(edge) = edge {
+            // From the press point, so the edge follows the whole drag, the
+            // slop included. The border drag follows the config flag, as above
+            // the threshold.
+            let start = screen_to_canvas(ScreenPos(press_screen_pos), self.camera(), self.zoom()).0;
+            let want_cluster = self.config.decoration_resize_snapped;
+            return match target {
+                PickTarget::Client(window) => self.start_compositor_resize_with_edge(
+                    &pointer,
+                    &window,
+                    start,
+                    button,
+                    serial,
+                    Some(edge),
+                    want_cluster,
+                ),
+                PickTarget::Suspended(id) => self.find_suspended(id).is_some_and(|s| {
+                    self.start_suspended_resize(
+                        &pointer,
+                        &s,
+                        start,
+                        button,
+                        serial,
+                        Some(edge),
+                        want_cluster,
+                    )
+                }),
+            };
         }
         match target {
             PickTarget::Client(window) => {
@@ -1515,6 +1511,7 @@ impl DriftWm {
         true
     }
 
+    /// Returns `true` when the grab was installed, as `start_suspended_move`.
     #[allow(clippy::too_many_arguments)]
     fn start_suspended_resize(
         &mut self,
@@ -1525,13 +1522,13 @@ impl DriftWm {
         serial: smithay::utils::Serial,
         explicit_edge: Option<xdg_toplevel::ResizeEdge>,
         want_cluster: bool,
-    ) {
+    ) -> bool {
         let element = StageWindow::Suspended(s.clone());
         let Some(origin) = self.stage.position_of(&element) else {
-            return;
+            return false;
         };
         let Some(output) = self.active_output() else {
-            return;
+            return false;
         };
         let size = s.size.get();
         let edges =
@@ -1570,6 +1567,7 @@ impl DriftWm {
             None,
         );
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        true
     }
 
     /// Dispatch a left/other button press over a screen-pinned window in screen

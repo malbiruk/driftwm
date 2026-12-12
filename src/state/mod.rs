@@ -225,13 +225,15 @@ pub enum PickTarget {
 /// A left or middle click armed in pick mode (below `zoom_interact_min`). On
 /// release within the slop a left click centers the target and a middle click
 /// closes it; a drag past the slop cancels this, and a left one promotes to a
-/// move. Mirrors `PendingClickNavigate` — press screen coords and output make
-/// the slop comparison zoom- and output-safe.
+/// move, or from the band to a resize of `edge`. Mirrors
+/// `PendingClickNavigate` — press screen coords and output make the slop
+/// comparison zoom- and output-safe.
 pub struct PendingPick {
     pub target: PickTarget,
     pub press_screen_pos: Point<f64, Logical>,
     pub button: u32,
     pub output: Output,
+    pub edge: Option<xdg_toplevel::ResizeEdge>,
 }
 
 /// What a bare drag binding starts, resolved at its press unless it is

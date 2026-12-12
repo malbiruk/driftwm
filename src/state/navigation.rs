@@ -13,6 +13,7 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
     utils::{IsAlive, Logical, Point},
@@ -565,14 +566,15 @@ impl DriftWm {
     }
 
     /// Arm a pick-mode left or middle click for `target` at press time (canvas
-    /// coords). Fired on release by `resolve_pick` if the pointer barely moved
-    /// and we're still below the threshold; cancelled by `maybe_promote_pick`
-    /// on a drag.
+    /// coords), `edge` the band it landed on if any. Fired on release by
+    /// `resolve_pick` if the pointer barely moved and we're still below the
+    /// threshold; cancelled by `maybe_promote_pick` on a drag.
     pub(crate) fn arm_pick(
         &mut self,
         target: PickTarget,
         press_pos: Point<f64, Logical>,
         button: u32,
+        edge: Option<ResizeEdge>,
     ) {
         let Some(output) = self.active_output() else {
             return;
@@ -583,6 +585,7 @@ impl DriftWm {
             press_screen_pos,
             button,
             output,
+            edge,
         });
     }
 

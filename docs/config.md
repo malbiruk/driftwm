@@ -554,7 +554,7 @@ zoom to 1.0 when an off-screen window asks for focus
 
 Default: `0.5`
 
-zoom below which canvas windows take no pointer input: a left click navigates to the window, a left drag moves it, a middle click closes it. 0 disables. A value at or below the zoom floor is never reached; with min = "fit" that floor is half of zoom-to-fit.
+zoom below which canvas windows take no pointer input: a left click navigates to the window, a left drag moves it, or resizes it from an edge, a middle click closes it. 0 disables. A value at or below the zoom floor is never reached; with min = "fit" that floor is half of zoom-to-fit.
 
 ## `[snap]`
 

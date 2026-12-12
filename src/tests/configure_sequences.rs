@@ -2624,8 +2624,12 @@ fn a_pick_restores_a_filled_windows_view() {
 
     park_view(&mut f, Point::from((4000.0, -3000.0)), 0.3);
     let press = Point::from((filled_loc.x as f64 + 10.0, filled_loc.y as f64 + 10.0));
-    f.state()
-        .arm_pick(crate::state::PickTarget::Client(a.clone()), press, BTN_LEFT);
+    f.state().arm_pick(
+        crate::state::PickTarget::Client(a.clone()),
+        press,
+        BTN_LEFT,
+        None,
+    );
     f.state().resolve_pick(BTN_LEFT);
     settle(&mut f);
 
@@ -2690,6 +2694,7 @@ fn a_pick_onto_a_sub_threshold_fill_still_leaves_pick_mode() {
         crate::state::PickTarget::Client(window.clone()),
         press,
         BTN_LEFT,
+        None,
     );
     f.state().resolve_pick(BTN_LEFT);
     settle(&mut f);

@@ -290,10 +290,11 @@
                               # for focus
 # interact_min = 0.5          # zoom below which canvas windows take no
                               # pointer input: a left click navigates to the
-                              # window, a left drag moves it, a middle click
-                              # closes it. 0 disables. A value at or below the
-                              # zoom floor is never reached; with min = "fit"
-                              # that floor is half of zoom-to-fit.
+                              # window, a left drag moves it, or resizes it
+                              # from an edge, a middle click closes it. 0
+                              # disables. A value at or below the zoom floor is
+                              # never reached; with min = "fit" that floor is
+                              # half of zoom-to-fit.
 
 [snap]
 # enabled = true               # snap windows together while dragging

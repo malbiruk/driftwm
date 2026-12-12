@@ -19,8 +19,8 @@ use crate::state::{PickTarget, StageWindow};
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, click, key_press, key_release, pointer_to, pointer_to_screen, press, release,
-    trackpad_scroll, trackpad_swipe,
+    FakeDevice, click, key_press, key_release, pointer_relative_motion, pointer_to,
+    pointer_to_screen, press, release, trackpad_scroll, trackpad_swipe,
 };
 use super::{
     Fixture, PositionOfI32, config, give_ssd, map_window, resizing_edge, settle, window_by_app_id,
@@ -309,7 +309,7 @@ fn resolve_within_slop_centers_the_window() {
 
     let press = pt(5200.0, 550.0);
     f.state()
-        .arm_pick(PickTarget::Client(window), press, BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), press, BTN_LEFT, None);
     f.state().resolve_pick(BTN_LEFT);
 
     assert_eq!(
@@ -334,7 +334,7 @@ fn drag_past_slop_promotes_and_cancels_the_pick() {
 
     let press = pt(700.0, 550.0);
     f.state()
-        .arm_pick(PickTarget::Client(window), press, BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), press, BTN_LEFT, None);
     // The real press path records the held button (track_held_button); a promote
     // requires it still held, so mirror that here.
     f.state().held_buttons.insert(BTN_LEFT);
@@ -364,7 +364,7 @@ fn resolve_drops_when_target_died() {
     clear_targets(&mut f);
 
     f.state()
-        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT, None);
     f.kill_client(id);
     f.pump(10);
 
@@ -395,7 +395,7 @@ fn resolve_drops_on_different_output() {
     f.state().set_zoom(0.3);
 
     f.state()
-        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT, None);
     f.state().focused_output = Some(out2);
     clear_targets(&mut f);
     assert!(
@@ -422,7 +422,7 @@ fn resolve_drops_while_grabbed() {
     f.state().set_zoom(0.3);
 
     f.state()
-        .arm_pick(PickTarget::Suspended(sid), pt(700.0, 650.0), BTN_LEFT);
+        .arm_pick(PickTarget::Suspended(sid), pt(700.0, 650.0), BTN_LEFT, None);
 
     // Install a real grab by dragging the stand-in's title bar.
     let bar = pt(500.0 + 50.0, 500.0 - 12.0);
@@ -453,7 +453,7 @@ fn resolve_drops_when_zoom_rose_above_threshold() {
     clear_targets(&mut f);
 
     f.state()
-        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), pt(700.0, 550.0), BTN_LEFT, None);
     // The user zooms back in while holding.
     f.state().set_zoom(0.8);
     f.state().resolve_pick(BTN_LEFT);
@@ -654,7 +654,7 @@ fn stale_pick_does_not_promote() {
 
     let press = pt(700.0, 550.0);
     f.state()
-        .arm_pick(PickTarget::Client(window), press, BTN_LEFT);
+        .arm_pick(PickTarget::Client(window), press, BTN_LEFT, None);
     // BTN_LEFT is deliberately NOT in held_buttons — the lost-release case.
 
     let promoted = f.state().maybe_promote_pick(press + pt(100.0, 0.0));
@@ -1526,13 +1526,15 @@ fn named(icon: CursorIcon) -> CursorImageStatus {
 }
 
 /// Below the threshold content takes no input, so the band lies just inside
-/// the frame, and nothing outside the frame is the window's.
+/// the frame, and nothing outside the frame is the window's. A click on the
+/// band still picks.
 #[test]
-fn in_pick_mode_the_band_lies_inside_the_frame_and_resizes_its_edge() {
+fn in_pick_mode_the_band_lies_inside_the_frame_and_a_click_there_picks() {
     let mut f = Fixture::with_config(config_pick());
     f.add_output(1, (1920, 1080));
     let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
     f.state().set_zoom(0.3);
+    clear_targets(&mut f);
 
     assert_eq!(
         cursor_at(&mut f, pt(895.0, 550.0)),
@@ -1550,11 +1552,66 @@ fn in_pick_mode_the_band_lies_inside_the_frame_and_resizes_its_edge() {
         "just outside is the canvas"
     );
 
+    click(&mut f, &FakeDevice::mouse(), pt(895.0, 550.0), BTN_LEFT);
+    assert_eq!(resizing_edge(&window), None, "a click resizes nothing");
+    assert_eq!(f.state().zoom_target(), Some(1.0), "the click picks");
+}
+
+/// Dragged past the slop, a press on the band resizes that edge from where
+/// it was pressed: the edge follows the whole drag and the far edge stays.
+#[test]
+fn in_pick_mode_a_drag_on_the_band_resizes_its_edge_from_the_press_point() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
     pointer_to(&mut f, &FakeDevice::mouse(), pt(895.0, 550.0));
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    pointer_to(&mut f, &FakeDevice::mouse(), pt(995.0, 550.0));
     assert_eq!(resizing_edge(&window), Some(ResizeEdge::Right));
     release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+
     assert!(!pointer(&mut f).is_grabbed(), "the release ends the resize");
+    assert_eq!(super::last_configured(&mut f, id, &surface), (500, 300));
+    assert_eq!(
+        f.state().stage.position_of_i32(&window),
+        Some(Point::from((500, 400))),
+        "the left edge stays"
+    );
+}
+
+/// Nothing outside a thumbnail's frame is its own: a press there pans, and
+/// so does one in the snap gap between two thumbnails.
+#[test]
+fn in_pick_mode_a_drag_outside_the_frame_or_in_a_gap_pans() {
+    for packed in [false, true] {
+        let mut f = Fixture::with_config(config_pick());
+        f.add_output(1, (1920, 1080));
+        let window = map_client_at(&mut f, "w", (400, 300), (500, 400));
+        if packed {
+            map_client_at(&mut f, "beside", (400, 300), (912, 400));
+        }
+        f.state().set_zoom(0.3);
+        clear_targets(&mut f);
+        let camera = f.state().camera();
+
+        pointer_to(&mut f, &FakeDevice::mouse(), pt(906.0, 550.0));
+        press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+        pointer_relative_motion(&mut f, &FakeDevice::mouse(), pt(60.0, 0.0));
+        release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+
+        assert_ne!(
+            f.state().camera(),
+            camera,
+            "the drag panned (packed: {packed})"
+        );
+        assert_eq!(
+            f.state().stage.position_of_i32(&window),
+            Some(Point::from((500, 400))),
+            "nothing moved (packed: {packed})"
+        );
+    }
 }
 
 /// A thumbnail 30 px tall on screen: a fifth of it, 6 px, is band at the top
@@ -1661,14 +1718,31 @@ fn in_pick_mode_a_stand_in_has_its_band_inside_its_frame() {
         .state()
         .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
     f.state().set_zoom(0.3);
+    clear_targets(&mut f);
 
     let cursor = cursor_at(&mut f, pt(895.0, 650.0));
+    click(&mut f, &FakeDevice::mouse(), pt(895.0, 650.0), BTN_LEFT);
+    let picked = f.state().camera_target().is_some();
+    let width_after_click = f.state().find_suspended(sid).unwrap().size.get().w;
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+
+    pointer_to(&mut f, &FakeDevice::mouse(), pt(895.0, 650.0));
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     pointer_to(&mut f, &FakeDevice::mouse(), pt(995.0, 650.0));
     release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
-    let width = f.state().find_suspended(sid).unwrap().size.get().w;
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let width = stand_in.geometry().size.w;
+    let position = f.state().stage.position_of_i32(&stand_in);
 
     f.state().dismiss_suspended(sid);
     assert_eq!(cursor, named(CursorIcon::EResize));
-    assert!(width > 400, "the drag from the band widened it, to {width}");
+    assert!(picked, "a click on the band picks");
+    assert_eq!(width_after_click, 400, "a click resizes nothing");
+    assert_eq!(width, 500, "the drag from the band widened it by the drag");
+    assert_eq!(
+        position,
+        Some(Point::from((500, 500))),
+        "the left edge stays"
+    );
 }

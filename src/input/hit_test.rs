@@ -791,14 +791,14 @@ impl DriftWm {
         if let Some(edge) = crate::decorations::resize_edge_at(pos, loc, size, bar, width) {
             let inward = pick && !element.is_widget();
             return (!inward
-                && self.has_resize_band(element)
+                && self.has_resize_band(element, size)
                 && !self.neighbour_takes(element, loc, pos, pick))
             .then_some(edge);
         }
         let edge = pick
             .then(|| crate::decorations::inner_resize_edge_at(pos, loc, size, bar, width))
             .flatten()?;
-        (!element.is_widget() && self.has_resize_band(element)).then_some(edge)
+        (!element.is_widget() && self.has_resize_band(element, size)).then_some(edge)
     }
 
     /// `element`'s content size, and the height of the title bar we draw over
@@ -821,14 +821,18 @@ impl DriftWm {
         })
     }
 
-    /// Whether `element` has a resize band at all: every stand-in and every
-    /// window in our frame does, a client-drawn one unless it is an immovable
-    /// widget or fullscreen.
-    fn has_resize_band(&self, element: &StageWindow) -> bool {
+    /// Whether `element`, its content `size`, has a resize band at all: not
+    /// while its frame is empty (a window before its first buffer), nor as an
+    /// immovable widget, which no hand resizes; otherwise every stand-in and
+    /// every window in our frame does, a client-drawn one unless fullscreen.
+    fn has_resize_band(&self, element: &StageWindow, size: Size<i32, Logical>) -> bool {
+        if size.is_empty() {
+            return false;
+        }
         match element {
             StageWindow::Suspended(_) => true,
             StageWindow::Client(w) => {
-                self.in_our_frame(w) || !(w.widget_is_immovable() || self.is_window_fullscreen(w))
+                !w.widget_is_immovable() && (self.in_our_frame(w) || !self.is_window_fullscreen(w))
             }
         }
     }
@@ -837,9 +841,11 @@ impl DriftWm {
     /// one beside `owner` can, their frames not overlapping (one stacked on it
     /// keeps the z-order answer); it does when its frame covers `pos`, or when
     /// it has an outer band of its own and its frame is nearer `pos`, an exact
-    /// tie going to the higher of the two. So a band never covers a
-    /// neighbour's frame, and in a shared gap each owns the half nearest it.
-    /// A pin lives in screen space and has no neighbours on the canvas.
+    /// tie going to the higher of the two, unless a frame beside it covers
+    /// `pos`: it takes only a point its own band would keep. So a band never
+    /// covers a neighbour's frame, in a shared gap each owns the half nearest
+    /// it, and every point has one owner. A pin lives in screen space and has
+    /// no neighbours on the canvas.
     fn neighbour_takes(
         &self,
         owner: &StageWindow,
@@ -853,33 +859,40 @@ impl DriftWm {
         let (size, bar) = self.band_frame(owner);
         let frame = crate::decorations::frame_rect(loc, size, bar);
         let distance = crate::decorations::frame_distance(frame, pos);
+        // What is drawn on this canvas besides the owner, each marked whether
+        // it lies above the owner (`entries` runs bottom to top).
         let mut above_owner = false;
+        let mut others = Vec::new();
         for entry in self.stage.entries() {
             if entry.window == owner {
                 above_owner = true;
                 continue;
             }
-            let (size, bar) = self.band_frame(entry.window);
-            let other = crate::decorations::frame_rect(entry.position.to_f64(), size, bar);
-            if other.overlaps(frame) {
+            if entry.pinned
+                || self.is_window_fullscreen(entry.window)
+                || self.hidden_by_deferred_adopt(entry.window)
+            {
                 continue;
             }
-            let takes = other.contains(pos) || {
-                let other_distance = crate::decorations::frame_distance(other, pos);
-                (other_distance < distance || (other_distance == distance && above_owner))
-                    && self.has_resize_band(entry.window)
-                    && !(pick && !entry.window.is_widget())
-            };
-            // What is not drawn on this canvas is nobody's neighbour.
-            if takes
-                && !entry.pinned
-                && !self.is_window_fullscreen(entry.window)
-                && !self.hidden_by_deferred_adopt(entry.window)
-            {
+            let (size, bar) = self.band_frame(entry.window);
+            let other = crate::decorations::frame_rect(entry.position.to_f64(), size, bar);
+            others.push((entry.window, size, other, above_owner));
+        }
+        others.iter().any(|&(element, size, other, above)| {
+            if other.overlaps(frame) {
+                return false;
+            }
+            if other.contains(pos) {
                 return true;
             }
-        }
-        false
+            let other_distance = crate::decorations::frame_distance(other, pos);
+            (other_distance < distance || (other_distance == distance && above))
+                && self.has_resize_band(element, size)
+                && !(pick && !element.is_widget())
+                && !others
+                    .iter()
+                    .any(|&(_, _, third, _)| third.contains(pos) && !third.overlaps(other))
+        })
     }
 
     /// Whether `pos` lands in the resize margin of any canvas element. The
