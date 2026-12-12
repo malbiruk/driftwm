@@ -554,10 +554,13 @@ fn popup_rect(popup: &PopupKind, location: Point<i32, Logical>) -> Option<Rectan
     let PopupKind::Xdg(xdg) = popup else {
         return None;
     };
-    // With no buffer it has committed no place of its own, so `location` is
-    // where its parent places popups.
+    // `location` counts the committed offset of the popup itself, which the
+    // configured rect replaces.
+    let committed =
+        xdg.with_committed_state(|state| state.map(|s| s.geometry.loc).unwrap_or_default());
     let configured = xdg.with_pending_state(|state| state.geometry);
-    (!configured.size.is_empty()).then(|| Rectangle::new(origin + configured.loc, configured.size))
+    (!configured.size.is_empty())
+        .then(|| Rectangle::new(location - committed + configured.loc, configured.size))
 }
 
 /// The longest side of the root's own surface tree: its subsurfaces and any

@@ -470,6 +470,58 @@ fn a_popup_before_its_first_buffer_is_told_the_scale_where_its_configure_places_
     );
 }
 
+/// A menu that acked its configure but has drawn nothing yet is judged where
+/// its configure places it, not at its own offset counted twice (which would
+/// put it on the fine output).
+#[test]
+fn an_acked_menu_without_a_buffer_is_told_the_scale_where_its_configure_places_it() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -900..-500.
+    let window = window_sized(&mut f, id, "app", (-900, 100), (400, 300));
+    // Configured at canvas (-400, 100)..(-100, 300), on the coarse output;
+    // counting the offset twice gives x 100, on the fine one.
+    let menu = f
+        .client(id)
+        .create_popup_with(&window, popup_at((300, 200), (500, 0)))
+        .surface
+        .clone();
+    f.client(id).get_fractional_scale(&menu);
+    f.client(id).popup(&menu).commit();
+    f.roundtrip(id);
+    f.client(id).popup(&menu).ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &menu), vec![120]);
+}
+
+/// An undrawn submenu is placed from its menu's committed place plus its own
+/// configure.
+#[test]
+fn an_undrawn_submenu_is_told_the_scale_where_its_configure_places_it() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -900..-500.
+    let window = window_sized(&mut f, id, "app", (-900, 100), (400, 300));
+    // Canvas (-400, 100)..(-100, 300), on the coarse output.
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (500, 0)));
+
+    // Configured at canvas (0, 100)..(300, 300), on the fine output.
+    let submenu = f
+        .client(id)
+        .create_popup_with(&menu, popup_at((300, 200), (400, 0)))
+        .surface
+        .clone();
+    f.client(id).get_fractional_scale(&submenu);
+    f.client(id).popup(&submenu).commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [scales(&mut f, id, &menu), scales(&mut f, id, &submenu)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
 /// The X bridge sizes a menu by the scale its window is told, so a menu
 /// reaching mostly onto the fine output is told its window's 1.
 #[test]
