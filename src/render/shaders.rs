@@ -15,12 +15,13 @@ use super::elements::{OutputRenderElements, corner_round_rect, painted_rect};
 /// reference only what they need; undeclared uniforms get location -1 and
 /// pushes become silent no-ops (per GL spec). `u_camera` is canvas→screen
 /// offset, `u_zoom` is the canvas→screen scale, `u_time` is seconds since start,
-/// and the two velocities are how fast `u_camera` and `u_zoom` change per second.
+/// the two velocities are how fast `u_camera` and `u_zoom` change per second,
+/// and `u_canvas_rect` is the `[canvas]` rect as left, top, width, height.
 ///
-/// Every element drawn with this program carries both velocities, zeros where
-/// nothing moves: GL keeps uniform values per program, and every output's
-/// element and the canvas capture share one, so an element without them would
-/// draw whatever another pushed last.
+/// Every element drawn with this program carries both velocities and the rect,
+/// zeros where nothing moves or nothing reads the rect: GL keeps uniform values
+/// per program, and every output's element and the canvas capture share one, so
+/// an element without them would draw whatever another pushed last.
 pub(super) const BG_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_camera"),
@@ -41,6 +42,10 @@ pub(super) const BG_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_zoom_velocity"),
         type_: UniformType::_1f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_canvas_rect"),
+        type_: UniformType::_4f,
     },
 ];
 
@@ -879,6 +884,10 @@ pub(super) const BG_TEX_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_zoom_velocity"),
         type_: UniformType::_1f,
+    },
+    UniformName {
+        name: Cow::Borrowed("u_canvas_rect"),
+        type_: UniformType::_4f,
     },
 ];
 

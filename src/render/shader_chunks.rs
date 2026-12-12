@@ -241,9 +241,10 @@ impl ShaderChunkCache {
         let area = Rectangle::<i32, Logical>::from_size((area_canvas, area_canvas).into());
         let apron = f64::from(apron_canvas);
         let corner = origin - Point::from((apron, apron));
-        // u_time/u_zoom and the velocities are pushed because the program
-        // declares all of BG_UNIFORMS; eligible shaders don't read them (the
-        // eligibility gate rejects shaders that do), so the constants are inert.
+        // u_time/u_zoom, the velocities and the rect are pushed because the
+        // program declares all of BG_UNIFORMS; eligible shaders don't read them
+        // (the eligibility gate rejects shaders that do), so the constants are
+        // inert.
         let elem = PixelShaderElement::new(
             self.shader.clone(),
             area,
@@ -255,6 +256,7 @@ impl ShaderChunkCache {
                 Uniform::new("u_zoom", 1.0f32),
                 Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
                 Uniform::new("u_zoom_velocity", 0.0f32),
+                Uniform::new("u_canvas_rect", [0.0f32; 4]),
             ],
             Kind::Unspecified,
         );
@@ -339,6 +341,7 @@ impl ShaderChunkCache {
                 Uniform::new("u_zoom", 1.0f32),
                 Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
                 Uniform::new("u_zoom_velocity", 0.0f32),
+                Uniform::new("u_canvas_rect", [0.0f32; 4]),
             ]
         };
         let (elem, pushed) = self.live.get_or_insert_with(|| {

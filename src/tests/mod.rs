@@ -32,6 +32,7 @@ mod canvas_camera;
 mod canvas_edge_pixels;
 mod canvas_fence;
 mod canvas_layer_membership;
+mod canvas_rect_uniform;
 mod canvas_state;
 mod canvas_windows;
 mod capture_pixels;

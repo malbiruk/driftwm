@@ -36,6 +36,9 @@ pub struct RenderCache {
     /// `u_camera_velocity` or `u_zoom_velocity` is referenced — gates velocity
     /// pushes, and keeps a frame coming until the reading has settled to zero.
     pub background_uses_velocity: bool,
+    /// `u_canvas_rect` is referenced — gates the rect's pushes, so only such a
+    /// shader pays for reading the box round the windows each frame.
+    pub background_uses_canvas: bool,
     pub blur_down_shader: Option<GlesTexProgram>,
     pub blur_up_shader: Option<GlesTexProgram>,
     pub blur_mask_shader: Option<GlesTexProgram>,
@@ -109,6 +112,7 @@ impl RenderCache {
             background_uses_camera: false,
             background_uses_zoom: false,
             background_uses_velocity: false,
+            background_uses_canvas: false,
             blur_down_shader: None,
             blur_up_shader: None,
             blur_mask_shader: None,

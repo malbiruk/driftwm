@@ -25,7 +25,7 @@ use driftwm::canvas::{CanvasRect, rel_i32};
 use driftwm::config::BackgroundKind;
 
 use super::OutputRenderElements;
-use super::background::{shader_camera, tile_camera_period};
+use super::background::{shader_camera, shader_canvas_rect, tile_camera_period};
 use super::elements::TileShaderElement;
 
 /// Largest dimension of the gigapixel-TIFF coarse LOD decoded for a capture.
@@ -38,10 +38,12 @@ pub(crate) enum CaptureBackground {
     /// Transparent — `window` captures, fullscreen, or an unavailable background.
     None,
     /// Pixel shader (dot grid / custom / baked-chunk shader, rendered live).
-    /// `period` as [`shader_camera`] takes it.
+    /// `period` as [`shader_camera`] takes it; `canvas_rect` as
+    /// [`shader_canvas_rect`] gives it, one for every tile.
     Shader {
         shader: GlesPixelProgram,
         period: Option<Size<f64, Logical>>,
+        canvas_rect: [f32; 4],
     },
     /// A texture tiled across the canvas (single image, or a gigapixel TIFF's
     /// coarse LOD). `tile_size` is the wrap period in canvas units.
@@ -63,11 +65,13 @@ pub(crate) enum CaptureBackground {
         dest: CanvasRect,
     },
     /// A user shader sampling a texture (`type = "shader"` with a `texture`).
+    /// `canvas_rect` as for [`Self::Shader`].
     TexturedShader {
         shader: GlesTexProgram,
         texture: GlesTexture,
         tex_w: i32,
         tex_h: i32,
+        canvas_rect: [f32; 4],
     },
 }
 
@@ -89,7 +93,7 @@ impl CaptureBackground {
             BackgroundKind::Shader {
                 path,
                 texture: Some(tex),
-            } => textured_shader_bg(renderer, &path, &tex).unwrap_or(Self::None),
+            } => textured_shader_bg(state, renderer, &path, &tex).unwrap_or(Self::None),
             BackgroundKind::Tile(path) if is_tiff(&path) => {
                 tiff_tile_bg(state, renderer, &path).unwrap_or(Self::None)
             }
@@ -115,7 +119,11 @@ impl CaptureBackground {
         let out_size = (tile_logical.w as f32, tile_logical.h as f32);
         match self {
             Self::None => vec![],
-            Self::Shader { shader, period } => {
+            Self::Shader {
+                shader,
+                period,
+                canvas_rect,
+            } => {
                 let area = Rectangle::from_size(tile_logical);
                 let elem = PixelShaderElement::new(
                     shader.clone(),
@@ -130,6 +138,7 @@ impl CaptureBackground {
                         Uniform::new("u_zoom", 1.0f32),
                         Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
                         Uniform::new("u_zoom_velocity", 0.0f32),
+                        Uniform::new("u_canvas_rect", *canvas_rect),
                     ],
                     Kind::Unspecified,
                 );
@@ -170,6 +179,7 @@ impl CaptureBackground {
                 texture,
                 tex_w,
                 tex_h,
+                canvas_rect,
             } => {
                 let area = Rectangle::from_size(tile_logical);
                 let elem = TileShaderElement::new(
@@ -188,6 +198,7 @@ impl CaptureBackground {
                         Uniform::new("u_texture_size", (*tex_w as f32, *tex_h as f32)),
                         Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
                         Uniform::new("u_zoom_velocity", 0.0f32),
+                        Uniform::new("u_canvas_rect", *canvas_rect),
                     ],
                     Kind::Unspecified,
                 );
@@ -234,6 +245,7 @@ fn shader_bg(state: &crate::state::DriftWm) -> CaptureBackground {
         Some(shader) => CaptureBackground::Shader {
             shader,
             period: state.render.background_shader_period,
+            canvas_rect: shader_canvas_rect(state.canvas_bounds()),
         },
         None => CaptureBackground::None,
     }
@@ -296,6 +308,7 @@ fn wallpaper_dest(state: &crate::state::DriftWm, region: CanvasRect) -> Option<C
 }
 
 fn textured_shader_bg(
+    state: &crate::state::DriftWm,
     renderer: &mut GlesRenderer,
     path: &str,
     texture_path: &str,
@@ -308,6 +321,7 @@ fn textured_shader_bg(
         texture,
         tex_w: w,
         tex_h: h,
+        canvas_rect: shader_canvas_rect(state.canvas_bounds()),
     })
 }
 

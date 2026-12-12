@@ -528,7 +528,7 @@ fn a_background_without_the_velocities_idles_on_landing() {
 
 /// Whether `shader` under `cache_shader = true` is baked, `None` where there is
 /// no EGL. A shader that is not baked must render live instead.
-fn baked(test: &str, shader: &str) -> Option<bool> {
+pub(super) fn baked(test: &str, shader: &str) -> Option<bool> {
     let renderer = gl::surfaceless_renderer(test)?;
     let temp = TempDir::new();
     let mut f = shader_fixture(&temp, shader, "cache_shader = true\n");

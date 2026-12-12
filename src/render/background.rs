@@ -8,6 +8,7 @@ use smithay::backend::renderer::gles::{
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 
+use driftwm::canvas::CanvasBounds;
 use driftwm::config::BackgroundKind;
 
 use super::elements::{OutputRenderElements, TileShaderElement};
@@ -29,6 +30,8 @@ pub struct BackgroundElement {
     /// Per element, not per output: a re-created element starts at zero
     /// whatever the output's reading is.
     pushed_velocity: Option<(Point<f64, Logical>, f64)>,
+    /// The canvas rect this element last pushed; `None` until its first push.
+    pushed_canvas_rect: Option<[f32; 4]>,
     /// The canvas period of the shader's camera use, where it is known; see
     /// [`shader_camera`].
     camera_period: Option<Size<f64, Logical>>,
@@ -79,6 +82,26 @@ pub(super) fn shader_camera(
         axis(camera.x, period.map(|p| p.w)),
         axis(camera.y, period.map(|p| p.h)),
     )
+}
+
+/// The `u_canvas_rect` a background shader gets for `bounds`: left, top, width
+/// and height in canvas px, in the space of `u_camera`; all zero on an
+/// infinite canvas.
+pub(super) fn shader_canvas_rect(bounds: Option<CanvasBounds>) -> [f32; 4] {
+    bounds.map_or([0.0; 4], |b| {
+        [b.left, b.top, b.right - b.left, b.bottom - b.top].map(|v| v as f32)
+    })
+}
+
+/// The `u_canvas_rect` the live background gets: the canvas's while its shader
+/// reads it, zeros otherwise, so any other shader never pays for the box round
+/// the windows.
+pub(super) fn background_canvas_rect(state: &crate::state::DriftWm) -> [f32; 4] {
+    if state.render.background_uses_canvas {
+        shader_canvas_rect(state.canvas_bounds())
+    } else {
+        [0.0; 4]
+    }
 }
 
 enum BgKind {
@@ -142,6 +165,7 @@ struct BgFrame {
     time_secs: f32,
     camera_velocity: Point<f64, Logical>,
     zoom_velocity: f64,
+    canvas_rect: [f32; 4],
 }
 
 impl BgFrame {
@@ -191,8 +215,10 @@ impl BackgroundElement {
                         Uniform::new("u_zoom", f.zoom as f32),
                         Uniform::new("u_camera_velocity", f.camera_velocity_f32()),
                         Uniform::new("u_zoom_velocity", f.zoom_velocity as f32),
+                        Uniform::new("u_canvas_rect", f.canvas_rect),
                     ]);
                     self.pushed_velocity = Some((f.camera_velocity, f.zoom_velocity));
+                    self.pushed_canvas_rect = Some(f.canvas_rect);
                 }
             }
             BgKind::Tile(e) => {
@@ -230,8 +256,10 @@ impl BackgroundElement {
                         Uniform::new("u_texture_size", (e.tex_w as f32, e.tex_h as f32)),
                         Uniform::new("u_camera_velocity", f.camera_velocity_f32()),
                         Uniform::new("u_zoom_velocity", f.zoom_velocity as f32),
+                        Uniform::new("u_canvas_rect", f.canvas_rect),
                     ]);
                     self.pushed_velocity = Some((f.camera_velocity, f.zoom_velocity));
+                    self.pushed_canvas_rect = Some(f.canvas_rect);
                 }
             }
         }
@@ -241,8 +269,9 @@ impl BackgroundElement {
 /// Update the cached background element for the current camera/zoom.
 /// Returns (camera_moved, zoom_changed, animated) for the caller's damage
 /// logic. `animated` reports whether this call advanced the animation or
-/// pushed a new view velocity. Callers can't re-check `background_animation_due`
-/// afterwards: the stamp below has already consumed the tick.
+/// pushed a new view velocity or canvas rect. Callers can't re-check
+/// `background_animation_due` afterwards: the stamp below has already consumed
+/// the tick.
 ///
 /// Reads `output`'s view velocity but never samples it: this also runs for a
 /// re-created element mid-frame, which must not count as a frame of its own.
@@ -292,10 +321,20 @@ pub fn update_background_element(
             .cached_bg
             .get(&output_name)
             .is_some_and(|bg| bg.pushed_velocity != Some((camera_velocity, zoom_velocity)));
+    // The windows' box moves with a window under a still view, so the rect is
+    // judged against what this element last pushed too.
+    let canvas_rect = background_canvas_rect(state);
+    let canvas_stale = state.render.background_uses_canvas
+        && state
+            .render
+            .cached_bg
+            .get(&output_name)
+            .is_some_and(|bg| bg.pushed_canvas_rect != Some(canvas_rect));
     let uniforms_stale = (camera_moved && state.render.background_uses_camera)
         || (zoom_changed && state.render.background_uses_zoom)
         || animate_due
-        || velocity_stale;
+        || velocity_stale
+        || canvas_stale;
 
     let frame = BgFrame {
         canvas_area,
@@ -310,11 +349,16 @@ pub fn update_background_element(
         time_secs: state.start_time.elapsed().as_secs_f32(),
         camera_velocity,
         zoom_velocity,
+        canvas_rect,
     };
     if let Some(bg) = state.render.cached_bg.get_mut(&output_name) {
         bg.update(&frame);
     }
-    (camera_moved, zoom_changed, animate_due || velocity_stale)
+    (
+        camera_moved,
+        zoom_changed,
+        animate_due || velocity_stale || canvas_stale,
+    )
 }
 
 /// The background half of a composed screen frame: sample `output`'s view
@@ -417,12 +461,14 @@ fn init_none_bg(state: &mut crate::state::DriftWm, output_name: &str) {
     state.render.background_uses_camera = false;
     state.render.background_uses_zoom = false;
     state.render.background_uses_velocity = false;
+    state.render.background_uses_canvas = false;
     state.render.cached_bg.insert(
         output_name.to_string(),
         BackgroundElement {
             kind: BgKind::None,
             transparent: false,
             pushed_velocity: None,
+            pushed_canvas_rect: None,
             camera_period: None,
         },
     );
@@ -500,6 +546,7 @@ fn init_tile_chunks_bg(
     state.render.background_uses_camera = false;
     state.render.background_uses_zoom = false;
     state.render.background_uses_velocity = false;
+    state.render.background_uses_canvas = false;
     state
         .render
         .cached_tile_chunks
@@ -547,15 +594,16 @@ fn try_init_shader_chunks(
         Ok(s) => s,
         Err(e) => return ShaderBakeOutcome::Failed(format!("background shader '{path}': {e}")),
     };
-    // Eligible = rigid function of canvas: u_camera present, no u_time/u_zoom
-    // and no velocity. A no-u_camera shader is screen-fixed (already cheap);
-    // baking it into canvas chunks would make it wrongly scroll. Parallax isn't
-    // detectable here (only declarations are read) and is a documented user
-    // footgun — see config docs.
+    // Eligible = rigid function of canvas: u_camera present, no u_time/u_zoom,
+    // no velocity and no canvas rect. A no-u_camera shader is screen-fixed
+    // (already cheap); baking it into canvas chunks would make it wrongly
+    // scroll. Parallax isn't detectable here (only declarations are read) and
+    // is a documented user footgun — see config docs.
     let uses_camera = references_uniform(&src, "vec2", "u_camera");
     let animated = references_uniform(&src, "float", "u_time");
     let uses_zoom = references_uniform(&src, "float", "u_zoom");
-    if !uses_camera || animated || uses_zoom || references_velocity(&src) {
+    let uses_canvas = references_uniform(&src, "vec4", "u_canvas_rect");
+    if !uses_camera || animated || uses_zoom || references_velocity(&src) || uses_canvas {
         return ShaderBakeOutcome::Ineligible;
     }
 
@@ -603,6 +651,7 @@ fn try_init_shader_chunks(
     state.render.background_uses_camera = false;
     state.render.background_uses_zoom = false;
     state.render.background_uses_velocity = false;
+    state.render.background_uses_canvas = false;
     state.render.cached_shader_chunks.insert(
         output_name.to_string(),
         ShaderChunkCache::new(
@@ -723,6 +772,7 @@ fn try_init_texture_bg(
             kind,
             transparent,
             pushed_velocity: None,
+            pushed_canvas_rect: None,
             camera_period,
         },
     );
@@ -733,6 +783,7 @@ fn try_init_texture_bg(
     state.render.background_uses_camera = false;
     state.render.background_uses_zoom = false;
     state.render.background_uses_velocity = false;
+    state.render.background_uses_canvas = false;
     Ok(())
 }
 
@@ -786,6 +837,7 @@ fn try_init_textured_shader_bg(
         Uniform::new("u_texture_size", (w as f32, h as f32)),
         Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
         Uniform::new("u_zoom_velocity", 0.0f32),
+        Uniform::new("u_canvas_rect", [0.0f32; 4]),
     ];
     // A shader's output alpha (not the texture's) decides transparency, and a
     // shader is un-inspectable — so an explicit flag, not autodetect.
@@ -806,12 +858,14 @@ fn try_init_textured_shader_bg(
     state.render.background_uses_camera = references_uniform(&src, "vec2", "u_camera");
     state.render.background_uses_zoom = references_uniform(&src, "float", "u_zoom");
     state.render.background_uses_velocity = references_velocity(&src);
+    state.render.background_uses_canvas = references_uniform(&src, "vec4", "u_canvas_rect");
     state.render.cached_bg.insert(
         output_name.to_string(),
         BackgroundElement {
             kind: BgKind::TexturedShader(elem),
             transparent,
             pushed_velocity: None,
+            pushed_canvas_rect: None,
             camera_period: None,
         },
     );
@@ -901,6 +955,8 @@ fn init_shader_bg(
         state.render.background_uses_camera = references_uniform(drawn_source, "vec2", "u_camera");
         state.render.background_uses_zoom = references_uniform(drawn_source, "float", "u_zoom");
         state.render.background_uses_velocity = references_velocity(drawn_source);
+        state.render.background_uses_canvas =
+            references_uniform(drawn_source, "vec4", "u_canvas_rect");
         state.render.background_shader = Some(compiled.clone());
         state.render.background_shader_period = shader_camera_period(drawn_source);
         outcome = Some(err.map_or(Ok(()), Err));
@@ -921,6 +977,7 @@ fn init_shader_bg(
             Uniform::new("u_zoom", 1.0f32),
             Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
             Uniform::new("u_zoom_velocity", 0.0f32),
+            Uniform::new("u_canvas_rect", [0.0f32; 4]),
         ],
         Kind::Unspecified,
     );
@@ -930,6 +987,7 @@ fn init_shader_bg(
             kind: BgKind::Shader(elem),
             transparent,
             pushed_velocity: None,
+            pushed_canvas_rect: None,
             camera_period: state.render.background_shader_period,
         },
     );
@@ -987,6 +1045,7 @@ fn init_default_shader_bg(
         state.render.background_uses_camera = references_uniform(src, "vec2", "u_camera");
         state.render.background_uses_zoom = references_uniform(src, "float", "u_zoom");
         state.render.background_uses_velocity = references_velocity(src);
+        state.render.background_uses_canvas = references_uniform(src, "vec4", "u_canvas_rect");
         state.render.background_shader = Some(compiled.clone());
         state.render.background_shader_period = shader_camera_period(src);
         compiled
@@ -1006,6 +1065,7 @@ fn init_default_shader_bg(
             Uniform::new("u_zoom", 1.0f32),
             Uniform::new("u_camera_velocity", (0.0f32, 0.0f32)),
             Uniform::new("u_zoom_velocity", 0.0f32),
+            Uniform::new("u_canvas_rect", [0.0f32; 4]),
         ],
         Kind::Unspecified,
     );
@@ -1015,6 +1075,7 @@ fn init_default_shader_bg(
             kind: BgKind::Shader(elem),
             transparent,
             pushed_velocity: None,
+            pushed_canvas_rect: None,
             camera_period: state.render.background_shader_period,
         },
     );
@@ -1163,6 +1224,26 @@ mod tests {
             "float",
             "u_zoom"
         ));
+    }
+
+    #[test]
+    fn the_canvas_rect_is_a_vec4_matched_by_its_whole_name() {
+        for src in [
+            "uniform vec4 u_canvas_rect;",
+            "uniform highp vec4 u_canvas_rect;",
+            "uniform vec4 u_tint, u_canvas_rect;",
+            "uniform vec4 u_canvas_rect[1];",
+        ] {
+            assert!(references_uniform(src, "vec4", "u_canvas_rect"), "{src:?}");
+        }
+        for src in [
+            "uniform vec2 u_canvas_rect;",
+            "uniform vec4 u_canvas;",
+            "uniform vec4 u_canvas_rect_inner;",
+            "vec4 u_canvas_rect;",
+        ] {
+            assert!(!references_uniform(src, "vec4", "u_canvas_rect"), "{src:?}");
+        }
     }
 
     #[test]

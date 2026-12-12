@@ -796,7 +796,7 @@ Tile mode: mirror the image in a 2×2 reflected block, so an image that isn't se
 
 Default: `false`
 
-Render a static shader once and pan the result. Animated (u_time), zoom-dependent (u_zoom) and motion-dependent (u_camera_velocity, u_zoom_velocity) shaders always render live.
+Render a static shader once and pan the result. Animated (u_time), zoom-dependent (u_zoom), motion-dependent (u_camera_velocity, u_zoom_velocity) and canvas-dependent (u_canvas_rect) shaders always render live.
 
 ### `transparent_shader`
 

@@ -137,7 +137,8 @@ fn background_structure_changed(
 /// The view velocity belongs to it too: a background that reads it draws
 /// another picture at another reading, and the frame that settles the reading
 /// to zero leaves the camera where it was. Zero for any other background, so a
-/// reading it never draws re-blurs nothing.
+/// reading it never draws re-blurs nothing. The canvas rect likewise: the
+/// windows' box moves with a window under a still view.
 ///
 /// The seed is NaN so a never-captured backdrop compares unequal to every view.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -146,6 +147,7 @@ pub struct ViewStamp {
     pub zoom: f64,
     pub camera_velocity: Point<f64, Logical>,
     pub zoom_velocity: f64,
+    pub canvas_rect: [f32; 4],
 }
 
 impl ViewStamp {
@@ -155,6 +157,7 @@ impl ViewStamp {
             zoom: f64::NAN,
             camera_velocity: Point::from((f64::NAN, f64::NAN)),
             zoom_velocity: f64::NAN,
+            canvas_rect: [f32::NAN; 4],
         }
     }
 }
@@ -1169,6 +1172,7 @@ pub(crate) fn process_blur_requests(
         zoom,
         camera_velocity,
         zoom_velocity,
+        canvas_rect: super::background::background_canvas_rect(state),
     };
 
     // Where each request's own elements sit in `all_elements`, before any
@@ -2893,6 +2897,7 @@ mod tests {
             zoom,
             camera_velocity: Point::default(),
             zoom_velocity: 0.0,
+            canvas_rect: [0.0; 4],
         }
     }
 

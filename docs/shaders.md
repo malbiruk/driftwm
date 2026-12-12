@@ -66,6 +66,7 @@ The result covers the entire output behind all windows.
 | `u_time`            | `float` | Seconds since compositor start                                    |
 | `u_camera_velocity` | `vec2`  | How fast `u_camera` moves, in canvas pixels per second            |
 | `u_zoom_velocity`   | `float` | How fast `u_zoom` changes, per second                             |
+| `u_canvas_rect`     | `vec4`  | The `[canvas]` rect: left, top, width, height in canvas pixels    |
 
 All are optional — declare only the ones your shader uses.
 
@@ -91,6 +92,19 @@ Both are signed, in the sense of `u_camera` and `u_zoom`: `u_camera_velocity.x`
 is positive while the view travels right across the canvas and `.y` while it
 travels down, and `u_zoom_velocity` is positive while zooming in. A shader can
 react to the direction of a move, not only to its speed.
+
+`u_canvas_rect` is the canvas a `[canvas] size` sets, in the same canvas pixels
+as `u_camera` (y grows downward): `.xy` is its top-left corner and `.zw` its
+width and height. `(u_camera + size * 0.5 - u_canvas_rect.xy) /
+u_canvas_rect.zw` runs from 0 with the view's center on the canvas's left and
+top edges to 1 on its right and bottom ones. It takes the view's center
+because panning and zooming keep that center on the canvas, so at rest against
+an edge half the view hangs outside it. Here `size` is the viewport in
+canvas pixels at any zoom, as in `v_coords * size + u_camera`; a texture shader
+has it as `u_output_size`. On an infinite canvas all four are zero. Under
+`size = "windows"` it is the box round the windows, so it moves and changes
+size as windows move, even while the view is still. A shader that reads it is
+never baked by `cache_shader`.
 
 ## Output
 
@@ -188,7 +202,7 @@ void main() {
 - **Shipped examples**: `extras/wallpapers/` holds `dot_grid.glsl` alongside
   `static/` (`blue_drift`, `compass_grid`, `dark_sea`, `pink_cloud`),
   `animated/` (`acid_lava`, `dense_clouds`, `fast_smoke`), and `textured/`
-  (`mirrored_parallax`, `ripple`). `make install` copies them to
+  (`mirrored_parallax`, `parallax`, `ripple`). `make install` copies them to
   `$(PREFIX)/share/driftwm/wallpapers/` — `/usr/local/share/driftwm/wallpapers/`
   by default, `/usr/share/driftwm/wallpapers/` from a distro package.
 
@@ -217,6 +231,7 @@ Adding a `texture` compiles the shader as a _texture_ shader, whose input set is
 | `u_time`            | `float`     | driftwm     | Seconds since compositor start                         |
 | `u_camera_velocity` | `vec2`      | driftwm     | How fast `u_camera` moves, in canvas pixels per second |
 | `u_zoom_velocity`   | `float`     | driftwm     | How fast `u_zoom` changes, per second                  |
+| `u_canvas_rect`     | `vec4`      | driftwm     | The `[canvas]` rect: left, top, width, height          |
 
 Notes on the texture path:
 
@@ -308,8 +323,8 @@ vec2 canvas = v_coords * size + u_camera;   // pan shifts the image 1:1
 
 Parallax (`u_camera * factor`) bakes wrong: the texture pans 1:1 no matter what
 factor the shader applied. Shaders reading `u_time`, `u_zoom`,
-`u_camera_velocity` or `u_zoom_velocity` are never baked and always render
-live, so the flag costs nothing there.
+`u_camera_velocity`, `u_zoom_velocity` or `u_canvas_rect` are never baked and
+always render live, so the flag costs nothing there.
 
 ## Transparent backgrounds
 
