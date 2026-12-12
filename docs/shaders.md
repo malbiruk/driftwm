@@ -199,6 +199,12 @@ void main() {
 - **Colors as constants**: Define colors, spacing, and other tunables as
   GLSL `const` values at the top of your shader. This keeps everything in
   one file — no config round-trip needed.
+- **Screenshots**: `driftwm msg screenshot` draws the background for the
+  region it captures, not for the view on screen, and renders a capture over
+  4096 px on a side in tiles, each as a view of its own. A shader that depends
+  only on the canvas position captures seamlessly; one that depends on where
+  the view is (a parallax) differs from the screen and shows seams between
+  tiles.
 - **Shipped examples**: `extras/wallpapers/` holds `dot_grid.glsl` alongside
   `static/` (`blue_drift`, `compass_grid`, `dark_sea`, `pink_cloud`),
   `animated/` (`acid_lava`, `dense_clouds`, `fast_smoke`), and `textured/`
