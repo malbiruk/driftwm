@@ -639,7 +639,7 @@ fn flatten(
                 shader,
                 body,
                 chrome.border_width,
-                shaders::outer_corner_radius(chrome.corner_radius[2], chrome.border_width as f32),
+                chrome.corner_radius[2],
                 scale,
             )
         });

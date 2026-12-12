@@ -1943,6 +1943,123 @@ fn a_titled_window_starts_its_close_fade_from_its_live_frame_on_a_1_5x_output() 
     assert_close_fade_starts_from_the_live_frame("titled", 1.5);
 }
 
+/// Closes the window on `surface` and asserts the fade's first frame is
+/// `live`, to within the bake's last-bit rounding.
+fn assert_close_fade_is(scene: &mut Scene, id: ClientId, surface: &WlSurface, live: &RgbaImage) {
+    scene.f.client(id).window(surface).destroy();
+    scene.f.roundtrip(id);
+    assert_eq!(
+        scene.f.state().closing_snapshots.len(),
+        1,
+        "test setup bug: the window closes with a fade"
+    );
+    let fade = scene.frame();
+    let off: Vec<_> = live
+        .enumerate_pixels()
+        .filter(|&(x, y, p)| {
+            let q = fade.get_pixel(x, y);
+            p.0.iter().zip(q.0).any(|(a, b)| a.abs_diff(b) > 1)
+        })
+        .map(|(x, y, p)| (x, y, *p, *fade.get_pixel(x, y)))
+        .collect();
+    assert!(
+        off.is_empty(),
+        "{} px differ; first (x, y, live, fade) = {:?}",
+        off.len(),
+        off.first()
+    );
+}
+
+/// A fit window's ring hangs past the output, so live it draws square with no
+/// ring or shadow on screen, and its close fade starts from that frame, also
+/// when the client unmaps its toplevel before destroying it.
+fn assert_fit_window_starts_its_close_fade_from_its_live_frame(scale: f64, unmap_first: bool) {
+    let _gl = gl::lock();
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(BASE, OUTPUT_LOGICAL, scale, |f| {
+        let id = f.add_client();
+        let t = texels((300, 200), scale);
+        let surface = super::map_window_shm(f, id, "a", (300, 200), t, &pattern(t.0, t.1));
+        let window = window_by_app_id(f, "a").unwrap();
+        f.state().fit_window(&window);
+        let (w, h) = super::last_configured(f, id, &surface);
+        let t = texels((w as u16, h as u16), scale);
+        let client = f.client(id).window(&surface);
+        client.set_size(w as u16, h as u16);
+        client.attach_shm_buffer(t, &pattern(t.0, t.1));
+        client.ack_last_and_commit();
+        f.double_roundtrip(id);
+        mapped = Some((id, surface));
+    }) else {
+        return;
+    };
+    let (id, surface) = mapped.unwrap();
+    let live = scene.frame();
+    let (w, h) = live.dimensions();
+    assert!(
+        [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+            .iter()
+            .all(|&(x, y)| is_content(live.get_pixel(x, y))),
+        "test setup bug: the fit window fills the output, corners and all"
+    );
+    if unmap_first {
+        scene.f.client(id).window(&surface).attach_null();
+        scene.f.client(id).window(&surface).commit();
+        scene.f.roundtrip(id);
+    }
+    assert_close_fade_is(&mut scene, id, &surface, &live);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_fit_window_starts_its_close_fade_from_its_live_frame_on_a_1x_output() {
+    assert_fit_window_starts_its_close_fade_from_its_live_frame(1.0, false);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_fit_window_starts_its_close_fade_from_its_live_frame_on_a_1_5x_output() {
+    assert_fit_window_starts_its_close_fade_from_its_live_frame(1.5, false);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_fit_window_unmapped_before_its_destroy_starts_its_close_fade_from_its_live_frame() {
+    assert_fit_window_starts_its_close_fade_from_its_live_frame(1.0, true);
+}
+
+/// A window whose ring lands flush with the output keeps the ring but squares
+/// its corners and drops its shadow, and its close fade starts from that frame.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_ringed_flush_with_the_output_starts_its_close_fade_from_its_live_frame() {
+    let _gl = gl::lock();
+    // BASE's 2 px ring around this content fills the output exactly.
+    let content = (OUTPUT_LOGICAL.0 - 4, OUTPUT_LOGICAL.1 - 4);
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(BASE, OUTPUT_LOGICAL, 1.0, |f| {
+        let id = f.add_client();
+        let t = texels(content, 1.0);
+        mapped = Some((
+            id,
+            super::map_window_shm(f, id, "a", content, t, &pattern(t.0, t.1)),
+        ));
+    }) else {
+        return;
+    };
+    let (id, surface) = mapped.unwrap();
+    let window = window_by_app_id(&mut scene.f, "a").unwrap();
+    let loc = window_position(&mut scene.f, &window);
+    scene.view((f64::from(loc.x - 2), f64::from(loc.y - 2)), 1.0);
+    let live = scene.frame();
+    assert_eq!(
+        px(&live, 0, 0),
+        opaque(FOCUSED_RGB),
+        "test setup bug: the flush ring's corner is square"
+    );
+    assert_close_fade_is(&mut scene, id, &surface, &live);
+}
+
 /// Walking out from `centre` along its row and its column, past the frame's
 /// content and its ring: the first px past the ring is shadow, not blank.
 fn assert_ring_meets_its_shadow(frame: &RgbaImage, centre: (u32, u32), what: &str) {

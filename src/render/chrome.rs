@@ -18,9 +18,7 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
-use super::shaders::{
-    FillCacheEntry, fill_element, outer_corner_radius, push_border_element, push_shadow_element,
-};
+use super::shaders::{FillCacheEntry, fill_element, push_border_element, push_shadow_element};
 use super::{
     OutputRenderElements, PixelSnapRescaleElement, TrimmedElement, WindowRenderAnimation,
     WindowTransformElement, painted_size,
@@ -135,7 +133,7 @@ impl DrawnChrome {
 
 /// The border and shadow around one frame — a window's, a stand-in's or a
 /// layer surface's.
-pub(super) struct BorderAndShadow {
+pub(crate) struct BorderAndShadow {
     pub border_width: i32,
     pub corner_radius: i32,
     pub shadow: bool,
@@ -179,10 +177,10 @@ pub(super) fn barred_inner(
 }
 
 /// Push the border, then the shadow, around `inner` — the content, plus the bar
-/// band when there is one. With a border the shadow grades from its outer edge,
-/// and its radius follows [`outer_corner_radius`], so a square frame keeps a
-/// square shadow. Returns how many shadow elements it pushed, 0 or 1: they come
-/// last, and a window's blur counts them as trailing chrome.
+/// band when there is one. With a border the shadow grades from its outer edge
+/// and corners, so a square frame keeps a square shadow. Returns how many
+/// shadow elements it pushed, 0 or 1: they come last, and a window's blur
+/// counts them as trailing chrome.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_border_and_shadow(
     target: &mut Vec<OutputRenderElements>,
@@ -227,7 +225,7 @@ pub(super) fn push_border_and_shadow(
         shader,
         inner,
         chrome.border_width,
-        outer_corner_radius(chrome.corner_radius as f32, chrome.border_width as f32),
+        chrome.corner_radius as f32,
         alpha,
         scale,
         zoom,
@@ -440,9 +438,39 @@ impl WindowChrome {
         self.drawn
     }
 
+    /// How the frame around content of `content` at the camera-relative
+    /// `origin`, mapped through `zoom`, covers `usable`. `frame_camera` is the
+    /// camera that placed it, `None` for a pin.
+    pub(crate) fn coverage(
+        &self,
+        origin: Point<f64, Logical>,
+        content: Size<i32, Logical>,
+        zoom: f64,
+        frame_camera: Option<Point<f64, Logical>>,
+        usable: Rectangle<i32, Logical>,
+    ) -> Coverage {
+        let bw = self.frame.border_width as f64;
+        let bar = self.bar() as f64;
+        // Far out the window and the camera that frames it each sit on the
+        // camera's float grid, a step or two off where flush would put
+        // them; in range four steps stay below the floor. A pin is placed
+        // in screen px and carries none of it.
+        let noise = frame_camera.map_or(0.0, |c| {
+            4.0 * zoom * driftwm::canvas::grid_step(c.x.abs().max(c.y.abs()))
+        });
+        let frame = Rectangle::new(
+            Point::from(((origin.x - bw) * zoom, (origin.y - bar - bw) * zoom)),
+            Size::from((
+                (content.w as f64 + 2.0 * bw) * zoom,
+                (content.h as f64 + bar + 2.0 * bw) * zoom,
+            )),
+        );
+        driftwm::canvas::coverage(frame, usable, noise)
+    }
+
     /// Re-decide what is drawn against how the window's frame covers its
     /// output's usable area.
-    pub(super) fn cover(&mut self, coverage: Coverage) {
+    pub(crate) fn cover(&mut self, coverage: Coverage) {
         self.drawn = self.configured.drawn(self.fullscreen, coverage);
     }
 
@@ -467,13 +495,13 @@ impl WindowChrome {
     }
 
     /// See [`DrawnChrome::content_clip`].
-    pub(super) fn content_clip(&self) -> Option<[f32; 4]> {
+    pub(crate) fn content_clip(&self) -> Option<[f32; 4]> {
         self.drawn.content_clip(self.bare, self.fullscreen)
     }
 
     /// What this pass draws of the border and shadow; `focused` picks the
     /// border colour.
-    pub(super) fn border_and_shadow(&self, focused: bool) -> BorderAndShadow {
+    pub(crate) fn border_and_shadow(&self, focused: bool) -> BorderAndShadow {
         let border_color = if focused {
             self.border_color_focused
         } else {

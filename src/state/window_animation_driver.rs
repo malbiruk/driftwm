@@ -1291,36 +1291,34 @@ impl DriftWm {
         // A bare window bakes with no clip, no border and no shadow, matching the
         // nothing it draws live.
         let policy = self.baked_chrome_policy(surface, fullscreen_output.is_some());
-        let corner_radius = policy.corner_radius;
         let chrome = if policy.bare {
             None
         } else {
-            let applied = driftwm::config::applied_rule(surface);
-            let mode = driftwm::config::effective_decoration_mode(
-                applied.as_ref().and_then(|r| r.decoration.as_ref()),
-                &self.config.decorations.default_mode,
-            );
-            let bw = driftwm::config::effective_border_width(
-                applied.as_ref(),
-                mode,
-                &self.config.decorations,
-            );
+            // The live frame's trim: a frame flush with or hanging past its
+            // output's usable area draws square and without a shadow. Judged on
+            // the rect baked here, since an unmap before the destroy has
+            // already reset the configured size the live frame reads.
+            let mut live = crate::render::WindowChrome::resolve(self, surface, false);
+            let coverage = self
+                .output_for_window(window)
+                .and_then(|output| {
+                    let (camera, zoom) = self.world_view(&output);
+                    let (render_loc, zoom) =
+                        self.window_render_transform(window, Some(&output), camera, zoom)?;
+                    Some(live.coverage(
+                        render_loc + window.geometry().loc.to_f64(),
+                        geom_size,
+                        zoom,
+                        (!self.is_pinned(window)).then_some(camera),
+                        self.usable_area_on(&output),
+                    ))
+                })
+                .unwrap_or(driftwm::canvas::Coverage::None);
+            live.cover(coverage);
             // The live frame's test: a popup holding the keyboard keeps the
             // window's ring focused.
             let focused = self.focus_root_window().as_ref() == Some(window);
-            let border_color = if focused {
-                driftwm::config::effective_border_color_focused(
-                    applied.as_ref(),
-                    &self.config.decorations,
-                )
-            } else {
-                driftwm::config::effective_border_color(applied.as_ref(), &self.config.decorations)
-            };
-            let shadow_on = driftwm::config::effective_shadow_enabled(
-                applied.as_ref(),
-                mode,
-                &self.config.decorations,
-            );
+            let drawn = live.border_and_shadow(focused);
             let bar_h = self.config.decorations.title_bar_height;
             let deco_key = crate::decorations::DecorationKey::Surface(id.clone());
             let bar = self
@@ -1329,13 +1327,13 @@ impl DriftWm {
                 .map(|d| (&d.title_bar, bar_h));
             Some(crate::render::CloseChrome {
                 geometry: Rectangle::new(geom_loc.to_f64(), geom_size.to_f64()),
-                corner_radius,
+                corner_radius: live.content_clip().unwrap_or_default(),
                 corner_clip: corner_clip.as_ref(),
                 border_shader: border_shader.as_ref(),
-                border_width: bw,
-                border_color,
+                border_width: drawn.border_width,
+                border_color: drawn.border_color,
                 focused,
-                shadow_shader: shadow_on.then_some(shadow_shader.as_ref()).flatten(),
+                shadow_shader: drawn.shadow.then_some(shadow_shader.as_ref()).flatten(),
                 bar,
             })
         };

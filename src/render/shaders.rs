@@ -86,7 +86,7 @@ pub type ShadowPhysKey = [i32; 8];
 
 /// Outer radius of the border stroke (and the shadow that grades from it):
 /// a rounded rect grows by the stroke width, a square rect stays square.
-pub(super) fn outer_corner_radius(inner: f32, border_width: f32) -> f32 {
+fn outer_corner_radius(inner: f32, border_width: f32) -> f32 {
     if inner > 0.0 {
         inner + border_width
     } else {
@@ -104,10 +104,12 @@ pub(super) fn outer_corner_radius(inner: f32, border_width: f32) -> f32 {
 /// * `output_scale` — the output's fractional scale.
 /// * `zoom` — current viewport zoom.
 /// * `shadow_radius` — Gaussian blur extent passed through unchanged.
-/// * `corner_radius_phys` — corner radius in post-zoom physical pixels.
+/// * `inner_radius_phys` — the ring's inner corner radius in post-zoom
+///   physical pixels.
 ///
-/// The hole is the ring's outer rect as drawn ([`ring_outer_rect`]), so no px
-/// is left blank between the ring and the shadow; the shadow's post-zoom rect
+/// The hole is the ring's outer rect and corner radius as drawn
+/// ([`ring_outer_rect`], [`ring_outer_radius`]), so no px is left blank
+/// between the ring and the shadow; the shadow's post-zoom rect
 /// comes from `upscale(zoom).to_i32_round()` (same chain as
 /// `RescaleRenderElement`). Both resolve the output-scale step before the zoom
 /// one, so this stays correct at fractional HiDPI — not just fractional zoom.
@@ -118,13 +120,18 @@ fn shadow_uniforms_precise(
     output_scale: Scale<f64>,
     zoom: f64,
     shadow_radius: f32,
-    corner_radius_phys: f32,
+    inner_radius_phys: f32,
 ) -> (Vec<Uniform<'static>>, ShadowPhysKey) {
     use driftwm::config::DecorationConfig;
     let sc = DecorationConfig::SHADOW_COLOR;
     let zoom_scale = Scale::from(zoom);
 
     let body_post = ring_outer_rect(inner_logical, border_width_logical, output_scale, zoom);
+    let corner_radius_phys = ring_outer_radius(
+        inner_radius_phys,
+        border_width_logical,
+        output_scale.x * zoom,
+    );
 
     // Shadow post-zoom: independent loc/size rounding (matches RescaleRenderElement
     // wrapping PixelShaderElement whose inner geometry = shadow_area.to_physical_precise_round).
@@ -248,7 +255,7 @@ pub(super) fn bake_shadow_element(
     shader: &GlesPixelProgram,
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
-    corner_radius_logical: f32,
+    inner_radius_logical: f32,
     output_scale: Scale<f64>,
 ) -> (PixelShaderElement, Rectangle<i32, Logical>) {
     let shadow_radius = driftwm::config::DecorationConfig::SHADOW_RADIUS;
@@ -260,7 +267,7 @@ pub(super) fn bake_shadow_element(
         output_scale,
         1.0,
         shadow_radius,
-        corner_radius_logical * output_scale.x as f32,
+        inner_radius_logical * output_scale.x as f32,
     );
     (
         PixelShaderElement::new(
@@ -336,7 +343,7 @@ pub(super) fn push_shadow_element(
     shader: &GlesPixelProgram,
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
-    corner_radius_logical: f32,
+    inner_radius_logical: f32,
     opacity: f64,
     output_scale: Scale<f64>,
     zoom: f64,
@@ -346,7 +353,7 @@ pub(super) fn push_shadow_element(
     let shadow_radius = DecorationConfig::SHADOW_RADIUS;
     let shadow_area = shadow_area_for(inner_logical, border_width_logical);
 
-    let corner_r_phys = corner_radius_logical * output_scale.x as f32 * zoom as f32;
+    let inner_r_phys = inner_radius_logical * output_scale.x as f32 * zoom as f32;
     let (fresh_uniforms, fresh_key) = shadow_uniforms_precise(
         inner_logical,
         border_width_logical,
@@ -354,7 +361,7 @@ pub(super) fn push_shadow_element(
         output_scale,
         zoom,
         shadow_radius,
-        corner_r_phys,
+        inner_r_phys,
     );
 
     // Alpha is baked into the element at construction; rebuild on opacity change.
@@ -479,6 +486,20 @@ fn ring_outer_rect(
         rect.size += Size::from((2 * px, 2 * px));
     }
     rect
+}
+
+/// The ring's outer corner radius as drawn, post-zoom physical: the inner
+/// radius grown by the stroke's px (see [`outer_corner_radius`]), or the inner
+/// radius itself without a ring.
+fn ring_outer_radius(inner_radius_phys: f32, border_width_logical: i32, total_scale: f64) -> f32 {
+    if border_width_logical > 0 {
+        outer_corner_radius(
+            inner_radius_phys,
+            stroke_px(border_width_logical, total_scale),
+        )
+    } else {
+        inner_radius_phys
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -908,20 +929,28 @@ mod tests {
         }
     }
 
-    /// The screen edges `[left, top, right, bottom]` of a shader-logical
-    /// `(x, y, w, h)` rect in a pixel-shader element over `area`, magnified by
+    /// The screen px a pixel-shader element over `area` covers, magnified by
     /// `zoom` as `RescaleRenderElement` draws it.
+    fn drawn(
+        area: Rectangle<i32, Logical>,
+        scale: Scale<f64>,
+        zoom: f64,
+    ) -> Rectangle<i32, Physical> {
+        area.to_physical_precise_round::<f64, i32>(scale)
+            .to_f64()
+            .upscale(Scale::from(zoom))
+            .to_i32_round()
+    }
+
+    /// The screen edges `[left, top, right, bottom]` of a shader-logical
+    /// `(x, y, w, h)` rect in a pixel-shader element over `area`.
     fn on_screen(
         rect: [f64; 4],
         area: Rectangle<i32, Logical>,
         scale: Scale<f64>,
         zoom: f64,
     ) -> [f64; 4] {
-        let drawn: Rectangle<i32, Physical> = area
-            .to_physical_precise_round::<f64, i32>(scale)
-            .to_f64()
-            .upscale(Scale::from(zoom))
-            .to_i32_round();
+        let drawn = drawn(area, scale, zoom);
         let px = f64::from(drawn.size.w) / f64::from(area.size.w);
         let py = f64::from(drawn.size.h) / f64::from(area.size.h);
         let (x, y) = (f64::from(drawn.loc.x), f64::from(drawn.loc.y));
@@ -935,14 +964,16 @@ mod tests {
 
     proptest::proptest! {
         /// The shadow's hole is the ring's outer rect on screen, on all four
-        /// sides, at any origin, size, ring width, scale and zoom; without a
-        /// ring, it is the frame's own rect as the ring would wrap it.
+        /// sides, and its outer corner radius, at any origin, size, ring width,
+        /// corner radius, scale and zoom; without a ring, it is the frame's own
+        /// rect and radius as the ring would wrap it.
         #[test]
-        fn the_shadows_hole_is_the_rings_outer_rect(
+        fn the_shadows_hole_is_the_rings_outer_rect_and_radius(
             x in position(),
             y in position(),
             size in (1..1200i32, 1..1200i32),
             border_width in 0..8i32,
+            corner_radius in 0..24i32,
             scale_120 in 120..=360u32,
             zoom in 0.1..4.0f64,
         ) {
@@ -951,26 +982,44 @@ mod tests {
                 Point::from((x, y)),
                 Size::from((f64::from(size.0), f64::from(size.1))),
             );
+            let inner_radius = (f64::from(corner_radius) * scale.x * zoom) as f32;
             let area = shadow_area_for(inner, border_width);
             let (shadow, _) =
-                shadow_uniforms_precise(inner, border_width, area, scale, zoom, 14.0, 0.0);
+                shadow_uniforms_precise(inner, border_width, area, scale, zoom, 14.0, inner_radius);
             let hole = on_screen(uniform(&shadow, "u_window_rect"), area, scale, zoom);
+            // Radii compare in the x axis's px: both shaders lay a radius out
+            // in shader-logical units, which the x axis maps by these.
+            let hole_radius = uniform(&shadow, "u_corner_radius")[0]
+                * f64::from(drawn(area, scale, zoom).size.w)
+                / f64::from(area.size.w);
 
-            let ring = if border_width > 0 {
+            let (ring, ring_radius) = if border_width > 0 {
                 let (area, stroke) = border_area_for(inner, border_width, scale.x * zoom);
-                let (border, _) =
-                    border_uniforms_precise(inner, area, scale, zoom, 0.0, stroke, [0; 4], false);
+                let (border, _) = border_uniforms_precise(
+                    inner, area, scale, zoom, inner_radius, stroke, [0; 4], false,
+                );
                 let edges = on_screen(uniform(&border, "u_inner_rect"), area, scale, zoom);
                 // The stroke's px, the same on every side; the shader lays it
                 // out in the width's units on both axes.
-                let width = uniform(&border, "u_border_width")[0] * uniform(&border, "u_aa_scale")[0];
-                [edges[0] - width, edges[1] - width, edges[2] + width, edges[3] + width]
+                let px = uniform(&border, "u_aa_scale")[0];
+                let width = uniform(&border, "u_border_width")[0] * px;
+                (
+                    [edges[0] - width, edges[1] - width, edges[2] + width, edges[3] + width],
+                    uniform(&border, "u_outer_radius")[0] * px,
+                )
             } else {
                 let rect = ring_inner_rect(inner, scale, zoom);
-                [rect.loc.x, rect.loc.y, rect.loc.x + rect.size.w, rect.loc.y + rect.size.h]
-                    .map(f64::from)
+                (
+                    [rect.loc.x, rect.loc.y, rect.loc.x + rect.size.w, rect.loc.y + rect.size.h]
+                        .map(f64::from),
+                    f64::from(inner_radius),
+                )
             };
             proptest::prop_assume!(ring[2] > ring[0] && ring[3] > ring[1]);
+            proptest::prop_assert!(
+                (hole_radius - ring_radius).abs() < EDGE_SLACK,
+                "the hole's corner radius is {hole_radius} px, the ring's outer radius {ring_radius} px"
+            );
 
             for (edge, hole, ring) in ["left", "top", "right", "bottom"]
                 .into_iter()

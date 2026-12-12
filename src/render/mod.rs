@@ -796,8 +796,6 @@ pub fn compose_frame(
             || frame_chrome.shadow
             || frame_chrome.border_width > 0
         {
-            let bw = frame_chrome.border_width as f64;
-            let bar = chrome.bar() as f64;
             // A fullscreen entry parks the window on the output at the action,
             // long before the chrome has finished fading out, so through the
             // ramp coverage is judged on the rect it is growing out of — where
@@ -825,21 +823,7 @@ pub fn compose_frame(
                     (!is_pinned).then_some(view_camera),
                 ),
             };
-            // Far out the window and the camera that frames it each sit on the
-            // camera's float grid, a step or two off where flush would put
-            // them; in range four steps stay below the floor. A pin is placed
-            // in screen px and carries none of it.
-            let noise = frame_camera.map_or(0.0, |c| {
-                4.0 * scale * canvas::grid_step(c.x.abs().max(c.y.abs()))
-            });
-            let frame = Rectangle::new(
-                Point::from(((origin.x - bw) * scale, (origin.y - bar - bw) * scale)),
-                Size::from((
-                    (content.w as f64 + 2.0 * bw) * scale,
-                    (content.h as f64 + bar + 2.0 * bw) * scale,
-                )),
-            );
-            canvas::coverage(frame, usable, noise)
+            chrome.coverage(origin, content, scale, frame_camera, usable)
         } else {
             canvas::Coverage::None
         };
