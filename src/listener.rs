@@ -47,6 +47,9 @@ pub fn insert_listener<L: AsFd + 'static>(
 ) -> Result<(), calloop::Error> {
     let token = Rc::new(Cell::new(None));
     let own_token = token.clone();
+    // Weak: a strong handle inside one of the loop's own sources would keep the
+    // loop, and every source in it, alive after the loop is dropped.
+    let own_loop = handle.downgrade();
     let mut short = false;
     let source = Generic::new(listener, Interest::READ, Mode::Level);
     let registered = handle.insert_source(source, move |_, listener, state| {
@@ -63,7 +66,10 @@ pub fn insert_listener<L: AsFd + 'static>(
                     );
                     short = true;
                 }
-                Ok(rest(state, name, own_token.get()))
+                match (own_loop.upgrade(), own_token.get()) {
+                    (Some(handle), Some(token)) => Ok(rest(&handle, name, token)),
+                    _ => Ok(PostAction::Continue),
+                }
             }
             Err(e) => Err(e),
         }
@@ -73,22 +79,37 @@ pub fn insert_listener<L: AsFd + 'static>(
 }
 
 /// Stop polling the listener behind `token` and poll it again after
-/// [`ACCEPT_BACKOFF`].
-fn rest(state: &mut DriftWm, name: &'static str, token: Option<RegistrationToken>) -> PostAction {
-    let Some(token) = token else {
-        return PostAction::Continue;
-    };
+/// [`ACCEPT_BACKOFF`], retrying at that pace while registering it again fails.
+fn rest(
+    handle: &LoopHandle<'static, DriftWm>,
+    name: &'static str,
+    token: RegistrationToken,
+) -> PostAction {
+    let own_loop = handle.downgrade();
+    let mut failed = false;
     let retry = Timer::from_duration(ACCEPT_BACKOFF);
-    let rearm = state.loop_handle.insert_source(retry, move |_, _, state| {
-        if let Err(e) = state.loop_handle.enable(&token) {
-            tracing::error!("{name} listener: not re-enabled: {e}");
+    let rearm = handle.insert_source(retry, move |_, _, _| {
+        let Some(handle) = own_loop.upgrade() else {
+            return TimeoutAction::Drop;
+        };
+        match handle.enable(&token) {
+            Ok(()) => TimeoutAction::Drop,
+            // The epoll registration can fail for want of memory or of the
+            // user's epoll watches: giving up would leave the listener deaf.
+            Err(e) => {
+                if !failed {
+                    tracing::error!("{name} listener: not re-enabled ({e}), retrying");
+                    failed = true;
+                }
+                TimeoutAction::ToDuration(ACCEPT_BACKOFF)
+            }
         }
-        TimeoutAction::Drop
     });
     match rearm {
         Ok(_) => PostAction::Disable,
+        // calloop never fails a timer's insertion; were it to, spinning beats
+        // never listening again.
         Err(e) => {
-            // Better to spin than to stop listening for good.
             tracing::error!("{name} listener: no retry timer: {e}");
             PostAction::Continue
         }

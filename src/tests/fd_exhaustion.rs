@@ -147,6 +147,31 @@ fn an_ipc_listener_with_no_descriptor_to_accept_into_rests_and_serves_later() {
 }
 
 #[test]
+fn a_second_shortage_after_a_recovery_warns_and_recovers_again() {
+    on_own_fd_table(|| {
+        let temp = TempDir::new();
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let ipc = f.start_ipc(temp.path());
+        f.pump(2);
+
+        for shortage in ["first", "second"] {
+            let mut stream = connect(&ipc);
+            let (_, warnings) = through_a_shortage(&mut f);
+            assert_eq!(
+                warnings.lines().count(),
+                1,
+                "one warning for the {shortage} shortage: {warnings}"
+            );
+            assert!(
+                answered(&mut f, &mut stream),
+                "the connection queued in the {shortage} shortage is served"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_wayland_socket_with_no_descriptor_to_accept_into_keeps_the_session_and_serves_later() {
     on_own_fd_table(|| {
         let temp = TempDir::new();
