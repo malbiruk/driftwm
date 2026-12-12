@@ -395,3 +395,128 @@ def test_a_view_navigation_left_outside_stays_when_an_unrelated_window_closes(ri
     time.sleep(3)
 
     assert rig.camera() == pytest.approx(far, abs=1)
+
+
+def apart(rig, *second_args):
+    """Two foot windows far apart on a "windows" canvas: one near x = -200,
+    one near x = 3000, the second one focused with the view centred on it."""
+    first, second = rig.client("rig-a", *APP), rig.client("rig-b", *APP, *second_args)
+    rig.msg("move", "--id", first["id"], "--", -200, 0)
+    rig.msg("move", "--id", second["id"], "--", 3000, 0)
+    rig.settle(lambda: (rig.window(first["id"]), rig.window(second["id"])))
+    rig.msg("camera", "--", 3000, 0)
+    rig.settle(rig.state)
+    return first, second
+
+
+def assert_fills_the_screen(rig, wid, what):
+    """The window's frame is the output's whole view, and the view's centre
+    is the window's centre."""
+    state = rig.settle(rig.state, interval=0.3)
+    time.sleep(1.5)
+    state = rig.state()
+    window = next(w for w in state["windows"] if w["id"] == wid)
+    output = state["outputs"][0]
+    assert window["size"] == output["size"], (what, window["size"], output["size"])
+    assert window["position"] == pytest.approx(output["camera"], abs=1), (
+        what, window["position"], output["camera"])
+    assert state["camera"] == pytest.approx(output["camera"], abs=0.01)
+    return state
+
+
+@pytest.mark.config(WINDOWS)
+def test_fitting_the_right_most_window_of_a_wide_box_fills_the_screen_and_unfit_restores_it(rig):
+    first, second = apart(rig)
+    before = rig.window(second["id"])
+    assert before["is_focused"], "the second window is not focused"
+    assert rect(rig.state())[1] - rect(rig.state())[0] > SCREEN[0] + 1000, "the box is not wide"
+
+    rig.msg("action", "fit-window")
+
+    state = assert_fills_the_screen(rig, second["id"], "fit")
+    assert centre_in(tuple(state["camera"]), rect(state)), (state["camera"], rect(state))
+
+    rig.msg("action", "fit-window")
+
+    rig.settle(rig.state, interval=0.3)
+    time.sleep(1.5)
+    after = rig.window(second["id"])
+    assert (after["position"], after["size"]) == (before["position"], before["size"]), (before, after)
+
+
+@pytest.mark.config(WINDOWS)
+def test_the_clients_own_maximize_fills_the_screen_like_a_fit_and_restores(rig):
+    # A double click on a GTK header bar is the client's own maximize request;
+    # foot has no key for one.
+    first = rig.client("rig-a", *APP)
+    rig.spawn(["gtk4-demo"])
+    second = rig.wait_window(app_id="org.gtk.Demo4")
+    rig.msg("move", "--id", first["id"], "--", -200, 0)
+    rig.msg("move", "--id", second["id"], "--", 3000, 0)
+    rig.settle(lambda: (rig.window(first["id"]), rig.window(second["id"])))
+    rig.msg("camera", "--", 3000, 0)
+    rig.settle(rig.state)
+    before = rig.window(second["id"])
+    assert before["is_focused"], "the second window is not focused"
+
+    rig.inp(f"goto-window {second['id']} 0.5 0.03 , click left , sleep 0.1 , click left")
+
+    assert_fills_the_screen(rig, second["id"], "maximize")
+
+    rig.inp(f"goto-window {second['id']} 0.5 0.015 , click left , sleep 0.1 , click left")
+
+    rig.settle(rig.state, interval=0.3)
+    time.sleep(1.5)
+    after = rig.window(second["id"])
+    assert (after["position"], after["size"]) == (before["position"], before["size"]), (before, after)
+
+
+@pytest.mark.config(WINDOWS)
+def test_growing_the_right_most_window_with_the_view_at_the_right_wall_does_not_move_the_view(rig):
+    first, second = rig.wev(), rig.wev()
+    rig.msg("move", "--id", first.id, "--", -200, 0)
+    rig.msg("move", "--id", second.id, "--", 3000, 0)
+    rig.settle(lambda: (rig.window(first.id), rig.window(second.id)))
+    rig.msg("camera", "--", 3000, 0)
+    rig.settle(rig.state)
+    assert rig.window(second.id)["is_focused"], "the second window is not focused"
+    rig.inp("goto 100 100")
+    for _ in range(4):
+        rig.inp("pad-scroll -30 0 --flick --ms 150")
+        rig.settle(rig.camera, interval=0.3)
+    wall = rig.settle(rig.camera, interval=0.3)
+    bounds = windows_rect(rig)
+    assert wall[0] == pytest.approx(bounds[1], abs=1), f"the view is not at the wall: {wall}, {bounds}"
+    width = rig.window(second.id)["size"][0]
+
+    rig.msg("action", "grow-window", "right")
+
+    rig.settle(rig.state, interval=0.3)
+    time.sleep(1.5)
+    assert rig.window(second.id)["size"][0] > width, "the window did not grow"
+    assert rig.camera() == pytest.approx(wall, abs=1), (wall, rig.camera())
+
+
+@pytest.mark.config(FIXED)
+def test_fitting_a_window_near_the_right_border_fills_the_screen_inside_the_canvas_and_unfit_restores_it(rig):
+    window = rig.client("rig-a", *APP)
+    wid = window["id"]
+    bounds = rect(rig.state())
+    rig.msg("move", "--id", wid, "--", 5000, 0)
+    before = settled_window(rig, wid)
+    assert edges(before)[1] == pytest.approx(bounds[1], abs=1)
+    rig.msg("camera", "--", *before["position"])
+    rig.settle(rig.camera)
+
+    rig.msg("action", "fit-window")
+
+    state = assert_fills_the_screen(rig, wid, "fit")
+    assert inside(edges(rig.window(wid)), bounds), (edges(rig.window(wid)), bounds)
+    assert centre_in(tuple(state["camera"]), bounds), (state["camera"], bounds)
+
+    rig.msg("action", "fit-window")
+
+    rig.settle(rig.state, interval=0.3)
+    time.sleep(1.0)
+    after = rig.window(wid)
+    assert (after["position"], after["size"]) == (before["position"], before["size"]), (before, after)
