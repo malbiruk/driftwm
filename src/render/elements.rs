@@ -994,9 +994,11 @@ pub(super) fn clip_uniforms(
 ///   multiplies both against `aa_scale` for the AA band).
 /// - `output_scale` feeds `inner.geometry(scale)` at draw time to get the
 ///   element's pre-zoom physical rect in the same space as [`painted_rect`]
-///   of `geometry`, which is what the clip boundary follows.
-/// - `aa_scale` is `output_scale * zoom` — keeps the AA band ~1 output
-///   pixel wide regardless of canvas zoom.
+///   of `geometry`.
+/// - `zoom` rounds both rects onto the screen as they are drawn, which is
+///   what the clip boundary follows (see `clip_uniforms`), and with
+///   `output_scale` gives the shader's `aa_scale`, keeping the AA band ~1
+///   output pixel wide at any canvas zoom.
 pub struct RoundedCornerElement {
     inner: WaylandSurfaceRenderElement<GlesRenderer>,
     shader: GlesTexProgram,
@@ -1305,7 +1307,7 @@ mod tests {
 
     /// A window whose geometry sits `margin` inside its surface at `loc`, its
     /// client drawing `density` texels per logical px: the surface's pre-zoom
-    /// rect, its painted rect, and its buffer's size.
+    /// rect, its geometry, and its buffer's size.
     fn clipped_window(
         loc: Point<f64, Logical>,
         margin: i32,
@@ -1314,7 +1316,7 @@ mod tests {
         density: f64,
     ) -> (
         Rectangle<i32, Physical>,
-        Rectangle<i32, Physical>,
+        Rectangle<f64, Logical>,
         Size<i32, smithay::utils::Buffer>,
     ) {
         let margin = f64::from(margin);
@@ -1330,67 +1332,136 @@ mod tests {
             (surface.w * density).round() as i32,
             (surface.h * density).round() as i32,
         ));
-        (
-            surface_rect(loc, surface, scale),
-            painted_rect(geometry, scale),
-            texels,
+        (surface_rect(loc, surface, scale), geometry, texels)
+    }
+
+    /// Where the clip's edges land on screen, `[x0, y0, x1, y1]`, read back
+    /// from the matrix the shader gets for an element drawing its whole
+    /// buffer over `elem`, clipped to `geometry`.
+    fn clip_edges_on_screen(
+        elem: Rectangle<i32, Physical>,
+        geometry: Rectangle<f64, Logical>,
+        texels: Size<i32, smithay::utils::Buffer>,
+        scale: Scale<f64>,
+        zoom: f64,
+    ) -> [f64; 4] {
+        let src = Rectangle::from_size(texels.to_f64());
+        let painted = painted_rect(geometry, scale);
+        let m = clip_uniforms(elem, painted, zoom, src, texels, false).input_to_geo;
+        let drawn = PixelSnapRescaleElement::from_element(
+            StubElement {
+                id: Id::new(),
+                geometry: elem,
+                opaque: Vec::new(),
+            },
+            Point::from((0, 0)),
+            zoom,
         )
+        .geometry(scale);
+        // The whole buffer spans the drawn rect, so its UV is the fraction of
+        // the way across it.
+        let on_screen = |geo: f64, scale_uv: f32, offset: f32, at: i32, len: i32| {
+            f64::from(at) + (geo - f64::from(offset)) / f64::from(scale_uv) * f64::from(len)
+        };
+        let (x, y) = ((m[0], m[6]), (m[4], m[7]));
+        [
+            on_screen(0.0, x.0, x.1, drawn.loc.x, drawn.size.w),
+            on_screen(0.0, y.0, y.1, drawn.loc.y, drawn.size.h),
+            on_screen(1.0, x.0, x.1, drawn.loc.x, drawn.size.w),
+            on_screen(1.0, y.0, y.1, drawn.loc.y, drawn.size.h),
+        ]
     }
 
     /// f32 over the widest rect the sweep draws strays a few thousandths of a
     /// px, far under the half px a mis-rounded edge is off by.
     const EDGE_SLACK: f64 = 0.01;
 
+    /// Pre-zoom logical positions: whole and quarter px, which land on
+    /// rounding ties at many scales, and anything between.
+    fn position() -> impl proptest::strategy::Strategy<Value = f64> {
+        use proptest::strategy::Strategy;
+        proptest::prop_oneof![
+            (-100..100i32).prop_map(f64::from),
+            (-8000..8000i32).prop_map(|n| f64::from(n) / 4.0),
+            -2000.0..2000.0f64,
+        ]
+    }
+
     proptest::proptest! {
         /// The shader's clip puts the content's edges on screen where the
         /// border puts its inner edges, at any origin, size, scale and zoom.
         #[test]
         fn the_clip_edges_are_the_rings_inner_edges(
-            x in -2000.0..2000.0f64,
-            y in -2000.0..2000.0f64,
+            x in position(),
+            y in position(),
             margin in 0..40i32,
             size in (1..1200i32, 1..1200i32),
             scale_120 in 120..=360u32,
             zoom in 0.1..4.0f64,
         ) {
             let scale = Scale::from(f64::from(scale_120) / 120.0);
-            let (elem, painted, texels) =
+            let (elem, geometry, texels) =
                 clipped_window(Point::from((x, y)), margin, size, scale, scale.x);
-            let src = Rectangle::from_size(texels.to_f64());
-            let input_to_geo = clip_uniforms(elem, painted, zoom, src, texels, false).input_to_geo;
-
-            let drawn = PixelSnapRescaleElement::from_element(
-                StubElement {
-                    id: Id::new(),
-                    geometry: elem,
-                    opaque: Vec::new(),
-                },
-                Point::from((0, 0)),
-                zoom,
-            )
-            .geometry(scale);
-            // The border's inner rect, as `push_border_element` rounds it.
-            let ring = corner_round_rect(painted.to_f64(), Scale::from(zoom));
+            let clip = clip_edges_on_screen(elem, geometry, texels, scale, zoom);
+            let ring = super::super::shaders::ring_inner_rect(geometry, scale, zoom);
             proptest::prop_assume!(ring.size.w > 0 && ring.size.h > 0);
 
-            for (axis, scale_uv, offset, at, len, near, far) in [
-                ("x", input_to_geo[0], input_to_geo[6], drawn.loc.x, drawn.size.w,
-                    ring.loc.x, ring.loc.x + ring.size.w),
-                ("y", input_to_geo[4], input_to_geo[7], drawn.loc.y, drawn.size.h,
-                    ring.loc.y, ring.loc.y + ring.size.h),
+            for (edge, clip_edge, ring_edge) in [
+                ("left", clip[0], ring.loc.x),
+                ("top", clip[1], ring.loc.y),
+                ("right", clip[2], ring.loc.x + ring.size.w),
+                ("bottom", clip[3], ring.loc.y + ring.size.h),
             ] {
-                // The whole buffer spans the drawn rect, so its UV is the
-                // fraction of the way across it.
-                let on_screen = |geo: f64| {
-                    f64::from(at) + (geo - f64::from(offset)) / f64::from(scale_uv) * f64::from(len)
-                };
-                for (edge, geo, ring_edge) in [("near", 0.0, near), ("far", 1.0, far)] {
-                    let clip_edge = on_screen(geo);
-                    proptest::prop_assert!(
-                        (clip_edge - f64::from(ring_edge)).abs() < EDGE_SLACK,
-                        "{axis} {edge}: the clip edge is at {clip_edge}, the ring's at {ring_edge}"
-                    );
-                }
+                proptest::prop_assert!(
+                    (clip_edge - f64::from(ring_edge)).abs() < EDGE_SLACK,
+                    "{edge}: the clip edge is at {clip_edge}, the ring's at {ring_edge}"
+                );
+            }
+        }
+
+        /// Under a title bar, the bar's rows and the content's tile the ring's
+        /// inner rect, at any origin, size, scale, zoom and bar height.
+        #[test]
+        fn the_bar_and_the_clip_tile_the_rings_inner_rect(
+            x in position(),
+            y in position(),
+            size in (1..1200i32, 1..1200i32),
+            scale_120 in 120..=360u32,
+            zoom in 0.1..4.0f64,
+            bar_height in 1..60i32,
+        ) {
+            let scale = Scale::from(f64::from(scale_120) / 120.0);
+            let loc = Point::from((x, y));
+            let (elem, geometry, texels) = clipped_window(loc, 0, size, scale, scale.x);
+            let clip = clip_edges_on_screen(elem, geometry, texels, scale, zoom);
+            let inner = super::super::chrome::barred_inner(loc, Size::from(size), bar_height, scale);
+            let ring = super::super::shaders::ring_inner_rect(inner, scale, zoom);
+            let bar = corner_round_rect(
+                super::super::chrome::title_bar_dst(
+                    loc.to_physical_precise_round(scale),
+                    size.0,
+                    bar_height,
+                    scale,
+                )
+                .to_f64(),
+                Scale::from(zoom),
+            );
+            proptest::prop_assume!(ring.size.w > 0 && bar.size.w > 0);
+
+            let (ring_right, bar_right) = (ring.loc.x + ring.size.w, bar.loc.x + bar.size.w);
+            for (edge, at, meets) in [
+                ("bar top on the ring's", f64::from(bar.loc.y), ring.loc.y),
+                ("bar left on the ring's", f64::from(bar.loc.x), ring.loc.x),
+                ("bar right on the ring's", f64::from(bar_right), ring_right),
+                ("content top on the bar's bottom", clip[1], bar.loc.y + bar.size.h),
+                ("content left on the ring's", clip[0], ring.loc.x),
+                ("content right on the ring's", clip[2], ring_right),
+                ("content bottom on the ring's", clip[3], ring.loc.y + ring.size.h),
+            ] {
+                proptest::prop_assert!(
+                    (at - f64::from(meets)).abs() < EDGE_SLACK,
+                    "{edge}: {at} against {meets}"
+                );
             }
         }
 
@@ -1408,8 +1479,9 @@ mod tests {
         ) {
             let scale = Scale::from(f64::from(scale_120) / 120.0);
             let density = f64::from(density_120) / 120.0;
-            let (elem, painted, texels) =
+            let (elem, geometry, texels) =
                 clipped_window(Point::from((x, y)), margin, size, scale, density);
+            let painted = painted_rect(geometry, scale);
             let src = Rectangle::from_size(texels.to_f64());
             let bounds = clip_uniforms(elem, painted, 1.0, src, texels, false).sample_bounds;
 

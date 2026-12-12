@@ -271,7 +271,7 @@ pub(super) fn bake_border_element(
     let (border_area, border_w_phys) =
         border_area_for(inner_logical, border_width_logical, output_scale.x);
     let (uniforms, _key) = border_uniforms_precise(
-        painted_rect(inner_logical, output_scale),
+        inner_logical,
         border_area,
         output_scale,
         1.0,
@@ -427,9 +427,22 @@ pub fn compile_border_shader(renderer: &mut GlesRenderer) -> Option<GlesPixelPro
 /// anti-aliased arc.
 pub type BorderPhysKey = [i32; 11];
 
+/// The border's inner rect as drawn, post-zoom physical: where the ring's inner
+/// edges land for an `inner_logical` frame.
+pub(super) fn ring_inner_rect(
+    inner_logical: Rectangle<f64, Logical>,
+    output_scale: Scale<f64>,
+    zoom: f64,
+) -> Rectangle<i32, Physical> {
+    corner_round_rect(
+        painted_rect(inner_logical, output_scale).to_f64(),
+        Scale::from(zoom),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn border_uniforms_precise(
-    inner_pre_zoom: Rectangle<i32, Physical>,
+    inner_logical: Rectangle<f64, Logical>,
     border_area: Rectangle<i32, Logical>,
     output_scale: Scale<f64>,
     zoom: f64,
@@ -440,7 +453,7 @@ fn border_uniforms_precise(
 ) -> (Vec<Uniform<'static>>, BorderPhysKey) {
     let zoom_scale = Scale::from(zoom);
 
-    let inner_post = corner_round_rect(inner_pre_zoom.to_f64(), zoom_scale);
+    let inner_post = ring_inner_rect(inner_logical, output_scale, zoom);
     let border_pre: Rectangle<i32, Physical> = border_area.to_physical_precise_round(output_scale);
     let border_post: Rectangle<i32, Physical> =
         border_pre.to_f64().upscale(zoom_scale).to_i32_round();
@@ -542,11 +555,10 @@ pub(super) fn push_border_element(
     let (border_area, border_w_phys) =
         border_area_for(inner_logical, border_width_logical, output_scale.x * zoom);
 
-    let inner_pre_zoom = painted_rect(inner_logical, output_scale);
     let inner_r_phys = inner_radius_logical * output_scale.x as f32 * zoom as f32;
 
     let (fresh_uniforms, fresh_key) = border_uniforms_precise(
-        inner_pre_zoom,
+        inner_logical,
         border_area,
         output_scale,
         zoom,

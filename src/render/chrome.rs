@@ -154,16 +154,26 @@ fn snapped_bar(bar_height: i32, scale: Scale<f64>) -> (f64, f64) {
 }
 
 /// The rect a barred frame's border wraps: content of `size` at `loc`, plus the
-/// snapped bar band above it.
+/// snapped bar band above it. Its top rounds to the content's rounded top less
+/// the bar's px, where [`title_bar_dst`] places the bar, so the ring wraps the
+/// bar's px and the content's to the row.
 pub(super) fn barred_inner(
     loc: Point<f64, Logical>,
     size: Size<i32, Logical>,
     bar_height: i32,
     scale: Scale<f64>,
 ) -> Rectangle<f64, Logical> {
-    let (_, bar) = snapped_bar(bar_height, scale);
+    let (bar_px, bar) = snapped_bar(bar_height, scale);
+    let top_px = (loc.y * scale.y).round() - bar_px;
+    // Rounded on its own, the bar's logical top lands a px off wherever
+    // `loc.y * scale` sits on a tie. Only then is it replaced: the border and
+    // shadow areas round this logical top too, and keep their pixels elsewhere.
+    let mut top = loc.y - bar;
+    if (top * scale.y).round() != top_px {
+        top = top_px / scale.y;
+    }
     Rectangle::new(
-        (loc.x, loc.y - bar).into(),
+        (loc.x, top).into(),
         (size.w as f64, size.h as f64 + bar).into(),
     )
 }
@@ -230,6 +240,24 @@ pub(super) fn push_border_and_shadow(
     1
 }
 
+/// The pre-zoom physical rect the title bar paints: its band ending at the
+/// surface origin `loc_phys`, `width` wide.
+pub(super) fn title_bar_dst(
+    loc_phys: Point<i32, Physical>,
+    width: i32,
+    bar_height: i32,
+    scale: Scale<f64>,
+) -> Rectangle<i32, Physical> {
+    let (bar_h_phys, bar_h_logical) = snapped_bar(bar_height, scale);
+    Rectangle::new(
+        Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
+        painted_size(
+            Size::<f64, Logical>::from((width as f64, bar_h_logical)),
+            scale,
+        ),
+    )
+}
+
 /// Push the title bar rasterized in `buffer`, its band ending at the surface
 /// origin `loc_phys` and trimmed to `width` — the border's inner width, so it
 /// stops where the content does instead of covering the ring's inner stroke.
@@ -246,19 +274,10 @@ pub(super) fn push_title_bar(
     zoom: f64,
     animation: Option<WindowRenderAnimation>,
 ) {
-    let (bar_h_phys, bar_h_logical) = snapped_bar(bar_height, scale);
-    let bar_physical: Point<f64, Physical> =
-        Point::from((loc_phys.x as f64, loc_phys.y as f64 - bar_h_phys));
-    let bar_dst = Rectangle::new(
-        Point::from((loc_phys.x, loc_phys.y - bar_h_phys as i32)),
-        painted_size(
-            Size::<f64, Logical>::from((width as f64, bar_h_logical)),
-            scale,
-        ),
-    );
+    let bar_dst = title_bar_dst(loc_phys, width, bar_height, scale);
     let Ok(bar) = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
-        bar_physical,
+        bar_dst.loc.to_f64(),
         buffer,
         (alpha < 1.0).then_some(alpha as f32),
         None,

@@ -873,13 +873,18 @@ fn a_sliding_stand_in_body_meets_its_ring_and_bar_without_seams_off_the_grid() {
 /// A client window under a title bar, its content painted the bar's colour, at
 /// [`BODY_LOC`].
 fn titled_window(f: &mut Fixture) {
+    titled_window_at(f, BODY_LOC);
+}
+
+/// [`titled_window`] with its content's top-left at canvas `at`.
+fn titled_window_at(f: &mut Fixture, at: (i32, i32)) {
     let id = f.add_client();
     let size = (BODY_SIZE.0 as u16, BODY_SIZE.1 as u16);
     let bgra = [BAR_RGB[2], BAR_RGB[1], BAR_RGB[0], 0xFF];
     let pixels = super::render_pixels::solid_bgra(BODY_SIZE.0, BODY_SIZE.1, bgra, false);
     super::map_window_shm(f, id, "titled", size, BODY_SIZE, &pixels);
     let window = window_by_app_id(f, "titled").unwrap();
-    f.state().map_window(window, BODY_LOC, false);
+    f.state().map_window(window, at, false);
 }
 
 /// [`styled_toml`] with [`titled_window`] under a title bar.
@@ -977,6 +982,130 @@ fn a_moving_titled_window_meets_its_bar_and_ring_without_seams_off_the_grid() {
             );
         }
     }
+}
+
+/// Content tops, pre-zoom logical px below the output's top edge, where the
+/// bar's top rounded on its own parts by a px from the content's top rounded
+/// less the bar: on a 1.5x output f64 lands `(-7 - 38 / 1.5) * 1.5` a hair
+/// short of its tie, and between 0 and the bar's height the two ties round
+/// away from zero to opposite sides.
+const TOP_BELOW_ZERO: i32 = -7;
+const TOP_ABOVE_ZERO: i32 = 7;
+
+/// A barred frame whose content top sits at pre-zoom `top`, set up by `setup`
+/// at canvas `(100, top)` and seen from the canvas origin at `zoom` on a
+/// `scale` output: nothing shows between the body and the ring, and the ring
+/// below the body is as thick as at its sides. The top runs off the output, so
+/// only the bottom edge is judged.
+fn assert_barred_frame_meets_its_ring_below(
+    toml: &str,
+    setup: impl FnOnce(&mut Fixture),
+    scale: f64,
+    zoom: f64,
+) {
+    let _gl = gl::lock();
+    let Some(mut scene) = Scene::new(toml, SEAM_OUTPUT, scale, setup) else {
+        return;
+    };
+    scene.view((0.0, 0.0), zoom);
+    let frame = scene.frame();
+    assert_seamless_through_the_body(&frame);
+    let (x0, y0, x1, y1) = solid_bounds(&frame, BAR_RGB);
+    let row: Vec<_> = (0..frame.width())
+        .map(|x| px(&frame, x, y1 - (y1 - y0) / 4))
+        .collect();
+    let col: Vec<_> = (0..frame.height())
+        .map(|y| px(&frame, x0 + (x1 - x0) / 4, y))
+        .collect();
+    let (left, right) = ring_either_side(&row);
+    let (_, below) = ring_either_side(&col);
+    assert!(
+        left > 0 && right == left && below == left,
+        "the ring is {left} px left of the body, {right} right and {below} below"
+    );
+}
+
+fn assert_titled_window_meets_its_ring_below(top: i32, scale: f64, zoom: f64) {
+    assert_barred_frame_meets_its_ring_below(
+        &titled_toml(),
+        |f| titled_window_at(f, (100, top)),
+        scale,
+        zoom,
+    );
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_below_zero_meets_its_ring_at_100_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_BELOW_ZERO, 1.5, 1.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_below_zero_meets_its_ring_at_80_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_BELOW_ZERO, 1.5, 0.8);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_below_zero_meets_its_ring_at_150_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_BELOW_ZERO, 1.5, 1.5);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_below_zero_meets_its_ring_at_200_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_BELOW_ZERO, 1.5, 2.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_above_zero_meets_its_ring_at_100_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_ABOVE_ZERO, 1.5, 1.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_above_zero_meets_its_ring_at_80_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_ABOVE_ZERO, 1.5, 0.8);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_above_zero_meets_its_ring_at_150_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_ABOVE_ZERO, 1.5, 1.5);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_above_zero_meets_its_ring_at_200_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(TOP_ABOVE_ZERO, 1.5, 2.0);
+}
+
+/// At 1.75x the bar is 44 px and the f64 miss falls at -10.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_below_zero_meets_its_ring_at_100_percent_on_a_1_75x_output() {
+    assert_titled_window_meets_its_ring_below(-10, 1.75, 1.0);
+}
+
+/// A stand-in wears the same barred frame.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_topped_below_zero_meets_its_ring_at_100_percent_on_a_1_5x_output() {
+    assert_barred_frame_meets_its_ring_below(
+        &styled_toml(),
+        stand_in_at((100, TOP_BELOW_ZERO), BODY_SIZE),
+        1.5,
+        1.0,
+    );
+}
+
+/// Away from those tops the two roundings agree, so this holds before and after.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_titled_window_topped_on_a_whole_px_meets_its_ring_at_100_percent_on_a_1_5x_output() {
+    assert_titled_window_meets_its_ring_below(-8, 1.5, 1.0);
 }
 
 #[test]
