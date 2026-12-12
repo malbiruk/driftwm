@@ -4,6 +4,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 use smithay::utils::Point;
@@ -28,14 +29,9 @@ fn lines_ready(stream: &mut UnixStream) -> usize {
     count
 }
 
-/// A fixture with one subscriber that has drained its acknowledgement and
-/// initial snapshot, so any line it reads next was pushed by a state change.
-fn subscribed_fixture(socket_dir: &TempDir) -> (Fixture, UnixStream) {
-    let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    // The writer's camera baseline outlives the scenario by design.
-    f.skip_baseline_check();
-    let ipc = f.start_ipc(socket_dir.path());
+/// Connect a subscriber and drain its acknowledgement and initial snapshot, so
+/// any line it reads next was pushed afterwards.
+fn subscribe_and_drain(f: &mut Fixture, ipc: &Path) -> UnixStream {
     let mut subscriber = UnixStream::connect(ipc).expect("connect ipc socket");
     let mut line = serde_json::to_vec(&Request::Subscribe).unwrap();
     line.push(b'\n');
@@ -49,6 +45,18 @@ fn subscribed_fixture(socket_dir: &TempDir) -> (Fixture, UnixStream) {
         }
     }
     assert_eq!(drained, 2, "acknowledgement and initial snapshot");
+    subscriber
+}
+
+/// A fixture with one subscriber that has drained its acknowledgement and
+/// initial snapshot, so any line it reads next was pushed by a state change.
+fn subscribed_fixture(socket_dir: &TempDir) -> (Fixture, UnixStream) {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    // The writer's camera baseline outlives the scenario by design.
+    f.skip_baseline_check();
+    let ipc = f.start_ipc(socket_dir.path());
+    let subscriber = subscribe_and_drain(&mut f, &ipc);
     (f, subscriber)
 }
 
@@ -113,4 +121,24 @@ fn an_instance_with_no_state_directory_records_each_change_and_still_feeds_subsc
         Some(moved_to),
         "the writer must record the camera as written"
     );
+}
+
+/// A client that subscribes after the last broadcast, with nothing changed
+/// since, still gets the next broadcast: the repeat of an unchanged state is
+/// suppressed only between subscribers who already hold it.
+#[test]
+fn a_later_subscriber_gets_the_next_event_though_the_state_is_unchanged() {
+    let socket_dir = TempDir::new();
+    let (mut f, mut first) = subscribed_fixture(&socket_dir);
+    change_state_and_write(&mut f);
+    assert_eq!(
+        lines_ready(&mut first),
+        1,
+        "precondition: the change went out"
+    );
+
+    let mut second = subscribe_and_drain(&mut f, &socket_dir.path().join("ipc.sock"));
+    crate::ipc::broadcast_state_event(f.state());
+
+    assert_eq!(lines_ready(&mut second), 1);
 }

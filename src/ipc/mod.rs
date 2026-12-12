@@ -1542,6 +1542,9 @@ fn subscribe(stream: &UnixStream, state: &mut DriftWm) -> std::io::Result<()> {
             partial: Vec::new(),
             queued: None,
         });
+        // The dedupe hash may describe a broadcast made before this client
+        // (or with no subscriber at all): the next dirty tick must reach it.
+        state.ipc_last_event_hash = None;
     }
     Ok(())
 }
@@ -1560,7 +1563,8 @@ pub(crate) fn broadcast_state_event(state: &mut DriftWm) {
     bytes.push(b'\n');
     // A dirty tick that serializes to the same snapshot (e.g. the state-file
     // write failing persistently and retrying) carries no information — don't
-    // re-send it. New subscribers got the snapshot at subscribe time.
+    // re-send it. A new subscriber got the snapshot at subscribe time and resets
+    // the hash, so a repeat reaches it once.
     let digest = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
