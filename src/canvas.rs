@@ -502,18 +502,6 @@ impl CanvasBounds {
         ))
     }
 
-    /// [`inward`] for a point, such as the view's centre.
-    pub fn inward_point(
-        self,
-        cur: Point<f64, Logical>,
-        want: Point<f64, Logical>,
-    ) -> Point<f64, Logical> {
-        Point::from((
-            inward(self.left, self.right, cur.x, want.x),
-            inward(self.top, self.bottom, cur.y, want.y),
-        ))
-    }
-
     /// [`inward`] for a frame of `size`, given and returning its top-left.
     pub fn inward_frame(
         self,
@@ -2990,10 +2978,8 @@ mod tests {
                 edges(b),
                 [-4_499_999_999_999_999.0, -4.5e15, 4.5e15, 4.5e15]
             );
-            assert_eq!(
-                b.inward_point(pt(4.5e15 - 10.0, 0.0), pt(4.6e15, -4.6e15)),
-                pt(4.5e15, -4.5e15)
-            );
+            assert_eq!(inward(b.left, b.right, 4.5e15 - 10.0, 4.6e15), 4.5e15);
+            assert_eq!(inward(b.top, b.bottom, 0.0, -4.6e15), -4.5e15);
             assert_eq!(
                 b.inward_frame(
                     pt(4.5e15 - 5000.0, 0.0),
@@ -3007,14 +2993,12 @@ mod tests {
         #[test]
         fn a_point_stops_on_the_edge_and_one_outside_moves_only_inward() {
             let b = CanvasBounds::fixed(4000.0, 3000.0);
-            assert_eq!(
-                b.inward_point(pt(0.0, 0.0), pt(5000.0, -9000.0)),
-                pt(2000.0, -1500.0)
-            );
-            let outside = pt(3000.0, 0.0);
-            assert_eq!(b.inward_point(outside, pt(3500.0, 0.0)), outside);
-            assert_eq!(b.inward_point(outside, pt(2500.0, 0.0)), pt(2500.0, 0.0));
-            assert_eq!(b.inward_point(outside, pt(-5000.0, 0.0)), pt(-2000.0, 0.0));
+            assert_eq!(inward(b.left, b.right, 0.0, 5000.0), 2000.0);
+            assert_eq!(inward(b.top, b.bottom, 0.0, -9000.0), -1500.0);
+            let outside = 3000.0;
+            assert_eq!(inward(b.left, b.right, outside, 3500.0), outside);
+            assert_eq!(inward(b.left, b.right, outside, 2500.0), 2500.0);
+            assert_eq!(inward(b.left, b.right, outside, -5000.0), -2000.0);
         }
 
         #[test]

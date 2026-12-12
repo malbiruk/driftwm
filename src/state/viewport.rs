@@ -282,13 +282,13 @@ impl DriftWm {
     /// The canvas's rect, if it has one: what hand-driven camera motion keeps
     /// the view's centre on, where the line and the void are drawn, and what
     /// `msg state` reports.
-    pub(crate) fn canvas_rect(&self) -> Option<CanvasBounds> {
-        self.canvas_rect_connecting(None)
+    pub(crate) fn canvas_bounds(&self) -> Option<CanvasBounds> {
+        self.canvas_bounds_connecting(None)
     }
 
-    /// [`Self::canvas_rect`] with `connecting`, a monitor not in the registry
+    /// [`Self::canvas_bounds`] with `connecting`, a monitor not in the registry
     /// yet, counted at that full logical size by the box round the windows.
-    pub(crate) fn canvas_rect_connecting(
+    pub(crate) fn canvas_bounds_connecting(
         &self,
         connecting: Option<Size<i32, Logical>>,
     ) -> Option<CanvasBounds> {
@@ -322,7 +322,7 @@ impl DriftWm {
         want: Point<f64, Logical>,
         zoom: f64,
     ) -> Point<f64, Logical> {
-        let Some(rect) = self.canvas_rect() else {
+        let Some(rect) = self.canvas_bounds() else {
             return want;
         };
         let u = self.usable_center_screen_on(output);

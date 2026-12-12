@@ -303,7 +303,7 @@ impl DriftWm {
         {
             return;
         }
-        let step = if self.canvas_rect().is_some() {
+        let step = if self.canvas_bounds().is_some() {
             self.edge_pan_step_on(output, (camera, zoom), canvas_delta, anchor.is_some())
         } else {
             canvas_delta
@@ -382,7 +382,7 @@ impl DriftWm {
             return Point::from((0.0, 0.0));
         }
         let to = self.hand_camera_on(output, (camera, zoom), camera + delta, zoom);
-        let bounded = self.canvas_rect().is_some();
+        let bounded = self.canvas_bounds().is_some();
         self.user_moved_camera();
         // Far out the camera's float grid swallows part of the delta, so the
         // step taken is read back rather than assumed.

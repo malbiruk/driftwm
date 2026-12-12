@@ -140,3 +140,125 @@ fn a_subscription_event_carries_the_canvas() {
         json!({ "mode": "Fixed", "position": [0, 0], "size": [4000, 3000] })
     );
 }
+
+/// A subscriber that has read its acknowledgement and first snapshot, with the
+/// state writer's baseline caught up, so what it reads next a change pushed.
+fn subscribed(f: &mut Fixture, ipc: &Path) -> BufReader<UnixStream> {
+    let mut stream = UnixStream::connect(ipc).expect("connect ipc socket");
+    let mut request = serde_json::to_vec(&Request::Subscribe).unwrap();
+    request.push(b'\n');
+    stream.write_all(&request).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    let mut read = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while read < 2 {
+        f.pump(1);
+        match reader.read_line(&mut line) {
+            Ok(0) => panic!("the subscription closed"),
+            Ok(_) => {
+                read += 1;
+                line.clear();
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                assert!(Instant::now() < deadline, "no snapshot");
+            }
+            Err(e) => panic!("ipc read error: {e}"),
+        }
+    }
+    events_after_a_write(f, &mut reader);
+    reader
+}
+
+/// The events one pass of the state writer past its throttle pushes, parsed.
+fn events_after_a_write(f: &mut Fixture, reader: &mut BufReader<UnixStream>) -> Vec<Value> {
+    f.state().state_file.last_write = Instant::now() - Duration::from_secs(1);
+    f.state().write_state_file_if_dirty();
+    let mut events = Vec::new();
+    let mut line = String::new();
+    loop {
+        match reader.read_line(&mut line) {
+            Ok(0) => panic!("the subscription closed"),
+            Ok(_) => {
+                events.push(serde_json::from_str(std::mem::take(&mut line).trim_end()).unwrap())
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+            Err(e) => panic!("ipc read error: {e}"),
+        }
+    }
+    events
+}
+
+#[test]
+fn a_reload_that_changes_only_the_size_reaches_subscribers_and_one_that_changes_nothing_does_not() {
+    let temp = TempDir::new();
+    let toml = "[canvas]\nsize = [4000, 3000]\n";
+    let mut f = fixture(toml);
+    // The writer's camera baseline outlives the scenario by design.
+    f.skip_baseline_check();
+    let ipc = f.start_ipc(temp.path());
+    let mut subscriber = subscribed(&mut f, &ipc);
+
+    f.state().reload_config_from_contents(toml);
+    let unchanged = events_after_a_write(&mut f, &mut subscriber);
+    f.state()
+        .reload_config_from_contents("[canvas]\nsize = [5000, 3000]\n");
+    let resized = events_after_a_write(&mut f, &mut subscriber);
+
+    drop(subscriber);
+    f.pump(2);
+    assert!(unchanged.is_empty(), "{unchanged:?}");
+    assert_eq!(resized.len(), 1, "{resized:?}");
+    assert_eq!(resized[0]["State"]["canvas"]["size"], json!([5000, 3000]));
+}
+
+/// A bar's exclusive zone growing from 30 to 60 shrinks the minimum the box
+/// round home is grown to, with nothing else changing.
+#[test]
+fn under_the_windows_box_a_bar_changing_the_minimum_reaches_subscribers() {
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+    };
+    let temp = TempDir::new();
+    let mut f = fixture("[canvas]\nsize = \"windows\"\n");
+    f.skip_baseline_check();
+    let bar = f.add_client();
+    let created = f
+        .client(bar)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Top, "panel");
+    let surface = created.surface.clone();
+    let zone = |height: i32| super::client::LayerConfigureProps {
+        size: Some((1920, 30)),
+        anchor: Some(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        ),
+        exclusive_zone: Some(height),
+        ..Default::default()
+    };
+    created.set_configure_props(zone(30));
+    created.commit();
+    f.roundtrip(bar);
+    let layer = f.client(bar).layer(&surface);
+    layer.set_size(1920, 30);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(bar);
+    let ipc = f.start_ipc(temp.path());
+    let mut subscriber = subscribed(&mut f, &ipc);
+
+    let layer = f.client(bar).layer(&surface);
+    layer.set_configure_props(zone(60));
+    layer.commit();
+    f.double_roundtrip(bar);
+    let events = events_after_a_write(&mut f, &mut subscriber);
+
+    drop(subscriber);
+    f.pump(2);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["State"]["canvas"]["size"], json!([1920, 1020]));
+}

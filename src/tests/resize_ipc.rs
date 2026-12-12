@@ -461,7 +461,7 @@ fn a_set_clears_fit_and_fill_membership() {
 
     resize(&mut f, None, Some((600, 500))).unwrap();
 
-    assert_eq!(f.state().stage.fit_saved_size(&window), None);
+    assert_eq!(f.state().stage.fit_saved(&window), None);
     assert!(!f.state().stage.is_fill(&window));
     f.double_roundtrip(id);
     assert!(

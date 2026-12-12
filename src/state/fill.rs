@@ -102,7 +102,7 @@ impl DriftWm {
         // A window inside the canvas grows up to its border, flush with it: the
         // free rect is cut to the canvas after the inset that keeps it off the
         // view's edges.
-        let room = match self.fence_rect() {
+        let room = match self.fence_bounds() {
             Some(rect)
                 if self.frame_fits(
                     cur_loc,

@@ -71,7 +71,7 @@ fn close(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
 
 /// The canvas rect's edges: left, top, right, bottom.
 fn canvas(f: &mut Fixture) -> [f64; 4] {
-    let r = f.state().canvas_rect().expect("the windows' box");
+    let r = f.state().canvas_bounds().expect("the windows' box");
     [r.left, r.top, r.right, r.bottom]
 }
 
@@ -1240,4 +1240,117 @@ fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
         "grown 90 rightwards"
     );
     assert_eq!(canvas(&mut f)[2], 3490.0, "on the final frame");
+}
+
+/// A 3000x1000 window centred on the origin, the view's centre at x 1200,
+/// fitted and then unfitted under `toml`, its client answering a loop pass
+/// late each time: the view's centre and the window's frame after each.
+fn wide_window_fitted_then_unfitted(toml: &str) -> [([f64; 2], [f64; 4]); 2] {
+    let mut f = Fixture::with_config(config(toml));
+    let output = f.add_output(1, (1920, 1080));
+    let (id, surface, w) = window_at(&mut f, "w", (3000, 1000), (-1500, -500));
+    centre_on(&mut f, &output, (1200.0, 0.0), 1.0);
+    f.pump(1);
+    let s = StageWindow::Client(w.clone());
+    let mut seen = Vec::new();
+    for fit in [true, false] {
+        if fit {
+            f.state().fit_window(&w);
+            assert!(
+                f.state()
+                    .window_animations
+                    .pending_view_on(&output.name())
+                    .is_some(),
+                "{toml:?}: test setup: the fit parks its pan on the window's freeze"
+            );
+        } else {
+            f.state().unfit_window(&w);
+        }
+        f.pump(2);
+        answer(&mut f, id, &surface);
+        // A window-animation tick hands the parked pan back.
+        super::tick_until_settled(&mut f);
+        come_to_rest(&mut f, &output);
+        let centre = f.state().viewport_center_canvas();
+        seen.push(([centre.x, centre.y], frame(&mut f, &s)));
+    }
+    [seen[0], seen[1]]
+}
+
+#[test]
+fn a_fit_that_shrinks_the_box_lands_the_view_on_the_window_and_unfits_as_with_no_size() {
+    let [fitted, unfitted] = wide_window_fitted_then_unfitted(WINDOWS);
+    let [free_fitted, free_unfitted] = wide_window_fitted_then_unfitted("");
+
+    let [left, top, right, bottom] = fitted.1;
+    assert!(right - left < 3000.0, "test setup: fitted, {fitted:?}");
+    let centre = [(left + right) / 2.0, (top + bottom) / 2.0];
+    assert!(
+        (fitted.0[0] - centre[0]).abs() < 1e-6 && (fitted.0[1] - centre[1]).abs() < 1e-6,
+        "on the fitted window: {fitted:?}"
+    );
+    assert_eq!(fitted, free_fitted, "the fit as with no size");
+    assert_eq!(unfitted, free_unfitted, "the unfit as with no size");
+}
+
+/// `b` on the right, the view on it, Alt+right-dragged 20 px out at its right
+/// edge, its client answering; then a fit and the release in the order
+/// `fit_first` says, with nothing drawn for either until two loop passes have
+/// gone by, after which the client draws the fit. Returns the view's centre
+/// and `b`'s fitted frame.
+fn fit_around_a_resize_release(fit_first: bool) -> ([f64; 2], [f64; 4]) {
+    let (mut f, output) = fixture("");
+    let (id, surface, b) = a_and_b_on_b(&mut f, &output);
+    let sb = StageWindow::Client(b);
+    let mouse = FakeDevice::mouse();
+    step_answered_late(&mut f, (id, &surface), &sb, 2, |f| {
+        key_press(f, KEY_LEFTALT);
+        pointer_to_screen(f, &mouse, pt(1110.0, 540.0));
+        press(f, &mouse, driftwm::config::BTN_RIGHT);
+    });
+    step_answered_late(&mut f, (id, &surface), &sb, 2, |f| {
+        pointer_to_screen(f, &mouse, pt(1130.0, 540.0));
+    });
+    assert_eq!(frame(&mut f, &sb)[2], 3420.0, "test setup: the drag drew");
+    let fit = |f: &mut Fixture| {
+        f.state()
+            .execute_action(&driftwm::config::Action::FitWindow);
+    };
+    let let_go = |f: &mut Fixture| {
+        release(f, &mouse, driftwm::config::BTN_RIGHT);
+        key_release(f, KEY_LEFTALT);
+    };
+    if fit_first {
+        fit(&mut f);
+        let_go(&mut f);
+    } else {
+        let_go(&mut f);
+        f.pump(1);
+        fit(&mut f);
+    }
+    f.pump(2);
+    answer(&mut f, id, &surface);
+    super::tick_until_settled(&mut f);
+    come_to_rest(&mut f, &output);
+    let centre = f.state().viewport_center_canvas();
+    ([centre.x, centre.y], frame(&mut f, &sb))
+}
+
+fn assert_on_the_fitted_window((centre, [left, top, right, bottom]): ([f64; 2], [f64; 4])) {
+    assert_eq!(right - left, 1920.0, "test setup: fitted");
+    assert_eq!(
+        centre,
+        [(left + right) / 2.0, (top + bottom) / 2.0],
+        "on the fitted window"
+    );
+}
+
+#[test]
+fn a_fit_during_a_resize_grab_lands_the_view_on_the_fitted_window() {
+    assert_on_the_fitted_window(fit_around_a_resize_release(true));
+}
+
+#[test]
+fn a_fit_before_the_resizes_last_commit_lands_the_view_on_the_fitted_window() {
+    assert_on_the_fitted_window(fit_around_a_resize_release(false));
 }

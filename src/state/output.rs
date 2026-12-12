@@ -65,7 +65,7 @@ impl DriftWm {
     /// First output whose viewport shows the canvas point. Callers that have a
     /// preferred output (the pointer's, say) should test it with
     /// `output_shows_canvas_point` first: viewports overlap by default — every
-    /// output starts centered on the canvas origin — so the first match is
+    /// output starts centered on `[navigation] home` — so the first match is
     /// registration order, not proximity.
     pub fn output_showing_canvas_point(&self, point: Point<f64, Logical>) -> Option<Output> {
         self.space
@@ -171,7 +171,7 @@ impl DriftWm {
         // or on the canvas point nearest it so a fresh monitor does not open
         // on the void.
         let logical = output_logical_size(output);
-        let home = match self.canvas_rect_connecting(Some(logical)) {
+        let home = match self.canvas_bounds_connecting(Some(logical)) {
             Some(rect) => rect.nearest_inside(self.config.home),
             None => self.config.home,
         };

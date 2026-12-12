@@ -53,7 +53,7 @@ impl XdgShellHandler for DriftWm {
                     cam.y + geo.size.h as f64 / (2.0 * z),
                 )))
             })
-            .unwrap_or_else(|| driftwm::canvas::CanvasLoc::truncated(self.config.home));
+            .unwrap_or_else(|| driftwm::canvas::CanvasLoc::rounded(self.config.home));
 
         // Snapshot the focus anchor so `auto_placement_pos` can anchor a new
         // window beside it once mapping steals focus; see `focused_anchor_element`.

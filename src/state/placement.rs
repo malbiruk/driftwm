@@ -204,7 +204,7 @@ impl DriftWm {
     /// [`Self::place_adjacent_to`] for `window`, which already has a place on
     /// the canvas: outside the canvas it takes any slot, as with no fence, or
     /// beside a cluster out there it would find none.
-    pub(crate) fn replace_adjacent_to(
+    pub(crate) fn reflow_adjacent_to(
         &self,
         anchor: &StageWindow,
         window: &Window,
@@ -430,7 +430,7 @@ impl DriftWm {
             if !dominated {
                 break pos;
             }
-            if self.fence_rect().is_some() {
+            if self.fence_bounds().is_some() {
                 heading = self.turn_at_fence(pos, heading, frame);
                 if walked.contains(&(pos, heading)) {
                     break pos;

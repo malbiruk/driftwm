@@ -1317,7 +1317,7 @@ fn under_the_windows_box_a_canvas_screenshot_has_the_void_from_the_box() {
     };
     colored_window_at(&mut f, "w", [0, 0, 255, 255], (-50, -20));
     assert_eq!(
-        f.state().canvas_rect().map(|r| r.right),
+        f.state().canvas_bounds().map(|r| r.right),
         Some(400.0),
         "test setup"
     );

@@ -23,9 +23,9 @@ use crate::input::gestures::GestureState;
 #[derive(Debug, Default)]
 pub struct CanvasBoxes {
     drawn: Option<CanvasBounds>,
-    /// The box a view outside of is left alone. While a move or resize grab is
-    /// live it only grows, so at the release it holds the box from before the
-    /// drag and everywhere the drag took it.
+    /// The box a view outside of is left alone. While a move or resize grab or
+    /// a pinch is live it only grows, so at the release it holds the box from
+    /// before and everywhere the hand took it.
     settled: Option<CanvasBounds>,
     /// The minimum the connected monitors last gave, kept while none is.
     last_min: Option<Size<i32, Logical>>,
@@ -51,7 +51,7 @@ impl DriftWm {
                     && !self.awaiting_placement(e.window)
             })
             .map(|e| {
-                let frame = frame_of(self.element_chrome(e.window), placed_size(e.window));
+                let frame = frame_of(self.element_chrome(e.window), self.placed_size(e.window));
                 Rectangle::new(e.position.to_f64() + frame.loc, frame.size)
             });
         let min = self
@@ -79,8 +79,8 @@ impl DriftWm {
     /// Run after every event-loop dispatch, before the render. A changed box
     /// redraws every output: a commit dirties only the outputs showing its
     /// window, and the border may show anywhere. A box that shrank from under
-    /// a view flies the view back onto it, but not while a hand is still
-    /// dragging, and never a view that was outside before.
+    /// a view flies the view back onto it, but not while a hand still drags
+    /// or pinches, and never a view that was outside before.
     pub fn keep_up_canvas_box(&mut self) {
         if !matches!(self.config.canvas_size, CanvasSize::Windows) {
             return;
@@ -126,7 +126,9 @@ impl DriftWm {
     /// `new`'s nearest point at the zoom it lands at. A fullscreen output shows
     /// no canvas, and a placeholder is shown nowhere. A centre within half a
     /// screen pixel of a box counts as held: read back off a camera at a wall,
-    /// it comes out a hair either side of the edge.
+    /// it comes out a hair either side of the edge. A view parked to land when
+    /// a window's freeze lets go is judged where it lands: a flight armed now
+    /// would cancel it then.
     fn fly_onto_box(&mut self, old: CanvasBounds, new: CanvasBounds) {
         let outputs: Vec<Output> = self
             .space
@@ -137,7 +139,11 @@ impl DriftWm {
             .cloned()
             .collect();
         for output in outputs {
-            let (camera, zoom) = self.landing_view_on(&output);
+            let parked = self
+                .window_animations
+                .pending_view_on(&output.name())
+                .map(|view| (view.camera, view.zoom));
+            let (camera, zoom) = parked.unwrap_or_else(|| self.landing_view_on(&output));
             let u = self.usable_center_screen_on(&output);
             let centre = camera + u.downscale(zoom);
             let held = |rect: CanvasBounds| {
@@ -159,33 +165,35 @@ impl DriftWm {
         self.canvas_boxes.drawn = current;
         self.canvas_boxes.settled = current;
     }
-}
 
-/// The size `element`'s stage position was written for. A fit, a step resize
-/// or an exit writes the position at once and asks the client for the size, so
-/// until the client has committed after acking that size, the size asked for;
-/// then what it committed, which a terminal rounds down to whole cells. Pending
-/// configures cannot tell: smithay drops one at the ack, and a toolkit acks on
-/// receipt and draws on its next frame.
-fn placed_size(element: &StageWindow) -> Size<i32, Logical> {
-    let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?))) else {
-        return element.size();
-    };
-    // A resize grab moves the window only as each size is committed.
-    let resize_grab = with_states(toplevel.wl_surface(), |states| {
-        states
-            .data_map
-            .get::<RefCell<ResizeState>>()
-            .is_some_and(|state| !matches!(*state.borrow(), ResizeState::Idle))
-    });
-    if resize_grab {
-        return window.geometry().size;
-    }
-    let asked = super::configured_window_size(window);
-    let answered = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
-    if answered == Some(asked) {
-        window.geometry().size
-    } else {
-        asked
+    /// The size `element`'s stage position was written for. A fit, a step
+    /// resize or an exit writes the position at once and asks the client for
+    /// the size, so until the client has committed after acking that size, the
+    /// size asked for; then what it committed, which a terminal rounds down to
+    /// whole cells. Pending configures cannot tell: smithay drops one at the
+    /// ack, and a toolkit acks on receipt and draws on its next frame.
+    fn placed_size(&self, element: &StageWindow) -> Size<i32, Logical> {
+        let Some((window, toplevel)) = element.client().and_then(|w| Some((w, w.toplevel()?)))
+        else {
+            return element.size();
+        };
+        // A resize grab moves the window only as each size is committed, unless
+        // a placement owns the size, as at its commit.
+        let resize_grab = with_states(toplevel.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<RefCell<ResizeState>>()
+                .is_some_and(|state| !matches!(*state.borrow(), ResizeState::Idle))
+        });
+        if resize_grab && !self.placement_owns_size(window) {
+            return window.geometry().size;
+        }
+        let asked = super::configured_window_size(window);
+        let answered = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
+        if answered == Some(asked) {
+            window.geometry().size
+        } else {
+            asked
+        }
     }
 }

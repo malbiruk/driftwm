@@ -34,7 +34,8 @@ an app and then acts on its window should retry until the window appears.
 
 Add `--json` to print the raw JSON reply. The default output is a human-readable
 rendering for a terminal, not a stable format — parse `--json`, or the
-[state file](#state-file), in scripts.
+[state file](#state-file), in scripts. The canvas is in `msg state` and its
+events, not in the state file.
 
 ### Coordinates
 
@@ -272,7 +273,8 @@ the window's frame stops at the border.
 `canvas` is the configured [`[canvas] size`](config.md#canvas): `mode` is
 `"Infinite"`, `"Fixed"` or `"Windows"`. A fixed canvas, and the box round the
 windows, also carry `position` (the center, Y-up) and `size`, in the same
-convention as a window's; an infinite canvas has neither.
+convention as a window's; an infinite canvas has neither. A compositor older
+than this key omits it — treat missing as `"Infinite"`.
 
 The `windows` array is the same shape driftwm writes to its [state file](#state-file),
 focused window first — but only while something is focused; with nothing focused
@@ -319,7 +321,7 @@ A `subscribe` connection doesn't get `Ok`/`Err` replies after the initial ack;
 it gets one-way **event** lines:
 
 ```json
-{"State":{"camera":[-960.0,-600.0],"zoom":1.0,"layout":"English (US)","layout_short":"us","windows":[...],"outputs":[...]}}
+{"State":{"camera":[-960.0,-600.0],"zoom":1.0,"canvas":{"mode":"Infinite"},"layout":"English (US)","layout_short":"us","windows":[...],"outputs":[...]}}
 ```
 
 The `State` payload is identical to the `state` reply's, `canvas` included, so

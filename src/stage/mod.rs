@@ -591,13 +591,6 @@ impl<W: StageElement> Stage<W> {
         self.entry(window).and_then(|e| e.fit_saved)
     }
 
-    pub fn fit_saved_size<Q>(&self, window: &Q) -> Option<Size<i32, Logical>>
-    where
-        W: PartialEq<Q>,
-    {
-        self.fit_saved(window).map(|saved| saved.size)
-    }
-
     /// Forget how far the fit moved `window`, keeping the rest of its fit
     /// record: a window told where to go has no earlier place to return to.
     pub fn drop_fit_shift<Q>(&mut self, window: &Q)

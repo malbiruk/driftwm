@@ -585,6 +585,19 @@ impl WindowAnimations {
         }
     }
 
+    /// The view move parked for `output`, if any.
+    pub fn pending_view_on(&self, output: &str) -> Option<&PendingView> {
+        self.animations
+            .values()
+            .find_map(|animation| match &animation.kind {
+                AnimationKind::Geometry {
+                    pending_view: Some(view),
+                    ..
+                } if view.output == output => Some(view),
+                _ => None,
+            })
+    }
+
     /// Take the view move parked on `id`, if any.
     pub fn take_pending_view(&mut self, id: ElementId) -> Option<PendingView> {
         match self.animations.get_mut(&id) {

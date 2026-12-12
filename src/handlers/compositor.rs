@@ -747,10 +747,7 @@ impl DriftWm {
         // recenter is how the three exits record having configured a different
         // size. The map itself stays unconditional — it doubles as the resize's
         // z-raise.
-        let placement_owns_size = self.stage.is_fill(window)
-            || self.stage.is_fit(window)
-            || self.is_window_fullscreen(window)
-            || self.pending_recenter.contains_key(&surface.id());
+        let placement_owns_size = self.placement_owns_size(window);
 
         if initial_screen_pos.is_some() {
             // Pinned: top/left-edge resize moves `screen_pos` so the opposite
@@ -991,7 +988,7 @@ impl DriftWm {
 
         let content_size = window.geometry().size;
         let chrome = self.element_chrome(window);
-        let Some(new_loc) = self.replace_adjacent_to(&anchor, window, content_size, chrome) else {
+        let Some(new_loc) = self.reflow_adjacent_to(&anchor, window, content_size, chrome) else {
             return;
         };
         if self.stage.position_of(window) == Some(new_loc) {

@@ -192,7 +192,8 @@
 # pan_step = 100.0            # screen px per pan-viewport step
 # # The canvas point (Y-up) home-toggle goes to. A monitor with no saved view
 # # starts centered on it, or on the nearest point inside a sized canvas that
-# # leaves home out.
+# # leaves home out. A home outside a fixed [canvas] size is reported as a
+# # config warning.
 # home = [0, 0]
 # # Canvas points (Y-up) focus-nearest and center-nearest can land on with no
 # # window there.
@@ -239,13 +240,15 @@
 # #                     `msg move`, `msg resize` and new windows. A window
 # #                     rule's position is used as written, and an app may
 # #                     grow its own window past the border. A window already
-# #                     outside is not pulled in: it moves inward freely and
-# #                     never farther out.
+# #                     outside is not pulled in: it moves and resizes inward
+# #                     freely and never farther out. A frame larger than the
+# #                     canvas keeps its top-left corner inside.
 # #   "windows"       — the box round the windows on the canvas (widgets
 # #                     aside), or round home with none, never smaller than
 # #                     the largest monitor's usable area. It holds no window
-# #                     back: it follows them, and a view it leaves outside
-# #                     flies back onto it.
+# #                     back: it follows them. A view the box shrinks away
+# #                     from flies back onto it once no drag or pinch holds
+# #                     it; a view navigation took outside stays.
 # size = "infinite"
 
 # void = true                 # black beyond the border; false = the

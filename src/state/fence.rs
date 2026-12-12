@@ -1,7 +1,8 @@
 //! The fence: under a fixed canvas size, a window's frame (content, border and
 //! server-side title bar) stays inside the canvas through every move a hand
-//! drives and every placement of a new window. Something already outside may
-//! come in but never goes farther out, and nothing moves it by itself.
+//! drives and every placement of a new window but a window rule's `position`
+//! and a dialog whose parent is not wholly inside. Something already outside
+//! may come in but never goes farther out, and nothing moves it by itself.
 
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -35,7 +36,7 @@ fn inward_loc(
 impl DriftWm {
     /// The rect the fence holds frames to. Only a fixed size has one: the box
     /// round the windows follows them instead.
-    pub(crate) fn fence_rect(&self) -> Option<CanvasBounds> {
+    pub(crate) fn fence_bounds(&self) -> Option<CanvasBounds> {
         match self.config.canvas_size {
             CanvasSize::Fixed(rect) => Some(rect),
             CanvasSize::Infinite | CanvasSize::Windows => None,
@@ -49,7 +50,7 @@ impl DriftWm {
         want: CanvasLoc,
         frame: Rectangle<f64, Logical>,
     ) -> CanvasLoc {
-        match self.fence_rect() {
+        match self.fence_bounds() {
             Some(rect) => inward_loc(rect, cur.to_f64() + frame.loc, want, frame),
             None => want,
         }
@@ -58,14 +59,15 @@ impl DriftWm {
     /// Where a new window of `frame` placed at `want` lands: held inside, and
     /// the top-left kept when the frame is larger than the canvas.
     pub(crate) fn fenced_new(&self, want: CanvasLoc, frame: Rectangle<f64, Logical>) -> CanvasLoc {
-        match self.fence_rect() {
+        match self.fence_bounds() {
             Some(rect) => inward_loc(rect, Point::from((rect.left, rect.top)), want, frame),
             None => want,
         }
     }
 
-    /// Whether `frame` at content top-left `loc` lies inside the fence; always
-    /// true with no fence.
+    /// Whether `frame` at content top-left `loc` lies inside the fence, or, on
+    /// an axis where it is larger than the canvas, starts at the canvas's edge;
+    /// always true with no fence.
     pub(crate) fn frame_fits(&self, loc: CanvasLoc, frame: Rectangle<f64, Logical>) -> bool {
         self.fenced_new(loc, frame) == loc
     }
@@ -110,7 +112,7 @@ impl DriftWm {
         want: CanvasLoc,
     ) -> CanvasLoc {
         let Some(cur) = self
-            .fence_rect()
+            .fence_bounds()
             .and_then(|_| self.stage.position_of(primary))
         else {
             return want;
@@ -136,7 +138,7 @@ impl DriftWm {
         size: Size<i32, Logical>,
         loc: CanvasLoc,
     ) -> (Size<i32, Logical>, CanvasLoc) {
-        let (Some(rect), Some(cur)) = (self.fence_rect(), self.stage.position_of(element)) else {
+        let (Some(rect), Some(cur)) = (self.fence_bounds(), self.stage.position_of(element)) else {
             return (size, loc);
         };
         let chrome = self.element_chrome(element);
@@ -183,7 +185,7 @@ impl DriftWm {
     /// hand drives moves the whole cluster or none of it: cutting single
     /// members at the fence would leave nothing to undo them by.
     pub(crate) fn cluster_push_fits(&self, window: &Window, from: SnapRect, to: SnapRect) -> bool {
-        let Some(rect) = self.fence_rect() else {
+        let Some(rect) = self.fence_bounds() else {
             return true;
         };
         let mut layout = self.all_windows_with_snap_rects();

@@ -596,7 +596,7 @@ impl ResizeGrab {
     /// a locked ratio moves an edge too, so a cut is bent back onto the ratio by
     /// shrinking the other axis. A minimum size wins over the fence.
     fn fence_edges(&self, data: &DriftWm, element: &StageWindow, w: i32, h: i32) -> (i32, i32) {
-        let Some(rect) = data.fence_rect() else {
+        let Some(rect) = data.fence_bounds() else {
             return (w, h);
         };
         let Chrome { bar, border } = data.element_chrome(element);
@@ -606,18 +606,31 @@ impl ResizeGrab {
         let last = self.last_window_size.to_f64();
         let (w, h) = (f64::from(w), f64::from(h));
         let fenced_w = if has_left(self.edges) {
-            let right = loc.x() + initial.w - border;
-            right - canvas::inward(rect.left, rect.right, right - last.w, right - w)
+            let right_anchor = loc.x() + initial.w - border;
+            right_anchor
+                - canvas::inward(
+                    rect.left,
+                    rect.right,
+                    right_anchor - last.w,
+                    right_anchor - w,
+                )
         } else {
-            let left = loc.x() + border;
-            canvas::inward(rect.left, rect.right, left + last.w, left + w) - left
+            let left_anchor = loc.x() + border;
+            canvas::inward(rect.left, rect.right, left_anchor + last.w, left_anchor + w)
+                - left_anchor
         };
         let fenced_h = if has_top(self.edges) {
-            let bottom = loc.y() + initial.h - bar - border;
-            bottom - canvas::inward(rect.top, rect.bottom, bottom - last.h, bottom - h)
+            let bottom_anchor = loc.y() + initial.h - bar - border;
+            bottom_anchor
+                - canvas::inward(
+                    rect.top,
+                    rect.bottom,
+                    bottom_anchor - last.h,
+                    bottom_anchor - h,
+                )
         } else {
-            let top = loc.y() + border;
-            canvas::inward(rect.top, rect.bottom, top + last.h, top + h) - top
+            let top_anchor = loc.y() + border;
+            canvas::inward(rect.top, rect.bottom, top_anchor + last.h, top_anchor + h) - top_anchor
         };
         let (mut fw, mut fh) = (fenced_w as i32, fenced_h as i32);
         if (fenced_w, fenced_h) == (w, h) {
@@ -642,7 +655,7 @@ impl ResizeGrab {
     /// An axis that still overshoots after the tries keeps the size last given
     /// on that axis alone: the other one follows the pointer.
     fn fence_cascade(&self, data: &DriftWm, w: i32, h: i32) -> (i32, i32) {
-        if data.fence_rect().is_none() || self.cluster_resize.members.is_empty() {
+        if data.fence_bounds().is_none() || self.cluster_resize.members.is_empty() {
             return (w, h);
         }
         let (mut w, mut h) = (w, h);
@@ -667,7 +680,7 @@ impl ResizeGrab {
     /// `w` x `h` would end past where the fence lets them go.
     fn cascade_overshoot(&self, data: &DriftWm, w: i32, h: i32) -> Point<f64, Logical> {
         let mut over = Point::<f64, Logical>::default();
-        let Some(rect) = data.fence_rect() else {
+        let Some(rect) = data.fence_bounds() else {
             return over;
         };
         let (shifts, _) = self.cluster_resize.resolve_shifts(

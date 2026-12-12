@@ -562,13 +562,13 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     }
 }
 
-fn canvas_info(state: &DriftWm) -> CanvasInfo {
+pub(crate) fn canvas_info(state: &DriftWm) -> CanvasInfo {
     let mode = match state.config.canvas_size {
         CanvasSize::Infinite => CanvasMode::Infinite,
         CanvasSize::Fixed(_) => CanvasMode::Fixed,
         CanvasSize::Windows => CanvasMode::Windows,
     };
-    let rule = state.canvas_rect().map(|rect| rect.to_rule());
+    let rule = state.canvas_bounds().map(|rect| rect.to_rule());
     CanvasInfo {
         mode,
         position: rule.map(|(position, _)| position),

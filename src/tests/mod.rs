@@ -813,7 +813,7 @@ fn assert_resize_entered(
     use std::cell::RefCell;
 
     assert_eq!(
-        f.state().stage.fit_saved_size(window),
+        f.state().stage.fit_saved(window),
         None,
         "the resize entry took the window out of fit"
     );

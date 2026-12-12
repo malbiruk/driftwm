@@ -25,7 +25,7 @@ pub(super) fn build_canvas_edge_elements(
     camera: Point<f64, Logical>,
     zoom: f64,
 ) -> (Vec<OutputRenderElements>, Vec<OutputRenderElements>) {
-    let Some(rect) = state.canvas_rect() else {
+    let Some(rect) = state.canvas_bounds() else {
         return (Vec::new(), Vec::new());
     };
     let Some(mode) = output.current_mode() else {
@@ -77,7 +77,7 @@ pub(super) fn capture_void_elements(
     dpi: f64,
     size: Size<i32, Physical>,
 ) -> Vec<OutputRenderElements> {
-    let Some(rect) = state.canvas_rect().filter(|_| state.config.canvas_void) else {
+    let Some(rect) = state.canvas_bounds().filter(|_| state.config.canvas_void) else {
         return Vec::new();
     };
     let edge = |x: f64, origin: f64| ((x - origin) * dpi).round();

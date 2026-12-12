@@ -170,6 +170,19 @@ impl DriftWm {
         }
     }
 
+    /// Whether a placement that sets `window`'s size as well as its position
+    /// owns it: a fill, a fit, fullscreen, or an exit owing its recenter. Each
+    /// lands after a resize grab started, which clears fit and fill at entry,
+    /// and the grab's commit-time move stands back for it.
+    pub(crate) fn placement_owns_size(&self, window: &Window) -> bool {
+        self.stage.is_fill(window)
+            || self.stage.is_fit(window)
+            || self.is_window_fullscreen(window)
+            || window
+                .wl_surface()
+                .is_some_and(|surface| self.pending_recenter.contains_key(&surface.id()))
+    }
+
     /// Enter a client-side resize: drop fit/fill membership, seed the
     /// `ResizeState` that `handle_resize_commit` repositions from, and put the
     /// toplevel into `Resizing` without `Maximized`.
