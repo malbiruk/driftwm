@@ -31,7 +31,12 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
   wiring, configure sequences as the client sees them, crash paths, focus
   timing. Start reading at `src/tests/window_opening.rs` — the idiom is
   map → roundtrip → snapshot/assert, and new scenarios should read as
-  specification sentences. Every scenario is also leak-checked at teardown: the
+  specification sentences. A sized canvas has its own files:
+  `src/tests/home.rs` (`[navigation] home`), `canvas_state.rs` (`msg state`
+  and its events), `canvas_camera.rs` (the camera rule), `canvas_fence.rs`
+  (the fence under a fixed size), `canvas_windows.rs` (`size = "windows"`), and
+  the GL scenarios of `canvas_edge_pixels.rs` (the line and the void, on screen
+  and in captures). Every scenario is also leak-checked at teardown: the
   fixture's `Drop` tears down all clients and asserts `debug-counters` return to
   the construction-time baseline (opt out with `skip_baseline_check`).
 - **The nested driver** — `dev/scripts/nested` (guide: [nested.md](nested.md);

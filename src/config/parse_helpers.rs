@@ -10,15 +10,16 @@ use smithay::utils::Transform;
 
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
-    BackendFileConfig, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
+    BackendFileConfig, CanvasSizeFile, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
     OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile, WidgetFile,
     WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
-    BackendConfig, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement, FontWeight,
-    HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings, OutputPosition, PassList,
-    Pattern, RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
+    BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement,
+    FontWeight, HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings,
+    OutputPosition, PassList, Pattern, RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
+use crate::canvas::{CanvasBounds, POSITION_LIMIT};
 
 /// How actionable a config warning is. The error bar has room for one message,
 /// so `Rejected` (a value the compositor couldn't use) sorts ahead of
@@ -227,8 +228,10 @@ pub(super) fn parse_color(s: &str) -> Option<[u8; 4]> {
     }
 }
 
+/// `section` is the table's dotted name, which every warning carries.
 pub(super) fn parse_output_outline(
     raw: OutputOutlineConfig,
+    section: &str,
     errors: &mut Warnings,
 ) -> OutputOutlineSettings {
     let defaults = OutputOutlineSettings::default();
@@ -236,7 +239,7 @@ pub(super) fn parse_output_outline(
         Some(s) => parse_color(&s).unwrap_or_else(|| {
             collect_warn(
                 errors,
-                format!("config: invalid output outline color '{s}', using default"),
+                format!("config: invalid {section} color '{s}', using default"),
             );
             defaults.color
         }),
@@ -248,14 +251,14 @@ pub(super) fn parse_output_outline(
             raw.thickness.unwrap_or(defaults.thickness),
             0,
             i32::MAX,
-            "output.outline.thickness",
+            &format!("{section}.thickness"),
             errors,
         ),
         opacity: clamp_warn(
             raw.opacity.unwrap_or(defaults.opacity),
             0.0,
             1.0,
-            "output.outline.opacity",
+            &format!("{section}.opacity"),
             errors,
         ),
     }
@@ -622,6 +625,50 @@ pub(super) fn parse_zoom_min(raw: ZoomMinFile) -> Result<ZoomMin, String> {
         ZoomMinFile::Number(n) => Ok(ZoomMin::Fixed(n)),
         ZoomMinFile::Name(name) if name == "fit" => Ok(ZoomMin::Fit),
         ZoomMinFile::Name(name) => Err(name),
+    }
+}
+
+/// The extent a `canvas.size` value gives. A value the canvas cannot take
+/// warns and leaves it infinite; a fraction or one past the position limit is
+/// corrected with a notice.
+pub(super) fn parse_canvas_size(raw: Option<CanvasSizeFile>, errors: &mut Warnings) -> CanvasSize {
+    match raw {
+        None => CanvasSize::Infinite,
+        Some(CanvasSizeFile::Name(name)) => match name.as_str() {
+            "infinite" => CanvasSize::Infinite,
+            "windows" => CanvasSize::Windows,
+            other => {
+                collect_warn(
+                    errors,
+                    format!("config: unknown canvas.size '{other}', using \"infinite\""),
+                );
+                CanvasSize::Infinite
+            }
+        },
+        Some(CanvasSizeFile::Fixed(dims)) => {
+            if let Some(bad) = dims.into_iter().find(|v| !v.is_finite() || *v < 1.0) {
+                collect_warn(
+                    errors,
+                    format!(
+                        "config: canvas.size {bad} must be a finite number of at least 1, \
+                         using \"infinite\""
+                    ),
+                );
+                return CanvasSize::Infinite;
+            }
+            let [w, h] = dims.map(|v| {
+                let v = clamp_warn(v, 1.0, POSITION_LIMIT as f64, "canvas.size", errors);
+                let whole = v.round();
+                if whole != v {
+                    corrected_warn(
+                        errors,
+                        format!("config: canvas.size {v} is not a whole number, using {whole}"),
+                    );
+                }
+                whole
+            });
+            CanvasSize::Fixed(CanvasBounds::fixed(w, h))
+        }
     }
 }
 

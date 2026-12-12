@@ -433,6 +433,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Starting event loop — launch apps with: WAYLAND_DISPLAY={socket_name} <app>");
     let run_result = event_loop.run(None, &mut data, |data| {
+        // Before the render: on an idle loop the outputs it marks dirty are
+        // drawn by this same pass. Before the settle too, which then sees a
+        // flight this arms.
+        data.keep_up_canvas_box();
         // Ahead of the render, so a rest that redraws the bars at a new density
         // is drawn in this turn: after it the loop may sleep until the next
         // input or the one-second heartbeat. A flight this render lands is

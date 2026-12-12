@@ -589,6 +589,128 @@ impl ResizeGrab {
         (s.w, s.h)
     }
 
+    /// `w` x `h` with each edge the drag moves stopped where the fence lets it
+    /// go from where the grab last asked for it. A top or left drag writes the
+    /// stage position only when the client commits, so the edges come from the
+    /// grab's start and its last request, never the stage. The derived axis of
+    /// a locked ratio moves an edge too, so a cut is bent back onto the ratio by
+    /// shrinking the other axis. A minimum size wins over the fence.
+    fn fence_edges(&self, data: &DriftWm, element: &StageWindow, w: i32, h: i32) -> (i32, i32) {
+        let Some(rect) = data.fence_bounds() else {
+            return (w, h);
+        };
+        let Chrome { bar, border } = data.element_chrome(element);
+        let (bar, border) = (f64::from(bar), f64::from(border));
+        let loc = self.initial_window_location;
+        let initial = self.initial_window_size.to_f64();
+        let last = self.last_window_size.to_f64();
+        let (w, h) = (f64::from(w), f64::from(h));
+        let fenced_w = if has_left(self.edges) {
+            let right_anchor = loc.x() + initial.w - border;
+            right_anchor
+                - canvas::inward(
+                    rect.left,
+                    rect.right,
+                    right_anchor - last.w,
+                    right_anchor - w,
+                )
+        } else {
+            let left_anchor = loc.x() + border;
+            canvas::inward(rect.left, rect.right, left_anchor + last.w, left_anchor + w)
+                - left_anchor
+        };
+        let fenced_h = if has_top(self.edges) {
+            let bottom_anchor = loc.y() + initial.h - bar - border;
+            bottom_anchor
+                - canvas::inward(
+                    rect.top,
+                    rect.bottom,
+                    bottom_anchor - last.h,
+                    bottom_anchor - h,
+                )
+        } else {
+            let top_anchor = loc.y() + border;
+            canvas::inward(rect.top, rect.bottom, top_anchor + last.h, top_anchor + h) - top_anchor
+        };
+        let (mut fw, mut fh) = (fenced_w as i32, fenced_h as i32);
+        if (fenced_w, fenced_h) == (w, h) {
+            return (fw, fh);
+        }
+        if let Some(ratio) = self.locked_ratio {
+            if f64::from(fw) > f64::from(fh) * ratio {
+                fw = (f64::from(fh) * ratio).round() as i32;
+            } else {
+                fh = (f64::from(fw) / ratio).round() as i32;
+            }
+        }
+        self.constraints.clamp(fw, fh)
+    }
+
+    /// The size the primary may take with every member its cascade moves
+    /// ending where the fence lets it go. The members are re-placed from their
+    /// start on every tick, so a fence on them would be undone by the next one:
+    /// the primary's size is what stops. Each try only resolves the shifts; the
+    /// bonds the size taken forms are recorded by the apply after it.
+    ///
+    /// An axis that still overshoots after the tries keeps the size last given
+    /// on that axis alone: the other one follows the pointer.
+    fn fence_cascade(&self, data: &DriftWm, w: i32, h: i32) -> (i32, i32) {
+        if data.fence_bounds().is_none() || self.cluster_resize.members.is_empty() {
+            return (w, h);
+        }
+        let (mut w, mut h) = (w, h);
+        for _ in 0..4 {
+            let over = self.cascade_overshoot(data, w, h);
+            if over == Point::default() {
+                return (w, h);
+            }
+            (w, h) = self
+                .constraints
+                .clamp(w - over.x.ceil() as i32, h - over.y.ceil() as i32);
+        }
+        let over = self.cascade_overshoot(data, w, h);
+        let last = self.last_window_size;
+        (
+            if over.x > 0.0 { last.w } else { w },
+            if over.y > 0.0 { last.h } else { h },
+        )
+    }
+
+    /// How far, on each axis, the members the cascade moves for a primary of
+    /// `w` x `h` would end past where the fence lets them go.
+    fn cascade_overshoot(&self, data: &DriftWm, w: i32, h: i32) -> Point<f64, Logical> {
+        let mut over = Point::<f64, Logical>::default();
+        let Some(rect) = data.fence_bounds() else {
+            return over;
+        };
+        let (shifts, _) = self.cluster_resize.resolve_shifts(
+            &data.stage,
+            w - self.initial_window_size.w,
+            h - self.initial_window_size.h,
+            data.config.snap_gap,
+        );
+        for (i, (dx, dy)) in shifts {
+            let m = &self.cluster_resize.members[i];
+            let Some(pos) = m
+                .window
+                .resolve(&data.stage)
+                .and_then(|e| data.stage.position_of(&e))
+            else {
+                continue;
+            };
+            let start = Point::from((m.initial_rect.x_low, m.initial_rect.y_low));
+            let size = Size::from((
+                m.initial_rect.x_high - m.initial_rect.x_low,
+                m.initial_rect.y_high - m.initial_rect.y_low,
+            ));
+            let want = start + Point::from((f64::from(dx), f64::from(dy)));
+            let past = want - rect.inward_frame(start + (pos - m.initial_pos), want, size);
+            over.x = over.x.max(past.x.abs());
+            over.y = over.y.max(past.y.abs());
+        }
+        over
+    }
+
     /// Apply a resize for canvas (non-pinned) windows from a canvas-space
     /// pointer/finger `location`, cascading to cluster members. Shared by the
     /// pointer and touch resize paths and by both target arms; the caller
@@ -666,6 +788,13 @@ impl ResizeGrab {
                 data.config.snap_break_force,
                 data.config.snap_corners,
             );
+        }
+
+        // After the snap, which stays engaged underneath and returns its stored
+        // target until the pointer breaks away.
+        (new_w, new_h) = self.fence_edges(data, element, new_w, new_h);
+        if self.locked_ratio.is_none() {
+            (new_w, new_h) = self.fence_cascade(data, new_w, new_h);
         }
 
         // A locked ratio drives the non-dragged axis geometrically; the cluster

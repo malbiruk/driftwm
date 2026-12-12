@@ -928,15 +928,7 @@ impl DriftWm {
             return;
         }
         let mut os = output_state(&output);
-        // Compared exactly, like the fullscreen cover's stamp — a camera that
-        // drifted from `staged_camera` by even a hair took ownership of the view.
-        if os.camera != pending.staged_camera || os.zoom != pending.staged_zoom {
-            return;
-        }
-        // Staging cleared both targets, so a target that exists now was armed by
-        // a later action — one whose own move has not started travelling yet, and
-        // so leaves no trace in the camera itself for the check above to catch.
-        if os.camera_target.is_some() || os.zoom_target.is_some() {
+        if !pending.would_land(&os) {
             return;
         }
         os.momentum.stop();

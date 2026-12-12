@@ -387,6 +387,12 @@ Default: `100.0`
 
 screen px per pan-viewport step
 
+### `home`
+
+Default: `[0, 0]`
+
+The canvas point (Y-up) home-toggle goes to. A monitor with no saved view starts centered on it, or on the nearest point inside a sized canvas that leaves home out. A home outside a fixed [canvas] size is reported as a config warning.
+
 ### `anchors`
 
 Default: `[]`
@@ -447,6 +453,46 @@ bare-cursor zone (px), with a window drag's ramp; beside a bar the whole zone pa
 Default: `120`
 
 delay before panning at an edge shared with another monitor (0 = none)
+
+## `[canvas]`
+
+How far the canvas reaches. With a size, pans, their momentum, edge-pan, the pan keys, wheel zoom and pinches keep the view's center on the canvas. Navigation (bookmarks, home-toggle, jumping to a window, zoom-to-fit, `msg camera`) can land outside; from there the view pans inward freely and never farther out.
+
+### `size`
+
+Default: `"infinite"`
+
+The canvas's size:
+
+- `"infinite"` — no border
+- `[width, height]` — canvas px, centered on the origin. A window's frame, title bar and border included, stays inside through drags, keyboard moves, resizes, fit-window, fill-window, move-to-bookmark, send-to-output, `msg move`, `msg resize` and new windows. A window rule's position is used as written, and an app may grow its own window past the border. A window already outside is not pulled in: it moves and resizes inward freely and never farther out. A frame larger than the canvas keeps its top-left corner inside.
+- `"windows"` — the box round the windows on the canvas (widgets aside), or round home with none, never smaller than the largest monitor's usable area. It holds no window back: it follows them. A view the box shrinks away from flies back onto it once no drag or pinch holds it; a view navigation took outside stays.
+
+### `void`
+
+Default: `true`
+
+black beyond the border; false = the background continues
+
+## `[canvas.outline]`
+
+The line just outside the canvas's border, drawn once a size is set.
+
+### `color`
+
+Default: `"#ffffff"`
+
+### `thickness`
+
+Default: `1`
+
+screen pixels at every zoom; 0 = no line
+
+### `opacity`
+
+Default: `0.5`
+
+0.0–1.0
 
 ## `[zoom]`
 
@@ -808,7 +854,7 @@ Actions:
 - `focus-nearest <dir>` — focus the nearest window that way (see focus_placement)
 - `cycle-windows forward` — Alt-Tab style window cycling
 - `cycle-windows backward` — reverse cycle
-- `home-toggle` — jump to the origin and back
+- `home-toggle` — jump to home ([navigation] home) and back
 - `zoom-in` — step zoom in
 - `zoom-out` — step zoom out
 - `zoom-reset` — zoom to 1.0

@@ -45,6 +45,8 @@ const SECTIONS: &[&str] = &[
     "[touch]",
     "[decorations]",
     "[navigation]",
+    "[canvas]",
+    "[canvas.outline]",
     "[snap]",
     "[zoom]",
     "[backend]",
@@ -77,6 +79,10 @@ const FIELDS: &[&str] = &[
     "enabled",
     "shadow",
     "font_size",
+    "home",
+    "void",
+    "color",
+    "thickness",
 ];
 
 fn key() -> impl Strategy<Value = String> {

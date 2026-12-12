@@ -73,12 +73,14 @@ impl Server {
 
         // The per-iteration duties main.rs's run-closure performs, in its
         // order, minus rendering and the two sweeps (each scenario drives those
-        // with its own injected `now`); the zoom settle runs first, at `clock`.
+        // with its own injected `now`); the canvas box and the zoom settle run
+        // first, the settle at `clock`.
         // `write_state_file_if_dirty` is intentionally not driven — production
         // only calls it from the render loops, and a test must never write
         // $XDG_RUNTIME_DIR/driftwm/state. Anything else added to that closure
         // has to be mirrored here, or a pump stops standing in for a loop
         // iteration and whatever was added goes untested.
+        self.state.keep_up_canvas_box();
         self.state.settle_sharp_zoom(self.clock);
         self.state.refresh_and_flush_clients();
         self.state.session_store_watch_cameras();

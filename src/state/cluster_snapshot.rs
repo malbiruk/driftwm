@@ -223,6 +223,24 @@ impl ClusterResizeSnapshot {
         height_delta: i32,
         gap: f64,
     ) -> HashMap<usize, (i32, i32)> {
+        let (shifts, new_bonds) = self.resolve_shifts(stage, width_delta, height_delta, gap);
+        for bond in new_bonds {
+            if self.bonds_set.insert(bond) {
+                self.bonds.push(bond);
+            }
+        }
+        shifts
+    }
+
+    /// [`Self::compute_shifts`] without recording the bonds it forms, which it
+    /// returns instead: for trying a size the grab may not take.
+    pub fn resolve_shifts(
+        &self,
+        stage: &driftwm::stage::Stage<StageWindow>,
+        width_delta: i32,
+        height_delta: i32,
+        gap: f64,
+    ) -> driftwm::layout::cluster::ShiftsAndBonds {
         use driftwm::layout::cluster::{ResizeClassification, resolve_cluster_shifts};
 
         // Dead windows get a degenerate rect that can't overlap in cascade,
@@ -264,20 +282,14 @@ impl ClusterResizeSnapshot {
         }
         let primary = Some((self.primary_rect, p_cur));
 
-        let (shifts, new_bonds) = resolve_cluster_shifts(
+        resolve_cluster_shifts(
             &classifications,
             width_delta,
             height_delta,
             gap,
             &self.bonds,
             primary,
-        );
-        for bond in new_bonds {
-            if self.bonds_set.insert(bond) {
-                self.bonds.push(bond);
-            }
-        }
-        shifts
+        )
     }
 }
 

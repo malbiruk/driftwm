@@ -161,6 +161,12 @@ impl TouchGestureGrab {
         }
     }
 
+    /// Whether two fingers are zooming the view: from the pinch's first
+    /// zoomed frame until fewer than two are down.
+    pub fn pinches(&self) -> bool {
+        self.zoom_detent.is_some()
+    }
+
     fn camera_zoom(&self) -> (Point<f64, Logical>, f64) {
         let os = output_state(&self.output);
         (os.camera, os.zoom)
@@ -430,7 +436,12 @@ impl TouchGestureGrab {
         }
         let camera_after = output_state(&self.output).camera;
         let anchor_canvas = screen_to_canvas(ScreenPos(anchor), camera_after, zoom).0;
-        let new_camera = canvas::zoom_anchor_camera(anchor_canvas, anchor, new_zoom);
+        let new_camera = data.hand_camera_on(
+            &self.output,
+            (camera_after, zoom),
+            canvas::zoom_anchor_camera(anchor_canvas, anchor, new_zoom),
+            new_zoom,
+        );
         {
             let mut os = output_state(&self.output);
             os.camera = new_camera;

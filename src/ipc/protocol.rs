@@ -288,6 +288,8 @@ pub struct FocusedWindow {
 pub struct StateInfo {
     pub camera: (f64, f64),
     pub zoom: f64,
+    #[serde(default)]
+    pub canvas: CanvasInfo,
     /// Active keyboard layout, full XKB name (e.g. `English (US)`).
     #[serde(default)]
     pub layout: String,
@@ -316,6 +318,31 @@ pub struct StateInfo {
     /// same value the ext-workspace-v1 protocol marks `active`.
     #[serde(default)]
     pub active_bookmark: Option<String>,
+}
+
+/// The canvas in the `state` reply: the `[canvas] size` mode and, when the
+/// canvas has edges, its rect as a window's frame is given: `position` the
+/// centre, Y-up, and `size`. Both are left out when it has none.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CanvasInfo {
+    pub mode: CanvasMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[i64; 2]>,
+    /// i64, unlike a window's: a canvas can be wider than any window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[i64; 2]>,
+}
+
+/// Which of `[canvas] size`'s shapes is configured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CanvasMode {
+    /// `"infinite"`.
+    #[default]
+    Infinite,
+    /// `[width, height]`.
+    Fixed,
+    /// `"windows"`.
+    Windows,
 }
 
 /// One output's viewport in the `state` reply. `camera` is the viewport
@@ -691,6 +718,11 @@ mod tests {
         StateInfo {
             camera: (0.0, 0.0),
             zoom: 1.0,
+            canvas: CanvasInfo {
+                mode: CanvasMode::Fixed,
+                position: Some([0, 0]),
+                size: Some([8000, 6000]),
+            },
             layout: "English (US)".into(),
             layout_short: "us".into(),
             windows: vec![WindowInfo {
@@ -838,6 +870,7 @@ mod tests {
         for key in [
             "camera",
             "zoom",
+            "canvas",
             "layout",
             "layout_short",
             "windows",
@@ -850,6 +883,31 @@ mod tests {
             assert!(obj.get(key).is_some(), "missing key {key}");
         }
         assert_eq!(obj["windows"][0]["mode"], "Normal");
+    }
+
+    /// The documented `canvas` shapes: the rect's keys are left out while the
+    /// canvas has none, and a reply from a compositor without the key reads
+    /// infinite.
+    #[test]
+    fn canvas_wire_contract() {
+        let mut state = sample_state();
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            json["canvas"].to_string(),
+            r#"{"mode":"Fixed","position":[0,0],"size":[8000,6000]}"#
+        );
+
+        state.canvas = CanvasInfo::default();
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["canvas"].to_string(), r#"{"mode":"Infinite"}"#);
+
+        state.canvas.mode = CanvasMode::Windows;
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["canvas"].to_string(), r#"{"mode":"Windows"}"#);
+
+        let older: StateInfo =
+            serde_json::from_str(r#"{"camera":[0.0,0.0],"zoom":1.0,"windows":[]}"#).unwrap();
+        assert_eq!(older.canvas, CanvasInfo::default());
     }
 
     /// `pid` is a plain number when the window has a client, left out for a

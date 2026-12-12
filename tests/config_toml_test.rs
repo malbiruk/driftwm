@@ -1,10 +1,12 @@
+use driftwm::canvas::{CAMERA_LIMIT, CanvasBounds, POSITION_LIMIT};
 use driftwm::config::{
-    Action, BTN_RIGHT, BackgroundKind, BindingContext, Config, ContinuousAction,
-    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, RestoreWindows, ThresholdAction,
-    ZoomMin,
+    Action, BTN_RIGHT, BackgroundKind, BindingContext, CanvasSize, Config, ContinuousAction,
+    GestureConfigEntry, GestureTrigger, Modifiers, MouseAction, OutputOutlineSettings,
+    RestoreWindows, ThresholdAction, ZoomMin,
 };
 use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
+use smithay::utils::Point;
 
 // ── Modifier helpers ─────────────────────────────────────────────────────
 
@@ -988,6 +990,282 @@ fn toml_auto_navigate_on_click_can_be_enabled() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     assert!(config.auto_navigate_on_click);
+}
+
+fn home_toml(value: &str) -> Result<(Config, Vec<String>), toml::de::Error> {
+    Config::from_toml_collect(&format!("[navigation]\nhome = {value}\nnudge_step = 42\n"))
+}
+
+fn bookmark_toml(value: &str) -> Result<(Config, Vec<String>), toml::de::Error> {
+    Config::from_toml_collect(&format!("[navigation.bookmarks]\nb = {value}\n"))
+}
+
+#[test]
+fn toml_home_defaults_to_the_origin_without_warning() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert_eq!(config.home, Point::from((0.0, 0.0)));
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+/// Written Y-up, as bookmarks and anchors are; the camera limit itself loads.
+#[test]
+fn toml_home_takes_a_y_up_canvas_point() {
+    let cam = CAMERA_LIMIT;
+    for (value, expected) in [
+        ("[3000, -2000]".to_string(), (3000.0, 2000.0)),
+        ("[-1.5, 2.5]".to_string(), (-1.5, -2.5)),
+        (format!("[{cam:?}, {:?}]", -cam), (cam, cam)),
+    ] {
+        let (config, warnings) = home_toml(&value).unwrap();
+        assert_eq!(config.home, Point::from(expected), "{value}");
+        assert!(warnings.is_empty(), "{value}: got {warnings:?}");
+    }
+}
+
+/// What a bookmark does with the same value: a warning, and the value is not
+/// used. Home stays the origin and the rest of the section loads.
+#[test]
+fn toml_home_non_finite_or_past_the_camera_limit_warns_and_stays_the_origin() {
+    let past = CAMERA_LIMIT + 1.0;
+    for (value, why) in [
+        ("[nan, 0.0]".to_string(), "non-finite"),
+        ("[0.0, inf]".to_string(), "non-finite"),
+        (format!("[{past:?}, 0.0]"), "must be within"),
+        (format!("[0.0, {:?}]", -past), "must be within"),
+    ] {
+        let (config, warnings) = home_toml(&value).unwrap();
+        assert_eq!(config.home, Point::from((0.0, 0.0)), "{value}");
+        assert_eq!(config.nudge_step, 42, "{value}: the section still loads");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("home") && warnings[0].contains(why),
+            "{value}: got {warnings:?}"
+        );
+
+        let (config, warnings) = bookmark_toml(&value).unwrap();
+        assert!(config.navigation_bookmarks.is_empty(), "bookmark {value}");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains(why),
+            "bookmark {value}: got {warnings:?}"
+        );
+    }
+}
+
+/// One number, or anything but numbers, fails the parse, for home as for a
+/// bookmark. Three numbers load as their first two, as a bookmark's do: the
+/// TOML reader stops after the two it was asked for.
+#[test]
+fn toml_home_of_another_shape_parses_as_a_bookmark_does() {
+    for value in ["[1]", "[\"a\", \"b\"]", "\"origin\"", "true"] {
+        assert!(home_toml(value).is_err(), "{value}");
+        assert!(bookmark_toml(value).is_err(), "bookmark {value}");
+    }
+
+    let (config, warnings) = home_toml("[1, 2, 3]").unwrap();
+    assert_eq!(config.home, Point::from((1.0, -2.0)));
+    assert!(warnings.is_empty(), "got {warnings:?}");
+    let (config, warnings) = bookmark_toml("[1, 2, 3]").unwrap();
+    assert_eq!(config.navigation_bookmarks["b"], [1.0, 2.0]);
+    assert!(warnings.is_empty(), "bookmark: got {warnings:?}");
+}
+
+fn canvas_toml(size: &str) -> Result<(Config, Vec<String>), toml::de::Error> {
+    Config::from_toml_collect(&format!("[canvas]\nsize = {size}\n"))
+}
+
+fn fixed(w: f64, h: f64) -> CanvasSize {
+    CanvasSize::Fixed(CanvasBounds::fixed(w, h))
+}
+
+#[test]
+fn toml_canvas_size_defaults_to_infinite_without_warning() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert_eq!(config.canvas_size, CanvasSize::Infinite);
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+#[test]
+fn toml_canvas_size_takes_its_three_shapes_without_warning() {
+    let limit = POSITION_LIMIT as f64;
+    let around_the_origin = CanvasSize::Fixed(CanvasBounds {
+        left: -2000.0,
+        top: -1500.0,
+        right: 2000.0,
+        bottom: 1500.0,
+    });
+    for (value, expected) in [
+        ("\"infinite\"".to_string(), CanvasSize::Infinite),
+        ("\"windows\"".to_string(), CanvasSize::Windows),
+        ("[4000, 3000]".to_string(), around_the_origin),
+        ("[4000.0, 3000.0]".to_string(), around_the_origin),
+        ("[1, 1]".to_string(), fixed(1.0, 1.0)),
+        (format!("[{limit:?}, 5]"), fixed(limit, 5.0)),
+    ] {
+        let (config, warnings) = canvas_toml(&value).unwrap();
+        assert_eq!(config.canvas_size, expected, "{value}");
+        assert!(warnings.is_empty(), "{value}: got {warnings:?}");
+    }
+}
+
+#[test]
+fn toml_canvas_size_rounds_a_fraction_and_holds_the_limit_each_with_a_notice() {
+    let limit = POSITION_LIMIT as f64;
+    for (value, expected, why) in [
+        ("[4000.4, 3000]", fixed(4000.0, 3000.0), "whole"),
+        ("[4000, 2999.5]", fixed(4000.0, 3000.0), "whole"),
+        ("[1.4, 7]", fixed(1.0, 7.0), "whole"),
+        ("[1e20, 7]", fixed(limit, 7.0), "maximum"),
+    ] {
+        let (config, warnings) = canvas_toml(value).unwrap();
+        assert_eq!(config.canvas_size, expected, "{value}");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("canvas.size") && warnings[0].contains(why),
+            "{value}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_canvas_size_zero_negative_non_finite_or_unknown_warns_and_stays_infinite() {
+    for value in [
+        "[0, 3000]",
+        "[4000, -1]",
+        "[0.5, 3000]",
+        "[nan, 3000]",
+        "[4000, inf]",
+        "\"huge\"",
+        "\"\"",
+    ] {
+        let (config, warnings) = canvas_toml(value).unwrap();
+        assert_eq!(config.canvas_size, CanvasSize::Infinite, "{value}");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("canvas.size"),
+            "{value}: got {warnings:?}"
+        );
+    }
+}
+
+/// As for `[zoom] min`, three numbers included.
+#[test]
+fn toml_canvas_size_of_another_type_fails_the_parse() {
+    for value in [
+        "true",
+        "4000",
+        "[4000]",
+        "[1, 2, 3]",
+        "[\"a\", \"b\"]",
+        "{ w = 1, h = 2 }",
+    ] {
+        assert!(canvas_toml(value).is_err(), "{value}");
+    }
+}
+
+fn home_and_canvas_toml(home: &str, size: &str) -> (Config, Vec<String>) {
+    Config::from_toml_collect(&format!(
+        "[navigation]\nhome = {home}\n[canvas]\nsize = {size}\n"
+    ))
+    .unwrap()
+}
+
+/// Kept as written: navigation is never held to the canvas. A canvas of
+/// 5 x 3 reaches x -2 to 3 and, Y-up, y -2 to 1: its odd row lies below.
+#[test]
+fn toml_home_outside_a_fixed_canvas_is_kept_with_one_notice() {
+    for (home, size, expected) in [
+        ("[3000, -2000]", "[4000, 3000]", (3000.0, 2000.0)),
+        ("[3, 2]", "[5, 3]", (3.0, -2.0)),
+        ("[0, -3]", "[5, 3]", (0.0, 3.0)),
+    ] {
+        let (config, warnings) = home_and_canvas_toml(home, size);
+        assert_eq!(config.home, Point::from(expected), "{home} in {size}");
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("home"),
+            "{home} in {size}: got {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_home_inside_or_on_the_edge_of_a_canvas_or_with_no_fixed_size_says_nothing() {
+    for (home, size) in [
+        ("[2000, -1500]", "[4000, 3000]"),
+        ("[-2000, 1500]", "[4000, 3000]"),
+        ("[3, -2]", "[5, 3]"),
+        ("[-2, 1]", "[5, 3]"),
+        ("[3000, -2000]", "\"windows\""),
+        ("[3000, -2000]", "\"infinite\""),
+    ] {
+        let (_, warnings) = home_and_canvas_toml(home, size);
+        assert!(warnings.is_empty(), "{home} in {size}: got {warnings:?}");
+    }
+}
+
+#[test]
+fn toml_canvas_void_and_outline_default_to_black_and_a_half_white_line() {
+    let (config, warnings) = Config::from_toml_collect("").unwrap();
+    assert!(config.canvas_void);
+    assert_eq!(
+        config.canvas_outline,
+        OutputOutlineSettings {
+            color: [0xFF, 0xFF, 0xFF, 0xFF],
+            thickness: 1,
+            opacity: 0.5,
+        }
+    );
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+/// Read whatever the size, and dormant without a warning while it is infinite.
+#[test]
+fn toml_canvas_void_and_outline_keys_are_read_without_warning() {
+    for size in ["", "size = \"infinite\"\n", "size = [4000, 3000]\n"] {
+        let (config, warnings) = Config::from_toml_collect(&format!(
+            "[canvas]\n{size}void = false\n\n[canvas.outline]\ncolor = \"#ff000080\"\n\
+             thickness = 3\nopacity = 0.25\n"
+        ))
+        .unwrap();
+        assert!(!config.canvas_void, "{size}");
+        assert_eq!(
+            config.canvas_outline,
+            OutputOutlineSettings {
+                color: [0xFF, 0x00, 0x00, 0x80],
+                thickness: 3,
+                opacity: 0.25,
+            },
+            "{size}"
+        );
+        assert!(warnings.is_empty(), "{size}: got {warnings:?}");
+    }
+}
+
+/// The two tables share a parser, and each warning names the table it came
+/// from.
+#[test]
+fn toml_outline_warnings_name_their_own_table() {
+    for (section, other) in [
+        ("canvas.outline", "output.outline"),
+        ("output.outline", "canvas.outline"),
+    ] {
+        for (key, value) in [
+            ("color", "\"white\""),
+            ("thickness", "-1"),
+            ("opacity", "2.0"),
+        ] {
+            let (config, warnings) =
+                Config::from_toml_collect(&format!("[{section}]\n{key} = {value}\n")).unwrap();
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].contains(section)
+                    && !warnings[0].contains(other),
+                "[{section}] {key} = {value}: got {warnings:?}"
+            );
+            let untouched = if other == "canvas.outline" {
+                &config.canvas_outline
+            } else {
+                &config.output_outline
+            };
+            assert_eq!(*untouched, OutputOutlineSettings::default(), "[{other}]");
+        }
+    }
 }
 
 #[test]

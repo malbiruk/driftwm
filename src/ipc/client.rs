@@ -8,21 +8,23 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use super::protocol::{
-    BindingInfo, BindingsInfo, Event, Reply, Request, Response, ScreenshotTarget, StateInfo,
-    WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, CanvasMode, Event, Reply, Request, Response, ScreenshotTarget,
+    StateInfo, WindowSelector, socket_path,
 };
 
 /// `driftwm msg <...>` subcommands. Variants with optional positionals read when
 /// omitted and write when given.
 #[derive(clap::Subcommand, Debug)]
 pub enum Msg {
-    /// Dump camera, zoom, and the window inventory.
+    /// Dump camera, zoom, the canvas, and the window inventory.
     ///
-    /// Also prints the keyboard layout, the fullscreen and pinned screen-space
-    /// inventories, layer-shell namespaces, and each output's viewport. Every
-    /// window entry carries the stable `id` other commands take as a selector.
+    /// The canvas line names the `[canvas] size` mode and, when the canvas has
+    /// a border, its center (Y-up) and size. Also prints the keyboard layout,
+    /// the fullscreen and pinned screen-space inventories, layer-shell
+    /// namespaces, and each output's viewport. Every window entry carries the
+    /// stable `id` other commands take as a selector.
     ///
-    /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"windows":[..],"outputs":[..]}}}`.
+    /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},"windows":[..],"outputs":[..]}}}`.
     State,
     /// List the effective bindings: built-in defaults merged with the config.
     ///
@@ -63,7 +65,9 @@ pub enum Msg {
     /// `move` refuses to reposition them. A widget has a canvas position and can
     /// be moved this way — a `widget = true` one only this way, since it ignores
     /// drags and nudges — but the new position lasts only until the compositor
-    /// exits.
+    /// exits. On a canvas with a fixed size the window's frame stops at the
+    /// border (a `widget = true` one goes exactly where asked), and the reply
+    /// gives the position applied.
     ///
     /// `--json` reply: `{"Ok":{"Position":{"x":100,"y":200}}}`.
     #[command(allow_negative_numbers = true)]
@@ -79,7 +83,8 @@ pub enum Msg {
     /// Dimensions are the visible frame, including any compositor-drawn title
     /// bar and border. A request is clamped to the client's declared limits —
     /// which describe the content inside that frame — and the reply echoes what
-    /// was configured, not what the client went on to commit. Refused for pinned,
+    /// was configured, not what the client went on to commit. On a canvas with
+    /// a fixed size each edge stops at the border. Refused for pinned,
     /// fullscreen and `widget = true` windows (`widget = "movable"` takes it),
     /// and while the window is under an interactive move or resize.
     ///
@@ -282,7 +287,9 @@ pub enum Msg {
     /// A canvas capture, not a screen grab: it re-renders a virtual viewport onto
     /// the canvas, reaching off-screen content at any resolution. Windows get
     /// full chrome (title bar, border, shadow); panels/layer-shells and blur are
-    /// not drawn (use `grim` for a literal grab). `-o -` streams the PNG to
+    /// not drawn (use `grim` for a literal grab). Beyond a sized canvas a scene
+    /// capture (viewport/`all`/`region`) shows black when `[canvas] void` is
+    /// on, and never the line along the border. `-o -` streams the PNG to
     /// stdout.
     ///
     /// Blur caveat: a scene capture (viewport/`all`/`region`) shows a translucent
@@ -801,6 +808,16 @@ fn print_bindings(out: &mut impl Write, info: &BindingsInfo) -> std::io::Result<
 fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
     writeln!(out, "camera {} {}", info.camera.0, info.camera.1)?;
     writeln!(out, "zoom {}", info.zoom)?;
+    let mode = match info.canvas.mode {
+        CanvasMode::Infinite => "infinite",
+        CanvasMode::Fixed => "fixed",
+        CanvasMode::Windows => "windows",
+    };
+    write!(out, "canvas {mode}")?;
+    if let (Some([x, y]), Some([w, h])) = (info.canvas.position, info.canvas.size) {
+        write!(out, " [{x}, {y}] {w}x{h}")?;
+    }
+    writeln!(out)?;
     writeln!(out, "layout {} ({})", info.layout, info.layout_short)?;
     writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
@@ -865,9 +882,9 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::super::protocol::{
-        BindingInfo, BindingsInfo, CanvasLayerInfo, CanvasPoint, OutputFullscreen, OutputInfo,
-        OutputPinned, RelaunchCommandInfo, Request, Response, ScreenshotTarget, StateInfo,
-        WindowInfo, WindowMode, WindowSelector,
+        BindingInfo, BindingsInfo, CanvasInfo, CanvasLayerInfo, CanvasMode, CanvasPoint,
+        OutputFullscreen, OutputInfo, OutputPinned, RelaunchCommandInfo, Request, Response,
+        ScreenshotTarget, StateInfo, WindowInfo, WindowMode, WindowSelector,
     };
     use super::{
         Msg, ShotTarget, StdoutCapture, parse_region, print_json, print_response, stream_events,
@@ -1388,6 +1405,7 @@ mod tests {
         let state = StateInfo {
             camera: (-960.5, 300.0),
             zoom: 0.5,
+            canvas: CanvasInfo::default(),
             layout: "English (US)".into(),
             layout_short: "us".into(),
             windows: vec![window(1, "foot", "~", true), window(4, "mpv", "", false)],
@@ -1437,6 +1455,7 @@ mod tests {
             plain_text(Response::State(Box::new(state))),
             "camera -960.5 300\n\
              zoom 0.5\n\
+             canvas infinite\n\
              layout English (US) (us)\n\
              windows 2\n  \
              * #1 foot [10, -20] 640x480  \"~\"\n    \
@@ -1452,6 +1471,47 @@ mod tests {
              outputs 2\n  \
              * DP-1 camera -960 -600 zoom 1 1920x1200\n    \
              HDMI-A-1 camera 100.5 0 zoom 0.25 1280x720\n"
+        );
+    }
+
+    #[test]
+    fn state_plain_text_names_the_canvas_mode_and_its_rect() {
+        let canvas_line = |canvas: CanvasInfo| {
+            let state = StateInfo {
+                camera: (0.0, 0.0),
+                zoom: 1.0,
+                canvas,
+                layout: String::new(),
+                layout_short: String::new(),
+                windows: vec![],
+                fullscreen: vec![],
+                pinned: vec![],
+                layers: vec![],
+                canvas_layers: vec![],
+                outputs: vec![],
+                active_bookmark: None,
+            };
+            plain_text(Response::State(Box::new(state)))
+                .lines()
+                .nth(2)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(canvas_line(CanvasInfo::default()), "canvas infinite");
+        assert_eq!(
+            canvas_line(CanvasInfo {
+                mode: CanvasMode::Fixed,
+                position: Some([0, 0]),
+                size: Some([4001, 3000]),
+            }),
+            "canvas fixed [0, 0] 4001x3000"
+        );
+        assert_eq!(
+            canvas_line(CanvasInfo {
+                mode: CanvasMode::Windows,
+                ..CanvasInfo::default()
+            }),
+            "canvas windows"
         );
     }
 

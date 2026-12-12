@@ -11,10 +11,12 @@
 
 mod activation;
 mod adoption;
+mod canvas_box;
 mod cluster_snapshot;
 mod cursor;
 mod edge_pan;
 mod errors;
+mod fence;
 pub mod fill;
 pub mod fit;
 mod focus;
@@ -577,6 +579,22 @@ pub struct PendingView {
     pub staged_zoom: f64,
 }
 
+impl PendingView {
+    /// Whether landing this view on `os` would still go ahead: nothing has
+    /// taken the view since it was staged.
+    pub fn would_land(&self, os: &OutputState) -> bool {
+        // Compared exactly, like the fullscreen cover's stamp — a camera that
+        // drifted from `staged_camera` by even a hair took ownership of the view.
+        // Staging cleared both targets, so a target that exists now was armed by
+        // a later action — one whose own move has not started travelling yet, and
+        // so leaves no trace in the camera itself.
+        os.camera == self.staged_camera
+            && os.zoom == self.staged_zoom
+            && os.camera_target.is_none()
+            && os.zoom_target.is_none()
+    }
+}
+
 /// Per-output viewport state, stored on each `Output` via `UserDataMap`
 /// (wrapped in `Mutex` since `UserDataMap` requires `Sync`). !Send fields
 /// and non-Copy ownership types (fullscreen, lock_surface) stay on DriftWm.
@@ -596,6 +614,10 @@ pub struct OutputState {
     /// Event time of the last wheel zoom event here: a wheel run goes on while
     /// its events come without a pause.
     pub wheel_zoom_msec: Option<u32>,
+    /// The anchor and zoom the last wheel notch here flew to: while the flight
+    /// in the air still carries them, its landing is one the camera rule
+    /// judged.
+    pub wheel_zoom_flight: Option<(ZoomAnimationAnchor, f64)>,
     pub momentum: MomentumState,
     pub panning: bool,
     pub edge_pan_velocity: Option<Point<f64, Logical>>,
@@ -668,6 +690,7 @@ pub fn init_output_state(
             last_scroll_pan: None,
             zoom_step_detent: None,
             wheel_zoom_msec: None,
+            wheel_zoom_flight: None,
             momentum: MomentumState::new(drift),
             panning: false,
             edge_pan_velocity: None,
@@ -1297,6 +1320,9 @@ pub struct DriftWm {
     /// Virtual output placeholders kept when all physical outputs disconnect,
     /// so `active_output().unwrap()` doesn't panic.
     pub disconnected_outputs: HashSet<String>,
+    /// Under `size = "windows"`, the boxes the event loop compares the
+    /// windows' box with on each pass.
+    pub canvas_boxes: canvas_box::CanvasBoxes,
     /// The view held for each unplugged output's reconnect, by name, as the
     /// state file lists only mapped outputs. Taken at the unplug, and for the
     /// last monitor taken again when a monitor connecting retires its

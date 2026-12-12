@@ -66,7 +66,7 @@ impl DriftWm {
     /// First output whose viewport shows the canvas point. Callers that have a
     /// preferred output (the pointer's, say) should test it with
     /// `output_shows_canvas_point` first: viewports overlap by default — every
-    /// output starts centered on the canvas origin — so the first match is
+    /// output starts centered on `[navigation] home` — so the first match is
     /// registration order, not proximity.
     pub fn output_showing_canvas_point(&self, point: Point<f64, Logical>) -> Option<Output> {
         self.space
@@ -168,9 +168,18 @@ impl DriftWm {
         };
         output.change_current_state(None, None, None, Some(position));
 
-        // Each new output gets its own camera centered on its viewport.
+        // Each new output gets its own camera, its viewport centered on home,
+        // or on the canvas point nearest it so a fresh monitor does not open
+        // on the void.
         let logical = output_logical_size(output);
-        let camera = Point::from((-(logical.w as f64) / 2.0, -(logical.h as f64) / 2.0));
+        let home = match self.canvas_bounds_connecting(Some(logical)) {
+            Some(rect) => rect.nearest_inside(self.config.home),
+            None => self.config.home,
+        };
+        let camera = Point::from((
+            home.x - logical.w as f64 / 2.0,
+            home.y - logical.h as f64 / 2.0,
+        ));
         init_output_state(output, camera, self.config.drift, position);
 
         // Restore per-output camera/zoom from the state file if available. The
@@ -636,6 +645,7 @@ mod tests {
             last_scroll_pan: None,
             zoom_step_detent: None,
             wheel_zoom_msec: None,
+            wheel_zoom_flight: None,
             momentum: MomentumState::new(0.96),
             panning: false,
             edge_pan_velocity: None,

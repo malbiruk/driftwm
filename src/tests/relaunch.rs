@@ -934,7 +934,7 @@ fn already_open_adopt_focuses_and_activates_the_window() {
 /// adopt configure must clear the client's `Maximized`, or its restore button
 /// is left permanently dead: the adopted window inherits the stand-in's
 /// fit-less stage entry, so the `unmaximize_request` that button dispatches
-/// finds `unfit_window` early-returning at a `None` `fit_saved_size`. Same bug
+/// finds `unfit_window` early-returning at a `None` `fit_saved`. Same bug
 /// class as the four resize arms in `resize_parity.rs` / `gesture_resize.rs`;
 /// this is the fifth arm.
 #[test]

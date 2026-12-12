@@ -293,9 +293,9 @@ impl DriftWm {
     /// camera from its anchor every tick and would pull the step straight back,
     /// so the anchor's canvas point travels with the camera.
     fn edge_pan_camera_on(&mut self, output: &Output, canvas_delta: Point<f64, Logical>) {
-        let (camera, anchor) = {
+        let (camera, zoom, anchor) = {
             let os = output_state(output);
-            (os.camera, os.zoom_animation_anchor)
+            (os.camera, os.zoom, os.zoom_animation_anchor)
         };
         // A step that overflows f64 moves neither, rather than one without the other.
         if !canvas::is_finite_point(camera + canvas_delta)
@@ -303,12 +303,40 @@ impl DriftWm {
         {
             return;
         }
+        let step = if self.canvas_bounds().is_some() {
+            self.edge_pan_step_on(output, (camera, zoom), canvas_delta, anchor.is_some())
+        } else {
+            canvas_delta
+        };
         self.user_moved_camera();
         if let Some(mut anchor) = anchor {
-            anchor.canvas += canvas_delta;
+            anchor.canvas += step;
             output_state(output).zoom_animation_anchor = Some(anchor);
         }
-        self.set_camera_on(output, camera + canvas_delta);
+        self.set_camera_on(output, camera + step);
+    }
+
+    /// The part of an edge-pan `delta` the camera rule lets `output`'s view
+    /// take from `view`. While a zoom flies the anchor carries the step to the
+    /// landing too, so the step must keep both on the canvas: the smaller one
+    /// on each axis wins.
+    fn edge_pan_step_on(
+        &self,
+        output: &Output,
+        view: (Point<f64, Logical>, f64),
+        delta: Point<f64, Logical>,
+        zoom_flying: bool,
+    ) -> Point<f64, Logical> {
+        let allowed = |(camera, zoom): (Point<f64, Logical>, f64)| {
+            self.hand_camera_on(output, (camera, zoom), camera + delta, zoom) - camera
+        };
+        let live = allowed(view);
+        if !zoom_flying {
+            return live;
+        }
+        let landing = allowed(self.landing_view_on(output));
+        let smaller = |a: f64, b: f64| if a.abs() <= b.abs() { a } else { b };
+        Point::from((smaller(live.x, landing.x), smaller(live.y, landing.y)))
     }
 
     /// Apply a viewport pan delta with momentum accumulation.
@@ -345,10 +373,16 @@ impl DriftWm {
         if self.is_output_fullscreen(output) {
             return Point::from((0.0, 0.0));
         }
+        let (camera, zoom) = {
+            let os = output_state(output);
+            (os.camera, os.zoom)
+        };
         // A pan that overflows f64 is refused whole, kept out of the fling too.
-        if !canvas::is_finite_point(output_state(output).camera + delta) {
+        if !canvas::is_finite_point(camera + delta) {
             return Point::from((0.0, 0.0));
         }
+        let to = self.hand_camera_on(output, (camera, zoom), camera + delta, zoom);
+        let bounded = self.canvas_bounds().is_some();
         self.user_moved_camera();
         // Far out the camera's float grid swallows part of the delta, so the
         // step taken is read back rather than assumed.
@@ -358,11 +392,15 @@ impl DriftWm {
             os.zoom_target = None;
             os.zoom_animation_anchor = None;
             os.overview_return = None;
-            os.momentum.accumulate(delta, time_ms);
             let before = os.camera;
-            os.camera.x += delta.x;
-            os.camera.y += delta.y;
-            os.camera - before
+            os.camera = to;
+            let moved = os.camera - before;
+            // Against a wall the fling banks only what the camera took, so a
+            // pan held there launches nothing. With no wall the delta asked is
+            // banked, rounding and all.
+            os.momentum
+                .accumulate(if bounded { moved } else { delta }, time_ms);
+            moved
         };
         self.update_output_from_camera();
         self.schedule_momentum_timer(output);
@@ -541,8 +579,24 @@ impl DriftWm {
         };
         let Some(delta) = delta else { return };
 
-        let cam = output_state(output).camera;
-        self.set_camera_on(output, Point::from((cam.x + delta.x, cam.y + delta.y)));
+        let (cam, zoom) = {
+            let os = output_state(output);
+            (os.camera, os.zoom)
+        };
+        let want = Point::from((cam.x + delta.x, cam.y + delta.y));
+        let to = self.hand_camera_on(output, (cam, zoom), want, zoom);
+        // A coast that reaches a wall stops on that axis, rather than push at
+        // it until it decays.
+        if to != want {
+            let mut os = output_state(output);
+            if to.x != want.x {
+                os.momentum.velocity.x = 0.0;
+            }
+            if to.y != want.y {
+                os.momentum.velocity.y = 0.0;
+            }
+        }
+        self.set_camera_on(output, to);
 
         // Warps by the step the camera took, which far out is the delta
         // rounded onto the float grid.

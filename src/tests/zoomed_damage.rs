@@ -383,16 +383,30 @@ enum Content {
 impl Scene {
     /// `None` when this machine has no EGL.
     fn new(toml: &str, zoom: f64, content: Content) -> Option<Self> {
+        Self::on_output(toml, None, zoom, content)
+    }
+
+    /// [`Scene::new`] on an output at fractional `scale`, or with no scale of
+    /// its own at `None`.
+    fn on_output(toml: &str, scale: Option<f64>, zoom: f64, content: Content) -> Option<Self> {
         let blur = content == Content::Ghost;
         let app_id = if blur { "frosted" } else { "top" };
         let mut renderer = gl::surfaceless_renderer("damage-tracked frames")?;
         let tracked = TrackedOutput {
-            tracker: OutputDamageTracker::new(OUTPUT, 1.0, Transform::Normal),
+            tracker: OutputDamageTracker::new(OUTPUT, scale.unwrap_or(1.0), Transform::Normal),
             texture: new_texture(&mut renderer),
             age: 0,
         };
         let mut f = Fixture::with_config(super::config(toml));
-        let output = f.add_output(1, (OUTPUT.0 as u16, OUTPUT.1 as u16));
+        let size = (OUTPUT.0 as u16, OUTPUT.1 as u16);
+        let output = match scale {
+            Some(scale) => f.add_output_scaled(1, size, scale),
+            None => f.add_output(1, size),
+        };
+        let logical = (
+            f64::from(OUTPUT.0) / scale.unwrap_or(1.0),
+            f64::from(OUTPUT.1) / scale.unwrap_or(1.0),
+        );
         if blur {
             super::blur_pixels::install_with_blur(&mut f, renderer);
         } else {
@@ -424,10 +438,7 @@ impl Scene {
         f.state().with_output_state(|os| {
             os.zoom = zoom;
             os.zoom_target = None;
-            os.camera = Point::from((
-                -f64::from(OUTPUT.0) / 2.0 / zoom,
-                -f64::from(OUTPUT.1) / 2.0 / zoom,
-            ));
+            os.camera = Point::from((-logical.0 / 2.0 / zoom, -logical.1 / 2.0 / zoom));
             os.camera_target = None;
         });
         Some(Self {
@@ -466,7 +477,8 @@ impl Scene {
             &elements,
         );
         self.tracked.age = 1;
-        let mut tracker = OutputDamageTracker::new(OUTPUT, 1.0, Transform::Normal);
+        let scale = self.output.current_scale().fractional_scale();
+        let mut tracker = OutputDamageTracker::new(OUTPUT, scale, Transform::Normal);
         let mut texture = new_texture(renderer);
         let fresh = draw(renderer, &mut tracker, &mut texture, 0, &elements);
         drop(elements);
@@ -790,4 +802,135 @@ fn a_rounded_window_with_overlapping_opaque_rects_moving_over_another_leaves_no_
         return;
     };
     assert_moving_window_matches_full_redraws(&mut scene);
+}
+
+/// [`ROUNDED`] with a canvas of `size` and a line of `color`.
+fn bordered(size: &str, color: &str) -> String {
+    format!("{ROUNDED}\n[canvas]\nsize = {size}\n\n[canvas.outline]\ncolor = \"{color}\"\n")
+}
+
+fn reload(scene: &mut Scene, toml: &str) {
+    scene.f.state().reload_config_from_contents(toml);
+    // The headless fixture has no backend to drain a queued mode intent.
+    scene.f.state().pending_mode_changes.clear();
+}
+
+/// The void and the line move with the camera and with the rect, and a
+/// recoloured line repaints, with no stale pixels left behind. Every config
+/// carries the output's `scale`, so a reload keeps it.
+fn assert_the_edge_leaves_no_stale_pixels(scale: Option<f64>, zoom: f64) {
+    let outputs = scale
+        .map(|s| format!("\n[[outputs]]\nname = \"HEADLESS-1\"\nscale = {s}\n"))
+        .unwrap_or_default();
+    let toml = |size: &str, color: &str| format!("{}{outputs}", bordered(size, color));
+    let what = format!("scale {scale:?}, zoom {zoom}");
+    let Some(mut scene) = Scene::on_output(
+        &toml("[1000, 600]", "#ffffff"),
+        scale,
+        zoom,
+        Content::Opaque,
+    ) else {
+        return;
+    };
+    let first = scene.assert_frame_matches_a_full_redraw(&format!("{what}: the first frame"));
+    assert_eq!(
+        first.get_pixel(5, 5).0,
+        [0, 0, 0, 255],
+        "{what}: the void shows"
+    );
+
+    for (dx, dy) in [(37.0, 11.0), (-90.5, 23.25), (5.0, -61.0)] {
+        scene.f.state().with_output_state(|os| {
+            os.camera.x += dx;
+            os.camera.y += dy;
+        });
+        scene.assert_frame_matches_a_full_redraw(&format!(
+            "{what}: the camera moved by ({dx}, {dy})"
+        ));
+    }
+    reload(&mut scene, &toml("[1200, 500]", "#ffffff"));
+    scene.assert_frame_matches_a_full_redraw(&format!("{what}: a reload moved the rect"));
+    reload(&mut scene, &toml("[1200, 500]", "#ff0000"));
+    scene.assert_frame_matches_a_full_redraw(&format!("{what}: a reload recoloured the line"));
+    let output_scale = scene.output.current_scale().fractional_scale();
+    assert_eq!(output_scale, scale.unwrap_or(1.0), "{what}: the scale held");
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_void_and_the_line_leave_no_stale_pixels_as_the_camera_and_the_rect_move() {
+    let _gl = gl::lock();
+    assert_the_edge_leaves_no_stale_pixels(None, 1.0);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_void_and_the_line_leave_no_stale_pixels_at_a_fractional_scale_and_zoomed_in() {
+    let _gl = gl::lock();
+    assert_the_edge_leaves_no_stale_pixels(Some(1.5), 1.0);
+    assert_the_edge_leaves_no_stale_pixels(None, 1.5);
+}
+
+/// Reloads that each change one thing about the edge, the line's thickness,
+/// then its opacity, then `void`, repaint it with no stale pixels.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_reload_of_the_lines_thickness_or_opacity_or_of_the_void_leaves_no_stale_pixels() {
+    let _gl = gl::lock();
+    let edge = |outline: &str, void: bool| {
+        format!(
+            "{ROUNDED}\n[canvas]\nsize = [1000, 600]\nvoid = {void}\n\n\
+             [canvas.outline]\ncolor = \"#ffffff\"\n{outline}"
+        )
+    };
+    let Some(mut scene) = Scene::new(&edge("", true), 1.0, Content::Opaque) else {
+        return;
+    };
+    let mut before = scene.assert_frame_matches_a_full_redraw("the first frame");
+
+    for (what, outline, void) in [
+        ("the thickness", "thickness = 4\n", true),
+        ("the opacity", "thickness = 4\nopacity = 0.2\n", true),
+        ("the void", "thickness = 4\nopacity = 0.2\n", false),
+    ] {
+        reload(&mut scene, &edge(outline, void));
+        let now = scene.assert_frame_matches_a_full_redraw(&format!("a reload changed {what}"));
+        assert!(
+            now != before,
+            "test setup: a reload of {what} changes the frame"
+        );
+        before = now;
+    }
+}
+
+/// The box round the windows moves under a still camera when a window off the
+/// view moves: its void and line leave no stale pixels.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_void_leaves_no_stale_pixels_as_the_windows_box_moves_under_a_still_camera() {
+    let _gl = gl::lock();
+    let toml = format!("{ROUNDED}\n[canvas]\nsize = \"windows\"\n");
+    let Some(mut scene) = Scene::new(&toml, 1.0, Content::Opaque) else {
+        return;
+    };
+    scene.assert_frame_matches_a_full_redraw("the first frame");
+
+    let top = scene.top();
+    let id = scene.f.state().stage.id_of(&top).unwrap().0;
+    for (x, void_at) in [(3000, (5, 540)), (-3000, (1915, 540)), (3000, (5, 540))] {
+        crate::ipc::dispatch(
+            crate::ipc::protocol::Request::Move {
+                window: Some(crate::ipc::protocol::WindowSelector::Id(id)),
+                to: Some((x, 0)),
+            },
+            scene.f.state(),
+        )
+        .unwrap();
+        let img = scene.assert_frame_matches_a_full_redraw(&format!("the top window at {x}"));
+        assert_eq!(
+            img.get_pixel(void_at.0, void_at.1).0,
+            [0, 0, 0, 255],
+            "the void shows at {void_at:?} with the top window at {x}"
+        );
+    }
 }

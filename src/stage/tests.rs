@@ -391,7 +391,10 @@ fn fit_round_trip_restores_saved_size() {
 
     stage.set_fit(w, Size::from((640, 480)));
     assert!(stage.is_fit(w));
-    assert_eq!(stage.fit_saved_size(w), Some(Size::from((640, 480))));
+    assert_eq!(
+        stage.fit_saved(w).map(|saved| saved.size),
+        Some(Size::from((640, 480)))
+    );
 
     let saved = stage.take_fit_saved_size(w);
     assert_eq!(saved, Some(Size::from((640, 480))));
@@ -943,7 +946,7 @@ mod harness {
                     self.stage.position_of(w).map(|at| at - base),
                     StageElement::size(w),
                     self.stage.restore_size(w),
-                    self.stage.fit_saved_size(w),
+                    self.stage.fit_saved(w).map(|saved| saved.size),
                     fill,
                     self.stage.pin_of(w),
                     w.sent_configures(),
@@ -1680,8 +1683,8 @@ mod harness {
                         // assertion must stop expecting a saved size here.
                         let size = self
                             .stage
-                            .fit_saved_size(&w)
-                            .unwrap_or_else(|| StageElement::size(&w));
+                            .fit_saved(&w)
+                            .map_or_else(|| StageElement::size(&w), |saved| saved.size);
                         // There is no camera or output in the harness, so the
                         // viewport rect and its output name are stand-ins: any
                         // non-degenerate rect satisfies the invariant, and this

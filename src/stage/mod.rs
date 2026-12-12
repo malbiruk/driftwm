@@ -74,6 +74,24 @@ pub struct FitPush {
     pub home: SnapRect,
 }
 
+/// What an unfit hands back: the pre-fit size, and how far the fit moved the
+/// window's centre to keep it inside the canvas. One value, so nothing can put
+/// the size back and leave the window where the shift took it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FitSaved {
+    pub size: Size<i32, Logical>,
+    pub shift: Point<f64, Logical>,
+}
+
+impl From<Size<i32, Logical>> for FitSaved {
+    fn from(size: Size<i32, Logical>) -> Self {
+        Self {
+            size,
+            shift: Point::default(),
+        }
+    }
+}
+
 /// What a filled window has to be handed back: the pre-fill rect an unfill
 /// restores, plus the viewport the fill grew inside so `center-window` can
 /// return to it. A neighbour's push carries the whole record along.
@@ -104,8 +122,8 @@ struct Entry<W> {
     window: W,
     id: ElementId,
     position: CanvasLoc,
-    /// `Some(pre-fit size)` while the window is fit to the viewport.
-    fit_saved_size: Option<Size<i32, Logical>>,
+    /// `Some` while the window is fit to the viewport.
+    fit_saved: Option<FitSaved>,
     /// Set while fit by a snapped fit, which pushed its cluster.
     fit_push: Option<FitPush>,
     /// The size fit/fullscreen restore to. Tracked separately from live
@@ -199,7 +217,7 @@ impl<W: StageElement> Stage<W> {
                 window,
                 id,
                 position,
-                fit_saved_size: None,
+                fit_saved: None,
                 fit_push: None,
                 restore_size: None,
                 fill_saved: None,
@@ -530,13 +548,13 @@ impl<W: StageElement> Stage<W> {
             .map(|(name, _)| name.as_str())
     }
 
-    /// Mark `window` fit, saving its pre-fit size for the eventual unfit.
-    pub fn set_fit<Q>(&mut self, window: &Q, saved_size: Size<i32, Logical>)
+    /// Mark `window` fit, saving what the eventual unfit hands back.
+    pub fn set_fit<Q>(&mut self, window: &Q, saved: impl Into<FitSaved>)
     where
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.fit_saved_size = Some(saved_size);
+            e.fit_saved = Some(saved.into());
             e.fit_push = None;
         }
     }
@@ -547,10 +565,7 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        if let Some(e) = self
-            .entry_mut(window)
-            .filter(|e| e.fit_saved_size.is_some())
-        {
+        if let Some(e) = self.entry_mut(window).filter(|e| e.fit_saved.is_some()) {
             e.fit_push = Some(push);
         }
     }
@@ -566,25 +581,45 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window)
-            .is_some_and(|e| e.fit_saved_size.is_some())
+        self.entry(window).is_some_and(|e| e.fit_saved.is_some())
     }
 
-    pub fn fit_saved_size<Q>(&self, window: &Q) -> Option<Size<i32, Logical>>
+    pub fn fit_saved<Q>(&self, window: &Q) -> Option<FitSaved>
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.fit_saved_size)
+        self.entry(window).and_then(|e| e.fit_saved)
     }
 
-    /// Clear fit state, returning the saved pre-fit size (the unfit path).
-    pub fn take_fit_saved_size<Q>(&mut self, window: &Q) -> Option<Size<i32, Logical>>
+    /// Forget how far the fit moved `window`, keeping the rest of its fit
+    /// record: a window told where to go has no earlier place to return to.
+    pub fn drop_fit_shift<Q>(&mut self, window: &Q)
+    where
+        W: PartialEq<Q>,
+    {
+        if let Some(saved) = self.entry_mut(window).and_then(|e| e.fit_saved.as_mut()) {
+            saved.shift = Point::default();
+        }
+    }
+
+    /// Clear fit state, returning what it saved (the unfit path).
+    pub fn take_fit_saved<Q>(&mut self, window: &Q) -> Option<FitSaved>
     where
         W: PartialEq<Q>,
     {
         let e = self.entry_mut(window)?;
         e.fit_push = None;
-        e.fit_saved_size.take()
+        e.fit_saved.take()
+    }
+
+    /// [`Self::take_fit_saved`]'s size alone, for the tests of the record's
+    /// lifetime: no unfit may put the size back without the shift.
+    #[cfg(test)]
+    pub fn take_fit_saved_size<Q>(&mut self, window: &Q) -> Option<Size<i32, Logical>>
+    where
+        W: PartialEq<Q>,
+    {
+        self.take_fit_saved(window).map(|saved| saved.size)
     }
 
     pub fn clear_fit<Q>(&mut self, window: &Q)
@@ -592,7 +627,7 @@ impl<W: StageElement> Stage<W> {
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.fit_saved_size = None;
+            e.fit_saved = None;
             e.fit_push = None;
         }
     }
@@ -824,7 +859,7 @@ impl<W: StageElement> Stage<W> {
         }
 
         for e in &self.entries {
-            if let Some(saved) = e.fit_saved_size {
+            if let Some(FitSaved { size: saved, .. }) = e.fit_saved {
                 assert!(
                     saved.w > 0 && saved.h > 0,
                     "fit window has empty saved size"

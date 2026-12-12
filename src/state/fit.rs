@@ -7,10 +7,11 @@ use smithay::{
     wayland::seat::WaylandFocus,
 };
 
+use super::fence::frame_of;
 use super::{DriftWm, PendingView, StageWindow, ZoomAnimationAnchor, output_state};
 use driftwm::canvas::CanvasLoc;
 use driftwm::config;
-use driftwm::stage::{ElementId, FitPush};
+use driftwm::stage::{ElementId, FitPush, FitSaved};
 use driftwm::window_ext::WindowExt;
 
 /// Build a `SnapRect` from a hypothetical canvas position, size, SSD
@@ -68,6 +69,8 @@ struct FitGeometry {
     /// the rounded camera because the animation lands the camera at
     /// `anchor.canvas - anchor.screen / zoom`, not at `target_camera`.
     anchor_canvas: Point<f64, Logical>,
+    /// How far the fence moved the fit from around the window's centre.
+    shift: Point<f64, Logical>,
 }
 
 impl DriftWm {
@@ -92,22 +95,39 @@ impl DriftWm {
         // fitted frame half a pixel inside the usable edge, which the render
         // pass then rounds to a full one — a wallpaper line along two edges.
         // The window's own center moves by at most half a pixel.
-        let target_camera = Point::from((
+        let mut target_camera = Point::from((
             (visual_center.x - usable_center_x).round(),
             (visual_center.y - usable_center_y).round(),
         ));
-        let new_loc = chrome.content_loc(
-            CanvasLoc::rounded(target_camera)
-                + Point::from((usable.loc.x - border, usable.loc.y - border)),
-        );
+        let fit_loc = |camera: Point<f64, Logical>| {
+            chrome.content_loc(
+                CanvasLoc::rounded(camera)
+                    + Point::from((usable.loc.x - border, usable.loc.y - border)),
+            )
+        };
+        // A window inside the canvas is fitted inside it, the view with it, or
+        // the view is left hanging over the border after the unfit.
+        let inside = self.stage.position_of(window).is_some_and(|loc| {
+            self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
+        });
+        let want = fit_loc(target_camera);
+        let shift = if inside {
+            self.fenced_new(want, frame_of(chrome, target_size)) - want
+        } else {
+            Point::default()
+        };
+        if shift != Point::default() {
+            target_camera += shift;
+        }
         FitGeometry {
-            new_loc,
+            new_loc: fit_loc(target_camera),
             target_size,
             target_camera,
             anchor_canvas: Point::from((
                 target_camera.x + usable_center_x,
                 target_camera.y + usable_center_y,
             )),
+            shift,
         }
     }
 
@@ -133,7 +153,14 @@ impl DriftWm {
             target_size,
             target_camera,
             anchor_canvas,
+            shift,
         } = self.compute_fit_geometry(window);
+        // A fit of a fit window is centred on where the last one put it.
+        let shift = shift
+            + self
+                .stage
+                .fit_saved(window)
+                .map_or_else(Point::default, |s| s.shift);
 
         // A fit establishes its own placement.
         self.drop_owed_recenter(window);
@@ -154,7 +181,13 @@ impl DriftWm {
         self.map_window(window.clone(), new_loc, false);
         // After the map — set_fit needs the window's stage entry, which the
         // map guarantees even for a window that wasn't staged before.
-        self.stage.set_fit(window, current_size);
+        self.stage.set_fit(
+            window,
+            FitSaved {
+                size: current_size,
+                shift,
+            },
+        );
         // Fit translates the window and unfit restores by visual center, so a
         // pre-fit fill's saved position would be permanently stale — drop it.
         self.stage.clear_fill(window);
@@ -222,14 +255,19 @@ impl DriftWm {
             return;
         }
 
-        let Some(saved_size) = self.stage.take_fit_saved_size(window) else {
+        let Some(FitSaved {
+            size: saved_size,
+            shift,
+        }) = self.stage.take_fit_saved(window)
+        else {
             return;
         };
 
-        // Resize in-place around the preserved visual center. Sized from the last
-        // configure, so an unfit dispatched out of a fullscreen exit centers on
-        // the restored (fit-sized) window, not the viewport still being reported.
-        let center = self.window_visual_center(window).unwrap_or_default();
+        // Resize in-place around the preserved visual center, less what the fit
+        // moved it to stay inside the canvas. Sized from the last configure, so
+        // an unfit dispatched out of a fullscreen exit centers on the restored
+        // (fit-sized) window, not the viewport still being reported.
+        let center = self.window_visual_center(window).unwrap_or_default() - shift;
         let bar = self.window_ssd_bar(window);
         let new_loc = super::frame_loc_for_center(center, saved_size, bar);
 
@@ -435,6 +473,13 @@ impl DriftWm {
         let fit = self.compute_fit_geometry(window);
         let old_rect = snap_rect_at(old_loc, old_size, bar, bw);
         let new_rect = snap_rect_at(fit.new_loc, fit.target_size, bar, bw);
+        // With no room for the whole cluster at the fence, a plain fit: it covers
+        // its neighbours, and its exit leaves them, since only a neighbour
+        // touching the fitted frame follows it back.
+        if !self.cluster_push_fits(window, old_rect, new_rect) {
+            self.fit_window(window);
+            return;
+        }
         let primary_id = self.stage.id_of(window);
         let pushed = self.shift_fit_cluster(window, old_rect, new_rect, primary_id);
         self.fit_window(window);
@@ -457,7 +502,11 @@ impl DriftWm {
         let Some(wl_surface) = window.wl_surface() else {
             return;
         };
-        let Some(saved_size) = self.stage.fit_saved_size(window) else {
+        let Some(FitSaved {
+            size: saved_size,
+            shift,
+        }) = self.stage.fit_saved(window)
+        else {
             return;
         };
         let Some(old_loc) = self.stage.position_of(window) else {
@@ -469,7 +518,7 @@ impl DriftWm {
         let bar = self.window_ssd_bar(window);
         let bw = self.window_border_width(&wl_surface);
         // Mirror unfit_window's new_loc so per-edge deltas match.
-        let center = self.window_visual_center(window).unwrap_or_default();
+        let center = self.window_visual_center(window).unwrap_or_default() - shift;
         let new_loc = super::frame_loc_for_center(center, saved_size, bar);
         let old_rect = snap_rect_at(old_loc, old_size, bar, bw);
         let new_rect = snap_rect_at(new_loc, saved_size, bar, bw);

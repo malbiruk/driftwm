@@ -85,6 +85,33 @@ pub fn place_auto(
     viewport_center: (f64, f64),
     gap: f64,
 ) -> Option<(f64, f64)> {
+    place_auto_within(
+        windows,
+        focused_idx,
+        cluster_eligible,
+        new_w,
+        new_h,
+        viewport_center,
+        gap,
+        |_| true,
+    )
+}
+
+/// [`place_auto`] offering only a slot whose top-left `fits` accepts.
+#[allow(clippy::too_many_arguments)]
+pub fn place_auto_within(
+    windows: &[Rect],
+    focused_idx: usize,
+    cluster_eligible: &HashSet<usize>,
+    new_w: f64,
+    new_h: f64,
+    viewport_center: (f64, f64),
+    gap: f64,
+    fits: impl Fn((f64, f64)) -> bool,
+) -> Option<(f64, f64)> {
+    let place = |m: &Rect, m_idx, edge, mode| {
+        try_place(m, windows, m_idx, new_w, new_h, edge, mode, gap).filter(|&pos| fits(pos))
+    };
     if focused_idx >= windows.len() || !cluster_eligible.contains(&focused_idx) {
         return None;
     }
@@ -120,8 +147,7 @@ pub fn place_auto(
             for mode in [FitMode::Full, FitMode::Partial] {
                 let mut best: Option<(usize, (f64, f64))> = None;
                 for &edge in &edges {
-                    if let Some(pos) = try_place(&m, windows, m_idx, new_w, new_h, edge, mode, gap)
-                    {
+                    if let Some(pos) = place(&m, m_idx, edge, mode) {
                         let cand = Rect {
                             x: pos.0,
                             y: pos.1,
@@ -146,8 +172,7 @@ pub fn place_auto(
             // edge.
             for edge in edges {
                 for mode in [FitMode::Full, FitMode::Partial] {
-                    if let Some(pos) = try_place(&m, windows, m_idx, new_w, new_h, edge, mode, gap)
-                    {
+                    if let Some(pos) = place(&m, m_idx, edge, mode) {
                         return Some(pos);
                     }
                 }

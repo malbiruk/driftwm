@@ -336,17 +336,21 @@ impl PointerGrab<DriftWm> for MoveGrab {
             // members first so the primary's `map_window` below lands last
             // in its z-bucket and stays on top of its own cluster.
             // Offsets are canvas-global, so no recomputation — each member
-            // simply re-applies at new_primary_pos + offset.
-            for (member, offset) in self.resolved_members(data) {
-                let member_pos = self.initial_window_location.moved_by(offset);
+            // simply re-applies at new_primary_pos + offset. Only the mapped
+            // spot is fenced: the start the drag measures from stays under the
+            // cursor, so the window catches up with it once back inside.
+            let members = self.resolved_members(data);
+            let mapped = data.fenced_drag(&element, &members, self.initial_window_location);
+            for (member, offset) in members {
+                let member_pos = mapped.moved_by(offset);
                 crate::grabs::drag_map_window(data, member, member_pos);
             }
-            crate::grabs::drag_map_window(data, element.clone(), self.initial_window_location);
+            crate::grabs::drag_map_window(data, element.clone(), mapped);
 
             // Output crossing always invalidates blur (different camera/zoom,
             // different background sample region).
             data.render.blur_geometry_generation += 1;
-            self.last_mapped_loc = Some(self.initial_window_location);
+            self.last_mapped_loc = Some(mapped);
 
             handle.motion(data, None, event);
             return;
@@ -494,8 +498,10 @@ impl MoveGrab {
         };
 
         // Truncate, not round, so a client and a stand-in drag — which share
-        // `snap_move_location` — land on the same integer pixel.
-        let new_loc = CanvasLoc::truncated(snapped);
+        // `snap_move_location` — land on the same integer pixel. The fence comes
+        // last: a snap stays engaged until the pointer breaks it, so fencing the
+        // natural position would leave the snapped one unbounded.
+        let new_loc = data.fenced_drag(element, &members, CanvasLoc::truncated(snapped));
 
         // The stage re-inserts a mapped element at the end of its z-index bucket
         // even with `activate: false`. Map members FIRST so the primary's

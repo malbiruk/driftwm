@@ -33,7 +33,7 @@ use std::time::Instant;
 use driftwm::window_ext::WindowExt;
 
 use crate::ipc::protocol::{
-    CanvasLayerInfo, OutputFullscreen, OutputPinned, WindowInfo, WindowMode,
+    CanvasInfo, CanvasLayerInfo, OutputFullscreen, OutputPinned, WindowInfo, WindowMode,
 };
 
 use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state};
@@ -63,6 +63,9 @@ pub struct StateFileBaseline {
     /// active output, so switching outputs must dirty them even when no camera
     /// moved.
     pub active_output: Option<String>,
+    /// The canvas the last event carried. The file does not carry it, so a
+    /// change is broadcast only.
+    pub canvas: CanvasInfo,
     /// Where the file lives; `None` writes and removes nothing, as in a nested
     /// instance that must leave its host session's file alone.
     pub dir: Option<std::path::PathBuf>,
@@ -80,6 +83,7 @@ impl StateFileBaseline {
             fullscreen: Vec::new(),
             canvas_layers: Vec::new(),
             active_output: None,
+            canvas: CanvasInfo::default(),
             dir: None,
         }
     }
@@ -557,6 +561,10 @@ impl DriftWm {
         let active_dirty = active_name != self.state_file.active_output;
         // Broadcast-only, like a title change (see `active_bookmark_dirty`).
         let incumbent_dirty = std::mem::take(&mut self.active_bookmark_dirty);
+        // A reload, a bar or a monitor can change it with nothing else moving.
+        let canvas = crate::ipc::canvas_info(self);
+        let canvas_dirty = canvas != self.state_file.canvas;
+        self.state_file.canvas = canvas;
 
         if !layout_dirty
             && !any_output_dirty
@@ -564,7 +572,7 @@ impl DriftWm {
             && !screen_space_dirty
             && !active_dirty
         {
-            if titles_dirty || incumbent_dirty {
+            if titles_dirty || incumbent_dirty || canvas_dirty {
                 crate::ipc::broadcast_state_event(self);
                 // Cache the new titles or this re-fires every tick; the file
                 // itself deliberately stays stale on title-only changes.

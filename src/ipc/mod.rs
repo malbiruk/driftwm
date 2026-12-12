@@ -15,15 +15,16 @@ use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
 use driftwm::canvas::{CanvasLoc, CanvasRect, REL_I32_BOUND};
-use driftwm::config::{Config, ContextBindings, ModKey};
+use driftwm::config::{CanvasSize, Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
 
 pub mod client;
 pub mod protocol;
 
 use self::protocol::{
-    BindingInfo, BindingsInfo, CanvasPoint, Event, OutputInfo, RelaunchCommandInfo, Reply, Request,
-    Response, ScreenshotTarget, StateInfo, WindowSelector, socket_path,
+    BindingInfo, BindingsInfo, CanvasInfo, CanvasMode, CanvasPoint, Event, OutputInfo,
+    RelaunchCommandInfo, Reply, Request, Response, ScreenshotTarget, StateInfo, WindowSelector,
+    socket_path,
 };
 
 /// Reject a command line longer than this (without a newline) — bounds the
@@ -548,6 +549,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     StateInfo {
         camera,
         zoom,
+        canvas: canvas_info(state),
         layout,
         layout_short,
         windows,
@@ -557,6 +559,20 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
         canvas_layers,
         outputs,
         active_bookmark,
+    }
+}
+
+pub(crate) fn canvas_info(state: &DriftWm) -> CanvasInfo {
+    let mode = match state.config.canvas_size {
+        CanvasSize::Infinite => CanvasMode::Infinite,
+        CanvasSize::Fixed(_) => CanvasMode::Fixed,
+        CanvasSize::Windows => CanvasMode::Windows,
+    };
+    let rule = state.canvas_bounds().map(|rect| rect.to_rule());
+    CanvasInfo {
+        mode,
+        position: rule.map(|(position, _)| position),
+        size: rule.map(|(_, size)| size),
     }
 }
 
@@ -792,8 +808,9 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
                     let (x, y) = driftwm::canvas::content_to_rule(loc, size, chrome);
                     Ok(Response::Position { x, y })
                 }
-                Some((x, y)) => {
-                    let loc = driftwm::canvas::rule_to_content(x, y, size, chrome);
+                Some(to) => {
+                    let cur = state.stage.position_of(&element);
+                    let (loc, (x, y)) = state.fenced_rule_point(cur, to, size, chrome);
                     state.stage.set_position(&element, loc);
                     // A stand-in's canvas position is durable — coalesce the
                     // write like a pointer/touch drag does.
@@ -837,7 +854,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             // Activating is only consistent when the target already holds
             // focus; a selector can reach any window. Widgets never activate.
             let activate = state.focused_window().as_ref() == Some(&window) && !window.is_widget();
-            state.map_window_to_rule_point(&window, x, y, activate);
+            let (x, y) = state.map_window_to_rule_point(&window, x, y, activate);
             // The restack bumps the blur geometry generation, which frosted
             // windows over the widget's old and new rect sample.
             if window.is_widget() {
@@ -925,8 +942,8 @@ fn cmd_resize(
     let raise = matches!(element, StageWindow::Client(_));
     // Absolute: this rect is the whole answer, so there is no promise for a later
     // call to reconcile against.
-    state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
-    let echo = chrome.frame_size(Size::from((width, height)));
+    let given = state.resize_element_to(&element, Size::from((width, height)), loc, raise, None);
+    let echo = chrome.frame_size(given);
     Ok(Response::Size {
         width: echo.w,
         height: echo.h,

@@ -4,6 +4,7 @@ use smithay::{
             Element, Id, Kind, RenderElement, UnderlyingStorage,
             memory::MemoryRenderBufferRenderElement,
             render_elements,
+            solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, WaylandSurfaceTexture},
             texture::TextureRenderElement,
             utils::RescaleRenderElement,
@@ -834,6 +835,8 @@ render_elements! {
     Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
     CursorSurface=smithay::backend::renderer::element::Wrap<WaylandSurfaceRenderElement<GlesRenderer>>,
     Blur=TextureRenderElement<GlesTexture>,
+    // The canvas line and the void beyond it.
+    Solid=SolidColorRenderElement,
 }
 
 impl OutputRenderElements {
@@ -864,7 +867,8 @@ impl OutputRenderElements {
             | Self::Layer(_)
             | Self::Cursor(_)
             | Self::CursorSurface(_)
-            | Self::Blur(_) => {}
+            | Self::Blur(_)
+            | Self::Solid(_) => {}
             Self::_GenericCatcher(never) => match *never {},
         }
     }

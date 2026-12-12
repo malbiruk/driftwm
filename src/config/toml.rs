@@ -11,6 +11,7 @@ pub(super) struct ConfigFile {
     pub input: InputConfig,
     pub cursor: CursorConfig,
     pub navigation: NavigationConfig,
+    pub canvas: CanvasFileConfig,
     pub zoom: ZoomConfig,
     pub snap: SnapConfig,
     pub output: OutputConfig,
@@ -166,6 +167,9 @@ pub(super) struct NavigationConfig {
     /// instead of failing the whole parse via `deny_unknown_fields`.
     pub friction: Option<f64>,
     pub anchors: Option<Vec<[f64; 2]>>,
+    /// The canvas point (Y-up) home-toggle goes to and a new output's view
+    /// starts centered on. Absent → the origin.
+    pub home: Option<[f64; 2]>,
     /// Named canvas points (Y-up, window-center convention) that seed the
     /// runtime bookmark registry. Absent → the compiled corner defaults;
     /// present-but-empty → no seeds (explicit-empty escape hatch).
@@ -208,6 +212,27 @@ pub(super) struct SessionFileConfig {
     /// launch, overlaying saved bookmarks on top of the config seeds. On by
     /// default; off keeps runtime bookmark edits from persisting across restarts.
     pub restore_bookmarks: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct CanvasFileConfig {
+    pub size: Option<CanvasSizeFile>,
+    pub void: Option<bool>,
+    pub outline: OutputOutlineConfig,
+}
+
+/// `[canvas] size`: a width and a height, or the name of an extent.
+///
+/// ```toml
+/// size = [8000, 6000]   # fixed, around the origin
+/// size = "windows"      # the box around the windows
+/// ```
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum CanvasSizeFile {
+    Fixed([f64; 2]),
+    Name(String),
 }
 
 #[derive(Serialize, Deserialize, Default)]

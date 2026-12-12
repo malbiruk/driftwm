@@ -27,7 +27,12 @@ mod bookmarks;
 mod button_actions;
 mod camera_animation;
 mod camera_zoom_ipc;
+mod canvas_camera;
+mod canvas_edge_pixels;
+mod canvas_fence;
 mod canvas_layer_membership;
+mod canvas_state;
+mod canvas_windows;
 mod capture_pixels;
 mod chrome_pixels;
 mod cli_docs;
@@ -53,6 +58,7 @@ mod fullscreen_exit_cost;
 mod fullscreen_handoff;
 mod gesture_move;
 mod gesture_resize;
+mod home;
 mod hot_corners;
 mod hotplug;
 mod hover_focus;
@@ -810,7 +816,7 @@ fn assert_resize_entered(
     use std::cell::RefCell;
 
     assert_eq!(
-        f.state().stage.fit_saved_size(window),
+        f.state().stage.fit_saved(window),
         None,
         "the resize entry took the window out of fit"
     );

@@ -597,7 +597,7 @@ fn observe(f: &mut Fixture, o: Origin, step: &str, rec: &mut Record) {
         );
         rec.note(field("size"), w.geometry().size);
         rec.note(field("restore size"), stage.restore_size(w));
-        rec.note(field("fit"), stage.fit_saved_size(w));
+        rec.note(field("fit"), stage.fit_saved(w).map(|saved| saved.size));
         let push = stage
             .fit_push(w)
             .map(|p| (o.back_rect(&p.fitted), o.back_rect(&p.home)));
@@ -1131,7 +1131,7 @@ fn fit_and_unfit(f: &mut Fixture, o: Origin) -> Record {
     let mut rec = Record::default();
     let [a, _] = a_and_b(f, o, 1100);
     observe(f, o, "set up", &mut rec);
-    let fit = |f: &mut Fixture, a: &StageWindow| f.state().stage.fit_saved_size(a).is_some();
+    let fit = |f: &mut Fixture, a: &StageWindow| f.state().stage.fit_saved(a).is_some();
     toggle_twice(f, o, &a, Action::FitWindow, fit, &mut rec);
     rec
 }

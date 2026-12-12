@@ -61,7 +61,8 @@ that look.
   frames after startup or a config reload render nothing while the visible set
   fills in. That's normal, not a failure.
 - **The image is centered on canvas (0, 0)** and repeats outward from there.
-  `home-toggle` (`Mod+A` by default) brings you back to its center.
+  With `[navigation] home` at the origin, its default, `home-toggle` (`Mod+A`
+  by default) brings you back to its center.
 - **`[background] cache_budget_mb` governs sharpness.** It caps how much of the
   image is held on the GPU (128 MB by default, LRU-evicted). Too low and revisited
   areas stay blurry while the finer tiles reload; raise it on a large or HiDPI

@@ -98,11 +98,31 @@ impl DriftWm {
             inflate(constraints.max.h, 2 * bw + bar),
         );
 
+        let inset = self.config.outer_frame_inset(&output.name(), bw);
+        // A window inside the canvas grows up to its border, flush with it: the
+        // free rect is cut to the canvas after the inset that keeps it off the
+        // view's edges.
+        let room = match self.fence_bounds() {
+            Some(rect)
+                if self.frame_fits(
+                    cur_loc,
+                    super::fence::frame_of(self.element_chrome(window), cur_size),
+                ) =>
+            {
+                SnapRect {
+                    x_low: bounds.x_low.max(rect.left - inset),
+                    x_high: bounds.x_high.min(rect.right + inset),
+                    y_low: bounds.y_low.max(rect.top - inset),
+                    y_high: bounds.y_high.min(rect.bottom + inset),
+                }
+            }
+            _ => bounds,
+        };
         let filled = driftwm::layout::fill::fill_rect(
             current,
             &obstacles,
-            bounds,
-            self.config.outer_frame_inset(&output.name(), bw),
+            room,
+            inset,
             self.config.snap_gap,
             min_size,
             max_size,
@@ -162,8 +182,9 @@ impl DriftWm {
         // worth coming back to, and it has to be read before the clear below —
         // a fit window that never carried a restore size would otherwise record
         // the fit size as the rect an unfill restores.
-        let pre_fit_size = self.stage.fit_saved_size(window);
-        let saved_size = pre_fit_size
+        let pre_fit = self.stage.fit_saved(window);
+        let saved_size = pre_fit
+            .map(|saved| saved.size)
             .or_else(|| self.stage.restore_size(window))
             .unwrap_or_else(|| window.geometry().size);
         let Some(saved_pos) = self.stage.position_of(window) else {
@@ -173,13 +194,13 @@ impl DriftWm {
         // window ever had, and an unfill would drop it in the viewport's corner.
         // Re-derive the position around the fit rect's visual center, exactly as
         // `unfit_window` restores, so the two halves come from one epoch again.
-        let saved_pos = if pre_fit_size.is_some() {
+        let saved_pos = if let Some(pre_fit) = pre_fit {
             let bar = self.window_ssd_bar(window);
             let center = super::visual_frame_center(
                 saved_pos,
                 super::configured_window_size(window),
                 bar as f64,
-            );
+            ) - pre_fit.shift;
             super::frame_loc_for_center(center, saved_size, bar)
         } else {
             saved_pos

@@ -27,9 +27,9 @@ use defaults::{
 };
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
-    non_negative_or_inf, parse_backend_config, parse_decoration_config, parse_effects_config,
-    parse_focus_placement, parse_output_outline, parse_output_rule, parse_pattern,
-    parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
+    non_negative_or_inf, parse_backend_config, parse_canvas_size, parse_decoration_config,
+    parse_effects_config, parse_focus_placement, parse_output_outline, parse_output_rule,
+    parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
 };
 use toml::{ConfigFile, expand_tilde};
 
@@ -312,6 +312,13 @@ pub struct Config {
     pub decorations: DecorationConfig,
     pub output_outline: OutputOutlineSettings,
     pub nav_anchors: Vec<Point<f64, Logical>>,
+    /// The canvas point (internal, Y-down) home-toggle goes to and a new
+    /// output's view starts centered on.
+    pub home: Point<f64, Logical>,
+    pub canvas_size: CanvasSize,
+    /// Black beyond the border of a canvas with a size.
+    pub canvas_void: bool,
+    pub canvas_outline: OutputOutlineSettings,
     /// The bookmark registry seed: named canvas points (Y-up, window-center
     /// convention) that populate `DriftWm::bookmarks` at startup. This is a
     /// seed only — the live registry is the source of truth once running.
@@ -1136,6 +1143,37 @@ impl Config {
                 .collect(),
         };
 
+        // A new output's camera is derived from home, so it is held to the
+        // checks a typed camera target gets, as bookmarks and anchors are.
+        let home = match raw.navigation.home {
+            Some([x, y]) if !x.is_finite() || !y.is_finite() => {
+                warn_and_collect!(
+                    "config: [navigation] home has a non-finite coordinate, ignoring"
+                );
+                Point::from((0.0, 0.0))
+            }
+            Some([x, y]) if x.abs() > CAMERA_LIMIT || y.abs() > CAMERA_LIMIT => {
+                warn_and_collect!(
+                    "config: [navigation] home must be within ±{CAMERA_LIMIT:e}, ignoring"
+                );
+                Point::from((0.0, 0.0))
+            }
+            Some([x, y]) => Point::from((x, -y)),
+            None => Point::from((0.0, 0.0)),
+        };
+
+        let canvas_size = parse_canvas_size(raw.canvas.size, &mut errors);
+        if let CanvasSize::Fixed(bounds) = canvas_size
+            && !bounds.contains(home)
+        {
+            corrected_warn(
+                &mut errors,
+                "config: [navigation] home lies outside canvas.size; home-toggle still goes \
+                 there, a new monitor starts at the nearest point inside"
+                    .to_string(),
+            );
+        }
+
         let restore_windows = match raw.session.restore_windows.map(parse_restore_windows) {
             None => RestoreWindows::StandIn,
             Some(Ok(mode)) => mode,
@@ -1342,6 +1380,7 @@ impl Config {
             ),
             output_outline: parse_output_outline(
                 raw.output.outline.unwrap_or_default(),
+                "output.outline",
                 &mut errors,
             ),
             nav_anchors: raw
@@ -1368,6 +1407,10 @@ impl Config {
                 })
                 .map(|[x, y]| Point::from((x, -y)))
                 .collect(),
+            home,
+            canvas_size,
+            canvas_void: raw.canvas.void.unwrap_or(true),
+            canvas_outline: parse_output_outline(raw.canvas.outline, "canvas.outline", &mut errors),
             navigation_bookmarks,
             autostart: raw.autostart.unwrap_or_default(),
             env: raw.env,
