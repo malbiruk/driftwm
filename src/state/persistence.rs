@@ -7,7 +7,8 @@
 //! The `windows=` line is a JSON array of objects with fields `id` (stable
 //! per-session window handle), `app_id`, `title`, `position` ([x, y]), `size`
 //! ([w, h]), booleans `is_focused`/`is_widget`, and the client `pid` when there
-//! is one. Position/size match the window-rules format in config.toml: both
+//! is one; a window whose client set no app_id is listed with an empty
+//! `app_id`. Position/size match the window-rules format in config.toml: both
 //! describe the **visual frame** (content plus SSD title bar and border — see
 //! [`driftwm::canvas::Chrome`]), with position its **center** in the **Y-up**
 //! convention.
@@ -268,9 +269,6 @@ impl DriftWm {
                 continue;
             }
             let (app_id, title) = window_app_id_title(&surface);
-            if app_id.is_empty() {
-                continue;
-            }
             let loc = self.stage.position_of(window).unwrap_or_default();
             // window.geometry().size can flicker for some Chromium-class clients
             // (see fit.rs), causing the occasional spurious write.
@@ -359,15 +357,13 @@ impl DriftWm {
             };
             if let Some(surface) = fs.window.wl_surface() {
                 let (app_id, title) = window_app_id_title(&surface);
-                if !app_id.is_empty() {
-                    fullscreen.push(OutputFullscreen {
-                        id: id.0,
-                        output: output.clone(),
-                        app_id,
-                        title,
-                        pid: self.client_pid(&surface),
-                    });
-                }
+                fullscreen.push(OutputFullscreen {
+                    id: id.0,
+                    output: output.clone(),
+                    app_id,
+                    title,
+                    pid: self.client_pid(&surface),
+                });
             }
         }
         fullscreen.sort_by(|a, b| (&a.output, &a.app_id).cmp(&(&b.output, &b.app_id)));
@@ -381,9 +377,6 @@ impl DriftWm {
                 continue;
             };
             let (app_id, title) = window_app_id_title(&surface);
-            if app_id.is_empty() {
-                continue;
-            }
             let chrome = self.element_chrome(window);
             let Some((rx, ry)) = self.pinned_rule_coords(p, window.geometry().size, chrome) else {
                 continue;
@@ -469,9 +462,6 @@ impl DriftWm {
                 continue;
             };
             let (app_id, title) = window_app_id_title(&surface);
-            if app_id.is_empty() {
-                continue;
-            }
             let chrome = self.element_chrome(window);
             let Some((rx, ry)) = self.pinned_rule_coords(p, window.geometry().size, chrome) else {
                 continue;
@@ -504,17 +494,15 @@ impl DriftWm {
             };
             if let Some(surface) = fs.window.wl_surface() {
                 let (app_id, title) = window_app_id_title(&surface);
-                if !app_id.is_empty() {
-                    fullscreen_by_output.insert(
-                        output.clone(),
-                        FullscreenInfo {
-                            id: id.0,
-                            app_id,
-                            title,
-                            pid: self.client_pid(&surface),
-                        },
-                    );
-                }
+                fullscreen_by_output.insert(
+                    output.clone(),
+                    FullscreenInfo {
+                        id: id.0,
+                        app_id,
+                        title,
+                        pid: self.client_pid(&surface),
+                    },
+                );
             }
         }
 

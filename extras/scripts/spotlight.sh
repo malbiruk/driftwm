@@ -91,8 +91,11 @@ driftwm msg state --json 2>/dev/null \
         ( [$s.windows[] | select((.is_widget or .suspended) | not)]
           + $s.fullscreen + $s.pinned
           + [$s.windows[] | select(.suspended)] )
-        | .[] | [(if .suspended then "s" else "w" end), .id, .app_id, .title] | @tsv' \
+        | .[] | [(if .suspended then "s" else "w" end), .id, (if .app_id == "" then "\u001f" else .app_id end), .title] | @tsv' \
     | while IFS='	' read -r kind wid app_id title; do
+        # read collapses the tabs around an empty field, so jq marks an empty
+        # app_id with a placeholder that is restored here.
+        [ "$app_id" = "$(printf '\037')" ] && app_id=""
         # Resolve app_id -> Name/Icon against the table: exact filename, then
         # filename substring, then StartupWMClass. Also tidies the title.
         row=$(TITLE="$title" awk -F'\t' -v id="$app_id" '

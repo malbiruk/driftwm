@@ -281,7 +281,9 @@ focused window first — but only while something is focused; with nothing focus
 no entry is promoted, so filter on `is_focused` instead of indexing `windows[0]`.
 Each entry's `id` is a stable per-session window handle — pass it back as a
 selector to `focus`, `move`, `resize`, `opacity`, `pin`, `close`, `suspend`,
-`relaunch`, `relaunch-command`, or `screenshot window`. `suspended` marks a
+`relaunch`, `relaunch-command`, or `screenshot window`. A window whose client
+sets no `app_id` is listed with an empty `app_id` and is selectable by `id`
+only. `suspended` marks a
 compositor-drawn stand-in rather than a live client — see
 [Suspended windows](#suspended-windows).
 `mode` is `"Normal"`, `"Fit"` (`fit-window` or `fit-window-snapped`), or
