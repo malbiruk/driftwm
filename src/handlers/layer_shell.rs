@@ -42,7 +42,8 @@ use crate::state::{CanvasLayer, DriftWm};
 /// `get_fractional_scale`: correcting at role creation misses the client that
 /// asks for the scale object second. A commit always follows, every commit
 /// re-asserts it for a screen-anchored layer, and `set_preferred_scale`
-/// swallows repeats.
+/// swallows repeats. A change of the output's scale reaches it through
+/// `DriftWm::tell_output_scale`, since it brings no commit of its own.
 pub(crate) fn send_layer_preferred_scale(
     surface: &desktop::LayerSurface,
     output: &smithay::output::Output,

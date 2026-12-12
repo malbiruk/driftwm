@@ -395,6 +395,7 @@ impl DriftWm {
                     let mut map = smithay::desktop::layer_map_for_output(&output);
                     map.arrange();
                 }
+                self.tell_output_scale(&output);
                 let size = crate::state::output_logical_size(&output);
                 self.resize_fullscreen_for_output(&output, size);
                 self.render.remove_output(&name);

@@ -1214,6 +1214,7 @@ impl OutputManagementHandler for DriftWm {
                 let mut map = smithay::desktop::layer_map_for_output(&s.output);
                 map.arrange();
             }
+            self.tell_output_scale(&s.output);
             let size = crate::state::output_logical_size(&s.output);
             self.resize_fullscreen_for_output(&s.output, size);
 
@@ -1248,6 +1249,18 @@ pub(crate) struct LockRoleMarker {
     /// repair writes the very `last_acked` whose absence identified the orphan
     /// — without it the second orphaned commit reads as a live role again.
     pub orphaned: AtomicBool,
+}
+
+/// Tell a lock surface the scale of `output`, its own. `new_fractional_scale`
+/// can only offer the active output's, and leaves a stored scale alone, so a
+/// scale object the client asks for afterwards hears this one.
+pub(crate) fn send_lock_preferred_scale(surface: &LockSurface, output: &smithay::output::Output) {
+    let scale = output.current_scale().fractional_scale();
+    smithay::desktop::utils::with_surfaces_surface_tree(surface.wl_surface(), |_, states| {
+        smithay::wayland::fractional_scale::with_fractional_scale(states, |fractional| {
+            fractional.set_preferred_scale(scale);
+        });
+    });
 }
 
 impl SessionLockHandler for DriftWm {
@@ -1562,6 +1575,9 @@ impl SessionLockHandler for DriftWm {
 
         let output_size = crate::state::output_logical_size(&output);
 
+        // Before the configure, so the first frame is drawn at the right
+        // density.
+        send_lock_preferred_scale(&surface, &output);
         surface.with_pending_state(|state| {
             state.size = Some((output_size.w as u32, output_size.h as u32).into());
         });

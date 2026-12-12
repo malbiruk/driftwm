@@ -8,7 +8,7 @@ use smithay::{
         EventLoop,
         timer::{TimeoutAction, Timer},
     },
-    utils::Transform,
+    utils::{Physical, Size, Transform},
 };
 use std::time::Duration;
 
@@ -121,20 +121,7 @@ pub fn init_winit(
             let mut stop = false;
             winit_evt.dispatch_new_events(|event| match event {
                 WinitEvent::Resized { size, scale_factor } => {
-                    let new_mode = Mode {
-                        size,
-                        refresh: 60_000,
-                    };
-                    output.change_current_state(
-                        Some(new_mode),
-                        None,
-                        Some(smithay::output::Scale::Fractional(scale_factor)),
-                        None,
-                    );
-                    // The usable area and layer surfaces keep the old window
-                    // size until the map is arranged again.
-                    smithay::desktop::layer_map_for_output(&output).arrange();
-                    data.recompute_decoration_scale();
+                    host_resized(data, &output, size, scale_factor);
                 }
                 WinitEvent::Input(event) => {
                     data.process_input_event(event);
@@ -269,4 +256,29 @@ pub fn init_winit(
         })?;
 
     Ok(())
+}
+
+/// The host resized the nested window, or moved it to a screen of another
+/// scale.
+pub(crate) fn host_resized(
+    data: &mut DriftWm,
+    output: &Output,
+    size: Size<i32, Physical>,
+    scale_factor: f64,
+) {
+    let new_mode = Mode {
+        size,
+        refresh: 60_000,
+    };
+    output.change_current_state(
+        Some(new_mode),
+        None,
+        Some(smithay::output::Scale::Fractional(scale_factor)),
+        None,
+    );
+    // The usable area and layer surfaces keep the old window size until the
+    // map is arranged again.
+    smithay::desktop::layer_map_for_output(output).arrange();
+    data.recompute_decoration_scale();
+    data.tell_output_scale(output);
 }

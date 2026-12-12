@@ -651,6 +651,20 @@ impl DriftWm {
         self.decoration_scale = plain.ceil() as i32;
         self.canvas_decoration_scale = canvas.ceil() as i32;
     }
+
+    /// Tell `output`'s screen-anchored layers and its lock surface the output's
+    /// scale. Call after the scale may have changed: they hear it otherwise
+    /// only at creation or on a commit, and a layer whose size the change
+    /// leaves alone makes none. Windows and canvas layers follow through the
+    /// membership pass, which reads the scale anew each time.
+    pub fn tell_output_scale(&self, output: &Output) {
+        for layer in smithay::desktop::layer_map_for_output(output).layers() {
+            crate::handlers::layer_shell::send_layer_preferred_scale(layer, output);
+        }
+        if let Some(lock) = self.lock_surfaces.get(output) {
+            crate::handlers::send_lock_preferred_scale(lock, output);
+        }
+    }
 }
 
 #[cfg(test)]
