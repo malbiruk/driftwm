@@ -19,8 +19,8 @@ pub enum Msg {
     /// Dump camera, zoom, the canvas, and the window inventory.
     ///
     /// The canvas line names the `[canvas] size` mode and, when the canvas has
-    /// a border, its center (Y-up) and size. Also prints the keyboard layout,
-    /// the fullscreen and pinned screen-space inventories, layer-shell
+    /// a border, its center (Y-up) and size. Also prints the keyboard layout
+    /// and its Caps Lock and Num Lock state, the fullscreen and pinned screen-space inventories, layer-shell
     /// namespaces, and each output's viewport. Every window entry carries the
     /// stable `id` other commands take as a selector.
     ///
@@ -819,6 +819,9 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
     }
     writeln!(out)?;
     writeln!(out, "layout {} ({})", info.layout, info.layout_short)?;
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    writeln!(out, "caps_lock {}", on_off(info.caps_lock))?;
+    writeln!(out, "num_lock {}", on_off(info.num_lock))?;
     writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
         let mark = if w.is_focused { "*" } else { " " };
@@ -1408,6 +1411,8 @@ mod tests {
             canvas: CanvasInfo::default(),
             layout: "English (US)".into(),
             layout_short: "us".into(),
+            caps_lock: true,
+            num_lock: false,
             windows: vec![window(1, "foot", "~", true), window(4, "mpv", "", false)],
             fullscreen: vec![OutputFullscreen {
                 id: 2,
@@ -1457,6 +1462,8 @@ mod tests {
              zoom 0.5\n\
              canvas infinite\n\
              layout English (US) (us)\n\
+             caps_lock on\n\
+             num_lock off\n\
              windows 2\n  \
              * #1 foot [10, -20] 640x480  \"~\"\n    \
              #4 mpv [10, -20] 640x480\n\
@@ -1483,6 +1490,8 @@ mod tests {
                 canvas,
                 layout: String::new(),
                 layout_short: String::new(),
+                caps_lock: false,
+                num_lock: false,
                 windows: vec![],
                 fullscreen: vec![],
                 pinned: vec![],

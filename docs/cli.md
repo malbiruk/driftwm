@@ -79,7 +79,7 @@ driftwm msg state
 
 Dump camera, zoom, the canvas, and the window inventory.
 
-The canvas line names the `[canvas] size` mode and, when the canvas has a border, its center (Y-up) and size. Also prints the keyboard layout, the fullscreen and pinned screen-space inventories, layer-shell namespaces, and each output's viewport. Every window entry carries the stable `id` other commands take as a selector.
+The canvas line names the `[canvas] size` mode and, when the canvas has a border, its center (Y-up) and size. Also prints the keyboard layout and its Caps Lock and Num Lock state, the fullscreen and pinned screen-space inventories, layer-shell namespaces, and each output's viewport. Every window entry carries the stable `id` other commands take as a selector.
 
 `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},"windows":[..],"outputs":[..]}}}`.
 

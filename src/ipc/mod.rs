@@ -518,6 +518,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     let (layers, canvas_layers) = state.layer_inventory();
     let layout = state.active_layout.clone();
     let layout_short = active_layout_short(state);
+    let (caps_lock, num_lock) = state.lock_state();
     let camera = camera_center(state);
     let zoom = state.zoom();
 
@@ -552,6 +553,8 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
         canvas: canvas_info(state),
         layout,
         layout_short,
+        caps_lock,
+        num_lock,
         windows,
         fullscreen,
         pinned,

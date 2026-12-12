@@ -45,6 +45,8 @@ pub struct StateFileBaseline {
     pub cameras: HashMap<String, (Point<f64, Logical>, f64)>,
     pub last_write: Instant,
     pub layout: String,
+    /// `(caps_lock, num_lock)` as of the last write.
+    pub locks: (bool, bool),
     pub windows: Vec<WindowInfo>,
     pub layer_count: usize,
     /// Sorted `(id, output, position, size)` of screen-pinned windows, as the
@@ -78,6 +80,7 @@ impl StateFileBaseline {
             cameras: HashMap::new(),
             last_write: Instant::now(),
             layout: String::new(),
+            locks: (false, false),
             windows: Vec::new(),
             layer_count: 0,
             pinned: Vec::new(),
@@ -420,6 +423,12 @@ impl DriftWm {
         ))
     }
 
+    /// `(caps_lock, num_lock)` of the seat's keyboard.
+    pub(crate) fn lock_state(&self) -> (bool, bool) {
+        let mods = self.seat.get_keyboard().unwrap().modifier_state();
+        (mods.caps_lock, mods.num_lock)
+    }
+
     /// Broadcast a changed state to subscribers and write it to `state` in
     /// `state_file.dir`, atomically: a `.tmp`, then a rename. With no directory
     /// nothing is written, and the change is recorded as if it had been.
@@ -521,7 +530,10 @@ impl DriftWm {
             .collect();
         fullscreen_sig.sort();
 
-        let layout_dirty = self.state_file.layout != self.active_layout;
+        // Read from the keyboard rather than a LED callback, which a start-up
+        // lock or a reload that sets one never reaches.
+        let keyboard_dirty = self.state_file.layout != self.active_layout
+            || self.state_file.locks != self.lock_state();
         let mut any_output_dirty = false;
         for output in self.space.outputs() {
             let os = output_state(output);
@@ -554,7 +566,7 @@ impl DriftWm {
         let canvas_dirty = canvas != self.state_file.canvas;
         self.state_file.canvas = canvas;
 
-        if !layout_dirty
+        if !keyboard_dirty
             && !any_output_dirty
             && !windows_dirty
             && !screen_space_dirty
@@ -585,11 +597,15 @@ impl DriftWm {
         let (cx, cy) = driftwm::canvas::viewport_center(self.camera(), z, vp);
 
         // no separate dirty field: layout_short follows the active XKB group, so the
-        // layout-dirty check covers it (except two layouts sharing a display name).
+        // layout compare covers it (except two layouts sharing a display name).
         let layout_short = crate::ipc::active_layout_short(self);
+        let on_off = |on: bool| if on { "on" } else { "off" };
+        let (caps_lock, num_lock) = self.lock_state();
         let mut content = format!(
-            "x={cx:.0}\ny={cy:.0}\nzoom={z:.3}\nlayout={}\nlayout_short={layout_short}\n",
-            self.active_layout
+            "x={cx:.0}\ny={cy:.0}\nzoom={z:.3}\nlayout={}\nlayout_short={layout_short}\ncaps_lock={}\nnum_lock={}\n",
+            self.active_layout,
+            on_off(caps_lock),
+            on_off(num_lock),
         );
 
         if let Some(output) = self.active_output() {
@@ -668,6 +684,7 @@ impl DriftWm {
                     .insert(output.name(), (os.camera, os.zoom));
             }
             self.state_file.layout = self.active_layout.clone();
+            self.state_file.locks = self.lock_state();
             self.state_file.windows = window_fps;
             self.state_file.pinned = pinned_sig;
             self.state_file.fullscreen = fullscreen_sig;

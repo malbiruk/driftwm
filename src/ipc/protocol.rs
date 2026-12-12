@@ -296,6 +296,10 @@ pub struct StateInfo {
     /// The configured layout code for the active group (e.g. `us`).
     #[serde(default)]
     pub layout_short: String,
+    #[serde(default)]
+    pub caps_lock: bool,
+    #[serde(default)]
+    pub num_lock: bool,
     pub windows: Vec<WindowInfo>,
     /// Fullscreen + screen-pinned windows, which live in screen space and
     /// are therefore excluded from `windows` (canvas coords). Empty when none.
@@ -725,6 +729,8 @@ mod tests {
             },
             layout: "English (US)".into(),
             layout_short: "us".into(),
+            caps_lock: false,
+            num_lock: true,
             windows: vec![WindowInfo {
                 id: 1,
                 app_id: "foo".into(),

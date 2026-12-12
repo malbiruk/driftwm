@@ -249,7 +249,7 @@ A window can be targeted by a **selector**: a JSON number is its stable `id`
 {"Ok":{"DebugCounters":{"decorations":2,"stage_entries":2}}}   // abridged
 {"Ok":{"State":{"camera":[-960.0,-600.0],"zoom":1.0,
   "canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},
-  "layout":"English (US)","layout_short":"us","windows":[
+  "layout":"English (US)","layout_short":"us","caps_lock":false,"num_lock":true,"windows":[
   {"id":3,"app_id":"foot","title":"~","position":[0,0],"size":[800,480],
    "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal","pid":4242}
 ]}}}
@@ -301,7 +301,8 @@ context (Flatpak) reports its own process, numbered as seen from outside the
 sandbox. A stand-in, which has no client, has no `pid`, and neither has a window
 whose client has just exited; a compositor older than this field omits it too.
 The reply also carries `layout` (full XKB name) and `layout_short` (the
-configured code for the active group); `fullscreen` and `pinned` (screen-space
+configured code for the active group); `caps_lock` and `num_lock` (whether each
+lock is on); `fullscreen` and `pinned` (screen-space
 windows, each carrying an `id` and `pid` too — a `pinned` entry's
 `position`/`size` are in rule coordinates, output-relative, so they paste
 straight into a `pinned_to_screen` rule); `layers` (namespaces of screen-space
@@ -323,7 +324,7 @@ A `subscribe` connection doesn't get `Ok`/`Err` replies after the initial ack;
 it gets one-way **event** lines:
 
 ```json
-{"State":{"camera":[-960.0,-600.0],"zoom":1.0,"canvas":{"mode":"Infinite"},"layout":"English (US)","layout_short":"us","windows":[...],"outputs":[...]}}
+{"State":{"camera":[-960.0,-600.0],"zoom":1.0,"canvas":{"mode":"Infinite"},"layout":"English (US)","layout_short":"us","caps_lock":false,"num_lock":true,"windows":[...],"outputs":[...]}}
 ```
 
 The `State` payload is identical to the `state` reply's, `canvas` included, so
@@ -351,6 +352,7 @@ write the file; tools inside it use `msg state` or `msg subscribe`.
 | ----------------------------------------------- | -------------------------------------------------------------- |
 | `x`, `y`, `zoom`                                | The focused output's viewport                                  |
 | `layout`, `layout_short`                        | Full XKB name, and the configured code for the active group    |
+| `caps_lock`, `num_lock`                         | `on` or `off`                                                  |
 | `saved_x`, `saved_y`, `saved_zoom`              | The stored home-return viewport, when there is one             |
 | `windows`                                       | JSON array, entries shaped like `state`'s                      |
 | `layers`                                        | Comma-separated layer-shell namespaces                         |
@@ -362,8 +364,8 @@ write the file; tools inside it use `msg state` or `msg subscribe`.
 A key with nothing to report is omitted, not written empty: no windows means no
 `windows=` line at all, no layer surfaces no `layers=` line, and an output with
 nothing fullscreen or pinned gets neither of its screen-space lines. Only `x`,
-`y`, `zoom`, `layout`, `layout_short`, and the per-output camera lines are
-always present.
+`y`, `zoom`, `layout`, `layout_short`, `caps_lock`, `num_lock`, and the
+per-output camera lines are always present.
 
 Every published coordinate is a **center** with **Y-up**, matching `state` and
 window rules. `x=`/`y=`/`zoom=` are the focused output's viewport, and each
