@@ -498,17 +498,30 @@ pub fn spawn_command(cmd: &str, env: &HashMap<String, String>) {
 
 #[cfg(test)]
 thread_local! {
-    /// Commands `spawn_command` recorded instead of forking, on a thread that
-    /// opted in with [`capture_spawns`]. Per-thread, so each test sees its own.
+    /// Commands `spawn_command` recorded instead of forking, on a thread
+    /// holding a [`SpawnCapture`]. Per-thread, so each test sees its own.
     static CAPTURED_SPAWNS: std::cell::RefCell<Option<Vec<String>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Record the commands this thread spawns instead of running them, until the
-/// thread ends. Tests that need the real fork do not call it.
+/// Records the commands this thread spawns instead of running them, until the
+/// guard drops, so a later test on a reused thread still forks. Tests that need
+/// the real fork do not take one.
 #[cfg(test)]
-pub fn capture_spawns() {
+#[must_use]
+pub struct SpawnCapture;
+
+#[cfg(test)]
+impl Drop for SpawnCapture {
+    fn drop(&mut self) {
+        CAPTURED_SPAWNS.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
+pub fn capture_spawns() -> SpawnCapture {
     CAPTURED_SPAWNS.with(|c| *c.borrow_mut() = Some(Vec::new()));
+    SpawnCapture
 }
 
 #[cfg(test)]
@@ -521,7 +534,7 @@ fn capture_spawn(cmd: &str) -> bool {
     })
 }
 
-/// Drain the commands captured since [`capture_spawns`] or the last drain.
+/// Drain the commands captured since the capture began or the last drain.
 #[cfg(test)]
 pub fn take_captured_spawns() -> Vec<String> {
     CAPTURED_SPAWNS.with(|c| {

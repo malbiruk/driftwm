@@ -98,3 +98,13 @@ fn a_child_stays_in_the_compositors_session() {
     let ours = std::fs::read_to_string("/proc/self/stat").unwrap();
     assert_eq!(session_of(&child), session_of(&ours));
 }
+
+#[test]
+fn spawns_run_for_real_once_a_capture_is_dropped() {
+    let capture = crate::state::capture_spawns();
+    crate::state::spawn_command("echo captured", &HashMap::new());
+    assert_eq!(crate::state::take_captured_spawns(), ["echo captured"]);
+    drop(capture);
+
+    assert_eq!(output_of("echo ran").trim(), "ran");
+}

@@ -429,7 +429,7 @@
 # #   exec-terminal           — launch $TERMINAL, else the first terminal found
 # #   exec-launcher           — launch $LAUNCHER, else the first launcher found
 # #   spawn <cmd>             — run a command (no loading cursor; keeps fullscreen)
-# #   spawn-locked <cmd>      — like spawn, and also runs while the screen is locked (key bindings only). Whatever is bound this way runs for anyone at the keyboard of a locked session, so use it for commands with no window: a window opens behind the lock
+# #   spawn-locked <cmd>      — like spawn; as a key binding it also runs while the screen is locked. Whatever is bound this way runs for anyone at the keyboard of a locked session, so use it for commands with no window: a window opens behind the lock
 # #   close-window            — close the focused window
 # #   suspend-window          — close the focused window, leaving a suspended stand-in (needs a .desktop entry or a relaunch command); on a stand-in, dismiss it
 # #   nudge-window <dir>      — move the focused window by nudge_step screen px

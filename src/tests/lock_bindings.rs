@@ -9,7 +9,7 @@ use super::session_lock::confirm_lock;
 use super::{Fixture, config, map_window};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::Request;
-use crate::state::{capture_spawns, take_captured_spawns};
+use crate::state::{SpawnCapture, capture_spawns, take_captured_spawns};
 
 /// evdev codes, the space `key_press` reports in.
 const KEY_Z: u32 = 44;
@@ -29,6 +29,7 @@ const PRESSED: u32 = 1;
 /// A desktop window client and a lock client whose lock surface holds the
 /// keyboard. Spawns are captured, so nothing here runs a real command.
 struct Locked {
+    _capture: SpawnCapture,
     f: Fixture,
     window: ClientId,
     locker: ClientId,
@@ -46,14 +47,19 @@ fn locked(toml: &str) -> Locked {
 }
 
 fn unlocked(toml: &str) -> Locked {
-    capture_spawns();
+    let capture = capture_spawns();
     let mut f = Fixture::with_config(config(toml));
     f.add_output(1, (1920, 1080));
     let window = f.add_client();
     map_window(&mut f, window, "term", (400, 300));
     f.client(window).drain_keyboard_events();
     let locker = f.add_client();
-    Locked { f, window, locker }
+    Locked {
+        _capture: capture,
+        f,
+        window,
+        locker,
+    }
 }
 
 /// The `(key, state)` pairs the client received since the last call.
@@ -252,4 +258,16 @@ fn a_lock_requested_but_not_yet_confirmed_already_runs_the_key() {
     tap(&mut l.f, KEY_MUTE);
 
     assert_eq!(take_captured_spawns(), ["echo mute"]);
+}
+
+#[test]
+fn a_spawn_locked_binding_on_a_latin_key_runs_under_a_non_latin_layout() {
+    let mut l = locked(
+        "[input.keyboard]\nlayout = \"ru,us\"\nlayout_independent = true\n[keybindings]\n\"z\" = \"spawn-locked echo z\"\n",
+    );
+
+    tap(&mut l.f, KEY_Z);
+
+    assert_eq!(take_captured_spawns(), ["echo z"]);
+    assert_eq!(keys(&mut l.f, l.locker), []);
 }
