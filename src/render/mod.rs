@@ -43,7 +43,7 @@ pub use lifecycle::{
 };
 pub use screenshot::capture_region_to_png;
 #[cfg(test)]
-pub(crate) use screenshot::render_region;
+pub(crate) use screenshot::{PngStream, render_bands, render_region};
 pub use shader_chunks::ShaderChunkCache;
 pub use shaders::{
     BorderPhysKey, FillCacheEntry, ShadowPhysKey, compile_border_shader,

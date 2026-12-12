@@ -473,6 +473,7 @@ dependencies = [
  "insta",
  "libc",
  "libdisplay-info",
+ "png",
  "proptest",
  "regex",
  "sd-notify",
