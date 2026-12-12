@@ -17,6 +17,13 @@ def session_state(rig):
     return rig.sh_bytes(f"cat {STATE} 2>/dev/null || printf '<no state file>'")
 
 
+def without_window_list(state):
+    """A state file's content without its `windows=` line, where the session
+    lists the nest's own window as it lists any other."""
+    return b"".join(line for line in state.splitlines(keepends=True)
+                    if not line.startswith(b"windows="))
+
+
 def file_view(state):
     """(x, y, zoom) of a state file's content, or None."""
     keys = dict(line.split("=", 1) for line in state.decode().splitlines() if "=" in line)
@@ -30,6 +37,11 @@ def look_at(rig, x, y):
     shows that view and holds still. A session idle since its first frames
     may not have written the file at all yet: the pan makes it."""
     rig.msg("camera", x, y)
+    rig.settle(rig.camera, error=WaitTimeout)
+    # The file is written at most every 100 ms, on a frame, so it can miss a
+    # flight's last frame until the session draws another: a nudge of the
+    # pointer draws one.
+    rig.inp("sleep 0.15 , move 1 0 , move -1 0")
 
     def there():
         view = file_view(session_state(rig))
@@ -58,11 +70,14 @@ def test_a_nested_instance_leaves_the_sessions_state_file_alone(rig):
         during = session_state(rig)
     finally:
         rig.sh(f"{NESTED} down", timeout=60)
-    after = session_state(rig)
+    after = rig.wait_for(lambda: (state := session_state(rig)) and b"windows=" not in state
+                         and state, "the nest's window gone from the session's file",
+                         error=WaitTimeout)
 
     assert tuple(map(float, nest_view.split())) == NEST_VIEW, \
         f"the nest's own msg state: {nest_view!r}"
-    assert (during, after) == (before, before), (
+    # A write by the nest would carry its own view and outputs.
+    assert (without_window_list(during), after) == (before, before), (
         f"the session's state file before the nest:\n{before.decode()}\n"
         f"while it ran:\n{during.decode()}\nafter it stopped:\n{after.decode()}")
 

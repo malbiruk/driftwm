@@ -4,10 +4,12 @@ cases where that decision meets something else: a real paste, a second
 button, fullscreen, a binding, a window behind, a zoomed-out view."""
 
 import pytest
-from apps import paste_once_more, pastes, paste_target, wait_pastes
+from apps import paste_once_more, paste_target, wait_pastes
 from conftest import WaitTimeout
 
 MIDDLE_PANS = {"mouse": {"anywhere": {"middle": "pan-viewport"}}}
+# The default [zoom] interact_min.
+INTERACT_MIN = 0.5
 
 
 def buttons_at_least(rig, wev, mark, count):
@@ -131,22 +133,20 @@ def test_alt_middle_fits_the_window_and_again_restores_it_and_the_app_sees_no_bu
 
 
 @pytest.mark.config(MIDDLE_PANS)
-def test_zoomed_out_a_middle_click_focuses_without_pasting_and_a_drag_still_pans(rig):
+def test_zoomed_out_a_middle_drag_over_a_window_pans_and_neither_closes_nor_pastes(rig):
     window = paste_target(rig)
     other = rig.client("rig-other")
     rig.msg("zoom", 0.4)
-    rig.settle(rig.zoom)
-    assert rig.window(other["id"])["is_focused"]
+    if rig.settle(rig.zoom) >= INTERACT_MIN:
+        pytest.fail(f"the zoom stopped at {rig.zoom()}, not below interact_min")
 
-    rig.inp(f"goto-window {window['id']} , click middle")
-    assert rig.wait_for(lambda: rig.window(window["id"])["is_focused"], "focus")
-    assert pastes(rig) == 0
-
+    # Below interact_min a middle click closes the window under it
+    # (test_pick_mode.py); held into a drag it is the pan.
     camera0 = rig.settle(rig.camera)
     rig.inp(f"goto-window {window['id']} , down middle , move 120 60 --steps 30 --ms 300 , "
             "sleep 0.15 , up middle")
     assert rig.settle(rig.camera) != camera0
-    # Zoomed out, a click does not paste by design.
+    assert {w["id"] for w in rig.windows()} == {window["id"], other["id"]}
     rig.msg("zoom", 1)
     rig.settle(rig.zoom, error=WaitTimeout)
     rig.msg("camera", "--", *rig.window(window["id"])["position"])
