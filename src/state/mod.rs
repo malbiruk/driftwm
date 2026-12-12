@@ -488,6 +488,36 @@ pub fn monotonic_now() -> std::time::Duration {
         .into()
 }
 
+/// The variables that mark a child as running inside this session.
+pub fn session_env_for(socket_name: &str) -> HashMap<String, String> {
+    [
+        ("WAYLAND_DISPLAY", socket_name),
+        ("XDG_SESSION_TYPE", "wayland"),
+        ("XDG_CURRENT_DESKTOP", "driftwm"),
+        ("XDG_SESSION_CLASS", "user"),
+        ("XDG_SESSION_DESKTOP", "driftwm"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
+
+/// Put the session variables into a freshly built `child_env`. The socket is
+/// this compositor's own, so it replaces any `[env]` entry; the `XDG_*` markers
+/// only fill what the user left unset.
+pub fn layer_session_env(
+    child_env: &mut HashMap<String, String>,
+    session: &HashMap<String, String>,
+) {
+    for (k, v) in session {
+        if k == "WAYLAND_DISPLAY" {
+            child_env.insert(k.clone(), v.clone());
+        } else {
+            child_env.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+}
+
 /// Spawn a shell command, reset by [`prepare_child`].
 ///
 /// `env` is layered on top of inherited env (toolkit defaults + user `[env]` +
@@ -1272,6 +1302,11 @@ pub struct DriftWm {
     pub trackpad_send_events: Option<driftwm::config::SendEvents>,
 
     pub state_file: StateFileBaseline,
+    /// The session variables every child sees (`WAYLAND_DISPLAY`, `XDG_*`);
+    /// empty until [`DriftWm::set_session_env`] runs. Layered into
+    /// `config.child_env` rather than the process environment, so a config
+    /// reload re-applies them.
+    pub session_env: HashMap<String, String>,
     /// Active XKB layout name (e.g. "English (US)"), updated on key events.
     pub active_layout: String,
     /// Set by the per-frame ext-workspace refresh when any output's active
@@ -1502,6 +1537,13 @@ pub(crate) fn client_is_unrestricted(client: &smithay::reexports::wayland_server
 }
 
 impl DriftWm {
+    /// Record the session variables for this compositor's socket and put them
+    /// into the children's environment.
+    pub fn set_session_env(&mut self, socket_name: &str) {
+        self.session_env = session_env_for(socket_name);
+        layer_session_env(&mut self.config.child_env, &self.session_env);
+    }
+
     /// Sizes of every unbounded, window/surface/client/output-name-keyed
     /// collection, keyed by field name. Exposed over IPC (`debug-counters`) and
     /// snapshotted by the test fixture at teardown, so a collection that grows

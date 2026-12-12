@@ -194,7 +194,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     data.load_session();
 
-    // Initialize backend BEFORE setting WAYLAND_DISPLAY.
+    // The nested backend reads the host's display from the process environment,
+    // which stays as the host left it.
     match backend_name.as_str() {
         "udev" => {
             let dev = backend::udev::init_udev(&mut event_loop, &mut data)?;
@@ -228,18 +229,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .to_string_lossy()
         .into_owned();
     tracing::info!("Listening on WAYLAND_DISPLAY={socket_name}");
-    unsafe { std::env::set_var("WAYLAND_DISPLAY", &socket_name) };
-    unsafe { std::env::set_var("XDG_SESSION_TYPE", "wayland") };
-    unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "driftwm") };
     // Toolkit env vars (MOZ_ENABLE_WAYLAND, QT_QPA_PLATFORM, ...) live in
     // Config::load() with user [env] overrides taking precedence.
-    unsafe { std::env::set_var("XDG_SESSION_CLASS", "user") };
-    unsafe { std::env::set_var("XDG_SESSION_DESKTOP", "driftwm") };
-
-    // Add WAYLAND_DISPLAY to child_env for autostart commands
-    data.config
-        .child_env
-        .insert("WAYLAND_DISPLAY".to_string(), socket_name.clone());
+    data.set_session_env(&socket_name);
 
     // The IPC socket name derives from WAYLAND_DISPLAY, so start it now that the
     // wayland display is known — this lets `driftwm msg` auto-target this instance.
@@ -258,11 +250,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // touch process env at runtime", so the shell-out gets only what we hand it.
     if export_to_session {
         let session_vars = [
-            ("WAYLAND_DISPLAY", socket_name.as_str()),
-            ("XDG_CURRENT_DESKTOP", "driftwm"),
-            ("XDG_SESSION_TYPE", "wayland"),
-            ("XDG_SESSION_DESKTOP", "driftwm"),
-        ];
+            "WAYLAND_DISPLAY",
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_TYPE",
+            "XDG_SESSION_DESKTOP",
+        ]
+        .map(|name| (name, data.session_env[name].as_str()));
         let names = session_vars
             .iter()
             .map(|(k, _)| *k)

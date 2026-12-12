@@ -2331,6 +2331,31 @@ fn relaunch_while_pending_is_noop() {
     f.state().dismiss_suspended(sid);
 }
 
+/// A relaunched app is told it runs in this session, like any other child.
+#[test]
+fn a_relaunch_carries_the_session_environment() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+    f.state().set_session_env("wayland-7");
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (300, 300), (400, 300));
+    f.state().take_relaunch_spawns_for_test();
+    f.state().relaunch_suspended(sid);
+
+    let spawns = f.state().take_relaunch_spawns_for_test();
+    let env = &spawns[0].1;
+    assert_eq!(env["WAYLAND_DISPLAY"], "wayland-7");
+    assert_eq!(env["XDG_CURRENT_DESKTOP"], "driftwm");
+    assert_eq!(env["XDG_SESSION_TYPE"], "wayland");
+    assert_eq!(env["XDG_SESSION_CLASS"], "user");
+    assert_eq!(env["XDG_SESSION_DESKTOP"], "driftwm");
+
+    f.state().dismiss_suspended(sid);
+}
+
 /// The launching label flips on relaunch and reverts when the 30s deadline GCs
 /// the pending relaunch, deregistering its token.
 #[test]

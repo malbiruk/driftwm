@@ -365,9 +365,11 @@ fn reload_kde_default_mode_reaches_new_binds_not_existing() {
 fn reload_keeps_the_displays_children_are_pointed_at() {
     let mut f = Fixture::new();
     // Set at startup outside the config, so the rebuilt child env lacks them.
-    let env = &mut f.state().config.child_env;
-    env.insert("WAYLAND_DISPLAY".into(), "wayland-7".into());
-    env.insert("DISPLAY".into(), ":3".into());
+    f.state().set_session_env("wayland-7");
+    f.state()
+        .config
+        .child_env
+        .insert("DISPLAY".into(), ":3".into());
 
     f.state()
         .reload_config_from_contents("[navigation]\ndrift = 0.5\n");

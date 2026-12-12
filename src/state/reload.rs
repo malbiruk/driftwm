@@ -195,12 +195,11 @@ impl DriftWm {
         }
 
         // child_env auto-rebuilds via `Config::from_raw`; process env
-        // untouched. Forward the displays set at startup: WAYLAND_DISPLAY by
-        // main, DISPLAY by xwayland::setup.
-        for key in ["WAYLAND_DISPLAY", "DISPLAY"] {
-            if let Some(display) = self.config.child_env.get(key).cloned() {
-                new_config.child_env.insert(key.into(), display);
-            }
+        // untouched. Re-apply the session variables, and forward the display
+        // `xwayland::setup` added at startup.
+        super::layer_session_env(&mut new_config.child_env, &self.session_env);
+        if let Some(display) = self.config.child_env.get("DISPLAY").cloned() {
+            new_config.child_env.insert("DISPLAY".into(), display);
         }
 
         // Reconcile the live bookmark registry with the config seed diff. Config

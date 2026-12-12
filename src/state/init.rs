@@ -402,6 +402,7 @@ impl DriftWm {
             input_devices: Vec::new(),
             trackpad_send_events: None,
             state_file: StateFileBaseline::new(),
+            session_env: HashMap::new(),
             active_layout: String::new(),
             active_bookmark_dirty: false,
             autostart,

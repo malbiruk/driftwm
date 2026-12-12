@@ -5,10 +5,15 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use super::fixture::Fixture;
 use super::real::TempDir;
 
 /// Run `cmd` through `spawn_command` and return what it printed.
 fn output_of(cmd: &str) -> String {
+    output_with_env(cmd, &HashMap::new())
+}
+
+fn output_with_env(cmd: &str, env: &HashMap<String, String>) -> String {
     let dir = TempDir::new();
     let out = dir.path().join("out");
     let partial = dir.path().join("out.partial");
@@ -19,7 +24,7 @@ fn output_of(cmd: &str) -> String {
             partial.display(),
             out.display()
         ),
-        &HashMap::new(),
+        env,
     );
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -107,4 +112,74 @@ fn spawns_run_for_real_once_a_capture_is_dropped() {
     drop(capture);
 
     assert_eq!(output_of("echo ran").trim(), "ran");
+}
+
+const SESSION_KEYS: [&str; 5] = [
+    "WAYLAND_DISPLAY",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_CLASS",
+    "XDG_SESSION_DESKTOP",
+];
+
+fn printed_session(env: &HashMap<String, String>) -> Vec<String> {
+    let cmd = SESSION_KEYS
+        .iter()
+        .map(|k| format!("echo \"${k}\""))
+        .collect::<Vec<_>>()
+        .join("; ");
+    output_with_env(&format!("{{ {cmd}; }}"), env)
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn a_spawned_command_sees_the_session_environment() {
+    let mut f = Fixture::new();
+    f.state().set_session_env("wayland-7");
+
+    assert_eq!(
+        printed_session(&f.state().config.child_env),
+        ["wayland-7", "wayland", "driftwm", "user", "driftwm"]
+    );
+}
+
+#[test]
+fn the_session_environment_survives_a_config_reload() {
+    let mut f = Fixture::new();
+    f.state().set_session_env("wayland-7");
+
+    f.state()
+        .reload_config_from_contents("[navigation]\ndrift = 0.5\n");
+
+    assert_eq!(
+        printed_session(&f.state().config.child_env),
+        ["wayland-7", "wayland", "driftwm", "user", "driftwm"]
+    );
+}
+
+#[test]
+fn a_user_env_entry_overrides_the_markers_but_not_the_socket() {
+    let mut f = Fixture::new();
+    f.state().set_session_env("wayland-7");
+    let toml = "[env]\nXDG_CURRENT_DESKTOP = \"mine\"\nWAYLAND_DISPLAY = \"elsewhere\"\n";
+
+    f.state().reload_config_from_contents(toml);
+
+    assert_eq!(
+        printed_session(&f.state().config.child_env),
+        ["wayland-7", "wayland", "mine", "user", "driftwm"]
+    );
+}
+
+#[test]
+fn the_compositors_own_environment_is_not_rewritten() {
+    let mut f = Fixture::new();
+    let before: Vec<_> = SESSION_KEYS.iter().map(std::env::var_os).collect();
+
+    f.state().set_session_env("wayland-7");
+
+    let after: Vec<_> = SESSION_KEYS.iter().map(std::env::var_os).collect();
+    assert_eq!(before, after);
 }
