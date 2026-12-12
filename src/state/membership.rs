@@ -17,7 +17,7 @@
 //! are not judged here.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{bbox_from_surface_tree, output_update};
@@ -58,12 +58,10 @@ fn desired_memberships(
         .collect()
 }
 
-/// Per-window mirror of the overlap map smithay's `Space` keeps privately: it
-/// records which outputs the window is currently entered on so a refresh only
-/// re-sends enter/leave on an actual change. Distinct from the `Window`'s own
-/// `WindowOutputUserData` (which holds the surface-level enter state).
+/// The outputs a window is entered on, so a pass leaves those that stop
+/// showing it.
 #[derive(Default)]
-struct WindowOutputs(RefCell<HashMap<Output, Rectangle<i32, Logical>>>);
+struct WindowOutputs(RefCell<HashSet<Output>>);
 
 /// The outputs a canvas layer is entered on, so a refresh walks its surface
 /// tree only for outputs that show it or just stopped. Saves the walk;
@@ -166,26 +164,34 @@ impl DriftWm {
                 shown(own)
             });
 
+            let root = window.wl_surface();
+            let geometry_loc = window.geometry().loc;
             let tracker = window.user_data().get_or_insert(WindowOutputs::default);
-            let mut map = tracker.0.borrow_mut();
+            let mut entered = tracker.0.borrow_mut();
             for (candidate, overlap, _) in &desired {
-                if map.insert(candidate.output.clone(), *overlap) != Some(*overlap) {
-                    SpaceElement::output_enter(window, &candidate.output, *overlap);
+                entered.insert(candidate.output.clone());
+                // Walked every pass: a popup can open inside an overlap that
+                // stays the same. Not smithay's `output_enter`, which measures
+                // each popup from the root surface moved by its position alone
+                // and misses one that opens above or left of the window.
+                if let Some(root) = root.as_deref() {
+                    // From the bbox origin to the root surface's.
+                    let overlap = Rectangle::new(overlap.loc + local.loc, overlap.size);
+                    tree_output_update(root, geometry_loc, &candidate.output, Some(overlap));
                 }
             }
             // A single retain covers every leave: window moved off an output,
             // fullscreen/pin restriction, output unplugged, or output became a
             // placeholder. A leave after teardown's `leave_all` is a no-op.
-            map.retain(|output, _| {
+            entered.retain(|output| {
                 let keep = desired.iter().any(|(c, ..)| c.output == *output);
                 if !keep {
                     SpaceElement::output_leave(window, output);
                 }
                 keep
             });
-            drop(map);
+            drop(entered);
 
-            let root = window.wl_surface();
             if let Some(scale) = scale_to_tell(
                 window.user_data(),
                 root.as_deref(),
@@ -196,8 +202,6 @@ impl DriftWm {
             ) {
                 window.with_surfaces(|_, states| tell_scale(states, scale));
             }
-
-            SpaceElement::refresh(window);
         }
 
         for cl in &self.canvas_layers {
@@ -247,12 +251,13 @@ impl DriftWm {
                 .user_data()
                 .get_or_insert(|| LayerOutputs(RefCell::new(vec![cl.output.clone()])));
             let mut entered = tracker.0.borrow_mut();
+            let root = cl.surface.wl_surface();
             for (candidate, overlap, _) in &desired {
-                layer_output_update(&cl.surface, &candidate.output, Some(*overlap));
+                tree_output_update(root, Point::from((0, 0)), &candidate.output, Some(*overlap));
             }
             for output in entered.iter() {
                 if !desired.iter().any(|(c, ..)| c.output == *output) {
-                    layer_output_update(&cl.surface, output, None);
+                    tree_output_update(root, Point::from((0, 0)), output, None);
                 }
             }
             *entered = desired.iter().map(|(c, ..)| c.output.clone()).collect();
@@ -303,9 +308,9 @@ struct Candidate {
     moving: bool,
 }
 
-/// An output that shows a window or canvas layer, the overlap measured from
-/// the origin its surfaces' `output_update` measures from (a window's bbox
-/// origin, a canvas layer's root surface), and the zoom it is drawn at.
+/// An output that shows a window or canvas layer, the overlap measured from a
+/// window's bbox origin or a canvas layer's root surface, and the zoom it is
+/// drawn at.
 type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 
 /// The sharp scale a window or canvas layer holds, and the plain scale of the
@@ -434,18 +439,20 @@ fn tell_scale(states: &SurfaceData, scale: f64) {
     });
 }
 
-/// `output_update` for a canvas layer's surface tree and for each of its popups,
-/// with `overlap` measured from the layer's root surface; `None` leaves them all.
-fn layer_output_update(
-    layer: &LayerSurface,
+/// `output_update` for the surface tree of `root` and for each of its popups,
+/// with `overlap` measured from `root`'s origin; `None` leaves them all.
+/// `geometry_loc` is where the popups are placed from, in `root`'s frame: a
+/// window's geometry origin, a canvas layer's root surface origin.
+fn tree_output_update(
+    root: &WlSurface,
+    geometry_loc: Point<i32, Logical>,
     output: &Output,
     overlap: Option<Rectangle<i32, Logical>>,
 ) {
-    let root = layer.wl_surface();
     output_update(output, overlap, root);
     for (popup, location) in PopupManager::popups_for_surface(root) {
         // Where `bbox_with_popups` puts the popup's own surface origin.
-        let origin = location - popup.geometry().loc;
+        let origin = geometry_loc + location - popup.geometry().loc;
         let overlap = overlap.map(|o| Rectangle::new(o.loc - origin, o.size));
         output_update(output, overlap, popup.wl_surface());
     }
@@ -462,7 +469,7 @@ pub(crate) fn send_layer_output_leaves<'a>(
         return;
     }
     for output in outputs {
-        layer_output_update(layer, output, None);
+        tree_output_update(layer.wl_surface(), Point::from((0, 0)), output, None);
     }
 }
 
@@ -472,7 +479,7 @@ pub(crate) fn send_output_leaves(window: &Window) {
     let Some(tracker) = window.user_data().get::<WindowOutputs>() else {
         return;
     };
-    let outputs: Vec<Output> = tracker.0.borrow_mut().drain().map(|(o, _)| o).collect();
+    let outputs: Vec<Output> = tracker.0.borrow_mut().drain().collect();
     for output in outputs {
         SpaceElement::output_leave(window, &output);
     }

@@ -890,6 +890,12 @@ impl Client {
         self.state.popup(surface)
     }
 
+    /// `xdg_popup.reposition` to a positioner built from `props`. The popup
+    /// moves once it acks the configure that answers and commits.
+    pub fn reposition_popup(&mut self, surface: &WlSurface, props: PopupProps) {
+        self.state.reposition_popup(surface, props);
+    }
+
     /// Build an activation token and commit it. `with_serial` decides whether
     /// the token carries a seat serial (an input-driven request) or not (a
     /// spontaneous attention request). The token string arrives asynchronously
@@ -1611,6 +1617,13 @@ impl State {
             .iter_mut()
             .find(|p| p.surface == *surface)
             .unwrap()
+    }
+
+    pub fn reposition_popup(&mut self, surface: &WlSurface, props: PopupProps) {
+        let positioner = self.build_positioner(props);
+        let popup = self.popups.iter().find(|p| p.surface == *surface).unwrap();
+        popup.xdg_popup.reposition(&positioner, 0);
+        positioner.destroy();
     }
 
     pub fn request_activation_token(&mut self, requester: &WlSurface, serial: Option<u32>) {

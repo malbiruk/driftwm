@@ -25,7 +25,7 @@ pub(super) fn view(output: &Output, camera: (f64, f64), zoom: f64) {
     os.zoom_animation_anchor = None;
 }
 
-fn place(f: &mut Fixture, app_id: &str, at: (i32, i32)) {
+pub(super) fn place(f: &mut Fixture, app_id: &str, at: (i32, i32)) {
     let window = window_by_app_id(f, app_id).unwrap();
     f.state().map_window(window, at, false);
 }
@@ -34,7 +34,7 @@ fn events(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<(String, bo
     f.client(id).output_events_of(surface)
 }
 
-fn outputs(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<String> {
+pub(super) fn outputs(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<String> {
     let mut names = f.client(id).outputs_of(surface);
     names.sort();
     names
