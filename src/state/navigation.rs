@@ -566,9 +566,8 @@ impl DriftWm {
     }
 
     /// Arm a pick-mode left or middle click for `target` at press time (canvas
-    /// coords), `edge` the band it landed on if any. Fired on release by
-    /// `resolve_pick` if the pointer barely moved and we're still below the
-    /// threshold; cancelled by `maybe_promote_pick` on a drag.
+    /// coords), `edge` the band it landed on if any. Fired by `resolve_pick`,
+    /// cancelled by `maybe_promote_pick`.
     pub(crate) fn arm_pick(
         &mut self,
         target: PickTarget,

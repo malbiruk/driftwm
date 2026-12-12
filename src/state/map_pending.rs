@@ -613,11 +613,10 @@ fn send_map_configure(
 impl DriftWm {
     /// Whether a window's map hands it the focus (its activation, the raise or
     /// camera flight onto it, the reveal of a deferred adopt); callers add
-    /// vetoes of their own. A window that stays unfocused still takes focus
-    /// later through normal interaction (hover with focus-follows-mouse, or a
-    /// click). Unfocused are: a widget, a `focus_on_open = false` window, and a
-    /// dialog whose parent is not the window the focus intent names, so a dialog
-    /// opened from a window nobody is working in doesn't pull the keyboard away.
+    /// vetoes of their own. Unfocused are: a widget, a `focus_on_open = false`
+    /// window, and a dialog whose parent is not the window the focus intent
+    /// names, so a dialog opened from a window nobody is working in doesn't pull
+    /// the keyboard away.
     /// A queued fullscreen or maximize, and an adopt into a focused stand-in's
     /// slot, take the focus regardless.
     pub(super) fn may_focus_on_map(

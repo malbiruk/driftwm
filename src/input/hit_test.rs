@@ -261,10 +261,10 @@ impl DriftWm {
     /// or a non-widget canvas window taken as one uniform target — its
     /// content, its SSD title bar and close button all count, and the band
     /// inside its frame (`resize_band_at`) is reported as its edge. Shared by
-    /// `try_pick_button`, the hover affordance, and the scroll fallback so the
-    /// three agree on exactly what a click below the threshold hits and where
-    /// the affordance appears. Pinned, fullscreen and widget windows are
-    /// excluded (the walk skips pins and off-output fullscreen;
+    /// `try_pick_button`, the hover affordance and the scroll fallback so they
+    /// agree on what a click below the threshold hits. Pinned, fullscreen and
+    /// widget windows are excluded (the walk skips pins and off-output
+    /// fullscreen;
     /// `is_canvas_window` rejects the rest, including the movable widget
     /// `draggable_element_under` offers to gestures), so a widget stays
     /// interactive below the threshold.
@@ -761,11 +761,10 @@ impl DriftWm {
     }
 
     /// The edge of `element`'s resize band that `pos` lands in, `element` at
-    /// `loc`: the one answer the walks behind hover, the cursor, the press,
-    /// touch and the binding context share, so they never disagree about whose
-    /// band a point is. Ungated — the band is part of the element whether or
-    /// not `resize_on_border` lets it be dragged, so membership asks here while
-    /// the channels that drag it gate it.
+    /// `loc`: the one answer hover, the cursor, the press, touch and the
+    /// binding context share. Ungated — the band is part of the element
+    /// whether or not `resize_on_border` lets it be dragged, so membership
+    /// asks here while the channels that drag it gate it.
     ///
     /// `RESIZE_BORDER_WIDTH` screen px wide at every zoom, `zoom` being that of
     /// the output `pos` was resolved on; a pin's walks are in screen space

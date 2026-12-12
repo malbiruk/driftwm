@@ -860,8 +860,8 @@ impl DriftWm {
         // Pick mode: the body of a canvas window / stand-in is a click target,
         // so advertise it with a Pointer cursor, and its band with the resize
         // cursor, and suppress the chrome hit-test below, which would
-        // otherwise show a close cursor over a target that only picks or moves
-        // — a visible lie. Placed before the `pointer_over.is_layer()` return
+        // otherwise show a close cursor over a target that only picks or
+        // moves. Placed before the `pointer_over.is_layer()` return
         // so the clear arm still runs over empty canvas backed by a Background
         // layer, killing the affordance latch (the early return would skip the
         // only code that clears it). Falls through — not returns — with no pick

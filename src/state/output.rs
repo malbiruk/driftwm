@@ -41,9 +41,7 @@ impl DriftWm {
     /// nothing the user sees, so it is the answer only when no uncovered
     /// output shows the element: otherwise an activation would exit a
     /// fullscreen window for an element in plain view elsewhere.
-    /// Element-generic: a stand-in resolves by center containment exactly like a
-    /// client (it never pins or fullscreens, so those short-circuits are simply
-    /// inert for it).
+    /// Element-generic: a stand-in resolves by center containment like a client.
     pub fn output_for_window<Q>(&self, window: &Q) -> Option<Output>
     where
         StageWindow: PartialEq<Q>,

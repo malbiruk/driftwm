@@ -323,8 +323,8 @@ impl DriftWm {
             if let Some(anchor) = anchor {
                 let mut moved = anchor;
                 moved.canvas += step;
-                // A wheel flight stays the wheel's own: the step was judged
-                // from its landing.
+                // The wheel flight's copy of the anchor moves with it, so the
+                // two still match.
                 if let Some((wheel, wheel_zoom)) = os.wheel_zoom_flight
                     && wheel == anchor
                 {
