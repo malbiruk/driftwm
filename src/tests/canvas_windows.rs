@@ -1354,3 +1354,39 @@ fn a_fit_during_a_resize_grab_lands_the_view_on_the_fitted_window() {
 fn a_fit_before_the_resizes_last_commit_lands_the_view_on_the_fitted_window() {
     assert_on_the_fitted_window(fit_around_a_resize_release(false));
 }
+
+/// A fit parks its pan; inside the freeze a swipe takes the view out to x 3000,
+/// and a window out there closes. The swipe dropped the parked pan, so the
+/// view is the one the shrunken box left outside, and flies back to its edge.
+#[test]
+fn a_view_panned_off_a_parked_fit_flies_back_when_the_box_shrinks() {
+    let (mut f, output) = fixture("[navigation]\ndrift = 0\ntrackpad_speed = 1.0");
+    let (id, surface, w) = window_at(&mut f, "w", (800, 600), (-400, -300));
+    let (xid, xsurface, _) = window_at(&mut f, "x", (400, 300), (5000, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    f.pump(1);
+
+    f.state().fit_window(&w);
+    assert!(
+        f.state()
+            .window_animations
+            .pending_view_on(&output.name())
+            .is_some(),
+        "test setup: the fit parks its pan on the window's freeze"
+    );
+    trackpad_swipe(&mut f, 3, pt(-3000.0, 0.0), 60);
+    let centre = f.state().viewport_center_canvas();
+    assert_near(centre, (3000.0, 0.0), "test setup: the swipe took the view");
+    close(&mut f, xid, &xsurface);
+    f.pump(2);
+    answer(&mut f, id, &surface);
+    super::tick_until_settled(&mut f);
+    come_to_rest(&mut f, &output);
+
+    assert_eq!(canvas(&mut f), [-960.0, -540.0, 960.0, 540.0], "test setup");
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (960.0, 0.0),
+        "flown back onto the box",
+    );
+}

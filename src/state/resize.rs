@@ -171,9 +171,9 @@ impl DriftWm {
     }
 
     /// Whether a placement that sets `window`'s size as well as its position
-    /// owns it: a fill, a fit, fullscreen, or an exit owing its recenter. Each
-    /// lands after a resize grab started, which clears fit and fill at entry,
-    /// and the grab's commit-time move stands back for it.
+    /// owns it: a fill, a fit, fullscreen, or an exit owing its recenter. A
+    /// resize grab's sizes then no longer say where the window goes, so the
+    /// grab's commit-time move and the windows' box both defer to the placement.
     pub(crate) fn placement_owns_size(&self, window: &Window) -> bool {
         self.stage.is_fill(window)
             || self.stage.is_fit(window)

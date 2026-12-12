@@ -576,6 +576,22 @@ pub struct PendingView {
     pub staged_zoom: f64,
 }
 
+impl PendingView {
+    /// Whether landing this view on `os` would still go ahead: nothing has
+    /// taken the view since it was staged.
+    pub fn would_land(&self, os: &OutputState) -> bool {
+        // Compared exactly, like the fullscreen cover's stamp — a camera that
+        // drifted from `staged_camera` by even a hair took ownership of the view.
+        // Staging cleared both targets, so a target that exists now was armed by
+        // a later action — one whose own move has not started travelling yet, and
+        // so leaves no trace in the camera itself.
+        os.camera == self.staged_camera
+            && os.zoom == self.staged_zoom
+            && os.camera_target.is_none()
+            && os.zoom_target.is_none()
+    }
+}
+
 /// Per-output viewport state, stored on each `Output` via `UserDataMap`
 /// (wrapped in `Mutex` since `UserDataMap` requires `Sync`). !Send fields
 /// and non-Copy ownership types (fullscreen, lock_surface) stay on DriftWm.

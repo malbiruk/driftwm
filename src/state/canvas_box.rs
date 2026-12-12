@@ -15,7 +15,7 @@ use driftwm::stage::StageElement;
 use driftwm::window_ext::WindowExt;
 
 use super::fence::frame_of;
-use super::{DriftWm, StageWindow};
+use super::{DriftWm, StageWindow, output_state};
 use crate::grabs::{ResizeState, TouchGestureGrab};
 use crate::input::gestures::GestureState;
 
@@ -127,8 +127,8 @@ impl DriftWm {
     /// no canvas, and a placeholder is shown nowhere. A centre within half a
     /// screen pixel of a box counts as held: read back off a camera at a wall,
     /// it comes out a hair either side of the edge. A view parked to land when
-    /// a window's freeze lets go is judged where it lands: a flight armed now
-    /// would cancel it then.
+    /// a window's freeze lets go is judged where it lands, while it still
+    /// would: a flight armed now would cancel it then.
     fn fly_onto_box(&mut self, old: CanvasBounds, new: CanvasBounds) {
         let outputs: Vec<Output> = self
             .space
@@ -142,6 +142,7 @@ impl DriftWm {
             let parked = self
                 .window_animations
                 .pending_view_on(&output.name())
+                .filter(|view| view.would_land(&output_state(&output)))
                 .map(|view| (view.camera, view.zoom));
             let (camera, zoom) = parked.unwrap_or_else(|| self.landing_view_on(&output));
             let u = self.usable_center_screen_on(&output);
