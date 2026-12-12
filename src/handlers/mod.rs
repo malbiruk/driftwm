@@ -1217,6 +1217,7 @@ impl OutputManagementHandler for DriftWm {
             self.tell_output_scale(&s.output);
             let size = crate::state::output_logical_size(&s.output);
             self.resize_fullscreen_for_output(&s.output, size);
+            self.resize_lock_surface_for_output(&s.output, size);
 
             self.render.remove_output(&s.output_name);
         }
@@ -1231,7 +1232,8 @@ driftwm::delegate_output_management!(DriftWm);
 
 use crate::state::SessionLock;
 use smithay::wayland::session_lock::{
-    LockSurface, LockSurfaceData, SessionLockHandler, SessionLockManagerState, SessionLocker,
+    LockSurface, LockSurfaceAttributes, LockSurfaceData, SessionLockHandler,
+    SessionLockManagerState, SessionLocker,
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1249,6 +1251,16 @@ pub(crate) struct LockRoleMarker {
     /// repair writes the very `last_acked` whose absence identified the orphan
     /// — without it the second orphaned commit reads as a live role again.
     pub orphaned: AtomicBool,
+}
+
+impl LockRoleMarker {
+    /// The role on this surface is gone, read from state shape alone: for a
+    /// role driftwm configured, a configure in flight or an ack is always
+    /// there, and smithay's `destroyed` clears both.
+    pub(crate) fn role_destroyed(&self, attributes: &LockSurfaceAttributes) -> bool {
+        self.orphaned.load(Ordering::Relaxed)
+            || (attributes.pending_configures.is_empty() && attributes.last_acked.is_none())
+    }
 }
 
 /// Tell a lock surface the scale of `output`, its own. `new_fractional_scale`

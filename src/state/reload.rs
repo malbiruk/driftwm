@@ -399,6 +399,7 @@ impl DriftWm {
                 self.tell_output_scale(&output);
                 let size = crate::state::output_logical_size(&output);
                 self.resize_fullscreen_for_output(&output, size);
+                self.resize_lock_surface_for_output(&output, size);
                 self.render.remove_output(&name);
                 self.output_config_dirty = true;
             }

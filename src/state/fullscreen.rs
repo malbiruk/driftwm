@@ -592,6 +592,40 @@ impl DriftWm {
         fs.window.enter_fullscreen_configure(new_size);
     }
 
+    /// Re-configure the output's lock surface (if any) to its new logical size:
+    /// it is sized once at creation, and a lock screen left at the old size
+    /// covers part of the output or reaches past it. smithay sends nothing when
+    /// the size is the one last configured.
+    pub fn resize_lock_surface_for_output(
+        &self,
+        output: &smithay::output::Output,
+        new_size: smithay::utils::Size<i32, smithay::utils::Logical>,
+    ) {
+        let Some(surface) = self.lock_surfaces.get(output) else {
+            return;
+        };
+        // A configure written into a destroyed role's state survives into the
+        // role the client takes on that surface next, whose own first configure
+        // then compares equal and is never sent.
+        let destroyed = smithay::wayland::compositor::with_states(surface.wl_surface(), |states| {
+            let marker = states.data_map.get::<crate::handlers::LockRoleMarker>();
+            let attributes = states
+                .data_map
+                .get::<smithay::wayland::session_lock::LockSurfaceData>();
+            // `new_surface` put both there before the surface entered the map.
+            marker
+                .unwrap()
+                .role_destroyed(&attributes.unwrap().lock().unwrap())
+        });
+        if destroyed {
+            return;
+        }
+        surface.with_pending_state(|state| {
+            state.size = Some((new_size.w as u32, new_size.h as u32).into());
+        });
+        surface.send_configure();
+    }
+
     /// Sit a fullscreen window that committed smaller than its output in the
     /// middle of it, instead of in the top-left corner the park mapped it at:
     /// unshifted, the remainder it leaves uncovered is an L down the right edge

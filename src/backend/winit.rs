@@ -281,4 +281,5 @@ pub(crate) fn host_resized(
     smithay::desktop::layer_map_for_output(output).arrange();
     data.recompute_decoration_scale();
     data.tell_output_scale(output);
+    data.resize_lock_surface_for_output(output, crate::state::output_logical_size(output));
 }

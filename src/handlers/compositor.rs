@@ -501,8 +501,7 @@ fn neutralise_orphaned_lock_commit(states: &smithay::wayland::compositor::Surfac
     };
 
     let mut attributes = attributes.lock().unwrap();
-    let orphaned = marker.orphaned.load(Ordering::Relaxed)
-        || (attributes.pending_configures.is_empty() && attributes.last_acked.is_none());
+    let orphaned = marker.role_destroyed(&attributes);
     if !orphaned {
         return;
     }

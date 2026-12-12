@@ -2204,6 +2204,7 @@ fn apply_pending_mode_changes(
                 // Resize fullscreen window (if any) to the new viewport.
                 let new_size = crate::state::output_logical_size(&surface.output);
                 data.resize_fullscreen_for_output(&surface.output, new_size);
+                data.resize_lock_surface_for_output(&surface.output, new_size);
                 data.render.remove_output(&name);
                 data.redraws_needed.insert(surface.output.clone());
                 data.output_config_dirty = true;

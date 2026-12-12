@@ -86,6 +86,7 @@ mod layer_popup_focus;
 mod layer_resize;
 mod lock_bindings;
 mod lock_modifiers;
+mod lock_resize;
 mod lock_state;
 mod nested_state_file;
 mod opacity;
