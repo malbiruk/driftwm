@@ -27,8 +27,9 @@ use crate::state::{StageWindow, ZoomAnimationAnchor, output_state};
 use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, axis_at, key_press, key_release, pen_proximity_in_screen, pointer_relative_motion,
-    pointer_relative_motion_at, pointer_to, press, release, tablet_added, touch_down, touch_motion,
-    touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at, wheel_notch_down,
+    pointer_relative_motion_at, pointer_to, pointer_to_screen, press, release, tablet_added,
+    touch_down, touch_motion, touch_up, trackpad_scroll_axes_at, trackpad_scroll_lift_at,
+    wheel_notch_down,
 };
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, end_grab, map_top_panel, map_window,
@@ -2603,6 +2604,62 @@ fn a_reload_turning_cursor_pan_off_leaves_a_window_drags_pan_running() {
     reload(&mut f, CURSOR_PAN_ON);
     reload(&mut f, CURSOR_PAN_OFF);
     assert!(camera_x_travel(&mut f, &[TICK]) < 0.0);
+}
+
+/// Camera x travel over one frame of the shared tick at a fixed `TICK`, the
+/// cursor pan re-armed first from where the cursor rests.
+fn resting_cursor_frame(f: &mut Fixture) -> f64 {
+    let before = f.state().camera().x;
+    f.state().refresh_cursor_edge_pan();
+    f.state().tick_viewports(TICK);
+    f.state().camera().x - before
+}
+
+/// A pan key's flight under a bare cursor resting in the edge zone: the two
+/// add up. A target the edge-pan left behind would pull each step back, and
+/// the view would stall a few px past it.
+#[test]
+fn a_pan_key_flight_under_a_resting_cursor_pans_on_and_lands_shifted() {
+    const FRAMES: usize = 60;
+    let mut alone = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    let edge_pan: f64 = (0..FRAMES).map(|_| resting_cursor_frame(&mut alone)).sum();
+
+    let mut f = bare_cursor_resting_at_the_left_edge(CURSOR_PAN_ON);
+    f.state()
+        .execute_action(&Action::PanViewport(Direction::Left));
+    let target = f
+        .state()
+        .camera_target()
+        .expect("precondition: the pan key flies");
+    assert!(
+        zoom_anchor(&mut f).is_none(),
+        "precondition: a flight with a target and no anchor"
+    );
+
+    for frame in 0..FRAMES {
+        let travel = resting_cursor_frame(&mut f);
+        assert!(
+            travel <= -1.0,
+            "frame {frame}: the camera moves a whole px: {travel}"
+        );
+    }
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((960.0, 500.0)));
+    assert!(
+        { output_state(&f.state().active_output().unwrap()).edge_pan_velocity }.is_none(),
+        "precondition: the cursor left the zone"
+    );
+    settle(&mut f);
+
+    assert!(
+        approx(
+            f.state().camera(),
+            target + Point::from((edge_pan, 0.0)),
+            1e-6
+        ),
+        "the flight lands shifted by the edge-pan: {:?}, wanted {:?} moved by {edge_pan}",
+        f.state().camera(),
+        target
+    );
 }
 
 fn bare_cursor_at_the_edge_with_a_button_held() -> Fixture {

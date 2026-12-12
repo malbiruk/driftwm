@@ -290,48 +290,63 @@ impl DriftWm {
     }
 
     /// Pan `output`'s camera by one edge-pan step. A zoom in flight rebuilds the
-    /// camera from its anchor every tick and would pull the step straight back,
-    /// so the anchor's canvas point travels with the camera.
+    /// camera from its anchor every tick, and a camera flight lerps it toward
+    /// its target; either would pull the step straight back, so the anchor's
+    /// canvas point and the target travel with the camera.
     fn edge_pan_camera_on(&mut self, output: &Output, canvas_delta: Point<f64, Logical>) {
-        let (camera, zoom, anchor) = {
+        let (camera, zoom, anchor, target) = {
             let os = output_state(output);
-            (os.camera, os.zoom, os.zoom_animation_anchor)
+            (
+                os.camera,
+                os.zoom,
+                os.zoom_animation_anchor,
+                os.camera_target,
+            )
         };
-        // A step that overflows f64 moves neither, rather than one without the other.
+        // A step that overflows f64 moves none of them, rather than some without
+        // the others.
         if !canvas::is_finite_point(camera + canvas_delta)
             || anchor.is_some_and(|a| !canvas::is_finite_point(a.canvas + canvas_delta))
+            || target.is_some_and(|t| !canvas::is_finite_point(t + canvas_delta))
         {
             return;
         }
         let step = if self.canvas_bounds().is_some() {
-            self.edge_pan_step_on(output, (camera, zoom), canvas_delta, anchor.is_some())
+            let in_flight = anchor.is_some() || target.is_some();
+            self.edge_pan_step_on(output, (camera, zoom), canvas_delta, in_flight)
         } else {
             canvas_delta
         };
         self.user_moved_camera();
-        if let Some(mut anchor) = anchor {
-            anchor.canvas += step;
-            output_state(output).zoom_animation_anchor = Some(anchor);
+        {
+            let mut os = output_state(output);
+            if let Some(mut anchor) = anchor {
+                anchor.canvas += step;
+                os.zoom_animation_anchor = Some(anchor);
+            }
+            if let Some(target) = target {
+                os.camera_target = Some(target + step);
+            }
         }
         self.set_camera_on(output, camera + step);
     }
 
     /// The part of an edge-pan `delta` the camera rule lets `output`'s view
-    /// take from `view`. While a zoom flies the anchor carries the step to the
-    /// landing too, so the step must keep both on the canvas: the smaller one
-    /// on each axis wins.
+    /// take from `view`. While a flight is under way its anchor or target
+    /// carries the step to the landing too, so the step must keep both on the
+    /// canvas: the smaller one on each axis wins.
     fn edge_pan_step_on(
         &self,
         output: &Output,
         view: (Point<f64, Logical>, f64),
         delta: Point<f64, Logical>,
-        zoom_flying: bool,
+        in_flight: bool,
     ) -> Point<f64, Logical> {
         let allowed = |(camera, zoom): (Point<f64, Logical>, f64)| {
             self.hand_camera_on(output, (camera, zoom), camera + delta, zoom) - camera
         };
         let live = allowed(view);
-        if !zoom_flying {
+        if !in_flight {
             return live;
         }
         let landing = allowed(self.landing_view_on(output));

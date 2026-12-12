@@ -427,6 +427,48 @@ fn edge_pan_does_not_carry_the_live_view_out_while_a_zoom_flies_inward() {
     assert_near(centre(&mut f), (LEFT, 0.0), "on the wall");
 }
 
+/// The usable centre where the view is heading.
+fn landing_centre(f: &mut Fixture) -> Point<f64, Logical> {
+    let (camera, zoom) = f.state().landing_view();
+    let u = f.state().usable_center_screen();
+    Point::from((camera.x + u.x / zoom, camera.y + u.y / zoom))
+}
+
+/// A pan key's flight toward the wall under a bare cursor's edge-pan: the two
+/// add up to the wall and stop there. The edge-pan carries the flight's target
+/// along, and a step the live view allows can be one that carries the target
+/// past the wall.
+#[test]
+fn edge_pan_under_a_pan_keys_flight_reaches_the_wall_and_never_carries_its_target_past() {
+    let (mut f, _output) = fixture(&format!("{CURSOR_PAN}{PAN_KEYS}"));
+    centre_on(&mut f, (-1850.0, 0.0), 1.0);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((0.0, 500.0)));
+    tap(&mut f, KEY_Z);
+    assert!(
+        f.state().camera_target().is_some()
+            && f.state()
+                .with_output_state(|os| os.zoom_animation_anchor)
+                .flatten()
+                .is_none(),
+        "precondition: a flight with a target and no anchor"
+    );
+
+    for _ in 0..100 {
+        cursor_edge_pan_frame(&mut f);
+        let now = centre(&mut f).x;
+        assert!(now >= LEFT - 1e-6, "past the wall: {now}");
+        let heading = landing_centre(&mut f).x;
+        assert!(
+            heading >= LEFT - 1e-6,
+            "the target past the wall: {heading}"
+        );
+    }
+    assert_near(centre(&mut f), (LEFT, 0.0), "on the wall");
+
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((960.0, 500.0)));
+    assert_near(landed(&mut f), (LEFT, 0.0), "the flight lands on the wall");
+}
+
 const KEY_X: u32 = 45;
 const PAN_KEYS: &str =
     "[keybindings]\n\"z\" = \"pan-viewport left\"\n\"x\" = \"pan-viewport right\"\n";

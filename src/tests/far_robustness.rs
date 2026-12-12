@@ -559,6 +559,34 @@ fn an_edge_pan_step_past_f64_moves_neither_the_camera_nor_a_zoom_anchor() {
     );
 }
 
+/// An edge-pan step the camera can take but a camera flight's target, far
+/// ahead of it, cannot: the target is not carried past f64, so the flight goes
+/// on toward it.
+#[test]
+fn an_edge_pan_step_carrying_a_flights_target_past_f64_leaves_the_target_alone() {
+    let (mut f, _) = far_view(Point::from((0.0, 0.0)));
+    let target = Point::from((1.7e308, 0.0));
+    f.state().with_output_state(|os| {
+        os.camera_target = Some(target);
+        // About 8.6e307 canvas px in one tick at zoom 1.
+        os.edge_pan_velocity = Some(Point::from((3e307, 0.0)));
+        os.edge_pan_screen_pos = Some(Point::from((1900.0, 540.0)));
+    });
+
+    f.state().tick_viewports(TICK);
+
+    assert_eq!(
+        f.state().camera_target(),
+        Some(target),
+        "the flight keeps its target"
+    );
+    let moved = f.state().camera();
+    assert!(
+        moved.x.is_finite() && moved.y.is_finite(),
+        "camera at {moved:?}"
+    );
+}
+
 /// A window dragged into the edge zone at edge-pan speeds past f64 is carried
 /// nowhere: the refused step warps no cursor for the drag to follow.
 #[test]
