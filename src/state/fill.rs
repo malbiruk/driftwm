@@ -87,6 +87,20 @@ impl DriftWm {
         let cur_size = super::configured_window_size(window);
         let cur_loc = self.stage.position_of(window)?;
         let current = super::fit::snap_rect_at(cur_loc, cur_size, bar, bw);
+        // Views overlap by default, so the display showing the window's centre
+        // is registration order, not the one the user is looking at. Wherever
+        // `fill_rect` can fill on the cursor's display, fill there.
+        let (output, bounds) = self
+            .active_output()
+            .map(|o| {
+                let bounds = self.usable_canvas_bounds(&o);
+                (o, bounds)
+            })
+            .filter(|(o, bounds)| {
+                let inset = self.config.outer_frame_inset(&o.name(), bw);
+                current.overlaps(&bounds.inset(inset))
+            })
+            .unwrap_or((output, bounds));
         let inflate = |v: i32, extra: i32| -> f64 { if v > 0 { (v + extra) as f64 } else { 0.0 } };
         let constraints = SizeConstraints::for_window(window);
         let min_size = (
@@ -299,9 +313,9 @@ impl DriftWm {
         // against `output`. Elsewhere it inverts to a camera for a viewport
         // nobody ever looked through, and the aspect check below cannot catch it
         // — two identically-shaped monitors agree by construction. The fill
-        // records whichever output `output_for_window` resolved, which among
-        // overlapping viewports is registration order rather than the one the
-        // user sees it on, so this rejects on a genuine disagreement too.
+        // records the cursor's output when any of the window is in view there,
+        // else the one `output_for_window` resolved, so a restore from another
+        // output is a genuine disagreement this rejects.
         if saved.viewport_output != output.name() {
             return None;
         }
