@@ -192,6 +192,51 @@ fn a_canvas_layers_popup_is_entered_on_an_output_that_shows_only_the_popup() {
     f.double_roundtrip(id);
 }
 
+/// A popup wholly in the fine view, which shows none of the widget, is told
+/// the fine output's scale; the widget keeps the coarse one's.
+#[test]
+fn a_canvas_layers_popup_on_another_output_is_told_that_outputs_scale() {
+    let (mut f, coarse, fine, id) = two_outputs();
+    // The coarse view starts at the widget's left edge, x -200; the fine one
+    // ends there.
+    views(
+        &mut f,
+        [(&coarse, (-200.0, -540.0)), (&fine, (-1640.0, -650.0))],
+    );
+    let surface = shown_widget(&mut f, id, &coarse);
+
+    // 200 x 100 at canvas (-500, -150)..(-300, -50).
+    let popup = f
+        .client(id)
+        .create_layer_popup_with(
+            &surface,
+            PopupProps {
+                offset: (-200, 50),
+                ..Default::default()
+            },
+        )
+        .surface
+        .clone();
+    f.client(id).get_fractional_scale(&popup);
+    f.client(id).popup(&popup).commit();
+    f.roundtrip(id);
+    let mapped = f.client(id).popup(&popup);
+    mapped.set_size(200, 100);
+    mapped.attach_new_buffer();
+    mapped.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_eq!(
+        f.client(id).popup(&popup).pending_configure.pos,
+        (-300, 0),
+        "test setup bug: the popup's place on the widget"
+    );
+
+    assert_eq!(
+        [logs(&mut f, id, &surface).1, logs(&mut f, id, &popup).1],
+        [vec![120], vec![120, 240]]
+    );
+}
+
 #[test]
 fn a_canvas_layer_first_shown_only_on_another_output_leaves_the_output_it_was_created_for() {
     let (mut f, coarse, fine, id) = two_outputs();

@@ -1,7 +1,8 @@
 //! Output membership of windows and canvas layers: sends clients
 //! `wl_surface.enter`/`leave` for the outputs that show each one, and the
 //! `wp_fractional_scale_v1` scale of the output that shows most of it, larger
-//! while that output's zoom rests above 100%.
+//! while that output's zoom rests above 100%. Each popup's scale is picked on
+//! its own rect.
 //! Replaces the membership half of `Space::refresh`, driven from `post_render`
 //! and the idle turn via [`DriftWm::refresh_window_outputs`].
 //!
@@ -20,14 +21,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use smithay::desktop::space::SpaceElement;
-use smithay::desktop::utils::{bbox_from_surface_tree, output_update};
+use smithay::desktop::utils::{bbox_from_surface_tree, output_update, with_surfaces_surface_tree};
 use smithay::desktop::{LayerSurface, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Logical, Point, Rectangle};
-use smithay::wayland::compositor::SurfaceData;
+use smithay::wayland::compositor::{SurfaceData, with_states};
 use smithay::wayland::fractional_scale::with_fractional_scale;
 use smithay::wayland::seat::WaylandFocus;
 
@@ -192,15 +193,31 @@ impl DriftWm {
             });
             drop(entered);
 
-            if let Some(scale) = scale_to_tell(
+            let told = scale_to_tell(
                 window.user_data(),
                 root.as_deref(),
                 weighed.as_deref().unwrap_or(&desired),
                 plain_only,
                 self.texture_limit,
                 any_sharp,
-            ) {
-                window.with_surfaces(|_, states| tell_scale(states, scale));
+            );
+            if let Some(root) = root.as_deref() {
+                if let Some(scale) = told {
+                    // The root's tree alone, not `Window::with_surfaces`: each
+                    // popup is told its own.
+                    with_surfaces_surface_tree(root, |_, states| tell_scale(states, scale));
+                }
+                let anchor = pin.map_or(pos.to_f64(), |site| site.screen_pos.to_f64());
+                tell_popup_scales(
+                    root,
+                    anchor,
+                    shown,
+                    plain_only,
+                    told,
+                    held_sharp(window.user_data()),
+                    self.texture_limit,
+                    any_sharp,
+                );
             }
         }
 
@@ -215,18 +232,29 @@ impl DriftWm {
             let Some(pos) = cl.position else {
                 continue;
             };
+            let root = cl.surface.wl_surface();
             if !layer_is_mapped(&cl.surface) {
-                if let Some(scale) = scale_to_tell(
+                let told = scale_to_tell(
                     cl.surface.user_data(),
-                    Some(cl.surface.wl_surface()),
+                    Some(root),
                     &[],
                     false,
                     self.texture_limit,
                     any_sharp,
-                ) {
-                    cl.surface
-                        .with_surfaces(|_, states| tell_scale(states, scale));
+                );
+                if let Some(scale) = told {
+                    with_surfaces_surface_tree(root, |_, states| tell_scale(states, scale));
                 }
+                tell_popup_scales(
+                    root,
+                    pos.to_f64(),
+                    |_| Vec::new(),
+                    false,
+                    told,
+                    held_sharp(cl.surface.user_data()),
+                    self.texture_limit,
+                    any_sharp,
+                );
                 continue;
             }
             // Surfaces only: a rule's border or shadow is no surface, so it is
@@ -251,7 +279,6 @@ impl DriftWm {
                 .user_data()
                 .get_or_insert(|| LayerOutputs(RefCell::new(vec![cl.output.clone()])));
             let mut entered = tracker.0.borrow_mut();
-            let root = cl.surface.wl_surface();
             for (candidate, overlap, _) in &desired {
                 tree_output_update(root, Point::from((0, 0)), &candidate.output, Some(*overlap));
             }
@@ -263,27 +290,40 @@ impl DriftWm {
             *entered = desired.iter().map(|(c, ..)| c.output.clone()).collect();
             drop(entered);
 
-            // Weighed on its own tree, as a window's scale is.
-            let own = cl.surface.bbox();
-            let weighed: Option<Vec<Shown>> = (own != local).then(|| {
-                let mut own = own.to_f64();
-                own.loc += pos.to_f64();
-                desired_memberships(own, &views, None)
+            let shown = |rect| -> Vec<Shown> {
+                desired_memberships(rect, &views, None)
                     .into_iter()
                     .map(|(i, overlap)| (&candidates[i], overlap, candidates[i].zoom))
                     .collect()
+            };
+            // Weighed on its own tree, as a window's scale is.
+            let own = cl.surface.bbox();
+            let weighed = (own != local).then(|| {
+                let mut own = own.to_f64();
+                own.loc += pos.to_f64();
+                shown(own)
             });
-            if let Some(scale) = scale_to_tell(
+            let told = scale_to_tell(
                 cl.surface.user_data(),
-                Some(cl.surface.wl_surface()),
+                Some(root),
                 weighed.as_deref().unwrap_or(&desired),
                 false,
                 self.texture_limit,
                 any_sharp,
-            ) {
-                cl.surface
-                    .with_surfaces(|_, states| tell_scale(states, scale));
+            );
+            if let Some(scale) = told {
+                with_surfaces_surface_tree(root, |_, states| tell_scale(states, scale));
             }
+            tell_popup_scales(
+                root,
+                pos.to_f64(),
+                shown,
+                false,
+                told,
+                held_sharp(cl.surface.user_data()),
+                self.texture_limit,
+                any_sharp,
+            );
         }
 
         // Prune dead surfaces from every registry output's enter tracking,
@@ -313,17 +353,22 @@ struct Candidate {
 /// drawn at.
 type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 
-/// The sharp scale a window or canvas layer holds, and the plain scale of the
-/// output that told it, while it holds one: the hold keeps it, and off every
-/// screen it is told that plain scale again once no output lends a factor.
+/// The sharp scale a window, canvas layer or popup holds, and the plain scale
+/// of the output that told it, while it holds one: the hold keeps it, and off
+/// every screen it is told that plain scale again once no output lends a
+/// factor. A popup's lives in its surface's data, and is there once the popup
+/// has been judged on its own rect.
 #[derive(Default)]
 struct SharpHeld(Cell<Option<(f64, f64)>>);
 
 /// The sharp scale `window` holds, if any: its buffer was asked to be that
 /// dense, so a close or resize bake of it may be as fine.
 pub(crate) fn held_sharp_scale(window: &Window) -> Option<f64> {
-    let record = window.user_data().get::<SharpHeld>()?;
-    record.0.get().map(|(scale, _)| scale)
+    held_sharp(window.user_data()).map(|(scale, _)| scale)
+}
+
+fn held_sharp(user_data: &UserDataMap) -> Option<(f64, f64)> {
+    user_data.get::<SharpHeld>()?.0.get()
 }
 
 fn plain_scale(candidate: &Candidate) -> f64 {
@@ -378,37 +423,111 @@ fn scale_to_tell(
     texture_limit: i32,
     any_sharp: bool,
 ) -> Option<f64> {
-    let record = user_data.get::<SharpHeld>();
+    let record = user_data.get_or_insert(SharpHeld::default);
+    let (scale, held) = pick_scale(
+        record.0.get(),
+        root,
+        desired,
+        plain_only,
+        texture_limit,
+        any_sharp,
+    );
+    record.0.set(held);
+    scale
+}
+
+/// [`scale_to_tell`] from the hold `held`, returning the hold after. Measures
+/// `root`'s tree, so never called under its lock.
+fn pick_scale(
+    held: Option<(f64, f64)>,
+    root: Option<&WlSurface>,
+    desired: &[Shown],
+    plain_only: bool,
+    texture_limit: i32,
+    any_sharp: bool,
+) -> (Option<f64>, Option<(f64, f64)>) {
     let Some(candidate) = preferred_output(desired, |c| sharp_scale(plain_scale(c), c.factor))
     else {
-        return match record {
-            Some(record) if !any_sharp => record.0.take().map(|(_, plain)| plain),
-            _ => None,
+        return match held {
+            Some((_, plain)) if !any_sharp => (Some(plain), None),
+            _ => (None, held),
         };
     };
 
     let plain = plain_scale(candidate);
-    let held = record.and_then(|r| r.0.get()).map(|(held, _)| held);
     let wanted = if plain_only {
         plain
     } else {
-        wanted_scale(plain, candidate.factor, candidate.moving, held)
+        wanted_scale(
+            plain,
+            candidate.factor,
+            candidate.moving,
+            held.map(|(scale, _)| scale),
+        )
     };
     let scale = if wanted > plain && !from_x_bridge(root) {
         fit_texture(wanted, plain, own_tree_side(root), texture_limit)
     } else {
         plain
     };
+    (Some(scale), (scale > plain).then_some((scale, plain)))
+}
 
-    if scale > plain {
-        user_data
-            .get_or_insert(SharpHeld::default)
-            .0
-            .set(Some((scale, plain)));
-    } else if let Some(record) = record {
-        record.0.set(None);
+/// Tell each popup of `root`, at any depth, the scale picked on its own rect,
+/// as its window's is: `shown` and `plain_only` judge a rect as the window is
+/// judged, `anchor` is where the popups are placed from (a window's geometry
+/// origin, a canvas layer's root surface) on the canvas or, for a pin, on
+/// screen. `told` and `held`: what the window is told this pass and holds.
+///
+/// A popup with no buffer yet has no rect, and is told its window's scale so
+/// its first buffer can be drawn at it. One not yet judged starts from its
+/// window's hold: born while the view moves, it keeps what the window holds
+/// until the view rests.
+#[allow(clippy::too_many_arguments)]
+fn tell_popup_scales<'a>(
+    root: &WlSurface,
+    anchor: Point<f64, Logical>,
+    shown: impl Fn(Rectangle<f64, Logical>) -> Vec<Shown<'a>>,
+    plain_only: bool,
+    told: Option<f64>,
+    held: Option<(f64, f64)>,
+    texture_limit: i32,
+    any_sharp: bool,
+) {
+    for (popup, location) in PopupManager::popups_for_surface(root) {
+        let surface = popup.wl_surface();
+        let mut rect = bbox_from_surface_tree(surface, location - popup.geometry().loc).to_f64();
+        rect.loc += anchor;
+        let scale = if rect.size.is_empty() {
+            told
+        } else {
+            // The hold is read and written under the surface's lock, which
+            // `pick_scale` takes again to measure the tree.
+            let own = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<SharpHeld>()
+                    .map(|record| record.0.get())
+            });
+            let (scale, own) = pick_scale(
+                own.unwrap_or(held),
+                Some(surface),
+                &shown(rect),
+                plain_only,
+                texture_limit,
+                any_sharp,
+            );
+            if scale.is_some() {
+                with_states(surface, |states| {
+                    states.data_map.get_or_insert(SharpHeld::default).0.set(own);
+                });
+            }
+            scale
+        };
+        if let Some(scale) = scale {
+            with_surfaces_surface_tree(surface, |_, states| tell_scale(states, scale));
+        }
     }
-    Some(scale)
 }
 
 /// The longest side of the root's own surface tree: its subsurfaces and any

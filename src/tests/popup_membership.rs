@@ -1,13 +1,15 @@
 //! A window's popups are entered on the outputs whose views show them, wherever
 //! they open around the window: above or left of it as well as below or right,
 //! past client-side margins, nested, on a pin, moved by a reposition or with
-//! their window.
+//! their window. Each is told the scale of the output that shows most of it,
+//! not its window's.
 
 use smithay::output::Output;
 use smithay::utils::Point;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::{ClientId, PopupProps};
+use super::sharp_zoom::{scales, window_sized};
 use super::zoomed_membership::{outputs, place, view};
 use super::{Fixture, config, map_window, window_by_app_id};
 
@@ -34,9 +36,21 @@ fn side_by_side(f: &mut Fixture, left: &Output, right: &Output) {
     f.state().update_output_from_camera();
 }
 
+/// A scale-1 output whose view shows the canvas left of x 0 and a scale-2 one
+/// showing it right of x 0, both 1920 x 1080 logical px; the coarse one is
+/// active.
+fn coarse_and_fine() -> (Fixture, Output, Output, ClientId) {
+    let mut f = Fixture::new();
+    let coarse = f.add_output(1, (1920, 1080));
+    let fine = f.add_output_scaled(2, (3840, 2160), 2.0);
+    let id = f.add_client();
+    side_by_side(&mut f, &coarse, &fine);
+    (f, coarse, fine, id)
+}
+
 /// A `size` popup whose top-left lands `at` from its parent's geometry origin:
 /// with neither anchor nor gravity, the positioner centres it on that origin.
-fn popup_at(size: (i32, i32), at: (i32, i32)) -> PopupProps {
+pub(super) fn popup_at(size: (i32, i32), at: (i32, i32)) -> PopupProps {
     PopupProps {
         size,
         offset: (at.0 + size.0 / 2, at.1 + size.1 / 2),
@@ -45,13 +59,20 @@ fn popup_at(size: (i32, i32), at: (i32, i32)) -> PopupProps {
 }
 
 /// Map a popup on `parent`, a toplevel or a popup, its surface `props.size`
-/// from its first buffer.
-fn open_popup(f: &mut Fixture, id: ClientId, parent: &WlSurface, props: PopupProps) -> WlSurface {
+/// from its first buffer. Its scale object is bound before it maps, as by a
+/// client that draws its first buffer at the scale it is told.
+pub(super) fn open_popup(
+    f: &mut Fixture,
+    id: ClientId,
+    parent: &WlSurface,
+    props: PopupProps,
+) -> WlSurface {
     let surface = f
         .client(id)
         .create_popup_with(parent, props)
         .surface
         .clone();
+    f.client(id).get_fractional_scale(&surface);
     f.client(id).popup(&surface).commit();
     f.roundtrip(id);
     let popup = f.client(id).popup(&surface);
@@ -328,4 +349,111 @@ fn a_popup_moves_across_outputs_with_its_window_and_hears_nothing_once_destroyed
         (outputs(&mut f, id, &parent), events(&mut f, id, &popup)),
         (vec![right.name()], moved)
     );
+}
+
+/// A window shown by the coarse output opens a menu onto the fine output's
+/// part of the canvas: the menu is told 2, the window stays at 1.
+#[test]
+fn a_menu_on_a_finer_output_than_its_window_is_told_that_outputs_scale() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -500..-100.
+    let window = window_sized(&mut f, id, "app", (-500, 100), (400, 300));
+    // Canvas (100, 100)..(400, 300).
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (600, 0)));
+    assert_popup_at(&mut f, id, &menu, (600, 0));
+
+    assert_eq!(
+        [scales(&mut f, id, &window), scales(&mut f, id, &menu)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// The reverse: a window told 2 opens a menu onto the coarse output's part of
+/// the canvas, and the menu is told 1. Before its first buffer the menu is
+/// told its window's scale.
+#[test]
+fn a_menu_on_a_coarser_output_than_its_window_is_told_that_outputs_scale() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x 100..500.
+    let window = window_sized(&mut f, id, "app", (100, 100), (400, 300));
+    // Canvas (-600, 100)..(-300, 300).
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (-700, 0)));
+    assert_popup_at(&mut f, id, &menu, (-700, 0));
+
+    assert_eq!(
+        [scales(&mut f, id, &window), scales(&mut f, id, &menu)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
+#[test]
+fn a_submenu_on_another_output_than_its_menu_is_told_its_own_scale() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -900..-500.
+    let window = window_sized(&mut f, id, "app", (-900, 100), (400, 300));
+    // Canvas (-400, 100)..(-100, 300), on the coarse output.
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (500, 0)));
+    assert_popup_at(&mut f, id, &menu, (500, 0));
+    // Canvas (0, 100)..(300, 300), on the fine output.
+    let submenu = open_popup(&mut f, id, &menu, popup_at((300, 200), (400, 0)));
+    assert_popup_at(&mut f, id, &submenu, (400, 0));
+
+    assert_eq!(
+        [
+            scales(&mut f, id, &window),
+            scales(&mut f, id, &menu),
+            scales(&mut f, id, &submenu)
+        ],
+        [vec![120], vec![120], vec![120, 240]]
+    );
+}
+
+#[test]
+fn a_menu_repositioned_onto_the_finer_output_is_told_its_scale() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -900..-500.
+    let window = window_sized(&mut f, id, "app", (-900, 100), (400, 300));
+    // Canvas (-400, 100)..(-100, 300), on the coarse output.
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (500, 0)));
+    let coarse_log = scales(&mut f, id, &menu);
+
+    // Canvas (100, 100)..(400, 300), on the fine output.
+    f.client(id)
+        .reposition_popup(&menu, popup_at((300, 200), (1000, 0)));
+    f.roundtrip(id);
+    f.client(id).popup(&menu).ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert_popup_at(&mut f, id, &menu, (1000, 0));
+
+    assert_eq!(
+        [coarse_log, scales(&mut f, id, &menu)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// Before its first buffer a menu has nothing to judge, so it is told its
+/// window's scale: the window is mostly on the fine output, while the corner
+/// its menus are placed from is on the coarse one. The menu sets no window
+/// geometry of its own.
+#[test]
+fn a_popup_before_its_first_buffer_is_told_its_windows_scale() {
+    let (mut f, _coarse, _fine, id) = coarse_and_fine();
+    // Canvas x -100..300.
+    let window = window_sized(&mut f, id, "app", (-100, 100), (400, 300));
+    assert_eq!(
+        scales(&mut f, id, &window).last(),
+        Some(&240),
+        "test setup bug: the fine output decides the window's scale"
+    );
+
+    let menu = f
+        .client(id)
+        .create_popup_with(&window, popup_at((200, 100), (50, 50)))
+        .surface
+        .clone();
+    f.client(id).get_fractional_scale(&menu);
+    f.client(id).popup(&menu).commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(scales(&mut f, id, &menu), [120, 240]);
 }

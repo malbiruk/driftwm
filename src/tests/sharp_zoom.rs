@@ -29,12 +29,13 @@ use super::input_backend::{
     touch_up, trackpad_pinch_begin, trackpad_pinch_end, trackpad_pinch_update, trackpad_swipe,
 };
 use super::layer_hide_focus::{hide, show};
+use super::popup_membership::{open_popup, popup_at};
 use super::popups::grow_popup;
 use super::zoom_bakes::bake_scales;
 use super::zoomed_membership::view;
 use super::{
     Fixture, TICK, config, gl, map_layer_popup_with, map_popup_with, map_window, settle,
-    window_by_app_id,
+    settle_popup, window_by_app_id,
 };
 use crate::decorations::DecorationKey;
 use crate::state::{NavZoom, output_logical_size};
@@ -1342,6 +1343,83 @@ fn a_popup_whose_scale_object_was_bound_before_its_role_hears_plain_then_sharp()
     assert_eq!(scales(&mut f, id, &popup), [120, 240]);
 }
 
+/// The window is shown by a view at 100%, its menu by one resting at 150%:
+/// the menu is told that view's sharp scale, keeps it while the view zooms
+/// out, and is told plain once it rests at 100%. The window stays plain.
+#[test]
+fn a_menu_on_a_view_resting_zoomed_in_is_told_its_sharp_scale_and_keeps_it_while_the_view_moves() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let plain = add_output(&mut f, 1, 1.0);
+    let zoomed = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    // Canvas x -1920..0 at 100%, and x 0..1280 at 150%.
+    view(&plain, (-1920.0, -540.0), 1.0);
+    view(&zoomed, (0.0, -360.0), 1.5);
+    f.state().update_output_from_camera();
+    let surface = window_sized(&mut f, id, "app", (-500, -150), (400, 300));
+    wait(&mut f, id, 250);
+    // Canvas (100, -150)..(400, 50).
+    let menu = open_popup(&mut f, id, &surface, popup_at((300, 200), (600, 0)));
+    let rested = scales(&mut f, id, &menu);
+
+    view(&zoomed, (0.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    let moving = scales(&mut f, id, &menu);
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        [
+            rested,
+            moving,
+            scales(&mut f, id, &menu),
+            scales(&mut f, id, &surface)
+        ],
+        [
+            vec![120, 240],
+            vec![120, 240],
+            vec![120, 240, 120],
+            vec![120]
+        ]
+    );
+}
+
+/// The window rests sharp on a view at 150%; its menu opens onto another view
+/// while that one zooms out. With no hold of its own, the menu is told the
+/// sharp scale its window holds, then plain once its own view rests at 80%;
+/// the window keeps its sharp scale.
+#[test]
+fn a_menu_opened_on_a_moving_view_is_told_what_its_window_holds_then_its_own_scale_at_rest() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let zoomed = add_output(&mut f, 1, 1.0);
+    let moving = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    // Canvas x 0..1280 at 150%, and x -1920..0 at 100%.
+    view(&zoomed, (0.0, -360.0), 1.5);
+    view(&moving, (-1920.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    let surface = window_sized(&mut f, id, "app", (100, -150), (400, 300));
+    wait(&mut f, id, 250);
+
+    // Canvas x -2400..0 at 80%.
+    view(&moving, (-2400.0, -675.0), 0.8);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    // Canvas (-400, -150)..(-100, 50).
+    let menu = open_popup(&mut f, id, &surface, popup_at((300, 200), (-500, 0)));
+    let opened = scales(&mut f, id, &menu);
+    wait(&mut f, id, 250);
+
+    assert_eq!(
+        [
+            opened,
+            scales(&mut f, id, &menu),
+            scales(&mut f, id, &surface)
+        ],
+        [vec![120, 240], vec![120, 240, 120], vec![120, 240]]
+    );
+}
+
 #[test]
 fn a_pinned_window_stays_plain_at_a_sharp_rest() {
     let (mut f, output, id) = fixture(1.0);
@@ -1353,6 +1431,44 @@ fn a_pinned_window_stays_plain_at_a_sharp_rest() {
     rest_at(&mut f, &output, id, 2.0);
 
     assert_eq!(scales(&mut f, id, &pinned), [120]);
+}
+
+#[test]
+fn a_pinned_windows_menu_stays_plain_at_a_sharp_rest() {
+    let (mut f, output, id) = fixture(1.0);
+    let pinned = centred(&mut f, id, "pin");
+    zoom_to(&mut f, &output, 1.0);
+    f.double_roundtrip(id);
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    f.state().pin_window(&window).unwrap();
+    rest_at(&mut f, &output, id, 2.0);
+
+    let menu = open_popup(&mut f, id, &pinned, popup_at((100, 50), (50, 50)));
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &menu), [120]);
+}
+
+/// A menu opened at a 200% rest, sharp, is told plain with its window once
+/// the window goes fullscreen.
+#[test]
+fn a_fullscreen_windows_menu_is_told_plain() {
+    let (mut f, output, id) = fixture(1.0);
+    let video = centred(&mut f, id, "video");
+    rest_at(&mut f, &output, id, 2.0);
+    let menu = open_popup(&mut f, id, &video, popup_at((100, 50), (50, 50)));
+    let sharp = scales(&mut f, id, &menu);
+
+    let window = window_by_app_id(&mut f, "video").unwrap();
+    f.state().enter_fullscreen(&window, Some(output.clone()));
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(
+        [sharp, scales(&mut f, id, &menu), scales(&mut f, id, &video)],
+        [vec![120, 240], vec![120, 240, 120], vec![120, 240, 120]]
+    );
 }
 
 /// Told a sharp scale, the X bridge would shrink its window to half its size;
@@ -1822,6 +1938,28 @@ fn a_screen_anchored_layer_stays_plain_at_a_sharp_rest() {
     wait(&mut f, id, 1000);
 
     assert_eq!(scales(&mut f, id, &panel), [120]);
+}
+
+#[test]
+fn a_screen_anchored_layers_menu_stays_plain_at_a_sharp_rest() {
+    let (mut f, output, id) = layer_fixture(1.0);
+    let panel = layer(&mut f, id, &output, "panel");
+    assert!(
+        f.state().canvas_layers.is_empty(),
+        "test setup bug: no rule places the panel on the canvas"
+    );
+    let menu = f
+        .client(id)
+        .create_layer_popup_with(&panel, PopupProps::default())
+        .surface
+        .clone();
+    f.client(id).get_fractional_scale(&menu);
+    let menu = settle_popup(&mut f, id, menu);
+
+    rest_at(&mut f, &output, id, 2.0);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(scales(&mut f, id, &menu), [120]);
 }
 
 #[test]
