@@ -3,11 +3,13 @@
 //! is replaced rather than written through, a failed write leaves the target
 //! as it was, and no temp file outlives the capture.
 //!
-//! `#[ignore]`d like the other GL scenarios; each takes [`gl::lock`] first.
+//! The GL scenarios are `#[ignore]`d like the others; each takes [`gl::lock`]
+//! first.
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 
 use smithay::utils::Size;
 
@@ -349,4 +351,37 @@ fn a_capture_too_wide_for_full_tiles_in_a_band_comes_in_shorter_bands_of_the_sam
     assert!(bands.concat() == whole.into_raw(), "the same picture");
 
     gl::uninstall(&mut f);
+}
+
+/// A stream dropped after its first band, as a render error midway drops it:
+/// the drop returns, no temp file is left, and the target is as it was, there
+/// or not.
+#[test]
+fn a_stream_dropped_midway_returns_and_leaves_the_target_as_it_was() {
+    for previous in [None, Some("the previous shot")] {
+        let temp = TempDir::new();
+        let target = temp.path().join("shot.png");
+        if let Some(previous) = previous {
+            std::fs::write(&target, previous).unwrap();
+        }
+
+        let mut png = PngStream::start(&target, Size::from((SIDE, SIDE)), std::io::BufWriter::new)
+            .expect("start the file");
+        png.send(vec![0; 5 * ROW]).expect("the first band");
+        // On a thread of its own, so a drop that never returns fails the test
+        // instead of hanging it.
+        let (dropped, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(png);
+            let _ = dropped.send(());
+        });
+        assert!(
+            done.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the drop returns"
+        );
+
+        assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), previous);
+        let want: Vec<&str> = previous.map(|_| "shot.png").into_iter().collect();
+        assert_eq!(entries(temp.path()), want, "no temp file left");
+    }
 }

@@ -1225,6 +1225,35 @@ fn a_canvas_screenshot_in_tiles_is_the_one_drawn_in_a_single_tile() {
     teardown(f, &output);
 }
 
+/// A background whose one colour turns over about every millisecond, captured
+/// in twelve tiles: every tile draws the same moment, so the picture is one
+/// colour.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_canvas_screenshot_in_tiles_draws_its_background_at_one_moment() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let clock = temp.path().join("clock.glsl");
+    std::fs::write(
+        &clock,
+        "precision highp float;\n\
+         uniform float u_time;\n\
+         void main() {\n\
+         \x20   gl_FragColor = vec4(fract(u_time * 997.0), 0.0, 0.0, 1.0);\n\
+         }\n",
+    )
+    .unwrap();
+    let Some((mut f, output)) = capture_scene(&capture_toml(&clock, "")) else {
+        return;
+    };
+
+    let img = shot(&mut f, ((0, 0), (64, 48)), 1.0, (true, None), 16);
+
+    let colours: std::collections::BTreeSet<[u8; 4]> = img.pixels().map(|p| p.0).collect();
+    assert_eq!(colours.len(), 1, "{colours:?}");
+    teardown(f, &output);
+}
+
 /// At 1.25 px per unit the second tile of 256 px starts at canvas x 204.8, which
 /// a float holds a hair high: a window from x 206, 1.2 into that tile, has its
 /// left edge on a half pixel that rounds down, and ends at x 306, flush with the

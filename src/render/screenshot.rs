@@ -167,6 +167,8 @@ pub(crate) fn render_bands(
 
     // Built once (decodes textures / coarse LODs up front), emitted per tile.
     let capture_bg = CaptureBackground::prepare(state, renderer, region, include_background);
+    // One moment for every tile, or an animated background shows seams in time.
+    let time = state.start_time.elapsed().as_secs_f32();
 
     let mut ty = 0;
     while ty < size.h {
@@ -204,11 +206,7 @@ pub(crate) fn render_bands(
                     Size::from((tw, th)),
                 ));
             }
-            elements.extend(capture_bg.tile_elements(
-                tile_camera,
-                tile_logical,
-                state.start_time.elapsed().as_secs_f32(),
-            ));
+            elements.extend(capture_bg.tile_elements(tile_camera, tile_logical, time));
             let refs: Vec<&OutputRenderElements> = elements.iter().collect();
             let bytes = render_elements_to_rgba(
                 renderer,
