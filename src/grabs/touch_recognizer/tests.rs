@@ -131,6 +131,10 @@ fn is_fire(d: &Decision) -> bool {
     matches!(d, Decision::FireThreshold(_))
 }
 
+fn is_momentum(d: &Decision) -> bool {
+    matches!(d, Decision::Momentum)
+}
+
 /// The decisions that mean a system gesture claimed the sequence — forbidden once
 /// the sequence is pinned to the app (`claims_blocked`) or when nothing is bound.
 fn is_gesture_claim(d: &Decision) -> bool {
@@ -146,6 +150,81 @@ fn is_gesture_claim(d: &Decision) -> bool {
             | Decision::Momentum
             | Decision::Discard
     )
+}
+
+#[test]
+fn adaptive_pan_duration_starts_when_its_finger_tier_is_reached() {
+    let cfg =
+        Config::from_toml("[touch.anywhere]\n\"3-finger-swipe\" = \"adaptive-pan center 300\"\n")
+            .unwrap();
+    let inputs = [
+        down(0, 100.0, 200.0, false, 0),
+        down(1, 200.0, 200.0, false, 5),
+        down(2, 300.0, 200.0, false, 10),
+        // The drag begins well after the threshold measured from the third
+        // finger landing, but quickly after the dead zone is crossed.
+        motion(0, 140.0, 200.0, 500),
+        motion(1, 240.0, 200.0, 501),
+        motion(2, 340.0, 200.0, 502),
+        up(0, 700),
+        up(1, 701),
+        up(2, 702),
+    ];
+
+    let decisions = run_all(&cfg, &inputs);
+
+    assert_eq!(
+        count(&decisions, is_fire),
+        0,
+        "gesture should not snap: {decisions:?}"
+    );
+    assert_eq!(
+        count(&decisions, is_momentum),
+        1,
+        "gesture should coast: {decisions:?}"
+    );
+}
+
+#[test]
+fn adaptive_pan_pinch_does_not_navigate_on_short_release() {
+    let cfg = Config::from_toml(
+        "[touch.anywhere]\n\
+         \"3-finger-swipe\" = \"adaptive-pan center 300\"\n\
+         \"3-finger-pinch\" = \"zoom\"\n",
+    )
+    .unwrap();
+    let inputs = [
+        down(0, 100.0, 200.0, false, 0),
+        down(1, 200.0, 200.0, false, 5),
+        down(2, 300.0, 200.0, false, 10),
+        motion(0, 140.0, 200.0, 20),
+        motion(1, 240.0, 200.0, 21),
+        motion(2, 340.0, 200.0, 22),
+        motion(0, 100.0, 200.0, 30),
+        motion(1, 240.0, 200.0, 31),
+        motion(2, 380.0, 200.0, 32),
+        motion(0, 80.0, 200.0, 40),
+        motion(1, 240.0, 200.0, 41),
+        motion(2, 400.0, 200.0, 42),
+        motion(0, 90.0, 200.0, 50),
+        motion(1, 250.0, 200.0, 51),
+        motion(2, 410.0, 200.0, 52),
+        up(0, 60),
+        up(1, 61),
+        up(2, 62),
+    ];
+
+    let decisions = run_all(&cfg, &inputs);
+
+    assert!(
+        count(&decisions, is_zoom) > 0,
+        "the pinch should zoom: {decisions:?}"
+    );
+    assert_eq!(
+        count(&decisions, is_fire),
+        0,
+        "a zooming adaptive pan must not navigate on release: {decisions:?}"
+    );
 }
 
 #[test]

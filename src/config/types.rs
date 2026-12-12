@@ -360,6 +360,7 @@ pub enum MouseAction {
     CenterNearest,
     FocusNearest,
     Action(Action),
+    AdaptivePan(AdaptivePanAction),
 }
 
 impl MouseAction {
@@ -374,6 +375,7 @@ impl MouseAction {
                 | Self::PanViewport
                 | Self::CenterNearest
                 | Self::FocusNearest
+                | Self::AdaptivePan(_)
         )
     }
 }
@@ -405,6 +407,20 @@ pub struct GestureBinding {
     pub trigger: GestureTrigger,
 }
 
+/// Type of adaptive pan action: center the window or just focus it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdaptivePanType {
+    Center,
+    Focus,
+}
+
+/// Adaptive pan action with time threshold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdaptivePanAction {
+    pub pan_type: AdaptivePanType,
+    pub threshold_ms: u32,
+}
+
 /// Actions for continuous gesture/mouse triggers (per-frame updates).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContinuousAction {
@@ -418,6 +434,7 @@ pub enum ContinuousAction {
     /// Same as `ResizeWindow` plus cluster propagation: delta applies to the
     /// focused window's snap-cluster neighbors. Opt-in via explicit binding.
     ResizeWindowSnapped,
+    AdaptivePan(AdaptivePanAction),
 }
 
 /// Actions for threshold gesture triggers (fire once after accumulation).
