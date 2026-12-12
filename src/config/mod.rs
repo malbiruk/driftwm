@@ -460,6 +460,20 @@ impl Config {
         self.gestures.lookup(&binding, context)
     }
 
+    /// Whether `trigger` is bound in `[gestures.on-window]` itself, not only
+    /// reached from there through the `anywhere` fallback.
+    pub fn gesture_bound_on_window(
+        &self,
+        modifiers: &ModifiersState,
+        trigger: &GestureTrigger,
+    ) -> bool {
+        let binding = GestureBinding {
+            modifiers: Modifiers::from_state(modifiers),
+            trigger: trigger.clone(),
+        };
+        self.gestures.on_window.contains_key(&binding)
+    }
+
     /// Look up a touch gesture action by trigger and context. Touch has no
     /// modifiers, so the trigger is the key directly.
     pub fn touch_lookup(

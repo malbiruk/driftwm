@@ -825,6 +825,7 @@ impl ForeignToplevelHandler for DriftWm {
     fn activate(&mut self, wl_surface: WlSurface) {
         let window = self.window_for_surface(&wl_surface);
         if let Some(window) = window {
+            self.touch_young_window(&window);
             self.activate_window_output_local(&window);
         }
     }
@@ -832,6 +833,7 @@ impl ForeignToplevelHandler for DriftWm {
     fn close(&mut self, wl_surface: WlSurface) {
         let window = self.window_for_surface(&wl_surface);
         if let Some(window) = window {
+            self.touch_young_window(&window);
             // A taskbar close is explicit user intent to close for real — mark
             // it so `suspend_on_close` doesn't leave a ghost the taskbar can't
             // see.

@@ -716,6 +716,12 @@ impl DriftWm {
         let under_layer = self
             .layer_above_windows_under(screen_pos, canvas_pos)
             .is_some();
+        if !under_layer
+            && self.pinned_owner_under(screen_pos).is_none()
+            && let Some(window) = self.topmost_client_under(canvas_pos)
+        {
+            self.touch_young_window(&window);
+        }
         match self.pinned_decoration_under(screen_pos) {
             // A bar or on-screen keyboard drawn over the chrome takes the touch,
             // as the pointer cascade gives it the click: the content pick below

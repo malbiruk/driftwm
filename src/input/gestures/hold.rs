@@ -30,6 +30,7 @@ impl DriftWm {
         };
 
         let hold_trigger = GestureTrigger::Hold { fingers };
+        self.touch_young_window_by_gesture(context, &mods, std::slice::from_ref(&hold_trigger));
         if let Some(entry) = self.config.gesture_lookup(&mods, &hold_trigger, context) {
             let action = match entry {
                 GestureConfigEntry::Threshold(ThresholdAction::Fixed(a)) => Some(a.clone()),

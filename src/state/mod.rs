@@ -52,6 +52,7 @@ pub(crate) mod window_animation;
 mod window_animation_driver;
 mod window_frame;
 mod window_lifecycle;
+mod young_windows;
 pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::CursorState;
@@ -1079,6 +1080,9 @@ pub struct DriftWm {
     /// centered) apart from "the anchor merely isn't usable" (fall back to the
     /// nearest element in view).
     pub suppress_auto_anchor: bool,
+    /// Windows nobody has touched since their first placement, which a splash
+    /// screen is among: their app's next windows anchor where they did.
+    pub young_windows: young_windows::YoungWindows,
     /// After unfit, re-center around `target_center` once geometry actually
     /// shrinks from `pre_exit_size`. Waiting avoids firing while the client
     /// (Chromium) still reports the fit-era size.
@@ -1511,6 +1515,7 @@ impl DriftWm {
             ("decorations", self.decorations.len()),
             ("pending_ssd", self.pending_ssd.len()),
             ("map_pending", self.map_pending.len()),
+            ("young_windows", self.young_windows.len()),
             ("pending_fit", self.pending_fit.len()),
             ("pending_fullscreen", self.pending_fullscreen.len()),
             ("pending_recenter", self.pending_recenter.len()),

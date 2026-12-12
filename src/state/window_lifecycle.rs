@@ -143,13 +143,16 @@ impl DriftWm {
             let entry = self.deferred_adoptions.remove(idx);
             self.reveal_deferred_adopt(&entry.root, entry.origin, RevealCause::Abandoned);
         }
+        // Read, not dropped: the young record goes at the end of
+        // `toplevel_destroyed`, which on a client disconnect runs after this.
+        let left_behind = self.anchor_left_behind(surface);
         for pending in self.map_pending.values_mut() {
             if pending
                 .anchor
                 .as_ref()
                 .is_some_and(|w| w.wl_surface().is_some_and(|s| &*s == surface))
             {
-                pending.anchor = None;
+                pending.anchor = left_behind.clone();
             }
         }
     }

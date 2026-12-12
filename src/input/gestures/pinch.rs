@@ -37,6 +37,15 @@ impl DriftWm {
         } else {
             self.pointer_context(pos)
         };
+        self.touch_young_window_by_gesture(
+            context,
+            &mods,
+            &[
+                GestureTrigger::Pinch { fingers },
+                GestureTrigger::PinchIn { fingers },
+                GestureTrigger::PinchOut { fingers },
+            ],
+        );
 
         // Check continuous Pinch trigger first
         let pinch_trigger = GestureTrigger::Pinch { fingers };

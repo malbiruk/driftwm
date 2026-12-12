@@ -53,6 +53,18 @@ impl DriftWm {
         } else {
             self.pointer_context(pos)
         };
+        // A doubletap swipe needs no trigger here: its tap's press counted.
+        self.touch_young_window_by_gesture(
+            context,
+            &mods,
+            &[
+                GestureTrigger::Swipe { fingers },
+                GestureTrigger::SwipeUp { fingers },
+                GestureTrigger::SwipeDown { fingers },
+                GestureTrigger::SwipeLeft { fingers },
+                GestureTrigger::SwipeRight { fingers },
+            ],
+        );
 
         // Priority 1: Pending middle-click (3-finger tap) → check DoubletapSwipe
         if let Some(pending) = self.pending_middle_click.take() {

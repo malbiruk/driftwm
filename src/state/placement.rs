@@ -122,11 +122,7 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
-        let usable = anchor.filter(|a| {
-            self.is_canvas_window(*a)
-                && self.window_visible_at_least(*a, AUTO_PLACE_CLUSTER_THRESHOLD)
-        });
-        if let Some(focused) = usable {
+        if let Some(focused) = anchor.filter(|a| self.usable_auto_anchor(a)) {
             return self.place_adjacent_to(focused, new_window, new_size, chrome);
         }
 
@@ -138,6 +134,14 @@ impl DriftWm {
 
         let anchor = self.nearest_auto_anchor(new_window)?;
         self.place_adjacent_to(&anchor, new_window, new_size, chrome)
+    }
+
+    /// Whether the focus snapshot `anchor` can anchor an auto placement: an
+    /// eligible canvas element, visible enough that the user is plausibly
+    /// working on its cluster.
+    pub(super) fn usable_auto_anchor(&self, anchor: &StageWindow) -> bool {
+        self.is_canvas_window(anchor)
+            && self.window_visible_at_least(anchor, AUTO_PLACE_CLUSTER_THRESHOLD)
     }
 
     /// The element auto placement anchors to when the focus snapshot can't
@@ -196,7 +200,23 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
-        self.place_adjacent(anchor, placing, new_size, chrome, |pos| {
+        self.place_adjacent(anchor, placing, new_size, chrome, &[], |pos| {
+            self.slot_fits(pos, new_size, chrome)
+        })
+    }
+
+    /// [`Self::place_adjacent_to`] on an anchor `placing` was redirected to:
+    /// `young` stay obstacles but are never anchors on the way through the
+    /// anchor's cluster.
+    pub(super) fn place_adjacent_past(
+        &self,
+        anchor: &StageWindow,
+        placing: &Window,
+        new_size: Size<i32, Logical>,
+        chrome: Chrome,
+        young: &[Window],
+    ) -> Option<CanvasLoc> {
+        self.place_adjacent(anchor, placing, new_size, chrome, young, |pos| {
             self.slot_fits(pos, new_size, chrome)
         })
     }
@@ -214,17 +234,20 @@ impl DriftWm {
         let inside = self.stage.position_of(window).is_some_and(|loc| {
             self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
         });
-        self.place_adjacent(anchor, window, new_size, chrome, |pos| {
+        self.place_adjacent(anchor, window, new_size, chrome, &[], |pos| {
             !inside || self.slot_fits(pos, new_size, chrome)
         })
     }
 
+    /// `not_anchors` block like any window but are never anchors; `anchor`
+    /// itself always is one, or the search would have nowhere to start.
     fn place_adjacent(
         &self,
         anchor: &StageWindow,
         placing: &Window,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
+        not_anchors: &[Window],
         fits: impl Fn((f64, f64)) -> bool,
     ) -> Option<CanvasLoc> {
         placing.wl_surface()?;
@@ -263,9 +286,11 @@ impl DriftWm {
                 w: size.w as f64 + 2.0 * bw,
                 h: (size.h + b) as f64 + 2.0 * bw,
             });
-            eligible.insert(idx);
             if w == anchor {
                 anchor_idx = Some(idx);
+                eligible.insert(idx);
+            } else if !not_anchors.iter().any(|n| w == n) {
+                eligible.insert(idx);
             }
         }
         let anchor_idx = anchor_idx?;

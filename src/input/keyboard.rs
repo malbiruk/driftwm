@@ -111,6 +111,11 @@ impl DriftWm {
             return;
         }
 
+        // A key a binding consumes counts too.
+        if key_state == KeyState::Pressed {
+            self.touch_focused_young_window();
+        }
+
         // Clear key repeat on release of the held key
         if key_state == KeyState::Released
             && let Some((held_keycode, _, _)) = &self.held_action

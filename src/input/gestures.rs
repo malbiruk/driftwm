@@ -3,11 +3,12 @@ mod hold;
 mod pinch;
 mod swipe;
 
+use smithay::input::keyboard::ModifiersState;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
 use driftwm::canvas::ZoomDetent;
-use driftwm::config::{Action, Direction, ThresholdAction};
+use driftwm::config::{Action, BindingContext, Direction, GestureTrigger, ThresholdAction};
 
 use crate::state::DriftWm;
 
@@ -85,6 +86,25 @@ impl DriftWm {
     pub(crate) fn cancel_animations(&mut self) {
         if let Some(output) = self.active_output() {
             self.cancel_animations_on(&output);
+        }
+    }
+
+    /// A gesture begun on a window with one of `triggers` bound in the
+    /// on-window table acts on that window, as a gesture resize does without
+    /// pressing a button. An `anywhere` binding reached over it (the default
+    /// pans and zooms) acts on whatever lies under the pointer.
+    fn touch_young_window_by_gesture(
+        &mut self,
+        context: BindingContext,
+        mods: &ModifiersState,
+        triggers: &[GestureTrigger],
+    ) {
+        if context == BindingContext::OnWindow
+            && triggers
+                .iter()
+                .any(|t| self.config.gesture_bound_on_window(mods, t))
+        {
+            self.touch_young_window_under_pointer();
         }
     }
 }

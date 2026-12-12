@@ -491,6 +491,7 @@ impl DriftWm {
         // here with the entry still in — so the invariant is asserted where the
         // adopt is, not at each route into it.
         self.end_hiding_for_adopt(root);
+        self.young_window_adopted(window);
         let suspended = StageWindow::Suspended(s.clone());
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         let body_size = s.size.get();

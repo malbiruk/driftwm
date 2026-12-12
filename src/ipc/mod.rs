@@ -689,6 +689,7 @@ fn cmd_focus(arg: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
             return Ok(Response::Focused(info));
         }
     };
+    state.touch_young_window(&window);
     // Widgets are only reachable by id (the app_id search skips them) and can't
     // take focus.
     if window.is_widget() {
@@ -729,6 +730,9 @@ fn focused_window_info(
 /// with keybindable actions.
 fn cmd_action(spec: &str, state: &mut DriftWm) -> Reply {
     let action = driftwm::config::parse_action(spec)?;
+    if let Some(window) = state.focused_window() {
+        state.touch_young_window(&window);
+    }
     state.execute_action(&action);
     Ok(Response::Ok)
 }
@@ -823,6 +827,7 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             };
         }
     };
+    state.touch_young_window(&window);
     match to {
         None => {
             if not_on_screen_yet(state, &window) {
@@ -878,6 +883,9 @@ fn cmd_resize(
     state: &mut DriftWm,
 ) -> Reply {
     let element = element_by_selector(state, window.as_ref())?;
+    if let StageWindow::Client(window) = &element {
+        state.touch_young_window(window);
+    }
 
     // Fullscreen-aware because the read arm below answers before the canvas
     // guard; on the set path the guard rejects a fullscreen window anyway.
@@ -969,6 +977,7 @@ fn cmd_opacity(window: Option<WindowSelector>, value: Option<f64>, state: &mut D
             ))
         }
         Some(v) => {
+            state.touch_young_window(&window);
             // Reject rather than clamp: the docs promise commands fail on bad values.
             if !v.is_finite() || !(0.0..=1.0).contains(&v) {
                 return Err("opacity must be between 0.0 and 1.0".to_string());
@@ -1003,6 +1012,7 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         StageWindow::Client(window) => window,
         StageWindow::Suspended(_) => return Err("stand-ins can't be pinned".to_string()),
     };
+    state.touch_young_window(&window);
     let pinned = state.is_pinned(&window);
     let Some(value) = value else {
         return Ok(Response::Pin(pinned));
@@ -1039,6 +1049,7 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
 fn cmd_close(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
     match window_by_selector(state, sel.as_ref()) {
         Ok(window) => {
+            state.touch_young_window(&window);
             // An explicit `msg close` is a real close — it must not convert
             // under `suspend_on_close`.
             state.mark_real_close(&window);
@@ -1071,6 +1082,7 @@ fn cmd_suspend(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
             };
         }
     };
+    state.touch_young_window(&window);
     if window.is_widget() {
         return Err("widgets cannot be suspended".to_string());
     }

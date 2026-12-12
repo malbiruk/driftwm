@@ -340,6 +340,7 @@ impl XdgShellHandler for DriftWm {
             }
             self.convert_to_suspended(window, &wl_surface, conv);
             self.cleanup_surface_state(&wl_surface);
+            self.forget_young_window(&wl_surface);
             return;
         }
 
@@ -488,6 +489,7 @@ impl XdgShellHandler for DriftWm {
         // window's snap rect from stable_snap_rects (and, on a cache miss, live
         // geometry reading its decorations/pinned entries), so clear last.
         self.cleanup_surface_state(&wl_surface);
+        self.forget_young_window(&wl_surface);
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {

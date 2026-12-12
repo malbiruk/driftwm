@@ -39,7 +39,8 @@ pub struct MapPending {
     /// was working with — which auto placement docks beside and
     /// behind-fullscreen placement takes its output from. `None` when nothing
     /// was focused (e.g. empty canvas was clicked) or once the anchor's surface
-    /// has died.
+    /// has died, unless it was a young window leading its app, which leaves its
+    /// own anchor here instead.
     pub anchor: Option<StageWindow>,
     /// A `size` rule has configured its size, so the follow-up pass doesn't
     /// force it again.
@@ -212,13 +213,20 @@ impl DriftWm {
             // Fullscreen / fit windows already sit at their final
             // location — skip positioning so bar-shifted
             // centering doesn't override that.
+            let redirect = self.redirected_anchor(window, pending.anchor.as_ref());
             let spawn = self.canvas_spawn(
                 window,
                 applied.as_ref(),
                 pending.anchor.as_ref(),
+                redirect.as_ref(),
                 geo.size,
                 chrome,
             );
+            // Its youth records the anchor it was redirected to: if it leads
+            // too, its app's next windows land the same way.
+            if let Some((anchor, _)) = redirect {
+                pending.anchor = Some(anchor);
+            }
             // Background-placed windows never activate: keep the
             // fullscreen window focused and on top. Activation rides
             // the batched configure below instead of a standalone hint.
@@ -349,6 +357,10 @@ impl DriftWm {
 
                 self.apply_queued_geometry_request(root);
             }
+            if matches!(placement, Placement::Canvas(_) | Placement::Adopted) {
+                let adopted = matches!(placement, Placement::Adopted);
+                self.record_young_window(window, root, pending.anchor.take(), adopted);
+            }
         } else {
             self.map_pending.insert(root.clone(), pending);
         }
@@ -461,12 +473,15 @@ impl DriftWm {
     /// Where the canvas arm spawns a window: its rule `position`, else centered
     /// on its parent, else beside a fullscreen window it would land on, else at
     /// the cursor, auto-placed, or the center seed (per `window_placement`) —
-    /// only these last three cascaded off any window already there.
+    /// only these last three cascaded off any window already there. Auto
+    /// placement tries the `redirect` anchor first, past the young windows it
+    /// carries, and falls back to `anchor`.
     fn canvas_spawn(
         &self,
         window: &Window,
         rule: Option<&AppliedWindowRule>,
         anchor: Option<&StageWindow>,
+        redirect: Option<&(StageWindow, Vec<Window>)>,
         size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> CanvasSpawn {
@@ -513,7 +528,11 @@ impl DriftWm {
                 && cursor_pos.is_none()
                 && matches!(self.config.window_placement, WindowPlacement::Auto)
             {
-                self.auto_placement_pos(window, anchor, size, chrome)
+                redirect
+                    .and_then(|(to, young)| {
+                        self.place_adjacent_past(to, window, size, chrome, young)
+                    })
+                    .or_else(|| self.auto_placement_pos(window, anchor, size, chrome))
             } else {
                 None
             };

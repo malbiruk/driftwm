@@ -308,6 +308,9 @@ impl DriftWm {
         }
 
         if button_state == ButtonState::Pressed {
+            // Ahead of the early returns below: a press on the window's close
+            // button, a binding drag and a three-finger tap all act on it.
+            self.touch_young_window_under_pointer();
             // A new press is a fresh interaction, so drop any armed/deferred
             // navigate unconditionally — unlike resolve's button-mismatch branch,
             // which keeps the pending because another held button lifting isn't
@@ -2040,6 +2043,9 @@ impl DriftWm {
         } else {
             self.pointer_context(pos)
         };
+        if context == BindingContext::OnWindow {
+            self.touch_young_window_under_pointer();
+        }
 
         // Single lookup: context-aware
         let mut action = self
