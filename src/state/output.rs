@@ -31,10 +31,14 @@ impl DriftWm {
             .or_else(|| self.space.outputs().next().cloned())
     }
 
-    /// Output whose viewport contains the element's center, or the active
-    /// output if it isn't visible on any. Element-generic: a stand-in resolves
-    /// by center containment exactly like a client (it never pins, so the
-    /// pin short-circuit is simply inert for it).
+    /// The output an element is on: its pin's, the one it is fullscreen on, the
+    /// active output if its viewport contains the element's center, else the
+    /// first output whose viewport does, else the active output. Viewports
+    /// overlap by default, so the pointer's output has to win over registration
+    /// order or every per-output decision about the element would follow the
+    /// first-plugged monitor. Element-generic: a stand-in resolves by center
+    /// containment exactly like a client (it never pins or fullscreens, so those
+    /// short-circuits are simply inert for it).
     pub fn output_for_window<Q>(&self, window: &Q) -> Option<Output>
     where
         StageWindow: PartialEq<Q>,
@@ -44,11 +48,18 @@ impl DriftWm {
         if let Some(site) = self.stage.pin_of(window) {
             return self.output_by_name(&site.output);
         }
+        // A fullscreen window is parked at its output's camera origin, which
+        // another output with an overlapping view can show too.
+        if let Some(name) = self.stage.fullscreen_output_of(window) {
+            return self.output_by_name(name);
+        }
         let loc = self.stage.position_of(window)?;
         let size = window.size();
         let center: Point<f64, Logical> =
             Point::from((loc.x() + size.w as f64 / 2.0, loc.y() + size.h as f64 / 2.0));
-        self.output_showing_canvas_point(center)
+        self.active_output()
+            .filter(|active| self.output_shows_canvas_point(active, center))
+            .or_else(|| self.output_showing_canvas_point(center))
             .or_else(|| self.active_output())
     }
 
@@ -65,9 +76,9 @@ impl DriftWm {
 
     /// First output whose viewport shows the canvas point. Callers that have a
     /// preferred output (the pointer's, say) should test it with
-    /// `output_shows_canvas_point` first: viewports overlap by default — every
-    /// output starts centered on `[navigation] home` — so the first match is
-    /// registration order, not proximity.
+    /// `output_shows_canvas_point` first, as `output_for_window` does: viewports
+    /// overlap by default — every output starts centered on `[navigation] home`
+    /// — so the first match is registration order, not proximity.
     pub fn output_showing_canvas_point(&self, point: Point<f64, Logical>) -> Option<Output> {
         self.space
             .outputs()

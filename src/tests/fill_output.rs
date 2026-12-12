@@ -186,3 +186,135 @@ fn a_fill_that_changes_nothing_on_the_pointer_display_does_not_move_to_another()
 
     assert_eq!(content_rect(&mut f, &window), expected);
 }
+
+/// A top bar claiming an exclusive zone on the display the pointer is on (a
+/// layer surface with no output binds to it).
+fn map_top_panel_on_pointer_display(f: &mut Fixture, width: u32, height: u32) {
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+    };
+
+    let id = f.add_client();
+    let created = f
+        .client(id)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Top, "panel");
+    let surface = created.surface.clone();
+    created.set_configure_props(super::client::LayerConfigureProps {
+        size: Some((width, height)),
+        anchor: Some(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        ),
+        exclusive_zone: Some(height as i32),
+        ..Default::default()
+    });
+    created.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&surface);
+    layer.set_size(width as u16, height as u16);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+}
+
+#[test]
+fn fill_stops_below_a_bar_on_the_pointer_display_only() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    pointer_on(&mut f, &second);
+    map_top_panel_on_pointer_display(&mut f, 1280, 40);
+    assert_eq!(f.state().usable_area_on(&second).loc.y, 40, "precondition");
+    assert_eq!(f.state().usable_area_on(&first).loc.y, 0, "precondition");
+    let id = f.add_client();
+    let (window, surface) = window_at(&mut f, id, (300, 300), (400, 300));
+
+    press_fill(&mut f, id, &surface);
+
+    let expected = fills(&mut f, &second);
+    assert_eq!(content_rect(&mut f, &window), expected);
+    assert_eq!(expected.loc.y, 40 + GAP as i32);
+}
+
+#[test]
+fn fill_measures_at_the_pointer_displays_zoom() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    {
+        let mut os = output_state(&second);
+        os.zoom = 0.5;
+        os.zoom_target = None;
+    }
+    let id = f.add_client();
+    let (window, surface) = window_at(&mut f, id, (300, 300), (400, 300));
+    assert_eq!(
+        f.state().output_for_window(&window).map(|o| o.name()),
+        Some(first.name()),
+        "precondition: the first display wins by order"
+    );
+    pointer_on(&mut f, &second);
+
+    press_fill(&mut f, id, &surface);
+
+    let zoom = 0.5;
+    let usable = f.state().usable_area_on(&second).to_f64();
+    let content = content_rect(&mut f, &window);
+    let camera = output_state(&second).camera;
+    let screen = (
+        (f64::from(content.loc.x) - camera.x) * zoom,
+        (f64::from(content.loc.y) - camera.y) * zoom,
+        f64::from(content.size.w) * zoom,
+        f64::from(content.size.h) * zoom,
+    );
+    // The outer gap is canvas px, so it covers half as many screen px here.
+    let gap = GAP * zoom;
+    let wanted = (
+        usable.loc.x + gap,
+        usable.loc.y + gap,
+        usable.size.w - 2.0 * gap,
+        usable.size.h - 2.0 * gap,
+    );
+    for (got, want) in [
+        (screen.0, wanted.0),
+        (screen.1, wanted.1),
+        (screen.2, wanted.2),
+        (screen.3, wanted.3),
+    ] {
+        assert!((got - want).abs() <= 1.0, "{screen:?} vs {wanted:?}");
+    }
+}
+
+#[test]
+fn centering_a_filled_window_restores_the_fills_view_on_the_pointer_display() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let id = f.add_client();
+    let (window, surface) = window_at(&mut f, id, (300, 300), (400, 300));
+    pointer_on(&mut f, &second);
+    press_fill(&mut f, id, &surface);
+    super::settle(&mut f);
+    let (fill_camera, fill_zoom) = {
+        let os = output_state(&second);
+        (os.camera, os.zoom)
+    };
+    {
+        let mut os = output_state(&second);
+        os.camera = Point::from((4000.0, -3000.0));
+        os.camera_target = None;
+        os.zoom = 1.0;
+        os.zoom_target = None;
+        os.zoom_animation_anchor = None;
+    }
+    f.state()
+        .raise_and_focus(&window, smithay::utils::SERIAL_COUNTER.next_serial());
+
+    f.state().execute_action(&Action::CenterWindow);
+    super::settle(&mut f);
+
+    let os = output_state(&second);
+    assert!(
+        (os.camera.x - fill_camera.x).abs() < 1e-6 && (os.camera.y - fill_camera.y).abs() < 1e-6,
+        "{:?} vs {fill_camera:?}",
+        os.camera
+    );
+    assert!((os.zoom - fill_zoom).abs() < 1e-9);
+    drop(os);
+    assert_eq!(output_state(&first).camera, Point::from((0.0, 0.0)));
+}
