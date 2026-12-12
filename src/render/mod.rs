@@ -271,7 +271,6 @@ fn push_corner_clipped_elements(
     output_scale: f64,
     animation: Option<WindowRenderAnimation>,
 ) {
-    let aa_scale = (output_scale * zoom) as f32;
     // Clamp radii so a tiny window doesn't get corners wider than half its
     // side. `max_r` is guarded against ≤0 since a degenerate window can
     // briefly have zero size and `clamp(lo, hi)` panics if `lo > hi`.
@@ -284,14 +283,7 @@ fn push_corner_clipped_elements(
     ];
     for elem in elems {
         let elem = PixelSnapRescaleElement::from_element(
-            RoundedCornerElement::new(
-                elem,
-                shader.clone(),
-                geometry,
-                clamped,
-                output_scale,
-                aa_scale,
-            ),
+            RoundedCornerElement::new(elem, shader.clone(), geometry, clamped, output_scale, zoom),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
         );

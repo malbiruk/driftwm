@@ -98,7 +98,13 @@ fn map(f: &mut Fixture, id: ClientId, app_id: &str, logical: (u16, u16), scale: 
 
 /// Map a window whose geometry sits `MARGIN` inside its buffer, as a client
 /// drawing its own shadow does.
-fn map_with_margin(f: &mut Fixture, id: ClientId, app_id: &str, inner: (u16, u16), scale: f64) {
+fn map_with_margin(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+    inner: (u16, u16),
+    scale: f64,
+) -> WlSurface {
     const MARGIN: i32 = 20;
     let logical = (inner.0 + 2 * MARGIN as u16, inner.1 + 2 * MARGIN as u16);
     let t = texels(logical, scale);
@@ -114,6 +120,7 @@ fn map_with_margin(f: &mut Fixture, id: ClientId, app_id: &str, inner: (u16, u16
     window.attach_shm_buffer(t, &px);
     window.ack_last_and_commit();
     f.double_roundtrip(id);
+    surface
 }
 
 /// `output`'s live frame, as the elements `compose_frame` builds for it.
@@ -1525,8 +1532,12 @@ fn draw_plain_buffer(
 /// As [`assert_sharp_window_has_no_gap`], for a client that draws at the
 /// output's own scale.
 fn assert_plain_window_has_no_gap(scale: f64, zoom: f64, at: (i32, i32)) {
+    assert_plain_window_of_size_has_no_gap(scale, zoom, at, (215, 161));
+}
+
+/// [`assert_plain_window_has_no_gap`] for a window `size` big.
+fn assert_plain_window_of_size_has_no_gap(scale: f64, zoom: f64, at: (i32, i32), size: (u16, u16)) {
     let _gl = gl::lock();
-    let size = (215, 161);
     let Some((mut scene, id, surface)) = sharp_scene(&sharp_titled_toml(), scale, zoom, at, size)
     else {
         return;
@@ -1561,6 +1572,65 @@ fn a_plain_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output_
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_plain_buffer_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1_5x_output() {
     assert_plain_window_has_no_gap(1.5, 0.8, (-100, -80));
+}
+
+/// 214 x 162 lands on half a px at 1.25x, as 215 x 161 does at 1.5x.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_plain_buffer_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1_25x_output() {
+    assert_plain_window_of_size_has_no_gap(1.25, 0.8, (-100, -80), (214, 162));
+}
+
+/// A client-decorated window whose 215 x 161 geometry sits 20 px inside its
+/// surface, as a client drawing its own shadow places it, at a 150% rest on a
+/// 1.5x output. Its client draws at the output's scale: the geometry
+/// bar-coloured where it paints whole texels, its shadow everywhere else.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_inside_its_own_shadow_meets_its_ring_at_a_150_percent_rest_on_a_1_5x_output() {
+    let _gl = gl::lock();
+    const MARGIN: u16 = 20;
+    let (scale, size) = (1.5, (215u16, 161u16));
+    let toml = format!("[zoom]\nmax = 4\n\n{}", styled_toml());
+    let mut mapped = None;
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let surface = map_with_margin(f, id, "shadowed", size, scale);
+        super::sharp_zoom::place(f, "shadowed", (-100, -80));
+        f.client(id).get_fractional_scale(&surface);
+        f.double_roundtrip(id);
+        mapped = Some((id, surface));
+    }) else {
+        return;
+    };
+    let (id, surface) = mapped.unwrap();
+    let output = scene.output.clone();
+    super::sharp_zoom::rest_at(&mut scene.f, &output, id, 1.5);
+
+    let surface_size = (size.0 + 2 * MARGIN, size.1 + 2 * MARGIN);
+    let extent = |n: u16| f64::from(n) * scale;
+    let texels = (
+        extent(surface_size.0).round() as i32,
+        extent(surface_size.1).round() as i32,
+    );
+    let inset = extent(MARGIN) as i32;
+    let painted = |n: u16| (extent(n) - 0.5 - 1e-3).ceil() as i32;
+    let (end_x, end_y) = (inset + painted(size.0), inset + painted(size.1));
+    let mut pixels = bar_coloured(texels.0, texels.1);
+    for y in 0..texels.1 {
+        for x in 0..texels.0 {
+            if x < inset || y < inset || x >= end_x || y >= end_y {
+                let i = ((y * texels.0 + x) * 4) as usize;
+                pixels[i..i + 4].copy_from_slice(&[0, 0, 0, 0x40]);
+            }
+        }
+    }
+    let window = scene.f.client(id).window(&surface);
+    window.attach_shm_buffer(texels, &pixels);
+    window.commit();
+    scene.f.double_roundtrip(id);
+
+    assert_ring_and_bar_meet_the_body(&scene.frame());
 }
 
 /// The pixels of the content span on the frame's middle row: every pixel from

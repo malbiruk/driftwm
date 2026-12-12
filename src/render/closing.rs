@@ -711,40 +711,37 @@ fn flatten(
     // than half its side.
     let max_r = ((content_rect.size.w.min(content_rect.size.h) as f32) * 0.5).max(0.0);
     let clamped = chrome.corner_radius.map(|r| r.clamp(0.0, max_r));
-    let painted = painted_rect(Rectangle::from_size(content_rect.size), scale);
+    // The content texture covers the rounded-up extent, so the painted rect
+    // leaves the tie column outside the clip, as the live clip does.
+    let clip = super::elements::clip_uniforms(
+        Rectangle::from_size(content_phys),
+        painted_rect(Rectangle::from_size(content_rect.size), scale),
+        1.0,
+        content_element.src(),
+        content_phys.to_logical(1).to_buffer(1, Transform::Normal),
+        false,
+    );
     let clip_uniforms = vec![
         Uniform::new("aa_scale", flatten_scale as f32),
         Uniform::new(
             "geo_size",
             (
-                painted.size.w as f32 / flatten_scale as f32,
-                painted.size.h as f32 / flatten_scale as f32,
+                clip.clip.size.w as f32 / flatten_scale as f32,
+                clip.clip.size.h as f32 / flatten_scale as f32,
             ),
         ),
         Uniform::new(
             "corner_radius",
             (clamped[0], clamped[1], clamped[2], clamped[3]),
         ),
-        // A scale, not the identity: the content texture covers the rounded-up
-        // extent, so mapping the painted rect onto [0,1] leaves the tie column
-        // past 1.0 where the shader discards it, as the live clip does.
         Uniform::new(
             "input_to_geo",
             UniformValue::Matrix3x3 {
-                matrices: vec![[
-                    content_phys.w as f32 / painted.size.w.max(1) as f32,
-                    0.0,
-                    0.0,
-                    0.0,
-                    content_phys.h as f32 / painted.size.h.max(1) as f32,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0,
-                ]],
+                matrices: vec![clip.input_to_geo],
                 transpose: false,
             },
         ),
+        Uniform::new("sample_bounds", clip.sample_bounds),
     ];
     {
         let mut target = renderer.bind(&mut texture).ok()?;

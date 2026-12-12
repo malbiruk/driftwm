@@ -703,6 +703,10 @@ pub(super) const CORNER_CLIP_UNIFORMS: &[UniformName<'static>] = &[
         name: Cow::Borrowed("input_to_geo"),
         type_: UniformType::Matrix3x3,
     },
+    UniformName {
+        name: Cow::Borrowed("sample_bounds"),
+        type_: UniformType::_4f,
+    },
 ];
 
 pub fn compile_corner_clip_shader(renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {

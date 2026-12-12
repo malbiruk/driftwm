@@ -1,5 +1,6 @@
 use smithay::{
     backend::renderer::{
+        Texture,
         element::{
             Element, Id, Kind, RenderElement, UnderlyingStorage,
             memory::MemoryRenderBufferRenderElement,
@@ -874,6 +875,111 @@ impl OutputRenderElements {
     }
 }
 
+/// What the corner-clip shader needs to clip one element, besides its radii.
+pub(super) struct ClipUniforms {
+    /// Buffer UV to the clip rect's normalized `[0, 1]`, column-major.
+    pub input_to_geo: [f32; 9],
+    /// `(min_u, min_v, max_u, max_v)` of the buffer UV the shader samples.
+    pub sample_bounds: [f32; 4],
+    /// The clip rect as drawn, post-zoom physical.
+    pub clip: Rectangle<i32, Physical>,
+}
+
+/// The [`ClipUniforms`] of an element whose pre-zoom physical rect is `elem`,
+/// clipped to the pre-zoom `painted` rect, drawn at `zoom`, and sampling `src`
+/// of a buffer `texels` big.
+///
+/// The mapping is built from both rects as drawn, each rounded corner by
+/// corner as [`PixelSnapRescaleElement`] rounds the element and the border
+/// rounds its inner edge, so the content's edge on screen is the ring's.
+pub(super) fn clip_uniforms(
+    elem: Rectangle<i32, Physical>,
+    painted: Rectangle<i32, Physical>,
+    zoom: f64,
+    src: Rectangle<f64, smithay::utils::Buffer>,
+    texels: Size<i32, smithay::utils::Buffer>,
+    y_inverted: bool,
+) -> ClipUniforms {
+    let elem_geo = corner_round_rect(elem.to_f64(), Scale::from(zoom));
+    let geo = corner_round_rect(painted.to_f64(), Scale::from(zoom));
+
+    // The element's offset inside the geometry, taken before narrowing:
+    // both positions can lie past 2^24 px from the view, where f32 no
+    // longer holds every whole pixel and the offset would round away.
+    let elem_off_x = (i64::from(elem_geo.loc.x) - i64::from(geo.loc.x)) as f32;
+    let elem_off_y = (i64::from(elem_geo.loc.y) - i64::from(geo.loc.y)) as f32;
+    let elem_w = elem_geo.size.w.max(1) as f32;
+    let elem_h = elem_geo.size.h.max(1) as f32;
+
+    let geo_w = geo.size.w.max(1) as f32;
+    let geo_h = geo.size.h.max(1) as f32;
+
+    let buf_w = (texels.w.max(1)) as f32;
+    let buf_h = (texels.h.max(1)) as f32;
+
+    let src_x = src.loc.x as f32;
+    let src_y = src.loc.y as f32;
+    let src_w = (src.size.w.max(1.0)) as f32;
+    let src_h = (src.size.h.max(1.0)) as f32;
+
+    // Combined matrix: buffer_uv → geometry-normalized [0,1]².
+    //   uv → (uv * buf - src_loc) / src           (undo viewporter)
+    //      → src_uv * elem / geo + (elem_loc - geo_loc) / geo
+    let sx = (buf_w / src_w) * (elem_w / geo_w);
+    let sy = (buf_h / src_h) * (elem_h / geo_h);
+    let tx = -(src_x / src_w) * (elem_w / geo_w) + elem_off_x / geo_w;
+    let ty = -(src_y / src_h) * (elem_h / geo_h) + elem_off_y / geo_h;
+
+    // smithay hands the shader `1 - v` for a y-inverted texture, so the
+    // mapping takes `v` back out of it before scaling.
+    // Column-major 3x3: cols stored back-to-back.
+    let input_to_geo: [f32; 9] = if y_inverted {
+        [sx, 0.0, 0.0, 0.0, -sy, 0.0, tx, sy + ty, 1.0]
+    } else {
+        [sx, 0.0, 0.0, 0.0, sy, 0.0, tx, ty, 1.0]
+    };
+
+    // The painted rect's span of the buffer, in UV. Linear filtering past it
+    // would blend in what lies beyond: the client's own shadow, or the blank
+    // texel a client leaves past an edge on half a px. The bounds stop half a
+    // texel in, or, for a buffer coarser than the output, at the last sample
+    // an unzoomed frame takes, so nothing at 100% moves.
+    let span = |src_loc: f64, src_len: f64, elem: (i32, i32), painted: (i32, i32), buf: i32| {
+        let per_px = src_len / f64::from(elem.1.max(1));
+        let inset = 0.5 * per_px.min(1.0);
+        let at = |px: i64| src_loc + (px - i64::from(elem.0)) as f64 * per_px;
+        let lo = at(i64::from(painted.0)) + inset;
+        let hi = (at(i64::from(painted.0) + i64::from(painted.1)) - inset).max(lo);
+        let buf = f64::from(buf.max(1));
+        (lo / buf, hi / buf)
+    };
+    let (u0, u1) = span(
+        src.loc.x,
+        src.size.w,
+        (elem.loc.x, elem.size.w),
+        (painted.loc.x, painted.size.w),
+        texels.w,
+    );
+    let (v0, v1) = span(
+        src.loc.y,
+        src.size.h,
+        (elem.loc.y, elem.size.h),
+        (painted.loc.y, painted.size.h),
+        texels.h,
+    );
+    let (v0, v1) = if y_inverted {
+        (1.0 - v1, 1.0 - v0)
+    } else {
+        (v0, v1)
+    };
+
+    ClipUniforms {
+        input_to_geo,
+        sample_bounds: [u0 as f32, v0 as f32, u1 as f32, v1 as f32],
+        clip: geo,
+    }
+}
+
 /// Wraps a `WaylandSurfaceRenderElement` and clips it to a rounded-rectangle
 /// geometry shared by all elements of the same window. Every surface of a
 /// window (toplevel + subsurfaces) is wrapped, so the clip applies uniformly
@@ -897,7 +1003,7 @@ pub struct RoundedCornerElement {
     geometry: Rectangle<f64, Logical>,
     corner_radius: [f32; 4],
     output_scale: f64,
-    aa_scale: f32,
+    zoom: f64,
 }
 
 impl RoundedCornerElement {
@@ -907,7 +1013,7 @@ impl RoundedCornerElement {
         geometry: Rectangle<f64, Logical>,
         corner_radius: [f32; 4],
         output_scale: f64,
-        aa_scale: f32,
+        zoom: f64,
     ) -> Self {
         Self {
             inner,
@@ -915,7 +1021,7 @@ impl RoundedCornerElement {
             geometry,
             corner_radius,
             output_scale,
-            aa_scale,
+            zoom,
         }
     }
 
@@ -950,67 +1056,33 @@ impl RoundedCornerElement {
     }
 
     fn compute_uniforms(&self) -> Vec<Uniform<'static>> {
-        // Matrix uses physical units throughout — the ratios cancel when
-        // normalizing to geo-space, so units don't matter as long as both
-        // elem_geo and geo are the same. geo_size/corner_radius uniforms
-        // must be in logical pixels to pair with `aa_scale = output_scale
-        // * zoom`, so the shader's AA band lands at one output pixel.
+        // geo_size/corner_radius uniforms must be in logical pixels to pair
+        // with `aa_scale = output_scale * zoom`, so the shader's AA band lands
+        // at one output pixel.
         let scale = Scale::from(self.output_scale);
-        let elem_geo = self.inner.geometry(scale);
-        let geo = painted_rect(self.geometry, scale);
-
-        // The element's offset inside the geometry, taken before narrowing:
-        // both positions can lie past 2^24 px from the view, where f32 no
-        // longer holds every whole pixel and the offset would round away.
-        let elem_off_x = (i64::from(elem_geo.loc.x) - i64::from(geo.loc.x)) as f32;
-        let elem_off_y = (i64::from(elem_geo.loc.y) - i64::from(geo.loc.y)) as f32;
-        let elem_w = elem_geo.size.w.max(1) as f32;
-        let elem_h = elem_geo.size.h.max(1) as f32;
-
-        let geo_w = geo.size.w.max(1) as f32;
-        let geo_h = geo.size.h.max(1) as f32;
-
-        let buf = self.inner.buffer_size();
-        let buf_w = (buf.w.max(1)) as f32;
-        let buf_h = (buf.h.max(1)) as f32;
-
-        let view = self.inner.view();
-        let src_x = view.src.loc.x as f32;
-        let src_y = view.src.loc.y as f32;
-        let src_w = (view.src.size.w.max(1.0)) as f32;
-        let src_h = (view.src.size.h.max(1.0)) as f32;
-
-        // Combined matrix: buffer_uv → geometry-normalized [0,1]².
-        //   uv → (uv * buf - src_loc) / src           (undo viewporter)
-        //      → src_uv * elem / geo + (elem_loc - geo_loc) / geo
-        let sx = (buf_w / src_w) * (elem_w / geo_w);
-        let sy = (buf_h / src_h) * (elem_h / geo_h);
-        let tx = -(src_x / src_w) * (elem_w / geo_w) + elem_off_x / geo_w;
-        let ty = -(src_y / src_h) * (elem_h / geo_h) + elem_off_y / geo_h;
-
-        // smithay hands the shader `1 - v` for a y-inverted texture, so the
-        // mapping takes `v` back out of it before scaling.
-        let y_inverted = matches!(
-            self.inner.texture(),
-            WaylandSurfaceTexture::Texture(texture) if texture.is_y_inverted()
-        );
-
-        // Column-major 3x3: cols stored back-to-back.
-        let input_to_geo: [f32; 9] = if y_inverted {
-            [sx, 0.0, 0.0, 0.0, -sy, 0.0, tx, sy + ty, 1.0]
-        } else {
-            [sx, 0.0, 0.0, 0.0, sy, 0.0, tx, ty, 1.0]
+        let aa_scale = (self.output_scale * self.zoom) as f32;
+        let (texels, y_inverted) = match self.inner.texture() {
+            WaylandSurfaceTexture::Texture(texture) => (texture.size(), texture.is_y_inverted()),
+            WaylandSurfaceTexture::SolidColor(_) => (Size::from((1, 1)), false),
         };
+        let clip = clip_uniforms(
+            self.inner.geometry(scale),
+            painted_rect(self.geometry, scale),
+            self.zoom,
+            self.inner.src(),
+            texels,
+            y_inverted,
+        );
 
         // Logical size of the painted rect, not of `self.geometry`, so the clip
         // arc and the border's arc share a centre.
         let geo_size_logical = (
-            geo.size.w as f32 / self.output_scale as f32,
-            geo.size.h as f32 / self.output_scale as f32,
+            clip.clip.size.w as f32 / aa_scale,
+            clip.clip.size.h as f32 / aa_scale,
         );
 
         vec![
-            Uniform::new("aa_scale", self.aa_scale),
+            Uniform::new("aa_scale", aa_scale),
             Uniform::new("geo_size", geo_size_logical),
             Uniform::new(
                 "corner_radius",
@@ -1024,10 +1096,11 @@ impl RoundedCornerElement {
             Uniform::new(
                 "input_to_geo",
                 UniformValue::Matrix3x3 {
-                    matrices: vec![input_to_geo],
+                    matrices: vec![clip.input_to_geo],
                     transpose: false,
                 },
             ),
+            Uniform::new("sample_bounds", clip.sample_bounds),
         ]
     }
 }
@@ -1218,34 +1291,142 @@ mod tests {
         assert_eq!(painted.loc.y + painted.size.h, content_top + 1579);
     }
 
-    #[test]
-    fn painted_rect_never_gaps_behind_the_content_at_zoom() {
-        let rect = logical(0.0, 0.0, 1693.0, 1053.0);
-        let scale = Scale::from(1.5);
-        let surface: Rectangle<i32, Physical> = rect.to_physical_precise_round(scale);
-        let painted = painted_rect(rect, scale);
+    /// The pre-zoom physical rect smithay gives a surface `size` big placed at
+    /// `loc`: its origin rounded, its far edge rounded from the exact extent.
+    fn surface_rect(
+        loc: Point<f64, Logical>,
+        size: Size<f64, Logical>,
+        scale: Scale<f64>,
+    ) -> Rectangle<i32, Physical> {
+        let origin: Point<i32, Physical> = loc.to_physical_precise_round(scale);
+        let far = (size.to_physical(scale).to_point() + origin.to_f64()).to_i32_round();
+        Rectangle::new(origin, (far - origin).to_size())
+    }
 
-        for zoom in [0.5, 0.8, 1.0, 1.3, 3.0] {
-            let zoom_scale = Scale::from(zoom);
-            let content = corner_round_rect(surface.to_f64(), zoom_scale);
-            let ring = corner_round_rect(painted.to_f64(), zoom_scale);
-            // The ring's inner edge sits at or inside the content's, so no
-            // background can show between them. The overlap is bounded by the
-            // one pre-zoom column the clip shader discards.
-            for (ring_far, content_far) in [
-                (ring.loc.x + ring.size.w, content.loc.x + content.size.w),
-                (ring.loc.y + ring.size.h, content.loc.y + content.size.h),
+    /// A window whose geometry sits `margin` inside its surface at `loc`, its
+    /// client drawing `density` texels per logical px: the surface's pre-zoom
+    /// rect, its painted rect, and its buffer's size.
+    fn clipped_window(
+        loc: Point<f64, Logical>,
+        margin: i32,
+        size: (i32, i32),
+        scale: Scale<f64>,
+        density: f64,
+    ) -> (
+        Rectangle<i32, Physical>,
+        Rectangle<i32, Physical>,
+        Size<i32, smithay::utils::Buffer>,
+    ) {
+        let margin = f64::from(margin);
+        let surface = Size::from((
+            f64::from(size.0) + 2.0 * margin,
+            f64::from(size.1) + 2.0 * margin,
+        ));
+        let geometry = Rectangle::new(
+            loc + Point::from((margin, margin)),
+            Size::from((f64::from(size.0), f64::from(size.1))),
+        );
+        let texels = Size::from((
+            (surface.w * density).round() as i32,
+            (surface.h * density).round() as i32,
+        ));
+        (
+            surface_rect(loc, surface, scale),
+            painted_rect(geometry, scale),
+            texels,
+        )
+    }
+
+    /// f32 over the widest rect the sweep draws strays a few thousandths of a
+    /// px, far under the half px a mis-rounded edge is off by.
+    const EDGE_SLACK: f64 = 0.01;
+
+    proptest::proptest! {
+        /// The shader's clip puts the content's edges on screen where the
+        /// border puts its inner edges, at any origin, size, scale and zoom.
+        #[test]
+        fn the_clip_edges_are_the_rings_inner_edges(
+            x in -2000.0..2000.0f64,
+            y in -2000.0..2000.0f64,
+            margin in 0..40i32,
+            size in (1..1200i32, 1..1200i32),
+            scale_120 in 120..=360u32,
+            zoom in 0.1..4.0f64,
+        ) {
+            let scale = Scale::from(f64::from(scale_120) / 120.0);
+            let (elem, painted, texels) =
+                clipped_window(Point::from((x, y)), margin, size, scale, scale.x);
+            let src = Rectangle::from_size(texels.to_f64());
+            let input_to_geo = clip_uniforms(elem, painted, zoom, src, texels, false).input_to_geo;
+
+            let drawn = PixelSnapRescaleElement::from_element(
+                StubElement {
+                    id: Id::new(),
+                    geometry: elem,
+                    opaque: Vec::new(),
+                },
+                Point::from((0, 0)),
+                zoom,
+            )
+            .geometry(scale);
+            // The border's inner rect, as `push_border_element` rounds it.
+            let ring = corner_round_rect(painted.to_f64(), Scale::from(zoom));
+            proptest::prop_assume!(ring.size.w > 0 && ring.size.h > 0);
+
+            for (axis, scale_uv, offset, at, len, near, far) in [
+                ("x", input_to_geo[0], input_to_geo[6], drawn.loc.x, drawn.size.w,
+                    ring.loc.x, ring.loc.x + ring.size.w),
+                ("y", input_to_geo[4], input_to_geo[7], drawn.loc.y, drawn.size.h,
+                    ring.loc.y, ring.loc.y + ring.size.h),
             ] {
-                let pulled_in = content_far - ring_far;
-                assert!(
-                    (0..=zoom.ceil() as i32).contains(&pulled_in),
-                    "zoom {zoom}: pulled in by {pulled_in}"
-                );
-                // Below 1 the two far edges can legitimately land on the same
-                // pixel; from 1 up the tie column must actually be given back.
-                if zoom >= 1.0 {
-                    assert!(pulled_in >= 1, "zoom {zoom}: nothing pulled in");
+                // The whole buffer spans the drawn rect, so its UV is the
+                // fraction of the way across it.
+                let on_screen = |geo: f64| {
+                    f64::from(at) + (geo - f64::from(offset)) / f64::from(scale_uv) * f64::from(len)
+                };
+                for (edge, geo, ring_edge) in [("near", 0.0, near), ("far", 1.0, far)] {
+                    let clip_edge = on_screen(geo);
+                    proptest::prop_assert!(
+                        (clip_edge - f64::from(ring_edge)).abs() < EDGE_SLACK,
+                        "{axis} {edge}: the clip edge is at {clip_edge}, the ring's at {ring_edge}"
+                    );
                 }
+            }
+        }
+
+        /// Unzoomed, every px inside the clip samples inside the sample bounds,
+        /// whatever density the client draws at: the bounds change no picture
+        /// at 100%.
+        #[test]
+        fn the_sample_bounds_hold_every_sample_an_unzoomed_frame_takes(
+            x in -2000.0..2000.0f64,
+            y in -2000.0..2000.0f64,
+            margin in 0..40i32,
+            size in (1..1200i32, 1..1200i32),
+            scale_120 in 120..=360u32,
+            density_120 in 120..=480u32,
+        ) {
+            let scale = Scale::from(f64::from(scale_120) / 120.0);
+            let density = f64::from(density_120) / 120.0;
+            let (elem, painted, texels) =
+                clipped_window(Point::from((x, y)), margin, size, scale, density);
+            let src = Rectangle::from_size(texels.to_f64());
+            let bounds = clip_uniforms(elem, painted, 1.0, src, texels, false).sample_bounds;
+
+            for (axis, at, len, first, last, lo, hi) in [
+                ("x", elem.loc.x, elem.size.w, painted.loc.x,
+                    painted.loc.x + painted.size.w - 1, bounds[0], bounds[2]),
+                ("y", elem.loc.y, elem.size.h, painted.loc.y,
+                    painted.loc.y + painted.size.h - 1, bounds[1], bounds[3]),
+            ] {
+                proptest::prop_assume!(last >= first);
+                let uv = |px: i32| (f64::from(px) + 0.5 - f64::from(at)) / f64::from(len);
+                proptest::prop_assert!(
+                    uv(first) >= f64::from(lo) - 1e-6 && uv(last) <= f64::from(hi) + 1e-6,
+                    "{axis}: px {first}..={last} sample {}..={}, the bounds are {lo}..={hi}",
+                    uv(first),
+                    uv(last)
+                );
             }
         }
     }

@@ -30,6 +30,7 @@ uniform float aa_scale; // output_scale * zoom — keeps AA band ~1 output px wi
 uniform vec2 geo_size; // window geometry size (pre-zoom physical)
 uniform vec4 corner_radius; // (top_left, top_right, bottom_right, bottom_left)
 uniform mat3 input_to_geo; // buffer UV → geometry-normalized [0,1]²
+uniform vec4 sample_bounds; // (min, max) buffer UV of the painted texels
 
 float corner_alpha(vec2 coords, vec2 size, vec4 r) {
     vec2 center;
@@ -57,7 +58,7 @@ float corner_alpha(vec2 coords, vec2 size, vec4 r) {
 void main() {
     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
 
-    vec4 color = texture2D(tex, v_coords);
+    vec4 color = texture2D(tex, clamp(v_coords, sample_bounds.xy, sample_bounds.zw));
     #ifdef NO_ALPHA
     color = vec4(color.rgb, 1.0);
     #endif
