@@ -14,6 +14,11 @@ pub(super) fn default_bindings(mod_key: ModKey) -> HashMap<KeyCombo, Action> {
         ctrl: true,
         ..m.clone()
     };
+    let m_ctrl_shift = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..m.clone()
+    };
     // The hold modifier follows whatever the user binds `cycle-windows forward`
     // to (see `Config::cycle_hold`); this default matches that binding's default.
     let cyc = Modifiers {
@@ -87,25 +92,53 @@ pub(super) fn default_bindings(mod_key: ModKey) -> HashMap<KeyCombo, Action> {
                 modifiers: m_ctrl.clone(),
                 sym: Keysym::from(keysyms::KEY_Up),
             },
-            Action::PanViewport(Direction::Up),
+            Action::ResizeToSnap(Direction::Up),
         ),
         (
             KeyCombo {
                 modifiers: m_ctrl.clone(),
                 sym: Keysym::from(keysyms::KEY_Down),
             },
-            Action::PanViewport(Direction::Down),
+            Action::ResizeToSnap(Direction::Down),
         ),
         (
             KeyCombo {
                 modifiers: m_ctrl.clone(),
                 sym: Keysym::from(keysyms::KEY_Left),
             },
-            Action::PanViewport(Direction::Left),
+            Action::ResizeToSnap(Direction::Left),
         ),
         (
             KeyCombo {
                 modifiers: m_ctrl,
+                sym: Keysym::from(keysyms::KEY_Right),
+            },
+            Action::ResizeToSnap(Direction::Right),
+        ),
+        (
+            KeyCombo {
+                modifiers: m_ctrl_shift.clone(),
+                sym: Keysym::from(keysyms::KEY_Up),
+            },
+            Action::PanViewport(Direction::Up),
+        ),
+        (
+            KeyCombo {
+                modifiers: m_ctrl_shift.clone(),
+                sym: Keysym::from(keysyms::KEY_Down),
+            },
+            Action::PanViewport(Direction::Down),
+        ),
+        (
+            KeyCombo {
+                modifiers: m_ctrl_shift.clone(),
+                sym: Keysym::from(keysyms::KEY_Left),
+            },
+            Action::PanViewport(Direction::Left),
+        ),
+        (
+            KeyCombo {
+                modifiers: m_ctrl_shift,
                 sym: Keysym::from(keysyms::KEY_Right),
             },
             Action::PanViewport(Direction::Right),

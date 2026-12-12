@@ -25,6 +25,10 @@ fn logo_ctrl() -> ModifiersState {
     mods(false, true, false, true)
 }
 
+fn logo_ctrl_shift() -> ModifiersState {
+    mods(false, true, true, true)
+}
+
 fn alt() -> ModifiersState {
     mods(true, false, false, false)
 }
@@ -137,47 +141,40 @@ fn nudge_window_still_binds_explicitly() {
     );
 }
 
-// ── Super+Ctrl+Arrow → PanViewport ──────────────────────────────────────
+// ── Super+Ctrl+Arrow → ResizeToSnap, Super+Ctrl+Shift+Arrow → PanViewport ─
 
 #[test]
-fn super_ctrl_left_resolves_to_pan_viewport_left() {
+fn super_ctrl_arrows_resolve_to_resize_to_snap() {
     let config = Config::default();
-    let result = config.lookup(&logo_ctrl(), Keysym::from(keysyms::KEY_Left));
-    assert!(result.is_some(), "Super+Ctrl+Left should be bound");
-    assert!(
-        matches!(result.unwrap(), Action::PanViewport(Direction::Left)),
-        "Super+Ctrl+Left should resolve to PanViewport(Left)"
-    );
+    for (sym, dir) in [
+        (keysyms::KEY_Up, Direction::Up),
+        (keysyms::KEY_Down, Direction::Down),
+        (keysyms::KEY_Left, Direction::Left),
+        (keysyms::KEY_Right, Direction::Right),
+    ] {
+        let result = config.lookup(&logo_ctrl(), Keysym::from(sym));
+        assert!(
+            matches!(result, Some(Action::ResizeToSnap(d)) if *d == dir),
+            "Super+Ctrl+{dir:?} should resolve to ResizeToSnap({dir:?})"
+        );
+    }
 }
 
 #[test]
-fn super_ctrl_right_resolves_to_pan_viewport_right() {
+fn super_ctrl_shift_arrows_resolve_to_pan_viewport() {
     let config = Config::default();
-    let result = config.lookup(&logo_ctrl(), Keysym::from(keysyms::KEY_Right));
-    assert!(
-        matches!(result.unwrap(), Action::PanViewport(Direction::Right)),
-        "Super+Ctrl+Right should resolve to PanViewport(Right)"
-    );
-}
-
-#[test]
-fn super_ctrl_up_resolves_to_pan_viewport_up() {
-    let config = Config::default();
-    let result = config.lookup(&logo_ctrl(), Keysym::from(keysyms::KEY_Up));
-    assert!(
-        matches!(result.unwrap(), Action::PanViewport(Direction::Up)),
-        "Super+Ctrl+Up should resolve to PanViewport(Up)"
-    );
-}
-
-#[test]
-fn super_ctrl_down_resolves_to_pan_viewport_down() {
-    let config = Config::default();
-    let result = config.lookup(&logo_ctrl(), Keysym::from(keysyms::KEY_Down));
-    assert!(
-        matches!(result.unwrap(), Action::PanViewport(Direction::Down)),
-        "Super+Ctrl+Down should resolve to PanViewport(Down)"
-    );
+    for (sym, dir) in [
+        (keysyms::KEY_Up, Direction::Up),
+        (keysyms::KEY_Down, Direction::Down),
+        (keysyms::KEY_Left, Direction::Left),
+        (keysyms::KEY_Right, Direction::Right),
+    ] {
+        let result = config.lookup(&logo_ctrl_shift(), Keysym::from(sym));
+        assert!(
+            matches!(result, Some(Action::PanViewport(d)) if *d == dir),
+            "Super+Ctrl+Shift+{dir:?} should resolve to PanViewport({dir:?})"
+        );
+    }
 }
 
 // ── Unbound / wrong modifier → None ─────────────────────────────────────

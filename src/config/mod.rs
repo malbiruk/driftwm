@@ -219,7 +219,7 @@ pub struct Config {
     /// Pixels per grow-window / shrink-window step (no default binding), and
     /// per resize-to-snap shrink with no stop inside the window.
     pub resize_step: i32,
-    /// Pixels per keyboard pan (Mod+Ctrl+Arrow).
+    /// Pixels per keyboard pan (Mod+Ctrl+Shift+Arrow).
     pub pan_step: f64,
     /// Keyboard repeat delay (ms) and rate (keys/sec).
     pub repeat_delay: i32,

@@ -901,10 +901,14 @@ Directions: up, down, left, right, up-left, up-right, down-left, down-right
 | `"mod+shift+down"` | `move-to-snap down` |  |
 | `"mod+shift+left"` | `move-to-snap left` |  |
 | `"mod+shift+right"` | `move-to-snap right` |  |
-| `"mod+ctrl+up"` | `pan-viewport up` |  |
-| `"mod+ctrl+down"` | `pan-viewport down` |  |
-| `"mod+ctrl+left"` | `pan-viewport left` |  |
-| `"mod+ctrl+right"` | `pan-viewport right` |  |
+| `"mod+ctrl+up"` | `resize-to-snap up` |  |
+| `"mod+ctrl+down"` | `resize-to-snap down` |  |
+| `"mod+ctrl+left"` | `resize-to-snap left` |  |
+| `"mod+ctrl+right"` | `resize-to-snap right` |  |
+| `"mod+ctrl+shift+up"` | `pan-viewport up` |  |
+| `"mod+ctrl+shift+down"` | `pan-viewport down` |  |
+| `"mod+ctrl+shift+left"` | `pan-viewport left` |  |
+| `"mod+ctrl+shift+right"` | `pan-viewport right` |  |
 | `"alt+tab"` | `cycle-windows forward` |  |
 | `"alt+shift+tab"` | `cycle-windows backward` |  |
 | `"mod+equal"` | `zoom-in` |  |
@@ -975,15 +979,6 @@ Directions: up, down, left, right, up-left, up-right, down-left, down-right
 ```toml
 "mod+ctrl+alt+right" = "grow-window right"
 "mod+ctrl+alt+left" = "shrink-window right"
-```
-
-**Example: resize-to-snap (unbound by default)**
-
-```toml
-"mod+ctrl+shift+up" = "resize-to-snap up"
-"mod+ctrl+shift+down" = "resize-to-snap down"
-"mod+ctrl+shift+left" = "resize-to-snap left"
-"mod+ctrl+shift+right" = "resize-to-snap right"
 ```
 
 **Example: nudge-window by nudge_step screen px (unbound by default)**

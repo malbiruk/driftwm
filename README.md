@@ -31,18 +31,18 @@ flick carries the viewport smoothly until friction stops it.
 
 <details><summary><b>Pan &amp; zoom bindings</b></summary>
 
-| Input              | Action            | Context   |
-| ------------------ | ----------------- | --------- |
-| 3-finger swipe     | Pan viewport      | anywhere  |
-| Trackpad scroll    | Pan viewport      | on-canvas |
-| `Mod` + LMB drag   | Pan viewport      | anywhere  |
-| `Mod+Ctrl` + arrow | Pan viewport      | —         |
-| 2-finger pinch     | Zoom              | on-canvas |
-| 3-finger pinch     | Zoom              | anywhere  |
-| Mouse wheel        | Zoom              | on-canvas |
-| `Mod` + scroll     | Zoom at cursor    | anywhere  |
-| `Mod+=` / `Mod+-`  | Zoom in / out     | —         |
-| `Mod+0`            | Reset zoom to 1.0 | —         |
+| Input                    | Action            | Context   |
+| ------------------------ | ----------------- | --------- |
+| 3-finger swipe           | Pan viewport      | anywhere  |
+| Trackpad scroll          | Pan viewport      | on-canvas |
+| `Mod` + LMB drag         | Pan viewport      | anywhere  |
+| `Mod+Ctrl+Shift` + arrow | Pan viewport      | —         |
+| 2-finger pinch           | Zoom              | on-canvas |
+| 3-finger pinch           | Zoom              | anywhere  |
+| Mouse wheel              | Zoom              | on-canvas |
+| `Mod` + scroll           | Zoom at cursor    | anywhere  |
+| `Mod+=` / `Mod+-`        | Zoom in / out     | —         |
+| `Mod+0`                  | Reset zoom to 1.0 | —         |
 
 </details>
 
@@ -111,6 +111,7 @@ an app, navigating — exits it.
 | `Mod` + 4-finger pinch in / `Mod+Shift+W` | Zoom-to-fit snapped windows           |
 | `Mod+F`                                   | Toggle fullscreen                     |
 | `Mod+Shift` + arrow                       | Move to the next snap stop            |
+| `Mod+Ctrl` + arrow                        | Resize to the next snap stop          |
 
 </details>
 
