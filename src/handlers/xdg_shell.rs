@@ -95,6 +95,11 @@ impl XdgShellHandler for DriftWm {
         }
     }
 
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        // A toolkit can hide a popover this way and show its surface again.
+        crate::state::end_popup_membership(surface.wl_surface(), self.space.outputs());
+    }
+
     fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, serial: Serial) {
         tracing::info!("Popup grab requested");
         let kind = PopupKind::Xdg(surface);

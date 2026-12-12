@@ -67,6 +67,18 @@ pub(super) fn open_popup(
     parent: &WlSurface,
     props: PopupProps,
 ) -> WlSurface {
+    open_popover(f, id, parent, props, 0)
+}
+
+/// [`open_popup`] drawn with `margin` px of shadow on every side, outside the
+/// window geometry the positioner places; no window geometry is set at 0.
+fn open_popover(
+    f: &mut Fixture,
+    id: ClientId,
+    parent: &WlSurface,
+    props: PopupProps,
+    margin: i32,
+) -> WlSurface {
     let surface = f
         .client(id)
         .create_popup_with(parent, props)
@@ -76,7 +88,11 @@ pub(super) fn open_popup(
     f.client(id).popup(&surface).commit();
     f.roundtrip(id);
     let popup = f.client(id).popup(&surface);
-    popup.set_size(props.size.0 as u16, props.size.1 as u16);
+    let (w, h) = props.size;
+    popup.set_size((w + 2 * margin) as u16, (h + 2 * margin) as u16);
+    if margin > 0 {
+        popup.set_geometry(margin, margin, w, h);
+    }
     popup.attach_new_buffer();
     popup.ack_last_and_commit();
     f.double_roundtrip(id);
@@ -369,8 +385,7 @@ fn a_menu_on_a_finer_output_than_its_window_is_told_that_outputs_scale() {
 }
 
 /// The reverse: a window told 2 opens a menu onto the coarse output's part of
-/// the canvas, and the menu is told 1. Before its first buffer the menu is
-/// told its window's scale.
+/// the canvas, and the menu is told 1, never its window's 2.
 #[test]
 fn a_menu_on_a_coarser_output_than_its_window_is_told_that_outputs_scale() {
     let (mut f, _coarse, _fine, id) = coarse_and_fine();
@@ -382,7 +397,7 @@ fn a_menu_on_a_coarser_output_than_its_window_is_told_that_outputs_scale() {
 
     assert_eq!(
         [scales(&mut f, id, &window), scales(&mut f, id, &menu)],
-        [vec![120, 240], vec![120, 240, 120]]
+        [vec![120, 240], vec![120]]
     );
 }
 
@@ -431,29 +446,102 @@ fn a_menu_repositioned_onto_the_finer_output_is_told_its_scale() {
     );
 }
 
-/// Before its first buffer a menu has nothing to judge, so it is told its
-/// window's scale: the window is mostly on the fine output, while the corner
-/// its menus are placed from is on the coarse one. The menu sets no window
-/// geometry of its own.
+/// Before its first buffer a menu is judged on the rect its configure gave
+/// it, so that buffer is drawn at the fine output's scale, not its window's.
 #[test]
-fn a_popup_before_its_first_buffer_is_told_its_windows_scale() {
+fn a_popup_before_its_first_buffer_is_told_the_scale_where_its_configure_places_it() {
     let (mut f, _coarse, _fine, id) = coarse_and_fine();
-    // Canvas x -100..300.
-    let window = window_sized(&mut f, id, "app", (-100, 100), (400, 300));
-    assert_eq!(
-        scales(&mut f, id, &window).last(),
-        Some(&240),
-        "test setup bug: the fine output decides the window's scale"
-    );
+    // Canvas x -500..-100.
+    let window = window_sized(&mut f, id, "app", (-500, 100), (400, 300));
 
+    // Configured at canvas (100, 100)..(400, 300).
     let menu = f
         .client(id)
-        .create_popup_with(&window, popup_at((200, 100), (50, 50)))
+        .create_popup_with(&window, popup_at((300, 200), (600, 0)))
         .surface
         .clone();
     f.client(id).get_fractional_scale(&menu);
     f.client(id).popup(&menu).commit();
     f.double_roundtrip(id);
 
-    assert_eq!(scales(&mut f, id, &menu), [120, 240]);
+    assert_eq!(
+        [scales(&mut f, id, &window), scales(&mut f, id, &menu)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// The X bridge sizes a menu by the scale its window is told, so a menu
+/// reaching mostly onto the fine output is told its window's 1.
+#[test]
+fn an_x_bridge_windows_menu_is_told_its_windows_scale() {
+    let (mut f, _coarse, _fine, _) = coarse_and_fine();
+    let id = f.add_x_bridge_client();
+    // Canvas x -500..-100.
+    let window = window_sized(&mut f, id, "x11", (-500, 100), (400, 300));
+    // Canvas (100, 100)..(400, 300).
+    let menu = open_popup(&mut f, id, &window, popup_at((300, 200), (600, 0)));
+    assert_popup_at(&mut f, id, &menu, (600, 0));
+
+    assert_eq!(
+        [scales(&mut f, id, &window), scales(&mut f, id, &menu)],
+        [vec![120], vec![120]]
+    );
+}
+
+/// A popover's shadow reaches 10 px across the seam left of it, though the
+/// window geometry the positioner places starts right of the seam: its
+/// surface is entered on both outputs.
+#[test]
+fn a_popovers_shadow_reaching_across_a_seam_is_entered_on_both_outputs() {
+    let (mut f, left, right, id) = two_outputs();
+    let parent = map_window(&mut f, id, "app", (400, 300));
+    side_by_side(&mut f, &left, &right);
+    // Canvas x 100..500.
+    place(&mut f, "app", (100, 300));
+    // Geometry at canvas (10, 350)..(210, 450); the surface 20 px past it.
+    let popover = open_popover(&mut f, id, &parent, popup_at((200, 100), (-90, 50)), 20);
+    assert_popup_at(&mut f, id, &popover, (-90, 50));
+
+    let mut both = vec![left.name(), right.name()];
+    both.sort();
+    assert_eq!(outputs(&mut f, id, &popover), both);
+}
+
+/// A popover's geometry sits mostly on the fine output, left of x 0, and its
+/// shadow keeps the surface mostly there too: told 2.
+#[test]
+fn a_popover_is_told_the_scale_of_the_output_showing_most_of_its_surface() {
+    let (mut f, coarse, fine, id) = coarse_and_fine();
+    side_by_side(&mut f, &fine, &coarse);
+    // Canvas x 500..900, on the coarse output.
+    let window = window_sized(&mut f, id, "app", (500, 100), (400, 300));
+    // Geometry at canvas x -140..120; the surface, 20 px past it, at
+    // x -160..140: 160 px on the fine output, 140 on the coarse one.
+    let popover = open_popover(&mut f, id, &window, popup_at((260, 160), (-640, 0)), 20);
+    assert_popup_at(&mut f, id, &popover, (-640, 0));
+
+    assert_eq!(
+        [scales(&mut f, id, &window), scales(&mut f, id, &popover)],
+        [vec![120], vec![120, 240]]
+    );
+}
+
+/// A toolkit hiding a popover destroys its role and keeps the surface: the
+/// surface leaves the output it was entered on.
+#[test]
+fn a_popup_whose_role_is_destroyed_leaves_its_output_while_its_surface_lives() {
+    let (mut f, left, right, id) = two_outputs();
+    let parent = map_window(&mut f, id, "app", (400, 300));
+    side_by_side(&mut f, &left, &right);
+    // Canvas x 100..500.
+    place(&mut f, "app", (100, 300));
+    let popup = open_popup(&mut f, id, &parent, popup_at((200, 100), (50, 50)));
+
+    f.client(id).drop_popup_role(&popup);
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        events(&mut f, id, &popup),
+        [(right.name(), true), (right.name(), false)]
+    );
 }

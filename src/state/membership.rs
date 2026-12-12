@@ -22,7 +22,7 @@ use std::collections::HashSet;
 
 use smithay::desktop::space::SpaceElement;
 use smithay::desktop::utils::{bbox_from_surface_tree, output_update, with_surfaces_surface_tree};
-use smithay::desktop::{LayerSurface, PopupManager, Window};
+use smithay::desktop::{LayerSurface, PopupKind, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -356,10 +356,15 @@ type Shown<'a> = (&'a Candidate, Rectangle<i32, Logical>, f64);
 /// The sharp scale a window, canvas layer or popup holds, and the plain scale
 /// of the output that told it, while it holds one: the hold keeps it, and off
 /// every screen it is told that plain scale again once no output lends a
-/// factor. A popup's lives in its surface's data, and is there once the popup
-/// has been judged on its own rect.
+/// factor.
 #[derive(Default)]
 struct SharpHeld(Cell<Option<(f64, f64)>>);
+
+/// A popup's [`SharpHeld`], in its surface's data: `None` until it is first
+/// judged on its own rect, and again once its role is destroyed, since a
+/// surface can be shown as a popup again.
+#[derive(Default)]
+struct PopupHeld(Cell<Option<Option<(f64, f64)>>>);
 
 /// The sharp scale `window` holds, if any: its buffer was asked to be that
 /// dense, so a close or resize bake of it may be as fine.
@@ -479,10 +484,10 @@ fn pick_scale(
 /// origin, a canvas layer's root surface) on the canvas or, for a pin, on
 /// screen. `told` and `held`: what the window is told this pass and holds.
 ///
-/// A popup with no buffer yet has no rect, and is told its window's scale so
-/// its first buffer can be drawn at it. One not yet judged starts from its
-/// window's hold: born while the view moves, it keeps what the window holds
-/// until the view rests.
+/// One not yet judged starts from its window's hold: born while the view
+/// moves, it keeps what the window holds until the view rests. A popup with no
+/// rect ([`popup_rect`]), or of an X-bridge window, is told its window's
+/// scale: the bridge sizes a menu by the scale its window is told.
 #[allow(clippy::too_many_arguments)]
 fn tell_popup_scales<'a>(
     root: &WlSurface,
@@ -496,38 +501,63 @@ fn tell_popup_scales<'a>(
 ) {
     for (popup, location) in PopupManager::popups_for_surface(root) {
         let surface = popup.wl_surface();
-        let mut rect = bbox_from_surface_tree(surface, location - popup.geometry().loc).to_f64();
-        rect.loc += anchor;
-        let scale = if rect.size.is_empty() {
-            told
+        let rect = if from_x_bridge(Some(surface)) {
+            None
         } else {
-            // The hold is read and written under the surface's lock, which
-            // `pick_scale` takes again to measure the tree.
-            let own = with_states(surface, |states| {
-                states
-                    .data_map
-                    .get::<SharpHeld>()
-                    .map(|record| record.0.get())
-            });
-            let (scale, own) = pick_scale(
-                own.unwrap_or(held),
-                Some(surface),
-                &shown(rect),
-                plain_only,
-                texture_limit,
-                any_sharp,
-            );
-            if scale.is_some() {
-                with_states(surface, |states| {
-                    states.data_map.get_or_insert(SharpHeld::default).0.set(own);
+            popup_rect(&popup, location)
+        };
+        let scale = match rect {
+            None => told,
+            Some(rect) => {
+                let mut rect = rect.to_f64();
+                rect.loc += anchor;
+                // The hold is read and written under the surface's lock, which
+                // `pick_scale` takes again to measure the tree.
+                let own = with_states(surface, |states| {
+                    states
+                        .data_map
+                        .get::<PopupHeld>()
+                        .and_then(|record| record.0.get())
                 });
+                let (scale, own) = pick_scale(
+                    own.unwrap_or(held),
+                    Some(surface),
+                    &shown(rect),
+                    plain_only,
+                    texture_limit,
+                    any_sharp,
+                );
+                if scale.is_some() {
+                    with_states(surface, |states| {
+                        let record = states.data_map.get_or_insert(PopupHeld::default);
+                        record.0.set(Some(own));
+                    });
+                }
+                scale
             }
-            scale
         };
         if let Some(scale) = scale {
             with_surfaces_surface_tree(surface, |_, states| tell_scale(states, scale));
         }
     }
+}
+
+/// `popup`'s rect, from where its root places popups: its surface tree, or,
+/// before its first buffer, the rect its last configure gave it, so that
+/// buffer is already drawn at the right scale. `None` when neither has a size.
+fn popup_rect(popup: &PopupKind, location: Point<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
+    let origin = location - popup.geometry().loc;
+    let tree = bbox_from_surface_tree(popup.wl_surface(), origin);
+    if !tree.size.is_empty() {
+        return Some(tree);
+    }
+    let PopupKind::Xdg(xdg) = popup else {
+        return None;
+    };
+    // With no buffer it has committed no place of its own, so `location` is
+    // where its parent places popups.
+    let configured = xdg.with_pending_state(|state| state.geometry);
+    (!configured.size.is_empty()).then(|| Rectangle::new(origin + configured.loc, configured.size))
 }
 
 /// The longest side of the root's own surface tree: its subsurfaces and any
@@ -543,7 +573,7 @@ fn own_tree_side(root: Option<&WlSurface>) -> i32 {
 /// Told more than its output's plain scale, the X bridge keeps an X window's
 /// pixel size and divides its Wayland size by the scale, so the window would
 /// shrink at every rest above 100%. Asked only where a sharp scale would be
-/// told: a client lookup.
+/// told, and of popups: a client lookup.
 fn from_x_bridge(root: Option<&WlSurface>) -> bool {
     root.and_then(|root| root.client()).is_some_and(|client| {
         client
@@ -590,6 +620,27 @@ pub(crate) fn send_layer_output_leaves<'a>(
     for output in outputs {
         tree_output_update(layer.wl_surface(), Point::from((0, 0)), output, None);
     }
+}
+
+/// Leave every output for a popup's surface tree and forget its hold, for a
+/// popup role destroyed under a surface that may live on: the pass walks only
+/// live popups, and the surface shown as a popup again starts unjudged. A
+/// dead surface is skipped.
+pub(crate) fn end_popup_membership<'a>(
+    surface: &WlSurface,
+    outputs: impl IntoIterator<Item = &'a Output>,
+) {
+    if !surface.is_alive() {
+        return;
+    }
+    for output in outputs {
+        output_update(output, None, surface);
+    }
+    with_states(surface, |states| {
+        if let Some(record) = states.data_map.get::<PopupHeld>() {
+            record.0.set(None);
+        }
+    });
 }
 
 /// Send `output_leave` for every output the window is tracked on and clear the

@@ -896,6 +896,13 @@ impl Client {
         self.state.reposition_popup(surface, props);
     }
 
+    /// Destroy the popup's role objects and keep its `wl_surface` with the
+    /// buffer on it, as a toolkit hiding a popover does. `adopt_as_popup`
+    /// shows it again.
+    pub fn drop_popup_role(&mut self, surface: &WlSurface) {
+        self.state.drop_popup_role(surface);
+    }
+
     /// Build an activation token and commit it. `with_serial` decides whether
     /// the token carries a seat serial (an input-driven request) or not (a
     /// spontaneous attention request). The token string arrives asynchronously
@@ -1626,6 +1633,14 @@ impl State {
         positioner.destroy();
     }
 
+    pub fn drop_popup_role(&mut self, surface: &WlSurface) {
+        let index = self.popups.iter().position(|p| p.surface == *surface);
+        let popup = self.popups.remove(index.unwrap());
+        popup.xdg_popup.destroy();
+        popup.xdg_surface.destroy();
+        popup.viewport.destroy();
+    }
+
     pub fn request_activation_token(&mut self, requester: &WlSurface, serial: Option<u32>) {
         let activation = self.xdg_activation.as_ref().unwrap();
         let token = activation.get_activation_token(&self.qh, ());
@@ -2118,6 +2133,11 @@ impl Popup {
     /// smithay sizes a surface from its viewport destination or its buffer.
     pub fn set_size(&self, w: u16, h: u16) {
         self.viewport.set_destination(i32::from(w), i32::from(h));
+    }
+
+    /// `xdg_surface.set_window_geometry`, applied with the next commit.
+    pub fn set_geometry(&self, x: i32, y: i32, w: i32, h: i32) {
+        self.xdg_surface.set_window_geometry(x, y, w, h);
     }
 
     pub fn recent_configures(&mut self) -> impl Iterator<Item = &PopupConfigure> {

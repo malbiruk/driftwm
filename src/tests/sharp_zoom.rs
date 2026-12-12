@@ -1420,6 +1420,48 @@ fn a_menu_opened_on_a_moving_view_is_told_what_its_window_holds_then_its_own_sca
     );
 }
 
+/// A toolkit hides a sharp menu by destroying its role, then shows the same
+/// surface as a menu again while that menu's view zooms out. The surface
+/// starts from what its plain window holds, nothing, not from the sharp scale
+/// it held before.
+#[test]
+fn a_menu_shown_again_on_its_old_surface_while_the_view_moves_starts_from_its_windows_hold() {
+    let mut f = Fixture::with_config(config(MAX_4));
+    let plain = add_output(&mut f, 1, 1.0);
+    let zoomed = add_output(&mut f, 2, 1.0);
+    let id = f.add_client();
+    // Canvas x -1920..0 at 100%, and x 0..1280 at 150%.
+    view(&plain, (-1920.0, -540.0), 1.0);
+    view(&zoomed, (0.0, -360.0), 1.5);
+    f.state().update_output_from_camera();
+    let surface = window_sized(&mut f, id, "app", (-500, -150), (400, 300));
+    wait(&mut f, id, 250);
+    // Canvas (100, -150)..(400, 50).
+    let props = popup_at((300, 200), (600, 0));
+    let menu = open_popup(&mut f, id, &surface, props);
+    let sharp = scales(&mut f, id, &menu);
+
+    f.client(id).drop_popup_role(&menu);
+    menu.attach(None, 0, 0);
+    menu.commit();
+    f.double_roundtrip(id);
+    view(&zoomed, (0.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+    f.double_roundtrip(id);
+    f.client(id).adopt_as_popup(&menu, &surface, props).commit();
+    f.roundtrip(id);
+    let shown = f.client(id).popup(&menu);
+    shown.set_size(300, 200);
+    shown.attach_new_buffer();
+    shown.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        [sharp, scales(&mut f, id, &menu)],
+        [vec![120, 240], vec![120, 240, 120]]
+    );
+}
+
 #[test]
 fn a_pinned_window_stays_plain_at_a_sharp_rest() {
     let (mut f, output, id) = fixture(1.0);
@@ -1450,7 +1492,8 @@ fn a_pinned_windows_menu_stays_plain_at_a_sharp_rest() {
 }
 
 /// A menu opened at a 200% rest, sharp, is told plain with its window once
-/// the window goes fullscreen.
+/// the window goes fullscreen. The parked view is at 100%, but a fullscreen
+/// counts as a moving view, so the menu's hold alone would keep it sharp.
 #[test]
 fn a_fullscreen_windows_menu_is_told_plain() {
     let (mut f, output, id) = fixture(1.0);
@@ -1467,6 +1510,35 @@ fn a_fullscreen_windows_menu_is_told_plain() {
 
     assert_eq!(
         [sharp, scales(&mut f, id, &menu), scales(&mut f, id, &video)],
+        [vec![120, 240], vec![120, 240, 120], vec![120, 240, 120]]
+    );
+}
+
+/// Panned out of every view, a sharp menu keeps its scale while the view
+/// stays zoomed in, and is told plain once, with its window, when the view
+/// rests at 100%.
+#[test]
+fn a_menu_out_of_view_is_told_plain_once_no_view_is_zoomed_in() {
+    let (mut f, output, id) = fixture(1.0);
+    let surface = centred(&mut f, id, "app");
+    rest_at(&mut f, &output, id, 1.5);
+    let menu = open_popup(&mut f, id, &surface, popup_at((100, 50), (50, 50)));
+
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.5);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 1000);
+    let panned_away = scales(&mut f, id, &menu);
+    look_at(&mut f, &output, (10_000.0, 0.0), 1.0);
+    f.double_roundtrip(id);
+    wait(&mut f, id, 250);
+    wait(&mut f, id, 1000);
+
+    assert_eq!(
+        [
+            panned_away,
+            scales(&mut f, id, &menu),
+            scales(&mut f, id, &surface)
+        ],
         [vec![120, 240], vec![120, 240, 120], vec![120, 240, 120]]
     );
 }
