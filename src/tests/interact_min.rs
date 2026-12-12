@@ -19,6 +19,7 @@ use crate::state::{PickTarget, StageWindow};
 use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, click, key_press, key_release, pointer_to, press, release, trackpad_scroll,
+    trackpad_swipe,
 };
 use super::{Fixture, PositionOfI32, config, give_ssd, map_window, settle, window_by_app_id};
 
@@ -816,18 +817,23 @@ fn a_modifier_middle_binding_runs_instead_of_the_close() {
     );
 }
 
-/// A bare middle binding that drags the view still passes through: the drag
-/// pans and closes nothing.
-#[test]
-fn a_bare_middle_pan_drag_in_pick_mode_pans_and_closes_nothing() {
-    let mut f = Fixture::with_config(config(
+/// As `config_pick`, with a bare middle drag panning the view.
+fn config_pick_middle_pans() -> Config {
+    config(
         r#"
         [zoom]
         interact_min = 0.5
         [mouse.anywhere]
         "middle" = "pan-viewport"
     "#,
-    ));
+    )
+}
+
+/// A bare middle binding that drags the view still passes through: the drag
+/// pans and closes nothing.
+#[test]
+fn a_bare_middle_pan_drag_in_pick_mode_pans_and_closes_nothing() {
+    let mut f = Fixture::with_config(config_pick_middle_pans());
     f.add_output(1, (1920, 1080));
     let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
     f.state().set_zoom(0.3);
@@ -845,6 +851,23 @@ fn a_bare_middle_pan_drag_in_pick_mode_pans_and_closes_nothing() {
     assert!(
         !close_requested(&mut f, id, &surface),
         "a pan closes nothing"
+    );
+}
+
+/// Under the same binding a middle click that never drags is a plain click,
+/// so it closes the target.
+#[test]
+fn a_bare_middle_pan_click_in_pick_mode_closes_the_window() {
+    let mut f = Fixture::with_config(config_pick_middle_pans());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_MIDDLE);
+
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "a click that did not drag closes the window"
     );
 }
 
@@ -914,6 +937,180 @@ fn a_middle_click_in_pick_mode_never_reaches_the_client() {
             .iter()
             .any(|&(button, _)| button == BTN_MIDDLE),
         "neither the press nor the release is forwarded"
+    );
+}
+
+/// A three-finger tap at canvas `at`: the middle click a touchpad emits for it,
+/// which waits in its buffer for a swipe that may follow.
+fn three_finger_tap(f: &mut Fixture, at: Point<f64, smithay::utils::Logical>) {
+    let touchpad = FakeDevice::touchpad();
+    pointer_to(f, &touchpad, at);
+    press(f, &touchpad, BTN_MIDDLE);
+    release(f, &touchpad, BTN_MIDDLE);
+}
+
+fn middle_buttons(f: &mut Fixture, id: ClientId) -> Vec<(u32, u32)> {
+    f.roundtrip(id);
+    f.client(id)
+        .state
+        .pointer_buttons
+        .iter()
+        .copied()
+        .filter(|&(button, _)| button == BTN_MIDDLE)
+        .collect()
+}
+
+/// A touchpad's middle click, the only one a trackpad has, closes a pick target
+/// once its buffer gives up waiting for a swipe, and never reaches the client.
+#[test]
+fn a_three_finger_tap_in_pick_mode_closes_the_window() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "the tap waits for a swipe"
+    );
+    // What the buffer's timer runs once no swipe came.
+    f.state().flush_pending_middle_click();
+
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "the tap closes the window"
+    );
+    assert_eq!(middle_buttons(&mut f, id), Vec::new());
+}
+
+#[test]
+fn a_three_finger_tap_in_pick_mode_dismisses_a_stand_in() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (500, 500), Size::from((400, 300)), "s", "S");
+    f.state().set_zoom(0.3);
+
+    three_finger_tap(&mut f, pt(700.0, 650.0));
+    f.state().flush_pending_middle_click();
+
+    let dismissed = f.state().find_suspended(sid).is_none();
+    f.state().dismiss_suspended(sid);
+    assert!(dismissed, "the stand-in is dismissed");
+}
+
+/// A three-finger swipe right after the tap is the default double-tap move:
+/// it takes the tap, so nothing closes.
+#[test]
+fn a_three_finger_tap_then_swipe_in_pick_mode_moves_and_closes_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    let before = f.state().stage.position_of_i32(&window).unwrap();
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    trackpad_swipe(&mut f, 3, pt(60.0, 0.0), 4);
+    f.state().flush_pending_middle_click();
+
+    assert_ne!(
+        f.state().stage.position_of_i32(&window).unwrap(),
+        before,
+        "the swipe moved the window"
+    );
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "the swipe took the tap"
+    );
+}
+
+#[test]
+fn a_three_finger_tap_above_the_threshold_reaches_the_client() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.8);
+
+    three_finger_tap(&mut f, pt(700.0, 550.0));
+    f.state().flush_pending_middle_click();
+
+    assert_eq!(
+        middle_buttons(&mut f, id),
+        vec![(BTN_MIDDLE, 1), (BTN_MIDDLE, 0)],
+        "the client gets its paste click"
+    );
+    assert!(!close_requested(&mut f, id, &surface));
+}
+
+#[test]
+fn a_three_finger_tap_on_empty_canvas_in_pick_mode_closes_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    clear_targets(&mut f);
+    let view = (f.state().camera(), f.state().zoom());
+
+    three_finger_tap(&mut f, pt(1500.0, 550.0));
+    f.state().flush_pending_middle_click();
+
+    assert!(!close_requested(&mut f, id, &surface));
+    assert_eq!(middle_buttons(&mut f, id), Vec::new());
+    assert_eq!((f.state().camera(), f.state().zoom()), view);
+}
+
+/// The buffer can give up while the finger is still down (a tap held into a
+/// drag): the press arms the close, and the lift fires it.
+#[test]
+fn a_touchpad_middle_press_held_past_its_buffer_closes_on_the_lift() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, _window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+
+    let touchpad = FakeDevice::touchpad();
+    pointer_to(&mut f, &touchpad, pt(700.0, 550.0));
+    press(&mut f, &touchpad, BTN_MIDDLE);
+    f.state().flush_pending_middle_click();
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "nothing closes while the finger is down"
+    );
+    release(&mut f, &touchpad, BTN_MIDDLE);
+
+    assert!(
+        close_requested(&mut f, id, &surface),
+        "the lift closes the window"
+    );
+    assert_eq!(middle_buttons(&mut f, id), Vec::new());
+}
+
+#[test]
+fn a_touchpad_middle_press_held_past_its_buffer_and_dragged_closes_nothing() {
+    let mut f = Fixture::with_config(config_pick());
+    f.add_output(1, (1920, 1080));
+    let (id, surface, window) = map_client_side_at(&mut f, "w", (500, 400));
+    f.state().set_zoom(0.3);
+    let before = f.state().stage.position_of_i32(&window).unwrap();
+
+    let touchpad = FakeDevice::touchpad();
+    pointer_to(&mut f, &touchpad, pt(700.0, 550.0));
+    press(&mut f, &touchpad, BTN_MIDDLE);
+    f.state().flush_pending_middle_click();
+    pointer_to(&mut f, &touchpad, pt(1000.0, 550.0));
+    pointer_to(&mut f, &touchpad, pt(1100.0, 550.0));
+    release(&mut f, &touchpad, BTN_MIDDLE);
+
+    assert!(
+        !close_requested(&mut f, id, &surface),
+        "a drag closes nothing"
+    );
+    assert_eq!(
+        f.state().stage.position_of_i32(&window).unwrap(),
+        before,
+        "a middle drag moves nothing"
     );
 }
 

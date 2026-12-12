@@ -2482,6 +2482,40 @@ impl DriftWm {
     }
 
     pub fn flush_middle_click(&mut self, press_time: InputTime, release_time: Option<InputTime>) {
+        // Only pick mode gives a middle click a meaning of its own (it closes
+        // the target), so only there does the tap take an unbuffered press's
+        // path; elsewhere it stays a plain paste to whatever the pointer is on.
+        if self.pick_mode() {
+            // Not marked as a gesture device's, so the press is not buffered
+            // again.
+            let origin = PressOrigin {
+                gesture_device: false,
+                forward_serial: None,
+            };
+            self.pointer_button(
+                config::BTN_MIDDLE,
+                ButtonState::Pressed,
+                press_time,
+                origin,
+                ReleaseSuppression::default(),
+            );
+            if let Some(time) = release_time {
+                // The release's own `track_held_button` ran when it was
+                // buffered, before the press above could swallow it.
+                let suppression = ReleaseSuppression {
+                    swallowed: self.swallowed_buttons.remove(&config::BTN_MIDDLE),
+                    ..Default::default()
+                };
+                self.pointer_button(
+                    config::BTN_MIDDLE,
+                    ButtonState::Released,
+                    time,
+                    origin,
+                    suppression,
+                );
+            }
+            return;
+        }
         let pointer = self.seat.get_pointer().unwrap();
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         pointer.button(
