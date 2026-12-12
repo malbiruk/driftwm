@@ -14,12 +14,15 @@
 //! `#[ignore]`d out of the default lane (needs Mesa's surfaceless EGL,
 //! self-skipping when that is missing); each scenario takes [`gl::lock`] first.
 
+use std::os::fd::AsFd as _;
+
 use image::{Rgba, RgbaImage};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 
+use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 
@@ -1628,17 +1631,11 @@ fn a_3x_buffer_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1_5x_output_at_
     assert_sharp_window_has_no_gap(1.5, 1.5, 3, (-101, -81));
 }
 
-/// The client commits the buffer a client drawing at `scale` gets for `size`,
-/// rounded half up as the fractional-scale protocol rounds it, whatever scale
-/// it was told. Bar-coloured, but for the far column and row past a half-px
+/// The buffer a client drawing at `scale` gets for `size`, rounded half up as
+/// the fractional-scale protocol rounds it, whatever scale it was told, and its
+/// size in texels. Bar-coloured, but for the far column and row past a half-px
 /// size, which it leaves blank as a real client does.
-fn draw_plain_buffer(
-    scene: &mut Scene,
-    id: ClientId,
-    surface: &WlSurface,
-    size: (u16, u16),
-    scale: f64,
-) {
+fn plain_buffer(size: (u16, u16), scale: f64) -> ((i32, i32), Vec<u8>) {
     let extent = |n: u16| f64::from(n) * scale;
     let texels = (extent(size.0).round() as i32, extent(size.1).round() as i32);
     let painted = |n: u16| (extent(n) - 0.5 - 1e-3).ceil() as i32;
@@ -1652,6 +1649,18 @@ fn draw_plain_buffer(
             }
         }
     }
+    (texels, pixels)
+}
+
+/// The client commits the window's [`plain_buffer`].
+fn draw_plain_buffer(
+    scene: &mut Scene,
+    id: ClientId,
+    surface: &WlSurface,
+    size: (u16, u16),
+    scale: f64,
+) {
+    let (texels, pixels) = plain_buffer(size, scale);
     let window = scene.f.client(id).window(surface);
     window.attach_shm_buffer(texels, &pixels);
     window.commit();
@@ -1666,12 +1675,24 @@ fn assert_plain_window_has_no_gap(scale: f64, zoom: f64, at: (i32, i32)) {
 
 /// [`assert_plain_window_has_no_gap`] for a window `size` big.
 fn assert_plain_window_of_size_has_no_gap(scale: f64, zoom: f64, at: (i32, i32), size: (u16, u16)) {
+    assert_window_drawn_at_has_no_gap(scale, scale, zoom, at, size);
+}
+
+/// [`assert_plain_window_of_size_has_no_gap`] for a client that draws at
+/// `density` on a `scale` output: the scale another output told it.
+fn assert_window_drawn_at_has_no_gap(
+    density: f64,
+    scale: f64,
+    zoom: f64,
+    at: (i32, i32),
+    size: (u16, u16),
+) {
     let _gl = gl::lock();
     let Some((mut scene, id, surface)) = sharp_scene(&sharp_titled_toml(), scale, zoom, at, size)
     else {
         return;
     };
-    draw_plain_buffer(&mut scene, id, &surface, size, scale);
+    draw_plain_buffer(&mut scene, id, &surface, size, density);
 
     assert_ring_and_bar_meet_the_body(&scene.frame());
 }
@@ -1708,6 +1729,135 @@ fn a_plain_buffer_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1_5x_output(
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_plain_buffer_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1_25x_output() {
     assert_plain_window_of_size_has_no_gap(1.25, 0.8, (-100, -80), (214, 162));
+}
+
+/// A window drawn for a 1.25x output, as one that decides its scale has it,
+/// shown on a 1x output: its buffer is wider than the window by more than its
+/// blank far column.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_drawn_at_1_25x_meets_its_ring_and_bar_at_100_percent_on_a_1x_output() {
+    assert_window_drawn_at_has_no_gap(1.25, 1.0, 1.0, (-100, -80), (214, 162));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_drawn_at_1_25x_meets_its_ring_and_bar_at_an_80_percent_rest_on_a_1x_output() {
+    assert_window_drawn_at_has_no_gap(1.25, 1.0, 0.8, (-100, -80), (214, 162));
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_drawn_at_1_25x_meets_its_ring_and_bar_at_a_150_percent_rest_on_a_1x_output() {
+    assert_window_drawn_at_has_no_gap(1.25, 1.0, 1.5, (-100, -80), (214, 162));
+}
+
+/// Drawn coarser than the output, the window's far px reach past its last
+/// texel's centre.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_drawn_at_1_25x_meets_its_ring_and_bar_at_100_percent_on_a_1_5x_output() {
+    assert_window_drawn_at_has_no_gap(1.25, 1.5, 1.0, (-100, -80), (214, 162));
+}
+
+/// A server-decorated window `size` big whose client commits `pixels`, a buffer
+/// `texels` big, at a 100% rest on a `scale` output.
+fn window_with_buffer(
+    scale: f64,
+    size: (u16, u16),
+    texels: (i32, i32),
+    pixels: &[u8],
+) -> Option<(Scene, ClientId, WlSurface)> {
+    let (mut scene, id, surface) =
+        sharp_scene(&sharp_titled_toml(), scale, 1.0, (-100, -80), size)?;
+    let window = scene.f.client(id).window(&surface);
+    window.attach_shm_buffer(texels, pixels);
+    window.commit();
+    scene.f.double_roundtrip(id);
+    Some((scene, id, surface))
+}
+
+/// The client gives `parent` a subsurface at `at`, `size` big, and commits to
+/// it the [`plain_buffer`] a client drawing at `scale` gets, recoloured `rgb`.
+fn add_plain_subsurface(
+    scene: &mut Scene,
+    id: ClientId,
+    parent: &WlSurface,
+    at: (i32, i32),
+    size: (u16, u16),
+    scale: f64,
+    rgb: [u8; 3],
+) {
+    let sub = scene.f.client(id).create_subsurface(parent, at, size);
+    let ((w, h), mut pixels) = plain_buffer(size, scale);
+    for texel in pixels.as_chunks_mut::<4>().0 {
+        if texel[3] > 0 {
+            *texel = [rgb[2], rgb[1], rgb[0], 0xFF];
+        }
+    }
+    let client = scene.f.client(id);
+    let file = super::client::shm_file(&pixels);
+    let pool = client.state.shm.as_ref().unwrap().create_pool(
+        file.as_fd(),
+        pixels.len() as i32,
+        &client.qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &client.qh, ());
+    sub.attach(Some(&buffer), 0, 0);
+    sub.damage_buffer(0, 0, w, h);
+    sub.commit();
+    parent.commit();
+    scene.f.double_roundtrip(id);
+}
+
+/// A client that draws its window into a subsurface one logical px in, over a
+/// toplevel clear under it, on a 1.5x output. The subsurface's 215 x 161 lands
+/// on half a px, so its buffer's far column and row are blank, and from the
+/// half-px offset it is drawn a px narrower and shorter than its buffer.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_subsurface_at_an_odd_offset_meets_its_ring_and_bar_at_100_percent_on_a_1_5x_output() {
+    let _gl = gl::lock();
+    let texels = (324, 243);
+    let mut pixels = bar_coloured(texels.0, texels.1);
+    for y in 2..texels.1 {
+        for x in 2..texels.0 {
+            let i = ((y * texels.0 + x) * 4) as usize;
+            pixels[i..i + 4].fill(0);
+        }
+    }
+    let Some((mut scene, id, surface)) = window_with_buffer(1.5, (216, 162), texels, &pixels)
+    else {
+        return;
+    };
+    add_plain_subsurface(&mut scene, id, &surface, (1, 1), (215, 161), 1.5, BAR_RGB);
+
+    assert_ring_and_bar_meet_the_body(&scene.frame());
+}
+
+/// A red subsurface inside its window, on half a px at 1.5x: its blank far
+/// column shows the toplevel under it, as the client means it to.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_subsurface_inside_its_window_shows_the_toplevel_through_its_blank_far_column() {
+    let _gl = gl::lock();
+    let texels = (324, 243);
+    let Some((mut scene, id, surface)) =
+        window_with_buffer(1.5, (216, 162), texels, &bar_coloured(texels.0, texels.1))
+    else {
+        return;
+    };
+    add_plain_subsurface(&mut scene, id, &surface, (40, 40), (121, 81), 1.5, RED);
+
+    let frame = scene.frame();
+    let (x0, y0, x1, y1) = solid_bounds(&frame, RED);
+    let past = px(&frame, x1 + 1, (y0 + y1) / 2);
+    assert_eq!(
+        (x1 + 1 - x0, past),
+        (181, opaque(BAR_RGB)),
+        "the subsurface's painted texels, then the toplevel"
+    );
 }
 
 /// A client-decorated window whose 215 x 161 geometry sits 20 px inside its

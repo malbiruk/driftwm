@@ -713,12 +713,14 @@ fn flatten(
     let clamped = chrome.corner_radius.map(|r| r.clamp(0.0, max_r));
     // The content texture covers the rounded-up extent, so the painted rect
     // leaves the tie column outside the clip, as the live clip does.
+    let texels = content_phys.to_logical(1).to_buffer(1, Transform::Normal);
     let clip = super::elements::clip_uniforms(
         Rectangle::from_size(content_phys),
         painted_rect(Rectangle::from_size(content_rect.size), scale),
         1.0,
         content_element.src(),
-        content_phys.to_logical(1).to_buffer(1, Transform::Normal),
+        texels,
+        texels,
         false,
     );
     let clip_uniforms = vec![

@@ -885,9 +885,26 @@ pub(super) struct ClipUniforms {
     pub clip: Rectangle<i32, Physical>,
 }
 
+/// The texels a surface `size` logical px big paints of its buffer, `texels`
+/// big. A client told a fractional scale, a whole 120th, gets `size × scale`
+/// texels rounded half up and leaves the far one blank when that lands on half
+/// a texel. Its scale is the 120th nearest `texels / size`, which is exact past
+/// 120 px; under that a tie can't be told apart, and the buffer counts whole.
+fn painted_texels(
+    size: Size<i32, Logical>,
+    texels: Size<i32, smithay::utils::Buffer>,
+) -> Size<i32, smithay::utils::Buffer> {
+    let axis = |size: i32, texels: i32| {
+        let (size, texels) = (i64::from(size.max(1)), i64::from(texels));
+        let scale_120 = (240 * texels + size) / (2 * size);
+        texels - i64::from(size * scale_120 == 120 * texels - 60)
+    };
+    Size::from((axis(size.w, texels.w) as i32, axis(size.h, texels.h) as i32))
+}
+
 /// The [`ClipUniforms`] of an element whose pre-zoom physical rect is `elem`,
 /// clipped to the pre-zoom `painted` rect, drawn at `zoom`, and sampling `src`
-/// of a buffer `texels` big.
+/// of a buffer `texels` big, of which the client paints the first `drawn`.
 ///
 /// The mapping is built from both rects as drawn, each rounded corner by
 /// corner as [`PixelSnapRescaleElement`] rounds the element and the border
@@ -898,6 +915,7 @@ pub(super) fn clip_uniforms(
     zoom: f64,
     src: Rectangle<f64, smithay::utils::Buffer>,
     texels: Size<i32, smithay::utils::Buffer>,
+    drawn: Size<i32, smithay::utils::Buffer>,
     y_inverted: bool,
 ) -> ClipUniforms {
     let elem_geo = corner_round_rect(elem.to_f64(), Scale::from(zoom));
@@ -943,13 +961,26 @@ pub(super) fn clip_uniforms(
     // would blend in what lies beyond: the client's own shadow, or the blank
     // texel a client leaves past an edge on half a px. The bounds stop half a
     // texel in, or, for a buffer coarser than the output, at the last sample
-    // an unzoomed frame takes, so nothing at 100% moves.
-    let span = |src_loc: f64, src_len: f64, elem: (i32, i32), painted: (i32, i32), buf: i32| {
+    // an unzoomed frame takes, so nothing at 100% moves. Where the painted
+    // rect ends inside the element, the far bound stops at the last texel
+    // drawn too: a buffer drawn to another scale than the output's, or placed
+    // off the whole px, can have its blank texel inside the painted rect.
+    let span = |src_loc: f64,
+                src_len: f64,
+                elem: (i32, i32),
+                painted: (i32, i32),
+                buf: i32,
+                drawn: i32| {
         let per_px = src_len / f64::from(elem.1.max(1));
         let inset = 0.5 * per_px.min(1.0);
         let at = |px: i64| src_loc + (px - i64::from(elem.0)) as f64 * per_px;
+        let painted_end = i64::from(painted.0) + i64::from(painted.1);
         let lo = at(i64::from(painted.0)) + inset;
-        let hi = (at(i64::from(painted.0) + i64::from(painted.1)) - inset).max(lo);
+        let mut hi = at(painted_end) - inset;
+        if drawn < buf && painted_end <= i64::from(elem.0) + i64::from(elem.1) {
+            hi = hi.min(f64::from(drawn) - 0.5);
+        }
+        let hi = hi.max(lo);
         let buf = f64::from(buf.max(1));
         (lo / buf, hi / buf)
     };
@@ -959,6 +990,7 @@ pub(super) fn clip_uniforms(
         (elem.loc.x, elem.size.w),
         (painted.loc.x, painted.size.w),
         texels.w,
+        drawn.w,
     );
     let (v0, v1) = span(
         src.loc.y,
@@ -966,6 +998,7 @@ pub(super) fn clip_uniforms(
         (elem.loc.y, elem.size.h),
         (painted.loc.y, painted.size.h),
         texels.h,
+        drawn.h,
     );
     let (v0, v1) = if y_inverted {
         (1.0 - v1, 1.0 - v0)
@@ -1067,12 +1100,20 @@ impl RoundedCornerElement {
             WaylandSurfaceTexture::Texture(texture) => (texture.size(), texture.is_y_inverted()),
             WaylandSurfaceTexture::SolidColor(_) => (Size::from((1, 1)), false),
         };
+        let src = self.inner.src();
+        // A client cropping its buffer drew it to no scale of the surface.
+        let drawn = if src == Rectangle::from_size(texels.to_f64()) {
+            painted_texels(self.inner.view().dst, texels)
+        } else {
+            texels
+        };
         let clip = clip_uniforms(
             self.inner.geometry(scale),
             painted_rect(self.geometry, scale),
             self.zoom,
-            self.inner.src(),
+            src,
             texels,
+            drawn,
             y_inverted,
         );
 
@@ -1347,7 +1388,7 @@ mod tests {
     ) -> [f64; 4] {
         let src = Rectangle::from_size(texels.to_f64());
         let painted = painted_rect(geometry, scale);
-        let m = clip_uniforms(elem, painted, zoom, src, texels, false).input_to_geo;
+        let m = clip_uniforms(elem, painted, zoom, src, texels, texels, false).input_to_geo;
         let drawn = PixelSnapRescaleElement::from_element(
             StubElement {
                 id: Id::new(),
@@ -1466,8 +1507,8 @@ mod tests {
         }
 
         /// Unzoomed, every px inside the clip samples inside the sample bounds,
-        /// whatever density the client draws at: the bounds change no picture
-        /// at 100%.
+        /// whatever density a client painting its whole buffer draws at: the
+        /// bounds change no picture at 100%.
         #[test]
         fn the_sample_bounds_hold_every_sample_an_unzoomed_frame_takes(
             x in -2000.0..2000.0f64,
@@ -1482,25 +1523,93 @@ mod tests {
             let (elem, geometry, texels) =
                 clipped_window(Point::from((x, y)), margin, size, scale, density);
             let painted = painted_rect(geometry, scale);
-            let src = Rectangle::from_size(texels.to_f64());
-            let bounds = clip_uniforms(elem, painted, 1.0, src, texels, false).sample_bounds;
-
-            for (axis, at, len, first, last, lo, hi) in [
-                ("x", elem.loc.x, elem.size.w, painted.loc.x,
-                    painted.loc.x + painted.size.w - 1, bounds[0], bounds[2]),
-                ("y", elem.loc.y, elem.size.h, painted.loc.y,
-                    painted.loc.y + painted.size.h - 1, bounds[1], bounds[3]),
-            ] {
-                proptest::prop_assume!(last >= first);
-                let uv = |px: i32| (f64::from(px) + 0.5 - f64::from(at)) / f64::from(len);
-                proptest::prop_assert!(
-                    uv(first) >= f64::from(lo) - 1e-6 && uv(last) <= f64::from(hi) + 1e-6,
-                    "{axis}: px {first}..={last} sample {}..={}, the bounds are {lo}..={hi}",
-                    uv(first),
-                    uv(last)
-                );
-            }
+            assert_bounds_hold_unzoomed_samples(elem, painted, texels, texels)?;
         }
+
+        /// As above for a client drawing at the output's own scale that leaves
+        /// its far texel blank on half a px, in a window reaching onto the
+        /// output: wholly left of or above it, a far edge rounds down, a px
+        /// short of the buffer, as an odd-offset subsurface's does.
+        #[test]
+        fn the_sample_bounds_hold_every_sample_an_unzoomed_frame_takes_at_the_outputs_scale(
+            x in -100.0..2000.0f64,
+            y in -100.0..2000.0f64,
+            margin in 0..40i32,
+            size in (1..1200i32, 1..1200i32),
+            scale_120 in 120..=360u32,
+        ) {
+            let scale = Scale::from(f64::from(scale_120) / 120.0);
+            let (elem, geometry, texels) =
+                clipped_window(Point::from((x, y)), margin, size, scale, scale.x);
+            proptest::prop_assume!(elem.loc.x + elem.size.w > 0 && elem.loc.y + elem.size.h > 0);
+            let surface = Size::from((size.0 + 2 * margin, size.1 + 2 * margin));
+            let drawn = painted_texels(surface, texels);
+            let painted = painted_rect(geometry, scale);
+            assert_bounds_hold_unzoomed_samples(elem, painted, texels, drawn)?;
+        }
+
+        /// A buffer drawn at a scale of whole 120ths, rounded half up, is read
+        /// back as one texel short when it was rounded up from half a texel,
+        /// for a surface past 120 px; anything smaller counts whole.
+        #[test]
+        fn painted_texels_leave_out_only_the_blank_far_texel(
+            size in 1..4000i32,
+            scale_120 in 120..=1440i32,
+        ) {
+            let (size, scale_120) = (i64::from(size), i64::from(scale_120));
+            let texels = (2 * size * scale_120 + 120) / 240;
+            let tie = 2 * size * scale_120 % 240 == 120;
+            let read = painted_texels(
+                Size::from((size as i32, 1)),
+                Size::from((texels as i32, 1)),
+            );
+            proptest::prop_assert_eq!(
+                i64::from(read.w),
+                texels - i64::from(tie && size > 120)
+            );
+        }
+    }
+
+    /// Every px of `painted` an unzoomed frame draws of `elem` samples inside
+    /// its sample bounds.
+    fn assert_bounds_hold_unzoomed_samples(
+        elem: Rectangle<i32, Physical>,
+        painted: Rectangle<i32, Physical>,
+        texels: Size<i32, smithay::utils::Buffer>,
+        drawn: Size<i32, smithay::utils::Buffer>,
+    ) -> Result<(), proptest::test_runner::TestCaseError> {
+        let src = Rectangle::from_size(texels.to_f64());
+        let bounds = clip_uniforms(elem, painted, 1.0, src, texels, drawn, false).sample_bounds;
+        for (axis, at, len, first, last, lo, hi) in [
+            (
+                "x",
+                elem.loc.x,
+                elem.size.w,
+                painted.loc.x,
+                painted.loc.x + painted.size.w - 1,
+                bounds[0],
+                bounds[2],
+            ),
+            (
+                "y",
+                elem.loc.y,
+                elem.size.h,
+                painted.loc.y,
+                painted.loc.y + painted.size.h - 1,
+                bounds[1],
+                bounds[3],
+            ),
+        ] {
+            proptest::prop_assume!(last >= first);
+            let uv = |px: i32| (f64::from(px) + 0.5 - f64::from(at)) / f64::from(len);
+            proptest::prop_assert!(
+                uv(first) >= f64::from(lo) - 1e-6 && uv(last) <= f64::from(hi) + 1e-6,
+                "{axis}: px {first}..={last} sample {}..={}, the bounds are {lo}..={hi}",
+                uv(first),
+                uv(last)
+            );
+        }
+        Ok(())
     }
 
     #[derive(Debug)]

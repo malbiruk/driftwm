@@ -7,3 +7,4 @@
 cc 65ba2037a826f0a5f7a90aa0f888c6fdf92c6917fe2e1155210710bb83bafecd # shrinks to x = 0.0, y = 0.0, margin = 1, size = (2, 2), scale_120 = 151, zoom = 0.15477267677802803
 cc 4d598cbd2a29e303ac5396892eddabd729e4ab7a5c36a5ebea23e156939e9cda # shrinks to x = 0.0, y = 0.0, margin = 0, size = (1, 1), scale_120 = 180, density_120 = 120
 cc 1e2c12582546ad8f275c6a12f164fd2c7a60635cb30fee540d284d9852a56b11 # shrinks to x = 0.0, y = 30.0, size = (1, 1), scale_120 = 290, zoom = 2.2332442050702737, bar_height = 26
+cc fe0fad4613edbcebe89eaaa59506c70d7db0f16771a122c498c25aa6f5edc8a6 # shrinks to x = 0.0, y = 0.0, margin = 0, size = (1, 1146), scale_120 = 190
