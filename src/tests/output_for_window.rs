@@ -242,3 +242,105 @@ fn a_window_both_displays_show_resolves_to_the_pointer_display() {
     pointer_on(&mut f, &first);
     assert_eq!(lookup(&mut f, &window).as_deref(), Some("HEADLESS-1"));
 }
+
+fn fullscreen_on(
+    f: &mut Fixture,
+    output: &Output,
+    app_id: &str,
+) -> (Window, wayland_client::protocol::wl_surface::WlSurface) {
+    let id = f.add_client();
+    let (window, surface) = focused_window_at(f, id, app_id, (300, 200), (400, 300));
+    f.state().enter_fullscreen(&window, Some(output.clone()));
+    f.double_roundtrip(id);
+    adopt_last_configure(f, id, &surface);
+    f.double_roundtrip(id);
+    (window, surface)
+}
+
+#[test]
+fn a_window_in_plain_view_on_another_display_is_not_the_covered_pointer_displays() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let (cover, _cover_surface) = fullscreen_on(&mut f, &first, "cover");
+    let id = f.add_client();
+    let (w, _surface) = focused_window_at(&mut f, id, "w", (300, 200), (400, 300));
+    park_both(&first, &second);
+    pointer_on(&mut f, &first);
+    let centre = Point::from((500.0, 350.0));
+    assert!(
+        f.state().output_shows_canvas_point(&first, centre)
+            && f.state().output_shows_canvas_point(&second, centre),
+        "precondition: both views contain the window's centre"
+    );
+
+    assert_eq!(lookup(&mut f, &w).as_deref(), Some("HEADLESS-2"));
+
+    f.state().activate_window_output_local(&w);
+    assert_eq!(f.state().fullscreen_window_on(&first), Some(cover));
+    assert_eq!(f.state().focused_window(), Some(w));
+}
+
+#[test]
+fn a_window_in_view_on_a_display_the_pointer_is_not_on_skips_the_covered_display_before_it() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let third = f.add_output(3, (1280, 720));
+    let (_cover, _cover_surface) = fullscreen_on(&mut f, &first, "cover");
+    let id = f.add_client();
+    let (w, _surface) = focused_window_at(&mut f, id, "w", (300, 200), (400, 300));
+    park_both(&first, &second);
+    output_state(&third).camera = Point::from((50_000.0, 50_000.0));
+    pointer_on(&mut f, &third);
+
+    assert_eq!(lookup(&mut f, &w).as_deref(), Some("HEADLESS-2"));
+}
+
+#[test]
+fn a_window_only_a_covered_display_shows_resolves_to_it() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let (_cover, _cover_surface) = fullscreen_on(&mut f, &first, "cover");
+    let id = f.add_client();
+    let (w, _surface) = focused_window_at(&mut f, id, "w", (300, 200), (400, 300));
+    park_both(&first, &second);
+    output_state(&second).camera = Point::from((50_000.0, 50_000.0));
+    pointer_on(&mut f, &second);
+
+    assert_eq!(lookup(&mut f, &w).as_deref(), Some("HEADLESS-1"));
+}
+
+#[test]
+fn a_fullscreen_window_on_the_second_display_resolves_to_it_with_the_pointer_on_the_first() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let (a, _surface) = fullscreen_on(&mut f, &second, "a");
+    park_both(&first, &second);
+    pointer_on(&mut f, &first);
+    let centre = {
+        let loc = f.state().stage.position_of(&a).unwrap();
+        let size = a.geometry().size;
+        Point::from((loc.x() + size.w as f64 / 2.0, loc.y() + size.h as f64 / 2.0))
+    };
+    assert!(
+        f.state().output_shows_canvas_point(&first, centre)
+            && f.state().output_shows_canvas_point(&second, centre),
+        "precondition: both views contain the fullscreen window's centre"
+    );
+
+    assert_eq!(lookup(&mut f, &a).as_deref(), Some("HEADLESS-2"));
+}
+
+#[test]
+fn pinning_a_window_both_displays_show_pins_it_to_the_pointer_display() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let id = f.add_client();
+    let (window, _surface) = focused_window_at(&mut f, id, "a", (300, 200), (400, 300));
+    park_both(&first, &second);
+    pointer_on(&mut f, &second);
+
+    f.state().execute_action(&Action::TogglePinToScreen);
+
+    assert_eq!(
+        f.state()
+            .stage
+            .pin_of(&window)
+            .map(|site| site.output.clone()),
+        Some("HEADLESS-2".to_string())
+    );
+}

@@ -32,13 +32,18 @@ impl DriftWm {
     }
 
     /// The output an element is on: its pin's, the one it is fullscreen on, the
-    /// active output if its viewport contains the element's center, else the
-    /// first output whose viewport does, else the active output. Viewports
-    /// overlap by default, so the pointer's output has to win over registration
-    /// order or every per-output decision about the element would follow the
-    /// first-plugged monitor. Element-generic: a stand-in resolves by center
-    /// containment exactly like a client (it never pins or fullscreens, so those
-    /// short-circuits are simply inert for it).
+    /// active output if no fullscreen window covers it and its viewport contains
+    /// the element's center, else the first uncovered output whose viewport
+    /// does, else the first output whose viewport does, else the active output.
+    /// Viewports overlap by default, so the pointer's output has to win over
+    /// registration order or every per-output decision about the element would
+    /// follow the first-plugged monitor. A covered output's parked view shows
+    /// nothing the user sees, so it is the answer only when no uncovered
+    /// output shows the element: otherwise an activation would exit a
+    /// fullscreen window for an element in plain view elsewhere.
+    /// Element-generic: a stand-in resolves by center containment exactly like a
+    /// client (it never pins or fullscreens, so those short-circuits are simply
+    /// inert for it).
     pub fn output_for_window<Q>(&self, window: &Q) -> Option<Output>
     where
         StageWindow: PartialEq<Q>,
@@ -58,9 +63,22 @@ impl DriftWm {
         let center: Point<f64, Logical> =
             Point::from((loc.x() + size.w as f64 / 2.0, loc.y() + size.h as f64 / 2.0));
         self.active_output()
-            .filter(|active| self.output_shows_canvas_point(active, center))
+            .filter(|active| {
+                !self.is_output_fullscreen(active) && self.output_shows_canvas_point(active, center)
+            })
+            .or_else(|| self.uncovered_output_showing_canvas_point(center))
             .or_else(|| self.output_showing_canvas_point(center))
             .or_else(|| self.active_output())
+    }
+
+    /// `output_showing_canvas_point`, skipping outputs a fullscreen window covers.
+    fn uncovered_output_showing_canvas_point(&self, point: Point<f64, Logical>) -> Option<Output> {
+        self.space
+            .outputs()
+            .find(|output| {
+                !self.is_output_fullscreen(output) && self.output_shows_canvas_point(output, point)
+            })
+            .cloned()
     }
 
     /// True if `output`'s viewport currently shows the canvas point.

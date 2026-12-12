@@ -313,9 +313,8 @@ impl DriftWm {
         // against `output`. Elsewhere it inverts to a camera for a viewport
         // nobody ever looked through, and the aspect check below cannot catch it
         // — two identically-shaped monitors agree by construction. The fill
-        // records the cursor's output when any of the window is in view there,
-        // else the one `output_for_window` resolved, so a restore from another
-        // output is a genuine disagreement this rejects.
+        // records the output `output_for_window` resolved, so a restore from
+        // another output is a genuine disagreement this rejects.
         if saved.viewport_output != output.name() {
             return None;
         }
