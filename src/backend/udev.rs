@@ -679,6 +679,31 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         );
     }
 
+    // smithay keys the cross-GPU staging buffer by the (render, target) device
+    // pair alone (`GpuManager::dmabuf_cache`), so every output scanning out on
+    // the same secondary GPU composites through one buffer. A frame's copy is
+    // fenced only against its own render; nothing keeps the next frame from
+    // drawing into that buffer while the previous copy still reads it. With
+    // one output the copy has a whole refresh to finish; with two the second
+    // frame overwrites the first's staging and the first monitor can show the
+    // second's frame. Force the CPU fence wait only where the buffer is shared.
+    let mut outputs_per_render_node: HashMap<DrmNode, usize> = HashMap::new();
+    for device in &devices {
+        let dev = device.0.borrow();
+        if let Some(gfx) = dev.gfx.as_ref() {
+            *outputs_per_render_node.entry(gfx.render_node).or_default() += dev.surfaces.len();
+        }
+    }
+    let primary_render_node = match data.backend.as_ref() {
+        Some(Backend::Udev(udev)) => Some(udev.primary_render_node),
+        _ => None,
+    };
+    let shared_staging: HashSet<DrmNode> = outputs_per_render_node
+        .into_iter()
+        .filter(|(node, count)| *count > 1 && Some(*node) != primary_render_node)
+        .map(|(node, _)| node)
+        .collect();
+
     // 5. Render outputs that need it, per device.
     for device in &devices {
         let mut dev = device.0.borrow_mut();
@@ -736,7 +761,13 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                 && !data.frames_pending.contains(&key)
                 && !data.estimated_vblank_timers.contains_key(&key)
             {
-                render_frame(data, surface, key, render_node);
+                render_frame(
+                    data,
+                    surface,
+                    key,
+                    render_node,
+                    shared_staging.contains(&render_node),
+                );
             }
         }
     }
@@ -1260,7 +1291,7 @@ pub fn init_udev(
                                 *rescan_on_resume = true;
                                 data.redraws_needed.insert(surface.output.clone());
                             } else if let Some(render_node) = render_node {
-                                render_frame(data, surface, (kms_node, crtc), render_node);
+                                render_frame(data, surface, (kms_node, crtc), render_node, cross_gpu_frame(data, render_node));
                             }
                         }
                         // After the loop: a new surface's first commit has to follow the
@@ -1657,7 +1688,13 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
                         if data.dpms_off_outputs.contains(&surface.output) {
                             data.redraws_needed.remove(&surface.output);
                         } else if data.redraws_needed.contains(&surface.output) {
-                            render_frame(data, surface, (kms_node, crtc), render_node);
+                            render_frame(
+                                data,
+                                surface,
+                                (kms_node, crtc),
+                                render_node,
+                                cross_gpu_frame(data, render_node),
+                            );
                         }
                     }
                     DrmEvent::Error(err) => {
@@ -1831,7 +1868,13 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                         data.output_connected(&new_output, saved);
                         data.active_outputs.insert(new_output);
                         let surface = surfaces.get_mut(&crtc).unwrap();
-                        render_frame(data, surface, (kms_node, crtc), render_node);
+                        render_frame(
+                            data,
+                            surface,
+                            (kms_node, crtc),
+                            render_node,
+                            cross_gpu_frame(data, render_node),
+                        );
                         *scan_retries = 0;
                     } else {
                         retry = true;
@@ -2853,10 +2896,26 @@ fn rebuild_surface_compositor(
     true
 }
 
+/// Whether this frame composites on one GPU and scans out on another.
+fn cross_gpu_frame(data: &DriftWm, render_node: DrmNode) -> bool {
+    matches!(
+        data.backend.as_ref(),
+        Some(Backend::Udev(udev)) if udev.primary_render_node != render_node
+    )
+}
+
 /// Render a single frame and queue it to the DRM compositor. `render_node` is
 /// the owning device's render node, deciding same-GPU vs cross-GPU rendering.
-fn render_frame(data: &mut DriftWm, surface: &mut SurfaceData, key: CrtcKey, render_node: DrmNode) {
-    render_frame_inner(data, surface, key, render_node);
+/// `shared_staging` says another output scans out on that node, so the frame's
+/// PRIME copy shares smithay's staging buffer and must be waited for.
+fn render_frame(
+    data: &mut DriftWm,
+    surface: &mut SurfaceData,
+    key: CrtcKey,
+    render_node: DrmNode,
+    shared_staging: bool,
+) {
+    render_frame_inner(data, surface, key, render_node, shared_staging);
     // Read by the compositing code to skip blur; must not leak into
     // primary-GPU-only renders (IPC screenshots) that run between frames.
     set_frame_cross_gpu(data, false);
@@ -2875,6 +2934,7 @@ fn render_frame_inner(
     surface: &mut SurfaceData,
     key: CrtcKey,
     render_node: DrmNode,
+    shared_staging: bool,
 ) {
     #[cfg(feature = "profile-with-tracy")]
     let _span = tracy_client::span!("udev::render_frame");
@@ -3049,18 +3109,21 @@ fn render_frame_inner(
 
     // CPU-wait on the GPU fence when KMS can't gate the flip on it
     // (typical on NVIDIA — EGL fence isn't exportable as IN_FENCE_FD).
-    // Config flag forces the wait even when smithay says it's not needed.
+    // Config flag forces the wait even when smithay says it's not needed;
+    // `shared_staging` needs it because the next output's frame may reuse this
+    // one's intermediate copy buffer before the copy finishes reading it.
     if let Ok(ref rr) = render_result
-        && (rr.needs_sync() || data.config.backend.wait_for_frame_completion)
+        && (rr.needs_sync() || data.config.backend.wait_for_frame_completion || shared_staging)
         && let PrimaryPlaneElement::Swapchain(ref element) = rr.primary_element
     {
         // `has_fence` distinguishes a real wait from the fenceless case, which
         // reports needs_sync but blocks on nothing — without it a smoke test
         // reads a permanent no-op as "the path is exercised".
         tracing::debug!(
-            "Fence wait: needs_sync={}, force={}, has_fence={}",
+            "Fence wait: needs_sync={}, force={}, shared_staging={}, has_fence={}",
             rr.needs_sync(),
             data.config.backend.wait_for_frame_completion,
+            shared_staging,
             element.sync.contains_fence(),
         );
         wait_for_fence(data, key, &element.sync, output);
