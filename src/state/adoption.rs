@@ -248,7 +248,7 @@ impl DriftWm {
         // and an adopt that follows finds no history slot to restore. Widgets
         // and `focus_on_open = false` keep their exemption.
         let may_focus =
-            self.may_focus_on_map(&window, driftwm::config::applied_rule(root).as_ref());
+            Self::rule_allows_focus_on_map(driftwm::config::applied_rule(root).as_ref());
         // The background arm of the placement never focuses or raises a window
         // it tucked behind a fullscreen one, and the reveal stands in for that
         // placement. Asked against the membership as it is now, since the

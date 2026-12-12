@@ -1,7 +1,8 @@
 //! Which window gets the keyboard when a dialog opens: the dialog takes it only
 //! when its parent is the window the user is working in.
 
-use smithay::utils::SERIAL_COUNTER;
+use driftwm::window_ext::WindowExt;
+use smithay::utils::{Point, SERIAL_COUNTER};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -295,4 +296,126 @@ fn an_unfocused_dialog_can_be_focused_afterwards() {
     assert!(is_activated(&dialog));
     assert!(!is_activated(&other));
     assert!(f.state().stage.focus_history().iter().any(|w| w == &dialog));
+}
+
+/// A dialog of `parent`; the modal hint is sent before the first commit when
+/// `hint_first`, else once it has mapped.
+fn map_modal_child(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+    parent: &XdgToplevel,
+    hint_first: bool,
+) -> wayland_client::protocol::wl_surface::WlSurface {
+    if !hint_first {
+        let surface = map_child(f, id, app_id, Some(parent));
+        let toplevel = toplevel_of(f, id, &surface);
+        f.client(id).get_dialog(&toplevel).set_modal();
+        f.roundtrip(id);
+        f.double_roundtrip(id);
+        return surface;
+    }
+    let child = f.client(id).create_window();
+    let surface = child.surface.clone();
+    let toplevel = child.xdg_toplevel.clone();
+    child.set_app_id(app_id);
+    child.set_parent(Some(parent));
+    f.client(id).get_dialog(&toplevel).set_modal();
+    f.client(id).window(&surface).commit();
+    f.roundtrip(id);
+    let child = f.client(id).window(&surface);
+    child.set_size(DIALOG_SIZE.0, DIALOG_SIZE.1);
+    child.attach_new_buffer();
+    child.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
+type Observed = (Option<String>, Vec<String>, Option<(f64, f64)>, bool);
+
+/// Everything a dialog's map decides, with the parent focused and out of view.
+/// A modal dialog never enters the focus history, so the dialog is left out of
+/// it for both kinds.
+fn open_dialog_of_focused_parent_out_of_view(modal: bool) -> Observed {
+    let mut f = fixture();
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", PARENT_SIZE);
+    let parent_toplevel = toplevel_of(&mut f, id, &parent);
+    f.state().with_output_state(|os| {
+        os.camera = Point::from((6000.0, 0.0));
+        os.camera_target = None;
+    });
+
+    if modal {
+        map_modal_child(&mut f, id, "dialog", &parent_toplevel, true);
+    } else {
+        map_child(&mut f, id, "dialog", Some(&parent_toplevel));
+    }
+
+    let dialog = window_by_app_id(&mut f, "dialog").unwrap();
+    let focused = f.state().focused_window().and_then(|w| w.app_id_or_class());
+    let history = f
+        .state()
+        .stage
+        .focus_history()
+        .iter()
+        .filter_map(|w| w.client()?.app_id_or_class())
+        .filter(|app_id| app_id != "dialog")
+        .collect();
+    let target = f.state().camera_target().map(|p| (p.x, p.y));
+    (focused, history, target, is_activated(&dialog))
+}
+
+#[test]
+fn a_dialog_marked_modal_before_it_maps_opens_like_a_plain_dialog_of_the_focused_parent() {
+    let plain = open_dialog_of_focused_parent_out_of_view(false);
+    assert_eq!(plain.0.as_deref(), Some("dialog"), "precondition");
+    assert!(plain.2.is_some(), "precondition: the map flies the camera");
+
+    assert_eq!(open_dialog_of_focused_parent_out_of_view(true), plain);
+}
+
+fn modal_dialog_beside_a_focused_sibling(hint_first: bool) {
+    let mut f = fixture();
+    let id = f.add_client();
+    let a = map_window(&mut f, id, "a", PARENT_SIZE);
+    let a_toplevel = toplevel_of(&mut f, id, &a);
+    map_window(&mut f, id, "b", PARENT_SIZE);
+    let b = window_by_app_id(&mut f, "b").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&b)));
+
+    map_modal_child(&mut f, id, "dialog", &a_toplevel, hint_first);
+
+    let dialog = window_by_app_id(&mut f, "dialog").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&b)));
+    assert!(is_activated(&b));
+    assert!(!is_activated(&dialog));
+}
+
+#[test]
+fn a_modal_dialog_of_another_window_of_the_app_leaves_the_focus_where_it_is() {
+    modal_dialog_beside_a_focused_sibling(true);
+}
+
+#[test]
+fn a_dialog_that_turns_modal_after_it_mapped_leaves_the_focus_on_a_sibling_of_its_parent() {
+    modal_dialog_beside_a_focused_sibling(false);
+}
+
+#[test]
+fn a_dialog_that_turns_modal_while_its_parent_is_focused_takes_the_focus() {
+    let mut f = fixture();
+    let (owner, parent_toplevel) = parent_then_other(&mut f);
+    let dialog_surface = map_child(&mut f, owner, "dialog", Some(&parent_toplevel));
+    focus_window(&mut f, "parent");
+    let parent = window_by_app_id(&mut f, "parent").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&parent)));
+
+    let toplevel = toplevel_of(&mut f, owner, &dialog_surface);
+    f.client(owner).get_dialog(&toplevel).set_modal();
+    f.roundtrip(owner);
+    f.double_roundtrip(owner);
+
+    let dialog = window_by_app_id(&mut f, "dialog").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&dialog)));
 }

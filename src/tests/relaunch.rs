@@ -4185,6 +4185,56 @@ widget = true
     );
 }
 
+/// A relaunch adoption is not a dialog opening: a parented window that waited
+/// out a drag is revealed with the focus and its place in the cycle whoever
+/// holds the keyboard.
+#[test]
+fn a_reveal_of_a_parented_window_takes_focus_and_joins_the_history() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let cid = f.add_client();
+    let parent_surface = map_window(&mut f, cid, "parent", (400, 300));
+    let parent_toplevel = f.client(cid).window(&parent_surface).xdg_toplevel.clone();
+    let other = f.add_client();
+    map_window(&mut f, other, "other", (200, 200));
+    let other_window = window_by_app_id(&mut f, "other").unwrap();
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&other_window)),
+        "precondition: the parent is not the focused window"
+    );
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    f.state().arm_interactive_move(&sid);
+    let surface = begin_window(&mut f, cid, "myapp");
+    f.client(cid)
+        .window(&surface)
+        .set_parent(Some(&parent_toplevel));
+    present_token(&mut f, cid, &surface, token);
+    finish_window(&mut f, cid, &surface, (300, 200));
+    assert_eq!(f.state().debug_counters()["deferred_adoptions"], 1);
+
+    release_onto_a_dismissed_stand_in(&mut f, sid);
+
+    let revealed = mapped_client(&mut f, "myapp").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&revealed)));
+    assert!(
+        f.state()
+            .stage
+            .focus_history()
+            .contains(&StageWindow::Client(revealed))
+    );
+
+    client_close(&mut f, cid, &surface);
+    client_close(&mut f, cid, &parent_surface);
+}
+
 fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| w.to_string()).collect()
 }

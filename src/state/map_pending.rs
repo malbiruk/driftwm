@@ -600,13 +600,20 @@ impl DriftWm {
         window: &Window,
         rule: Option<&AppliedWindowRule>,
     ) -> bool {
+        Self::rule_allows_focus_on_map(rule) && !self.opens_beside_unfocused_parent(window)
+    }
+
+    /// The window rule's part of `may_focus_on_map`: a relaunch adoption is not
+    /// a dialog opening, so its reveal asks only this.
+    pub(super) fn rule_allows_focus_on_map(rule: Option<&AppliedWindowRule>) -> bool {
         rule.is_none_or(|r| !r.is_widget() && r.focus_on_open != Some(false))
-            && !self.opens_beside_unfocused_parent(window)
     }
 
     /// Only the direct parent counts, and one that no longer resolves to a
     /// window leaves an ordinary window behind. Reads the focus intent so a
     /// launcher holding the keyboard doesn't make the parent look unfocused.
+    /// A window the intent already names (a modal dialog raised through its
+    /// parent before it mapped) is not beside an unfocused parent.
     fn opens_beside_unfocused_parent(&self, window: &Window) -> bool {
         let Some(parent) = window
             .parent_surface()
@@ -614,6 +621,12 @@ impl DriftWm {
         else {
             return false;
         };
+        let intent = self.window_focus_surface();
+        if let Some(own) = window.toplevel().map(|t| t.wl_surface())
+            && intent.is_some_and(|t| focus_belongs_to_toplevel(&t.0, own))
+        {
+            return false;
+        }
         !self
             .window_focus_surface()
             .is_some_and(|t| focus_belongs_to_toplevel(&t.0, &parent))

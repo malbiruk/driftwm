@@ -5,6 +5,7 @@ pub mod xdg_shell;
 
 use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, FocusIntent, FocusTarget};
+use crate::surface_tree::focus_belongs_to_toplevel;
 use driftwm::window_ext::WindowExt;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::{
@@ -679,7 +680,12 @@ impl XdgDialogHandler for DriftWm {
             .unwrap()
             .current_focus()
             .is_some_and(|focus| focus.0.client().as_ref() == Some(&parent_client));
-        if !keyboard_on_parent_app {
+        // Another window of the same app holding the keyboard is not the parent
+        // being worked in; a map-time focus is refused to a plain dialog there too.
+        let intent_on_parent = self
+            .window_focus_surface()
+            .is_some_and(|t| focus_belongs_to_toplevel(&t.0, &parent_surface));
+        if !keyboard_on_parent_app || !intent_on_parent {
             return;
         }
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
