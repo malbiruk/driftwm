@@ -30,6 +30,25 @@ frame path is identical; in the cross-GPU case its `finish()` performs the
 copy (dma-buf import on the target when the driver allows it, CPU copy as a
 fallback).
 
+### One staging buffer per GPU pair
+
+smithay keys the intermediate copy buffer by the device pair alone
+(`GpuManager::dmabuf_cache: HashMap<(DrmNode, DrmNode), …>`); the output is not
+part of the key. Every output scanning out on the same secondary GPU therefore
+composites through one buffer, and `finish()` fences its copy only against the
+render that produced it: nothing orders the *next* frame's render into that
+buffer after the previous copy finished reading it. With one output on the node
+the copy has a whole refresh to complete; with two (two monitors on one dGPU,
+a dock) the second frame can overwrite the staging while the first copy still
+reads it, and the first monitor shows the second's frame.
+
+The render loop therefore forces the CPU fence wait for a cross-GPU frame whose
+target render node has more than one output (`shared_staging` in
+`render_if_needed`). That is the same wait
+`[backend] wait_for_frame_completion` forces everywhere; it is enabled
+implicitly only where the shared buffer makes it load-bearing, so a single
+external monitor keeps the asynchronous pipeline.
+
 ## Device bookkeeping
 
 - `DriftWm::udev_devices: HashMap<DrmNode, UdevDevice>` — one entry per KMS
