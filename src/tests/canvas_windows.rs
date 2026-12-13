@@ -1192,7 +1192,7 @@ fn resize_answered_late(
 }
 
 #[test]
-fn a_left_edge_drag_keeps_the_boxs_right_edge_on_the_windows_fixed_one() {
+fn a_left_edge_drag_keeps_the_boxs_right_edge_the_gap_past_the_windows_fixed_one() {
     let (mut f, output) = fixture("");
     let (id, surface, b) = b_far_right_and_below(&mut f, &output);
     let path = [(780.0, 540.0), (740.0, 540.0), (700.0, 540.0)];
@@ -1205,11 +1205,11 @@ fn a_left_edge_drag_keeps_the_boxs_right_edge_on_the_windows_fixed_one() {
         [2890.0, 1500.0, 3400.0, 1800.0],
         "grown 110 leftwards"
     );
-    assert_eq!(canvas(&mut f)[2], 3412.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[2], 3412.0, "the gap past the final frame");
 }
 
 #[test]
-fn a_top_edge_drag_keeps_the_boxs_bottom_edge_on_the_windows_fixed_one() {
+fn a_top_edge_drag_keeps_the_boxs_bottom_edge_the_gap_past_the_windows_fixed_one() {
     let (mut f, output) = fixture("");
     let (id, surface, b) = b_far_right_and_below(&mut f, &output);
     let path = [(960.0, 420.0), (960.0, 380.0), (960.0, 350.0)];
@@ -1222,13 +1222,13 @@ fn a_top_edge_drag_keeps_the_boxs_bottom_edge_on_the_windows_fixed_one() {
         [3000.0, 1410.0, 3400.0, 1800.0],
         "grown 90 upwards"
     );
-    assert_eq!(canvas(&mut f)[3], 1812.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[3], 1812.0, "the gap past the final frame");
 }
 
 /// The box's right edge is the gap past the frame last drawn on every pass: a
 /// size asked for and not yet drawn does not reach it.
 #[test]
-fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
+fn a_right_edge_drag_keeps_the_boxs_right_edge_the_gap_past_the_frame_last_drawn() {
     let (mut f, output) = fixture("");
     let (id, surface, b) = b_far_right_and_below(&mut f, &output);
     let path = [(1130.0, 540.0), (1170.0, 540.0), (1200.0, 540.0)];
@@ -1244,7 +1244,7 @@ fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
         [3000.0, 1500.0, 3490.0, 1800.0],
         "grown 90 rightwards"
     );
-    assert_eq!(canvas(&mut f)[2], 3502.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[2], 3502.0, "the gap past the final frame");
 }
 
 /// A 3000x1000 window centred on the origin, the view's centre at x 1200,
@@ -1683,13 +1683,13 @@ fn a_fractional_gap_rounds_up_from_half_to_whole_edges() {
 }
 
 #[test]
-fn a_window_just_under_the_minimum_gives_a_box_of_its_padded_width() {
+fn a_window_a_little_narrower_than_the_minimum_gives_a_box_of_its_padded_frame() {
     let (mut f, _) = fixture("");
     window_at(&mut f, "w", (1900, 1400), (0, 0));
 
-    let [left, _, right, _] = canvas(&mut f);
-
-    assert_eq!(right - left, 1924.0);
+    // The frame, [0, 0, 1900, 1400], is 20 narrower than the 1920 minimum, but
+    // 12 more on every side makes 1924 x 1424, past it, so nothing grows.
+    assert_eq!(canvas(&mut f), [-12.0, -12.0, 1912.0, 1412.0]);
 }
 
 #[test]
@@ -1701,7 +1701,7 @@ fn an_anchor_beyond_the_windows_gets_no_margin_while_the_window_opposite_does() 
 }
 
 #[test]
-fn on_an_axis_under_the_minimum_the_box_sits_half_the_gap_nearer_the_window_than_the_anchor() {
+fn on_an_axis_under_the_minimum_the_box_shifts_half_the_gap_toward_the_window() {
     let (mut f, _) = fixture("[navigation]\nanchors = [[-1000, 0]]\n");
     window_at(&mut f, "w", (400, 300), (-200, -150));
 

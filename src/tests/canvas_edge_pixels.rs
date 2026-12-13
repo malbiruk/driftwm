@@ -875,8 +875,8 @@ fn under_the_windows_box_the_line_sits_the_gap_beyond_a_window_and_the_void_lies
         return;
     };
     red_window_at(&mut f, "wide", (1000, 200), (-500, -100));
-    // The window's left edge on column 400, the box's 12 px past it on column
-    // 388, the box's bottom (y 300) on row 450.
+    // The window starts on column 400, the box 12 columns before it on 388, the
+    // line just outside on 387; the box's bottom (y 300) is on row 450.
     view(&mut f, (-900.0, -150.0), 1.0);
 
     let img = frame(&mut f, &output);
