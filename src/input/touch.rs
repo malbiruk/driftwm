@@ -743,11 +743,19 @@ impl DriftWm {
                 });
                 return;
             }
-            // The pin owns this point but offers no touch-draggable band — its
-            // drawn border or resize band (the only other hits this walk
-            // builds, thin strips under a fingertip), its content, or its popup.
-            // Skip the canvas decoration walk, which would answer for a window
-            // behind the pin, and fall to the canvas-gesture grab below.
+            // A drawn border is its window's, so a finger there focuses the
+            // window as on its content and starts nothing, in both
+            // `resize_on_border` modes: touch resizes through its gesture
+            // bindings, never by an edge.
+            PinnedChrome::Hit(window, DecorationHit::Border(_)) => {
+                self.touch_focus_window(&window, serial);
+                return;
+            }
+            // The pin owns this point but offers nothing to drag here — its
+            // invisible band, where a finger means the canvas it sees, its
+            // content, or its popup. Skip the canvas decoration walk, which
+            // would answer for a window behind the pin, and fall to the
+            // canvas-gesture grab below.
             PinnedChrome::Hit(..) | PinnedChrome::Covered => {}
             PinnedChrome::Miss => match self.decoration_under(canvas_pos) {
                 // `widget = "movable"` is what makes a widget draggable, here as on
@@ -788,9 +796,13 @@ impl DriftWm {
                     self.touch_suspended_hit(&s, hit, slot, canvas_pos, serial, output);
                     return;
                 }
-                // Drawn borders and resize bands aren't touch-draggable (thin
-                // strips under a fingertip); fall through to the canvas-gesture
-                // grab.
+                // As on a pin's border above.
+                Some((DecoTarget::Client(window), DecorationHit::Border(_))) => {
+                    self.touch_focus_window(&window, serial);
+                    return;
+                }
+                // A finger on an invisible band means the canvas it sees
+                // there; fall through to the canvas-gesture grab.
                 _ => {}
             },
         }
@@ -808,16 +820,7 @@ impl DriftWm {
                 root = parent;
             }
             if let Some(window) = self.window_for_surface(&root) {
-                // Mirror the pointer click branch: a widget takes keyboard
-                // focus without a raise (or MRU entry).
-                if window.is_widget() {
-                    self.set_window_focus(
-                        window.wl_surface().map(|s| FocusTarget(s.into_owned())),
-                        serial,
-                    );
-                } else {
-                    self.raise_and_focus(&window, serial);
-                }
+                self.touch_focus_window(&window, serial);
             } else {
                 // Layer surface: mirror the pointer path — keyboard focus only
                 // if it asks (on-demand). A `none` layer (e.g. an OSK) must not
@@ -849,6 +852,20 @@ impl DriftWm {
                 time,
             },
         );
+    }
+
+    /// Focus the window a finger landed on, its content or its drawn border.
+    /// Mirrors the pointer click branch: a widget takes keyboard focus without
+    /// a raise (or MRU entry).
+    fn touch_focus_window(&mut self, window: &Window, serial: Serial) {
+        if window.is_widget() {
+            self.set_window_focus(
+                window.wl_surface().map(|s| FocusTarget(s.into_owned())),
+                serial,
+            );
+        } else {
+            self.raise_and_focus(window, serial);
+        }
     }
 
     /// Build a screen-space move grab for a pinned `window`, anchored by the
@@ -1003,9 +1020,9 @@ impl DriftWm {
                     output,
                 );
             }
-            // Drawn borders and resize bands aren't touch-draggable (thin
-            // strips under a fingertip), so the body and the border alike are
-            // focus-only.
+            // The body, the drawn border and the band past it focus the
+            // stand-in and drag nothing: touch resizes through its gesture
+            // bindings, never by an edge.
             _ => self.focus_and_raise_suspended(id),
         }
     }

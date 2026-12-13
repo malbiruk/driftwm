@@ -994,7 +994,7 @@ Directions: up, down, left, right, up-left, up-right, down-left, down-right
 
 Default: `true`
 
-Drag a window's edge or corner to resize it. false leaves resizing to bindings and removes the invisible margin round a window: a press or drag beside it lands on the canvas. A drawn border stays the window's.
+Drag a window's edge or corner to resize it. false leaves resizing to bindings and removes the invisible margin round a window: a press or drag beside it reaches whatever is drawn there. A drawn border is its window's either way.
 
 ### `decoration_resize_snapped`
 

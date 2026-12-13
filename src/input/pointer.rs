@@ -633,12 +633,18 @@ impl DriftWm {
                             }
                             // The border press without the resize; a widget
                             // takes focus without a raise, as on its content.
+                            // It starts no grab to replace a menu's, so it ends
+                            // the menu itself, as a press anywhere else would.
                             DecorationHit::Border(None) if !immovable => {
                                 self.swallowed_buttons.insert(button);
+                                self.tear_down_popup_grab();
                                 if is_widget {
                                     self.set_window_focus(Some(FocusTarget(wl_surface)), serial);
                                 } else {
                                     self.raise_and_focus(&window, serial);
+                                    // No defer: the border has no double-click
+                                    // of its own for the pan to wait out.
+                                    self.arm_click_navigate(&window, pos, button, false);
                                 }
                                 return;
                             }
@@ -657,17 +663,11 @@ impl DriftWm {
                 let hold = !modifier_binding && context != BindingContext::OnCanvas;
                 match action {
                     MouseAction::Action(ref action) => {
-                        if let Some((window, _)) =
-                            self.element_under(pos).map(|(w, l)| (w.clone(), l))
-                        {
-                            self.raise_and_focus(&window, serial);
-                        } else if let Some((DecoTarget::Suspended(s), _)) =
-                            self.decoration_under(pos)
-                        {
-                            // Occlusion-aware `element_under` returns nothing over
-                            // a stand-in; raise the stand-in itself instead of a
-                            // client hidden beneath it.
-                            self.focus_and_raise_suspended(s.id);
+                        // Raise what the press is over, chrome, border and
+                        // band included, so the action acts on it rather than
+                        // on whatever held focus.
+                        if let Some((element, _)) = self.topmost_under(pos, |_, _| true) {
+                            self.raise_and_focus_element(&element, serial);
                         }
                         // No grab is left to take the release.
                         self.swallowed_buttons.insert(button);
@@ -952,6 +952,8 @@ impl DriftWm {
                 }
                 DecorationHit::Body | DecorationHit::Border(None) => {
                     // The body is focus-only for every stand-in — the bar drags.
+                    // No grab replaces a menu's here, so the press ends it.
+                    self.tear_down_popup_grab();
                     self.focus_and_raise_suspended(id);
                 }
             }
@@ -1666,10 +1668,19 @@ impl DriftWm {
                         false,
                     );
                 }
-                // The border press without the resize; a widget falls to the
-                // focus below, as on its content.
-                DecorationHit::Border(None) if !window.is_widget() => {
-                    self.raise_and_focus(&window, serial);
+                // The border press without the resize; a widget takes focus
+                // without a raise, as on its content. It starts no grab to
+                // replace a menu's, so it ends the menu itself.
+                DecorationHit::Border(None) if !immovable => {
+                    self.tear_down_popup_grab();
+                    if window.is_widget() {
+                        self.set_window_focus(
+                            window.wl_surface().map(|s| FocusTarget(s.into_owned())),
+                            serial,
+                        );
+                    } else {
+                        self.raise_and_focus(&window, serial);
+                    }
                 }
                 _ => {
                     if let Some(s) = window.wl_surface() {

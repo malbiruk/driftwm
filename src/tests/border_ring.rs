@@ -4,7 +4,7 @@
 //! band past it exists only with the option on, so with the option off and no
 //! border, beside a window lies whatever is drawn there.
 
-use driftwm::config::{BTN_LEFT, BTN_RIGHT, BindingContext, Config};
+use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BindingContext, Config};
 use driftwm::stage::PinnedSite;
 use smithay::desktop::Window;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
@@ -12,6 +12,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::Res
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use crate::decorations::DecorationHit;
 use crate::state::{FocusIntent, FocusTarget, PointerOver, StageWindow};
@@ -19,10 +20,11 @@ use crate::state::{FocusIntent, FocusTarget, PointerOver, StageWindow};
 use super::client::{ClientId, LayerConfigureProps};
 use super::input_backend::{
     FakeDevice, click, key_press, key_release, pointer_relative_motion, pointer_to,
-    pointer_to_screen, press, release, touch_down, touch_up, trackpad_scroll,
+    pointer_to_screen, press, release, touch_down, touch_motion, touch_up, trackpad_scroll,
 };
+use super::popups::open_grabbed_popup;
 use super::{
-    Fixture, config, is_activated, keyboard_focus, map_window, park_view, pointer_focus,
+    Fixture, config, give_ssd, is_activated, keyboard_focus, map_window, park_view, pointer_focus,
     resizing_edge, server_surface, to_canvas, window_by_app_id, window_position,
 };
 
@@ -746,22 +748,24 @@ fn gap_owner(toml: &str, x: f64, left_on_top: bool) -> Option<&'static str> {
 const BORDER_8: &str = "[decorations]\nborder_width = 8\n";
 
 /// Each 8 px border reaches 8 px into the 12 px gap: the left one over
-/// [500, 508), the right one over [504, 512). Where both reach, the nearer
-/// frame takes the point.
+/// [500, 508), the right one over [504, 512). Where one reaches alone the
+/// point is its window's; where both do, the window painted above takes it,
+/// however near the other frame.
 #[test]
-fn without_resize_on_border_two_borders_split_their_gap_by_distance() {
+fn without_resize_on_border_where_two_borders_cross_in_a_gap_the_upper_window_takes_the_point() {
     for left_on_top in [true, false] {
-        for x in [500.5, 503.0, 505.0] {
+        let upper = if left_on_top { "left" } else { "right" };
+        for (x, owner) in [
+            (500.5, "left"),
+            (503.0, "left"),
+            (505.0, upper),
+            (507.0, upper),
+            (509.0, "right"),
+            (511.5, "right"),
+        ] {
             assert_eq!(
                 gap_owner(BORDER_8, x, left_on_top),
-                Some("left"),
-                "x = {x}, left on top: {left_on_top}"
-            );
-        }
-        for x in [507.0, 509.0, 511.5] {
-            assert_eq!(
-                gap_owner(BORDER_8, x, left_on_top),
-                Some("right"),
+                Some(owner),
                 "x = {x}, left on top: {left_on_top}"
             );
         }
@@ -1219,27 +1223,29 @@ fn tap_left_of_target(on: bool, out: f64) -> (bool, bool, bool) {
     )
 }
 
-/// A finger on a canvas window's drawn border takes the canvas gesture path,
-/// as on the resize band: neither strip is the finger's to grab, and the
-/// tap's focus pass reaches content only, so it focuses nothing.
+/// A finger on a canvas window's drawn border is the window's, as on its
+/// content: it focuses the window and starts no gesture, so the tap binding
+/// does not run. The invisible band past it starts the canvas gesture, whose
+/// tap focuses nothing there (its focus pass reaches content and drawn
+/// borders only).
 #[test]
-fn a_tap_on_a_canvas_windows_drawn_border_focuses_nothing_as_on_the_resize_band() {
-    let band = tap_left_of_target(true, 6.0);
-    assert_eq!(band, (true, false, true), "setup: a tap on the band");
+fn a_tap_on_a_canvas_windows_drawn_border_focuses_it_while_the_band_runs_the_tap_binding() {
     assert_eq!(
-        tap_left_of_target(true, 2.0),
-        band,
-        "the border, resize_on_border on"
+        tap_left_of_target(true, 6.0),
+        (true, false, true),
+        "the band"
     );
-    assert_eq!(
-        tap_left_of_target(false, 2.0),
-        band,
-        "the border, resize_on_border off"
-    );
+    for on in [false, true] {
+        assert_eq!(
+            tap_left_of_target(on, 2.0),
+            (false, true, false),
+            "the border, resize_on_border = {on}"
+        );
+    }
 }
 
 #[test]
-fn a_tap_on_a_pins_drawn_border_focuses_the_pin_as_on_the_resize_band() {
+fn a_tap_on_a_pins_drawn_border_raises_and_focuses_the_pin_and_runs_no_tap_binding() {
     for on in [false, true] {
         let (mut f, pin, behind, probe) = pin_over_window(
             ring_config(on, &format!("{PIN_BORDER_4}{ONE_FINGER_TAP}")),
@@ -1252,9 +1258,10 @@ fn a_tap_on_a_pins_drawn_border_focuses_the_pin_as_on_the_resize_band() {
             (
                 f.state().touch_state.last_three_finger_tap.is_some(),
                 is_activated(&pin),
-                is_activated(&behind)
+                is_activated(&behind),
+                top_of_stage(&mut f)
             ),
-            (true, true, false),
+            (false, true, false, Some(StageWindow::Client(pin.clone()))),
             "resize_on_border = {on}"
         );
     }
@@ -1275,5 +1282,498 @@ fn a_touch_on_a_stand_ins_drawn_border_focuses_it_as_on_the_resize_band() {
         let focused = stand_in_focused(&mut f, sid);
         f.state().dismiss_suspended(sid);
         assert!(focused, "resize_on_border = {on}");
+    }
+}
+
+const RIGHT_BORDER_10: &str = "[[window_rules]]\napp_id = \"right\"\nborder_width = 10\n";
+const LEFT_BORDER_10: &str = "[[window_rules]]\napp_id = \"left\"\nborder_width = 10\n";
+const LEFT_WIDGET: &str = "[[window_rules]]\napp_id = \"left\"\nwidget = true\n";
+const BORDER_10: &str = "[decorations]\nborder_width = 10\n";
+
+/// `left` at (100, 100) and `right` at (504, 100), 4 px apart, with `toml`'s
+/// borders, the one `left_on_top` names raised over the other, and a third
+/// window far from both focused, so a press or hover that reaches either
+/// shows as a change. Probes run along y = 250. With `RIGHT_BORDER_10`,
+/// `right`'s border covers [494, 504): over `left`'s content up to 500, then
+/// the gap.
+fn neighbours(
+    on: bool,
+    toml: &str,
+    left_on_top: bool,
+) -> (Fixture, (ClientId, Window), (ClientId, Window)) {
+    let mut f = fixture(ring_config(on, toml));
+    let left = window_at(&mut f, "left", (100, 100));
+    let right = window_at(&mut f, "right", (504, 100));
+    let (_, elsewhere) = window_at(&mut f, "elsewhere", (1000, 600));
+    f.state()
+        .raise_window(if left_on_top { &left.1 } else { &right.1 }, false);
+    focus(&mut f, &elsewhere);
+    origin_view(&mut f);
+    (f, left, right)
+}
+
+/// Which of `neighbours`' windows a click at x = `x` focuses.
+fn neighbour_owner(on: bool, toml: &str, x: f64, left_on_top: bool) -> Option<&'static str> {
+    let (mut f, (_, left), (_, right)) = neighbours(on, toml, left_on_top);
+    click(&mut f, &FakeDevice::mouse(), pt(x, 250.0), BTN_LEFT);
+    match (is_activated(&left), is_activated(&right)) {
+        (true, false) => Some("left"),
+        (false, true) => Some("right"),
+        (false, false) => None,
+        (true, true) => panic!("a point with two owners"),
+    }
+}
+
+/// x = 497 lies on `left`'s content under `right`'s border, `right` painted
+/// above: a window, or a widget, which every window is painted above.
+#[test]
+fn a_click_on_a_border_drawn_over_a_lower_neighbours_content_is_the_borders() {
+    for (left_toml, left_is) in [("", "a window"), (LEFT_WIDGET, "a widget")] {
+        for on in [false, true] {
+            let (mut f, (left_id, left), (_, right)) =
+                neighbours(on, &format!("{RIGHT_BORDER_10}{left_toml}"), false);
+            click(&mut f, &FakeDevice::mouse(), pt(497.0, 250.0), BTN_LEFT);
+            f.double_roundtrip(left_id);
+            assert_eq!(
+                (
+                    is_activated(&right),
+                    is_activated(&left),
+                    f.client(left_id).state.pointer_buttons.clone()
+                ),
+                (true, false, Vec::new()),
+                "left is {left_is}, resize_on_border = {on}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_border_drawn_over_a_lower_neighbours_content_binds_on_window_with_no_client_pointer_focus() {
+    for (left_toml, left_is) in [("", "a window"), (LEFT_WIDGET, "a widget")] {
+        for on in [false, true] {
+            let (mut f, ..) = neighbours(on, &format!("{RIGHT_BORDER_10}{left_toml}"), false);
+            pointer_to(&mut f, &FakeDevice::mouse(), pt(497.0, 250.0));
+            assert_eq!(
+                (
+                    pointer_focus(&mut f),
+                    f.state().pointer_context(pt(497.0, 250.0))
+                ),
+                (None, BindingContext::OnWindow),
+                "left is {left_is}, resize_on_border = {on}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hover_on_a_border_drawn_over_a_lower_neighbours_content_focuses_the_borders_window() {
+    for (left_toml, left_is) in [("", "a window"), (LEFT_WIDGET, "a widget")] {
+        for on in [false, true] {
+            let toml = format!("focus_follows_mouse = true\n{RIGHT_BORDER_10}{left_toml}");
+            let (mut f, (_, left), (_, right)) = neighbours(on, &toml, false);
+            hover(&mut f, pt(497.0, 250.0));
+            assert_eq!(
+                (is_activated(&right), is_activated(&left)),
+                (true, false),
+                "left is {left_is}, resize_on_border = {on}"
+            );
+        }
+    }
+}
+
+const LEFT_MOVABLE_WIDGET_BORDER_10: &str =
+    "[[window_rules]]\napp_id = \"left\"\nwidget = \"movable\"\nborder_width = 10\n";
+
+/// A widget a stage raise left above a window is still painted below it. So
+/// the window's border over the widget's content (x = 497) stays the
+/// window's, and the widget's border over the window's content (x = 507,
+/// `left`'s border then covering [500, 510)) is no ring's: the window's
+/// content is drawn there.
+#[test]
+fn a_border_between_a_widget_and_a_window_follows_the_paint_order_not_the_stage() {
+    for (toml, probe, owners) in [
+        (
+            format!("{RIGHT_BORDER_10}{LEFT_WIDGET}"),
+            497.0,
+            vec!["right"],
+        ),
+        (LEFT_MOVABLE_WIDGET_BORDER_10.to_owned(), 507.0, vec![]),
+    ] {
+        let (mut f, (_, left), _) = neighbours(false, &toml, false);
+        let left = StageWindow::Client(left);
+        f.state().raise_window(left.client().unwrap(), false);
+        assert_eq!(
+            top_of_stage(&mut f).as_ref(),
+            Some(&left),
+            "setup: the widget is above the window in the stage"
+        );
+        let named: Vec<&str> = f
+            .state()
+            .ring_owners_at(pt(probe, 250.0))
+            .iter()
+            .map(|owner| if *owner == left { "left" } else { "right" })
+            .collect();
+        assert_eq!(named, owners, "x = {probe}");
+    }
+}
+
+/// The edges a press at x = `x` starts resizing `neighbours`' windows by,
+/// the option on.
+fn neighbour_press_edges(toml: &str, x: f64, left_on_top: bool) -> [Option<ResizeEdge>; 2] {
+    let (mut f, (_, left), (_, right)) = neighbours(true, toml, left_on_top);
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, pt(x, 250.0));
+    press(&mut f, &mouse, BTN_LEFT);
+    let edges = [resizing_edge(&left), resizing_edge(&right)];
+    release(&mut f, &mouse, BTN_LEFT);
+    edges
+}
+
+/// x = 501 lies in the gap 3 px from `right`, on its 10 px border, and 1 px
+/// from `left`, inside its invisible band; x = 503 is the mirror, `left`
+/// bordered. The nearer band takes neither, whichever window is on top.
+#[test]
+fn with_resize_on_border_a_nearer_neighbours_band_never_takes_a_border_from_either_side() {
+    for left_on_top in [false, true] {
+        assert_eq!(
+            neighbour_press_edges(RIGHT_BORDER_10, 501.0, left_on_top),
+            [None, Some(ResizeEdge::Left)],
+            "right bordered, left on top: {left_on_top}"
+        );
+        assert_eq!(
+            neighbour_press_edges(LEFT_BORDER_10, 503.0, left_on_top),
+            [Some(ResizeEdge::Right), None],
+            "left bordered, left on top: {left_on_top}"
+        );
+    }
+}
+
+#[test]
+fn with_resize_on_border_hover_on_a_border_inside_a_nearer_neighbours_band_focuses_the_borders_window()
+ {
+    let toml = format!("focus_follows_mouse = true\n{RIGHT_BORDER_10}");
+    let (mut f, (_, left), (_, right)) = neighbours(true, &toml, false);
+    hover(&mut f, pt(501.0, 250.0));
+    assert_eq!((is_activated(&right), is_activated(&left)), (true, false));
+}
+
+/// Both borders 10 px: `left`'s over [500, 510), `right`'s over [494, 504).
+/// x = 497 lies on `left`'s content under `right`'s border, 502 on both
+/// borders in the gap, 507 on `right`'s content under `left`'s border.
+#[test]
+fn where_two_borders_cross_the_window_painted_above_owns_each_point_from_either_side() {
+    for on in [false, true] {
+        for left_on_top in [false, true] {
+            let upper = if left_on_top { "left" } else { "right" };
+            for x in [497.0, 502.0, 507.0] {
+                assert_eq!(
+                    neighbour_owner(on, BORDER_10, x, left_on_top),
+                    Some(upper),
+                    "resize_on_border = {on}, left on top: {left_on_top}, x = {x}"
+                );
+            }
+        }
+    }
+}
+
+/// A row of points across the gap, in both modes and stacking orders, round
+/// crossing borders and a border against a band from either side: no point
+/// has two ring owners, and where the borders cross the upper window's whole
+/// border is its own.
+#[test]
+fn every_point_across_a_gap_between_neighbours_has_at_most_one_ring_owner() {
+    for on in [false, true] {
+        for toml in [BORDER_10, RIGHT_BORDER_10, LEFT_BORDER_10] {
+            for left_on_top in [false, true] {
+                let (mut f, (_, left), (_, right)) = neighbours(on, toml, left_on_top);
+                let (upper, upper_border) = if left_on_top {
+                    (left, 500.0..510.0)
+                } else {
+                    (right, 494.0..504.0)
+                };
+                for step in 0..=80 {
+                    let x = 480.0 + f64::from(step) * 0.5;
+                    let owners = f.state().ring_owners_at(pt(x, 250.0));
+                    let case = format!(
+                        "{toml:?}, resize_on_border = {on}, left on top: {left_on_top}, x = {x}"
+                    );
+                    assert!(owners.len() <= 1, "two owners: {case}");
+                    if toml == BORDER_10 && upper_border.contains(&x) {
+                        assert_eq!(owners, vec![StageWindow::Client(upper.clone())], "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether alt+middle (`fit-window-snapped` by default) at `at` fits
+/// `target` and `other`.
+fn alt_middle_fits(
+    f: &mut Fixture,
+    target: &Window,
+    other: &Window,
+    at: Point<f64, Logical>,
+) -> (bool, bool) {
+    let mouse = FakeDevice::mouse();
+    pointer_to(f, &mouse, at);
+    key_press(f, KEY_LEFTALT);
+    press(f, &mouse, BTN_MIDDLE);
+    let fits = (
+        f.state().stage.is_fit(target),
+        f.state().stage.is_fit(other),
+    );
+    release(f, &mouse, BTN_MIDDLE);
+    key_release(f, KEY_LEFTALT);
+    fits
+}
+
+/// The binding resolves on-window over all three, so it acts on the window
+/// they belong to, not on the focused `other`.
+#[test]
+fn an_action_binding_on_a_windows_title_bar_border_or_band_acts_on_that_window() {
+    let (mut f, _, target, other) = target_beside_other(ring_config(true, ""));
+    give_ssd(&mut f, &target);
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    assert_eq!(
+        alt_middle_fits(&mut f, &target, &other, pt(600.0, 400.0 - bar / 2.0)),
+        (true, false),
+        "the title bar"
+    );
+    for on in [false, true] {
+        let (mut f, _, target, other) = target_beside_other(ring_config(on, BORDER_4));
+        assert_eq!(
+            alt_middle_fits(&mut f, &target, &other, left_of_target(2.0)),
+            (true, false),
+            "the drawn border, resize_on_border = {on}"
+        );
+    }
+    let (mut f, _, target, other) = target_beside_other(ring_config(true, ""));
+    assert_eq!(
+        alt_middle_fits(&mut f, &target, &other, left_of_target(4.0)),
+        (true, false),
+        "the band"
+    );
+}
+
+/// The menu's window holds the keyboard throughout, so no focus change ends
+/// its grab: the press has to.
+#[test]
+fn without_resize_on_border_a_press_on_a_windows_border_closes_the_menu_open_on_it() {
+    let mut f = fixture(ring_config(false, BORDER_4));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "target", (400, 300));
+    let target = window_by_app_id(&mut f, "target").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(target.clone()), (500, 400), false);
+    focus(&mut f, &target);
+    origin_view(&mut f);
+    let menu = open_grabbed_popup(&mut f, id, &surface, 1);
+    assert!(
+        f.state().popup_grab.is_some(),
+        "setup: the menu holds a grab"
+    );
+
+    click(&mut f, &FakeDevice::mouse(), left_of_target(2.0), BTN_LEFT);
+    f.double_roundtrip(id);
+
+    assert!(f.client(id).popup(&menu).popup_done);
+}
+
+/// A bar left at its default keyboard interactivity holds its menu with a
+/// pointer-only grab, which no keyboard focus change ends.
+#[test]
+fn without_resize_on_border_a_press_on_a_windows_border_closes_a_bars_pointer_only_menu() {
+    let (mut f, ..) = target_beside_other(ring_config(false, BORDER_4));
+    let bid = f.add_client();
+    let created = f.client(bid).create_layer(None, Layer::Top, "bar");
+    let bar = created.surface.clone();
+    created.set_configure_props(LayerConfigureProps {
+        size: Some((300, 40)),
+        anchor: Some(Anchor::Top),
+        ..Default::default()
+    });
+    created.commit();
+    f.roundtrip(bid);
+    let layer = f.client(bid).layer(&bar);
+    layer.set_size(300, 40);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(bid);
+
+    let mouse = FakeDevice::mouse();
+    pointer_to_screen(&mut f, &mouse, pt(900.0, 8.0));
+    press(&mut f, &mouse, BTN_RIGHT);
+    release(&mut f, &mouse, BTN_RIGHT);
+    f.double_roundtrip(bid);
+    let popup = f.client(bid).create_layer_popup(&bar);
+    let menu = popup.surface.clone();
+    popup.commit();
+    f.roundtrip(bid);
+    let popup = f.client(bid).popup(&menu);
+    popup.grab(1);
+    popup.attach_new_buffer();
+    popup.ack_last_and_commit();
+    f.double_roundtrip(bid);
+    assert!(
+        f.state().popup_grab.is_some() && !f.state().seat.get_keyboard().unwrap().is_grabbed(),
+        "setup: the menu holds the pointer only"
+    );
+
+    click(&mut f, &mouse, left_of_target(2.0), BTN_LEFT);
+    f.double_roundtrip(bid);
+
+    assert!(f.client(bid).popup(&menu).popup_done);
+}
+
+const AUTO_NAVIGATE_BORDER_4: &str =
+    "[navigation]\nauto_navigate_on_click = true\n\n[decorations]\nborder_width = 4\n";
+
+/// `w` at (1700, 400) hangs off the right edge of the output; its left
+/// border is on screen.
+#[test]
+fn without_resize_on_border_a_click_on_a_border_navigates_to_its_window() {
+    let mut f = fixture(ring_config(false, AUTO_NAVIGATE_BORDER_4));
+    let (_, window) = window_at(&mut f, "w", (1700, 400));
+    let (_, other) = window_at(&mut f, "other", (500, 400));
+    focus(&mut f, &other);
+    origin_view(&mut f);
+    assert!(
+        !f.state().window_fully_in_viewport(&window),
+        "setup: the window hangs off the output"
+    );
+
+    click(&mut f, &FakeDevice::mouse(), pt(1698.0, 550.0), BTN_LEFT);
+
+    assert!(f.state().camera_target().is_some());
+}
+
+/// Whether a one-finger drag from canvas `from` moves the camera.
+fn finger_drag_pans(f: &mut Fixture, from: Point<f64, Logical>) -> bool {
+    let camera = f.state().camera();
+    touch_down(f, from, 0);
+    for step in 1..=3 {
+        touch_motion(f, from + pt(20.0 * f64::from(step), 0.0), 0);
+    }
+    let panned = f.state().camera() != camera;
+    touch_up(f, 0);
+    panned
+}
+
+#[test]
+fn a_touch_on_a_canvas_windows_drawn_border_raises_and_focuses_it() {
+    for on in [false, true] {
+        let (mut f, _, target, other) = target_beside_other(ring_config(on, BORDER_4));
+        touch_down(&mut f, left_of_target(2.0), 0);
+        touch_up(&mut f, 0);
+        assert_eq!(
+            (
+                is_activated(&target),
+                is_activated(&other),
+                top_of_stage(&mut f)
+            ),
+            (true, false, Some(StageWindow::Client(target.clone()))),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
+#[test]
+fn a_finger_drag_from_a_canvas_windows_drawn_border_pans_moves_and_resizes_nothing() {
+    for on in [false, true] {
+        let (mut f, _, target, _) = target_beside_other(ring_config(on, BORDER_4));
+        let panned = finger_drag_pans(&mut f, left_of_target(2.0));
+        assert_eq!(
+            (
+                panned,
+                window_position(&mut f, &target),
+                resizing_edge(&target)
+            ),
+            (false, Point::from((500, 400)), None),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
+#[test]
+fn a_finger_drag_from_a_pins_drawn_border_does_not_pan() {
+    for on in [false, true] {
+        let (mut f, _, _, probe) = pin_over_window(ring_config(on, PIN_BORDER_4), 2.0);
+        assert!(!finger_drag_pans(&mut f, probe), "resize_on_border = {on}");
+    }
+}
+
+#[test]
+fn a_finger_drag_from_a_stand_ins_drawn_border_does_not_pan() {
+    for on in [false, true] {
+        let mut f = fixture(ring_config(on, BORDER_4));
+        let sid =
+            f.state()
+                .insert_suspended_for_test(1, (500, 400), Size::from((400, 300)), "s", "S");
+        origin_view(&mut f);
+        let panned = finger_drag_pans(&mut f, pt(498.0, 550.0));
+        f.state().dismiss_suspended(sid);
+        assert!(!panned, "resize_on_border = {on}");
+    }
+}
+
+/// The band past a 4 px border, round a canvas window and a pin.
+#[test]
+fn a_finger_drag_from_the_invisible_band_still_pans() {
+    let (mut f, ..) = target_beside_other(ring_config(true, BORDER_4));
+    assert!(
+        finger_drag_pans(&mut f, left_of_target(6.0)),
+        "a canvas window"
+    );
+    let (mut f, _, _, probe) = pin_over_window(ring_config(true, PIN_BORDER_4), 6.0);
+    assert!(finger_drag_pans(&mut f, probe), "a pin");
+}
+
+#[test]
+fn a_touch_on_a_movable_widgets_border_focuses_it_without_a_raise() {
+    for on in [false, true] {
+        let mut f = fixture(ring_config(on, TWO_MOVABLE_WIDGETS_BORDER_4));
+        let (_, low) = window_at(&mut f, "low", (500, 400));
+        window_at(&mut f, "high", (1100, 400));
+        let (_, other) = window_at(&mut f, "other", (500, 800));
+        focus(&mut f, &other);
+        origin_view(&mut f);
+        let order: Vec<StageWindow> = f.state().stage.windows().cloned().collect();
+
+        touch_down(&mut f, pt(498.0, 550.0), 0);
+        touch_up(&mut f, 0);
+
+        let after: Vec<StageWindow> = f.state().stage.windows().cloned().collect();
+        assert_eq!(
+            (keyboard_focus(&mut f), after),
+            (Some(server_surface(&low)), order.clone()),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
+/// The first finger lands on bare canvas, so the default three-finger tap
+/// runs its focus pass at the fingers' centroid: x = 598 on `upper`'s
+/// border, over `lower`'s content.
+#[test]
+fn a_three_finger_tap_centred_on_a_border_focuses_the_borders_window() {
+    for on in [false, true] {
+        let (mut f, lower, upper) = stacked_pair(ring_config(on, BORDER_4));
+        focus_in_place(&mut f, &lower);
+        for (slot, at) in [
+            (0, pt(300.0, 550.0)),
+            (1, pt(700.0, 500.0)),
+            (2, pt(794.0, 600.0)),
+        ] {
+            touch_down(&mut f, at, slot);
+        }
+        for slot in 0..3 {
+            touch_up(&mut f, slot);
+        }
+        assert_eq!(
+            (is_activated(&upper), is_activated(&lower)),
+            (true, false),
+            "resize_on_border = {on}"
+        );
     }
 }

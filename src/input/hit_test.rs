@@ -276,9 +276,10 @@ impl DriftWm {
         if !self.is_canvas_window(&element) {
             return None;
         }
+        // Below the threshold a pick target has no outer ring, so its only
+        // band is the inward one, always a `ResizeBorder`.
         let edge = match hit {
             HitKind::Decoration(DecorationHit::ResizeBorder(edge)) => Some(edge),
-            HitKind::Decoration(DecorationHit::Border(edge)) => edge,
             _ => None,
         };
         let target = match element {
@@ -790,13 +791,15 @@ impl DriftWm {
             let border = self.drawn_border(element);
             let ring = self.ring_width(band, border);
             crate::decorations::resize_edge_at(pos, loc, size, bar, ring)?;
-            let hit = if crate::decorations::resize_edge_at(pos, loc, size, bar, border).is_some() {
+            let on_border =
+                crate::decorations::resize_edge_at(pos, loc, size, bar, border).is_some();
+            let hit = if on_border {
                 DecorationHit::Border(self.config.resize_on_border.then_some(edge))
             } else {
                 DecorationHit::ResizeBorder(edge)
             };
             return (self.has_resize_band(element, size)
-                && !self.neighbour_takes(element, loc, pos, pick, band))
+                && !self.neighbour_takes(element, loc, pos, pick, band, on_border))
             .then_some(hit);
         }
         let edge = (pick && self.config.resize_on_border)
@@ -832,6 +835,28 @@ impl DriftWm {
         let (size, bar) = self.band_frame(element);
         let ring = self.ring_width(band, self.drawn_border(element));
         crate::decorations::resize_edge_at(pos, loc, size, bar, ring).is_some()
+    }
+
+    /// Whether `pos` lies on the border drawn round `element` at `loc` and
+    /// that border is `element`'s own, as `resize_band_at` counts it. With no
+    /// border in any config loaded it is false without a rule lookup.
+    fn border_holds(
+        &self,
+        element: &StageWindow,
+        loc: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+        pick: bool,
+    ) -> bool {
+        if self.widest_border == 0 {
+            return false;
+        }
+        let (size, bar) = self.band_frame(element);
+        let widest = f64::from(self.widest_border);
+        crate::decorations::resize_edge_at(pos, loc, size, bar, widest).is_some()
+            && crate::decorations::resize_edge_at(pos, loc, size, bar, self.drawn_border(element))
+                .is_some()
+            && self.has_resize_band(element, size)
+            && !(pick && !element.is_widget())
     }
 
     /// The width of the border drawn round `element`. With no border in any
@@ -881,16 +906,26 @@ impl DriftWm {
         }
     }
 
-    /// Whether another element takes `pos` out of `owner`'s outer band. Only
+    /// Whether another element takes `pos` out of `owner`'s outer ring. Only
     /// one beside `owner` can, their frames not overlapping (one stacked on it
-    /// keeps the z-order answer); it does when its frame covers `pos`, or when
-    /// it has an outer band of its own and its frame is nearer `pos`, an exact
-    /// tie going to the higher of the two, unless a frame beside it covers
-    /// `pos`: it takes only a point its own ring holds. So a band never covers
-    /// a neighbour's frame, a point in a shared gap goes to the nearest frame
-    /// whose ring reaches it, and no point has two owners. A pin lives in
-    /// screen space and has no neighbours on the canvas. `band` is the
-    /// invisible band's width, as in `resize_band_at`.
+    /// keeps the z-order answer).
+    ///
+    /// On `owner`'s drawn border (`on_border`) what decides is what is drawn
+    /// there: a neighbour takes the point only if it is painted above `owner`
+    /// and its frame or its own drawn border covers `pos`, so no invisible
+    /// band ever takes a border. Painted above is the renderer's order:
+    /// widgets under every other element, the stage order within each class.
+    ///
+    /// On `owner`'s invisible band a neighbour takes the point when its frame
+    /// or its own drawn border covers `pos`, or when it has an outer band of
+    /// its own and its frame is nearer `pos`, an exact tie going to the higher
+    /// of the two in the stage, unless a frame beside it covers `pos`: it
+    /// takes only a point its own ring holds. So a band never covers a
+    /// neighbour's frame or border, and a point in a shared gap goes to the
+    /// border painted on top or else the nearest frame whose ring reaches it:
+    /// no point has two owners. A pin lives in screen space and has no
+    /// neighbours on the canvas. `band` is the invisible band's width, as in
+    /// `resize_band_at`.
     fn neighbour_takes(
         &self,
         owner: &StageWindow,
@@ -898,6 +933,7 @@ impl DriftWm {
         pos: Point<f64, Logical>,
         pick: bool,
         band: f64,
+        on_border: bool,
     ) -> bool {
         if self.stage.is_pinned(owner) {
             return false;
@@ -925,11 +961,22 @@ impl DriftWm {
             let other = crate::decorations::frame_rect(origin, size, bar);
             others.push((entry.window, size, other, above_owner, origin));
         }
+        // Asked only on a border, so the default config looks up no rule here.
+        let owner_is_widget = on_border && owner.is_widget();
         others.iter().any(|&(element, size, other, above, origin)| {
             if other.overlaps(frame) {
                 return false;
             }
-            if other.contains(pos) {
+            let drawn_here = other.contains(pos) || self.border_holds(element, origin, pos, pick);
+            if on_border {
+                return drawn_here
+                    && if element.is_widget() == owner_is_widget {
+                        above
+                    } else {
+                        owner_is_widget
+                    };
+            }
+            if drawn_here {
                 return true;
             }
             let other_distance = crate::decorations::frame_distance(other, pos);
@@ -998,6 +1045,24 @@ impl DriftWm {
             })
             .and_then(|element| element.client())
             .cloned()
+    }
+
+    /// Every canvas element whose drawn border or resize band holds `pos`,
+    /// with no occlusion pass: what a scenario checks the one owner of a point
+    /// against.
+    #[cfg(test)]
+    pub(crate) fn ring_owners_at(&self, pos: Point<f64, Logical>) -> Vec<StageWindow> {
+        let zoom = self.zoom();
+        self.stage
+            .entries()
+            .filter(|entry| {
+                !entry.pinned
+                    && self
+                        .resize_band_at(entry.window, entry.position.to_f64(), pos, zoom)
+                        .is_some()
+            })
+            .map(|entry| entry.window.clone())
+            .collect()
     }
 
     /// Which region of a suspended window's frame `pos` lands in, or `None` if

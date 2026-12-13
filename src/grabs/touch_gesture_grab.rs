@@ -20,6 +20,8 @@ use driftwm::config::ContinuousAction;
 
 use driftwm::window_ext::WindowExt;
 
+use crate::decorations::DecorationHit;
+use crate::input::DecoTarget;
 use crate::input::touch::HeldTouchEvent;
 use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
@@ -473,8 +475,15 @@ impl TouchGestureGrab {
         // one under the finger; a pointer motion to another output, or a finger
         // landing on another touchscreen, between the finger's down and up
         // would break that.
+        //
+        // A drawn border is its window's whatever lies under it, so it comes
+        // before the content beneath; an invisible band does not.
         let under = data
             .pinned_owner_under(focus_at)
+            .or_else(|| match data.decoration_under(canvas) {
+                Some((DecoTarget::Client(window), DecorationHit::Border(_))) => Some(window),
+                _ => None,
+            })
             .or_else(|| data.element_under_raw(canvas).map(|(w, _)| w.clone()));
         if let Some(window) = &under {
             data.raise_and_focus(window, serial);

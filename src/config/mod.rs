@@ -343,10 +343,10 @@ pub struct Config {
     tap_bindings: HashMap<Modifiers, Action>,
     pub mouse: ContextBindings<MouseBinding, MouseAction>,
     /// When `true` (default), dragging a window's edge or corner resizes it
-    /// via its drawn border and the invisible resize band beyond it (SSD frame
-    /// or CSD margin). When `false`, a window has no invisible band and its
-    /// drawn border resizes nothing — resize only through explicit bindings
-    /// (e.g. `alt+RMB`) or gestures.
+    /// via its drawn border and the invisible resize band beyond it. When
+    /// `false`, a window has no invisible band and its drawn border resizes
+    /// nothing — resize only through explicit bindings (e.g. `alt+RMB`) or
+    /// gestures. The drawn border is the window's either way.
     pub resize_on_border: bool,
     /// When `true`, resizing a window by dragging its edge (SSD or CSD
     /// border) propagates to every window connected to it via snap
