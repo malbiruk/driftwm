@@ -743,11 +743,11 @@ impl DriftWm {
                 });
                 return;
             }
-            // The pin owns this point but offers no touch-draggable band — a
-            // resize border (the only other hit this walk builds, and 8px is far
-            // under a fingertip), its content, or its popup. Skip the canvas
-            // decoration walk, which would answer for a window behind the pin,
-            // and fall to the canvas-gesture grab below.
+            // The pin owns this point but offers no touch-draggable band — its
+            // drawn border or resize band (the only other hits this walk
+            // builds, thin strips under a fingertip), its content, or its popup.
+            // Skip the canvas decoration walk, which would answer for a window
+            // behind the pin, and fall to the canvas-gesture grab below.
             PinnedChrome::Hit(..) | PinnedChrome::Covered => {}
             PinnedChrome::Miss => match self.decoration_under(canvas_pos) {
                 // `widget = "movable"` is what makes a widget draggable, here as on
@@ -788,8 +788,9 @@ impl DriftWm {
                     self.touch_suspended_hit(&s, hit, slot, canvas_pos, serial, output);
                     return;
                 }
-                // Resize borders aren't touch-draggable (8px ≪ a fingertip); fall
-                // through to the canvas-gesture grab.
+                // Drawn borders and resize bands aren't touch-draggable (thin
+                // strips under a fingertip); fall through to the canvas-gesture
+                // grab.
                 _ => {}
             },
         }
@@ -1002,8 +1003,9 @@ impl DriftWm {
                     output,
                 );
             }
-            // Resize borders aren't touch-draggable (8px ≪ a fingertip), so the
-            // body and the border alike are focus-only.
+            // Drawn borders and resize bands aren't touch-draggable (thin
+            // strips under a fingertip), so the body and the border alike are
+            // focus-only.
             _ => self.focus_and_raise_suspended(id),
         }
     }

@@ -29,7 +29,13 @@ pub struct WindowDecoration {
 pub enum DecorationHit {
     TitleBar,
     CloseButton,
+    /// The invisible part of the resize band, only while `resize_on_border`
+    /// is on: outside the frame beyond a drawn border, or inside it below
+    /// `zoom_interact_min`.
     ResizeBorder(xdg_toplevel::ResizeEdge),
+    /// The border drawn round the frame, which is its window's in both modes:
+    /// the edge it resizes from with `resize_on_border` on, none with it off.
+    Border(Option<xdg_toplevel::ResizeEdge>),
     /// Suspended-window body outside the centered label — focus + raise.
     Body,
     /// Suspended-window centered label — relaunch the app.

@@ -122,7 +122,7 @@ pass_mouse = ["alt+left"]
 "#;
 
 /// [`PIN_BESIDE_CLAIM_NO_BORDER_RESIZE`] with an 8 px border drawn round the
-/// pin: the inert ring the option leaves it. Its frame grows by the border on
+/// pin: the only ring the option leaves it. Its frame grows by the border on
 /// every side, so its content stays 400x300.
 const BORDERED_PIN_BESIDE_CLAIM_NO_BORDER_RESIZE: &str = r#"
 [mouse]
@@ -569,11 +569,11 @@ fn an_unclaimed_press_on_a_pinned_window_drags_it() {
 }
 
 /// With `resize_on_border` off what is left of a pin's margin is its drawn
-/// border, inert chrome: still the pin's, and never `pass_mouse`'s to give. A
-/// claiming window drawn behind the border must not take the binding away from
-/// the pin.
+/// border, chrome that resizes nothing: still the pin's, and never
+/// `pass_mouse`'s to give. A claiming window drawn behind the border must not
+/// take the binding away from the pin.
 #[test]
-fn a_claim_behind_a_pins_inert_border_leaves_the_binding_to_the_pin() {
+fn a_claim_behind_a_pins_drawn_border_leaves_the_binding_to_the_pin() {
     let mut f = Fixture::with_config(config(BORDERED_PIN_BESIDE_CLAIM_NO_BORDER_RESIZE));
     f.add_output(1, (1920, 1080));
     let pin_id = f.add_client();

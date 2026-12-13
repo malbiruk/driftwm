@@ -1097,6 +1097,11 @@ pub struct DriftWm {
     pub canvas_layers: Vec<CanvasLayer>,
 
     pub config: Config,
+    /// The widest border any window can wear, the largest
+    /// [`Config::widest_border`] of every config loaded: a window keeps the
+    /// rule it was mapped under, so a reload never lowers it. Bounds the
+    /// lookup-free first test of the resize-band hit test.
+    pub widest_border: i32,
 
     /// Toplevels from `new_toplevel` until the commit that places them, with
     /// what each gathers meanwhile.

@@ -101,7 +101,7 @@ size = [400, 300]
 "#;
 
 /// [`PIN_RULE_NO_BORDER_RESIZE`] with an 8 px border drawn round the pin and
-/// round the "canvas" window: what the option leaves of their margins, which
+/// round the "canvas" window: all the option leaves of their margins, which
 /// holds the probes 4 px outside them. The pin's frame grows by the border on
 /// every side, so its content stays 400x300.
 const PIN_RULE_NO_BORDER_RESIZE_BORDERED: &str = r#"
@@ -338,7 +338,7 @@ fn the_resize_margin_takes_no_pointer_focus_whether_or_not_it_resizes() {
     assert_eq!(
         margin_takes_pointer_focus(PIN_RULE_NO_BORDER_RESIZE_BORDERED),
         (false, false),
-        "an inert border is compositor chrome, so no client surface takes pointer focus"
+        "a drawn border is compositor chrome, so no client surface takes pointer focus"
     );
 }
 
@@ -425,16 +425,14 @@ fn without_resize_on_border_a_borderless_margin_binds_as_canvas_pinned_or_not() 
 }
 
 /// With `resize_on_border = false` what is left of the margin is the drawn
-/// border, and it is the window's on both paths, it just can't be dragged.
-/// The option gates the decoration channel (`decoration_hit_for`), which is the
-/// only arm that reads a *canvas* window's margin for binding context, so that
-/// path carries a membership arm to match the pinned one.
+/// border, and it is the window's on both paths, it just can't be dragged:
+/// the decoration channel reports it in both modes, pinned or not.
 #[test]
-fn an_inert_border_binds_as_window_pinned_or_not() {
+fn a_drawn_border_binds_as_window_pinned_or_not() {
     assert_eq!(
         margin_contexts(PIN_RULE_NO_BORDER_RESIZE_BORDERED),
         (BindingContext::OnWindow, BindingContext::OnWindow),
-        "an inert border is still the window's, so the same ring binds on-window either side"
+        "a drawn border is the window's, so the same ring binds on-window either side"
     );
 }
 
@@ -454,17 +452,17 @@ fn a_resize_margin_above_a_server_frame_binds_as_window_either_way() {
 }
 
 /// The other half of that separation: what the option *does* gate still works.
-/// The same inert border starts no resize, so membership moved to on-window
-/// without the drag following it.
+/// The same drawn border starts no resize, so it binds on-window without the
+/// drag following it.
 #[test]
-fn an_inert_border_starts_no_resize() {
+fn a_drawn_border_starts_no_resize() {
     assert!(
         margin_press_starts_resize(PIN_RULE),
         "control: with the option on, a press in the margin drags the edge"
     );
     assert!(
         !margin_press_starts_resize(PIN_RULE_NO_BORDER_RESIZE_BORDERED),
-        "with the option off the border is inert, whatever it binds as"
+        "with the option off a press on the border resizes nothing, whatever it binds as"
     );
 }
 
@@ -672,11 +670,11 @@ fn a_click_on_a_pinned_window_as_drawn_targets_it() {
 }
 
 /// With `resize_on_border` off what is left of the margin around a pinned
-/// window is its drawn border, inert chrome rather than a live border, but it
-/// still belongs to the pin — a click there must not fall through to the
-/// canvas window drawn behind the pin.
+/// window is its drawn border, chrome that resizes nothing, but it still
+/// belongs to the pin — a click there must not fall through to the canvas
+/// window drawn behind the pin.
 #[test]
-fn a_click_in_a_pinned_windows_inert_border_targets_the_pin() {
+fn a_click_in_a_pinned_windows_drawn_border_targets_the_pin() {
     let mut f = Fixture::with_config(config(PIN_RULE_NO_BORDER_RESIZE_BORDERED));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -690,7 +688,7 @@ fn a_click_in_a_pinned_windows_inert_border_targets_the_pin() {
         f.state()
             .pointer_focus_under(margin_screen, margin_canvas)
             .is_none(),
-        "precondition: the inert border is chrome, so it yields no client pointer focus"
+        "precondition: the drawn border is chrome, so it yields no client pointer focus"
     );
     assert_eq!(
         f.state().pointer_context(margin_canvas),
@@ -723,7 +721,7 @@ fn a_click_in_a_pinned_windows_inert_border_targets_the_pin() {
 
     assert!(
         is_activated(&pin),
-        "a click in the pin's own inert border belongs to the pin"
+        "a click in the pin's own drawn border belongs to the pin"
     );
     assert!(!is_activated(&beneath));
 }
@@ -1416,11 +1414,11 @@ fn a_swipe_move_from_a_pins_popup_moves_the_pin_not_the_window_behind() {
     f.double_roundtrip(id);
 }
 
-/// An inert border still belongs to its pin, whatever is drawn beneath it. The
-/// upper pin's border here lies over the lower pin's title bar: a bound drag
-/// there is the upper pin's, exactly as it is over the lower pin's content.
+/// A drawn border belongs to its pin, whatever is drawn beneath it. The upper
+/// pin's border here lies over the lower pin's title bar: a bound drag there is
+/// the upper pin's, exactly as it is over the lower pin's content.
 #[test]
-fn alt_left_on_a_pins_inert_border_over_a_lower_pins_bar_moves_the_upper_pin() {
+fn alt_left_on_a_pins_drawn_border_over_a_lower_pins_bar_moves_the_upper_pin() {
     // The upper frame grows by its 8 px border on every side, so its content
     // stays 400x300.
     let mut f = Fixture::with_config(config(
@@ -1445,35 +1443,38 @@ border_width = 8
     map_window(&mut f, id, "lower", (400, 300));
     let lower = window_by_app_id(&mut f, "lower").unwrap();
     give_ssd(&mut f, &lower);
-    map_window(&mut f, id, "upper", (400, 300));
-    let upper = window_by_app_id(&mut f, "upper").unwrap();
 
-    // The upper pin's bottom edge on the top of the lower pin's bar, so its
-    // 8 px bottom border covers the bar's top 8 px.
     let bar = f.state().config.decorations.title_bar_height;
     let lower_site = f.state().stage.pin_of(&lower).unwrap().clone();
+    let probe = pt(
+        lower_site.screen_pos.x as f64 + 100.0,
+        (lower_site.screen_pos.y - bar) as f64 + 4.0,
+    );
+    assert!(
+        matches!(
+            f.state().pinned_decoration_under(probe),
+            PinnedChrome::Hit(ref w, DecorationHit::TitleBar) if *w == lower
+        ),
+        "precondition: the lower pin's title bar must lie under the probe point"
+    );
+
+    map_window(&mut f, id, "upper", (400, 300));
+    let upper = window_by_app_id(&mut f, "upper").unwrap();
+    // The upper pin's bottom edge on the top of the lower pin's bar, so its
+    // 8 px bottom border covers the bar's top 8 px.
     let upper_site = PinnedSite {
         output: lower_site.output.clone(),
         screen_pos: lower_site.screen_pos - Point::from((0, bar + 300)),
     };
     f.state().stage.set_pin(&upper, upper_site.clone());
 
-    let probe = pt(
-        lower_site.screen_pos.x as f64 + 100.0,
-        (lower_site.screen_pos.y - bar) as f64 + 4.0,
-    );
     let canvas_probe = to_canvas(&mut f, probe);
     assert!(
         matches!(
             f.state().pinned_decoration_under(probe),
-            PinnedChrome::Hit(ref w, DecorationHit::TitleBar) if *w == lower
+            PinnedChrome::Hit(ref w, DecorationHit::Border(None)) if *w == upper
         ),
-        "precondition: the lower pin's title bar must be what is drawn here"
-    );
-    assert_eq!(
-        f.state().pinned_resize_margin_under(probe),
-        Some(upper.clone()),
-        "precondition: the upper pin's inert border must cover the probe point"
+        "precondition: the upper pin's drawn border must cover the probe point"
     );
 
     let mouse = FakeDevice::mouse();

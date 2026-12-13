@@ -279,6 +279,7 @@ impl DriftWm {
         let autostart = config.autostart.clone();
         let edge_pan_cursor = config.edge_pan_cursor;
         let bookmarks = config.navigation_bookmarks.clone();
+        let widest_border = config.widest_border();
         Self {
             start_time: Instant::now(),
             display_handle: dh,
@@ -361,6 +362,7 @@ impl DriftWm {
             pointer_mute: super::PointerMute::default(),
             canvas_layers: Vec::new(),
             config,
+            widest_border,
             map_pending: HashMap::new(),
             pending_fit: HashSet::new(),
             pending_fullscreen: HashMap::new(),

@@ -2,9 +2,9 @@
 
 Open work that is not filed as an issue, grouped by area. Behaviour that reads
 like a bug but is settled — what input hit-tests, what a configured size means,
-the inert resize band — lives in [caveats.md](caveats.md); do not re-file it
-here. Line numbers drift; re-verify on pickup. Profiling tooling:
-[profiling.md](profiling.md).
+what the resize band and a drawn border take — lives in
+[caveats.md](caveats.md); do not re-file it here. Line numbers drift; re-verify
+on pickup. Profiling tooling: [profiling.md](profiling.md).
 
 ## Pointer focus
 

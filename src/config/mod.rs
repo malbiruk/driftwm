@@ -343,9 +343,10 @@ pub struct Config {
     tap_bindings: HashMap<Modifiers, Action>,
     pub mouse: ContextBindings<MouseBinding, MouseAction>,
     /// When `true` (default), dragging a window's edge or corner resizes it
-    /// via the invisible resize border (SSD frame or CSD margin). When `false`,
-    /// that border is inert — resize only through explicit bindings (e.g.
-    /// `alt+RMB`) or gestures.
+    /// via its drawn border and the invisible resize band beyond it (SSD frame
+    /// or CSD margin). When `false`, a window has no invisible band and its
+    /// drawn border resizes nothing — resize only through explicit bindings
+    /// (e.g. `alt+RMB`) or gestures.
     pub resize_on_border: bool,
     /// When `true`, resizing a window by dragging its edge (SSD or CSD
     /// border) propagates to every window connected to it via snap
@@ -1505,6 +1506,15 @@ impl Config {
             }
         }
         result
+    }
+
+    /// The widest border this config can give a window: `[decorations]
+    /// border_width` or any window rule's.
+    pub fn widest_border(&self) -> i32 {
+        self.window_rules
+            .iter()
+            .filter_map(|rule| rule.border_width)
+            .fold(self.decorations.border_width, i32::max)
     }
 
     /// Variant of `resolve_window_rules` for canvas-layer instances. Pairs with

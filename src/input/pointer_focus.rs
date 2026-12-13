@@ -83,9 +83,7 @@ impl DriftWm {
             self.pointer_over = PointerOver::Pinned;
             return Some(hit);
         }
-        if !matches!(self.pinned_decoration_under(screen_pos), PinnedChrome::Miss)
-            || self.pinned_resize_margin_under(screen_pos).is_some()
-        {
+        if !matches!(self.pinned_decoration_under(screen_pos), PinnedChrome::Miss) {
             self.pointer_over = PointerOver::Pinned;
             return None;
         }
@@ -113,9 +111,9 @@ impl DriftWm {
             }
             return Some(hit);
         }
-        // Compositor chrome on canvas windows (SSD title bar, close button, resize borders)
-        // occludes lower layers (canvas layers, widgets, bottom layers) while yielding no
-        // client pointer focus.
+        // Compositor chrome on canvas windows (SSD title bar, close button, drawn border,
+        // resize band) occludes lower layers (canvas layers, widgets, bottom layers) while
+        // yielding no client pointer focus.
         if self.decoration_under(canvas_pos).is_some() || self.resize_margin_under(canvas_pos) {
             self.pointer_over = PointerOver::Canvas;
             return None;
@@ -202,8 +200,9 @@ impl DriftWm {
             self.zoom(),
         )
         .0;
-        // Resize bands are rejected for the same reason as the canvas walk's
-        // below, so a pin drawn under another pin's band takes focus there.
+        // Invisible resize bands are rejected for the same reason as the canvas
+        // walk's below, so a pin drawn under another pin's band takes focus
+        // there, while a drawn border focuses its pin.
         if let Some(window) = self.pinned_topmost_under(screen_pos, |hit| {
             !matches!(hit, HitKind::Decoration(DecorationHit::ResizeBorder(_)))
         }) {
@@ -215,10 +214,11 @@ impl DriftWm {
             // A client's resize band is the invisible margin around *every* CSD
             // window, so accepting it would arm hover slightly outside every
             // window on screen. Reject so the walk continues underneath, where
-            // an overhanging margin lets the window below take focus. Written
-            // as a rejection because Body and Label must still be accepted;
-            // and client-only, because a stand-in's margin belongs to an
-            // opaque frame with nothing behind it to fall through to.
+            // an overhanging margin lets the window below take focus. A drawn
+            // border is visible, so it is accepted. Written as a rejection
+            // because Body and Label must still be accepted; and client-only,
+            // because a stand-in's margin belongs to an opaque frame with
+            // nothing behind it to fall through to.
             !(matches!(elem, StageWindow::Client(_))
                 && matches!(hit, HitKind::Decoration(DecorationHit::ResizeBorder(_))))
         });
@@ -919,7 +919,7 @@ impl DriftWm {
                 self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Pointer);
                 self.set_close_hovered_key(&key, true);
             }
-            Some((key, DecorationHit::ResizeBorder(edge))) => {
+            Some((key, DecorationHit::ResizeBorder(edge) | DecorationHit::Border(Some(edge)))) => {
                 self.cursor.decoration_cursor = true;
                 self.cursor.cursor_status =
                     CursorImageStatus::Named(crate::input::pointer::resize_cursor(edge));
@@ -931,7 +931,10 @@ impl DriftWm {
                 self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Pointer);
                 self.set_close_hovered_key(&key, false);
             }
-            Some((key, DecorationHit::TitleBar | DecorationHit::Body)) => {
+            Some((
+                key,
+                DecorationHit::TitleBar | DecorationHit::Body | DecorationHit::Border(None),
+            )) => {
                 self.cursor.decoration_cursor = true;
                 self.cursor.cursor_status = CursorImageStatus::default_named();
                 self.set_close_hovered_key(&key, false);

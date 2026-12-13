@@ -50,22 +50,14 @@ impl DriftWm {
             let screen_pos = canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0;
             self.pinned_window_under(screen_pos, pos).is_some()
                 || !matches!(self.pinned_decoration_under(screen_pos), PinnedChrome::Miss)
-                || (!self.config.resize_on_border
-                    && self.pinned_resize_margin_under(screen_pos).is_some())
         };
-        // SSD chrome and the CSD resize margin sit outside the surface bbox, so
-        // `element_under` misses them; count them as OnWindow so on-window bindings
-        // apply over the chrome, not just the client surface.
-        //
-        // `decoration_under` and `pinned_decoration_under` reach resize margins only
-        // while `resize_on_border` is on. With the option off what is left of a
-        // margin is the drawn border, inert, so both canvas and pinned windows need
-        // the membership arms here to keep it binding OnWindow.
+        // SSD chrome, the drawn border and the resize band sit outside the surface
+        // bbox, so `element_under` misses them; count them as OnWindow so on-window
+        // bindings apply over the chrome, not just the client surface.
         let over_window = over_pinned
             || self.element_under(pos).is_some()
             || self.canvas_layer_under(pos).is_some()
-            || self.decoration_under(pos).is_some()
-            || (!self.config.resize_on_border && self.resize_margin_under(pos));
+            || self.decoration_under(pos).is_some();
         if over_window {
             BindingContext::OnWindow
         } else {
@@ -130,7 +122,8 @@ impl DriftWm {
 
     /// The toplevel whose content is under `pos`, and so can claim a binding
     /// there. A hit on the compositor's own chrome (title bar, close button,
-    /// resize border) answers `None` — chrome is never `pass_mouse`'s to give.
+    /// drawn border, resize band) answers `None` — chrome is never
+    /// `pass_mouse`'s to give.
     ///
     /// Pinned windows are skipped by the ordinary canvas-space walk, so they
     /// get their own screen-space check first, ahead of the canvas window
@@ -148,11 +141,6 @@ impl DriftWm {
             match self.pinned_decoration_under(screen_pos) {
                 PinnedChrome::Hit(..) => return None,
                 PinnedChrome::Covered => return self.pinned_element_under(screen_pos),
-                // An inert margin is chrome too, and the canvas walk below
-                // would answer for the window drawn behind the pin.
-                PinnedChrome::Miss if self.pinned_resize_margin_under(screen_pos).is_some() => {
-                    return None;
-                }
                 PinnedChrome::Miss => {}
             }
         }
@@ -623,7 +611,10 @@ impl DriftWm {
                                 pointer.set_grab(self, grab, serial, Focus::Clear);
                                 return;
                             }
-                            DecorationHit::ResizeBorder(edge) if !immovable => {
+                            DecorationHit::ResizeBorder(edge)
+                            | DecorationHit::Border(Some(edge))
+                                if !immovable =>
+                            {
                                 self.swallowed_buttons.insert(button);
                                 self.raise_and_focus(&window, serial);
                                 // Edge-drag on the SSD border has no modifier
@@ -638,6 +629,17 @@ impl DriftWm {
                                     Some(edge),
                                     want_cluster,
                                 );
+                                return;
+                            }
+                            // The border press without the resize; a widget
+                            // takes focus without a raise, as on its content.
+                            DecorationHit::Border(None) if !immovable => {
+                                self.swallowed_buttons.insert(button);
+                                if is_widget {
+                                    self.set_window_focus(Some(FocusTarget(wl_surface)), serial);
+                                } else {
+                                    self.raise_and_focus(&window, serial);
+                                }
                                 return;
                             }
                             _ => {
@@ -933,7 +935,7 @@ impl DriftWm {
                     self.focus_and_raise_suspended(id);
                     self.start_suspended_move(pointer, &s, pos, button, serial, false);
                 }
-                DecorationHit::ResizeBorder(edge) => {
+                DecorationHit::ResizeBorder(edge) | DecorationHit::Border(Some(edge)) => {
                     self.focus_and_raise_suspended(id);
                     // A border drag has no modifier context, so it follows the
                     // config flag — same as a client's SSD-border resize.
@@ -948,7 +950,7 @@ impl DriftWm {
                         want_cluster,
                     );
                 }
-                DecorationHit::Body => {
+                DecorationHit::Body | DecorationHit::Border(None) => {
                     // The body is focus-only for every stand-in — the bar drags.
                     self.focus_and_raise_suspended(id);
                 }
@@ -1650,7 +1652,9 @@ impl DriftWm {
                     self.raise_and_focus(&window, serial);
                     self.start_pinned_move(pointer, &window, pos, button, serial);
                 }
-                DecorationHit::ResizeBorder(edge) if !immovable => {
+                DecorationHit::ResizeBorder(edge) | DecorationHit::Border(Some(edge))
+                    if !immovable =>
+                {
                     self.raise_and_focus(&window, serial);
                     self.start_compositor_resize_with_edge(
                         pointer,
@@ -1661,6 +1665,11 @@ impl DriftWm {
                         Some(edge),
                         false,
                     );
+                }
+                // The border press without the resize; a widget falls to the
+                // focus below, as on its content.
+                DecorationHit::Border(None) if !window.is_widget() => {
+                    self.raise_and_focus(&window, serial);
                 }
                 _ => {
                     if let Some(s) = window.wl_surface() {
