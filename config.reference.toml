@@ -556,7 +556,8 @@
 
 [mouse]
 # # Drag a window's edge or corner to resize it. false leaves resizing to
-# # bindings; on-window bindings still apply over the border either way.
+# # bindings and removes the invisible margin round a window: a press or
+# # drag beside it lands on the canvas. A drawn border stays the window's.
 # resize_on_border = true
 
 # # A border drag carries the window's snap cluster along, as

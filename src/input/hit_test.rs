@@ -326,8 +326,9 @@ impl DriftWm {
     /// `topmost_under` for screen-pinned windows, at an output-relative screen
     /// position. Per pin, content first — its whole surface tree, popups and
     /// subsurfaces included — then its chrome, the resize margin counted
-    /// whether or not `resize_on_border` lets it be dragged. A band `accept`
-    /// rejects falls through to the pins below.
+    /// whether or not `resize_on_border` lets it be dragged (with the option
+    /// off, only its drawn border). A band `accept` rejects falls through to
+    /// the pins below.
     pub(super) fn pinned_topmost_under(
         &self,
         screen_pos: Point<f64, Logical>,
@@ -762,9 +763,11 @@ impl DriftWm {
 
     /// The edge of `element`'s resize band that `pos` lands in, `element` at
     /// `loc`: the one answer hover, the cursor, the press, touch and the
-    /// binding context share. Ungated — the band is part of the element
-    /// whether or not `resize_on_border` lets it be dragged, so membership
-    /// asks here while the channels that drag it gate it.
+    /// binding context share. Membership asks here while the channels that
+    /// drag the band gate it on `resize_on_border`. With the option off the
+    /// band shrinks to the border drawn in it (`in_kept_band`), none at the
+    /// default `border_width = 0`, so beside a window lies whatever is drawn
+    /// there; what is left of the band stays the window's, inert.
     ///
     /// `RESIZE_BORDER_WIDTH` screen px wide at every zoom, `zoom` being that of
     /// the output `pos` was resolved on; a pin's walks are in screen space
@@ -773,7 +776,8 @@ impl DriftWm {
     /// our Tiled hint still gets one there, and one that kept them owns the
     /// inside. A neighbour may take part of it (`neighbour_takes`). Below
     /// `zoom_interact_min` a pick target's content takes no input, so its band
-    /// lies inside its frame instead and nothing outside the frame is its own.
+    /// lies inside its frame instead and nothing outside the frame is its own;
+    /// that inward band exists only to resize, so the option off removes it.
     fn resize_band_at(
         &self,
         element: &StageWindow,
@@ -790,14 +794,33 @@ impl DriftWm {
         if let Some(edge) = crate::decorations::resize_edge_at(pos, loc, size, bar, width) {
             let inward = pick && !element.is_widget();
             return (!inward
+                && (self.config.resize_on_border || self.in_kept_band(element, loc, pos, width))
                 && self.has_resize_band(element, size)
-                && !self.neighbour_takes(element, loc, pos, pick))
+                && !self.neighbour_takes(element, loc, pos, pick, width))
             .then_some(edge);
         }
-        let edge = pick
+        let edge = (pick && self.config.resize_on_border)
             .then(|| crate::decorations::inner_resize_edge_at(pos, loc, size, bar, width))
             .flatten()?;
         (!element.is_widget() && self.has_resize_band(element, size)).then_some(edge)
+    }
+
+    /// Whether `pos` lies in what `resize_on_border = false` leaves of the
+    /// outer band of `element` at `loc`: the border drawn in it. Capped at the
+    /// band (`width`), since a wider border reaches past the band with the
+    /// option on too. `resize_band_at` and `neighbour_takes` share this one
+    /// ring test, so whether a neighbour may take a point agrees with whether
+    /// its own band holds it, edge points included.
+    fn in_kept_band(
+        &self,
+        element: &StageWindow,
+        loc: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+        width: f64,
+    ) -> bool {
+        let (size, bar) = self.band_frame(element);
+        let kept = width.min(f64::from(self.element_border_width(element)));
+        crate::decorations::resize_edge_at(pos, loc, size, bar, kept).is_some()
     }
 
     /// `element`'s content size, and the height of the title bar we draw over
@@ -824,6 +847,8 @@ impl DriftWm {
     /// while its frame is empty (a window before its first buffer), nor as an
     /// immovable widget, which no hand resizes; otherwise every stand-in and
     /// every window in our frame does, a client-drawn one unless fullscreen.
+    /// With `resize_on_border` off only its drawn border is left of that band
+    /// (`in_kept_band`).
     fn has_resize_band(&self, element: &StageWindow, size: Size<i32, Logical>) -> bool {
         if size.is_empty() {
             return false;
@@ -841,16 +866,19 @@ impl DriftWm {
     /// keeps the z-order answer); it does when its frame covers `pos`, or when
     /// it has an outer band of its own and its frame is nearer `pos`, an exact
     /// tie going to the higher of the two, unless a frame beside it covers
-    /// `pos`: it takes only a point its own band would keep. So a band never
-    /// covers a neighbour's frame, in a shared gap each owns the half nearest
-    /// it, and every point has one owner. A pin lives in screen space and has
-    /// no neighbours on the canvas.
+    /// `pos`: it takes only a point its own band would keep, which with
+    /// `resize_on_border` off is a point its drawn border reaches. So a band
+    /// never covers a neighbour's frame, a point in a shared gap goes to the
+    /// nearest frame whose band reaches it, and no point has two owners. A pin
+    /// lives in screen space and has no neighbours on the canvas. `width` is
+    /// the full band's, as in `resize_band_at`.
     fn neighbour_takes(
         &self,
         owner: &StageWindow,
         loc: Point<f64, Logical>,
         pos: Point<f64, Logical>,
         pick: bool,
+        width: f64,
     ) -> bool {
         if self.stage.is_pinned(owner) {
             return false;
@@ -874,10 +902,11 @@ impl DriftWm {
                 continue;
             }
             let (size, bar) = self.band_frame(entry.window);
-            let other = crate::decorations::frame_rect(entry.position.to_f64(), size, bar);
-            others.push((entry.window, size, other, above_owner));
+            let origin = entry.position.to_f64();
+            let other = crate::decorations::frame_rect(origin, size, bar);
+            others.push((entry.window, size, other, above_owner, origin));
         }
-        others.iter().any(|&(element, size, other, above)| {
+        others.iter().any(|&(element, size, other, above, origin)| {
             if other.overlaps(frame) {
                 return false;
             }
@@ -890,7 +919,8 @@ impl DriftWm {
                 && !(pick && !element.is_widget())
                 && !others
                     .iter()
-                    .any(|&(_, _, third, _)| third.contains(pos) && !third.overlaps(other))
+                    .any(|&(_, _, third, ..)| third.contains(pos) && !third.overlaps(other))
+                && (self.config.resize_on_border || self.in_kept_band(element, origin, pos, width))
         })
     }
 
@@ -898,8 +928,9 @@ impl DriftWm {
     /// channels that report that margin — `decoration_hit_for` and
     /// `suspended_decoration_hit` — are gated on `resize_on_border` because they
     /// answer what the band *does*; `pointer_context` and `focus_cascade` ask
-    /// this instead so the band's membership and occlusion stay the window's either way.
-    /// Pinned windows check `pinned_resize_margin_under` in screen space.
+    /// this instead for its membership and occlusion, which with the option off
+    /// cover only a drawn border (`resize_band_at`). Pinned windows check
+    /// `pinned_resize_margin_under` in screen space.
     ///
     /// No occlusion pass: anything drawn over a margin is itself on-window, so
     /// the answer is the same whichever of the two the pointer is really over.
@@ -929,8 +960,9 @@ impl DriftWm {
     }
 
     /// The screen-pinned window whose resize margin covers `screen_pos`,
-    /// topmost first. Ungated on `resize_on_border` like `resize_margin_under`:
-    /// the band is the pin's whether or not it can be dragged.
+    /// topmost first. Membership, like `resize_margin_under`: the band is the
+    /// pin's whether or not it can be dragged, and with `resize_on_border` off
+    /// only its drawn border is left of it.
     pub(crate) fn pinned_resize_margin_under(
         &self,
         screen_pos: Point<f64, Logical>,

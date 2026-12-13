@@ -58,8 +58,9 @@ impl DriftWm {
         // apply over the chrome, not just the client surface.
         //
         // `decoration_under` and `pinned_decoration_under` reach resize margins only
-        // while `resize_on_border` is on, so with the option off both canvas and
-        // pinned windows need ungated arms here to keep inert margins binding OnWindow.
+        // while `resize_on_border` is on. With the option off what is left of a
+        // margin is the drawn border, inert, so both canvas and pinned windows need
+        // the membership arms here to keep it binding OnWindow.
         let over_window = over_pinned
             || self.element_under(pos).is_some()
             || self.canvas_layer_under(pos).is_some()

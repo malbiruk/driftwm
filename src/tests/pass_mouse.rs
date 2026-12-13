@@ -105,7 +105,8 @@ size = [400, 300]
 pass_mouse = ["alt+left"]
 "#;
 
-/// A pin with an inert margin, beside a canvas window that claims `alt+left`.
+/// A pin with the resize border off and no border drawn, beside a canvas
+/// window that claims `alt+left`.
 const PIN_BESIDE_CLAIM_NO_BORDER_RESIZE: &str = r#"
 [mouse]
 resize_on_border = false
@@ -114,6 +115,24 @@ resize_on_border = false
 app_id = "pin"
 pinned_to_screen = true
 size = [400, 300]
+
+[[window_rules]]
+app_id = "app"
+pass_mouse = ["alt+left"]
+"#;
+
+/// [`PIN_BESIDE_CLAIM_NO_BORDER_RESIZE`] with an 8 px border drawn round the
+/// pin: the inert ring the option leaves it. Its frame grows by the border on
+/// every side, so its content stays 400x300.
+const BORDERED_PIN_BESIDE_CLAIM_NO_BORDER_RESIZE: &str = r#"
+[mouse]
+resize_on_border = false
+
+[[window_rules]]
+app_id = "pin"
+pinned_to_screen = true
+size = [416, 316]
+border_width = 8
 
 [[window_rules]]
 app_id = "app"
@@ -549,12 +568,13 @@ fn an_unclaimed_press_on_a_pinned_window_drags_it() {
     );
 }
 
-/// With `resize_on_border` off a pin's margin is inert chrome: still the pin's,
-/// and never `pass_mouse`'s to give. A claiming window drawn behind the margin
-/// must not take the binding away from the pin.
+/// With `resize_on_border` off what is left of a pin's margin is its drawn
+/// border, inert chrome: still the pin's, and never `pass_mouse`'s to give. A
+/// claiming window drawn behind the border must not take the binding away from
+/// the pin.
 #[test]
-fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
-    let mut f = Fixture::with_config(config(PIN_BESIDE_CLAIM_NO_BORDER_RESIZE));
+fn a_claim_behind_a_pins_inert_border_leaves_the_binding_to_the_pin() {
+    let mut f = Fixture::with_config(config(BORDERED_PIN_BESIDE_CLAIM_NO_BORDER_RESIZE));
     f.add_output(1, (1920, 1080));
     let pin_id = f.add_client();
     map_window(&mut f, pin_id, "pin", (400, 300));
@@ -575,7 +595,7 @@ fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
         f.state()
             .element_under(margin)
             .is_some_and(|(w, _)| *w == app),
-        "precondition: the claiming window's content must sit behind the margin"
+        "precondition: the claiming window's content must sit behind the border"
     );
 
     aim_and_hold(&mut f, KEY_LEFTALT, margin);
@@ -585,7 +605,7 @@ fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
     assert_ne!(
         f.state().stage.pin_of(&pin).unwrap().screen_pos,
         site,
-        "alt+left on the pin's own margin is the pin's move binding"
+        "alt+left on the pin's own border is the pin's move binding"
     );
     assert_eq!(
         f.state().stage.position_of_i32(&app),
@@ -596,6 +616,55 @@ fn a_claim_behind_a_pins_inert_margin_leaves_the_binding_to_the_pin() {
         client_buttons(&mut f, app_id),
         Vec::new(),
         "the claiming window behind the pin never sees the press"
+    );
+}
+
+/// With the option off and no border drawn nothing of the pin is beside it, so
+/// the claiming window drawn there claims the press as on its own content.
+#[test]
+fn without_resize_on_border_a_claim_beside_a_borderless_pin_gets_the_press() {
+    let mut f = Fixture::with_config(config(PIN_BESIDE_CLAIM_NO_BORDER_RESIZE));
+    f.add_output(1, (1920, 1080));
+    let pin_id = f.add_client();
+    map_window(&mut f, pin_id, "pin", (400, 300));
+    let pin = window_by_app_id(&mut f, "pin").unwrap();
+    let site = f.state().stage.pin_of(&pin).unwrap().screen_pos;
+    let beside = to_canvas(
+        &mut f,
+        Point::from((site.x as f64 - 4.0, site.y as f64 + 150.0)),
+    );
+
+    let app_id = f.add_client();
+    map_window(&mut f, app_id, "app", (400, 300));
+    let app = window_by_app_id(&mut f, "app").unwrap();
+    let origin = Point::from((beside.x as i32 - 80, beside.y as i32 - 70));
+    f.state()
+        .map_window(StageWindow::Client(app.clone()), canvas_loc(origin), false);
+    assert!(
+        f.state()
+            .element_under(beside)
+            .is_some_and(|(w, _)| *w == app),
+        "precondition: the claiming window's content must be under the probe"
+    );
+
+    aim_and_hold(&mut f, KEY_LEFTALT, beside);
+    press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+    motion(&mut f, beside + Point::from((60.0, 40.0)));
+
+    assert_eq!(
+        client_buttons(&mut f, app_id),
+        vec![(BTN_LEFT, PRESSED)],
+        "the claiming window gets the press beside the pin"
+    );
+    assert_eq!(
+        f.state().stage.pin_of(&pin).unwrap().screen_pos,
+        site,
+        "the press is the app's, so the pin stays put"
+    );
+    assert_eq!(
+        f.state().stage.position_of_i32(&app),
+        Some(origin),
+        "the drag belongs to the app, so its window stays put"
     );
 }
 
