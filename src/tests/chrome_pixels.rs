@@ -2164,6 +2164,121 @@ fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_5x_output() {
     assert_rings_meet_their_shadows(1.5);
 }
 
+/// What 8-bit rounding can stray a channel from its colour times the px's
+/// coverage; the shadow under a fringe px adds 20 or more to its alpha.
+const ROUNDING_SLACK: f64 = 2.0;
+
+/// The px of `rgb` at a coverage under one half, the anti-aliased px of an
+/// edge whose centre lies outside it, each with whether anything is drawn
+/// under it: over the clear background, that makes it more opaque than its
+/// coverage.
+fn outer_fringe(frame: &RgbaImage, rgb: [u8; 3]) -> Vec<((u32, u32), bool)> {
+    let lit = (0..3).max_by_key(|&c| rgb[c]).unwrap();
+    frame
+        .enumerate_pixels()
+        .filter_map(|(x, y, p)| {
+            if p[lit] == 0 || 2 * u32::from(p[lit]) >= u32::from(rgb[lit]) {
+                return None;
+            }
+            let coverage = f64::from(p[lit]) / f64::from(rgb[lit]);
+            let of_the_edge = (0..3)
+                .all(|c| (f64::from(p[c]) - f64::from(rgb[c]) * coverage).abs() <= ROUNDING_SLACK);
+            of_the_edge.then(|| {
+                let covered = f64::from(p[3]) > coverage * 255.0 + ROUNDING_SLACK;
+                ((x, y), covered)
+            })
+        })
+        .collect()
+}
+
+/// Four client-decorated windows with rounded corners and a `border` px ring
+/// (none at 0), at whole positions on a `scale` output, seen at each of
+/// `zooms`: every px of the ring's edge, or of the content's without a ring,
+/// whose centre lies outside the corner's arc has the shadow under it, so no
+/// px between the frame and its shadow shows the background.
+fn assert_shadow_under_every_corner_fringe(scale: f64, border: i32, zooms: &[f64]) {
+    let _gl = gl::lock();
+    let toml = BASE.replace("border_width = 2", &format!("border_width = {border}"));
+    let size = (120, 90);
+    let at = |i: i32| (40 + 173 * i, 60 + 7 * i);
+    let Some(mut scene) = Scene::new(&toml, SEAM_OUTPUT, scale, |f| {
+        let id = f.add_client();
+        let t = texels(size, scale);
+        let pixels = bar_coloured(t.0, t.1);
+        for i in 0..4 {
+            let app_id = format!("w{i}");
+            super::map_window_shm(f, id, &app_id, size, t, &pixels);
+            let window = window_by_app_id(f, &app_id).unwrap();
+            f.state().map_window(window, at(i), false);
+        }
+    }) else {
+        return;
+    };
+    let edges: &[[u8; 3]] = if border > 0 {
+        &[FOCUSED_RGB, UNFOCUSED_RGB]
+    } else {
+        &[BAR_RGB]
+    };
+    for &zoom in zooms {
+        scene.view((0.0, 0.0), zoom);
+        let frame = scene.frame();
+        let fringe: Vec<_> = edges
+            .iter()
+            .flat_map(|&rgb| outer_fringe(&frame, rgb))
+            .collect();
+        let what = format!("{border} px of ring at zoom {zoom} on a {scale}x output");
+        assert!(
+            !fringe.is_empty(),
+            "test setup bug: the corners are anti-aliased with {what}"
+        );
+        let bare: Vec<_> = fringe
+            .iter()
+            .filter(|(_, covered)| !covered)
+            .map(|&(position, _)| position)
+            .collect();
+        assert!(
+            bare.is_empty(),
+            "{what}: {} of {} fringe px have no shadow under them, at {bare:?}",
+            bare.len(),
+            fringe.len()
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_rounded_window_without_a_ring_meets_its_shadow_round_its_corners_when_zoomed_on_a_1x_output() {
+    assert_shadow_under_every_corner_fringe(1.0, 0, &[0.75, 0.9, 1.1, 1.3, 1.5, 2.0]);
+}
+
+/// At 100%, so only the output's scale is fractional.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_rounded_window_without_a_ring_meets_its_shadow_round_its_corners_on_fractional_outputs() {
+    for scale in [1.25, 1.5, 1.75] {
+        assert_shadow_under_every_corner_fringe(scale, 0, &[1.0]);
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_rounded_ring_meets_its_shadow_round_its_corners_when_zoomed_on_a_1x_output() {
+    for border in [1, 2] {
+        assert_shadow_under_every_corner_fringe(1.0, border, &[0.75, 0.9, 1.1, 1.3, 1.5, 2.0]);
+    }
+}
+
+/// At 100%, so only the output's scale is fractional.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_rounded_ring_meets_its_shadow_round_its_corners_on_fractional_outputs() {
+    for scale in [1.25, 1.5, 1.75] {
+        for border in [1, 2] {
+            assert_shadow_under_every_corner_fringe(scale, border, &[1.0]);
+        }
+    }
+}
+
 /// Walking out from `centre` of bar-coloured content along its row and its
 /// column: on every side the content ends on the ring, and the ring is
 /// `stroke` px.

@@ -1,5 +1,5 @@
 // shadow.glsl — ERF-based analytical Gaussian shadow
-precision mediump float;
+precision highp float;
 varying vec2 v_coords;
 uniform float alpha;
 uniform vec2 size;        // element size in shader-logical units
