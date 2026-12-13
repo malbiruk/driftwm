@@ -448,6 +448,38 @@ fn without_resize_on_border_a_click_on_a_border_raises_and_focuses_its_window() 
 }
 
 #[test]
+fn without_resize_on_border_a_right_click_on_a_border_over_canvas_raises_and_focuses_its_window() {
+    let (mut f, _, target, _) = target_beside_other(ring_config(false, BORDER_4));
+    click(&mut f, &FakeDevice::mouse(), left_of_target(2.0), BTN_RIGHT);
+    assert_eq!(
+        (is_activated(&target), top_of_stage(&mut f)),
+        (true, Some(StageWindow::Client(target.clone())))
+    );
+}
+
+#[test]
+fn a_right_click_on_a_windows_content_raises_and_focuses_it_and_reaches_its_client() {
+    for on in [false, true] {
+        let (mut f, id, target, _) = target_beside_other(ring_config(on, BORDER_4));
+        click(&mut f, &FakeDevice::mouse(), pt(700.0, 550.0), BTN_RIGHT);
+        f.double_roundtrip(id);
+        assert_eq!(
+            (
+                is_activated(&target),
+                top_of_stage(&mut f),
+                f.client(id).state.pointer_buttons.clone()
+            ),
+            (
+                true,
+                Some(StageWindow::Client(target.clone())),
+                vec![(BTN_RIGHT, 1), (BTN_RIGHT, 0)]
+            ),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
+#[test]
 fn without_resize_on_border_a_click_on_a_border_sends_its_window_no_button() {
     let (mut f, id, ..) = target_beside_other(ring_config(false, BORDER_4));
     click(&mut f, &FakeDevice::mouse(), left_of_target(2.0), BTN_LEFT);
@@ -956,6 +988,28 @@ fn without_resize_on_border_a_click_on_a_movable_widgets_border_focuses_it_witho
     );
 }
 
+#[test]
+fn a_right_click_on_a_movable_widgets_border_focuses_it_without_a_raise() {
+    for on in [false, true] {
+        let mut f = fixture(ring_config(on, TWO_MOVABLE_WIDGETS_BORDER_4));
+        let (_, low) = window_at(&mut f, "low", (500, 400));
+        window_at(&mut f, "high", (1100, 400));
+        let (_, other) = window_at(&mut f, "other", (500, 800));
+        focus(&mut f, &other);
+        origin_view(&mut f);
+        let order: Vec<StageWindow> = f.state().stage.windows().cloned().collect();
+
+        click(&mut f, &FakeDevice::mouse(), pt(498.0, 550.0), BTN_RIGHT);
+
+        let after: Vec<StageWindow> = f.state().stage.windows().cloned().collect();
+        assert_eq!(
+            (keyboard_focus(&mut f), after),
+            (Some(server_surface(&low)), order),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
 const TWO_PINS_BORDER_4: &str = r#"
 [[window_rules]]
 app_id = "low"
@@ -1378,6 +1432,40 @@ fn hover_on_a_border_drawn_over_a_lower_neighbours_content_focuses_the_borders_w
     }
 }
 
+/// A `button` click at x = 497 in `neighbours` with `RIGHT_BORDER_10`,
+/// `right` on top: whether `right` and `left` end activated, whether `right`
+/// tops the stage, and the buttons `left` received.
+fn click_on_a_border_over_left(on: bool, button: u32) -> (bool, bool, bool, Vec<(u32, u32)>) {
+    let (mut f, (left_id, left), (_, right)) = neighbours(on, RIGHT_BORDER_10, false);
+    click(&mut f, &FakeDevice::mouse(), pt(497.0, 250.0), button);
+    f.double_roundtrip(left_id);
+    (
+        is_activated(&right),
+        is_activated(&left),
+        top_of_stage(&mut f) == Some(StageWindow::Client(right)),
+        f.client(left_id).state.pointer_buttons.clone(),
+    )
+}
+
+#[test]
+fn a_right_click_on_a_border_over_a_lower_neighbour_raises_and_focuses_the_borders_window() {
+    for on in [false, true] {
+        assert_eq!(
+            click_on_a_border_over_left(on, BTN_RIGHT),
+            (true, false, true, Vec::new()),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
+#[test]
+fn a_middle_click_on_a_border_over_a_lower_neighbour_raises_and_focuses_the_borders_window() {
+    assert_eq!(
+        click_on_a_border_over_left(false, BTN_MIDDLE),
+        (true, false, true, Vec::new())
+    );
+}
+
 const LEFT_MOVABLE_WIDGET_BORDER_10: &str =
     "[[window_rules]]\napp_id = \"left\"\nwidget = \"movable\"\nborder_width = 10\n";
 
@@ -1552,6 +1640,32 @@ fn an_action_binding_on_a_windows_title_bar_border_or_band_acts_on_that_window()
     );
 }
 
+/// x = 700 on `upper`'s title bar lies over `lower`'s content.
+#[test]
+fn a_right_click_on_a_title_bar_over_a_lower_window_raises_and_focuses_the_bars_window() {
+    for on in [false, true] {
+        let (mut f, lower, upper) = stacked_pair(ring_config(on, ""));
+        give_ssd(&mut f, &upper);
+        focus_in_place(&mut f, &lower);
+        let bar = f64::from(f.state().config.decorations.title_bar_height);
+        click(
+            &mut f,
+            &FakeDevice::mouse(),
+            pt(700.0, 400.0 - bar / 2.0),
+            BTN_RIGHT,
+        );
+        assert_eq!(
+            (
+                is_activated(&upper),
+                is_activated(&lower),
+                top_of_stage(&mut f)
+            ),
+            (true, false, Some(StageWindow::Client(upper.clone()))),
+            "resize_on_border = {on}"
+        );
+    }
+}
+
 /// The menu's window holds the keyboard throughout, so no focus change ends
 /// its grab: the press has to.
 #[test]
@@ -1571,6 +1685,30 @@ fn without_resize_on_border_a_press_on_a_windows_border_closes_the_menu_open_on_
     );
 
     click(&mut f, &FakeDevice::mouse(), left_of_target(2.0), BTN_LEFT);
+    f.double_roundtrip(id);
+
+    assert!(f.client(id).popup(&menu).popup_done);
+}
+
+/// Unlike the left press, this one reaches the menu's grab, with no client
+/// under the pointer, and the grab ends there.
+#[test]
+fn without_resize_on_border_a_right_press_on_a_windows_border_closes_the_menu_open_on_it() {
+    let mut f = fixture(ring_config(false, BORDER_4));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "target", (400, 300));
+    let target = window_by_app_id(&mut f, "target").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(target.clone()), (500, 400), false);
+    focus(&mut f, &target);
+    origin_view(&mut f);
+    let menu = open_grabbed_popup(&mut f, id, &surface, 1);
+    assert!(
+        f.state().popup_grab.is_some(),
+        "setup: the menu holds a grab"
+    );
+
+    click(&mut f, &FakeDevice::mouse(), left_of_target(2.0), BTN_RIGHT);
     f.double_roundtrip(id);
 
     assert!(f.client(id).popup(&menu).popup_done);

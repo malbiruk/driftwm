@@ -949,20 +949,22 @@ impl DriftWm {
             let other = crate::decorations::frame_rect(origin, size, bar);
             others.push((entry.window, size, other, above_owner, origin));
         }
-        // Asked only on a border, so the default config looks up no rule here.
-        let owner_is_widget = on_border && owner.is_widget();
         others.iter().any(|&(element, size, other, above, origin)| {
             if other.overlaps(frame) {
                 return false;
             }
             let drawn_here = other.contains(pos) || self.border_holds(element, origin, pos, pick);
             if on_border {
-                return drawn_here
-                    && if element.is_widget() == owner_is_widget {
+                // Asked only where a neighbour is drawn on a border, so the
+                // default config looks up no rule here.
+                return drawn_here && {
+                    let owner_is_widget = owner.is_widget();
+                    if element.is_widget() == owner_is_widget {
                         above
                     } else {
                         owner_is_widget
-                    };
+                    }
+                };
             }
             if drawn_here {
                 return true;

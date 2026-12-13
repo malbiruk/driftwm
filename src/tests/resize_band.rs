@@ -2,7 +2,7 @@
 //! outside a window's frame, and split with a neighbour across a shared gap
 //! so it never covers that neighbour's frame.
 
-use driftwm::config::BTN_LEFT;
+use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 use smithay::desktop::Window;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
@@ -11,8 +11,8 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use crate::state::StageWindow;
 
 use super::input_backend::{
-    FakeDevice, pointer_relative_motion, pointer_to, pointer_to_screen, press, release, touch_down,
-    touch_down_screen_from, touch_up, touch_up_from,
+    FakeDevice, click, pointer_relative_motion, pointer_to, pointer_to_screen, press, release,
+    touch_down, touch_down_screen_from, touch_up, touch_up_from,
 };
 use super::{Fixture, config, give_ssd, is_activated, map_window, resizing_edge, window_by_app_id};
 
@@ -332,6 +332,29 @@ fn a_band_over_a_window_it_is_stacked_on_still_resizes() {
     press(&mut f, &FakeDevice::mouse(), BTN_LEFT);
     assert_eq!(resizing_edge(&above), Some(ResizeEdge::Left));
     release(&mut f, &FakeDevice::mouse(), BTN_LEFT);
+}
+
+#[test]
+fn a_right_click_on_a_band_over_a_window_it_is_stacked_on_raises_and_focuses_the_bands_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let below = window_at(&mut f, "below", (0, 0));
+    let above = window_at(&mut f, "above", (200, 100));
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&below, serial);
+    f.state().raise_window(&above, false);
+    view(&mut f, (-100.0, -100.0), 1.0);
+
+    click(&mut f, &FakeDevice::mouse(), pt(196.0, 200.0), BTN_RIGHT);
+
+    assert_eq!(
+        (
+            is_activated(&above),
+            is_activated(&below),
+            f.state().stage.windows().last().cloned()
+        ),
+        (true, false, Some(StageWindow::Client(above.clone())))
+    );
 }
 
 #[test]

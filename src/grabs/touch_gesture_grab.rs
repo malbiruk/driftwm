@@ -476,8 +476,9 @@ impl TouchGestureGrab {
         // landing on another touchscreen, between the finger's down and up
         // would break that.
         //
-        // A drawn border is its window's whatever lies under it, so it comes
-        // before the content beneath; an invisible band does not.
+        // A canvas window's drawn border is its window's whatever lies under
+        // it, so it comes before the content beneath; its invisible band does
+        // not.
         let under = data
             .pinned_owner_under(focus_at)
             .or_else(|| match data.decoration_under(canvas) {

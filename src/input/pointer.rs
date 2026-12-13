@@ -684,10 +684,12 @@ impl DriftWm {
                 }
             }
 
-            // Hardcoded fallbacks: click-to-focus, empty-canvas-pan
-            let element_under = self.element_under(pos).map(|(w, _)| w.clone());
+            // Hardcoded fallbacks: click-to-focus, empty-canvas-pan. Chrome
+            // counts as its window's, so a press on a title bar, border or
+            // band focuses that window, not whatever lies beneath it.
+            let window_under = self.topmost_client_under(pos);
 
-            if let Some(ref window) = element_under {
+            if let Some(ref window) = window_under {
                 let is_widget = window
                     .wl_surface()
                     .and_then(|s| config::applied_rule(&s))
