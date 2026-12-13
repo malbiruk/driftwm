@@ -672,3 +672,43 @@ fn the_parallax_example_slides_one_picture_across_the_canvas() {
     assert!(panned == still, "no canvas: the picture stays put");
     teardown(f, &[&output]);
 }
+
+/// The shipped parallax wallpaper follows the zoom a little: with the view's
+/// centre on the canvas's left edge the picture's left edge is at the screen's
+/// left edge, so where its red half ends on screen measures the picture's size.
+/// The 64 x 32 picture is drawn 1.3 times the covering size, 520 px wide on
+/// the 320 x 200 screen at zoom 1, so red ends at 260; zoomed out to half it is
+/// 1.3 * 0.5^0.2 times, 453 px wide, and red ends at 226.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_parallax_example_is_drawn_smaller_zoomed_out() {
+    let _gl = gl::lock();
+    let temp = TempDir::new();
+    let image = write_image(temp.path(), "halves.png", (64, 32), |x, _| {
+        if x < 32 { [255, 0, 0] } else { [0, 0, 255] }
+    });
+    let background = format!(
+        "type = \"shader\"\npath = \"{PARALLAX}\"\ntexture = \"{}\"\n",
+        image.display()
+    );
+    let Some((mut f, output)) = scene(&background, &canvas("[2000, 400]")) else {
+        return;
+    };
+    let mut red_ends_at = |zoom: f64| {
+        let (w, h) = (f64::from(OUTPUT.0) / zoom, f64::from(OUTPUT.1) / zoom);
+        park_view(&mut f, Point::from((-1000.0 - w / 2.0, -h / 2.0)), zoom);
+        f.state().update_output_from_camera();
+        let img = draw(&mut f, &output).0;
+        (0..img.width())
+            .find(|&x| is_blue(*img.get_pixel(x, img.height() / 2)))
+            .expect("the blue half is on screen") as i32
+    };
+    let at_full = red_ends_at(1.0);
+    let at_half = red_ends_at(0.5);
+    assert!((at_full - 260).abs() <= 2, "zoom 1 draws red to {at_full}");
+    assert!(
+        (at_half - 226).abs() <= 2,
+        "zoom 0.5 draws red to {at_half}"
+    );
+    teardown(f, &[&output]);
+}

@@ -21,9 +21,11 @@
 // and the viewport's pixel sizes — texture shaders get no built-in `size`, and
 // GLSL ES 1.0 has no textureSize(). Zoom is applied externally, so we work in
 // canvas space: u_output_size is the viewport in canvas pixels at the current
-// zoom, and sizing the picture from it keeps the picture the same size on
-// screen at every zoom. u_canvas_rect is the canvas as left, top, width and
-// height in canvas pixels, all zero when there is no canvas size.
+// zoom, and sizing the picture from it alone would keep the picture the same
+// size on screen at every zoom, so zooming out would look like the picture
+// zooming in. u_zoom lets the picture follow the zoom a little instead, like a
+// layer far behind the windows. u_canvas_rect is the canvas as left, top, width
+// and height in canvas pixels, all zero when there is no canvas size.
 
 precision highp float;
 
@@ -34,20 +36,35 @@ uniform vec2 u_camera;         // Canvas position of the viewport's top-left cor
 uniform vec2 u_output_size;    // Viewport size in canvas pixels
 uniform vec2 u_texture_size;   // Image size in pixels
 uniform vec4 u_canvas_rect;    // The canvas: left, top, width, height
+uniform float u_zoom;          // Zoom level, 1.0 = 100%
 
-// How much larger than the screen the picture is drawn. The extra is what it
-// slides through on the way across the canvas: at 1.3 the screen spans at most
-// 77% of the picture's width and of its height. 1.0 fills the screen exactly
-// and slides only along the axis where the image's shape leaves some over.
+// How much larger than the screen the picture is drawn at 100% zoom. The extra
+// is what it slides through on the way across the canvas: at 1.3 the screen
+// spans at most 77% of the picture's width and of its height. 1.0 fills the
+// screen exactly and slides only along the axis where the image's shape leaves
+// some over. Zooming out shrinks this, see DEPTH.
 const float ROOM = 1.3;
+
+// How strongly the picture follows the zoom. At 0.2 it shrinks about 13% on
+// screen for every halving of the zoom (2^-0.2 = 0.87) and grows the same way
+// zooming in. 0.0 keeps it the same size on screen at every zoom; higher values
+// follow the zoom more, the way a layer nearer the windows would.
+const float DEPTH = 0.2;
+
+// The least the picture is ever enlarged. Zoomed far out, following the zoom
+// would bring it under the screen's size and leave part of the screen bare;
+// this keeps it covering the screen with a little left to slide through.
+const float MIN_ROOM = 1.05;
 
 void main() {
     vec2 view = u_output_size;
 
     // Scale the image to cover the viewport (cropping, never stretching), then
-    // ROOM times larger. Measured in canvas pixels, like the viewport.
+    // larger by ROOM, which follows the zoom by DEPTH. Measured in canvas
+    // pixels, like the viewport.
+    float room = max(ROOM * pow(u_zoom, DEPTH), MIN_ROOM);
     vec2 picture = u_texture_size
-        * max(view.x / u_texture_size.x, view.y / u_texture_size.y) * ROOM;
+        * max(view.x / u_texture_size.x, view.y / u_texture_size.y) * room;
 
     // How far across the canvas the view's center has come, per axis: 0 on the
     // canvas's left (top) edge, 1 on its right (bottom) edge. Panning and
