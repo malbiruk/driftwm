@@ -679,31 +679,6 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         );
     }
 
-    // smithay keys the cross-GPU staging buffer by the (render, target) device
-    // pair alone (`GpuManager::dmabuf_cache`), so every output scanning out on
-    // the same secondary GPU composites through one buffer. A frame's copy is
-    // fenced only against its own render; nothing keeps the next frame from
-    // drawing into that buffer while the previous copy still reads it. With
-    // one output the copy has a whole refresh to finish; with two the second
-    // frame overwrites the first's staging and the first monitor can show the
-    // second's frame. Force the CPU fence wait only where the buffer is shared.
-    let mut outputs_per_render_node: HashMap<DrmNode, usize> = HashMap::new();
-    for device in &devices {
-        let dev = device.0.borrow();
-        if let Some(gfx) = dev.gfx.as_ref() {
-            *outputs_per_render_node.entry(gfx.render_node).or_default() += dev.surfaces.len();
-        }
-    }
-    let primary_render_node = match data.backend.as_ref() {
-        Some(Backend::Udev(udev)) => Some(udev.primary_render_node),
-        _ => None,
-    };
-    let shared_staging: HashSet<DrmNode> = outputs_per_render_node
-        .into_iter()
-        .filter(|(node, count)| *count > 1 && Some(*node) != primary_render_node)
-        .map(|(node, _)| node)
-        .collect();
-
     // 5. Render outputs that need it, per device.
     for device in &devices {
         let mut dev = device.0.borrow_mut();
@@ -727,6 +702,7 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
             continue;
         };
         let (kms_node, render_node) = (*kms_node, *render_node);
+        let own_outputs = surfaces.len();
         for (&crtc, surface) in surfaces.iter_mut() {
             let key: CrtcKey = (kms_node, crtc);
             if data.dpms_off_outputs.contains(&surface.output) {
@@ -761,13 +737,9 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
                 && !data.frames_pending.contains(&key)
                 && !data.estimated_vblank_timers.contains_key(&key)
             {
-                render_frame(
-                    data,
-                    surface,
-                    key,
-                    render_node,
-                    shared_staging.contains(&render_node),
-                );
+                let shared_staging =
+                    shares_staging_buffer(data, kms_node, render_node, own_outputs);
+                render_frame(data, surface, key, render_node, shared_staging);
             }
         }
     }
@@ -1297,7 +1269,17 @@ pub fn init_udev(
                                 *rescan_on_resume = true;
                                 data.redraws_needed.insert(surface.output.clone());
                             } else if let Some(render_node) = render_node {
-                                render_frame(data, surface, (kms_node, crtc), render_node, cross_gpu_frame(data, render_node));
+                                // The connector rescan after this loop can light another
+                                // output on the same GPU before this frame's copy is done,
+                                // so it waits whatever the count.
+                                let cross_gpu = cross_gpu_frame(data, render_node);
+                                render_frame(
+                                    data,
+                                    surface,
+                                    (kms_node, crtc),
+                                    render_node,
+                                    cross_gpu,
+                                );
                             }
                         }
                         // After the loop: a new surface's first commit has to follow the
@@ -1665,6 +1647,7 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
                 match event {
                     DrmEvent::VBlank(crtc) => {
                         let key: CrtcKey = (kms_node, crtc);
+                        let own_outputs = dev.surfaces.len();
                         let Some(surface) = dev.surfaces.get_mut(&crtc) else {
                             return;
                         };
@@ -1694,12 +1677,14 @@ fn attach_gpu(data: &mut DriftWm, gpu: OpenedGpu) {
                         if data.dpms_off_outputs.contains(&surface.output) {
                             data.redraws_needed.remove(&surface.output);
                         } else if data.redraws_needed.contains(&surface.output) {
+                            let shared_staging =
+                                shares_staging_buffer(data, kms_node, render_node, own_outputs);
                             render_frame(
                                 data,
                                 surface,
                                 (kms_node, crtc),
                                 render_node,
-                                cross_gpu_frame(data, render_node),
+                                shared_staging,
                             );
                         }
                     }
@@ -1873,14 +1858,11 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                         let new_output = surfaces[&crtc].output.clone();
                         data.output_connected(&new_output, saved);
                         data.active_outputs.insert(new_output);
+                        let own_outputs = surfaces.len();
                         let surface = surfaces.get_mut(&crtc).unwrap();
-                        render_frame(
-                            data,
-                            surface,
-                            (kms_node, crtc),
-                            render_node,
-                            cross_gpu_frame(data, render_node),
-                        );
+                        let shared_staging =
+                            shares_staging_buffer(data, kms_node, render_node, own_outputs);
+                        render_frame(data, surface, (kms_node, crtc), render_node, shared_staging);
                         *scan_retries = 0;
                     } else {
                         retry = true;
@@ -2910,10 +2892,41 @@ fn cross_gpu_frame(data: &DriftWm, render_node: DrmNode) -> bool {
     )
 }
 
+/// Whether another output may draw through the staging buffer this frame's
+/// PRIME copy reads. The buffer is cached per (render node, target node) pair
+/// and nothing orders the next draw after the previous copy's read, so every
+/// output on the node counts whatever its size or state: over-counting only adds
+/// a wait. A lone output is exempt: its next frame follows its own flip, which
+/// waits for the copy's fence. `own_outputs` is the caller's device's surface
+/// count, passed in because that device is already borrowed.
+fn shares_staging_buffer(
+    data: &DriftWm,
+    kms_node: DrmNode,
+    render_node: DrmNode,
+    own_outputs: usize,
+) -> bool {
+    if !cross_gpu_frame(data, render_node) {
+        return false;
+    }
+    let others: usize = data
+        .udev_devices
+        .iter()
+        .filter(|(node, _)| **node != kms_node)
+        .map(|(_, device)| {
+            let dev = device.0.borrow();
+            match dev.gfx.as_ref() {
+                Some(gfx) if gfx.render_node == render_node => dev.surfaces.len(),
+                _ => 0,
+            }
+        })
+        .sum();
+    own_outputs + others > 1
+}
+
 /// Render a single frame and queue it to the DRM compositor. `render_node` is
 /// the owning device's render node, deciding same-GPU vs cross-GPU rendering.
-/// `shared_staging` says another output scans out on that node, so the frame's
-/// PRIME copy shares smithay's staging buffer and must be waited for.
+/// `shared_staging` (see `shares_staging_buffer`) says the frame's PRIME copy
+/// shares smithay's staging buffer and must be waited for.
 fn render_frame(
     data: &mut DriftWm,
     surface: &mut SurfaceData,

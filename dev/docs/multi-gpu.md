@@ -34,17 +34,21 @@ fallback).
 
 smithay keys the intermediate copy buffer by the device pair alone
 (`GpuManager::dmabuf_cache: HashMap<(DrmNode, DrmNode), …>`); the output is not
-part of the key. Every output scanning out on the same secondary GPU therefore
-composites through one buffer, and `finish()` fences its copy only against the
-render that produced it: nothing orders the *next* frame's render into that
-buffer after the previous copy finished reading it. With one output on the node
-the copy has a whole refresh to complete; with two (two monitors on one dGPU,
-a dock) the second frame can overwrite the staging while the first copy still
-reads it, and the first monitor shows the second's frame.
+part of the key. Outputs of the same mode size and format on one secondary GPU
+therefore composite through one buffer (a different size or format makes smithay
+re-allocate it for each frame instead), and `finish()` fences its copy only
+against the render that produced it: nothing orders the *next* frame's render
+into that buffer after the previous copy finished reading it. With one output on
+the node the next frame is drawn only after its own flip, and the flip waits for
+the copy's fence; with two (two monitors on one dGPU, a dock) the second frame
+can overwrite the staging while the first copy still reads it, and the first
+monitor shows the second's frame.
 
-The render loop therefore forces the CPU fence wait for a cross-GPU frame whose
-target render node has more than one output (`shared_staging` in
-`render_if_needed`). That is the same wait
+Every render path therefore forces the CPU fence wait for a cross-GPU frame
+whose target render node drives more than one output
+(`shares_staging_buffer`); the frame drawn on return to the session waits
+whatever the count, because the connector rescan that follows can add an output
+to the same GPU. That is the same wait
 `[backend] wait_for_frame_completion` forces everywhere; it is enabled
 implicitly only where the shared buffer makes it load-bearing, so a single
 external monitor keeps the asynchronous pipeline.
