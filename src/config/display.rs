@@ -103,6 +103,21 @@ impl fmt::Display for Action {
     }
 }
 
+impl fmt::Display for AdaptivePanType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AdaptivePanType::Center => "center",
+            AdaptivePanType::Focus => "focus",
+        })
+    }
+}
+
+impl fmt::Display for AdaptivePanAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "adaptive-pan {} {}", self.pan_type, self.threshold_ms)
+    }
+}
+
 impl fmt::Display for MouseAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -114,6 +129,7 @@ impl fmt::Display for MouseAction {
             MouseAction::Zoom => f.write_str("zoom"),
             MouseAction::CenterNearest => f.write_str("center-nearest"),
             MouseAction::FocusNearest => f.write_str("focus-nearest"),
+            MouseAction::AdaptivePan(action) => action.fmt(f),
             MouseAction::Action(action) => action.fmt(f),
         }
     }
@@ -203,14 +219,15 @@ impl fmt::Display for GestureBinding {
 
 impl fmt::Display for ContinuousAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            ContinuousAction::PanViewport => "pan-viewport",
-            ContinuousAction::Zoom => "zoom",
-            ContinuousAction::MoveWindow => "move-window",
-            ContinuousAction::MoveSnappedWindows => "move-snapped-windows",
-            ContinuousAction::ResizeWindow => "resize-window",
-            ContinuousAction::ResizeWindowSnapped => "resize-window-snapped",
-        })
+        match self {
+            ContinuousAction::PanViewport => f.write_str("pan-viewport"),
+            ContinuousAction::Zoom => f.write_str("zoom"),
+            ContinuousAction::MoveWindow => f.write_str("move-window"),
+            ContinuousAction::MoveSnappedWindows => f.write_str("move-snapped-windows"),
+            ContinuousAction::ResizeWindow => f.write_str("resize-window"),
+            ContinuousAction::ResizeWindowSnapped => f.write_str("resize-window-snapped"),
+            ContinuousAction::AdaptivePan(action) => action.fmt(f),
+        }
     }
 }
 

@@ -241,6 +241,10 @@ pub enum BindingDrag {
         from_empty_canvas: bool,
     },
     Navigate(fn(Direction) -> Action),
+    AdaptivePan {
+        from_empty_canvas: bool,
+        action: driftwm::config::AdaptivePanAction,
+    },
     /// A drag pressed over the fullscreen `window`: its target is found at the
     /// press point once the output has left fullscreen. `window` is not that
     /// target, only what the press was on: closed or suspended during the
@@ -258,7 +262,7 @@ impl BindingDrag {
             | Self::Resize { window, .. }
             | Self::PinnedMove(window)
             | Self::Unresolved { window, .. } => Some(window),
-            Self::Pan { .. } | Self::Navigate(_) => None,
+            Self::Pan { .. } | Self::Navigate(_) | Self::AdaptivePan { .. } => None,
         }
     }
 }

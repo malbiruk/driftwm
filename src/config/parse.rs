@@ -327,6 +327,10 @@ pub fn parse_mouse_action(s: &str) -> Result<MouseAction, String> {
         "center-nearest" => Ok(MouseAction::CenterNearest),
         "focus-nearest" => Ok(MouseAction::FocusNearest),
         other => {
+            // Try adaptive-pan parsing first
+            if let Ok(action) = parse_adaptive_pan_action(other) {
+                return Ok(MouseAction::AdaptivePan(action));
+            }
             let action = parse_action(other)?;
             Ok(MouseAction::Action(action))
         }
@@ -423,6 +427,26 @@ pub fn parse_gesture_trigger(s: &str) -> Result<GestureTrigger, String> {
     }
 }
 
+/// Parse an adaptive-pan action string like "adaptive-pan center 500".
+pub fn parse_adaptive_pan_action(s: &str) -> Result<AdaptivePanAction, String> {
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() != 3 || parts[0] != "adaptive-pan" {
+        return Err("expected 'adaptive-pan <center|focus> <ms>'".to_string());
+    }
+    let pan_type = match parts[1] {
+        "center" => AdaptivePanType::Center,
+        "focus" => AdaptivePanType::Focus,
+        _ => return Err("expected 'center' or 'focus'".to_string()),
+    };
+    let threshold_ms = parts[2]
+        .parse::<u32>()
+        .map_err(|_| "threshold must be a number (ms)".to_string())?;
+    Ok(AdaptivePanAction {
+        pan_type,
+        threshold_ms,
+    })
+}
+
 /// Check if an action string names a continuous action.
 fn parse_continuous_action(s: &str) -> Option<ContinuousAction> {
     match s {
@@ -432,7 +456,13 @@ fn parse_continuous_action(s: &str) -> Option<ContinuousAction> {
         "move-snapped-windows" => Some(ContinuousAction::MoveSnappedWindows),
         "resize-window" => Some(ContinuousAction::ResizeWindow),
         "resize-window-snapped" => Some(ContinuousAction::ResizeWindowSnapped),
-        _ => None,
+        _ => {
+            // Try adaptive-pan parsing
+            if let Ok(action) = parse_adaptive_pan_action(s) {
+                return Some(ContinuousAction::AdaptivePan(action));
+            }
+            None
+        }
     }
 }
 

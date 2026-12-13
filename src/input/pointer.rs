@@ -18,14 +18,14 @@ use smithay::wayland::seat::WaylandFocus;
 use std::rc::Rc;
 
 use crate::decorations::DecorationHit;
-use crate::grabs::{MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
+use crate::grabs::{AdaptivePanGrab, MoveGrab, NavigateGrab, PanGrab, PanGrabState, ResizeGrab};
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
     PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
 use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
-use driftwm::config::{self, Action, BindingContext, Direction, MouseAction};
+use driftwm::config::{self, Action, AdaptivePanAction, BindingContext, Direction, MouseAction};
 use driftwm::window_ext::WindowExt;
 use smithay::reexports::wayland_server::Resource;
 
@@ -818,6 +818,7 @@ impl DriftWm {
                 matches!(
                     b,
                     MouseAction::PanViewport
+                        | MouseAction::AdaptivePan(_)
                         | MouseAction::CenterNearest
                         | MouseAction::FocusNearest
                         | MouseAction::Action(_)
@@ -844,6 +845,10 @@ impl DriftWm {
             },
             Some(MouseAction::CenterNearest) => BindingDrag::Navigate(Action::CenterNearest),
             Some(MouseAction::FocusNearest) => BindingDrag::Navigate(Action::FocusNearest),
+            Some(MouseAction::AdaptivePan(action)) => BindingDrag::AdaptivePan {
+                from_empty_canvas: false,
+                action,
+            },
             Some(MouseAction::Action(action)) => {
                 // No grab is left to take the release.
                 self.swallowed_buttons.insert(button);
@@ -1150,6 +1155,12 @@ impl DriftWm {
                 return Some(BindingDrag::Navigate(Action::CenterNearest));
             }
             MouseAction::FocusNearest => return Some(BindingDrag::Navigate(Action::FocusNearest)),
+            MouseAction::AdaptivePan(action) => {
+                return Some(BindingDrag::AdaptivePan {
+                    from_empty_canvas: context == BindingContext::OnCanvas,
+                    action: action.clone(),
+                });
+            }
             MouseAction::Action(_) | MouseAction::Zoom => return None,
         };
         // The walk below skips pins and would take the canvas window drawn
@@ -1268,6 +1279,17 @@ impl DriftWm {
             BindingDrag::Navigate(action) => {
                 self.start_navigate_grab(pointer, pos, button, serial, action)
             }
+            BindingDrag::AdaptivePan {
+                from_empty_canvas,
+                action,
+            } => self.start_adaptive_pan_grab(
+                pointer,
+                pos,
+                button,
+                serial,
+                from_empty_canvas,
+                action,
+            ),
             // OnWindow, as the fullscreen press looked its binding up: a pan
             // from there is never from empty canvas.
             BindingDrag::Unresolved { action, .. } => {
@@ -1610,7 +1632,8 @@ impl DriftWm {
         if let Some(
             action @ (MouseAction::PanViewport
             | MouseAction::CenterNearest
-            | MouseAction::FocusNearest),
+            | MouseAction::FocusNearest
+            | MouseAction::AdaptivePan(_)),
         ) = &binding
             && let Some(drag) = self.binding_drag_at(action, pos, BindingContext::OnWindow)
         {
@@ -2321,16 +2344,18 @@ impl DriftWm {
                 button,
                 location: canvas_pos,
             },
-            last_screen_pos: screen_pos,
-            start_screen_pos: screen_pos,
-            from_empty_canvas,
-            dragged: false,
-            output,
-            last_clamped_location: canvas_pos,
+            pan: PanGrabState {
+                last_screen_pos: screen_pos,
+                start_screen_pos: screen_pos,
+                from_empty_canvas,
+                dragged: false,
+                output,
+                last_clamped_location: canvas_pos,
+            },
         };
         // The grab ignores the warps a flight sends it, so a
         // flight left running would fly on under the hand.
-        self.cancel_animations_on(&grab.output);
+        self.cancel_animations_on(&grab.pan.output);
         pointer.set_grab(self, grab, serial, Focus::Clear);
         // After the install, since a pan grab it replaces clears the flag on
         // its way out.
@@ -2356,6 +2381,46 @@ impl DriftWm {
             location: canvas_pos,
         };
         let grab = NavigateGrab::new(start_data, screen_pos, output, action);
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+        true
+    }
+
+    /// Start an AdaptivePanGrab for click-drag viewport panning with adaptive behavior.
+    fn start_adaptive_pan_grab(
+        &mut self,
+        pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
+        canvas_pos: Point<f64, smithay::utils::Logical>,
+        button: u32,
+        serial: Serial,
+        from_empty_canvas: bool,
+        action: AdaptivePanAction,
+    ) -> bool {
+        self.set_panning(true);
+        let Some(output) = self.active_output() else {
+            return false;
+        };
+        let screen_pos = canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
+        let grab = AdaptivePanGrab {
+            start_data: GrabStartData {
+                focus: None,
+                button,
+                location: canvas_pos,
+            },
+            pan: PanGrabState {
+                last_screen_pos: screen_pos,
+                start_screen_pos: screen_pos,
+                from_empty_canvas,
+                dragged: false,
+                output,
+                last_clamped_location: canvas_pos,
+            },
+            start_time: std::time::Instant::now(),
+            cumulative: Point::from((0.0, 0.0)),
+            action,
+        };
+        // The grab ignores the warps a flight sends it, so a
+        // flight left running would fly on under the hand.
+        self.cancel_animations_on(&grab.pan.output);
         pointer.set_grab(self, grab, serial, Focus::Clear);
         true
     }
