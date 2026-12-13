@@ -17,7 +17,7 @@ pytestmark = pytest.mark.config({"zoom": {"max": 4}})
 
 APP_ID = "rig-sharp"
 X11_APP_ID = "rig-sharp-x11"
-# libwayland stamps each debug line with the local time of day.
+# libwayland stamps each debug line with the UTC time of day.
 STAMP = re.compile(r"^\[(\d\d):(\d\d):(\d\d\.\d+)\]")
 SCALE = re.compile(r"wp_fractional_scale_v1#\d+\.preferred_scale\((\d+)\)$")
 BUFFER = re.compile(r"create_buffer\(new id wl_buffer#\d+, \d+, (\d+), (\d+), ")
@@ -43,10 +43,10 @@ DAY = 86400
 
 
 def day_minus_monotonic(rig):
-    """The guest's local time of day minus its CLOCK_MONOTONIC, which a trace
+    """The guest's UTC time of day minus its CLOCK_MONOTONIC, which a trace
     is stamped with, read back to back."""
     out = rig.sh("python3 -c 'import time; t, m = time.time(), time.monotonic(); "
-                 "d = time.localtime(t); "
+                 "d = time.gmtime(t); "
                  "print(d.tm_hour * 3600 + d.tm_min * 60 + d.tm_sec + t % 1 - m)'")
     return float(out.split()[-1])
 
