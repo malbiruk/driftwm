@@ -2165,8 +2165,13 @@ fn a_thin_ring_meets_its_shadow_on_every_side_on_a_1_5x_output() {
 }
 
 /// What 8-bit rounding can stray a channel from its colour times the px's
-/// coverage; the shadow under a fringe px adds 20 or more to its alpha.
+/// coverage.
 const ROUNDING_SLACK: f64 = 2.0;
+
+/// How far a bare fringe px's alpha may stray above its coverage (rounding
+/// gives under 2) before it counts as having a shadow under it (which adds 20
+/// or more).
+const SHADOW_MARGIN: f64 = 8.0;
 
 /// The px of `rgb` at a coverage under one half, the anti-aliased px of an
 /// edge whose centre lies outside it, each with whether anything is drawn
@@ -2184,7 +2189,7 @@ fn outer_fringe(frame: &RgbaImage, rgb: [u8; 3]) -> Vec<((u32, u32), bool)> {
             let of_the_edge = (0..3)
                 .all(|c| (f64::from(p[c]) - f64::from(rgb[c]) * coverage).abs() <= ROUNDING_SLACK);
             of_the_edge.then(|| {
-                let covered = f64::from(p[3]) > coverage * 255.0 + ROUNDING_SLACK;
+                let covered = f64::from(p[3]) > coverage * 255.0 + SHADOW_MARGIN;
                 ((x, y), covered)
             })
         })
@@ -2194,8 +2199,8 @@ fn outer_fringe(frame: &RgbaImage, rgb: [u8; 3]) -> Vec<((u32, u32), bool)> {
 /// Four client-decorated windows with rounded corners and a `border` px ring
 /// (none at 0), at whole positions on a `scale` output, seen at each of
 /// `zooms`: every px of the ring's edge, or of the content's without a ring,
-/// whose centre lies outside the corner's arc has the shadow under it, so no
-/// px between the frame and its shadow shows the background.
+/// at under half coverage has the shadow under it, so no px between the frame
+/// and its shadow shows the background.
 fn assert_shadow_under_every_corner_fringe(scale: f64, border: i32, zooms: &[f64]) {
     let _gl = gl::lock();
     let toml = BASE.replace("border_width = 2", &format!("border_width = {border}"));
@@ -2228,8 +2233,8 @@ fn assert_shadow_under_every_corner_fringe(scale: f64, border: i32, zooms: &[f64
             .collect();
         let what = format!("{border} px of ring at zoom {zoom} on a {scale}x output");
         assert!(
-            !fringe.is_empty(),
-            "test setup bug: the corners are anti-aliased with {what}"
+            fringe.len() >= 16,
+            "test setup bug: fewer fringe px than corners (16) with {what}"
         );
         let bare: Vec<_> = fringe
             .iter()
@@ -2260,11 +2265,13 @@ fn a_rounded_window_without_a_ring_meets_its_shadow_round_its_corners_on_fractio
     }
 }
 
+/// Not at zoom 1.1: there a px of a 2 px ring lies about 0.002 px from changing
+/// sides, close enough for another GL build's rounding to judge it the other way.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_rounded_ring_meets_its_shadow_round_its_corners_when_zoomed_on_a_1x_output() {
     for border in [1, 2] {
-        assert_shadow_under_every_corner_fringe(1.0, border, &[0.75, 0.9, 1.1, 1.3, 1.5, 2.0]);
+        assert_shadow_under_every_corner_fringe(1.0, border, &[0.75, 0.9, 1.3, 1.5, 2.0]);
     }
 }
 
