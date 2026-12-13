@@ -272,9 +272,9 @@ the window's frame stops at the border.
 
 `canvas` is the configured [`[canvas] size`](config.md#canvas): `mode` is
 `"Infinite"`, `"Fixed"` or `"Windows"`. A fixed canvas, and the box round the
-windows, also carry `position` (the center, Y-up) and `size`, in the same
-convention as a window's; an infinite canvas has neither. A compositor older
-than this key omits it — treat missing as `"Infinite"`.
+windows and the anchors, also carry `position` (the center, Y-up) and `size`,
+in the same convention as a window's; an infinite canvas has neither. A
+compositor older than this key omits it — treat missing as `"Infinite"`.
 
 The `windows` array is the same shape driftwm writes to its [state file](#state-file),
 focused window first — but only while something is focused; with nothing focused

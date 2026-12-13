@@ -195,8 +195,9 @@
 # # leaves home out. A home outside a fixed [canvas] size is reported as a
 # # config warning.
 # home = [0, 0]
-# # Canvas points (Y-up) focus-nearest and center-nearest can land on with no
-# # window there.
+# # Canvas points (Y-up) that focus-nearest and center-nearest can land on with
+# # no window there, and that zoom-to-fit frames. A [canvas] size = "windows"
+# # box holds them.
 # anchors = []
 # # Example: origin + 4 corners
 # # anchors = [[0, 0], [-1750, 1750], [1750, 1750], [1750, -1750], [-1750, -1750]]
@@ -244,7 +245,8 @@
 # #                     freely and never farther out. A frame larger than the
 # #                     canvas keeps its top-left corner inside.
 # #   "windows"       — the box round the windows on the canvas (widgets
-# #                     aside), or round home with none, never smaller than
+# #                     aside) and every [navigation] anchor, and round home
+# #                     too while there is no window, never smaller than
 # #                     the largest monitor's usable area. It holds no window
 # #                     back: it follows them. A view the box shrinks away
 # #                     from flies back onto it once no drag or pinch holds

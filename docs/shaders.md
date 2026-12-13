@@ -102,9 +102,9 @@ because panning and zooming keep that center on the canvas, so at rest against
 an edge half the view hangs outside it. Here `size` is the viewport in
 canvas pixels at any zoom, as in `v_coords * size + u_camera`; a texture shader
 has it as `u_output_size`. On an infinite canvas all four are zero. Under
-`size = "windows"` it is the box round the windows, so it moves and changes
-size as windows move, even while the view is still. A shader that reads it is
-never baked by `cache_shader`.
+`size = "windows"` it is the box round the windows and the anchors, so it
+moves and changes size as windows move, even while the view is still. A shader
+that reads it is never baked by `cache_shader`.
 
 ## Output
 

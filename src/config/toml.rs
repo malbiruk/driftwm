@@ -226,7 +226,7 @@ pub(super) struct CanvasFileConfig {
 ///
 /// ```toml
 /// size = [8000, 6000]   # fixed, around the origin
-/// size = "windows"      # the box around the windows
+/// size = "windows"      # the box around the windows and the anchors
 /// ```
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]

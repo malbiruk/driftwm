@@ -13,9 +13,9 @@
 //     path = "~/.config/driftwm/wallpapers/textured/parallax.glsl"
 //     texture = "~/Pictures/your_image.png"
 //
-// `size = "windows"` works too, but that canvas is the box round your windows,
-// so the picture also slides whenever a window moves the box's edge. With no
-// size at all the picture stays centered and still.
+// `size = "windows"` works too, but that canvas is the box round your windows
+// and anchors, so the picture also slides whenever a window moves the box's
+// edge. With no size at all the picture stays centered and still.
 //
 // `tex` is the configured image. u_texture_size / u_output_size are the image's
 // and the viewport's pixel sizes — texture shaders get no built-in `size`, and

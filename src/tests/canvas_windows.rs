@@ -1,6 +1,7 @@
-//! `[canvas] size = "windows"`: the canvas is the box round the windows' frames,
-//! grown to the largest monitor's usable area. Nothing fences a window; the box
-//! follows them, and a view the box shrank away from flies back onto it.
+//! `[canvas] size = "windows"`: the canvas is the box round the windows' frames
+//! and the navigation anchors, grown to the largest monitor's usable area.
+//! Nothing fences a window; the box follows them, and a view the box shrank
+//! away from flies back onto it.
 
 use smithay::desktop::Window;
 use smithay::output::Output;
@@ -1389,4 +1390,242 @@ fn a_view_panned_off_a_parked_fit_flies_back_when_the_box_shrinks() {
         (960.0, 0.0),
         "flown back onto the box",
     );
+}
+
+/// Written Y-up, so stored at (3000, 2000): beyond a window at the origin on
+/// both axes.
+const FAR_ANCHOR: &str = "[navigation]\nanchors = [[3000, -2000]]\n";
+
+#[test]
+fn an_anchor_beyond_the_windows_grows_the_box_to_hold_it() {
+    let (mut f, _) = fixture(FAR_ANCHOR);
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+
+    assert_eq!(canvas(&mut f), [-200.0, -150.0, 3000.0, 2000.0]);
+}
+
+#[test]
+fn an_anchor_inside_the_windows_union_leaves_the_box_as_it_is() {
+    let (mut f, _) = fixture("[navigation]\nanchors = [[100, -300]]\n");
+    window_at(&mut f, "a", (400, 300), (-3000, -2000));
+    window_at(&mut f, "b", (400, 300), (2600, 1700));
+
+    assert_eq!(canvas(&mut f), [-3000.0, -2000.0, 3000.0, 2000.0]);
+}
+
+#[test]
+fn an_anchor_with_a_fraction_is_held_whole_pixel_edges_and_all() {
+    let (mut f, _) = fixture("[navigation]\nanchors = [[3000.4, -2000.4]]\n");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+
+    assert_eq!(canvas(&mut f), [-200.0, -150.0, 3001.0, 2001.0]);
+}
+
+#[test]
+fn with_no_window_the_box_holds_home_and_the_anchors() {
+    let (mut f, _) = fixture("[navigation]\nhome = [3000, 500]\nanchors = [[-2000, -1500]]\n");
+
+    assert_eq!(canvas(&mut f), [-2000.0, -500.0, 3000.0, 1500.0]);
+}
+
+#[test]
+fn with_a_window_home_is_out_and_the_anchors_are_in() {
+    let (mut f, _) = fixture("[navigation]\nhome = [3000, 500]\nanchors = [[-2000, -1500]]\n");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+
+    assert_eq!(canvas(&mut f), [-2000.0, -150.0, 200.0, 1500.0]);
+}
+
+#[test]
+fn an_anchor_counts_while_the_only_window_is_before_its_first_placement() {
+    let (mut f, _) = fixture(FAR_ANCHOR);
+    let (_, _, seeded) = window_at(&mut f, "seeded", (400, 300), (-200, -150));
+
+    f.state()
+        .map_pending
+        .insert(server_surface(&seeded), MapPending::default());
+
+    assert_eq!(canvas(&mut f), [0.0, 0.0, 3000.0, 2000.0]);
+}
+
+#[test]
+fn a_bookmark_far_away_leaves_the_box_unchanged() {
+    let (mut f, _) = fixture("[navigation.bookmarks]\nfar = [9000, -9000]\n");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+
+    assert_eq!(canvas(&mut f), ROUND_A);
+}
+
+#[test]
+fn under_an_infinite_canvas_an_anchor_gives_no_canvas_rect() {
+    let mut f = Fixture::with_config(config(&format!(
+        "[canvas]\nsize = \"infinite\"\n\n{FAR_ANCHOR}"
+    )));
+    f.add_output(1, (1920, 1080));
+
+    assert!(f.state().canvas_bounds().is_none());
+}
+
+const HOME_AND_FAR_ANCHORS: &str = "[navigation]\nhome = [300, 200]\nanchors = [[6000, -4000]]\n";
+
+#[test]
+fn at_boot_with_a_far_anchor_and_no_window_the_first_output_starts_at_home() {
+    let mut f = Fixture::with_config(config(&format!("{HOME_AND_FAR_ANCHORS}\n{WINDOWS}")));
+
+    let output = f.add_output(1, (1920, 1080));
+
+    assert_eq!(output_state(&output).camera, pt(-660.0, -740.0));
+}
+
+#[test]
+fn an_output_added_with_a_far_anchor_and_no_window_starts_at_home() {
+    let mut f = Fixture::with_config(config(&format!("{HOME_AND_FAR_ANCHORS}\n{WINDOWS}")));
+    f.add_output(1, (1280, 720));
+
+    let second = f.add_output(2, (1920, 1080));
+
+    assert_eq!(output_state(&second).camera, pt(-660.0, -740.0));
+}
+
+/// The first window opens at the view's centre, away from home; the last one
+/// closing puts home back into the box.
+#[test]
+fn the_first_window_takes_home_out_of_the_box_and_the_last_one_puts_it_back() {
+    let (mut f, output) = fixture("[navigation]\nhome = [3000, 500]\nanchors = [[-2000, -1500]]\n");
+    centre_on(&mut f, &output, (-1000.0, 500.0), 1.0);
+    assert_eq!(
+        canvas(&mut f),
+        [-2000.0, -500.0, 3000.0, 1500.0],
+        "test setup"
+    );
+
+    let (id, surface, _) = window_at(&mut f, "w", (400, 300), (-1200, 350));
+
+    assert_eq!(
+        canvas(&mut f),
+        [-2360.0, 350.0, -440.0, 1500.0],
+        "home is out"
+    );
+    come_to_rest(&mut f, &output);
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (-1000.0, 500.0),
+        "nothing flies at the first window",
+    );
+
+    close(&mut f, id, &surface);
+
+    assert_eq!(
+        canvas(&mut f),
+        [-2000.0, -500.0, 3000.0, 1500.0],
+        "home is back"
+    );
+    come_to_rest(&mut f, &output);
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (-1000.0, 500.0),
+        "nothing flies at the last close",
+    );
+}
+
+/// `config(toml)` fails the test on a config warning, which the reload would only log.
+fn reload(f: &mut Fixture, toml: &str) {
+    config(toml);
+    f.state().reload_config_from_contents(toml);
+    f.state().pending_mode_changes.clear();
+    f.pump(1);
+}
+
+#[test]
+fn a_reload_adding_an_anchor_moves_the_box_off_the_view_and_flies_nothing() {
+    let (mut f, output) = fixture("");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (-900.0, 0.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(&mut f), ROUND_A, "test setup");
+
+    reload(
+        &mut f,
+        &format!("[navigation]\nanchors = [[1500, 0]]\n{WINDOWS}"),
+    );
+
+    // The union on x is 1700 wide, grown evenly to 1920: the left edge moves
+    // from -960 to -310, past the view's centre.
+    assert_eq!(canvas(&mut f), [-310.0, -540.0, 1610.0, 540.0]);
+    assert!(!in_flight(&output));
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (-900.0, 0.0),
+        "it stays",
+    );
+}
+
+#[test]
+fn a_reload_removing_an_anchor_shrinks_the_box_and_flies_nothing() {
+    let (mut f, output) = fixture(FAR_ANCHOR);
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (3000.0, 2000.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(&mut f)[2], 3000.0, "test setup");
+
+    reload(&mut f, WINDOWS);
+
+    assert_eq!(canvas(&mut f), ROUND_A);
+    assert!(!in_flight(&output));
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (3000.0, 2000.0),
+        "it stays",
+    );
+}
+
+/// Half a pixel of slack: a camera stored as anchor minus screen over zoom reads
+/// a rounding step off the outermost point.
+fn assert_centre_on_the_canvas(f: &mut Fixture) {
+    let centre = f.state().viewport_center_canvas();
+    let [left, top, right, bottom] = canvas(f);
+    assert!(
+        (left - 0.5..=right + 0.5).contains(&centre.x)
+            && (top - 0.5..=bottom + 0.5).contains(&centre.y),
+        "{centre:?} is off the canvas {left} {top} {right} {bottom}"
+    );
+}
+
+#[test]
+fn landing_on_an_anchor_with_no_window_there_leaves_the_centre_on_the_canvas() {
+    // Y-up (3000, -800): the box's right edge is the anchor itself.
+    let (mut f, output) = fixture("[navigation]\nanchors = [[3000, -800]]\n");
+    let (_, _, a) = window_at(&mut f, "a", (400, 300), (-200, -150));
+    focus(&mut f, &a);
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    f.pump(1);
+
+    f.state()
+        .execute_action(&driftwm::config::Action::CenterNearest(
+            driftwm::config::Direction::Right,
+        ));
+    come_to_rest(&mut f, &output);
+
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (3000.0, 800.0),
+        "on the anchor",
+    );
+    assert_centre_on_the_canvas(&mut f);
+}
+
+#[test]
+fn zoom_to_fit_with_a_far_anchor_lands_with_the_centre_on_the_canvas() {
+    let (mut f, output) = fixture("[navigation]\nanchors = [[3000, -800]]\n");
+    window_at(&mut f, "a", (400, 300), (-200, -150));
+    centre_on(&mut f, &output, (0.0, 0.0), 1.0);
+    f.pump(1);
+
+    f.state()
+        .execute_action(&driftwm::config::Action::ZoomToFit);
+    come_to_rest(&mut f, &output);
+
+    let centre = f.state().viewport_center_canvas();
+    assert!(centre.x > 960.0, "the anchor is framed: {centre:?}");
+    assert_centre_on_the_canvas(&mut f);
 }

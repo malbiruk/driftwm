@@ -397,7 +397,7 @@ The canvas point (Y-up) home-toggle goes to. A monitor with no saved view starts
 
 Default: `[]`
 
-Canvas points (Y-up) focus-nearest and center-nearest can land on with no window there.
+Canvas points (Y-up) that focus-nearest and center-nearest can land on with no window there, and that zoom-to-fit frames. A [canvas] size = "windows" box holds them.
 
 **Example: origin + 4 corners**
 
@@ -466,7 +466,7 @@ The canvas's size:
 
 - `"infinite"` — no border
 - `[width, height]` — canvas px, centered on the origin. A window's frame, title bar and border included, stays inside through drags, keyboard moves, resizes, fit-window, fill-window, move-to-bookmark, send-to-output, `msg move`, `msg resize` and new windows. A window rule's position is used as written, and an app may grow its own window past the border. A window already outside is not pulled in: it moves and resizes inward freely and never farther out. A frame larger than the canvas keeps its top-left corner inside.
-- `"windows"` — the box round the windows on the canvas (widgets aside), or round home with none, never smaller than the largest monitor's usable area. It holds no window back: it follows them. A view the box shrinks away from flies back onto it once no drag or pinch holds it; a view navigation took outside stays.
+- `"windows"` — the box round the windows on the canvas (widgets aside) and every [navigation] anchor, and round home too while there is no window, never smaller than the largest monitor's usable area. It holds no window back: it follows them. A view the box shrinks away from flies back onto it once no drag or pinch holds it; a view navigation took outside stays.
 
 ### `void`
 

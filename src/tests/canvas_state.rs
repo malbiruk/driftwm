@@ -127,6 +127,18 @@ fn the_windows_mode_reports_the_box_and_it_follows_a_move() {
     );
 }
 
+/// The anchor, written Y-up at (3000, -2000), and home at the origin hold the
+/// box: 3000x2000 from home down and right, its centre (1500, 1000) Y-down.
+#[test]
+fn the_windows_mode_reports_a_box_holding_the_anchors() {
+    assert_eq!(
+        canvas_in_state_reply(
+            "[navigation]\nanchors = [[3000, -2000]]\n[canvas]\nsize = \"windows\"\n"
+        ),
+        json!({ "mode": "Windows", "position": [1500, -1000], "size": [3000, 2000] })
+    );
+}
+
 #[test]
 fn a_subscription_event_carries_the_canvas() {
     let temp = TempDir::new();

@@ -1,7 +1,8 @@
 //! `[canvas] size = "windows"`: the canvas is the box round the canvas
-//! windows' frames, grown to the largest monitor's usable area. Motion reads it
-//! from the stage when it needs it; once per event-loop pass it is compared
-//! with the box last drawn and with the box views were last kept on.
+//! windows' frames and the `[navigation]` anchors, grown to the largest
+//! monitor's usable area. Motion reads it from the stage when it needs it; once
+//! per event-loop pass it is compared with the box last drawn and with the box
+//! views were last kept on.
 
 use std::cell::RefCell;
 
@@ -32,15 +33,15 @@ pub struct CanvasBoxes {
 }
 
 impl DriftWm {
-    /// The box round the canvas windows. `connecting` is a monitor not in the
-    /// registry yet, counted at its full logical size: at boot no minimum
-    /// exists without it.
+    /// The box round the canvas windows and the anchors. `connecting` is a
+    /// monitor not in the registry yet, counted at its full logical size: at
+    /// boot no minimum exists without it.
     pub(crate) fn windows_box(&self, connecting: Option<Size<i32, Logical>>) -> CanvasBounds {
         // `is_canvas_window` with the pin read off the entry, so no window
         // costs a scan of the stage. A window still awaiting its first
         // placement sits on a seed at the view's centre, and would grow the box
         // to wherever the view is.
-        let frames = self
+        let mut frames = self
             .stage
             .entries()
             .filter(|e| {
@@ -53,7 +54,8 @@ impl DriftWm {
             .map(|e| {
                 let frame = frame_of(self.element_chrome(e.window), self.placed_size(e.window));
                 Rectangle::new(e.position.to_f64() + frame.loc, frame.size)
-            });
+            })
+            .peekable();
         let min = self
             .box_minimum(connecting)
             .or(self.canvas_boxes.last_min)
@@ -61,7 +63,19 @@ impl DriftWm {
         // Whole edges, as a box round frames has: a fractional home would give
         // half pixels.
         let home = CanvasLoc::rounded(self.config.home).to_f64();
-        CanvasBounds::around(frames, min.to_f64(), home)
+        // `around` falls back to home only for an empty list, so with anchors
+        // present home has to be added by hand while no window counts: a new
+        // monitor starts on the box's point nearest home.
+        let home_rect = frames
+            .peek()
+            .is_none()
+            .then(|| Rectangle::new(home, Size::default()));
+        let anchors = self
+            .config
+            .nav_anchors
+            .iter()
+            .map(|&anchor| CanvasBounds::whole_pixel_rect(anchor));
+        CanvasBounds::around(frames.chain(home_rect).chain(anchors), min.to_f64(), home)
     }
 
     /// The largest usable area at zoom 1 among the connected monitors and

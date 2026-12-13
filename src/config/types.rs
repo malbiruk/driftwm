@@ -965,7 +965,7 @@ pub enum CanvasSize {
     Infinite,
     /// `[w, h]`: a fixed rect around the origin.
     Fixed(crate::canvas::CanvasBounds),
-    /// `"windows"`: the box around the windows.
+    /// `"windows"`: the box around the windows and the anchors.
     Windows,
 }
 

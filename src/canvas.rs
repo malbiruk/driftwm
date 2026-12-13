@@ -438,6 +438,16 @@ impl CanvasBounds {
         }
     }
 
+    /// The smallest whole-pixel rect holding `point`, so a box that counts it
+    /// keeps whole edges and never has the point outside by a fraction.
+    pub fn whole_pixel_rect(point: Point<f64, Logical>) -> Rectangle<f64, Logical> {
+        let (left, top) = (point.x.floor(), point.y.floor());
+        Rectangle::new(
+            (left, top).into(),
+            (point.x.ceil() - left, point.y.ceil() - top).into(),
+        )
+    }
+
     /// The box round `frames`, grown on each axis shorter than `min` equally to
     /// both sides, an odd pixel to the right and the bottom as in
     /// [`Self::fixed`]; with no frame, `min` around `home`.
@@ -2946,6 +2956,18 @@ mod tests {
                 )),
                 [-3000.0, -2000.0, 3000.0, 2000.0]
             );
+        }
+
+        #[test]
+        fn a_point_counts_as_the_smallest_whole_pixel_rect_holding_it() {
+            let whole_rect_of = |x, y| {
+                let r = CanvasBounds::whole_pixel_rect(pt(x, y));
+                [r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h]
+            };
+
+            assert_eq!(whole_rect_of(2.4, 7.6), [2.0, 7.0, 3.0, 8.0]);
+            assert_eq!(whole_rect_of(-2.4, -7.6), [-3.0, -8.0, -2.0, -7.0]);
+            assert_eq!(whole_rect_of(5.0, -3.0), [5.0, -3.0, 5.0, -3.0]);
         }
 
         #[test]
