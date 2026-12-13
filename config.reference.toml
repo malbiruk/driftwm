@@ -245,12 +245,13 @@
 # #                     freely and never farther out. A frame larger than the
 # #                     canvas keeps its top-left corner inside.
 # #   "windows"       — the box round the windows on the canvas (widgets
-# #                     aside) and every [navigation] anchor, and round home
-# #                     too while there is no window, never smaller than
-# #                     the largest monitor's usable area. It holds no window
-# #                     back: it follows them. A view the box shrinks away
-# #                     from flies back onto it once no drag or pinch holds
-# #                     it; a view navigation took outside stays.
+# #                     aside), each grown by [snap] gap, and every
+# #                     [navigation] anchor, and round home too while there
+# #                     is no window, never smaller than the largest
+# #                     monitor's usable area. It holds no window back: it
+# #                     follows them. A view the box shrinks away from flies
+# #                     back onto it once no drag or pinch holds it; a view
+# #                     navigation took outside stays.
 # size = "infinite"
 
 # void = true                 # black beyond the border; false = the
@@ -301,8 +302,9 @@
 [snap]
 # enabled = true               # snap windows together while dragging
 # gap = 12.0                   # canvas px between windows: snapping, auto
-                               # placement, fill-window, and which windows
-                               # form a snap cluster
+                               # placement, fill-window, which windows form a
+                               # snap cluster, and how far past its windows a
+                               # [canvas] size = "windows" box reaches
 # outer_gap = 12.0             # canvas px from the usable area's edge, for
                                # fill-window, focus_placement, focus-nearest and
                                # resize-to-snap (fit-window is edge to edge).

@@ -1,13 +1,13 @@
 //! `[canvas] size = "windows"`: the canvas is the box round the canvas
-//! windows' frames and the `[navigation]` anchors, grown to the largest
-//! monitor's usable area. Motion reads it from the stage when it needs it; once
-//! per event-loop pass it is compared with the box last drawn and with the box
-//! views were last kept on.
+//! windows' frames, each widened by `[snap] gap` on every side, and the
+//! `[navigation]` anchors, grown to the largest monitor's usable area. Motion
+//! reads it from the stage when it needs it; once per event-loop pass it is
+//! compared with the box last drawn and with the box views were last kept on.
 
 use std::cell::RefCell;
 
 use smithay::output::Output;
-use smithay::utils::{Logical, Rectangle, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::compositor::with_states;
 
 use driftwm::canvas::{CanvasBounds, CanvasLoc};
@@ -33,10 +33,13 @@ pub struct CanvasBoxes {
 }
 
 impl DriftWm {
-    /// The box round the canvas windows and the anchors. `connecting` is a
-    /// monitor not in the registry yet, counted at its full logical size: at
-    /// boot no minimum exists without it.
+    /// The box round the canvas windows, each with `[snap] gap` beyond its
+    /// frame as if the border were a neighbour, and the anchors, which get no
+    /// margin. `connecting` is a monitor not in the registry yet, counted at
+    /// its full logical size: at boot no minimum exists without it.
     pub(crate) fn windows_box(&self, connecting: Option<Size<i32, Logical>>) -> CanvasBounds {
+        // Whole, so the box keeps a frame's whole edges.
+        let margin = f64::from(self.config.snap_gap.round() as i32);
         // `is_canvas_window` with the pin read off the entry, so no window
         // costs a scan of the stage. A window still awaiting its first
         // placement sits on a seed at the view's centre, and would grow the box
@@ -53,7 +56,10 @@ impl DriftWm {
             })
             .map(|e| {
                 let frame = frame_of(self.element_chrome(e.window), self.placed_size(e.window));
-                Rectangle::new(e.position.to_f64() + frame.loc, frame.size)
+                Rectangle::new(
+                    e.position.to_f64() + frame.loc - Point::from((margin, margin)),
+                    frame.size + Size::from((2.0 * margin, 2.0 * margin)),
+                )
             })
             .peekable();
         let min = self

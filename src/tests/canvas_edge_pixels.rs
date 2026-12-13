@@ -863,17 +863,20 @@ fn red_window_at(f: &mut Fixture, app_id: &str, size: (u16, u16), at: (i32, i32)
     tick_until_settled(f);
 }
 
-/// A window wider than the monitor and shorter: the line runs along its left
-/// edge, and below it the box reaches the monitor's height, the void beyond.
+/// A window wider than the monitor and shorter: the line runs `[snap] gap`
+/// left of its left edge, and below it the box reaches the monitor's height,
+/// the void beyond.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn under_the_windows_box_the_line_hugs_a_window_and_the_void_lies_past_the_minimum() {
+fn under_the_windows_box_the_line_sits_the_gap_beyond_a_window_and_the_void_lies_past_the_minimum()
+{
     let _gl = gl::lock();
     let Some((mut f, output)) = scene(&format!("{TOML}{WINDOWS}"), (800, 600), 1.0) else {
         return;
     };
     red_window_at(&mut f, "wide", (1000, 200), (-500, -100));
-    // The window's left edge on column 400, the box's bottom (y 300) on row 450.
+    // The window's left edge on column 400, the box's 12 px past it on column
+    // 388, the box's bottom (y 300) on row 450.
     view(&mut f, (-900.0, -150.0), 1.0);
 
     let img = frame(&mut f, &output);
@@ -881,7 +884,12 @@ fn under_the_windows_box_the_line_hugs_a_window_and_the_void_lies_past_the_minim
     let leftward = runs(&img, (0..=450).rev().map(|x| (x, 150)), LINE_OVER_VOID);
     assert_eq!(
         leftward,
-        [(Px::Window, 51), (Px::Line, 1), (Px::Void, 399)],
+        [
+            (Px::Window, 51),
+            (Px::Clear, 12),
+            (Px::Line, 1),
+            (Px::Void, 387)
+        ],
         "from the window leftward"
     );
     let downward = runs(&img, (300..600).map(|y| (600, y)), LINE_OVER_VOID);
@@ -923,9 +931,9 @@ fn under_the_windows_box_the_ids_stay_with_the_camera_and_change_with_the_box() 
 }
 
 /// A frosted window and, far off the view, a plain one. With the plain one on
-/// the right the box's left edge runs along the frosted window's left; with it
-/// on the left, along its right. `msg move` taking it across must leave the
-/// frost as a scene that started that way draws it.
+/// the right the box's left edge runs the gap past the frosted window's left;
+/// with it on the left, past its right. `msg move` taking it across must leave
+/// the frost as a scene that started that way draws it.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn the_frost_beside_the_windows_box_follows_it_when_a_window_far_off_moves() {
@@ -1047,9 +1055,9 @@ fn the_line_and_the_void_across_a_frosted_window_leave_it_on_the_shared_backdrop
 }
 
 /// Under the windows' box, a plain window far off on the right puts the box's
-/// left edge on column 100, beside the left frosted window; far off on the
-/// left it puts no edge in view. `msg move` taking it across must leave the
-/// shared frost as a scene that started that way draws it.
+/// left edge on column 88, the gap beside the left frosted window; far off on
+/// the left it puts no edge in view. `msg move` taking it across must leave
+/// the shared frost as a scene that started that way draws it.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn the_shared_frost_follows_the_windows_box_when_a_window_far_off_moves() {

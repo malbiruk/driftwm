@@ -1,5 +1,6 @@
-//! `[canvas] size = "windows"`: the canvas is the box round the windows' frames
-//! and the navigation anchors, grown to the largest monitor's usable area.
+//! `[canvas] size = "windows"`: the canvas is the box round the windows' frames,
+//! each grown by `[snap] gap`, and the navigation anchors, grown to the largest
+//! monitor's usable area.
 //! Nothing fences a window; the box follows them, and a view the box shrank
 //! away from flies back onto it.
 
@@ -150,7 +151,7 @@ fn the_box_of_several_windows_is_their_frames_union() {
     window_at(&mut f, "a", (400, 300), (-3000, -2000));
     window_at(&mut f, "b", (400, 300), (2600, 1700));
 
-    assert_eq!(canvas(&mut f), [-3005.0, -2005.0, 3005.0, 2005.0]);
+    assert_eq!(canvas(&mut f), [-3017.0, -2017.0, 3017.0, 2017.0]);
 }
 
 #[test]
@@ -179,7 +180,7 @@ fn a_stand_in_counts_title_bar_and_all() {
 
     assert_eq!(fs, [5000.0, -25.0, 5400.0, 300.0], "test setup");
 
-    assert_eq!(canvas(&mut f), [-200.0, -465.0, 5400.0, 615.0]);
+    assert_eq!(canvas(&mut f), [-212.0, -465.0, 5412.0, 615.0]);
     f.state().dismiss_suspended(sid);
 }
 
@@ -388,7 +389,7 @@ fn a_drag_outward_goes_where_the_cursor_takes_it_and_the_box_follows() {
 
     let moved = frame(&mut f, &StageWindow::Client(w));
     assert_eq!(moved[0], -2440.0, "no fence stopped it");
-    assert_eq!(canvas(&mut f)[0], -2440.0, "the box follows it");
+    assert_eq!(canvas(&mut f)[0], -2452.0, "the box follows it");
 }
 
 /// `w` dragged by Alt into the left edge zone and held there while the view
@@ -415,7 +416,7 @@ fn edge_pan_follows_a_window_dragged_out_and_the_window_leads() {
     let out = frame(&mut f, &StageWindow::Client(w));
     assert!(centre.x < -1500.0, "the view went with it: {centre:?}");
     assert!(out[0] < centre.x, "the window leads: {out:?} {centre:?}");
-    assert_eq!(canvas(&mut f)[0], out[0]);
+    assert_eq!(canvas(&mut f)[0], out[0] - 12.0);
     let_go(&mut f, &mouse);
 }
 
@@ -522,7 +523,7 @@ fn at_a_drag_release_the_view_is_judged_against_the_box_before_the_drag() {
         (960.0, 540.0),
         &[(680.0, 540.0), (400.0, 540.0)],
     );
-    assert_eq!(canvas(&mut f)[2], 2840.0, "test setup: the box shrank");
+    assert_eq!(canvas(&mut f)[2], 2852.0, "test setup: the box shrank");
     assert!(!in_flight(&output), "nothing flies during the drag");
 
     let_go(&mut f, &mouse);
@@ -530,7 +531,7 @@ fn at_a_drag_release_the_view_is_judged_against_the_box_before_the_drag() {
 
     assert_near(
         f.state().viewport_center_canvas(),
-        (2840.0, 0.0),
+        (2852.0, 0.0),
         "onto the box",
     );
 }
@@ -580,7 +581,7 @@ fn nothing_flies_during_a_stand_ins_resize() {
     press(&mut f, &mouse, driftwm::config::BTN_RIGHT);
     pointer_to_screen(&mut f, &mouse, pt(790.0, 540.0));
     f.pump(1);
-    assert_eq!(canvas(&mut f)[2], 2200.0, "test setup: the box shrank");
+    assert_eq!(canvas(&mut f)[2], 2212.0, "test setup: the box shrank");
     assert!(!in_flight(&output), "nothing flies during the resize");
 
     release(&mut f, &mouse, driftwm::config::BTN_RIGHT);
@@ -590,7 +591,7 @@ fn nothing_flies_during_a_stand_ins_resize() {
 
     assert_near(
         f.state().viewport_center_canvas(),
-        (2200.0, 0.0),
+        (2212.0, 0.0),
         "onto the box at the release",
     );
     f.state().dismiss_suspended(sid);
@@ -639,14 +640,14 @@ fn a_reload_flies_nothing() {
     a_and_b_far_right(&mut f, &output);
     centre_on(&mut f, &output, (3450.0, 0.0), 1.0);
     f.pump(1);
-    assert_eq!(canvas(&mut f)[2], 3500.0, "test setup");
+    assert_eq!(canvas(&mut f)[2], 3512.0, "test setup");
 
     f.state().reload_config_from_contents(WINDOWS);
     // The headless fixture has no backend to drain a queued mode intent.
     f.state().pending_mode_changes.clear();
     f.pump(1);
 
-    assert_eq!(canvas(&mut f)[2], 3400.0, "test setup: the box shrank");
+    assert_eq!(canvas(&mut f)[2], 3412.0, "test setup: the box shrank");
     assert!(!in_flight(&output));
     assert_near(
         f.state().viewport_center_canvas(),
@@ -683,7 +684,7 @@ fn a_box_change_no_output_shows_dirties_every_output_and_flies() {
     assert!(f.state().redraws_needed.contains(&second));
     assert_near(
         landing_centre(&mut f, &second),
-        (200.0, 0.0),
+        (212.0, 0.0),
         "the second flies",
     );
     assert_near(
@@ -757,7 +758,7 @@ fn assert_lands_on_fitted_b(f: &mut Fixture, output: &Output, id: ClientId, surf
         (3200.0, 0.0),
         "after it",
     );
-    assert_eq!(canvas(f)[2], 4160.0, "the box holds the fitted frame");
+    assert_eq!(canvas(f)[2], 4172.0, "the box holds the fitted frame");
 }
 
 #[test]
@@ -823,10 +824,10 @@ fn a_fit_acked_but_not_yet_drawn_still_counts_at_the_fitted_size() {
     assert_near(f.state().viewport_center_canvas(), (3200.0, 0.0), "drawn");
 }
 
-/// `b`'s right edge, 3400, under the view's centre.
+/// The box's right edge, 3412, the gap past `b`'s, under the view's centre.
 fn at_bs_wall(f: &mut Fixture, output: &Output) -> (ClientId, WlSurface, Window) {
     let (id, surface, b) = a_and_b_on_b(f, output);
-    centre_on(f, output, (3400.0, 0.0), 1.0);
+    centre_on(f, output, (3412.0, 0.0), 1.0);
     f.pump(1);
     (id, surface, b)
 }
@@ -845,7 +846,7 @@ fn growing_the_outermost_window_inward_flies_no_view_at_its_wall() {
     answer(&mut f, id, &surface);
 
     assert!(!in_flight(&output), "after it");
-    assert_eq!(canvas(&mut f)[2], 3400.0);
+    assert_eq!(canvas(&mut f)[2], 3412.0);
 }
 
 #[test]
@@ -867,7 +868,7 @@ fn msg_resize_of_the_outermost_window_flies_no_view_at_its_wall() {
     answer(&mut f, id, &surface);
 
     assert!(!in_flight(&output), "after it");
-    assert_eq!(canvas(&mut f)[2], 3500.0);
+    assert_eq!(canvas(&mut f)[2], 3512.0);
 }
 
 /// A terminal rounding the size asked for down to a whole cell.
@@ -888,7 +889,7 @@ fn a_client_drawing_less_than_asked_gets_the_box_on_what_it_drew() {
     super::ack_with_size(&mut f, id, &surface, (550, 300));
     f.pump(1);
 
-    assert_eq!(canvas(&mut f)[2], 3450.0);
+    assert_eq!(canvas(&mut f)[2], 3462.0);
 }
 
 /// `b` fitted with its client's answer drawn, the second output's view resting
@@ -903,7 +904,7 @@ fn fitted_b_and_a_view_outside(
     answer(f, id, &surface);
     centre_on(f, &second, (4500.0, 0.0), 1.0);
     f.pump(1);
-    assert_eq!(canvas(f)[2], 4160.0, "test setup");
+    assert_eq!(canvas(f)[2], 4172.0, "test setup");
     (second, id, surface, b)
 }
 
@@ -981,8 +982,8 @@ fn swipe_to_the_wall(f: &mut Fixture, output: &Output, from: f64, dx: f64, zoom:
 }
 
 /// At these zooms the centre read back off a camera at the wall lands a
-/// fraction of a pixel outside the edge it was held on: -2000 on the left at
-/// 0.9, -960 on the right at 1.1.
+/// fraction of a pixel outside the edge it was held on: -2012 on the left at
+/// 0.9, -948 on the right at 1.1.
 #[test]
 fn a_view_resting_at_the_wall_flies_when_the_window_there_closes() {
     for (zoom, left, right, from, dx, wall, landed) in [
@@ -992,7 +993,7 @@ fn a_view_resting_at_the_wall_flies_when_the_window_there_closes() {
             (1000, -150),
             0.0,
             6000.0,
-            -2000.0,
+            -2012.0,
             240.0,
         ),
         (
@@ -1001,7 +1002,7 @@ fn a_view_resting_at_the_wall_flies_when_the_window_there_closes() {
             (-1360, -150),
             -2500.0,
             -6000.0,
-            -960.0,
+            -948.0,
             -2840.0,
         ),
     ] {
@@ -1028,7 +1029,7 @@ fn a_view_resting_at_the_wall_flies_when_the_window_there_closes() {
     }
 }
 
-/// The first close flies the view onto the right edge at -1000, where its
+/// The first close flies the view onto the right edge at -988, where its
 /// centre reads back a hair outside; the second shrinks the box past it.
 #[test]
 fn a_view_flown_onto_an_edge_flies_again_at_the_next_shrink() {
@@ -1041,7 +1042,7 @@ fn a_view_flown_onto_an_edge_flies_again_at_the_next_shrink() {
     close(&mut f, bid, &bsurface);
     come_to_rest(&mut f, &output);
     let centre = f.state().viewport_center_canvas();
-    assert!((centre.x + 1000.0).abs() < 1e-9, "test setup: {centre:?}");
+    assert!((centre.x + 988.0).abs() < 1e-9, "test setup: {centre:?}");
 
     close(&mut f, mid, &msurface);
 
@@ -1132,7 +1133,7 @@ fn b_far_right_and_below(f: &mut Fixture, output: &Output) -> (ClientId, WlSurfa
     let (id, surface, b) = window_at(f, "b", (400, 300), (3000, 1500));
     centre_on(f, output, (3200.0, 1650.0), 1.0);
     f.pump(1);
-    assert_eq!(canvas(f), [-200.0, -150.0, 3400.0, 1800.0], "test setup");
+    assert_eq!(canvas(f), [-212.0, -162.0, 3412.0, 1812.0], "test setup");
     (id, surface, StageWindow::Client(b))
 }
 
@@ -1198,13 +1199,13 @@ fn a_left_edge_drag_keeps_the_boxs_right_edge_on_the_windows_fixed_one() {
 
     let seen = resize_answered_late(&mut f, (id, &surface), &b, ((810.0, 540.0), &path), 2);
 
-    assert!(seen.iter().all(|&(edge, _)| edge == 3400.0), "{seen:?}");
+    assert!(seen.iter().all(|&(edge, _)| edge == 3412.0), "{seen:?}");
     assert_eq!(
         frame(&mut f, &b),
         [2890.0, 1500.0, 3400.0, 1800.0],
         "grown 110 leftwards"
     );
-    assert_eq!(canvas(&mut f)[2], 3400.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[2], 3412.0, "on the final frame");
 }
 
 #[test]
@@ -1215,17 +1216,17 @@ fn a_top_edge_drag_keeps_the_boxs_bottom_edge_on_the_windows_fixed_one() {
 
     let seen = resize_answered_late(&mut f, (id, &surface), &b, ((960.0, 440.0), &path), 3);
 
-    assert!(seen.iter().all(|&(edge, _)| edge == 1800.0), "{seen:?}");
+    assert!(seen.iter().all(|&(edge, _)| edge == 1812.0), "{seen:?}");
     assert_eq!(
         frame(&mut f, &b),
         [3000.0, 1410.0, 3400.0, 1800.0],
         "grown 90 upwards"
     );
-    assert_eq!(canvas(&mut f)[3], 1800.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[3], 1812.0, "on the final frame");
 }
 
-/// The box's right edge is the frame last drawn on every pass: a size asked
-/// for and not yet drawn does not reach it.
+/// The box's right edge is the gap past the frame last drawn on every pass: a
+/// size asked for and not yet drawn does not reach it.
 #[test]
 fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
     let (mut f, output) = fixture("");
@@ -1234,13 +1235,16 @@ fn a_right_edge_drag_keeps_the_boxs_right_edge_on_the_frame_last_drawn() {
 
     let seen = resize_answered_late(&mut f, (id, &surface), &b, ((1110.0, 540.0), &path), 2);
 
-    assert!(seen.iter().all(|&(edge, drawn)| edge == drawn), "{seen:?}");
+    assert!(
+        seen.iter().all(|&(edge, drawn)| edge == drawn + 12.0),
+        "{seen:?}"
+    );
     assert_eq!(
         frame(&mut f, &b),
         [3000.0, 1500.0, 3490.0, 1800.0],
         "grown 90 rightwards"
     );
-    assert_eq!(canvas(&mut f)[2], 3490.0, "on the final frame");
+    assert_eq!(canvas(&mut f)[2], 3502.0, "on the final frame");
 }
 
 /// A 3000x1000 window centred on the origin, the view's centre at x 1200,
@@ -1384,10 +1388,10 @@ fn a_view_panned_off_a_parked_fit_flies_back_when_the_box_shrinks() {
     super::tick_until_settled(&mut f);
     come_to_rest(&mut f, &output);
 
-    assert_eq!(canvas(&mut f), [-960.0, -540.0, 960.0, 540.0], "test setup");
+    assert_eq!(canvas(&mut f), [-972.0, -552.0, 972.0, 552.0], "test setup");
     assert_near(
         f.state().viewport_center_canvas(),
-        (960.0, 0.0),
+        (972.0, 0.0),
         "flown back onto the box",
     );
 }
@@ -1401,7 +1405,7 @@ fn an_anchor_beyond_the_windows_grows_the_box_to_hold_it() {
     let (mut f, _) = fixture(FAR_ANCHOR);
     window_at(&mut f, "a", (400, 300), (-200, -150));
 
-    assert_eq!(canvas(&mut f), [-200.0, -150.0, 3000.0, 2000.0]);
+    assert_eq!(canvas(&mut f), [-212.0, -162.0, 3000.0, 2000.0]);
 }
 
 #[test]
@@ -1410,7 +1414,7 @@ fn an_anchor_inside_the_windows_union_leaves_the_box_as_it_is() {
     window_at(&mut f, "a", (400, 300), (-3000, -2000));
     window_at(&mut f, "b", (400, 300), (2600, 1700));
 
-    assert_eq!(canvas(&mut f), [-3000.0, -2000.0, 3000.0, 2000.0]);
+    assert_eq!(canvas(&mut f), [-3012.0, -2012.0, 3012.0, 2012.0]);
 }
 
 #[test]
@@ -1418,7 +1422,7 @@ fn an_anchor_with_a_fraction_is_held_whole_pixel_edges_and_all() {
     let (mut f, _) = fixture("[navigation]\nanchors = [[3000.4, -2000.4]]\n");
     window_at(&mut f, "a", (400, 300), (-200, -150));
 
-    assert_eq!(canvas(&mut f), [-200.0, -150.0, 3001.0, 2001.0]);
+    assert_eq!(canvas(&mut f), [-212.0, -162.0, 3001.0, 2001.0]);
 }
 
 #[test]
@@ -1433,7 +1437,7 @@ fn with_a_window_home_is_out_and_the_anchors_are_in() {
     let (mut f, _) = fixture("[navigation]\nhome = [3000, 500]\nanchors = [[-2000, -1500]]\n");
     window_at(&mut f, "a", (400, 300), (-200, -150));
 
-    assert_eq!(canvas(&mut f), [-2000.0, -150.0, 200.0, 1500.0]);
+    assert_eq!(canvas(&mut f), [-2000.0, -162.0, 212.0, 1500.0]);
 }
 
 #[test]
@@ -1503,7 +1507,7 @@ fn the_first_window_takes_home_out_of_the_box_and_the_last_one_puts_it_back() {
 
     assert_eq!(
         canvas(&mut f),
-        [-2360.0, 350.0, -440.0, 1500.0],
+        [-2354.0, 338.0, -434.0, 1500.0],
         "home is out"
     );
     come_to_rest(&mut f, &output);
@@ -1549,9 +1553,9 @@ fn a_reload_adding_an_anchor_moves_the_box_off_the_view_and_flies_nothing() {
         &format!("[navigation]\nanchors = [[1500, 0]]\n{WINDOWS}"),
     );
 
-    // The union on x is 1700 wide, grown evenly to 1920: the left edge moves
-    // from -960 to -310, past the view's centre.
-    assert_eq!(canvas(&mut f), [-310.0, -540.0, 1610.0, 540.0]);
+    // The union on x is 1712 wide, grown evenly to 1920: the left edge moves
+    // from -960 to -316, past the view's centre.
+    assert_eq!(canvas(&mut f), [-316.0, -540.0, 1604.0, 540.0]);
     assert!(!in_flight(&output));
     assert_near(
         f.state().viewport_center_canvas(),
@@ -1628,4 +1632,118 @@ fn zoom_to_fit_with_a_far_anchor_lands_with_the_centre_on_the_canvas() {
     let centre = f.state().viewport_center_canvas();
     assert!(centre.x > 960.0, "the anchor is framed: {centre:?}");
     assert_centre_on_the_canvas(&mut f);
+}
+
+/// A 2400x1400 window at (100, 200), over the minimum on both axes, alone on a
+/// canvas whose `[snap] gap` is `gap`.
+fn box_of_a_big_window_under_gap(gap: &str) -> [f64; 4] {
+    let (mut f, _) = fixture(&format!("[snap]\ngap = {gap}\n"));
+    window_at(&mut f, "w", (2400, 1400), (100, 200));
+    canvas(&mut f)
+}
+
+#[test]
+fn the_box_of_a_window_over_the_minimum_keeps_the_default_gap_beyond_it() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "w", (2400, 1400), (100, 200));
+
+    assert_eq!(canvas(&mut f), [88.0, 188.0, 2512.0, 1612.0]);
+}
+
+#[test]
+fn with_no_gap_the_box_of_a_window_over_the_minimum_is_its_frame() {
+    assert_eq!(
+        box_of_a_big_window_under_gap("0"),
+        [100.0, 200.0, 2500.0, 1600.0]
+    );
+}
+
+#[test]
+fn a_custom_gap_sets_how_far_the_box_reaches_past_a_window() {
+    assert_eq!(
+        box_of_a_big_window_under_gap("40"),
+        [60.0, 160.0, 2540.0, 1640.0]
+    );
+}
+
+#[test]
+fn a_fractional_gap_rounds_down_below_half_to_whole_edges() {
+    assert_eq!(
+        box_of_a_big_window_under_gap("12.4"),
+        [88.0, 188.0, 2512.0, 1612.0]
+    );
+}
+
+#[test]
+fn a_fractional_gap_rounds_up_from_half_to_whole_edges() {
+    assert_eq!(
+        box_of_a_big_window_under_gap("12.5"),
+        [87.0, 187.0, 2513.0, 1613.0]
+    );
+}
+
+#[test]
+fn a_window_just_under_the_minimum_gives_a_box_of_its_padded_width() {
+    let (mut f, _) = fixture("");
+    window_at(&mut f, "w", (1900, 1400), (0, 0));
+
+    let [left, _, right, _] = canvas(&mut f);
+
+    assert_eq!(right - left, 1924.0);
+}
+
+#[test]
+fn an_anchor_beyond_the_windows_gets_no_margin_while_the_window_opposite_does() {
+    let (mut f, _) = fixture("[navigation]\nanchors = [[5000, -3000]]\n");
+    window_at(&mut f, "w", (2400, 1400), (100, 200));
+
+    assert_eq!(canvas(&mut f), [88.0, 188.0, 5000.0, 3000.0]);
+}
+
+#[test]
+fn on_an_axis_under_the_minimum_the_box_sits_half_the_gap_nearer_the_window_than_the_anchor() {
+    let (mut f, _) = fixture("[navigation]\nanchors = [[-1000, 0]]\n");
+    window_at(&mut f, "w", (400, 300), (-200, -150));
+
+    // x: the anchor -1000 to the padded edge 212 is 1212, short of 1920 by 708,
+    // 354 a side. Without the padding the box would start at -1360.
+    assert_eq!(canvas(&mut f), [-1354.0, -540.0, 566.0, 540.0]);
+}
+
+#[test]
+fn with_no_window_home_and_the_anchors_get_no_margin() {
+    let (mut f, _) = fixture("[navigation]\nhome = [0, 0]\nanchors = [[3000, 0], [-3000, 0]]\n");
+
+    assert_eq!(canvas(&mut f), [-3000.0, -540.0, 3000.0, 540.0]);
+}
+
+#[test]
+fn a_stand_in_gets_the_gap_beyond_its_frame_like_a_window() {
+    let (mut f, _) = fixture("");
+    let sid =
+        f.state()
+            .insert_suspended_for_test(1, (100, 200), Size::from((2400, 1400)), "s", "S");
+
+    assert_eq!(canvas(&mut f), [88.0, 163.0, 2512.0, 1612.0]);
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn a_reload_shrinking_the_gap_moves_the_box_off_the_view_and_flies_nothing() {
+    let (mut f, output) = fixture("[snap]\ngap = 40\n");
+    window_at(&mut f, "w", (2400, 1400), (100, 200));
+    // Between the new right edge, 2512, and the old one, 2540.
+    centre_on(&mut f, &output, (2530.0, 900.0), 1.0);
+    f.pump(1);
+    assert_eq!(canvas(&mut f), [60.0, 160.0, 2540.0, 1640.0], "test setup");
+
+    reload(&mut f, WINDOWS);
+
+    assert_eq!(canvas(&mut f), [88.0, 188.0, 2512.0, 1612.0]);
+    assert!(!in_flight(&output));
+    assert_near(
+        f.state().viewport_center_canvas(),
+        (2530.0, 900.0),
+        "it stays",
+    );
 }

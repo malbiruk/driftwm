@@ -296,7 +296,7 @@ fn assert_draws_the_rect(source: &str, textured: bool) {
     let background = shader_table(temp.path(), source, texture.as_deref());
     for (size, want) in [
         ("[400, 300]", [-200, -150, 400, 300]),
-        ("\"windows\"", [1000, -40, 600, 300]),
+        ("\"windows\"", [988, -52, 624, 324]),
         ("\"infinite\"", [0, 0, 0, 0]),
     ] {
         let Some((mut f, output)) = scene(&background, &canvas(size)) else {
