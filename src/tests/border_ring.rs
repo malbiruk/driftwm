@@ -1432,9 +1432,8 @@ fn hover_on_a_border_drawn_over_a_lower_neighbours_content_focuses_the_borders_w
     }
 }
 
-/// A `button` click at x = 497 in `neighbours` with `RIGHT_BORDER_10`,
-/// `right` on top: whether `right` and `left` end activated, whether `right`
-/// tops the stage, and the buttons `left` received.
+/// Clicks `button` on `right`'s border where it is drawn over `left`: whether
+/// each ends activated, whether `right` tops the stage, and `left`'s buttons.
 fn click_on_a_border_over_left(on: bool, button: u32) -> (bool, bool, bool, Vec<(u32, u32)>) {
     let (mut f, (left_id, left), (_, right)) = neighbours(on, RIGHT_BORDER_10, false);
     click(&mut f, &FakeDevice::mouse(), pt(497.0, 250.0), button);
