@@ -743,19 +743,15 @@ impl DriftWm {
                 });
                 return;
             }
-            // A drawn border is its window's, so a finger there focuses the
-            // window as on its content and starts nothing, in both
-            // `resize_on_border` modes: touch resizes through its gesture
-            // bindings, never by an edge.
+            // A drawn border is its window's: a finger there focuses it as on
+            // its content and starts nothing. Touch never resizes by an edge.
             PinnedChrome::Hit(window, DecorationHit::Border(_)) => {
                 self.touch_focus_window(&window, serial);
                 return;
             }
-            // The pin owns this point but offers nothing to drag here — its
-            // invisible band, where a finger means the canvas it sees, its
-            // content, or its popup. Skip the canvas decoration walk, which
-            // would answer for a window behind the pin, and fall to the
-            // canvas-gesture grab below.
+            // The pin owns this point but offers nothing to drag (invisible
+            // band, content, popup). Skip the canvas decoration walk, which
+            // would answer for a window behind the pin.
             PinnedChrome::Hit(..) | PinnedChrome::Covered => {}
             PinnedChrome::Miss => match self.decoration_under(canvas_pos) {
                 // `widget = "movable"` is what makes a widget draggable, here as on
@@ -854,9 +850,8 @@ impl DriftWm {
         );
     }
 
-    /// Focus the window a finger landed on, its content or its drawn border.
-    /// Mirrors the pointer click branch: a widget takes keyboard focus without
-    /// a raise (or MRU entry).
+    /// Focus the window a finger landed on. As on a pointer click, a widget
+    /// takes keyboard focus without a raise (or MRU entry).
     fn touch_focus_window(&mut self, window: &Window, serial: Serial) {
         if window.is_widget() {
             self.set_window_focus(
@@ -1020,9 +1015,7 @@ impl DriftWm {
                     output,
                 );
             }
-            // The body, the drawn border and the band past it focus the
-            // stand-in and drag nothing: touch resizes through its gesture
-            // bindings, never by an edge.
+            // Body, drawn border and band focus the stand-in and drag nothing.
             _ => self.focus_and_raise_suspended(id),
         }
     }

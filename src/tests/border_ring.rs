@@ -35,8 +35,7 @@ const BORDER_4: &str = "[decorations]\nborder_width = 4\n";
 const BORDER_12: &str = "[decorations]\nborder_width = 12\n";
 const FFM_BORDER_4: &str = "focus_follows_mouse = true\n[decorations]\nborder_width = 4\n";
 
-/// A one-finger tap bound, so one finger registers a tap and runs its focus
-/// pass.
+/// A one-finger tap binding, so a lone finger runs the tap focus pass.
 const ONE_FINGER_TAP: &str = "[touch.anywhere]\n\"1-finger-tap\" = \"center-window\"\n";
 
 const PIN: &str = r#"
@@ -1129,8 +1128,8 @@ fn zoomed_pin(on: bool) -> (Fixture, impl Fn(f64) -> Point<f64, Logical>) {
 }
 
 /// A pin lives in screen space, so its ring is max(8, 6) = 8 screen px at
-/// zoom 2: 7 px out is in it, 9 px out not. Measured in canvas px it would be
-/// max(4, 6) = 6 or a 12 px border, each of which one probe tells apart.
+/// zoom 2: 7 px out is in it, 9 px out not. Measured in canvas px, 7 would be
+/// outside.
 #[test]
 fn with_resize_on_border_a_pins_ring_is_eight_screen_px_at_zoom_two() {
     let (mut f, beside) = zoomed_pin(true);
@@ -1223,11 +1222,9 @@ fn tap_left_of_target(on: bool, out: f64) -> (bool, bool, bool) {
     )
 }
 
-/// A finger on a canvas window's drawn border is the window's, as on its
-/// content: it focuses the window and starts no gesture, so the tap binding
-/// does not run. The invisible band past it starts the canvas gesture, whose
-/// tap focuses nothing there (its focus pass reaches content and drawn
-/// borders only).
+/// A finger on a drawn border focuses its window and starts no gesture, so the
+/// tap binding does not run. The invisible band past it starts the canvas
+/// gesture, whose tap focus pass reaches content and drawn borders only.
 #[test]
 fn a_tap_on_a_canvas_windows_drawn_border_focuses_it_while_the_band_runs_the_tap_binding() {
     assert_eq!(
@@ -1325,7 +1322,7 @@ fn neighbour_owner(on: bool, toml: &str, x: f64, left_on_top: bool) -> Option<&'
 }
 
 /// x = 497 lies on `left`'s content under `right`'s border, `right` painted
-/// above: a window, or a widget, which every window is painted above.
+/// above, whether `left` is a window or a widget.
 #[test]
 fn a_click_on_a_border_drawn_over_a_lower_neighbours_content_is_the_borders() {
     for (left_toml, left_is) in [("", "a window"), (LEFT_WIDGET, "a widget")] {
@@ -1384,11 +1381,10 @@ fn hover_on_a_border_drawn_over_a_lower_neighbours_content_focuses_the_borders_w
 const LEFT_MOVABLE_WIDGET_BORDER_10: &str =
     "[[window_rules]]\napp_id = \"left\"\nwidget = \"movable\"\nborder_width = 10\n";
 
-/// A widget a stage raise left above a window is still painted below it. So
-/// the window's border over the widget's content (x = 497) stays the
-/// window's, and the widget's border over the window's content (x = 507,
-/// `left`'s border then covering [500, 510)) is no ring's: the window's
-/// content is drawn there.
+/// A widget raised above a window in the stage is still painted below it. So
+/// the window's border over the widget's content (x = 497) stays the window's,
+/// and the widget's border over the window's content (x = 507) is no ring's:
+/// the window's content is drawn there.
 #[test]
 fn a_border_between_a_widget_and_a_window_follows_the_paint_order_not_the_stage() {
     for (toml, probe, owners) in [

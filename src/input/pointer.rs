@@ -631,10 +631,8 @@ impl DriftWm {
                                 );
                                 return;
                             }
-                            // The border press without the resize; a widget
-                            // takes focus without a raise, as on its content.
-                            // It starts no grab to replace a menu's, so it ends
-                            // the menu itself, as a press anywhere else would.
+                            // A border press without the resize. No grab
+                            // replaces a menu's, so it ends the menu itself.
                             DecorationHit::Border(None) if !immovable => {
                                 self.swallowed_buttons.insert(button);
                                 self.tear_down_popup_grab();
@@ -642,8 +640,8 @@ impl DriftWm {
                                     self.set_window_focus(Some(FocusTarget(wl_surface)), serial);
                                 } else {
                                     self.raise_and_focus(&window, serial);
-                                    // No defer: the border has no double-click
-                                    // of its own for the pan to wait out.
+                                    // No defer: a border has no double-click
+                                    // for the pan to wait out.
                                     self.arm_click_navigate(&window, pos, button, false);
                                 }
                                 return;
@@ -663,9 +661,8 @@ impl DriftWm {
                 let hold = !modifier_binding && context != BindingContext::OnCanvas;
                 match action {
                     MouseAction::Action(ref action) => {
-                        // Raise what the press is over, chrome, border and
-                        // band included, so the action acts on it rather than
-                        // on whatever held focus.
+                        // So the action acts on the window pressed, chrome
+                        // included, not on whatever held focus.
                         if let Some((element, _)) = self.topmost_under(pos, |_, _| true) {
                             self.raise_and_focus_element(&element, serial);
                         }
@@ -1668,9 +1665,8 @@ impl DriftWm {
                         false,
                     );
                 }
-                // The border press without the resize; a widget takes focus
-                // without a raise, as on its content. It starts no grab to
-                // replace a menu's, so it ends the menu itself.
+                // A border press without the resize: no grab replaces a menu's,
+                // so it ends the menu itself.
                 DecorationHit::Border(None) if !immovable => {
                     self.tear_down_popup_grab();
                     if window.is_widget() {

@@ -707,8 +707,7 @@ impl DriftWm {
     /// title bar / close button, or its drawn border or resize band. The
     /// caller owns the z-order walk, the pinned / off-output-fullscreen skips,
     /// and the occlusion stop. `loc` is passed in because
-    /// `Stage::position_of` is a linear scan and every caller already holds
-    /// it; `zoom` is as for `resize_band_at`.
+    /// `Stage::position_of` is a linear scan and every caller holds it.
     fn decoration_hit_for(
         &self,
         element: &StageWindow,
@@ -751,25 +750,21 @@ impl DriftWm {
             .map(HitKind::Decoration)
     }
 
-    /// What `pos` hits of `element`'s resize band, `element` at `loc`: the one
-    /// answer hover, the cursor, the press, touch and the binding context
-    /// share. Membership asks whether there is one, the decoration channels
-    /// what it is.
+    /// What `pos` hits of `element`'s ring, `element` at `loc`: the one answer
+    /// hover, the cursor, the press, touch and the binding context share.
     ///
-    /// Outside the frame (the content plus the title bar we draw) the band is
-    /// a ring as wide as the border drawn there (`element_border_width`), and
-    /// with `resize_on_border` on at least `RESIZE_BORDER_WIDTH` screen px at
-    /// every zoom, `zoom` being that of the output `pos` was resolved on; a
-    /// pin's walks are in screen space already, so they pass 1. The drawn
-    /// border is `Border`, the invisible rest `ResizeBorder`, so with the
-    /// option off and the default `border_width = 0` a window has no ring and
-    /// beside it lies whatever is drawn there. A client that drops its own
-    /// edge handles on our Tiled hint still gets one outside, and one that
+    /// Outside the frame (content plus the title bar we draw) the ring is as
+    /// wide as the drawn border (`element_border_width`), and with
+    /// `resize_on_border` on at least `RESIZE_BORDER_WIDTH` screen px at every
+    /// zoom, `zoom` being that of the output `pos` was resolved on; a pin's
+    /// walks are in screen space already, so they pass 1. The drawn border is
+    /// `Border`, the invisible rest `ResizeBorder`. A client that drops its own
+    /// edge handles on our Tiled hint still gets a ring outside, and one that
     /// kept them owns the inside. A neighbour may take part of it
     /// (`neighbour_takes`). Below `zoom_interact_min` a pick target's content
     /// takes no input, so its band lies inside its frame instead and nothing
-    /// outside the frame is its own; that inward band exists only to resize,
-    /// so the option off removes it.
+    /// outside the frame is its own; that inward band only resizes, so the
+    /// option off removes it.
     fn resize_band_at(
         &self,
         element: &StageWindow,
@@ -809,12 +804,10 @@ impl DriftWm {
             .then_some(DecorationHit::ResizeBorder(edge))
     }
 
-    /// How far beyond its frame a ring whose drawn border is `border` wide
-    /// reaches: the border, and with `resize_on_border` on at least the
-    /// invisible `band`. `resize_band_at` and `ring_holds` measure every ring
-    /// with this through the same half-open `resize_edge_at`, so whether a
-    /// neighbour may take a point agrees with whether its own ring holds it,
-    /// edge points included.
+    /// How far beyond its frame a ring with a `border`-wide drawn border
+    /// reaches. `resize_band_at` and `ring_holds` both measure with this
+    /// through the half-open `resize_edge_at`, so a neighbour's claim agrees
+    /// with its own ring, edge points included.
     fn ring_width(&self, band: f64, border: f64) -> f64 {
         if self.config.resize_on_border {
             band.max(border)
@@ -837,9 +830,8 @@ impl DriftWm {
         crate::decorations::resize_edge_at(pos, loc, size, bar, ring).is_some()
     }
 
-    /// Whether `pos` lies on the border drawn round `element` at `loc` and
-    /// that border is `element`'s own, as `resize_band_at` counts it. With no
-    /// border in any config loaded it is false without a rule lookup.
+    /// Whether `pos` lies on `element`'s own drawn border, as `resize_band_at`
+    /// counts it. Skips the rule lookup when no config has a border.
     fn border_holds(
         &self,
         element: &StageWindow,
@@ -859,8 +851,8 @@ impl DriftWm {
             && !(pick && !element.is_widget())
     }
 
-    /// The width of the border drawn round `element`. With no border in any
-    /// config loaded it is 0 without a rule lookup.
+    /// The width of the border drawn round `element`; no rule lookup when no
+    /// config has a border.
     fn drawn_border(&self, element: &StageWindow) -> f64 {
         if self.widest_border == 0 {
             0.0
@@ -910,21 +902,17 @@ impl DriftWm {
     /// one beside `owner` can, their frames not overlapping (one stacked on it
     /// keeps the z-order answer).
     ///
-    /// On `owner`'s drawn border (`on_border`) what decides is what is drawn
-    /// there: a neighbour takes the point only if it is painted above `owner`
-    /// and its frame or its own drawn border covers `pos`, so no invisible
-    /// band ever takes a border. Painted above is the renderer's order:
-    /// widgets under every other element, the stage order within each class.
+    /// On `owner`'s drawn border (`on_border`) a neighbour takes the point only
+    /// if it is painted above `owner` and its frame or drawn border covers
+    /// `pos`, so no invisible band takes a border. Paint order is the
+    /// renderer's: widgets under every other element, stage order within each
+    /// class.
     ///
     /// On `owner`'s invisible band a neighbour takes the point when its frame
-    /// or its own drawn border covers `pos`, or when it has an outer band of
-    /// its own and its frame is nearer `pos`, an exact tie going to the higher
-    /// of the two in the stage, unless a frame beside it covers `pos`: it
-    /// takes only a point its own ring holds. So a band never covers a
-    /// neighbour's frame or border, and a point in a shared gap goes to the
-    /// border painted on top or else the nearest frame whose ring reaches it:
-    /// no point has two owners. A pin lives in screen space and has no
-    /// neighbours on the canvas. `band` is the invisible band's width, as in
+    /// or drawn border covers `pos`, or when its frame is nearer (an exact tie
+    /// going to the higher in the stage) and its own ring holds `pos`, unless a
+    /// frame beside it covers `pos`. So no point has two owners. A pin lives in
+    /// screen space and has no canvas neighbours. `band` is as in
     /// `resize_band_at`.
     fn neighbour_takes(
         &self,
@@ -990,13 +978,13 @@ impl DriftWm {
         })
     }
 
-    /// Whether `pos` lands in the resize band of any canvas element, with no
-    /// occlusion pass. `focus_cascade` asks it beside `decoration_under`,
-    /// whose occlusion pass stops on any higher client's content: a widget a
-    /// first map left above a window in the stage is still painted below it,
-    /// and the cascade's non-widget walk skips the widget, so without this the
-    /// window's band over it would hand the point to the widget. Pinned
-    /// windows answer through `pinned_decoration_under` in screen space.
+    /// Whether `pos` lands in the ring of any canvas element, with no
+    /// occlusion pass. `focus_cascade` asks it beside `decoration_under`, whose
+    /// occlusion pass stops on any higher client's content: a widget left above
+    /// a window in the stage is still painted below it, and the cascade's
+    /// non-widget walk skips the widget, so without this the window's band over
+    /// it would hand the point to the widget. Pins answer through
+    /// `pinned_decoration_under`.
     pub(super) fn resize_margin_under(&self, pos: Point<f64, Logical>) -> bool {
         let active = self.active_output();
         let zoom = self.zoom();
@@ -1022,10 +1010,8 @@ impl DriftWm {
         })
     }
 
-    /// The screen-pinned window whose resize band covers `screen_pos`, topmost
-    /// first, with no occlusion pass: what a scenario checks its probe point
-    /// against. The input paths read a pin's band through
-    /// `pinned_decoration_under`, which reports it in both modes.
+    /// The screen-pinned window whose ring covers `screen_pos`, topmost first,
+    /// with no occlusion pass.
     #[cfg(test)]
     pub(crate) fn pinned_resize_margin_under(
         &self,
@@ -1047,9 +1033,7 @@ impl DriftWm {
             .cloned()
     }
 
-    /// Every canvas element whose drawn border or resize band holds `pos`,
-    /// with no occlusion pass: what a scenario checks the one owner of a point
-    /// against.
+    /// Every canvas element whose ring holds `pos`, with no occlusion pass.
     #[cfg(test)]
     pub(crate) fn ring_owners_at(&self, pos: Point<f64, Logical>) -> Vec<StageWindow> {
         let zoom = self.zoom();
@@ -1069,10 +1053,9 @@ impl DriftWm {
     /// outside the frame entirely. The whole content+chrome is an opaque hit
     /// target (Body / Label / TitleBar / CloseButton), and outside it lie its
     /// drawn border and resize band (`resize_band_at`). Pure geometry —
-    /// suspended windows are never pinned or fullscreen. `loc` is the
-    /// stand-in's canvas position, passed in for the same reason
-    /// `decoration_hit_for` takes one: every caller is a z-order walk that
-    /// already holds it. `None` for a client element.
+    /// suspended windows are never pinned or fullscreen. `loc` is passed in
+    /// for the same reason `decoration_hit_for` takes one. `None` for a client
+    /// element.
     fn suspended_decoration_hit(
         &self,
         element: &StageWindow,
