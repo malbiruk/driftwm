@@ -573,6 +573,11 @@ impl DriftWm {
         self.stage
             .replace(&suspended, StageWindow::Client(window.clone()));
         self.stage.set_position(window, adopt_pos);
+        // A widget is painted beneath every window and the hit tests walk the
+        // stage, so it cannot keep a stand-in's slot among the windows.
+        if window.is_widget() {
+            self.enforce_below_windows();
+        }
         // The adopted window restores (fit/fullscreen round-trips) to its
         // reassembled size.
         self.stage.set_restore_size_if_missing(window, adopt_size);

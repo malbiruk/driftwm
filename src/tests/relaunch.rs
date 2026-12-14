@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use driftwm::config::{Action, Config};
+use driftwm::config::{Action, BTN_LEFT, Config};
 use driftwm::desktop_entry::DesktopEntryCache;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::{Point, Size};
@@ -22,11 +22,12 @@ use crate::ipc::protocol::{RelaunchCommandInfo, Reply, Request, Response, Window
 use crate::state::{ClusterResizeSnapshot, NavZoom, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
+use super::input_backend::{FakeDevice, click, pointer_to};
 use super::real::TempDir;
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, client_sees_maximized, config, end_grab,
-    install_client_resize_grab, is_activated, keyboard_focus, map_window, motion, server_surface,
-    window_by_app_id,
+    install_client_resize_grab, is_activated, keyboard_focus, map_window, motion, park_view,
+    pointer_focus, server_surface, window_by_app_id,
 };
 
 /// The live client window with `app_id`, if any. Unlike `window_by_app_id`, it
@@ -4805,4 +4806,217 @@ fn a_window_that_cannot_adopt_keeps_its_own_relaunch_command() {
         command_after_a_relaunch_skips_the_adopt(Some(own.clone())),
         Some(own)
     );
+}
+
+/// Where the keyboard is when the stand-in in [`relaunch_over_a_window`] is
+/// relaunched: the adopt hands a focused stand-in's focus to the window taking
+/// its slot, and leaves any other focus where it is.
+#[derive(Clone, Copy)]
+enum FocusAtRelaunch {
+    /// On a third window, clear of the other two.
+    Elsewhere,
+    StandIn,
+}
+
+/// Inside both the window below and the slot the relaunched window takes.
+const OVERLAP: (f64, f64) = (400.0, 300.0);
+
+struct AdoptOverAWindow {
+    f: Fixture,
+    below_id: ClientId,
+    below: smithay::desktop::Window,
+    /// Holds the desktop entry the relaunch resolved.
+    _tmp: TempDir,
+}
+
+/// A stand-in of app "x" over window `below`, its frame overlapping `below`'s
+/// around [`OVERLAP`], whose app comes back by its token before the first
+/// buffer and takes the slot. With `widget` a rule makes "x" a widget: no
+/// stand-in is ever made from one, so this is a window that was normal when it
+/// was suspended or saved and that a rule added since matches on its way back.
+fn relaunch_over_a_window(widget: bool, focus: FocusAtRelaunch) -> AdoptOverAWindow {
+    let tmp = TempDir::new();
+    let rules = if widget {
+        "[[window_rules]]\napp_id = \"x\"\nwidget = true\n"
+    } else {
+        ""
+    };
+    let mut f = Fixture::with_config(config(rules));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["x"]);
+
+    let below_id = f.add_client();
+    map_window(&mut f, below_id, "below", (400, 300));
+    let below = window_by_app_id(&mut f, "below").unwrap();
+    seat_at(&mut f, &below, (100, 100));
+    let elsewhere_id = f.add_client();
+    map_window(&mut f, elsewhere_id, "elsewhere", (200, 200));
+    let elsewhere = window_by_app_id(&mut f, "elsewhere").unwrap();
+    seat_at(&mut f, &elsewhere, (1500, 700));
+
+    let sid = insert_suspended(&mut f, 1, "x", (300, 200), (400, 300));
+    match focus {
+        FocusAtRelaunch::Elsewhere => f
+            .state()
+            .raise_and_focus(&elsewhere, smithay::utils::SERIAL_COUNTER.next_serial()),
+        FocusAtRelaunch::StandIn => f.state().focus_and_raise_suspended(sid),
+    }
+    let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let slot = f.state().stage.id_of(&standin);
+
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid = f.add_client();
+    let surface = begin_window(&mut f, cid, "x");
+    present_token(&mut f, cid, &surface, token);
+    finish_window(&mut f, cid, &surface, (300, 200));
+
+    let adopted = mapped_client(&mut f, "x").expect("the relaunched window mapped");
+    assert_eq!(
+        (
+            adopted.is_widget(),
+            f.state().stage.id_of(&adopted),
+            f.state().stage.position_of_i32(&adopted),
+        ),
+        (widget, slot, Some(Point::from((300, 200)))),
+        "setup: (is a widget, stage slot, position) of the relaunched window"
+    );
+    assert!(
+        stage_index(&mut f, "below") < stage_index(&mut f, "elsewhere"),
+        "setup: nothing raised `below` after it was seated"
+    );
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    AdoptOverAWindow {
+        f,
+        below_id,
+        below,
+        _tmp: tmp,
+    }
+}
+
+/// Where the window of `app_id` sits in the stage, 0 at the bottom.
+fn stage_index(f: &mut Fixture, app_id: &str) -> Option<usize> {
+    f.state()
+        .stage
+        .windows()
+        .position(|w| w.app_id_or_class().as_deref() == Some(app_id))
+}
+
+fn keyboard_app(f: &mut Fixture) -> Option<String> {
+    f.state().focused_window()?.app_id_or_class()
+}
+
+fn pointer_app(f: &mut Fixture) -> Option<String> {
+    let surface = pointer_focus(f)?;
+    f.state().window_for_surface(&surface)?.app_id_or_class()
+}
+
+fn top_of_stage_app(f: &mut Fixture) -> Option<String> {
+    f.state().stage.windows().last()?.app_id_or_class()
+}
+
+/// A widget is painted beneath every window, so where it overlaps `below` the
+/// click is `below`'s.
+fn assert_a_click_on_the_overlap_raises_and_focuses_below(focus: FocusAtRelaunch) {
+    let AdoptOverAWindow {
+        mut f,
+        below_id,
+        below,
+        ..
+    } = relaunch_over_a_window(true, focus);
+
+    click(&mut f, &FakeDevice::mouse(), Point::from(OVERLAP), BTN_LEFT);
+    f.double_roundtrip(below_id);
+
+    assert_eq!(
+        (
+            keyboard_app(&mut f),
+            is_activated(&below),
+            top_of_stage_app(&mut f),
+            f.client(below_id).state.pointer_buttons.clone(),
+        ),
+        (
+            Some("below".to_string()),
+            true,
+            Some("below".to_string()),
+            vec![(BTN_LEFT, 1), (BTN_LEFT, 0)],
+        ),
+        "(keyboard focus, below activated, top of the stage, below's buttons)"
+    );
+}
+
+#[test]
+fn a_click_on_a_window_over_a_widget_adopted_while_focus_was_elsewhere_raises_and_focuses_it() {
+    assert_a_click_on_the_overlap_raises_and_focuses_below(FocusAtRelaunch::Elsewhere);
+}
+
+#[test]
+fn a_click_on_a_window_over_a_widget_adopted_from_a_focused_stand_in_raises_and_focuses_it() {
+    assert_a_click_on_the_overlap_raises_and_focuses_below(FocusAtRelaunch::StandIn);
+}
+
+fn assert_hover_on_the_overlap_enters_below(focus: FocusAtRelaunch) {
+    let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(true, focus);
+
+    pointer_to(&mut f, &FakeDevice::mouse(), Point::from(OVERLAP));
+
+    assert_eq!(pointer_app(&mut f), Some("below".to_string()));
+}
+
+#[test]
+fn hover_on_a_window_over_a_widget_adopted_while_focus_was_elsewhere_enters_the_window() {
+    assert_hover_on_the_overlap_enters_below(FocusAtRelaunch::Elsewhere);
+}
+
+#[test]
+fn hover_on_a_window_over_a_widget_adopted_from_a_focused_stand_in_enters_the_window() {
+    assert_hover_on_the_overlap_enters_below(FocusAtRelaunch::StandIn);
+}
+
+/// The hit tests walk the stage top down, so it has to keep the picture's
+/// order: every widget beneath every window.
+fn assert_the_adopted_widget_stacks_below_every_window(focus: FocusAtRelaunch) {
+    let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(true, focus);
+
+    let stacking: Vec<(String, bool)> = f
+        .state()
+        .stage
+        .windows()
+        .map(|w| (w.app_id_or_class().unwrap_or_default(), w.is_widget()))
+        .collect();
+    let mut widgets_first = stacking.clone();
+    widgets_first.sort_by_key(|(_, widget)| !widget);
+
+    assert_eq!(
+        stacking, widgets_first,
+        "the stage bottom to top, as (app, is a widget)"
+    );
+}
+
+#[test]
+fn a_widget_adopted_while_focus_was_elsewhere_stacks_below_every_window() {
+    assert_the_adopted_widget_stacks_below_every_window(FocusAtRelaunch::Elsewhere);
+}
+
+#[test]
+fn a_widget_adopted_from_a_focused_stand_in_stacks_below_every_window() {
+    assert_the_adopted_widget_stacks_below_every_window(FocusAtRelaunch::StandIn);
+}
+
+/// Without a widget rule the relaunched window is the stand-in come back, and
+/// stays where the stand-in was stacked.
+fn assert_the_adopted_window_stays_above_below(focus: FocusAtRelaunch) {
+    let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(false, focus);
+
+    assert!(stage_index(&mut f, "x") > stage_index(&mut f, "below"));
+}
+
+#[test]
+fn a_window_adopted_while_focus_was_elsewhere_stays_above_the_window_under_its_slot() {
+    assert_the_adopted_window_stays_above_below(FocusAtRelaunch::Elsewhere);
+}
+
+#[test]
+fn a_window_adopted_from_a_focused_stand_in_stays_above_the_window_under_its_slot() {
+    assert_the_adopted_window_stays_above_below(FocusAtRelaunch::StandIn);
 }
