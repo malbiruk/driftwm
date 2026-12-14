@@ -944,7 +944,7 @@ impl RestoreWindows {
 pub enum ZoomMin {
     /// `"fit"`: half the zoom that shows every window.
     Fit,
-    /// A number: a fixed floor; 0 is no floor.
+    /// A number: a fixed floor; 0 is the hard floor.
     Fixed(f64),
 }
 
