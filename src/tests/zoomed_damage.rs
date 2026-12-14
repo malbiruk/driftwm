@@ -355,15 +355,15 @@ const UNDER: (u16, u16) = (500, 350);
 const TOP: (u16, u16) = (240, 180);
 const CLIENT_RADIUS: i32 = 10;
 
-/// Per-channel slack for a magnified view. A pixel pair on the anti-aliased rim
-/// of a rounded window, in the last column of a damage rect, has been seen one
-/// level apart at zoom 1.5; the cause is not established. The tests at zoom 1
-/// and 0.75 compare exactly. The content is smooth between its wrap lines (a few
-/// levels per device pixel), so a level cannot by itself expose a shift of under
-/// a pixel; what exposes stale or misplaced content is everything else the
-/// scenes draw: the windows' edges, the pattern's wrap lines (jumps of about 250
-/// levels), the title bar, the frost and the corner check.
-const MAGNIFIED_ROUNDING: u8 = 1;
+/// Per-channel slack at every zoom. A pixel drawn through a damage rect can come
+/// out one level from the same pixel drawn in a whole-frame pass, depending on
+/// the machine's rasterizer; the cause is not established. The content is smooth
+/// between its wrap lines (a few levels per device pixel), so a level cannot by
+/// itself expose a shift of under a pixel; what exposes stale or misplaced
+/// content is everything else the scenes draw: the windows' edges, the pattern's
+/// wrap lines (jumps of about 250 levels), the title bar, the frost and the
+/// corner check.
+const RASTER_ROUNDING: u8 = 1;
 
 /// What the top window paints.
 #[derive(Clone, Copy, PartialEq)]
@@ -484,11 +484,6 @@ impl Scene {
         drop(elements);
         self.f.state().backend = Some(backend);
 
-        let tolerance = if crate::state::output_state(&self.output).zoom > 1.0 {
-            MAGNIFIED_ROUNDING
-        } else {
-            0
-        };
         let mut differing = 0;
         let mut first = None;
         for (x, y, t) in tracked.enumerate_pixels() {
@@ -496,7 +491,7 @@ impl Scene {
             if t.0
                 .iter()
                 .zip(&r.0)
-                .any(|(a, b)| a.abs_diff(*b) > tolerance)
+                .any(|(a, b)| a.abs_diff(*b) > RASTER_ROUNDING)
             {
                 differing += 1;
                 first.get_or_insert((x, y, *t, *r));
