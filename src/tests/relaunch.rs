@@ -2021,6 +2021,46 @@ widget = true
     });
 }
 
+/// The flush lands a deferred adopt in the stand-in's slot among the windows,
+/// as the immediate route does, so a widget has to leave that slot there too.
+#[test]
+fn a_widget_whose_first_commit_adopt_was_deferred_stacks_below_every_window() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "myapp"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    origin_view(&mut f);
+
+    let below_id = f.add_client();
+    map_window(&mut f, below_id, "below", (400, 300));
+    let sid = insert_suspended(&mut f, 1, "myapp", (800, 500), (400, 300));
+    let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    let slot = f.state().stage.id_of(&standin);
+    assert!(
+        stage_index(&mut f, "myapp") > stage_index(&mut f, "below"),
+        "setup: the stand-in sits above `below`, so its slot is one a widget must leave"
+    );
+
+    let cid = f.add_client();
+    hide_under_a_stand_in_drag(&mut f, cid, sid);
+    f.state().disarm_interactive_move(&sid);
+    f.pump(1);
+
+    let adopted = mapped_client(&mut f, "myapp").expect("the relaunched window mapped");
+    assert_eq!(
+        (adopted.is_widget(), f.state().stage.id_of(&adopted)),
+        (true, slot),
+        "setup: (is a widget, stage slot) of the relaunched window"
+    );
+    assert_every_widget_stacks_below_every_window(&mut f);
+}
+
 /// A title-matched rule starts applying only once the app names its window,
 /// which for many toolkits is the commit that brings the first buffer — so the
 /// forced `size` configures *there* and hands the rest of placement to a second
@@ -4829,11 +4869,10 @@ struct AdoptOverAWindow {
     _tmp: TempDir,
 }
 
-/// A stand-in of app "x" over window `below`, its frame overlapping `below`'s
-/// around [`OVERLAP`], whose app comes back by its token before the first
-/// buffer and takes the slot. With `widget` a rule makes "x" a widget: no
-/// stand-in is ever made from one, so this is a window that was normal when it
-/// was suspended or saved and that a rule added since matches on its way back.
+/// A stand-in of app "x" over window `below`, overlapping it around
+/// [`OVERLAP`], is relaunched and adopted. With `widget` a rule makes "x" a
+/// widget, which a stand-in is never made from: the window was normal when
+/// suspended and a rule matches it on its way back.
 fn relaunch_over_a_window(widget: bool, focus: FocusAtRelaunch) -> AdoptOverAWindow {
     let tmp = TempDir::new();
     let rules = if widget {
@@ -4863,6 +4902,10 @@ fn relaunch_over_a_window(widget: bool, focus: FocusAtRelaunch) -> AdoptOverAWin
     }
     let standin = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
     let slot = f.state().stage.id_of(&standin);
+    assert!(
+        stage_index(&mut f, "x") > stage_index(&mut f, "below"),
+        "setup: the stand-in sits above `below`, so its slot is one a widget must leave"
+    );
 
     f.state().relaunch_suspended(sid);
     let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
@@ -4900,6 +4943,15 @@ fn stage_index(f: &mut Fixture, app_id: &str) -> Option<usize> {
         .stage
         .windows()
         .position(|w| w.app_id_or_class().as_deref() == Some(app_id))
+}
+
+/// The apps in the stage, bottom to top.
+fn stage_apps(f: &mut Fixture) -> Vec<String> {
+    f.state()
+        .stage
+        .windows()
+        .map(|w| w.app_id_or_class().unwrap_or_default())
+        .collect()
 }
 
 fn keyboard_app(f: &mut Fixture) -> Option<String> {
@@ -4975,9 +5027,7 @@ fn hover_on_a_window_over_a_widget_adopted_from_a_focused_stand_in_enters_the_wi
 
 /// The hit tests walk the stage top down, so it has to keep the picture's
 /// order: every widget beneath every window.
-fn assert_the_adopted_widget_stacks_below_every_window(focus: FocusAtRelaunch) {
-    let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(true, focus);
-
+fn assert_every_widget_stacks_below_every_window(f: &mut Fixture) {
     let stacking: Vec<(String, bool)> = f
         .state()
         .stage
@@ -4993,6 +5043,12 @@ fn assert_the_adopted_widget_stacks_below_every_window(focus: FocusAtRelaunch) {
     );
 }
 
+fn assert_the_adopted_widget_stacks_below_every_window(focus: FocusAtRelaunch) {
+    let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(true, focus);
+
+    assert_every_widget_stacks_below_every_window(&mut f);
+}
+
 #[test]
 fn a_widget_adopted_while_focus_was_elsewhere_stacks_below_every_window() {
     assert_the_adopted_widget_stacks_below_every_window(FocusAtRelaunch::Elsewhere);
@@ -5004,19 +5060,30 @@ fn a_widget_adopted_from_a_focused_stand_in_stacks_below_every_window() {
 }
 
 /// Without a widget rule the relaunched window is the stand-in come back, and
-/// stays where the stand-in was stacked.
-fn assert_the_adopted_window_stays_above_below(focus: FocusAtRelaunch) {
+/// keeps exactly the stand-in's place in the stage.
+fn assert_the_adopted_window_keeps_the_stand_ins_place(
+    focus: FocusAtRelaunch,
+    bottom_to_top: [&str; 3],
+) {
     let AdoptOverAWindow { mut f, .. } = relaunch_over_a_window(false, focus);
 
-    assert!(stage_index(&mut f, "x") > stage_index(&mut f, "below"));
+    assert_eq!(stage_apps(&mut f), bottom_to_top, "the stage bottom to top");
 }
 
 #[test]
 fn a_window_adopted_while_focus_was_elsewhere_stays_above_the_window_under_its_slot() {
-    assert_the_adopted_window_stays_above_below(FocusAtRelaunch::Elsewhere);
+    // The stand-in went in on top, then the focus raised `elsewhere` past it.
+    assert_the_adopted_window_keeps_the_stand_ins_place(
+        FocusAtRelaunch::Elsewhere,
+        ["below", "x", "elsewhere"],
+    );
 }
 
 #[test]
 fn a_window_adopted_from_a_focused_stand_in_stays_above_the_window_under_its_slot() {
-    assert_the_adopted_window_stays_above_below(FocusAtRelaunch::StandIn);
+    // The stand-in went in on top, and focusing it kept it there.
+    assert_the_adopted_window_keeps_the_stand_ins_place(
+        FocusAtRelaunch::StandIn,
+        ["below", "elsewhere", "x"],
+    );
 }
