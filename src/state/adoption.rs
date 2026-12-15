@@ -514,6 +514,7 @@ impl DriftWm {
         self.end_hiding_for_adopt(root);
         let suspended = StageWindow::Suspended(s.clone());
         let was_in_front = self.place_behind(window).as_ref() == Some(&suspended);
+        let covered = self.has_front_window(sid);
         self.forget_front_window(root);
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         // Ahead of the relaunch's cancel below, which takes its place with it.
@@ -541,10 +542,11 @@ impl DriftWm {
         let history_slot = self.stage.focus_history().iter().position(|w| *w == client);
 
         // Crossfade the departing stand-in over the window that takes its slot
-        // (backend-gated — headless never accumulates render transients). Drop
-        // animation entries for both involved ids: the discarded fresh entry and
-        // the suspended entry the window inherits.
-        if self.backend.is_some() {
+        // (backend-gated — headless never accumulates render transients), unless
+        // a splash is in front: a fade draws above every window. Drop animation
+        // entries for both involved ids: the discarded fresh entry and the
+        // suspended entry the window inherits.
+        if self.backend.is_some() && !covered {
             // Read before the relaunch is cancelled and focus moves below, so the
             // fade keeps the chrome the user was actually looking at.
             let launching = self.is_suspended_launching(sid);

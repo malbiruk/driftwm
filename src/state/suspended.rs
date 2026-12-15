@@ -87,7 +87,8 @@ impl DriftWm {
         // Fade the stand-in out like a real window close. The chrome textures
         // live on the Rc, so retaining it here — before the cache evictions
         // below — keeps them renderable after the stage entry is gone. Skipped
-        // when it would never be seen (headless, or off every drawable output).
+        // when it would never be seen (headless, or off every drawable output),
+        // and with a splash in front, which the fade would be drawn over.
         let element = StageWindow::Suspended(s.clone());
         // Resolved while the stand-in is still on the stage — its rect is what
         // the cluster/overlap and nearest-visible queries below are relative to.
@@ -115,6 +116,7 @@ impl DriftWm {
             .departing_standin_rect(&element)
             .map(|r| driftwm::canvas::CanvasLoc::rounded(r.loc));
         if self.backend.is_some()
+            && !self.has_front_window(id)
             && let Some(loc) = loc
             && self
                 .canvas_rect_drawable(driftwm::canvas::CanvasRect::new(loc, s.size.get()).to_f64())

@@ -727,7 +727,7 @@ impl DriftWm {
         if window.is_widget() || window.parent_surface().is_some() || window.is_modal() {
             return None;
         }
-        if self.is_front_window(window) {
+        if self.place_behind(&client).is_some() {
             return None;
         }
         // Until its first placement its rect is provisional; held back for a

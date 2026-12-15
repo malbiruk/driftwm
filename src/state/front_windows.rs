@@ -59,27 +59,24 @@ impl DriftWm {
     /// What has the place `window` opened in front of: the stand-in, or the
     /// window that took its slot. `None` once that is gone, and for a `window`
     /// that is in front of nothing.
-    pub(super) fn place_behind(&self, window: &Window) -> Option<StageWindow> {
+    pub(crate) fn place_behind(&self, window: &Window) -> Option<StageWindow> {
         let place = self.front_windows.get(window)?;
         self.stage.window_by_id(*place).cloned()
     }
 
-    /// Whether `element` still stands in front of the place it opened at.
-    pub(crate) fn is_front_window(&self, element: &StageWindow) -> bool {
-        element
-            .client()
-            .is_some_and(|window| self.place_behind(window).is_some())
-    }
-
     /// Where a window that would be placed beside `anchor` goes: a front window
-    /// stands inside its place, so nothing is free at its own edges. A
-    /// fullscreen one stays the anchor, which tells the output it covers.
+    /// over its place has nothing free at its own edges. Moved off it, or
+    /// fullscreen, it is an anchor like any window.
     pub(crate) fn placement_anchor(&self, anchor: StageWindow) -> StageWindow {
+        let frame = self.visual_frame_rect(&anchor);
         anchor
             .client()
-            .filter(|window| !self.is_window_fullscreen(*window))
             .and_then(|window| self.place_behind(window))
-            .filter(|place| self.is_canvas_window(place))
+            .filter(|place| {
+                frame
+                    .zip(self.visual_frame_rect(place))
+                    .is_some_and(|(frame, place)| frame.overlaps(&place))
+            })
             .unwrap_or(anchor)
     }
 

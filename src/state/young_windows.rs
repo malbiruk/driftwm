@@ -252,6 +252,7 @@ impl DriftWm {
         self.stage.set_position(window, slot.pos);
         self.stage
             .replace(window, StageWindow::Suspended(slot.standin));
+        self.raise_covered_front_windows();
         self.repend_relaunch(sid, slot.place);
         if was_focused {
             self.set_suspended_focus(sid, SERIAL_COUNTER.next_serial());

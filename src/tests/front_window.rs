@@ -1525,3 +1525,129 @@ fn a_front_window_growing_while_the_stand_in_is_dragged_takes_the_place_it_is_dr
     assert!(stand_ins(&mut f).is_empty());
     tear_down(&mut f);
 }
+
+/// Drag `launcher` off to the canvas east of the screen and look at it there.
+fn move_far_away(f: &mut Fixture, launcher: &Window) {
+    let launcher = StageWindow::Client(launcher.clone());
+    f.state().map_window(launcher.clone(), (5000, 300), false);
+    f.state().refresh_stable_snap_rect(&launcher);
+    park_view(f, Point::from((4300.0, 0.0)), 1.0);
+}
+
+/// The place is out of view by then, and a window docked to it would take the
+/// camera there.
+#[test]
+fn a_new_window_docks_to_a_launcher_moved_away_from_its_place() {
+    for focused in [true, false] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        let app = f.add_client();
+        let (launcher, _) = open_fixed(&mut f, app, SPLASH);
+        move_far_away(&mut f, &launcher);
+        focus(&mut f, if focused { &launcher } else { &other });
+
+        let cid = f.add_client();
+        let surface = map_window(&mut f, cid, "third", (300, 200));
+
+        settle(&mut f);
+        let third = StageWindow::Client(window_of(&mut f, "third", &surface));
+        let third = f.state().visual_frame_rect(&third).unwrap();
+        let launcher = StageWindow::Client(launcher);
+        let frame = f.state().visual_frame_rect(&launcher).unwrap();
+        let gap = f.state().config.snap_gap;
+        let case = format!("launcher focused: {focused}");
+        assert!(
+            driftwm::layout::cluster::adjacent_side(&frame, &third, gap).is_some(),
+            "{case}"
+        );
+        assert!(f.state().window_fully_in_viewport(&launcher), "{case}");
+        tear_down(&mut f);
+    }
+}
+
+/// Another app's window beside the launcher, and the app's own one in the place
+/// the launcher was moved off.
+#[test]
+fn a_window_growing_up_to_a_launcher_moved_away_from_its_place_is_kept_off_it() {
+    for own in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        relaunch(&mut f, &tmp);
+        let app = f.add_client();
+        let (launcher, _) = open_fixed(&mut f, app, SPLASH);
+        let (cid, window, surface) = if own {
+            dock_to_place(&mut f, &launcher, false);
+            let (main, surface) = open(&mut f, app, MAIN);
+            adopt_last_configure(&mut f, app, &surface);
+            (app, main, surface)
+        } else {
+            move_far_away(&mut f, &launcher);
+            let cid = f.add_client();
+            let surface = map_window(&mut f, cid, "third", (300, 200));
+            (cid, window_of(&mut f, "third", &surface), surface)
+        };
+        let Size { w, h, .. } = window.geometry().size;
+
+        grow(&mut f, cid, &surface, (w + 250, h + 250));
+
+        let [window, launcher] = [window, launcher].map(|w| {
+            f.state()
+                .visual_frame_rect(&StageWindow::Client(w))
+                .unwrap()
+        });
+        assert!(!window.overlaps(&launcher), "the app's own window: {own}");
+        tear_down(&mut f);
+    }
+}
+
+/// A second splash, one that can be resized, took the place and was raised.
+#[test]
+fn a_stand_in_coming_back_from_a_window_that_was_raised_stays_behind_the_splash() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+    let (second, surface) = open(&mut f, app, MAIN);
+    focus(&mut f, &second);
+
+    client_close(&mut f, app, &surface);
+
+    assert_in_front(&mut f, &splash, sid);
+    tear_down(&mut f);
+}
+
+/// Fades are drawn above every window, so the stand-in's would flash over the
+/// splash.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_stand_in_leaving_behind_a_splash_does_not_fade_over_it() {
+    let _gl = super::gl::lock();
+    for by in ["the real window", "the splash itself", "the user"] {
+        let Some(renderer) = super::gl::surfaceless_renderer("stand-in fade under a splash") else {
+            return;
+        };
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let output = f.state().space.outputs().next().cloned().unwrap();
+        super::gl::install(&mut f, renderer);
+        let app = f.add_client();
+        let (_, surface) = open_fixed(&mut f, app, SPLASH);
+
+        match by {
+            "the real window" => {
+                open(&mut f, app, MAIN);
+            }
+            "the splash itself" => grow(&mut f, app, &surface, PLACE_SIZE),
+            _ => f.state().dismiss_suspended(sid),
+        }
+
+        assert!(stand_ins(&mut f).is_empty(), "precondition: gone by {by}");
+        assert!(f.state().standin_fades.is_empty(), "gone by {by}");
+        tear_down(&mut f);
+        f.state().render.remove_output(&output.name());
+        super::gl::uninstall(&mut f);
+    }
+}
