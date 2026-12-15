@@ -10,6 +10,7 @@ use smithay::wayland::seat::WaylandFocus;
 use driftwm::stage::ElementId;
 
 use super::{DriftWm, StageWindow, SuspendedId};
+use crate::surface_tree::focus_belongs_to_toplevel;
 
 impl DriftWm {
     fn standin_place(&self, sid: SuspendedId) -> Option<ElementId> {
@@ -49,6 +50,43 @@ impl DriftWm {
     pub(super) fn has_front_window(&self, sid: SuspendedId) -> bool {
         self.standin_place(sid)
             .is_some_and(|place| self.front_windows.values().any(|&p| p == place))
+    }
+
+    /// What has the place `window` opened in front of: the stand-in, or the
+    /// window that took its slot. `None` once that is gone, and for a `window`
+    /// that is in front of nothing.
+    fn place_behind(&self, window: &Window) -> Option<StageWindow> {
+        let place = self.front_windows.get(window)?;
+        self.stage.window_by_id(*place).cloned()
+    }
+
+    /// [`Self::place_behind`], if any output shows some of it.
+    pub(crate) fn visible_place_behind(&self, window: &Window) -> Option<StageWindow> {
+        let place = self.place_behind(window)?;
+        // These two have no canvas frame to look for.
+        let on_screen = self.is_pinned(&place)
+            || self.is_window_fullscreen(&place)
+            || self
+                .space
+                .outputs()
+                .any(|output| self.window_intersects_viewport_on(&place, output));
+        on_screen.then_some(place)
+    }
+
+    /// Whether the window adopting stand-in `sid` takes the keyboard from the
+    /// one in front of it. A fullscreen one, which covers it, keeps it.
+    pub(super) fn front_window_yields_focus(&self, sid: SuspendedId) -> bool {
+        let (Some(place), Some(focus)) = (self.standin_place(sid), self.window_focus_surface())
+        else {
+            return false;
+        };
+        self.front_windows.iter().any(|(window, &p)| {
+            p == place
+                && !self.is_window_fullscreen(window)
+                && window
+                    .wl_surface()
+                    .is_some_and(|s| focus_belongs_to_toplevel(&focus.0, &s))
+        })
     }
 
     /// The window on `surface` goes away or moves into a slot of its own. The

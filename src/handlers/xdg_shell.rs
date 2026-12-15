@@ -428,7 +428,22 @@ impl XdgShellHandler for DriftWm {
                 self.window_focus,
                 Some(crate::state::FocusIntent::Suspended(_))
             );
-            if !focus_is_suspended
+            if let Some(place) = self.visible_place_behind(window) {
+                // A splash or sign-in window leaves the focus it has to what it
+                // stood in front of, and the view where it is.
+                let has_focus = self
+                    .window_focus_surface()
+                    .is_some_and(|t| focus_belongs_to_toplevel(&t.0, &wl_surface));
+                if has_focus {
+                    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                    match place {
+                        StageWindow::Client(target) => self.raise_and_focus(&target, serial),
+                        StageWindow::Suspended(s) => self.set_suspended_focus(s.id, serial),
+                    }
+                    // As in `navigate_to_window_on`.
+                    self.hover_follows_camera = false;
+                }
+            } else if !focus_is_suspended
                 && (focus_on_this_toplevel || was_last_focused || no_keyboard_focus)
             {
                 if let Some(target) = follow {

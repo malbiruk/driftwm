@@ -362,6 +362,11 @@ impl DriftWm {
         if self.is_young(window) {
             return None;
         }
+        // A splash or a sign-in window, however much it was used: its app is
+        // kept by the stand-in behind it, or the window that took its place.
+        if self.front_windows.contains_key(window) {
+            return None;
+        }
 
         // Eligibility + identity read from the snapshot when the surface unmapped
         // before destroying (the live reads are wiped by then), else live.

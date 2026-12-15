@@ -512,6 +512,7 @@ impl DriftWm {
         // here with the entry still in — so the invariant is asserted where the
         // adopt is, not at each route into it.
         self.end_hiding_for_adopt(root);
+        self.forget_front_window(root);
         let suspended = StageWindow::Suspended(s.clone());
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         // Ahead of the relaunch's cancel below, which takes its place with it.
@@ -520,14 +521,15 @@ impl DriftWm {
         let (adopt_pos, adopt_size) = self.adopt_rect(&s);
 
         // Inherit the suspended window's focus if it held it (a relaunch the
-        // user is waiting on ends up focused); focus that already moved on is
-        // left where it is.
+        // user is waiting on ends up focused), or the splash in front of it
+        // does; focus that already moved on is left where it is.
         let refocus = matches!(
             self.window_focus,
             Some(crate::state::FocusIntent::Suspended(held)) if held == sid
-        ) || self
-            .window_focus_surface()
-            .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
+        ) || self.front_window_yields_focus(sid)
+            || self
+                .window_focus_surface()
+                .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
 
         // `remove` below drops the adopted window from the focus history; the
         // refocus path re-seats it at the front, but a non-refocus adopt (an
