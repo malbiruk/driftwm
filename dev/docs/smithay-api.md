@@ -664,7 +664,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **`Transform::Normal` for udev** — DRM handles orientation natively.
 - **WAYLAND_DISPLAY must NOT be set before `winit::init()`** — winit connects to the parent compositor; setting our socket first causes a deadlock.
 - **Backend on state** — winit backend stored as `Option<WinitGraphicsBackend<GlesRenderer>>` on DriftWm. Timer closure uses take/put pattern to split borrows. Required for DmabufHandler to access renderer.
-- **DMA-BUF v3 (create_global)** sufficient for winit backend — advertises formats, no device info. v4 (create_global_with_default_feedback) adds render device hints for multi-GPU. `ImportDma::dmabuf_formats()` on GlesRenderer gets formats from EGL.
+- **DMA-BUF v3 (`create_global`)** names no device, so Mesa and NVIDIA clients that get neither v4 feedback nor `wl_drm` render in software. Both backends create the global with feedback (`create_global_with_default_feedback`, built from the render node's `dev_id()`); winit falls back to v3 when the host's EGL display names no render node. `ImportDma::dmabuf_formats()` on GlesRenderer gets formats from EGL.
 - Benign `EGL BAD_SURFACE` error on first frame is from `buffer_age()` before the surface is ready; `unwrap_or(0)` handles it.
 
 - **This smithay rev depends on winit `=0.31.0-beta.4`** (exact, in smithay's `Cargo.toml`), so `Cargo.lock` cannot hold another beta and driftwm needs no pin of its own.

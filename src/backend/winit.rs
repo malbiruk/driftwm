@@ -1,6 +1,6 @@
 use smithay::{
     backend::{
-        egl::ffi,
+        egl::{EGLDevice, ffi},
         renderer::{ImportDma, damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent},
     },
@@ -10,6 +10,7 @@ use smithay::{
         timer::{TimeoutAction, Timer},
     },
     utils::{Physical, Size, Transform},
+    wayland::dmabuf::DmabufFeedbackBuilder,
 };
 use std::time::Duration;
 
@@ -49,15 +50,37 @@ pub fn init_winit(
     output.create_global::<crate::state::DriftWm>(&data.display_handle);
 
     // Create DMA-BUF global — advertise GPU buffer formats to clients
-    let formats = data
+    // Clients' EGL finds the GPU through the feedback's main device; a plain
+    // global names none, so GL clients would render in software.
+    let (formats, render_node) = data
         .backend
         .as_mut()
         .unwrap()
-        .with_renderer(|r| r.dmabuf_formats())
+        .with_renderer(|r| {
+            let render_node = EGLDevice::device_for_display(r.egl_context().display())
+                .and_then(|device| device.try_get_render_node());
+            (r.dmabuf_formats(), render_node)
+        })
         .expect("winit renderer is always available");
-    let dmabuf_global = data
-        .dmabuf_state
-        .create_global::<crate::state::DriftWm>(&data.display_handle, formats);
+    let dmabuf_global = match render_node {
+        Ok(Some(node)) => {
+            let default_feedback = DmabufFeedbackBuilder::new(node.dev_id(), formats)
+                .build()
+                .expect("failed to build dmabuf feedback");
+            data.dmabuf_state
+                .create_global_with_default_feedback::<crate::state::DriftWm>(
+                    &data.display_handle,
+                    &default_feedback,
+                )
+        }
+        other => {
+            tracing::warn!(
+                "no render node for the host's EGL display, GL clients in the nested session may fall back to software rendering: {other:?}"
+            );
+            data.dmabuf_state
+                .create_global::<crate::state::DriftWm>(&data.display_handle, formats)
+        }
+    };
     data.dmabuf_global = Some(dmabuf_global);
 
     {
