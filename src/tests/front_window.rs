@@ -1373,7 +1373,8 @@ fn a_splash_that_hides_without_closing_lets_the_stand_in_go() {
 }
 
 /// A game that opens small and grows to its size was the real window all along.
-/// The neighbour it grows up to doesn't push it out of the place.
+/// It is snapped to the place's neighbour from the start, as the place is, and
+/// grows in place all the same.
 #[test]
 fn a_front_window_that_grows_to_the_stand_ins_size_takes_the_place() {
     let tmp = TempDir::new();
@@ -1382,7 +1383,8 @@ fn a_front_window_that_grows_to_the_stand_ins_size_takes_the_place() {
     dock_to_place(&mut f, &other, false);
     f.state().focus_and_raise_suspended(sid);
     let app = f.add_client();
-    let (game, surface) = open_fixed(&mut f, app, SPLASH);
+    let as_wide_as_the_place = (PLACE_SIZE.0 as u16, 500);
+    let (game, surface) = open_fixed(&mut f, app, as_wide_as_the_place);
     let before = view(&mut f);
 
     grow(&mut f, app, &surface, PLACE_SIZE);
