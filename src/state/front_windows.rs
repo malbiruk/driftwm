@@ -19,20 +19,27 @@ impl DriftWm {
     }
 
     /// `window`, just placed, stands in front of stand-in `sid` from here on.
-    /// It answers the stand-in's relaunch, so it inherits the command as an
-    /// adopting window would.
     pub(super) fn open_front_window(&mut self, window: &Window, sid: SuspendedId) {
-        let Some(s) = self.find_suspended(sid) else {
-            return;
-        };
-        if RelaunchCommand::get(window).is_none() {
-            RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
-        }
-        let Some(place) = self.stage.id_of(&StageWindow::Suspended(s)) else {
+        let Some(place) = self.standin_place(sid) else {
             return;
         };
         self.front_windows.insert(window.clone(), place);
         self.hold_relaunch(sid);
+    }
+
+    /// Stand-in `sid` is about to be dismissed: the windows in front of it are
+    /// what is left of the app, so how it is started goes to them, as it would
+    /// to an adopting window.
+    pub(super) fn leave_relaunch_command(&self, sid: SuspendedId) {
+        let Some(s) = self.find_suspended(sid) else {
+            return;
+        };
+        let place = self.standin_place(sid);
+        for (window, &p) in &self.front_windows {
+            if Some(p) == place && RelaunchCommand::get(window).is_none() {
+                RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+            }
+        }
     }
 
     /// Stack `window` directly above stand-in `sid` and leave the windows over

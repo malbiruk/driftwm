@@ -1311,28 +1311,40 @@ fn a_fixed_window_whose_stand_in_was_closed_leaves_a_stand_in_of_its_own_when_it
 }
 
 /// The app may come back later still: the stand-in goes dormant, like one whose
-/// app never opened a window.
+/// app never opened a window. So does one an earlier splash, that could be
+/// resized, had taken and given back.
 #[test]
 fn a_fixed_window_long_after_the_splash_closed_leaves_the_stand_in_standing() {
-    let tmp = TempDir::new();
-    let mut f = Fixture::new();
-    let sid = relaunch(&mut f, &tmp);
-    let app = f.add_client();
-    let (_, surface) = open_fixed(&mut f, app, SPLASH);
-    client_close(&mut f, app, &surface);
-    f.state()
-        .age_pending_relaunch_for_test(sid, Duration::from_secs(6));
+    for given_back in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let app = f.add_client();
+        if given_back {
+            let (_, first) = open(&mut f, app, MAIN);
+            assert!(
+                stand_ins(&mut f).is_empty(),
+                "precondition: it took the slot"
+            );
+            client_close(&mut f, app, &first);
+            assert_eq!(stand_ins(&mut f), [sid], "precondition: and gave it back");
+        }
+        let (_, surface) = open_fixed(&mut f, app, SPLASH);
+        client_close(&mut f, app, &surface);
+        f.state()
+            .age_pending_relaunch_for_test(sid, Duration::from_secs(6));
 
-    let (late, _) = open_fixed(&mut f, app, SPLASH);
+        let (late, _) = open_fixed(&mut f, app, SPLASH);
 
-    let standin = standin(&mut f, sid);
-    let late = f
-        .state()
-        .visual_frame_rect(&StageWindow::Client(late))
-        .unwrap();
-    let place = f.state().visual_frame_rect(&standin).unwrap();
-    assert!(!late.overlaps(&place), "an ordinary new window");
-    tear_down(&mut f);
+        let standin = standin(&mut f, sid);
+        let late = f
+            .state()
+            .visual_frame_rect(&StageWindow::Client(late))
+            .unwrap();
+        let place = f.state().visual_frame_rect(&standin).unwrap();
+        assert!(!late.overlaps(&place), "an ordinary new window");
+        tear_down(&mut f);
+    }
 }
 
 /// Hidden first and closed later, it is the same splash: it leaves the keyboard
@@ -1907,6 +1919,15 @@ fn a_stand_in_behind_a_splash_is_saved_as_a_running_app() {
     }
 }
 
+/// Have stand-in `sid` start its app with `arg`.
+fn set_command(f: &mut Fixture, sid: SuspendedId, arg: &str) -> Option<RelaunchCommand> {
+    let command = RelaunchCommand::new(vec!["app".into(), arg.into()], None);
+    assert!(command.is_some());
+    let standin = f.state().find_suspended(sid).unwrap();
+    *standin.relaunch_command.borrow_mut() = command.clone();
+    command
+}
+
 /// With the stand-in closed, the fixed window is what is left of the app, and
 /// how the app is started must not go with the stand-in.
 #[test]
@@ -1914,10 +1935,7 @@ fn a_fixed_window_keeps_the_stand_ins_relaunch_command() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     let sid = relaunch(&mut f, &tmp);
-    let command = RelaunchCommand::new(vec!["app".into(), "--resume".into()], None);
-    assert!(command.is_some());
-    let standin = f.state().find_suspended(sid).unwrap();
-    *standin.relaunch_command.borrow_mut() = command.clone();
+    let command = set_command(&mut f, sid, "--resume");
     let app = f.add_client();
     let (window, surface) = open_fixed(&mut f, app, SPLASH);
     f.state().dismiss_suspended(sid);
@@ -1930,5 +1948,53 @@ fn a_fixed_window_keeps_the_stand_ins_relaunch_command() {
     assert_eq!(left.len(), 1);
     let left = f.state().find_suspended(left[0]).unwrap();
     assert_eq!(*left.relaunch_command.borrow(), command);
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_fixed_window_keeps_its_own_relaunch_command_over_a_stand_ins() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (window, _) = open_fixed(&mut f, app, SPLASH);
+    let another = relaunching(&mut f, 101, (1450, 300), (300, 200));
+    set_command(&mut f, another, "--another");
+
+    f.state().dismiss_suspended(another);
+    assert_eq!(
+        RelaunchCommand::get(&window),
+        None,
+        "not in front of that one"
+    );
+
+    let own = set_command(&mut f, sid, "--own");
+    RelaunchCommand::set(&window, own.clone());
+    set_command(&mut f, sid, "--resume");
+    f.state().dismiss_suspended(sid);
+    assert_eq!(RelaunchCommand::get(&window), own);
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_front_window_that_moves_into_another_stand_ins_slot_is_started_as_that_one() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    set_command(&mut f, sid, "--first");
+    let app = f.add_client();
+    let (window, surface) = open_fixed(&mut f, app, SPLASH);
+    let later = relaunching(&mut f, 101, (1450, 300), (300, 200));
+    let command = set_command(&mut f, later, "--later");
+    let token = f.state().pending_relaunch_token_for_test(later).unwrap();
+
+    present_token(&mut f, app, &surface, token);
+
+    assert_eq!(
+        stand_ins(&mut f),
+        [sid],
+        "precondition: it took the later slot"
+    );
+    assert_eq!(RelaunchCommand::get(&window), command);
     tear_down(&mut f);
 }

@@ -84,6 +84,8 @@ impl DriftWm {
             Some(crate::state::FocusIntent::Suspended(sid)) if sid == id
         );
 
+        self.leave_relaunch_command(id);
+
         // Fade the stand-in out like a real window close. The chrome textures
         // live on the Rc, so retaining it here — before the cache evictions
         // below — keeps them renderable after the stage entry is gone. Skipped
