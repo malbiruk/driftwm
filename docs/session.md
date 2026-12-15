@@ -334,6 +334,11 @@ stand-in by, in order:
    Dialogs (a toplevel with a parent), modal windows and widgets are passed
    over, since none of them is ever saved or suspended.
 
+A window that can't be resized and isn't the stand-in's size, as most splash
+screens and sign-in windows are, doesn't take the slot. It opens at its own size
+in front of the stand-in, which waits for as long as that window is open. The
+app's next window, matched by its app_id, then takes the slot behind it.
+
 ### Limitations
 
 - **Apps that never present the token back** and map no new window (some
@@ -341,11 +346,14 @@ stand-in by, in order:
   activation token) leave nothing to adopt. The stand-in reverts to dormant
   (showing the app's name again) after about 30 seconds.
 - **The app identity fallback is a capture hazard.** While it lasts, any
-  window of that `app_id` but a dialog, a modal window or a widget can be
-  captured into the stand-in's rect — one you launched by hand, or the answer
-  to a second pending relaunch of the same app (multiple relaunches match
-  first-come, first-served by spawn order). The window that was meant for the
-  slot then places itself normally.
+  window of that `app_id` but a dialog, a modal window, a widget or a
+  fixed-size window of another size can be captured into the stand-in's rect —
+  one you launched by hand, or the answer to a second pending relaunch of the
+  same app (multiple relaunches match first-come, first-served by spawn order).
+  The window that was meant for the slot then places itself normally.
+- **An app whose main window has a fixed size** and comes back at another one
+  than the stand-in's is treated like a splash screen: it opens in front of the
+  stand-in, which stays until you close it.
 - **An app that reports a different `app_id` on relaunch** than it was
   suspended under only adopts via the activation token — the identity
   fallback won't recognize it as the same app.
