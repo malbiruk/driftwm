@@ -55,9 +55,6 @@ pub struct MapPending {
     /// one: an X11 splash may say so at the first and take it back before its
     /// first buffer.
     fixed: bool,
-    /// Its size at the first sized pass, which a `size` rule changes by the
-    /// next.
-    own_size: Option<Size<i32, Logical>>,
 }
 
 impl MapPending {
@@ -113,8 +110,7 @@ impl DriftWm {
         // the duration is exactly what the flush's carve-outs would then dismiss
         // the stand-in for.
         let relaunch = if has_size {
-            let own_size = *pending.own_size.get_or_insert(geo.size);
-            let fixed_at = pending.fixed.then_some(own_size);
+            let fixed_at = pending.fixed.then_some(geo.size);
             self.claim_adoption_target(window, root, pending.adoption.take(), fixed_at)
         } else {
             None

@@ -293,12 +293,6 @@ impl DriftWm {
         window: &Window,
         fixed_at: Option<Size<i32, Logical>>,
     ) -> Option<RelaunchMatch> {
-        let sized_as = |size: Size<i32, Logical>, sid: SuspendedId| {
-            self.find_suspended(sid).is_some_and(|s| {
-                let (_, slot) = self.adopt_rect(&s);
-                (size.w - slot.w).abs() <= 1 && (size.h - slot.h).abs() <= 1
-            })
-        };
         // Saves and suspends leave dialogs, modal windows and widgets out, so
         // one is another window of its app, not the one a launch is waiting
         // for. The rule is resolved live, as the placement pass resolves it,
@@ -312,7 +306,7 @@ impl DriftWm {
                 .pending_relaunches
                 .get(&sid)
                 .filter(|_| self.find_suspended(sid).is_some())?;
-            if secondary || fixed_at.is_none_or(|size| sized_as(size, sid)) {
+            if secondary || fixed_at.is_none_or(|size| self.sized_as_slot(size, sid)) {
                 return Some(RelaunchMatch::Adopt(sid));
             }
             return (!pending.held).then_some(RelaunchMatch::InFront(sid));
@@ -352,13 +346,25 @@ impl DriftWm {
         let Some(size) = fixed_at else {
             return same_app.first().map(|(sid, _)| RelaunchMatch::Adopt(*sid));
         };
-        if let Some((sid, _)) = same_app.iter().find(|(sid, _)| sized_as(size, *sid)) {
+        if let Some((sid, _)) = same_app
+            .iter()
+            .find(|(sid, _)| self.sized_as_slot(size, *sid))
+        {
             return Some(RelaunchMatch::Adopt(*sid));
         }
         same_app
             .iter()
             .find(|(_, p)| !p.held)
             .map(|(sid, _)| RelaunchMatch::InFront(*sid))
+    }
+
+    /// Whether a window of `size` is the size stand-in `sid` gives the one that
+    /// adopts it.
+    pub(super) fn sized_as_slot(&self, size: Size<i32, Logical>, sid: SuspendedId) -> bool {
+        self.find_suspended(sid).is_some_and(|s| {
+            let (_, slot) = self.adopt_rect(&s);
+            (size.w - slot.w).abs() <= 1 && (size.h - slot.h).abs() <= 1
+        })
     }
 
     #[cfg(not(test))]

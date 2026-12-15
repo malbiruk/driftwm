@@ -9,7 +9,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::stage::ElementId;
 
-use super::{DriftWm, StageWindow, SuspendedId};
+use super::{AdoptOrigin, DriftWm, StageWindow, SuspendedId};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 impl DriftWm {
@@ -131,8 +131,10 @@ impl DriftWm {
     }
 
     /// What a commit of front window `window` changes for its stand-in, if that
-    /// still stands: hidden without closing, it no longer keeps it waiting.
-    pub(crate) fn front_window_committed(&mut self, window: &Window) {
+    /// still stands. Hidden without closing, it no longer keeps it waiting.
+    /// Come to the size the stand-in has for it, it was no splash but the app's
+    /// window, which a game opens small, and takes the place after all.
+    pub(crate) fn front_window_committed(&mut self, window: &Window, root: &WlSurface) {
         if self.front_windows.is_empty() {
             return;
         }
@@ -142,8 +144,21 @@ impl DriftWm {
         else {
             return;
         };
-        if window.geometry().size.is_empty() && !self.has_front_window(sid) {
-            self.let_go_relaunch(sid);
+        let size = window.geometry().size;
+        if size.is_empty() {
+            if !self.has_front_window(sid) {
+                self.let_go_relaunch(sid);
+            }
+            return;
+        }
+        let waits = self.pending_relaunches.get(&sid).is_some_and(|p| p.held);
+        // A maximized one was given its size.
+        if waits
+            && self.sized_as_slot(size, sid)
+            && self.is_canvas_window(window)
+            && !self.stage.is_fit(window)
+        {
+            self.resolve_placed_adopt(window, root, sid, AdoptOrigin::Activation);
         }
     }
 

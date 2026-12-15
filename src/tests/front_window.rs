@@ -216,6 +216,15 @@ fn dock_to_place(f: &mut Fixture, window: &Window, left: bool) {
     f.state().refresh_stable_snap_rect(&window);
 }
 
+/// The window on `surface` draws itself at `size` without being asked.
+fn grow(f: &mut Fixture, app: ClientId, surface: &ClientSurface, size: (i32, i32)) {
+    let window = f.client(app).window(surface);
+    window.set_size(size.0 as u16, size.1 as u16);
+    window.attach_new_buffer();
+    window.commit();
+    f.double_roundtrip(app);
+}
+
 /// Move every clock the compositor sweeps on by `by`.
 fn pass_time(f: &mut Fixture, by: Duration) {
     f.state().sweep_pending_relaunches(Instant::now() + by);
@@ -254,21 +263,32 @@ fn a_fixed_splash_opens_in_front_of_the_stand_in_at_its_own_size() {
     tear_down(&mut f);
 }
 
+/// Also when a rule that goes by its title resizes it before it is placed.
 #[test]
 fn a_splash_without_an_app_id_opens_in_front_by_its_token() {
-    let tmp = TempDir::new();
-    let mut f = Fixture::new();
-    let sid = relaunch(&mut f, &tmp);
-    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
-    let app = f.add_client();
+    for resized in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::with_config(config(
+            "[[window_rules]]\ntitle = \"resized\"\nsize = [700, 420]\n",
+        ));
+        let sid = relaunch(&mut f, &tmp);
+        let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+        let app = f.add_client();
 
-    let surface = begin_fixed(&mut f, app, "", SPLASH);
-    present_token(&mut f, app, &surface, token);
-    finish_window(&mut f, app, &surface, SPLASH);
+        let surface = begin_fixed(&mut f, app, "", SPLASH);
+        present_token(&mut f, app, &surface, token);
+        if resized {
+            f.client(app).window(&surface).set_title("resized");
+        }
+        finish_window(&mut f, app, &surface, SPLASH);
+        if resized {
+            adopt_last_configure(&mut f, app, &surface);
+        }
 
-    let splash = window_of(&mut f, "", &surface);
-    assert_in_front(&mut f, &splash, sid);
-    tear_down(&mut f);
+        let splash = window_of(&mut f, "", &surface);
+        assert_in_front(&mut f, &splash, sid);
+        tear_down(&mut f);
+    }
 }
 
 /// An X11 toolkit's splash can state its limits at the first commit and take
@@ -293,30 +313,63 @@ fn a_splash_that_takes_its_limits_back_before_it_maps_opens_in_front() {
     tear_down(&mut f);
 }
 
-/// The rule goes by the title the splash sets with its first buffer, so the
-/// splash comes at its own size and is resized before it is placed.
+/// Open the app's next window, fixed at [`SPLASH`], under a `size` rule: one that
+/// matches at its first commit, or `late`, by the title it sets with its first
+/// buffer, so that it comes at its own size and is resized before it is placed.
+fn open_fixed_under_a_size_rule(
+    f: &mut Fixture,
+    app: ClientId,
+    size: (i32, i32),
+    late: bool,
+) -> (Window, ClientSurface) {
+    let matcher = if late {
+        "title = \"splash\""
+    } else {
+        "app_id = \"app\""
+    };
+    f.state().config.window_rules = config(&format!(
+        "[[window_rules]]\n{matcher}\nsize = [{}, {}]\n",
+        size.0, size.1
+    ))
+    .window_rules;
+    let surface = begin_fixed(f, app, "app", SPLASH);
+    f.client(app).window(&surface).set_title("splash");
+    if late {
+        finish_window(f, app, &surface, SPLASH);
+    }
+    adopt_last_configure(f, app, &surface);
+    let window = window_of(f, "app", &surface);
+    assert_eq!(window.geometry().size, Size::from(size), "the rule's size");
+    (window, surface)
+}
+
 #[test]
-fn a_size_rule_sizes_the_splash_and_still_leaves_the_place_free() {
-    for (w, h) in [(700, 420), PLACE_SIZE] {
+fn a_size_rule_sizes_the_splash_in_front_of_the_stand_in() {
+    for late in [false, true] {
         let tmp = TempDir::new();
-        let mut f = Fixture::with_config(config(&format!(
-            "[[window_rules]]\ntitle = \"splash\"\nsize = [{w}, {h}]\n"
-        )));
+        let mut f = Fixture::new();
         let sid = relaunch(&mut f, &tmp);
         let app = f.add_client();
 
-        let surface = begin_fixed(&mut f, app, "app", SPLASH);
-        f.client(app).window(&surface).set_title("splash");
-        finish_window(&mut f, app, &surface, SPLASH);
-        adopt_last_configure(&mut f, app, &surface);
+        let (splash, _) = open_fixed_under_a_size_rule(&mut f, app, (700, 420), late);
 
-        let splash = window_of(&mut f, "app", &surface);
-        assert_eq!(
-            splash.geometry().size,
-            Size::from((w, h)),
-            "the rule's size"
-        );
         assert_in_front(&mut f, &splash, sid);
+        tear_down(&mut f);
+    }
+}
+
+#[test]
+fn a_fixed_window_a_rule_gives_the_stand_ins_size_takes_the_place() {
+    for late in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        relaunch(&mut f, &tmp);
+        let app = f.add_client();
+
+        let (window, surface) = open_fixed_under_a_size_rule(&mut f, app, PLACE_SIZE, late);
+
+        assert_took_place(&mut f, app, &window, &surface);
+        assert!(stand_ins(&mut f).is_empty());
         tear_down(&mut f);
     }
 }
@@ -934,11 +987,7 @@ fn a_real_window_that_grows_behind_the_splash_stays_in_its_place() {
     let (main, surface) = open(&mut f, app, MAIN);
     adopt_last_configure(&mut f, app, &surface);
 
-    let window = f.client(app).window(&surface);
-    window.set_size(PLACE_SIZE.0 as u16, PLACE_SIZE.1 as u16 + 80);
-    window.attach_new_buffer();
-    window.commit();
-    f.double_roundtrip(app);
+    grow(&mut f, app, &surface, (PLACE_SIZE.0, PLACE_SIZE.1 + 80));
 
     assert_eq!(main.geometry().size.h, PLACE_SIZE.1 + 80, "it grew");
     assert_place(&mut f, &StageWindow::Client(main));
@@ -1320,5 +1369,157 @@ fn a_splash_that_hides_without_closing_lets_the_stand_in_go() {
         !f.state().is_suspended_launching(sid),
         "they ran since it hid"
     );
+    tear_down(&mut f);
+}
+
+/// A game that opens small and grows to its size was the real window all along.
+/// The neighbour it grows up to doesn't push it out of the place.
+#[test]
+fn a_front_window_that_grows_to_the_stand_ins_size_takes_the_place() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (sid, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+    dock_to_place(&mut f, &other, false);
+    f.state().focus_and_raise_suspended(sid);
+    let app = f.add_client();
+    let (game, surface) = open_fixed(&mut f, app, SPLASH);
+    let before = view(&mut f);
+
+    grow(&mut f, app, &surface, PLACE_SIZE);
+
+    assert_took_place(&mut f, app, &game, &surface);
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&game)));
+    assert_eq!(view(&mut f), before, "the camera stays");
+
+    grow(&mut f, app, &surface, (900, 500));
+    grow(&mut f, app, &surface, PLACE_SIZE);
+    assert_place(&mut f, &StageWindow::Client(game));
+    tear_down(&mut f);
+}
+
+/// The stand-in stands under the window the user works in, and so does the
+/// window that takes its place, unless the user has gone to it by then.
+#[test]
+fn a_front_window_taking_the_place_stays_above_other_windows_only_with_the_keyboard() {
+    for used in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        let app = f.add_client();
+        let (game, surface) = open_fixed(&mut f, app, SPLASH);
+        if used {
+            use_window(&mut f, &game);
+        }
+
+        grow(&mut f, app, &surface, PLACE_SIZE);
+
+        assert_took_place(&mut f, app, &game, &surface);
+        let focused = if used { &game } else { &other };
+        assert_eq!(keyboard_focus(&mut f), Some(server_surface(focused)));
+        let (game, other) = (StageWindow::Client(game), StageWindow::Client(other));
+        assert_eq!(z_of(&mut f, &game) > z_of(&mut f, &other), used);
+        tear_down(&mut f);
+    }
+}
+
+#[test]
+fn a_front_window_that_grows_to_another_size_stays_in_front() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, surface) = open_fixed(&mut f, app, SPLASH);
+
+    grow(&mut f, app, &surface, (PLACE_SIZE.0, PLACE_SIZE.1 - 2));
+
+    assert!(f.state().is_suspended_launching(sid));
+    let (splash, standin) = (StageWindow::Client(splash), standin(&mut f, sid));
+    assert_place(&mut f, &standin);
+    assert!(z_of(&mut f, &splash) > z_of(&mut f, &standin));
+    tear_down(&mut f);
+}
+
+/// A stand-in can be of the size a maximized or fullscreen window has, and a
+/// pinned window is off the canvas, where the place is.
+#[test]
+fn a_front_window_the_user_maximizes_or_pins_leaves_the_place_free() {
+    for action in [
+        Action::FitWindow,
+        Action::ToggleFullscreen,
+        Action::TogglePinToScreen,
+    ] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let app = f.add_client();
+        let (splash, surface) = open_fixed(&mut f, app, SPLASH);
+        f.state().execute_action(&action);
+        f.roundtrip(app);
+        let size = match last_configured(&mut f, app, &surface) {
+            (0, 0) => (i32::from(SPLASH.0), i32::from(SPLASH.1)),
+            asked => asked,
+        };
+        let standin = standin(&mut f, sid);
+        standin.suspended().unwrap().size.set(Size::from(size));
+
+        grow(&mut f, app, &surface, size);
+
+        assert_eq!(splash.geometry().size, Size::from(size));
+        assert_eq!(stand_ins(&mut f), [sid], "{action}");
+        assert!(f.state().is_suspended_launching(sid), "{action}");
+        tear_down(&mut f);
+    }
+}
+
+/// The launcher that stays open is not the app coming back to the stand-in its
+/// game left.
+#[test]
+fn a_launcher_growing_in_front_of_a_stand_in_nobody_relaunched_stays_in_front() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (_, launcher) = open_fixed(&mut f, app, SPLASH);
+    let (game, surface) = open(&mut f, app, MAIN);
+    adopt_last_configure(&mut f, app, &surface);
+    focus(&mut f, &game);
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, app, &surface);
+    let left = stand_ins(&mut f);
+    assert_eq!(left.len(), 1, "precondition: the game was suspended");
+
+    grow(&mut f, app, &launcher, PLACE_SIZE);
+
+    assert_eq!(stand_ins(&mut f), left);
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_front_window_growing_while_the_stand_in_is_dragged_takes_the_place_it_is_dropped_at() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let standin = standin(&mut f, sid);
+    let app = f.add_client();
+    let (game, surface) = open_fixed(&mut f, app, SPLASH);
+    let mouse = FakeDevice::mouse();
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+
+    grow(&mut f, app, &surface, PLACE_SIZE);
+
+    assert!(f.state().is_suspended_launching(sid), "still dragged");
+    pointer_to(&mut f, &mouse, grip + Point::from((180.0, 120.0)));
+    let dropped = f.state().stage.position_of_i32(&standin);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+
+    assert_ne!(dropped, Some(Point::from(PLACE)), "it was dragged");
+    assert_eq!(f.state().stage.position_of_i32(&game), dropped);
+    assert!(stand_ins(&mut f).is_empty());
     tear_down(&mut f);
 }

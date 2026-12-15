@@ -512,8 +512,9 @@ impl DriftWm {
         // here with the entry still in — so the invariant is asserted where the
         // adopt is, not at each route into it.
         self.end_hiding_for_adopt(root);
-        self.forget_front_window(root);
         let suspended = StageWindow::Suspended(s.clone());
+        let was_in_front = self.place_behind(window).as_ref() == Some(&suspended);
+        self.forget_front_window(root);
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         // Ahead of the relaunch's cancel below, which takes its place with it.
         self.young_window_adopted(window, &s, pos);
@@ -637,6 +638,12 @@ impl DriftWm {
             // Activated hint here — it rides the decoration-tail configure the
             // caller sends, and any displaced peer is deactivated on the wire.
             self.activate_riding_batch(window);
+            // The slot may lie under windows that the one in front of it, which
+            // the user is in, stood above.
+            if was_in_front {
+                self.stage.raise_with_children(&client);
+                self.enforce_below_windows();
+            }
         } else if let Some(idx) = history_slot {
             self.stage.restore_focus_history_at(&client, idx);
         } else {

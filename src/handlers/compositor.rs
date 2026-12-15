@@ -411,7 +411,9 @@ impl CompositorHandler for DriftWm {
 
                 self.recentre_fullscreen_window(&window);
 
-                self.front_window_committed(&window);
+                // Ahead of the two below: it may move the window into a slot,
+                // which settles in this commit and must not read as a grow.
+                self.front_window_committed(&window, &root);
 
                 self.settle_adopted_stable_rect(&window, &root);
 
