@@ -51,9 +51,9 @@ pub struct MapPending {
     /// before placement; consumed by the first sized pass. A pass that finds
     /// the window opens in front of one names it here again for the next.
     pub adoption: Option<SuspendedId>,
-    /// At some commit so far its minimum size was its maximum. Asked on every
-    /// one: an X11 splash may say so at the first and take it back before its
-    /// first buffer.
+    /// Its minimum size was its maximum at some commit so far. Checked on every
+    /// commit: an X11 splash may say so at the first and take it back before
+    /// its first buffer.
     fixed: bool,
 }
 
@@ -182,9 +182,8 @@ impl DriftWm {
         let effective = self.mapping_decoration_mode(window, applied.as_ref());
         let chrome = self.mapping_chrome(root, &effective);
 
-        // In front of a stand-in it has the keyboard only if the stand-in does,
-        // like a window adopting it and whatever the rules say: the user asked
-        // for this app, or has moved on since.
+        // In front of a stand-in it takes the keyboard only if the stand-in has
+        // it, as an adopting window does, whatever the rules say.
         let may_focus = match in_front_of {
             Some(sid) => self.window_focus == Some(FocusIntent::Suspended(sid)),
             None => self.may_focus_on_map(window, applied.as_ref()),
@@ -354,8 +353,8 @@ impl DriftWm {
                 // zoomed out and asked for reset).
                 let cursor_overview_rescue = at_cursor && reset && self.zoom() < 1.0 - 1e-9;
                 // Pinned windows have no canvas position to navigate the
-                // camera to, and one in front of a stand-in leaves the camera
-                // alone as an adoption does.
+                // camera to; one in front of a stand-in leaves it alone, as an
+                // adoption does.
                 if self.stage.is_pinned(window)
                     || in_front_of.is_some()
                     || at_cursor && !cursor_overview_rescue

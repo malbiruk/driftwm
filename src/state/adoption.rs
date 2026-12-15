@@ -441,9 +441,9 @@ impl DriftWm {
                 continue;
             }
             self.deferred_adoptions.remove(idx);
-            // With no token left to answer, a front window was stashed for its
-            // size. It may have left that during the grab, or the two were
-            // dragged apart.
+            // With no token to answer, a front window was stashed for its size:
+            // drop it if it left that size during the grab, or if the window and
+            // the stand-in were dragged apart.
             if self
                 .pending_relaunches
                 .get(&sid)
@@ -483,12 +483,11 @@ impl DriftWm {
     /// it.
     ///
     /// A CSD-origin stand-in shrank its body under the bar at conversion, so
-    /// hand the app back the full window: positioned above the body by the
-    /// current bar height, sized to include it. If the bar height changed
-    /// while suspended the outer rect drifts by the difference — the same
-    /// drift a live SSD window sees on reload, so no special handling. An
-    /// SSD-origin adopt keeps the body rect; its SSD bar re-attaches via the
-    /// normal decoration path.
+    /// the app gets the full window back: above the body by the current bar
+    /// height, sized to include it. If the bar height changed while suspended
+    /// the outer rect drifts by the difference, as a live SSD window's does on
+    /// reload. An SSD-origin adopt keeps the body rect; the bar re-attaches via
+    /// the normal decoration path.
     pub(super) fn adopt_rect(&self, s: &Rc<SuspendedWindow>) -> (CanvasLoc, Size<i32, Logical>) {
         let suspended = StageWindow::Suspended(s.clone());
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
@@ -652,8 +651,8 @@ impl DriftWm {
             // Activated hint here — it rides the decoration-tail configure the
             // caller sends, and any displaced peer is deactivated on the wire.
             self.activate_riding_batch(window);
-            // The slot may lie under windows that the one in front of it, which
-            // the user is in, stood above.
+            // The slot may lie under windows the front window, which the user
+            // was in, stood above.
             if was_in_front {
                 self.stage.raise_with_children(&client);
                 self.enforce_below_windows();

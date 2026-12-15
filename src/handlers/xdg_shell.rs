@@ -431,8 +431,8 @@ impl XdgShellHandler for DriftWm {
                 Some(crate::state::FocusIntent::Suspended(_))
             );
             if let Some(place) = self.visible_place_behind(window) {
-                // A splash or sign-in window leaves the focus it has to what it
-                // stood in front of, and the view where it is.
+                // A front window hands its focus to what it stood in front of
+                // and leaves the camera alone.
                 let has_focus = self
                     .window_focus_surface()
                     .is_some_and(|t| focus_belongs_to_toplevel(&t.0, &wl_surface));

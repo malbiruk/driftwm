@@ -72,8 +72,8 @@ impl DriftWm {
     }
 
     /// What has the place `window` opened in front of: the stand-in, or the
-    /// window that took its slot. `None` once that is gone, and for a `window`
-    /// that is in front of nothing.
+    /// window that took its slot. `None` once that is gone, or if `window` is in
+    /// front of nothing.
     pub(crate) fn place_behind(&self, window: &Window) -> Option<StageWindow> {
         let place = self.front_windows.get(window)?;
         self.stage.window_by_id(*place).cloned()

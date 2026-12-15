@@ -37,7 +37,7 @@ pub struct PendingRelaunch {
     /// window has opened: these match by app id alone.
     pub(super) token: Option<XdgActivationToken>,
     /// Pending again because the window that adopted the stand-in turned out to
-    /// be a splash, not because someone relaunched it.
+    /// be a splash, not because it was relaunched.
     given_back: bool,
     /// When the relaunch was spawned — FIFO ordering for the identity fallback.
     /// A slot given back keeps it, and with it its place among its app's.
