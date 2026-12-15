@@ -1,5 +1,6 @@
 use smithay::{
     backend::{
+        egl::ffi,
         renderer::{ImportDma, damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent},
     },
@@ -227,10 +228,21 @@ pub fn init_winit(
             if let Some((all_elements, damage)) = frame {
                 // `None` skips the buffer swap so the host compositor isn't forced
                 // to recomposite at 60fps while nothing on screen moves.
-                if let Some(damage) = damage
-                    && let Err(err) = backend.submit(Some(&damage))
-                {
-                    tracing::warn!("Submit error: {err:?}");
+                if let Some(damage) = damage {
+                    // EGL's default interval, 1, makes the swap wait until the host has
+                    // shown the previous frame. The host puts that off while the window
+                    // is out of sight, and the whole compositor would stall. Applies to
+                    // the surface that is current: the window's, once it was rendered to.
+                    let display = backend
+                        .renderer()
+                        .egl_context()
+                        .display()
+                        .get_display_handle();
+                    // SAFETY: the display handle is valid while the renderer lives.
+                    unsafe { ffi::egl::SwapInterval(display.handle, 0) };
+                    if let Err(err) = backend.submit(Some(&damage)) {
+                        tracing::warn!("Submit error: {err:?}");
+                    }
                 }
                 // After the swap, which needs the window's surface current: a capture
                 // leaves its own target current instead.
