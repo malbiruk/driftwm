@@ -639,6 +639,8 @@ impl DriftWm {
             self.activate_riding_batch(window);
         } else if let Some(idx) = history_slot {
             self.stage.restore_focus_history_at(&client, idx);
+        } else {
+            self.join_focus_history_last(&client);
         }
 
         // Hold the adopted rect from the first frame: the client is still

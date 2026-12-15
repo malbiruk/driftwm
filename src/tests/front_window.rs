@@ -944,3 +944,62 @@ fn a_real_window_that_grows_behind_the_splash_stays_in_its_place() {
     assert_place(&mut f, &StageWindow::Client(main));
     tear_down(&mut f);
 }
+
+/// One that adopts as it maps, so that nothing but the adoption can put it into
+/// the Alt-Tab history. It is in there once, also after it was used.
+#[test]
+fn alt_tab_reaches_a_window_that_took_its_place_without_the_keyboard() {
+    for behind_a_splash in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        let app = f.add_client();
+        let splash = behind_a_splash.then(|| open_fixed(&mut f, app, SPLASH).0);
+
+        let (main, surface) = open(&mut f, app, MAIN);
+
+        assert_took_place(&mut f, app, &main, &surface);
+        assert_eq!(keyboard_focus(&mut f), Some(server_surface(&other)));
+        let mut cycle = vec![StageWindow::Client(other)];
+        cycle.extend(splash.map(StageWindow::Client));
+        cycle.push(StageWindow::Client(main.clone()));
+        assert_eq!(f.state().stage.focus_history(), cycle);
+
+        focus(&mut f, &main);
+
+        cycle.rotate_right(1);
+        assert_eq!(f.state().stage.focus_history(), cycle);
+        tear_down(&mut f);
+    }
+}
+
+/// A window that is open already and is handed a later launch while another one
+/// has the keyboard.
+#[test]
+fn a_window_moving_into_a_place_keeps_its_turn_in_alt_tab() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    let client = f.add_client();
+    let mut by_age = Vec::new();
+    for app_id in ["older", "app", "newer"] {
+        let surface = map_window(&mut f, client, app_id, (300, 200));
+        by_age.push((window_of(&mut f, app_id, &surface), surface));
+    }
+    let cycle: Vec<StageWindow> = by_age
+        .iter()
+        .rev()
+        .map(|(window, _)| StageWindow::Client(window.clone()))
+        .collect();
+    assert_eq!(f.state().stage.focus_history(), cycle);
+    let sid = relaunching(&mut f, 100, PLACE, PLACE_SIZE);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+
+    let (window, surface) = by_age[1].clone();
+    present_token(&mut f, client, &surface, token);
+
+    assert_took_place(&mut f, client, &window, &surface);
+    assert_eq!(f.state().stage.focus_history(), cycle);
+    tear_down(&mut f);
+}
