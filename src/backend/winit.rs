@@ -191,7 +191,7 @@ pub fn init_winit(
                     age = 0;
                 }
             }
-            let submit_damage = match backend.bind() {
+            let frame = match backend.bind() {
                 Ok((renderer, mut framebuffer)) => {
                     let all_elements =
                         crate::render::compose_frame(data, renderer, &output, cursor_elements);
@@ -208,22 +208,27 @@ pub fn init_winit(
                             None
                         }
                     };
-                    crate::render::render_screencopy(data, renderer, &output, &all_elements);
-                    crate::render::render_capture_frames(data, renderer, &output, &all_elements);
-                    crate::render::render_toplevel_captures(data, renderer);
-                    damage
+                    Some((all_elements, damage))
                 }
                 Err(err) => {
                     tracing::warn!("Backend bind error: {err:?}");
                     None
                 }
             };
-            // `None` skips the buffer swap so the host compositor isn't forced
-            // to recomposite at 60fps while nothing on screen moves.
-            if let Some(damage) = submit_damage
-                && let Err(err) = backend.submit(Some(&damage))
-            {
-                tracing::warn!("Submit error: {err:?}");
+            if let Some((all_elements, damage)) = frame {
+                // `None` skips the buffer swap so the host compositor isn't forced
+                // to recomposite at 60fps while nothing on screen moves.
+                if let Some(damage) = damage
+                    && let Err(err) = backend.submit(Some(&damage))
+                {
+                    tracing::warn!("Submit error: {err:?}");
+                }
+                // After the swap, which needs the window's surface current: a capture
+                // leaves its own target current instead.
+                let renderer = backend.renderer();
+                crate::render::render_screencopy(data, renderer, &output, &all_elements);
+                crate::render::render_capture_frames(data, renderer, &output, &all_elements);
+                crate::render::render_toplevel_captures(data, renderer);
             }
 
             // --- Record camera+zoom for next-frame change detection ---
