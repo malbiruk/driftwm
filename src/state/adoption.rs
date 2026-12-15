@@ -443,11 +443,13 @@ impl DriftWm {
             self.deferred_adoptions.remove(idx);
             // With no token to answer, a front window was stashed for its size:
             // drop it if it left that size during the grab, or if the window and
-            // the stand-in were dragged apart.
-            if self
-                .pending_relaunches
-                .get(&sid)
-                .is_some_and(|p| p.token.is_none())
+            // the stand-in were dragged apart. Not one stashed at its first
+            // commit, which is hidden and owed the reveal below.
+            if origin == AdoptOrigin::Activation
+                && self
+                    .pending_relaunches
+                    .get(&sid)
+                    .is_some_and(|p| p.token.is_none())
                 && self.standin_behind(&window) == Some(sid)
                 && !self.came_to_the_slots_size(&window, sid)
             {

@@ -1182,6 +1182,44 @@ fn a_real_window_arriving_while_the_stand_in_is_dragged_takes_the_place_it_is_dr
     tear_down(&mut f);
 }
 
+/// It comes at the stand-in's size and is kept off the screen until the drop. A
+/// rule that goes by its title resizes it meanwhile, as if it were a splash.
+#[test]
+fn a_window_resized_by_a_rule_while_the_stand_in_is_dragged_appears_at_the_drop() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\ntitle = \"resized\"\nsize = [700, 420]\n",
+    ));
+    let sid = relaunch(&mut f, &tmp);
+    let standin = standin(&mut f, sid);
+    let mouse = FakeDevice::mouse();
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+    let app = f.add_client();
+    let size = (PLACE_SIZE.0 as u16, PLACE_SIZE.1 as u16);
+    let surface = begin_fixed(&mut f, app, "app", size);
+    f.client(app).window(&surface).set_title("resized");
+    finish_window(&mut f, app, &surface, size);
+    adopt_last_configure(&mut f, app, &surface);
+    let window = window_of(&mut f, "app", &surface);
+    assert_eq!(window.geometry().size, Size::from((700, 420)), "the rule's");
+    assert_eq!(stand_ins(&mut f), [sid], "still dragged");
+
+    let dropped = f.state().stage.position_of_i32(&standin);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&window)));
+    assert_eq!(f.state().stage.position_of_i32(&window), dropped);
+    assert!(stand_ins(&mut f).is_empty());
+    let window = StageWindow::Client(window);
+    assert!(f.state().stage.focus_history().contains(&window), "Alt-Tab");
+    tear_down(&mut f);
+}
+
 #[test]
 fn a_real_window_after_the_stand_in_was_closed_behind_the_splash_is_an_ordinary_new_one() {
     let tmp = TempDir::new();

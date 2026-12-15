@@ -27,9 +27,8 @@ impl DriftWm {
         self.hold_relaunch(sid);
     }
 
-    /// Stand-in `sid` is about to be dismissed: the windows in front of it are
-    /// what is left of the app, so how it is started goes to them, as it would
-    /// to an adopting window.
+    /// Stand-in `sid` is about to be dismissed: how its app is started goes to
+    /// the windows in front of it, as it would to an adopting window.
     pub(super) fn leave_relaunch_command(&self, sid: SuspendedId) {
         let Some(s) = self.find_suspended(sid) else {
             return;

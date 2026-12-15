@@ -223,9 +223,9 @@ impl DriftWm {
         self.advance_startup_relaunches();
     }
 
-    /// Start the clocks of `id` over, if it is held. What was in front of it
-    /// closed as a splash does, so it is no slot a first window gave back,
-    /// even if it was one before.
+    /// Start the clocks of `id` over, if it is held: the last window in front of
+    /// it closed, hid or moved into a slot. It stops counting as given back, so
+    /// that no later window of the app dismisses it.
     pub(super) fn let_go_relaunch(&mut self, id: SuspendedId) {
         if let Some(pending) = self.pending_relaunches.get_mut(&id).filter(|p| p.held) {
             let now = Instant::now();
