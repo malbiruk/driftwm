@@ -309,7 +309,8 @@ impl DriftWm {
     }
 
     /// Launch every queued stand-in whose app has no relaunch in flight; run
-    /// again whenever a pending relaunch ends.
+    /// again whenever a pending relaunch ends or is answered by a window in
+    /// front of its stand-in.
     ///
     /// One app relaunches one window at a time: with several pending, a window
     /// that shows its activation token only after its first sized commit is
@@ -326,9 +327,11 @@ impl DriftWm {
             let Some(standin) = self.find_suspended(id) else {
                 continue;
             };
-            let app_pending = self.pending_relaunches.keys().any(|&pending| {
-                self.find_suspended(pending)
-                    .is_some_and(|s| s.identity.app_id == standin.identity.app_id)
+            let app_pending = self.pending_relaunches.iter().any(|(&pending, p)| {
+                !p.held
+                    && self
+                        .find_suspended(pending)
+                        .is_some_and(|s| s.identity.app_id == standin.identity.app_id)
             });
             if app_pending {
                 waiting.push(id);

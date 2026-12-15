@@ -2,17 +2,20 @@
 //! stash that defers it while a live grab drives either side, keeping a
 //! first-commit window hidden until the stash lands or is reclaimed.
 
+use std::rc::Rc;
+
 use smithay::desktop::Window;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{IsAlive, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::seat::WaylandFocus;
 
+use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 
 use crate::decorations::DecorationKey;
-use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId};
+use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// Which path stashed a deferred adopt, which decides how much of the carve-out
@@ -262,14 +265,7 @@ impl DriftWm {
                 // relaunch deadline, and a window tucked behind a fullscreen one
                 // was never promised the focus in the first place. Both still owe
                 // it the cycle, joined at the far end rather than the front.
-                // Written to the history directly because that is a back
-                // insertion rather than a promotion — but on the normal writer's
-                // terms: its eligibility filter, and its freeze while a cycle is
-                // walking the list.
-                if self.enters_focus_history(&client) && self.stage.cycle_state().is_none() {
-                    let back = self.stage.focus_history().len();
-                    self.stage.restore_focus_history_at(&client, back);
-                }
+                self.join_focus_history_last(&client);
             } else {
                 let serial = SERIAL_COUNTER.next_serial();
                 self.raise_and_focus(&window, serial);
@@ -471,6 +467,30 @@ impl DriftWm {
         }
     }
 
+    /// The content position and size stand-in `s` hands the window that adopts
+    /// it.
+    ///
+    /// A CSD-origin stand-in shrank its body under the bar at conversion, so
+    /// hand the app back the full window: positioned above the body by the
+    /// current bar height, sized to include it. If the bar height changed
+    /// while suspended the outer rect drifts by the difference — the same
+    /// drift a live SSD window sees on reload, so no special handling. An
+    /// SSD-origin adopt keeps the body rect; its SSD bar re-attaches via the
+    /// normal decoration path.
+    pub(super) fn adopt_rect(&self, s: &Rc<SuspendedWindow>) -> (CanvasLoc, Size<i32, Logical>) {
+        let suspended = StageWindow::Suspended(s.clone());
+        let pos = self.stage.position_of(&suspended).unwrap_or_default();
+        let body_size = s.size.get();
+        if !s.csd {
+            return (pos, body_size);
+        }
+        let bar = self.window_ssd_bar(&suspended);
+        (
+            pos - Point::from((0, bar)),
+            Size::from((body_size.w, body_size.h + bar)),
+        )
+    }
+
     /// Adopt `window` (a relaunched client's freshly-mapped toplevel) into
     /// suspended window `sid`: a compound stage op — remove the window's own
     /// fresh entry (its `ElementId` discarded), then `Stage::replace` the
@@ -496,24 +516,8 @@ impl DriftWm {
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         // Ahead of the relaunch's cancel below, which takes its place with it.
         self.young_window_adopted(window, &s, pos);
-        let body_size = s.size.get();
-        let bar_i = self.window_ssd_bar(&suspended);
 
-        // A CSD-origin stand-in shrank its body under the bar at conversion, so
-        // hand the app back the full window: positioned above the body by the
-        // current bar height, sized to include it. If the bar height changed
-        // while suspended the outer rect drifts by the difference — the same
-        // drift a live SSD window sees on reload, so no special handling. An
-        // SSD-origin adopt keeps the body rect; its SSD bar re-attaches via the
-        // normal decoration path.
-        let (adopt_pos, adopt_size) = if s.csd {
-            (
-                pos - Point::from((0, bar_i)),
-                Size::from((body_size.w, body_size.h + bar_i)),
-            )
-        } else {
-            (pos, body_size)
-        };
+        let (adopt_pos, adopt_size) = self.adopt_rect(&s);
 
         // Inherit the suspended window's focus if it held it (a relaunch the
         // user is waiting on ends up focused); focus that already moved on is

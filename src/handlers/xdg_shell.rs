@@ -309,6 +309,7 @@ impl XdgShellHandler for DriftWm {
         {
             self.cleanup_surface_state(&wl_surface);
             self.forget_young_window(&wl_surface);
+            self.forget_front_window(&wl_surface);
             return;
         }
 
@@ -352,6 +353,7 @@ impl XdgShellHandler for DriftWm {
             self.convert_to_suspended(window, &wl_surface, conv);
             self.cleanup_surface_state(&wl_surface);
             self.forget_young_window(&wl_surface);
+            self.forget_front_window(&wl_surface);
             return;
         }
 
@@ -501,6 +503,7 @@ impl XdgShellHandler for DriftWm {
         // geometry reading its decorations/pinned entries), so clear last.
         self.cleanup_surface_state(&wl_surface);
         self.forget_young_window(&wl_surface);
+        self.forget_front_window(&wl_surface);
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {

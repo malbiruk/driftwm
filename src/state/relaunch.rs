@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use smithay::desktop::Window;
+use smithay::utils::{Logical, Size};
 use smithay::wayland::xdg_activation::XdgActivationToken;
 
 use driftwm::desktop_entry::DesktopEntryCache;
@@ -32,8 +33,8 @@ pub struct RelaunchMarker(pub SuspendedId);
 /// is the single owner.
 pub struct PendingRelaunch {
     /// The compositor-minted token, deregistered on every exit. `None` for a
-    /// slot given back: its token went with the adoption, so it matches by app
-    /// id alone.
+    /// slot given back, whose token went with the adoption, and once a front
+    /// window has opened: these match by app id alone.
     token: Option<XdgActivationToken>,
     /// When the relaunch was spawned — FIFO ordering for the identity fallback.
     /// A slot given back keeps it, and with it its place among its app's.
@@ -45,6 +46,18 @@ pub struct PendingRelaunch {
     fallback: Duration,
     /// After this, the whole pending relaunch is garbage-collected.
     deadline: Instant,
+    /// A window stands in front of the stand-in, which waits for as long as
+    /// that one is open: neither clock counts.
+    pub(super) held: bool,
+}
+
+/// What a newly mapped window does about a stand-in waiting for its app.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RelaunchMatch {
+    /// Take its place.
+    Adopt(SuspendedId),
+    /// Open in front of it, see `front_windows.rs`.
+    InFront(SuspendedId),
 }
 
 /// A pending relaunch's place among its app's, kept by the window that adopts
@@ -127,6 +140,7 @@ impl DriftWm {
                 fallback_from: now,
                 fallback,
                 deadline: now + RELAUNCH_TTL,
+                held: false,
             },
         );
         // A stand-in gets one launch whoever starts it, so a hand relaunch takes
@@ -173,6 +187,7 @@ impl DriftWm {
     /// among its app's; the match by app id and the time to live start over.
     pub(super) fn repend_relaunch(&mut self, id: SuspendedId, place: RelaunchPlace) {
         let now = Instant::now();
+        let held = self.has_front_window(id);
         self.pending_relaunches.insert(
             id,
             PendingRelaunch {
@@ -181,10 +196,36 @@ impl DriftWm {
                 fallback_from: now,
                 fallback: place.fallback,
                 deadline: now + RELAUNCH_TTL,
+                held,
             },
         );
         // The label reads the pending map.
         self.mark_all_dirty();
+    }
+
+    /// Keep `id` pending until [`Self::let_go_relaunch`]: a window opened in
+    /// front of it. That window answered the launch, so as on an adoption the
+    /// token ends (an app started from the window may have inherited it) and
+    /// the start-up queue goes on.
+    pub(super) fn hold_relaunch(&mut self, id: SuspendedId) {
+        let Some(pending) = self.pending_relaunches.get_mut(&id) else {
+            return;
+        };
+        pending.held = true;
+        if let Some(token) = pending.token.take() {
+            self.xdg_activation_state.remove_token(&token);
+        }
+        self.advance_startup_relaunches();
+    }
+
+    /// Start the clocks of a held `id` over.
+    pub(super) fn let_go_relaunch(&mut self, id: SuspendedId) {
+        if let Some(pending) = self.pending_relaunches.get_mut(&id) {
+            let now = Instant::now();
+            pending.held = false;
+            pending.fallback_from = now;
+            pending.deadline = now + RELAUNCH_TTL;
+        }
     }
 
     /// Dismiss `app_id`'s slots given back and still waiting: a window leading
@@ -193,7 +234,7 @@ impl DriftWm {
         let returned: Vec<SuspendedId> = self
             .pending_relaunches
             .iter()
-            .filter(|(_, p)| p.token.is_none())
+            .filter(|(_, p)| p.token.is_none() && !p.held)
             .map(|(&id, _)| id)
             .filter(|&id| {
                 self.find_suspended(id)
@@ -212,7 +253,7 @@ impl DriftWm {
     pub fn sweep_pending_relaunches(&mut self, now: Instant) {
         let mut expired = Vec::new();
         self.pending_relaunches.retain(|_, p| {
-            if now >= p.deadline {
+            if !p.held && now >= p.deadline {
                 expired.push(p.token.clone());
                 false
             } else {
@@ -230,31 +271,49 @@ impl DriftWm {
         self.advance_startup_relaunches();
     }
 
-    /// The suspended window a freshly-mapped relaunched `window` should adopt,
-    /// resolving both match signals. Signal A: `stashed`, the activation-token
-    /// stash for this exact surface (authoritative — a stale stash means normal
-    /// placement, never a fall-through to the identity fallback). Signal B: the
-    /// oldest pending relaunch of the same app whose fallback window is still
-    /// open, for a window that is not a dialog, a modal window or a widget.
+    /// The suspended window a freshly-mapped relaunched `window` should adopt
+    /// or open in front of, resolving both match signals. Signal A: `stashed`,
+    /// the activation-token stash for this exact surface (authoritative — a
+    /// stale stash means normal placement, never a fall-through to the identity
+    /// fallback). Signal B: the oldest pending relaunch of the same app whose
+    /// fallback window is still open, for a window that is not a dialog, a
+    /// modal window or a widget.
+    ///
+    /// `fixed_at` is the size of a window that can't be resized. It adopts only
+    /// a stand-in of that size and opens in front of any other, one window to a
+    /// stand-in.
     pub(crate) fn adoption_target(
         &self,
         stashed: Option<SuspendedId>,
         window: &Window,
-    ) -> Option<SuspendedId> {
-        if let Some(sid) = stashed {
-            return (self.pending_relaunches.contains_key(&sid)
-                && self.find_suspended(sid).is_some())
-            .then_some(sid);
-        }
-
+        fixed_at: Option<Size<i32, Logical>>,
+    ) -> Option<RelaunchMatch> {
+        let sized_as = |size: Size<i32, Logical>, sid: SuspendedId| {
+            self.find_suspended(sid).is_some_and(|s| {
+                let (_, slot) = self.adopt_rect(&s);
+                (size.w - slot.w).abs() <= 1 && (size.h - slot.h).abs() <= 1
+            })
+        };
         // Saves and suspends leave dialogs, modal windows and widgets out, so
         // one is another window of its app, not the one a launch is waiting
         // for. The rule is resolved live, as the placement pass resolves it,
         // so the two agree on every pass.
-        if window.parent_surface().is_some()
+        let secondary = window.parent_surface().is_some()
             || window.is_modal()
-            || self.live_rule_for(window).is_some_and(|r| r.is_widget())
-        {
+            || self.live_rule_for(window).is_some_and(|r| r.is_widget());
+
+        if let Some(sid) = stashed {
+            let pending = self
+                .pending_relaunches
+                .get(&sid)
+                .filter(|_| self.find_suspended(sid).is_some())?;
+            if secondary || fixed_at.is_none_or(|size| sized_as(size, sid)) {
+                return Some(RelaunchMatch::Adopt(sid));
+            }
+            return (!pending.held).then_some(RelaunchMatch::InFront(sid));
+        }
+
+        if secondary {
             return None;
         }
         let app_id = window.app_id_or_class().unwrap_or_default();
@@ -274,18 +333,27 @@ impl DriftWm {
             .map(|(&sid, p)| (sid, p))
             .collect();
         // See `relaunch_at_startup`: the long fallback needs the app's sole relaunch.
-        let shared = same_app.len() > 1;
+        let shared = same_app.iter().filter(|(_, p)| !p.held).count() > 1;
         same_app.retain(|(_, p)| {
             let fallback = if shared {
                 p.fallback.min(FALLBACK_WINDOW)
             } else {
                 p.fallback
             };
-            now < p.fallback_from + fallback
+            p.held || now < p.fallback_from + fallback
         });
         // FIFO: earliest spawn wins; ties broken by id for determinism.
         same_app.sort_by_key(|(sid, p)| (p.spawned_at, *sid));
-        same_app.first().map(|(sid, _)| *sid)
+        let Some(size) = fixed_at else {
+            return same_app.first().map(|(sid, _)| RelaunchMatch::Adopt(*sid));
+        };
+        if let Some((sid, _)) = same_app.iter().find(|(sid, _)| sized_as(size, *sid)) {
+            return Some(RelaunchMatch::Adopt(*sid));
+        }
+        same_app
+            .iter()
+            .find(|(_, p)| !p.held)
+            .map(|(sid, _)| RelaunchMatch::InFront(*sid))
     }
 
     #[cfg(not(test))]

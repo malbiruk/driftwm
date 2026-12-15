@@ -1,0 +1,503 @@
+//! A relaunched app's splash or sign-in window is fixed at another size than
+//! the stand-in the app was relaunched from. It opens in front of the stand-in
+//! at its own size, the stand-in waits for as long as it is open, and the app's
+//! real window then takes the stand-in's place behind it.
+//!
+//! The scenes share one layout, at zoom 1 with the camera on the canvas origin
+//! of a 1920×1080 output: the stand-in of `app` at [`PLACE`], wholly in view
+//! and, unless the user works elsewhere, focused.
+
+use std::time::{Duration, Instant};
+
+use driftwm::window_ext::WindowExt;
+use smithay::desktop::Window;
+use smithay::reexports::wayland_server::Resource;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use wayland_client::Proxy;
+use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+
+use crate::state::{StageWindow, SuspendedId};
+
+use super::client::ClientId;
+use super::real::TempDir;
+use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
+use super::{
+    Fixture, PositionOfI32, adopt_last_configure, config, is_activated, keyboard_focus,
+    last_configured, map_window, map_window_with_limits, park_view, server_surface, settle,
+};
+
+const PLACE: (i32, i32) = (400, 300);
+const PLACE_SIZE: (i32, i32) = (1000, 600);
+const SPLASH: (u16, u16) = (500, 300);
+/// What the app's real window maps at, before it is told the place's size.
+const MAIN: (u16, u16) = (640, 480);
+
+/// The server window behind `surface`, one of `app_id`'s.
+fn window_of(f: &mut Fixture, app_id: &str, surface: &ClientSurface) -> Window {
+    let id = surface.id().protocol_id();
+    f.state()
+        .stage
+        .windows()
+        .filter_map(|w| w.client())
+        .find(|w| {
+            w.app_id_or_class().unwrap_or_default() == app_id
+                && server_surface(w).id().protocol_id() == id
+        })
+        .cloned()
+        .expect("mapped")
+}
+
+/// Open the app's next window, one that can be resized.
+fn open(f: &mut Fixture, app: ClientId, size: (u16, u16)) -> (Window, ClientSurface) {
+    let surface = map_window(f, app, "app", size);
+    (window_of(f, "app", &surface), surface)
+}
+
+/// Open the app's next window, fixed at `size`.
+fn open_fixed(f: &mut Fixture, app: ClientId, size: (u16, u16)) -> (Window, ClientSurface) {
+    let limit = (i32::from(size.0), i32::from(size.1));
+    let surface = map_window_with_limits(f, app, "app", size, limit, limit);
+    (window_of(f, "app", &surface), surface)
+}
+
+/// Start the app's next window, fixed at `size`, up to its first buffer.
+fn begin_fixed(f: &mut Fixture, app: ClientId, app_id: &str, size: (u16, u16)) -> ClientSurface {
+    let surface = begin_window(f, app, app_id);
+    fix(f, app, &surface, size);
+    surface
+}
+
+fn fix(f: &mut Fixture, app: ClientId, surface: &ClientSurface, size: (u16, u16)) {
+    let window = f.client(app).window(surface);
+    window.set_min_size(i32::from(size.0), i32::from(size.1));
+    window.set_max_size(i32::from(size.0), i32::from(size.1));
+    window.commit();
+    f.roundtrip(app);
+}
+
+/// A stand-in of `app` at `pos`, being relaunched by hand.
+fn relaunching(f: &mut Fixture, id: u64, pos: (i32, i32), size: (i32, i32)) -> SuspendedId {
+    let sid = f
+        .state()
+        .insert_suspended_for_test(id, pos, Size::from(size), "app", "app");
+    assert!(f.state().relaunch_suspended(sid));
+    sid
+}
+
+/// The shared layout: the stand-in focused and being relaunched.
+fn relaunch(f: &mut Fixture, tmp: &TempDir) -> SuspendedId {
+    f.add_output(1, (1920, 1080));
+    inject_cache(f, tmp, &["app"]);
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    let sid = relaunching(f, 100, PLACE, PLACE_SIZE);
+    f.state().focus_and_raise_suspended(sid);
+    sid
+}
+
+/// [`relaunch`], but the user has gone on working in a window of another app.
+fn relaunch_while_working_elsewhere(f: &mut Fixture, tmp: &TempDir) -> (SuspendedId, Window) {
+    let sid = relaunch(f, tmp);
+    let cid = f.add_client();
+    let surface = map_window(f, cid, "other", (300, 200));
+    let other = window_of(f, "other", &surface);
+    f.state()
+        .map_window(StageWindow::Client(other.clone()), (20, 40), false);
+    f.state()
+        .raise_and_focus(&other, SERIAL_COUNTER.next_serial());
+    settle(f);
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    (sid, other)
+}
+
+fn standin(f: &mut Fixture, sid: SuspendedId) -> StageWindow {
+    StageWindow::Suspended(f.state().find_suspended(sid).expect("the stand-in stands"))
+}
+
+fn z_of(f: &mut Fixture, element: &StageWindow) -> usize {
+    f.state()
+        .stage
+        .windows()
+        .position(|w| w == element)
+        .expect("on the stage")
+}
+
+fn view(f: &mut Fixture) -> (Point<f64, Logical>, f64) {
+    settle(f);
+    (f.state().camera(), f.state().zoom())
+}
+
+fn frame_center(f: &mut Fixture, element: &StageWindow) -> Point<f64, Logical> {
+    let r = f.state().visual_frame_rect(element).expect("on the canvas");
+    Point::from(((r.x_low + r.x_high) / 2.0, (r.y_low + r.y_high) / 2.0))
+}
+
+/// `splash` stands at its own size in front of the stand-in `sid`, which waits.
+fn assert_in_front(f: &mut Fixture, splash: &Window, sid: SuspendedId) {
+    let standin = standin(f, sid);
+    let splash = StageWindow::Client(splash.clone());
+    let off = frame_center(f, &splash) - frame_center(f, &standin);
+    assert!(
+        off.x.abs() <= 1.0 && off.y.abs() <= 1.0,
+        "centred on the stand-in, off by {off:?}"
+    );
+    assert!(z_of(f, &splash) > z_of(f, &standin), "above the stand-in");
+    assert_place(f, &standin);
+    assert!(
+        f.state().is_suspended_launching(sid),
+        "the stand-in goes on waiting"
+    );
+}
+
+/// `element` has the place: the stand-in's position.
+fn assert_place(f: &mut Fixture, element: &StageWindow) {
+    assert_eq!(
+        f.state().stage.position_of_i32(element),
+        Some(Point::from(PLACE)),
+        "in the place"
+    );
+}
+
+/// `window` took the stand-in's place and was told its size.
+fn assert_took_place(f: &mut Fixture, app: ClientId, window: &Window, surface: &ClientSurface) {
+    assert_place(f, &StageWindow::Client(window.clone()));
+    assert_eq!(last_configured(f, app, surface), PLACE_SIZE, "at its size");
+}
+
+/// Move every clock the compositor sweeps on by `by`.
+fn pass_time(f: &mut Fixture, by: Duration) {
+    f.state().sweep_pending_relaunches(Instant::now() + by);
+}
+
+fn tear_down(f: &mut Fixture) {
+    let standing: Vec<SuspendedId> = f
+        .state()
+        .stage
+        .windows()
+        .filter_map(|w| w.suspended().map(|s| s.id))
+        .collect();
+    for sid in standing {
+        f.state().dismiss_suspended(sid);
+    }
+    f.state().take_relaunch_spawns_for_test();
+}
+
+#[test]
+fn a_fixed_splash_opens_in_front_of_the_stand_in_at_its_own_size() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let before = view(&mut f);
+    let app = f.add_client();
+
+    let (splash, surface) = open_fixed(&mut f, app, SPLASH);
+
+    assert_in_front(&mut f, &splash, sid);
+    assert_ne!(
+        last_configured(&mut f, app, &surface),
+        PLACE_SIZE,
+        "not stretched to the place"
+    );
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&splash)),
+        "it has the keyboard the stand-in had"
+    );
+    assert!(is_activated(&splash));
+    assert_eq!(view(&mut f), before, "the camera stays");
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_splash_without_an_app_id_opens_in_front_by_its_token() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let app = f.add_client();
+
+    let surface = begin_fixed(&mut f, app, "", SPLASH);
+    present_token(&mut f, app, &surface, token);
+    finish_window(&mut f, app, &surface, SPLASH);
+
+    let splash = window_of(&mut f, "", &surface);
+    assert_in_front(&mut f, &splash, sid);
+    tear_down(&mut f);
+}
+
+/// An X11 toolkit's splash can state its limits at the first commit and take
+/// them back before the first buffer.
+#[test]
+fn a_splash_that_takes_its_limits_back_before_it_maps_opens_in_front() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+
+    let surface = begin_fixed(&mut f, app, "app", SPLASH);
+    let window = f.client(app).window(&surface);
+    window.set_min_size(0, 0);
+    window.set_max_size(0, 0);
+    window.commit();
+    f.roundtrip(app);
+    finish_window(&mut f, app, &surface, SPLASH);
+
+    let splash = window_of(&mut f, "app", &surface);
+    assert_in_front(&mut f, &splash, sid);
+    tear_down(&mut f);
+}
+
+/// The rule goes by the title the splash sets with its first buffer, so the
+/// splash comes at its own size and is resized before it is placed.
+#[test]
+fn a_size_rule_sizes_the_splash_and_still_leaves_the_place_free() {
+    for (w, h) in [(700, 420), PLACE_SIZE] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::with_config(config(&format!(
+            "[[window_rules]]\ntitle = \"splash\"\nsize = [{w}, {h}]\n"
+        )));
+        let sid = relaunch(&mut f, &tmp);
+        let app = f.add_client();
+
+        let surface = begin_fixed(&mut f, app, "app", SPLASH);
+        f.client(app).window(&surface).set_title("splash");
+        finish_window(&mut f, app, &surface, SPLASH);
+        adopt_last_configure(&mut f, app, &surface);
+
+        let splash = window_of(&mut f, "app", &surface);
+        assert_eq!(
+            splash.geometry().size,
+            Size::from((w, h)),
+            "the rule's size"
+        );
+        assert_in_front(&mut f, &splash, sid);
+        tear_down(&mut f);
+    }
+}
+
+/// The stand-in was left by a window that can't be resized: the same window
+/// coming back is the size of the stand-in.
+#[test]
+fn a_fixed_window_of_the_stand_ins_own_size_takes_the_place() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    relaunch(&mut f, &tmp);
+    let app = f.add_client();
+
+    let (window, surface) = open_fixed(&mut f, app, (PLACE_SIZE.0 as u16, PLACE_SIZE.1 as u16));
+
+    assert_took_place(&mut f, app, &window, &surface);
+    tear_down(&mut f);
+}
+
+/// A client-decorated window's stand-in gave the top of its rect to the bar.
+#[test]
+fn a_fixed_client_decorated_window_coming_back_takes_the_place() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    let bar = f.state().config.decorations.title_bar_height;
+    let (w, h) = PLACE_SIZE;
+    let sid = f.state().insert_suspended_csd_for_test(
+        100,
+        (PLACE.0, PLACE.1 + bar),
+        Size::from((w, h - bar)),
+        "app",
+        "app",
+    );
+    assert!(f.state().relaunch_suspended(sid));
+    let app = f.add_client();
+
+    let (window, surface) = open_fixed(&mut f, app, (w as u16, h as u16));
+
+    assert_took_place(&mut f, app, &window, &surface);
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_fixed_window_takes_the_younger_stand_in_of_its_own_size() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let older = relaunch(&mut f, &tmp);
+    let younger = relaunching(&mut f, 101, (1450, 300), (300, 200));
+    let app = f.add_client();
+
+    let (window, _) = open_fixed(&mut f, app, (300, 200));
+
+    assert_eq!(
+        f.state().stage.position_of_i32(&window),
+        Some(Point::from((1450, 300)))
+    );
+    assert!(f.state().find_suspended(younger).is_none());
+    assert!(f.state().is_suspended_launching(older));
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_second_fixed_window_is_an_ordinary_new_one() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    let (second, _) = open_fixed(&mut f, app, (320, 240));
+
+    assert_in_front(&mut f, &splash, sid);
+    let standin = standin(&mut f, sid);
+    let second = f
+        .state()
+        .visual_frame_rect(&StageWindow::Client(second))
+        .unwrap();
+    let place = f.state().visual_frame_rect(&standin).unwrap();
+    assert!(!second.overlaps(&place), "placed beside the stand-in");
+    tear_down(&mut f);
+}
+
+/// No clock runs while the splash is open, and the launch token ends with its
+/// opening: an app started from it must not be taken for the one relaunched.
+#[test]
+fn the_stand_in_waits_for_as_long_as_the_splash_is_open() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    let hour = Duration::from_secs(3600);
+    f.state().age_pending_relaunch_for_test(sid, hour);
+    pass_time(&mut f, hour);
+
+    assert_in_front(&mut f, &splash, sid);
+    assert_eq!(f.state().xdg_activation_state.tokens().count(), 0);
+
+    let (main, surface) = open(&mut f, app, MAIN);
+    assert_took_place(&mut f, app, &main, &surface);
+    tear_down(&mut f);
+}
+
+#[test]
+fn the_stand_in_stops_waiting_once_the_splash_has_gone() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (_, surface) = open_fixed(&mut f, app, SPLASH);
+    f.state()
+        .age_pending_relaunch_for_test(sid, Duration::from_secs(3600));
+
+    client_close(&mut f, app, &surface);
+
+    pass_time(&mut f, Duration::from_secs(29));
+    assert!(
+        f.state().is_suspended_launching(sid),
+        "the usual 30 seconds start over"
+    );
+    pass_time(&mut f, Duration::from_secs(31));
+    assert!(!f.state().is_suspended_launching(sid));
+    assert!(f.state().find_suspended(sid).is_some(), "dormant again");
+    tear_down(&mut f);
+}
+
+/// A stand-in closed behind the splash does not come back with it.
+#[test]
+fn closing_the_splash_starts_nothing_once_the_stand_in_was_closed() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (_, surface) = open_fixed(&mut f, app, SPLASH);
+    f.state().dismiss_suspended(sid);
+
+    client_close(&mut f, app, &surface);
+
+    assert_eq!(f.counters()["pending_relaunches"], 0);
+    assert_eq!(f.counters()["stage_entries"], 0);
+    tear_down(&mut f);
+}
+
+/// The stand-ins of one app start one after another. A splash answers its
+/// launch, so the next one starts then, not hours later when a sign-in window
+/// is closed.
+#[test]
+fn the_next_window_of_the_app_starts_when_the_splash_opens() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["app"]);
+    let first =
+        f.state()
+            .insert_suspended_for_test(100, PLACE, Size::from(PLACE_SIZE), "app", "app");
+    let second =
+        f.state()
+            .insert_suspended_for_test(101, (1450, 300), Size::from((400, 500)), "app", "app");
+    f.state().session_store.startup_relaunches = vec![first, second];
+    f.state().start_restored_relaunches();
+    assert!(!f.state().is_suspended_launching(second), "one at a time");
+    let app = f.add_client();
+
+    let (splash, surface) = open_fixed(&mut f, app, SPLASH);
+
+    assert_in_front(&mut f, &splash, first);
+    assert!(f.state().is_suspended_launching(second));
+    assert_eq!(f.state().take_relaunch_spawns_for_test().len(), 2);
+
+    client_close(&mut f, app, &surface);
+    assert!(
+        f.state().take_relaunch_spawns_for_test().is_empty(),
+        "nothing starts again when it closes"
+    );
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_splash_that_opens_while_the_user_works_elsewhere_stays_out_of_the_way() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (sid, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+    let before = view(&mut f);
+    let app = f.add_client();
+
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    assert_in_front(&mut f, &splash, sid);
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&other)));
+    assert!(is_activated(&other));
+    assert!(!is_activated(&splash));
+    assert_eq!(view(&mut f), before, "the camera stays");
+    let (splash, other) = (StageWindow::Client(splash), StageWindow::Client(other));
+    assert!(
+        z_of(&mut f, &splash) < z_of(&mut f, &other),
+        "under what was above the stand-in"
+    );
+    assert_eq!(
+        f.state().stage.focus_history(),
+        [other, splash],
+        "Alt-Tab reaches it last"
+    );
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_splash_asking_for_fullscreen_gets_it_only_with_the_keyboard() {
+    for elsewhere in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = if elsewhere {
+            relaunch_while_working_elsewhere(&mut f, &tmp).0
+        } else {
+            relaunch(&mut f, &tmp)
+        };
+        let app = f.add_client();
+
+        let surface = begin_fixed(&mut f, app, "app", SPLASH);
+        f.client(app).window(&surface).set_fullscreen(None);
+        f.roundtrip(app);
+        finish_window(&mut f, app, &surface, SPLASH);
+
+        let splash = window_of(&mut f, "app", &surface);
+        assert_eq!(f.state().is_window_fullscreen(&splash), !elsewhere);
+        assert!(f.state().is_suspended_launching(sid));
+        tear_down(&mut f);
+    }
+}

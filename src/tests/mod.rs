@@ -60,6 +60,7 @@ mod focus_nearest;
 mod focus_placement;
 mod focus_timing;
 mod frame_space;
+mod front_window;
 mod fullscreen_centering;
 mod fullscreen_exit_cost;
 mod fullscreen_handoff;

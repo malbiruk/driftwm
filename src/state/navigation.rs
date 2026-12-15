@@ -816,6 +816,18 @@ impl DriftWm {
         }
     }
 
+    /// Add `window` to the focus cycle at its far end, for one that is placed
+    /// without being focused. Written to the history directly because that is a
+    /// back insertion rather than a promotion — but on the normal writer's
+    /// terms: its eligibility filter, and its freeze while a cycle is walking
+    /// the list. One already in the cycle keeps its place.
+    pub(super) fn join_focus_history_last(&mut self, window: &StageWindow) {
+        if self.enters_focus_history(window) && self.stage.cycle_state().is_none() {
+            let back = self.stage.focus_history().len();
+            self.stage.restore_focus_history_at(window, back);
+        }
+    }
+
     /// Whether `window` belongs in the focus cycle at all. Widgets and pinned
     /// (PiP-style) windows stay out of Alt-Tab; a modal dialog is reached
     /// through its parent instead, with the focus redirect handling the rest.

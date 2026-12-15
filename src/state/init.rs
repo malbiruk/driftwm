@@ -368,6 +368,7 @@ impl DriftWm {
             pending_fullscreen: HashMap::new(),
             suppress_auto_anchor: false,
             young_windows: Default::default(),
+            front_windows: HashMap::new(),
             pending_recenter: HashMap::new(),
             stable_snap_rects: HashMap::new(),
             pending_adopt_settle: HashMap::new(),

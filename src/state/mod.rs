@@ -20,6 +20,7 @@ mod fence;
 pub mod fill;
 pub mod fit;
 mod focus;
+mod front_windows;
 mod fullscreen;
 mod init;
 mod interactive_move;
@@ -1128,6 +1129,10 @@ pub struct DriftWm {
     /// Windows nobody has touched since their first placement, which a splash
     /// screen is among: their app's next windows anchor where they did.
     pub young_windows: young_windows::YoungWindows,
+    /// Windows that opened in front of a relaunched app's stand-in, each with
+    /// the stage id of the stand-in's entry. `Stage::replace` keeps that id, so
+    /// it finds the stand-in or the window that has its place since.
+    pub front_windows: HashMap<Window, driftwm::stage::ElementId>,
     /// After unfit, re-center around `target_center` once geometry actually
     /// shrinks from `pre_exit_size`. Waiting avoids firing while the client
     /// (Chromium) still reports the fit-era size.
@@ -1575,6 +1580,7 @@ impl DriftWm {
             ("pending_ssd", self.pending_ssd.len()),
             ("map_pending", self.map_pending.len()),
             ("young_windows", self.young_windows.len()),
+            ("front_windows", self.front_windows.len()),
             ("pending_fit", self.pending_fit.len()),
             ("pending_fullscreen", self.pending_fullscreen.len()),
             ("pending_recenter", self.pending_recenter.len()),
