@@ -36,6 +36,9 @@ pub struct PendingRelaunch {
     /// slot given back, whose token went with the adoption, and once a front
     /// window has opened: these match by app id alone.
     token: Option<XdgActivationToken>,
+    /// Pending again because the window that adopted the stand-in turned out to
+    /// be a splash, not because someone relaunched it.
+    given_back: bool,
     /// When the relaunch was spawned — FIFO ordering for the identity fallback.
     /// A slot given back keeps it, and with it its place among its app's.
     spawned_at: Instant,
@@ -136,6 +139,7 @@ impl DriftWm {
             id,
             PendingRelaunch {
                 token: Some(token.clone()),
+                given_back: false,
                 spawned_at: now,
                 fallback_from: now,
                 fallback,
@@ -192,6 +196,7 @@ impl DriftWm {
             id,
             PendingRelaunch {
                 token: None,
+                given_back: true,
                 spawned_at: place.spawned_at,
                 fallback_from: now,
                 fallback: place.fallback,
@@ -218,9 +223,9 @@ impl DriftWm {
         self.advance_startup_relaunches();
     }
 
-    /// Start the clocks of a held `id` over.
+    /// Start the clocks of `id` over, if it is held.
     pub(super) fn let_go_relaunch(&mut self, id: SuspendedId) {
-        if let Some(pending) = self.pending_relaunches.get_mut(&id) {
+        if let Some(pending) = self.pending_relaunches.get_mut(&id).filter(|p| p.held) {
             let now = Instant::now();
             pending.held = false;
             pending.fallback_from = now;
@@ -234,7 +239,7 @@ impl DriftWm {
         let returned: Vec<SuspendedId> = self
             .pending_relaunches
             .iter()
-            .filter(|(_, p)| p.token.is_none() && !p.held)
+            .filter(|(_, p)| p.given_back && !p.held)
             .map(|(&id, _)| id)
             .filter(|&id| {
                 self.find_suspended(id)

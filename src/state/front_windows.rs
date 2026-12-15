@@ -46,10 +46,14 @@ impl DriftWm {
         self.join_focus_history_last(&StageWindow::Client(window.clone()));
     }
 
-    /// Whether a window stands in front of stand-in `sid`.
+    /// Whether a window stands in front of stand-in `sid`. One that took its
+    /// buffer away to hide does not.
     pub(super) fn has_front_window(&self, sid: SuspendedId) -> bool {
-        self.standin_place(sid)
-            .is_some_and(|place| self.front_windows.values().any(|&p| p == place))
+        self.standin_place(sid).is_some_and(|place| {
+            self.front_windows
+                .iter()
+                .any(|(window, &p)| p == place && !window.geometry().size.is_empty())
+        })
     }
 
     /// What has the place `window` opened in front of: the stand-in, or the
@@ -124,6 +128,23 @@ impl DriftWm {
                     .wl_surface()
                     .is_some_and(|s| focus_belongs_to_toplevel(&focus.0, &s))
         })
+    }
+
+    /// What a commit of front window `window` changes for its stand-in, if that
+    /// still stands: hidden without closing, it no longer keeps it waiting.
+    pub(crate) fn front_window_committed(&mut self, window: &Window) {
+        if self.front_windows.is_empty() {
+            return;
+        }
+        let Some(sid) = self
+            .place_behind(window)
+            .and_then(|place| place.suspended().map(|s| s.id))
+        else {
+            return;
+        };
+        if window.geometry().size.is_empty() && !self.has_front_window(sid) {
+            self.let_go_relaunch(sid);
+        }
     }
 
     /// The window on `surface` goes away or moves into a slot of its own. The

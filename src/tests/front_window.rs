@@ -1003,3 +1003,322 @@ fn a_window_moving_into_a_place_keeps_its_turn_in_alt_tab() {
     assert_eq!(f.state().stage.focus_history(), cycle);
     tear_down(&mut f);
 }
+
+fn assert_centred_on(f: &mut Fixture, window: &Window, place: &StageWindow) {
+    let off = frame_center(f, &StageWindow::Client(window.clone())) - frame_center(f, place);
+    assert!(
+        off.x.abs() <= 1.0 && off.y.abs() <= 1.0,
+        "centred on the place, off by {off:?}"
+    );
+}
+
+/// The slot given back by a first window that closed untouched is a stand-in
+/// with no launch token, matched by app id alone.
+#[test]
+fn a_second_fixed_window_leaves_a_stand_in_that_was_given_back_waiting() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (_, first) = open(&mut f, app, MAIN);
+    client_close(&mut f, app, &first);
+    assert_eq!(stand_ins(&mut f), [sid], "the slot is given back");
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    open_fixed(&mut f, app, (320, 240));
+
+    assert_in_front(&mut f, &splash, sid);
+    assert_eq!(stand_ins(&mut f), [sid]);
+    tear_down(&mut f);
+}
+
+#[test]
+fn two_stand_ins_of_one_app_each_get_their_real_window_behind_their_own_splash() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let first = relaunch(&mut f, &tmp);
+    let second = relaunching(&mut f, 101, (1450, 300), (300, 200));
+    let app = f.add_client();
+    let (splash_one, splash_one_surface) = open_fixed(&mut f, app, SPLASH);
+    let (splash_two, _) = open_fixed(&mut f, app, (320, 240));
+
+    for (splash, sid) in [(&splash_one, first), (&splash_two, second)] {
+        let standin = standin(&mut f, sid);
+        assert_centred_on(&mut f, splash, &standin);
+        assert!(f.state().is_suspended_launching(sid));
+    }
+
+    let (main_one, _) = open(&mut f, app, MAIN);
+    let (main_two, _) = open(&mut f, app, MAIN);
+
+    let mut places = [main_one, main_two].map(|w| f.state().stage.position_of_i32(&w).unwrap());
+    places.sort_by_key(|p| (p.x, p.y));
+    assert_eq!(places, [Point::from(PLACE), Point::from((1450, 300))]);
+    assert!(stand_ins(&mut f).is_empty());
+
+    f.state().take_relaunch_spawns_for_test();
+    client_close(&mut f, app, &splash_one_surface);
+    assert!(
+        f.state().take_relaunch_spawns_for_test().is_empty(),
+        "nothing starts again when the first splash closes"
+    );
+    tear_down(&mut f);
+}
+
+#[test]
+fn the_real_window_leaves_the_users_other_work_alone_and_alt_tab_reaches_both() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+    let before = view(&mut f);
+
+    let (main, surface) = open(&mut f, app, MAIN);
+
+    assert_took_place(&mut f, app, &main, &surface);
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&other)));
+    assert!(is_activated(&other));
+    assert!(!is_activated(&main));
+    assert_eq!(view(&mut f), before, "the camera stays");
+    let (other, splash, main) = (
+        StageWindow::Client(other),
+        StageWindow::Client(splash),
+        StageWindow::Client(main),
+    );
+    assert!(z_of(&mut f, &main) < z_of(&mut f, &other));
+    assert!(z_of(&mut f, &splash) < z_of(&mut f, &other));
+    assert_eq!(f.state().stage.focus_history(), [other, splash, main]);
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_splash_opening_while_the_stand_in_is_dragged_opens_where_it_is_and_the_drag_goes_on() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let standin = standin(&mut f, sid);
+    let app = f.add_client();
+    let mouse = FakeDevice::mouse();
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+    let held = f.state().stage.position_of_i32(&standin);
+    assert_ne!(held, Some(Point::from(PLACE)), "precondition: dragged");
+
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    assert_centred_on(&mut f, &splash, &standin);
+    pointer_to(&mut f, &mouse, grip + Point::from((180.0, 120.0)));
+    assert_ne!(
+        f.state().stage.position_of_i32(&standin),
+        held,
+        "the drag went on"
+    );
+    release(&mut f, &mouse, BTN_LEFT);
+    assert!(z_of(&mut f, &StageWindow::Client(splash)) > z_of(&mut f, &standin));
+    assert!(f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_real_window_arriving_while_the_stand_in_is_dragged_takes_the_place_it_is_dropped_at() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let standin = standin(&mut f, sid);
+    let app = f.add_client();
+    open_fixed(&mut f, app, SPLASH);
+    let mouse = FakeDevice::mouse();
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+
+    let (main, _) = open(&mut f, app, MAIN);
+
+    assert!(f.state().is_suspended_launching(sid), "still waiting");
+    pointer_to(&mut f, &mouse, grip + Point::from((180.0, 120.0)));
+    let dropped = f.state().stage.position_of_i32(&standin);
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+
+    assert_ne!(dropped, Some(Point::from(PLACE)), "it was dragged");
+    assert_eq!(f.state().stage.position_of_i32(&main), dropped);
+    assert!(stand_ins(&mut f).is_empty());
+    tear_down(&mut f);
+}
+
+/// The stand-in is gone, so its place is nobody's: nothing waits for the app.
+#[test]
+fn a_real_window_after_the_stand_in_was_closed_behind_the_splash_is_an_ordinary_new_one() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    open_fixed(&mut f, app, SPLASH);
+    f.state().dismiss_suspended(sid);
+
+    let (main, _) = open(&mut f, app, MAIN);
+
+    assert_eq!(
+        main.geometry().size,
+        Size::from((i32::from(MAIN.0), i32::from(MAIN.1)))
+    );
+    assert_ne!(
+        f.state().stage.position_of_i32(&main),
+        Some(Point::from(PLACE))
+    );
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(f.counters()["pending_relaunches"], 0);
+    tear_down(&mut f);
+}
+
+/// The token is the stand-in's: another app showing it is not the relaunch.
+#[test]
+fn another_apps_window_showing_the_launch_token_is_not_adopted_while_the_splash_is_open() {
+    for token_before_it_maps in [true, false] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+        let app = f.add_client();
+        let (splash, _) = open_fixed(&mut f, app, SPLASH);
+        let cid = f.add_client();
+
+        let surface = if token_before_it_maps {
+            let surface = begin_window(&mut f, cid, "other");
+            present_token(&mut f, cid, &surface, token);
+            finish_window(&mut f, cid, &surface, (300, 200));
+            surface
+        } else {
+            let surface = map_window(&mut f, cid, "other", (300, 200));
+            present_token(&mut f, cid, &surface, token);
+            surface
+        };
+
+        let other = window_of(&mut f, "other", &surface);
+        assert_ne!(
+            f.state().stage.position_of_i32(&other),
+            Some(Point::from(PLACE)),
+            "token shown before it maps: {token_before_it_maps}"
+        );
+        assert_in_front(&mut f, &splash, sid);
+        tear_down(&mut f);
+    }
+}
+
+/// Another window out of view would be the ordinary choice, and the camera
+/// would go there.
+#[test]
+fn a_splash_closing_while_nothing_has_the_keyboard_moves_neither_keyboard_nor_camera() {
+    for real_window_there in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        f.state()
+            .map_window(StageWindow::Client(other), (5000, 100), false);
+        let app = f.add_client();
+        let (_, splash_surface) = open_fixed(&mut f, app, SPLASH);
+        if real_window_there {
+            open(&mut f, app, MAIN);
+        }
+        f.state()
+            .clear_focus_to_empty_canvas(SERIAL_COUNTER.next_serial());
+        let before = view(&mut f);
+
+        client_close(&mut f, app, &splash_surface);
+
+        assert_eq!(
+            keyboard_focus(&mut f),
+            None,
+            "real window there: {real_window_there}"
+        );
+        assert_eq!(view(&mut f), before, "the camera stays");
+        tear_down(&mut f);
+    }
+}
+
+/// The stand-in was closed by the user, so the fixed window is the only thing
+/// the app has left: closing it leaves a stand-in like any window.
+#[test]
+fn a_fixed_window_whose_stand_in_was_closed_leaves_a_stand_in_of_its_own_when_it_closes() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nsuspend_on_close = true\n"));
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (window, surface) = open_fixed(&mut f, app, SPLASH);
+    use_window(&mut f, &window);
+    f.state().dismiss_suspended(sid);
+
+    client_close(&mut f, app, &surface);
+
+    assert_eq!(stand_ins(&mut f).len(), 1);
+    tear_down(&mut f);
+}
+
+/// The app may come back later still: the stand-in goes dormant, like one whose
+/// app never opened a window.
+#[test]
+fn a_fixed_window_long_after_the_splash_closed_leaves_the_stand_in_standing() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (_, surface) = open_fixed(&mut f, app, SPLASH);
+    client_close(&mut f, app, &surface);
+    f.state()
+        .age_pending_relaunch_for_test(sid, Duration::from_secs(6));
+
+    let (late, _) = open_fixed(&mut f, app, SPLASH);
+
+    let standin = standin(&mut f, sid);
+    let late = f
+        .state()
+        .visual_frame_rect(&StageWindow::Client(late))
+        .unwrap();
+    let place = f.state().visual_frame_rect(&standin).unwrap();
+    assert!(!late.overlaps(&place), "an ordinary new window");
+    tear_down(&mut f);
+}
+
+/// Hidden first and closed later, it is the same splash: it leaves the keyboard
+/// to the stand-in and no stand-in of its own.
+#[test]
+fn a_splash_that_hides_without_closing_lets_the_stand_in_go() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nsuspend_on_close = true\n"));
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, surface) = open_fixed(&mut f, app, SPLASH);
+    use_window(&mut f, &splash);
+    f.state()
+        .age_pending_relaunch_for_test(sid, Duration::from_secs(3600));
+
+    let window = f.client(app).window(&surface);
+    window.attach_null();
+    window.commit();
+    f.double_roundtrip(app);
+
+    pass_time(&mut f, Duration::from_secs(29));
+    assert!(
+        f.state().is_suspended_launching(sid),
+        "the usual 30 seconds start over"
+    );
+    f.state()
+        .age_pending_relaunch_for_test(sid, Duration::from_secs(20));
+
+    client_close(&mut f, app, &surface);
+
+    assert_eq!(stand_ins(&mut f), [sid]);
+    assert!(standin_has_the_focus(&mut f, sid));
+    pass_time(&mut f, Duration::from_secs(11));
+    assert!(
+        !f.state().is_suspended_launching(sid),
+        "they ran since it hid"
+    );
+    tear_down(&mut f);
+}

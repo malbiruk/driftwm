@@ -364,7 +364,7 @@ impl DriftWm {
         }
         // A splash or a sign-in window, however much it was used: its app is
         // kept by the stand-in behind it, or the window that took its place.
-        if self.front_windows.contains_key(window) {
+        if self.place_behind(window).is_some() {
             return None;
         }
 
