@@ -35,7 +35,7 @@ pub struct PendingRelaunch {
     /// The compositor-minted token, deregistered on every exit. `None` for a
     /// slot given back, whose token went with the adoption, and once a front
     /// window has opened: these match by app id alone.
-    token: Option<XdgActivationToken>,
+    pub(super) token: Option<XdgActivationToken>,
     /// Pending again because the window that adopted the stand-in turned out to
     /// be a splash, not because someone relaunched it.
     given_back: bool,

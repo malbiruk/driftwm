@@ -975,8 +975,9 @@ impl DriftWm {
         // Every snap-rect citizen — live windows and suspended stand-ins alike —
         // counts as a neighbor; `snap_rect_for` drops widgets / pinned /
         // fullscreen. A splash over its place is nobody's neighbor: it overlaps
-        // what stands there. If that is this very window, the grow must not count
-        // as reaching over a splash moved off it.
+        // what stands there. If either is this very window, the grow must not
+        // count as reaching over one that was moved off the other.
+        let own_place = self.place_behind(window);
         let others: Vec<(StageWindow, driftwm::layout::snap::SnapRect)> = self
             .stage
             .windows()
@@ -989,7 +990,7 @@ impl DriftWm {
                 let place_rect = match place {
                     Some(place) if place == *window => Some(stable),
                     Some(place) => self.snap_rect_for(&place),
-                    None => None,
+                    None => (own_place.as_ref() == Some(w)).then_some(stable),
                 };
                 if place_rect.is_some_and(|place| place.overlaps(&rect)) {
                     return None;

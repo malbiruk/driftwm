@@ -350,7 +350,8 @@ behind it. It is matched by app_id alone, and the 5 and 30 seconds above don't
 run meanwhile; they start again once the window in front closes.
 
 If the window in front comes to the stand-in's size by itself, as a game that
-opens small does, it takes the slot too.
+opens small does, it takes the slot too, unless you have moved it off the
+stand-in.
 
 ### Limitations
 

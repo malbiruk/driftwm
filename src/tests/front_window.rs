@@ -25,8 +25,9 @@ use super::input_backend::{FakeDevice, click, key_press, key_release, pointer_to
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
-    Fixture, PositionOfI32, adopt_last_configure, config, is_activated, keyboard_focus,
-    last_configured, map_window, map_window_with_limits, park_view, server_surface, settle,
+    Fixture, PositionOfI32, ack_but_keep_size, adopt_last_configure, config, is_activated,
+    keyboard_focus, last_configured, map_window, map_window_with_limits, park_view, server_surface,
+    settle,
 };
 
 const PLACE: (i32, i32) = (400, 300);
@@ -1400,6 +1401,27 @@ fn a_front_window_that_grows_to_the_stand_ins_size_takes_the_place() {
     tear_down(&mut f);
 }
 
+/// It covered its own place from the start, so growing over more of it is no
+/// collision to move out of.
+#[test]
+fn a_front_window_snapped_to_the_places_neighbour_grows_where_it_is() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (sid, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+    dock_to_place(&mut f, &other, false);
+    f.state().focus_and_raise_suspended(sid);
+    let app = f.add_client();
+    let as_wide_as_the_place = (PLACE_SIZE.0 as u16, 500);
+    let (splash, surface) = open_fixed(&mut f, app, as_wide_as_the_place);
+    let opened = f.state().stage.position_of_i32(&splash);
+
+    grow(&mut f, app, &surface, (PLACE_SIZE.0, 560));
+
+    assert_eq!(f.state().stage.position_of_i32(&splash), opened);
+    assert_eq!(stand_ins(&mut f), [sid]);
+    tear_down(&mut f);
+}
+
 /// The stand-in stands under the window the user works in, and so does the
 /// window that takes its place, unless the user has gone to it by then.
 #[test]
@@ -1474,55 +1496,213 @@ fn a_front_window_the_user_maximizes_or_pins_leaves_the_place_free() {
     }
 }
 
-/// The launcher that stays open is not the app coming back to the stand-in its
-/// game left.
+/// Open a front window that can be resized and maximize it, or make it
+/// fullscreen, over a stand-in of the size it then has.
+fn open_at_the_stand_ins_size_by(
+    f: &mut Fixture,
+    app: ClientId,
+    sid: SuspendedId,
+    action: &Action,
+) -> (Window, ClientSurface) {
+    let (splash, surface) = open_fixed(f, app, SPLASH);
+    fix(f, app, &surface, (0, 0));
+    f.state().execute_action(action);
+    let size = last_configured(f, app, &surface);
+    let standin = standin(f, sid);
+    standin.suspended().unwrap().size.set(Size::from(size));
+    adopt_last_configure(f, app, &surface);
+    assert_eq!(splash.geometry().size, Size::from(size), "precondition");
+    (splash, surface)
+}
+
+/// Apps ack the size they go back to and draw another frame at the old one.
 #[test]
-fn a_launcher_growing_in_front_of_a_stand_in_nobody_relaunched_stays_in_front() {
+fn a_front_window_leaving_maximized_or_fullscreen_goes_back_to_its_own_size() {
+    for action in [Action::FitWindow, Action::ToggleFullscreen] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let app = f.add_client();
+        let (_, surface) = open_at_the_stand_ins_size_by(&mut f, app, sid, &action);
+
+        f.state().execute_action(&action);
+        f.double_roundtrip(app);
+        ack_but_keep_size(&mut f, app, &surface);
+        assert_eq!(stand_ins(&mut f), [sid], "{action}");
+        let own = (i32::from(SPLASH.0), i32::from(SPLASH.1));
+        assert_eq!(last_configured(&mut f, app, &surface), own, "{action}");
+        grow(&mut f, app, &surface, own);
+
+        assert_eq!(stand_ins(&mut f), [sid], "{action}");
+        assert!(f.state().is_suspended_launching(sid), "{action}");
+        tear_down(&mut f);
+    }
+}
+
+/// The drag ends the maximizing, and the window is still of the stand-in's size
+/// when it draws its first frame under it.
+#[test]
+fn a_maximized_front_window_keeps_the_size_its_border_is_dragged_to() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
-    relaunch(&mut f, &tmp);
+    let sid = relaunch(&mut f, &tmp);
     let app = f.add_client();
-    let (_, launcher) = open_fixed(&mut f, app, SPLASH);
-    let (game, surface) = open(&mut f, app, MAIN);
+    let (splash, surface) = open_at_the_stand_ins_size_by(&mut f, app, sid, &Action::FitWindow);
+    let Size { w, h, .. } = splash.geometry().size;
+    let mouse = FakeDevice::mouse();
+    let at = frame_center(&mut f, &StageWindow::Client(splash.clone()))
+        + Point::from((f64::from(w) / 2.0 - 100.0, f64::from(h) / 2.0 - 100.0));
+    key_press(&mut f, KEY_LEFTALT);
+    pointer_to(&mut f, &mouse, at);
+    press(&mut f, &mouse, BTN_RIGHT);
+    grow(&mut f, app, &surface, (w, h));
+
+    pointer_to(&mut f, &mouse, at - Point::from((300.0, 200.0)));
+    f.double_roundtrip(app);
     adopt_last_configure(&mut f, app, &surface);
-    focus(&mut f, &game);
+    release(&mut f, &mouse, BTN_RIGHT);
+    key_release(&mut f, KEY_LEFTALT);
+    f.double_roundtrip(app);
+    adopt_last_configure(&mut f, app, &surface);
+    f.pump(1);
+
+    assert_eq!(splash.geometry().size, Size::from((w - 300, h - 200)));
+    assert_eq!(stand_ins(&mut f), [sid]);
+    assert!(f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+/// A launcher in front of the stand-in of its game, which was suspended while
+/// the launcher stayed open.
+fn open_launcher_of_a_suspended_game(
+    f: &mut Fixture,
+    tmp: &TempDir,
+) -> (ClientId, Window, ClientSurface, SuspendedId) {
+    relaunch(f, tmp);
+    let app = f.add_client();
+    let (launcher, launcher_surface) = open_fixed(f, app, SPLASH);
+    let (game, surface) = open(f, app, MAIN);
+    adopt_last_configure(f, app, &surface);
+    focus(f, &game);
     f.state().execute_action(&Action::SuspendWindow);
-    client_close(&mut f, app, &surface);
-    let left = stand_ins(&mut f);
+    client_close(f, app, &surface);
+    let left = stand_ins(f);
     assert_eq!(left.len(), 1, "precondition: the game was suspended");
+    (app, launcher, launcher_surface, left[0])
+}
 
-    grow(&mut f, app, &launcher, PLACE_SIZE);
+/// The launcher that stays open is not the app coming back to the stand-in its
+/// game left, nor what a new relaunch of the game is waiting for.
+#[test]
+fn a_launcher_growing_in_front_of_the_stand_in_its_game_left_stays_in_front() {
+    for relaunched in [false, true] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (app, _, launcher, left) = open_launcher_of_a_suspended_game(&mut f, &tmp);
+        if relaunched {
+            assert!(f.state().relaunch_suspended(left));
+        }
 
-    assert_eq!(stand_ins(&mut f), left);
+        grow(&mut f, app, &launcher, PLACE_SIZE);
+
+        assert_eq!(stand_ins(&mut f), [left], "relaunched: {relaunched}");
+        tear_down(&mut f);
+    }
+}
+
+/// Dropped clear of the window, the stand-in does not pull it along.
+#[test]
+fn a_front_window_growing_while_the_stand_in_is_dragged_takes_the_place_if_dropped_under_it() {
+    for (by, under_it) in [((180.0, 120.0), true), ((-1000.0, 120.0), false)] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let sid = relaunch(&mut f, &tmp);
+        let standin = standin(&mut f, sid);
+        let app = f.add_client();
+        let (game, surface) = open_fixed(&mut f, app, SPLASH);
+        let mouse = FakeDevice::mouse();
+        let bar = f64::from(f.state().config.decorations.title_bar_height);
+        let grip = Point::from(PLACE).to_f64() + Point::from((800.0, -bar / 2.0));
+        pointer_to(&mut f, &mouse, grip);
+        press(&mut f, &mouse, BTN_LEFT);
+        pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+        let opened = f.state().stage.position_of_i32(&game);
+
+        grow(&mut f, app, &surface, PLACE_SIZE);
+
+        assert!(f.state().is_suspended_launching(sid), "still dragged");
+        pointer_to(&mut f, &mouse, grip + Point::from(by));
+        let dropped = f.state().stage.position_of_i32(&standin);
+        release(&mut f, &mouse, BTN_LEFT);
+        f.pump(1);
+
+        assert_ne!(dropped, Some(Point::from(PLACE)), "it was dragged");
+        let (place, left) = if under_it {
+            (dropped, vec![])
+        } else {
+            (opened, vec![sid])
+        };
+        assert_eq!(f.state().stage.position_of_i32(&game), place);
+        assert_eq!(stand_ins(&mut f), left);
+        tear_down(&mut f);
+    }
+}
+
+/// Its size has nothing to do with it: the app answers the relaunch with the
+/// window it has open.
+#[test]
+fn a_launcher_given_the_stand_ins_token_during_a_drag_takes_the_place_at_the_drop() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (app, launcher, surface, left) = open_launcher_of_a_suspended_game(&mut f, &tmp);
+    assert!(f.state().relaunch_suspended(left));
+    let token = f.state().pending_relaunch_token_for_test(left).unwrap();
+    let standin = standin(&mut f, left);
+    let mouse = FakeDevice::mouse();
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let place = f.state().stage.position_of_i32(&standin).unwrap();
+    let grip = place.to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+
+    present_token(&mut f, app, &surface, token);
+
+    assert_eq!(stand_ins(&mut f), [left], "still dragged");
+    release(&mut f, &mouse, BTN_LEFT);
+    f.pump(1);
+
+    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(
+        f.state().stage.position_of_i32(&launcher),
+        Some(Point::from(PLACE) + Point::from((90, 60)))
+    );
     tear_down(&mut f);
 }
 
 #[test]
-fn a_front_window_growing_while_the_stand_in_is_dragged_takes_the_place_it_is_dropped_at() {
+fn a_front_window_that_hides_while_the_stand_in_is_dragged_leaves_it_standing() {
     let tmp = TempDir::new();
     let mut f = Fixture::new();
     let sid = relaunch(&mut f, &tmp);
-    let standin = standin(&mut f, sid);
     let app = f.add_client();
-    let (game, surface) = open_fixed(&mut f, app, SPLASH);
+    let (_, surface) = open_fixed(&mut f, app, SPLASH);
     let mouse = FakeDevice::mouse();
     let bar = f64::from(f.state().config.decorations.title_bar_height);
     let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
     pointer_to(&mut f, &mouse, grip);
     press(&mut f, &mouse, BTN_LEFT);
     pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
-
     grow(&mut f, app, &surface, PLACE_SIZE);
+    let window = f.client(app).window(&surface);
+    window.attach_null();
+    window.commit();
+    f.double_roundtrip(app);
 
-    assert!(f.state().is_suspended_launching(sid), "still dragged");
-    pointer_to(&mut f, &mouse, grip + Point::from((180.0, 120.0)));
-    let dropped = f.state().stage.position_of_i32(&standin);
     release(&mut f, &mouse, BTN_LEFT);
     f.pump(1);
 
-    assert_ne!(dropped, Some(Point::from(PLACE)), "it was dragged");
-    assert_eq!(f.state().stage.position_of_i32(&game), dropped);
-    assert!(stand_ins(&mut f).is_empty());
+    assert_eq!(stand_ins(&mut f), [sid]);
     tear_down(&mut f);
 }
 
@@ -1532,6 +1712,24 @@ fn move_far_away(f: &mut Fixture, launcher: &Window) {
     f.state().map_window(launcher.clone(), (5000, 300), false);
     f.state().refresh_stable_snap_rect(&launcher);
     park_view(f, Point::from((4300.0, 0.0)), 1.0);
+}
+
+#[test]
+fn a_front_window_moved_off_the_stand_in_grows_to_its_size_where_it_is() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (game, surface) = open_fixed(&mut f, app, SPLASH);
+    move_far_away(&mut f, &game);
+    let moved_to = f.state().stage.position_of_i32(&game);
+
+    grow(&mut f, app, &surface, PLACE_SIZE);
+
+    assert_eq!(f.state().stage.position_of_i32(&game), moved_to);
+    assert_eq!(stand_ins(&mut f), [sid]);
+    assert!(f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
 }
 
 /// The place is out of view by then, and a window docked to it would take the
@@ -1599,6 +1797,24 @@ fn a_window_growing_up_to_a_launcher_moved_away_from_its_place_is_kept_off_it() 
         assert!(!window.overlaps(&launcher), "the app's own window: {own}");
         tear_down(&mut f);
     }
+}
+
+#[test]
+fn a_launcher_moved_beside_its_place_is_kept_off_it_as_it_grows() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (launcher, surface) = open_fixed(&mut f, app, SPLASH);
+    dock_to_place(&mut f, &launcher, true);
+
+    grow(&mut f, app, &surface, (750, 550));
+
+    let place = standin(&mut f, sid);
+    let [launcher, place] =
+        [StageWindow::Client(launcher), place].map(|w| f.state().visual_frame_rect(&w).unwrap());
+    assert!(!launcher.overlaps(&place));
+    tear_down(&mut f);
 }
 
 /// A second splash, one that can be resized, took the place and was raised.

@@ -72,19 +72,29 @@ impl DriftWm {
         self.stage.window_by_id(*place).cloned()
     }
 
+    /// The stand-in `window` opened in front of, while it still stands there.
+    pub(super) fn standin_behind(&self, window: &Window) -> Option<SuspendedId> {
+        self.place_behind(window)
+            .and_then(|place| place.suspended().map(|s| s.id))
+    }
+
+    /// [`Self::place_behind`], while `window` still overlaps it: not once it was
+    /// moved off, is fullscreen or is pinned.
+    fn overlapped_place(&self, window: &Window) -> Option<StageWindow> {
+        let frame = self.visual_frame_rect(&StageWindow::Client(window.clone()))?;
+        self.place_behind(window).filter(|place| {
+            self.visual_frame_rect(place)
+                .is_some_and(|place| frame.overlaps(&place))
+        })
+    }
+
     /// Where a window that would be placed beside `anchor` goes: a front window
     /// over its place has nothing free at its own edges. Moved off it, or
     /// fullscreen, it is an anchor like any window.
     pub(crate) fn placement_anchor(&self, anchor: StageWindow) -> StageWindow {
-        let frame = self.visual_frame_rect(&anchor);
         anchor
             .client()
-            .and_then(|window| self.place_behind(window))
-            .filter(|place| {
-                frame
-                    .zip(self.visual_frame_rect(place))
-                    .is_some_and(|(frame, place)| frame.overlaps(&place))
-            })
+            .and_then(|window| self.overlapped_place(window))
             .unwrap_or(anchor)
     }
 
@@ -135,34 +145,33 @@ impl DriftWm {
         })
     }
 
+    /// Whether front window `window` has come to the size stand-in `sid` has for
+    /// the app's window by itself. Then it was no splash but that window, which
+    /// a game opens small. Maximized or fullscreen, or still drawn at that size
+    /// on the way out, it was given its size, and a window the user moved off
+    /// its place must not jump back there.
+    pub(super) fn came_to_the_slots_size(&self, window: &Window, sid: SuspendedId) -> bool {
+        self.pending_relaunches.get(&sid).is_some_and(|p| p.held)
+            && self.sized_as_slot(window.geometry().size, sid)
+            && !self.placement_owns_size(window)
+            && self.overlapped_place(window).is_some()
+    }
+
     /// What a commit of front window `window` changes for its stand-in, if that
-    /// still stands. Hidden without closing, it no longer keeps it waiting.
-    /// Come to the size the stand-in has for it, it was no splash but the app's
-    /// window, which a game opens small, and takes the place after all.
+    /// still stands. Hidden without closing, it no longer keeps it waiting. Come
+    /// to the stand-in's size, it takes the place after all.
     pub(crate) fn front_window_committed(&mut self, window: &Window, root: &WlSurface) {
         if self.front_windows.is_empty() {
             return;
         }
-        let Some(sid) = self
-            .place_behind(window)
-            .and_then(|place| place.suspended().map(|s| s.id))
-        else {
+        let Some(sid) = self.standin_behind(window) else {
             return;
         };
-        let size = window.geometry().size;
-        if size.is_empty() {
+        if window.geometry().size.is_empty() {
             if !self.has_front_window(sid) {
                 self.let_go_relaunch(sid);
             }
-            return;
-        }
-        let waits = self.pending_relaunches.get(&sid).is_some_and(|p| p.held);
-        // A maximized one was given its size.
-        if waits
-            && self.sized_as_slot(size, sid)
-            && self.is_canvas_window(window)
-            && !self.stage.is_fit(window)
-        {
+        } else if self.came_to_the_slots_size(window, sid) {
             self.resolve_placed_adopt(window, root, sid, AdoptOrigin::Activation);
         }
     }
