@@ -632,6 +632,16 @@ impl DriftWm {
             if let Some(s) = window.suspended() {
                 let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
                 let mut entry = suspended_entry(s, loc, self.suspended_chrome());
+                // With a splash in front its app is running, like one saved from
+                // a live window. Where those don't come back, it stays the
+                // stand-in it is, which always does.
+                if self.has_front_window(s.id)
+                    && self
+                        .resolve_restore_windows_for_record(&entry.app_id)
+                        .restores()
+                {
+                    entry.origin = Origin::Quit;
+                }
                 // `pending_focus` is `None` whenever anything holds focus, so
                 // the two sources can never flag two entries.
                 entry.focused = has_focus || pending_focus == Some(s.id);

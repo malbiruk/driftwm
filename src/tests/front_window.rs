@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT};
-use driftwm::session;
+use driftwm::session::{self, Origin};
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -18,7 +18,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
-use crate::state::{FocusIntent, StageWindow, SuspendedId};
+use crate::state::{FocusIntent, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, click, key_press, key_release, pointer_to, press, release};
@@ -1650,4 +1650,69 @@ fn a_stand_in_leaving_behind_a_splash_does_not_fade_over_it() {
         f.state().render.remove_output(&output.name());
         super::gl::uninstall(&mut f);
     }
+}
+
+/// A login starts again what was running at the logout, and a stand-in with a
+/// splash in front of it is the app starting. Where windows open at the logout
+/// don't come back at all, it stays the stand-in it was.
+#[test]
+fn a_stand_in_behind_a_splash_is_saved_as_a_running_app() {
+    for (setting, behind_a_splash) in [
+        ("\"relaunch\"", Origin::Quit),
+        ("true", Origin::Quit),
+        ("false", Origin::Explicit),
+    ] {
+        let tmp = TempDir::new();
+        let mut f =
+            Fixture::with_config(config(&format!("[session]\nrestore_windows = {setting}\n")));
+        relaunch(&mut f, &tmp);
+        let path = tmp.path().join("session.json");
+        f.state().session_store.path = Some(path.clone());
+        let saved_origin = |f: &mut Fixture| {
+            f.state().session_store_write_now();
+            let saved = session::read(&path).entries;
+            assert_eq!(saved.len(), 1, "{setting}");
+            saved[0].origin
+        };
+        assert_eq!(saved_origin(&mut f), Origin::Explicit, "{setting}");
+        let app = f.add_client();
+        let (_, splash) = open_fixed(&mut f, app, SPLASH);
+
+        assert_eq!(saved_origin(&mut f), behind_a_splash, "{setting}");
+
+        client_close(&mut f, app, &splash);
+
+        assert_eq!(
+            saved_origin(&mut f),
+            Origin::Explicit,
+            "the stand-in itself is what it was ({setting})"
+        );
+        tear_down(&mut f);
+    }
+}
+
+/// With the stand-in closed, the fixed window is what is left of the app, and
+/// how the app is started must not go with the stand-in.
+#[test]
+fn a_fixed_window_keeps_the_stand_ins_relaunch_command() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let command = RelaunchCommand::new(vec!["app".into(), "--resume".into()], None);
+    assert!(command.is_some());
+    let standin = f.state().find_suspended(sid).unwrap();
+    *standin.relaunch_command.borrow_mut() = command.clone();
+    let app = f.add_client();
+    let (window, surface) = open_fixed(&mut f, app, SPLASH);
+    f.state().dismiss_suspended(sid);
+    focus(&mut f, &window);
+
+    f.state().execute_action(&Action::SuspendWindow);
+    client_close(&mut f, app, &surface);
+
+    let left = stand_ins(&mut f);
+    assert_eq!(left.len(), 1);
+    let left = f.state().find_suspended(left[0]).unwrap();
+    assert_eq!(*left.relaunch_command.borrow(), command);
+    tear_down(&mut f);
 }

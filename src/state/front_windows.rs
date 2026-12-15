@@ -9,7 +9,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::stage::ElementId;
 
-use super::{AdoptOrigin, DriftWm, StageWindow, SuspendedId};
+use super::{AdoptOrigin, DriftWm, RelaunchCommand, StageWindow, SuspendedId};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 impl DriftWm {
@@ -19,8 +19,16 @@ impl DriftWm {
     }
 
     /// `window`, just placed, stands in front of stand-in `sid` from here on.
+    /// It answers the stand-in's relaunch, so it inherits the command as an
+    /// adopting window would.
     pub(super) fn open_front_window(&mut self, window: &Window, sid: SuspendedId) {
-        let Some(place) = self.standin_place(sid) else {
+        let Some(s) = self.find_suspended(sid) else {
+            return;
+        };
+        if RelaunchCommand::get(window).is_none() {
+            RelaunchCommand::set(window, s.relaunch_command.borrow().clone());
+        }
+        let Some(place) = self.stage.id_of(&StageWindow::Suspended(s)) else {
             return;
         };
         self.front_windows.insert(window.clone(), place);
