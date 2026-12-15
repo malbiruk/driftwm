@@ -71,7 +71,9 @@ close from another — a CSD `×` click and `Ctrl+Q` both just destroy the
 toplevel — so the flag covers all of them for an eligible window: SSD `×`, CSD
 `×`, an in-app quit, a shell exiting in a terminal. Widgets, dialogs (a
 toplevel with a parent), and modal toplevels are never eligible — same as
-`suspend-window` itself.
+`suspend-window` itself. Nor does the flag cover a splash screen or a sign-in
+window [in front of its stand-in](#splash-screens-and-sign-in-windows): the
+stand-in behind it is the one that stays.
 
 Escape hatches, for closes you want to stay real closes:
 
@@ -127,7 +129,9 @@ set aside at startup and the session starts empty.
 
 Suspended windows themselves are **always** saved and restored, regardless of
 this flag; `restore_windows` only decides whether still-_open_ windows are
-saved too.
+saved too. A splash screen or a sign-in window
+[in front of its stand-in](#splash-screens-and-sign-in-windows) is not saved
+beside it: the two come back as the one stand-in.
 
 The window you had focused comes back focused, as focus on its stand-in — so it
 wears a focus ring, `Enter` relaunches it, and `window_placement = "auto"` (the
@@ -165,8 +169,10 @@ restore_windows = "relaunch"
 With `"relaunch"`, windows are saved and restored exactly as with `true`, and
 every restored stand-in then relaunches by itself as the session starts. The
 stand-ins you made on purpose, with `suspend-window` or `suspend_on_close`,
-still wait for you. A stand-in whose launch brings no window back stays a
-stand-in and is tried again at the next start.
+still wait for you, unless the app had a splash screen or a sign-in window open
+in front of the stand-in: it was running, so it starts again. A stand-in whose
+launch brings no window back stays a stand-in and is tried again at the next
+start.
 
 Windows of one app start one after another; different apps start together. A
 window that answers its relaunch takes its stand-in's place without moving the
@@ -334,10 +340,17 @@ stand-in by, in order:
    Dialogs (a toplevel with a parent), modal windows and widgets are passed
    over, since none of them is ever saved or suspended.
 
+### Splash screens and sign-in windows
+
 A window that can't be resized and isn't the stand-in's size, as most splash
 screens and sign-in windows are, doesn't take the slot. It opens at its own size
 in front of the stand-in, which waits for as long as that window is open. The
-app's next window, matched by its app_id, then takes the slot behind it.
+app's next window that can be resized, or is the stand-in's size, takes the slot
+behind it. It is matched by app_id alone, and the 5 and 30 seconds above don't
+run meanwhile; they start again once the window in front closes.
+
+If the window in front comes to the stand-in's size by itself, as a game that
+opens small does, it takes the slot too.
 
 ### Limitations
 
@@ -350,7 +363,10 @@ app's next window, matched by its app_id, then takes the slot behind it.
   fixed-size window of another size can be captured into the stand-in's rect —
   one you launched by hand, or the answer to a second pending relaunch of the
   same app (multiple relaunches match first-come, first-served by spawn order).
-  The window that was meant for the slot then places itself normally.
+  The window that was meant for the slot then places itself normally. A splash
+  screen or a sign-in window in front of the stand-in makes the fallback last as
+  long as it is open, so a second window of the app goes to the slot even if you
+  open it much later.
 - **An app whose main window has a fixed size** and comes back at another one
   than the stand-in's is treated like a splash screen: it opens in front of the
   stand-in, which stays until you close it.
