@@ -60,7 +60,9 @@ impl XdgShellHandler for DriftWm {
         // Read before `map_window`: a focus intent still naming this wl_surface,
         // left by a toplevel that died on it, would then resolve to the new
         // window itself.
-        let anchor = self.focused_anchor_element();
+        let anchor = self
+            .focused_anchor_element()
+            .map(|a| self.placement_anchor(a));
 
         // Initial configure is deferred to the first commit, whose placement
         // pass (`place_if_pending`) sends it, so rule-resolved state (size,

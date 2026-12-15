@@ -382,6 +382,8 @@ impl DriftWm {
             old_size.h - dy_top,
             gap,
         );
+        // The shifts re-map a stand-in among the members, which raises it.
+        self.raise_covered_front_windows();
     }
 
     /// The translation each element would get from

@@ -175,7 +175,7 @@ impl DriftWm {
                 (w, dist_sq)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(w, _)| w.clone())
+            .map(|(w, _)| self.placement_anchor(w.clone()))
     }
 
     /// True while `w` is still parked on the viewport-center seed `new_toplevel`

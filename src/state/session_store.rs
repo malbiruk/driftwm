@@ -567,8 +567,11 @@ impl DriftWm {
         let mut next_live_id = self.next_suspended_id;
         let windows: Vec<StageWindow> = self.stage.windows().cloned().collect();
         // Focus *intent*, the same anchor auto placement reads, so a launcher's
-        // transient keyboard focus doesn't erase the real one.
-        let focused = self.focused_anchor_element();
+        // transient keyboard focus doesn't erase the real one. A splash isn't
+        // saved, so its focus is recorded on the window it stands in front of.
+        let focused = self
+            .focused_anchor_element()
+            .map(|a| a.client().and_then(|w| self.place_behind(w)).unwrap_or(a));
         // A hand-over this boot refused keeps its flag while nobody else holds
         // focus, so the ordinary `restore_camera = false` boot — stand-in lands
         // off screen, grant declined — doesn't erase the record on its first
@@ -717,10 +720,14 @@ impl DriftWm {
     /// dialog (has a parent — dead or alive — or is modal, matching suspend
     /// eligibility), an app a `restore_windows = false` rule keeps out of the
     /// save, a window with neither a `.desktop` entry nor a relaunch command
-    /// ([`Self::standin_identity`]), or one not on screen yet.
+    /// ([`Self::standin_identity`]), one not on screen yet, or a splash or
+    /// sign-in window, whose app the window it stands in front of saves.
     fn saved_live_window(&mut self, window: &StageWindow) -> Option<(Window, AppIdentity)> {
         let client = window.client()?.clone();
         if window.is_widget() || window.parent_surface().is_some() || window.is_modal() {
+            return None;
+        }
+        if self.is_front_window(window) {
             return None;
         }
         // Until its first placement its rect is provisional; held back for a

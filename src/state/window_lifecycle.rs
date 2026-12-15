@@ -55,6 +55,9 @@ impl DriftWm {
     ) {
         let window = window.into();
         self.stage.map(window.clone(), pos);
+        if window.suspended().is_some() {
+            self.raise_covered_front_windows();
+        }
         if activate {
             self.set_activated_exclusive(&window);
         }

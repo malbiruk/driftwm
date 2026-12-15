@@ -9,7 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use driftwm::config::{Action, BTN_LEFT};
+use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT};
+use driftwm::session;
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -20,7 +21,7 @@ use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 use crate::state::{FocusIntent, StageWindow, SuspendedId};
 
 use super::client::ClientId;
-use super::input_backend::{FakeDevice, click, key_press, key_release};
+use super::input_backend::{FakeDevice, click, key_press, key_release, pointer_to, press, release};
 use super::real::TempDir;
 use super::relaunch::{begin_window, client_close, finish_window, inject_cache, present_token};
 use super::{
@@ -34,6 +35,7 @@ const SPLASH: (u16, u16) = (500, 300);
 /// What the app's real window maps at, before it is told the place's size.
 const MAIN: (u16, u16) = (640, 480);
 const KEY_A: u32 = 30;
+const KEY_LEFTALT: u32 = 56;
 
 /// The server window behind `surface`, one of `app_id`'s.
 fn window_of(f: &mut Fixture, app_id: &str, surface: &ClientSurface) -> Window {
@@ -189,6 +191,29 @@ fn stand_ins(f: &mut Fixture) -> Vec<SuspendedId> {
         .windows()
         .filter_map(|w| w.suspended().map(|s| s.id))
         .collect()
+}
+
+/// Put `window` on the side of the place given by `left`, snapped to it.
+fn dock_to_place(f: &mut Fixture, window: &Window, left: bool) {
+    let window = StageWindow::Client(window.clone());
+    let place = f
+        .state()
+        .stage
+        .windows()
+        .find(|w| w.suspended().is_some())
+        .cloned()
+        .expect("the stand-in stands");
+    let place = f.state().visual_frame_rect(&place).unwrap();
+    let gap = f.state().config.snap_gap;
+    let bw = f64::from(f.state().default_border_width());
+    let x = if left {
+        place.x_low - gap - bw - f64::from(window.geometry().size.w)
+    } else {
+        place.x_high + gap + bw
+    };
+    f.state()
+        .map_window(window.clone(), (x as i32, PLACE.1), false);
+    f.state().refresh_stable_snap_rect(&window);
 }
 
 /// Move every clock the compositor sweeps on by `by`.
@@ -733,5 +758,189 @@ fn a_splash_whose_client_dies_lets_the_stand_in_go() {
     assert!(standin_has_the_focus(&mut f, sid));
     pass_time(&mut f, Duration::from_secs(31));
     assert!(!f.state().is_suspended_launching(sid));
+    tear_down(&mut f);
+}
+
+#[test]
+fn the_splash_stays_in_front_of_a_stand_in_that_is_clicked_or_dragged() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let sid = relaunch(&mut f, &tmp);
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+    let splash = StageWindow::Client(splash);
+    let standin = standin(&mut f, sid);
+    let mouse = FakeDevice::mouse();
+
+    let beside_the_splash = Point::from(PLACE).to_f64() + Point::from((40.0, 560.0));
+    click(&mut f, &mouse, beside_the_splash, BTN_LEFT);
+
+    assert!(standin_has_the_focus(&mut f, sid));
+    assert!(z_of(&mut f, &splash) > z_of(&mut f, &standin));
+
+    let bar = f64::from(f.state().config.decorations.title_bar_height);
+    let grip = Point::from(PLACE).to_f64() + Point::from((200.0, -bar / 2.0));
+    pointer_to(&mut f, &mouse, grip);
+    press(&mut f, &mouse, BTN_LEFT);
+    pointer_to(&mut f, &mouse, grip + Point::from((90.0, 60.0)));
+    assert!(z_of(&mut f, &splash) > z_of(&mut f, &standin));
+    release(&mut f, &mouse, BTN_LEFT);
+
+    assert_ne!(
+        f.state().stage.position_of_i32(&standin),
+        Some(Point::from(PLACE)),
+        "it was dragged"
+    );
+    assert!(z_of(&mut f, &splash) > z_of(&mut f, &standin));
+    tear_down(&mut f);
+}
+
+#[test]
+fn the_splash_stays_in_front_of_a_stand_in_a_growing_neighbour_pushes() {
+    for by_hand in [true, false] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (sid, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        dock_to_place(&mut f, &other, true);
+        let app = f.add_client();
+        let (splash, _) = open_fixed(&mut f, app, SPLASH);
+        let splash = StageWindow::Client(splash);
+        let standin = standin(&mut f, sid);
+
+        if by_hand {
+            let mouse = FakeDevice::mouse();
+            let at = frame_center(&mut f, &StageWindow::Client(other)) + Point::from((120.0, 0.0));
+            key_press(&mut f, KEY_LEFTALT);
+            pointer_to(&mut f, &mouse, at);
+            press(&mut f, &mouse, BTN_RIGHT);
+            pointer_to(&mut f, &mouse, at + Point::from((60.0, 0.0)));
+            release(&mut f, &mouse, BTN_RIGHT);
+            key_release(&mut f, KEY_LEFTALT);
+        } else {
+            f.state().execute_action(&Action::FitWindowSnapped);
+        }
+
+        assert_ne!(
+            f.state().stage.position_of_i32(&standin),
+            Some(Point::from(PLACE)),
+            "it was pushed"
+        );
+        assert!(z_of(&mut f, &splash) > z_of(&mut f, &standin));
+        tear_down(&mut f);
+    }
+}
+
+/// The splash is what a new window would be placed beside: with the keyboard,
+/// and, with the keyboard on a window out of view, as the one nearest the middle
+/// of the screen. The place stands for it, with the stand-in there and with the
+/// real window.
+#[test]
+fn another_apps_window_opens_beside_the_place_and_off_the_splash() {
+    for (focused, taken) in [(true, false), (true, true), (false, false), (false, true)] {
+        let tmp = TempDir::new();
+        let mut f = Fixture::new();
+        let (sid, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+        f.state().focus_and_raise_suspended(sid);
+        f.state()
+            .map_window(StageWindow::Client(other.clone()), (5000, 100), false);
+        let app = f.add_client();
+        let (splash, _) = open_fixed(&mut f, app, SPLASH);
+        let place = if taken {
+            let (main, surface) = open(&mut f, app, MAIN);
+            adopt_last_configure(&mut f, app, &surface);
+            StageWindow::Client(main)
+        } else {
+            standin(&mut f, sid)
+        };
+        focus(&mut f, if focused { &splash } else { &other });
+        park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+        let cid = f.add_client();
+        let surface = map_window(&mut f, cid, "third", (300, 200));
+
+        let third = StageWindow::Client(window_of(&mut f, "third", &surface));
+        let third = f.state().visual_frame_rect(&third).unwrap();
+        let splash = StageWindow::Client(splash);
+        let splash = f.state().visual_frame_rect(&splash).unwrap();
+        let place = f.state().visual_frame_rect(&place).unwrap();
+        let case = format!("splash focused: {focused}, place taken: {taken}");
+        assert!(!third.overlaps(&splash), "off the splash ({case})");
+        assert!(!third.overlaps(&place), "off the place ({case})");
+        let gap = f.state().config.snap_gap;
+        assert!(
+            driftwm::layout::cluster::adjacent_side(&place, &third, gap).is_some(),
+            "docked to the place ({case})"
+        );
+        tear_down(&mut f);
+    }
+}
+
+/// One start of the app is one window after the next login, the focused one if
+/// the splash was.
+#[test]
+fn a_session_saved_with_the_splash_open_holds_the_place_alone() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nrestore_windows = true\n"));
+    relaunch(&mut f, &tmp);
+    let path = tmp.path().join("session.json");
+    f.state().session_store.path = Some(path.clone());
+    let app = f.add_client();
+    let (splash, _) = open_fixed(&mut f, app, SPLASH);
+
+    let assert_saved_once = |f: &mut Fixture, when: &str| {
+        focus(f, &splash);
+        f.state().session_store_write_now();
+        let saved = session::read(&path).entries;
+        assert_eq!(saved.len(), 1, "{when}");
+        assert!(saved[0].size[0] >= PLACE_SIZE.0, "the place, {when}");
+        assert!(saved[0].focused, "{when}");
+    };
+    assert_saved_once(&mut f, "with the stand-in waiting");
+
+    let (_, surface) = open(&mut f, app, MAIN);
+    adopt_last_configure(&mut f, app, &surface);
+
+    assert_saved_once(&mut f, "with the real window there");
+    tear_down(&mut f);
+}
+
+#[test]
+fn a_splash_whose_stand_in_was_closed_is_saved_as_itself() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config("[session]\nrestore_windows = true\n"));
+    let sid = relaunch(&mut f, &tmp);
+    let path = tmp.path().join("session.json");
+    f.state().session_store.path = Some(path.clone());
+    let app = f.add_client();
+    open_fixed(&mut f, app, SPLASH);
+
+    f.state().dismiss_suspended(sid);
+    f.state().session_store_write_now();
+
+    assert_eq!(session::read(&path).entries.len(), 1);
+    tear_down(&mut f);
+}
+
+/// The splash stands inside the real window's rect, so the two overlap
+/// whatever the real window does.
+#[test]
+fn a_real_window_that_grows_behind_the_splash_stays_in_its_place() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::new();
+    let (_, other) = relaunch_while_working_elsewhere(&mut f, &tmp);
+    dock_to_place(&mut f, &other, false);
+    let app = f.add_client();
+    open_fixed(&mut f, app, SPLASH);
+    let (main, surface) = open(&mut f, app, MAIN);
+    adopt_last_configure(&mut f, app, &surface);
+
+    let window = f.client(app).window(&surface);
+    window.set_size(PLACE_SIZE.0 as u16, PLACE_SIZE.1 as u16 + 80);
+    window.attach_new_buffer();
+    window.commit();
+    f.double_roundtrip(app);
+
+    assert_eq!(main.geometry().size.h, PLACE_SIZE.1 + 80, "it grew");
+    assert_place(&mut f, &StageWindow::Client(main));
     tear_down(&mut f);
 }

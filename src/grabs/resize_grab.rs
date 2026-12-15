@@ -823,6 +823,8 @@ impl ResizeGrab {
         for member in moved_members {
             data.end_element_animation(&member);
         }
+        // The shifts re-map a stand-in among the members, which raises it.
+        data.raise_covered_front_windows();
 
         let new_size = Size::from((new_w, new_h));
         // Computed before the per-arm tail, which updates `last_window_size`:

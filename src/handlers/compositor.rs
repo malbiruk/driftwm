@@ -970,12 +970,13 @@ impl DriftWm {
         let gap = self.config.snap_gap;
         // Every snap-rect citizen — live windows and suspended stand-ins alike —
         // counts as a neighbor; `snap_rect_for` drops widgets / pinned /
-        // fullscreen.
+        // fullscreen. A splash in front of its app's window stands inside that
+        // window's rect and is nobody's neighbor.
         let others: Vec<(StageWindow, driftwm::layout::snap::SnapRect)> = self
             .stage
             .windows()
             .filter_map(|w| {
-                if w == window {
+                if w == window || self.is_front_window(w) {
                     return None;
                 }
                 Some((w.clone(), self.snap_rect_for(w)?))

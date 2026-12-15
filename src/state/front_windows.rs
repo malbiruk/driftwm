@@ -55,9 +55,46 @@ impl DriftWm {
     /// What has the place `window` opened in front of: the stand-in, or the
     /// window that took its slot. `None` once that is gone, and for a `window`
     /// that is in front of nothing.
-    fn place_behind(&self, window: &Window) -> Option<StageWindow> {
+    pub(super) fn place_behind(&self, window: &Window) -> Option<StageWindow> {
         let place = self.front_windows.get(window)?;
         self.stage.window_by_id(*place).cloned()
+    }
+
+    /// Whether `element` still stands in front of the place it opened at.
+    pub(crate) fn is_front_window(&self, element: &StageWindow) -> bool {
+        element
+            .client()
+            .is_some_and(|window| self.place_behind(window).is_some())
+    }
+
+    /// Where a window that would be placed beside `anchor` goes: a front window
+    /// stands inside its place, so nothing is free at its own edges. A
+    /// fullscreen one stays the anchor, which tells the output it covers.
+    pub(crate) fn placement_anchor(&self, anchor: StageWindow) -> StageWindow {
+        anchor
+            .client()
+            .filter(|window| !self.is_window_fullscreen(*window))
+            .and_then(|window| self.place_behind(window))
+            .filter(|place| self.is_canvas_window(place))
+            .unwrap_or(anchor)
+    }
+
+    /// Raise the front windows whose stand-in was raised over them back above
+    /// it, with their dialogs. Activation and focus stay where they are.
+    pub(crate) fn raise_covered_front_windows(&mut self) {
+        if self.front_windows.is_empty() {
+            return;
+        }
+        let stack: Vec<StageWindow> = self.stage.windows().cloned().collect();
+        for (z, element) in stack.iter().enumerate() {
+            let covered = element
+                .client()
+                .and_then(|window| self.place_behind(window))
+                .is_some_and(|place| place.suspended().is_some() && stack[z..].contains(&place));
+            if covered {
+                self.stage.raise_with_children(element);
+            }
+        }
     }
 
     /// [`Self::place_behind`], if any output shows some of it.
