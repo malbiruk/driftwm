@@ -25,6 +25,8 @@ pub fn init_winit(
     data: &mut DriftWm,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (backend, mut winit_evt) = winit::init::<GlesRenderer>()?;
+    // The cursor is drawn into the nested frame; the host's would be a second one.
+    backend.window().set_cursor_visible(false);
     let size = backend.window_size();
 
     // Store backend on state so protocol handlers can access the renderer
