@@ -53,6 +53,7 @@ mod far_pixels;
 mod far_robustness;
 mod far_sweep;
 mod fd_exhaustion;
+mod fill_in_place;
 mod fill_output;
 mod fit_close;
 mod focus_center;
