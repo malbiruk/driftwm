@@ -588,8 +588,8 @@ where
         && !state.render.cached_shader_chunks.contains_key(&name)
     {
         // Reachable while fullscreen, when the window is translucent: anything
-        // that drops the caches outright (config reload, scale or transform
-        // change — see `remove_background_chunks`) rebuilds them here, inside
+        // that drops the caches outright (config reload, or a scale change for
+        // a `cache_shader` background) rebuilds them here, inside
         // the fullscreen frame, instead of deferring the cost to the exit frame.
         // For a gigapixel TIFF that is a whole-LOD decode and six thread spawns
         // on a frame the user is watching a fullscreen window in. Inherent to

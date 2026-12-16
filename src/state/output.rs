@@ -650,6 +650,24 @@ impl DriftWm {
         self.canvas_decoration_scale = canvas.ceil() as i32;
     }
 
+    /// Everything that follows a change of `output`'s mode, scale, transform or
+    /// layout position. Call after the `change_current_state` that made it.
+    pub fn output_geometry_changed(&mut self, output: &Output) {
+        // First: the usable area is the old one until the layers are arranged.
+        smithay::desktop::layer_map_for_output(output).arrange();
+        self.recompute_decoration_scale();
+        self.tell_output_scale(output);
+        let size = output_logical_size(output);
+        self.resize_fullscreen_for_output(output, size);
+        self.resize_lock_surface_for_output(output, size);
+        self.render
+            .output_geometry_changed(&output.name(), output.current_scale().fractional_scale());
+        // Every output: the decoration scale is shared, and the others draw an
+        // outline of this one's viewport.
+        self.mark_all_dirty();
+        self.output_config_dirty = true;
+    }
+
     /// Tell `output`'s screen-anchored layers and its lock surface the output's
     /// scale. Call after the scale may have changed: they hear it otherwise
     /// only at creation or on a commit, and a layer whose size the change

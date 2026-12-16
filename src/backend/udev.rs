@@ -3546,20 +3546,7 @@ fn apply_pending_mode_changes(
                     .output
                     .change_current_state(Some(new_smithay_mode), None, None, None);
                 surface.output.set_preferred(new_smithay_mode);
-                // Re-anchor layer surfaces (waybar/mako/swaync) to the new
-                // output dimensions. Without this they keep their old
-                // geometry until the client re-anchors itself.
-                {
-                    let mut map = smithay::desktop::layer_map_for_output(&surface.output);
-                    map.arrange();
-                }
-                // Resize fullscreen window (if any) to the new viewport.
-                let new_size = crate::state::output_logical_size(&surface.output);
-                data.resize_fullscreen_for_output(&surface.output, new_size);
-                data.resize_lock_surface_for_output(&surface.output, new_size);
-                data.render.remove_output(&name);
-                data.redraws_needed.insert(surface.output.clone());
-                data.output_config_dirty = true;
+                data.output_geometry_changed(&surface.output);
                 tracing::info!(
                     "Mode change applied to '{name}': {}x{}@{}Hz",
                     mode.size().0,

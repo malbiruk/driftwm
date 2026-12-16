@@ -322,16 +322,16 @@ pub(crate) fn host_resized(
         size,
         refresh: 60_000,
     };
+    if output.current_mode() == Some(new_mode)
+        && output.current_scale().fractional_scale() == scale_factor
+    {
+        return;
+    }
     output.change_current_state(
         Some(new_mode),
         None,
         Some(smithay::output::Scale::Fractional(scale_factor)),
         None,
     );
-    // The usable area and layer surfaces keep the old window size until the
-    // map is arranged again.
-    smithay::desktop::layer_map_for_output(output).arrange();
-    data.recompute_decoration_scale();
-    data.tell_output_scale(output);
-    data.resize_lock_surface_for_output(output, crate::state::output_logical_size(output));
+    data.output_geometry_changed(output);
 }

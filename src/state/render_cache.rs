@@ -177,12 +177,10 @@ impl RenderCache {
     }
 
     /// Destroy the per-output chunk caches (shader-bake + gigapixel TIFF). For
-    /// identity changes only — output disconnect/remap, scale or transform
-    /// changes, config reload — where the cache's own geometry is what went
-    /// stale. `compose_frame` rebuilds it synchronously on the first frame that
-    /// draws the canvas, which for a gigapixel TIFF is a whole-LOD decode and
-    /// six thread spawns; use [`Self::shrink_background_for_fullscreen`] for
-    /// the transient case.
+    /// an output that goes away only: `compose_frame` rebuilds them
+    /// synchronously on the first frame that draws the canvas, which for a
+    /// gigapixel TIFF is a whole-LOD decode and six thread spawns. Use
+    /// [`Self::shrink_background_for_fullscreen`] for the transient case.
     pub fn remove_background_chunks(&mut self, output_name: &str) {
         self.cached_tile_chunks.remove(output_name);
         self.cached_shader_chunks.remove(output_name);
@@ -212,16 +210,35 @@ impl RenderCache {
         self.blur_cache.retain(|(out, _), _| out != output_name);
     }
 
-    /// Drop all per-output GPU state for `output_name`. Called on output
-    /// disconnect/remap so a later reconnect re-runs `init_background` instead
-    /// of reusing a stale element with the previous geometry.
+    /// Drop all per-output GPU state for `output_name`, which goes away. An
+    /// output that stays and changes size is [`Self::output_geometry_changed`]'s.
     pub fn remove_output(&mut self, output_name: &str) {
+        self.drop_size_keyed_state(output_name);
         self.cached_bg.remove(output_name);
-        self.remove_blur_caches(output_name);
         self.background_last_animate.remove(output_name);
+        self.remove_background_chunks(output_name);
+    }
+
+    /// `output_name`'s mode, scale, transform or position changed. Keeps what
+    /// outlives that: the background element resizes itself every frame, the
+    /// TIFF chunks are in canvas units, and the shader bakes stay unless the
+    /// scale they were baked for is gone. Dropping those would re-read the
+    /// wallpaper image on every step of a host's window drag.
+    pub fn output_geometry_changed(&mut self, output_name: &str, output_scale: f64) {
+        self.drop_size_keyed_state(output_name);
+        if self
+            .cached_shader_chunks
+            .get(output_name)
+            .is_some_and(|c| !c.baked_for_scale(output_scale))
+        {
+            self.cached_shader_chunks.remove(output_name);
+        }
+    }
+
+    fn drop_size_keyed_state(&mut self, output_name: &str) {
+        self.remove_blur_caches(output_name);
         self.cached_error_bar.remove(output_name);
         self.cached_outlines.remove(output_name);
-        self.remove_background_chunks(output_name);
         self.remove_capture_state(output_name);
     }
 }

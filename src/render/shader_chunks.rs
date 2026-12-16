@@ -58,6 +58,10 @@ const LOD_SWITCH_BAKE_BUDGET: usize = 16;
 /// clamping — the source of visible inter-chunk seams.
 const APRON_TEXELS: i32 = 1;
 
+fn bake_px_for(output_scale: f64) -> i32 {
+    ((BASE_CHUNK_CANVAS as f64) * output_scale).round().max(1.0) as i32
+}
+
 /// Padded-bake dimensions for a chunk: `(area_canvas, fbo_texels, apron_canvas)`
 /// — the padded canvas span the shader renders into, the square texture it lands
 /// in, and the per-side border width. `apron_canvas` rounds up so the apron is
@@ -139,13 +143,12 @@ impl ShaderChunkCache {
         vram_budget_bytes: u64,
     ) -> Self {
         let chunk_canvas_sizes = (0..N_LODS).map(|k| BASE_CHUNK_CANVAS << k).collect();
-        let bake_px = ((BASE_CHUNK_CANVAS as f64) * output_scale).round().max(1.0) as i32;
         Self {
             shader,
             period,
             chunk_bg_shader,
             chunk_canvas_sizes,
-            bake_px,
+            bake_px: bake_px_for(output_scale),
             chunks: HashMap::new(),
             chunk_elements: HashMap::new(),
             chunk_meta: HashMap::new(),
@@ -160,6 +163,10 @@ impl ShaderChunkCache {
         }
     }
 
+    pub fn baked_for_scale(&self, output_scale: f64) -> bool {
+        self.bake_px == bake_px_for(output_scale)
+    }
+
     /// Free the sharp per-LOD bakes while a fullscreen window occludes the
     /// canvas, keeping the coarsest-LOD cover — that cover is the never-blank
     /// floor (the role `fallback_texture` plays on the TIFF path), so the exit
@@ -167,12 +174,9 @@ impl ShaderChunkCache {
     /// instead of baking a cold cache.
     ///
     /// Retaining bakes across fullscreen is only safe because `bake_px` is fixed
-    /// at construction from the output scale, and on udev every scale or
-    /// transform change routes through `RenderCache::remove_output`, which drops
-    /// the whole cache. The winit backend does not: its `Resized` arm installs a
-    /// new mode and fractional scale without dropping the cache, so a nested
-    /// session moved between displays of different DPI keeps a stale-resolution
-    /// cover.
+    /// at construction from the output scale, and every output change goes
+    /// through `RenderCache::output_geometry_changed`, which drops the cache
+    /// when the scale it was baked for is gone.
     pub fn shrink(&mut self) {
         if self.shrunk {
             return;

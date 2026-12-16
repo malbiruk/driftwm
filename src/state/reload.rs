@@ -276,7 +276,6 @@ impl DriftWm {
         }
 
         self.apply_output_rules_after_reload();
-        self.recompute_decoration_scale();
         self.reset_canvas_boxes();
 
         if let Some(msg) = super::errors::summarize_config_errors(&config_errors) {
@@ -393,16 +392,7 @@ impl DriftWm {
 
             if new_scale.is_some() || new_transform.is_some() || new_position.is_some() {
                 output.change_current_state(None, new_transform, new_scale, new_position);
-                {
-                    let mut map = smithay::desktop::layer_map_for_output(&output);
-                    map.arrange();
-                }
-                self.tell_output_scale(&output);
-                let size = crate::state::output_logical_size(&output);
-                self.resize_fullscreen_for_output(&output, size);
-                self.resize_lock_surface_for_output(&output, size);
-                self.render.remove_output(&name);
-                self.output_config_dirty = true;
+                self.output_geometry_changed(&output);
             }
 
             // Use *post-change* width so a scale change cascades to next.

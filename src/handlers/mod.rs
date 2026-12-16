@@ -1263,20 +1263,8 @@ impl OutputManagementHandler for DriftWm {
                 s.new_position,
             );
 
-            {
-                let mut map = smithay::desktop::layer_map_for_output(&s.output);
-                map.arrange();
-            }
-            self.tell_output_scale(&s.output);
-            let size = crate::state::output_logical_size(&s.output);
-            self.resize_fullscreen_for_output(&s.output, size);
-            self.resize_lock_surface_for_output(&s.output, size);
-
-            self.render.remove_output(&s.output_name);
+            self.output_geometry_changed(&s.output);
         }
-        self.recompute_decoration_scale();
-        self.mark_all_dirty();
-        self.output_config_dirty = true;
         true
     }
 }
