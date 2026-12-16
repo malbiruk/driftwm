@@ -114,36 +114,8 @@ pub fn init_winit(
         os.render_only_transform = true;
     }
 
-    // Notify output management clients about the winit output
-    {
-        use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
-        let mut heads = std::collections::HashMap::new();
-        heads.insert(
-            "winit".to_string(),
-            OutputHeadState {
-                name: "winit".to_string(),
-                description: "driftwm winit virtual output".to_string(),
-                make: "driftwm".to_string(),
-                model: "winit".to_string(),
-                serial_number: String::new(),
-                physical_size: (0, 0),
-                modes: vec![ModeInfo {
-                    width: size.w,
-                    height: size.h,
-                    refresh: 60_000,
-                    preferred: true,
-                }],
-                current_mode_index: Some(0),
-                position: (0, 0),
-                transform: Transform::Flipped180,
-                scale: 1.0,
-            },
-        );
-        driftwm::protocols::output_management::notify_changes::<crate::state::DriftWm>(
-            &mut data.output_management_state,
-            heads,
-        );
-    }
+    data.output_config_dirty = true;
+    notify_output_head(data, &output);
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
@@ -172,6 +144,8 @@ pub fn init_winit(
                 data.loop_signal.stop();
                 return TimeoutAction::Drop;
             }
+
+            notify_output_head(data, &output);
 
             #[cfg(feature = "profile-with-tracy")]
             let _frame_span = tracy_client::span!("winit::frame");
@@ -334,4 +308,43 @@ pub(crate) fn host_resized(
         None,
     );
     data.output_geometry_changed(output);
+}
+
+/// Report the output's live state to output-management clients if
+/// `output_config_dirty` says it changed.
+pub(crate) fn notify_output_head(data: &mut DriftWm, output: &Output) {
+    if !data.output_config_dirty {
+        return;
+    }
+    data.output_config_dirty = false;
+
+    use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
+    let mode = output.current_mode().unwrap();
+    let position = crate::state::output_state(output).layout_position;
+    let mut heads = std::collections::HashMap::new();
+    heads.insert(
+        "winit".to_string(),
+        OutputHeadState {
+            name: "winit".to_string(),
+            description: "driftwm winit virtual output".to_string(),
+            make: "driftwm".to_string(),
+            model: "winit".to_string(),
+            serial_number: String::new(),
+            physical_size: (0, 0),
+            modes: vec![ModeInfo {
+                width: mode.size.w,
+                height: mode.size.h,
+                refresh: mode.refresh,
+                preferred: true,
+            }],
+            current_mode_index: Some(0),
+            position: (position.x, position.y),
+            transform: output.current_transform(),
+            scale: output.current_scale().fractional_scale(),
+        },
+    );
+    driftwm::protocols::output_management::notify_changes::<crate::state::DriftWm>(
+        &mut data.output_management_state,
+        heads,
+    );
 }

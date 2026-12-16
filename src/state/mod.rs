@@ -1454,8 +1454,8 @@ pub struct DriftWm {
     /// file keeps it, a viewport centre, so a monitor that returns at another
     /// size is framed as the file would frame it.
     pub unplugged_cameras: HashMap<String, (CameraSeed, f64)>,
-    /// Set when output config was applied via wlr-output-management; render
-    /// loop re-collects output state and notifies clients.
+    /// An output's geometry changed, or a mode change failed: the backend's
+    /// loop reports the outputs' state to output-management clients again.
     pub output_config_dirty: bool,
     /// Mode-change requests from wlr-output-management Apply or config reload.
     /// Drained by the udev render loop, which resolves each intent to a
