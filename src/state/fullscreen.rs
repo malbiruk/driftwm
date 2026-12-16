@@ -122,7 +122,7 @@ impl DriftWm {
 
         // This window is already fullscreen on a *different* output: tear that
         // down first, so `saved_size` below is captured from its windowed
-        // geometry (preferring the stored restore size) rather than the
+        // geometry (preferring the stored own size) rather than the
         // fullscreen viewport — same best-effort basis as the idempotent guard.
         if let Some(other) = window
             .wl_surface()
@@ -164,19 +164,17 @@ impl DriftWm {
         // Fit and fill membership both survive fullscreen, so the exit has to
         // hand the window back the rect the stage still believes it holds:
         // capture a size from the same era as the `saved_location` above, not
-        // `restore_size`, which a fit leaves at the pre-fit size: a stale size
-        // with a current position. Both read the size last *configured*, since
-        // both map to their new position without waiting for the ack: a
+        // the window's own size, which a fit leaves at the pre-fit size: a stale
+        // size with a current position. Both read the size last *configured*,
+        // since both map to their new position without waiting for the ack: a
         // fullscreen pressed into that gap still finds committed geometry at
         // the pre-fit/pre-fill size, at the fitted/filled position. Otherwise
-        // prefer the restore size over geometry to dodge Chromium's CSD shrink
+        // prefer the own size over geometry to dodge Chromium's CSD shrink
         // spiral.
         let saved_size = if self.stage.is_fill(window) || self.stage.is_fit(window) {
             super::configured_window_size(window)
         } else {
-            self.stage
-                .restore_size(window)
-                .unwrap_or_else(|| window.geometry().size)
+            self.own_size(window)
         };
 
         let (saved_camera, saved_zoom) = {
@@ -186,7 +184,7 @@ impl DriftWm {
 
         // A game that maps straight into fullscreen commits its first buffer at
         // a throwaway default before it learns it's fullscreen, and that size is
-        // frozen into the restore size (X11 clients via xwayland-satellite often map
+        // frozen into its own size (X11 clients via xwayland-satellite often map
         // 1x1 first). Restoring it verbatim on exit would shrink the window to
         // nothing, so a captured size below the client's min — or a floor, since
         // many clients declare none — falls back to a half-viewport default.

@@ -725,9 +725,10 @@ fn seed_fill(f: &mut Fixture, window: &Window) {
     let output = f.state().active_output().expect("output").name();
     f.state().stage.set_fill(
         window,
+        size,
         FillSaved {
             pre_fill_position: CanvasLoc::from((loc.x, loc.y)),
-            pre_fill_size: size,
+            filled_size: size,
             viewport_bounds: bounds,
             viewport_output: output,
             filled_at: CanvasLoc::from((loc.x, loc.y)),
@@ -772,10 +773,11 @@ struct FillRecord {
 
 impl FillRecord {
     fn of(f: &mut Fixture, window: &Window) -> Option<Self> {
-        let saved = f.state().stage.fill_saved(window)?;
+        let stage = &f.state().stage;
+        let saved = stage.fill_saved(window)?;
         Some(Self {
             pre_fill_position: saved.pre_fill_position,
-            pre_fill_size: saved.pre_fill_size,
+            pre_fill_size: stage.own_size(window)?,
             viewport_bounds: Edges::of(&saved.viewport_bounds),
             viewport_output: saved.viewport_output.clone(),
             filled_at: saved.filled_at,

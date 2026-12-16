@@ -208,23 +208,17 @@ impl DriftWm {
             return;
         };
         // The rect to come back to is the one the window has. A filled window
-        // gets here only with nothing to undo (`toggle_fill_window`): its
-        // restore size and record can predate that rect (an unpin moves a window
-        // and keeps its fill).
+        // gets here only with nothing to undo (`toggle_fill_window`): its own
+        // size and record can predate that rect (an unpin moves a window and
+        // keeps its fill).
         let (saved_pos, saved_size) = if in_place || self.stage.is_fill(window) {
             (saved_pos, super::configured_window_size(window))
         } else {
-            // Use the tracked restore size rather than window.geometry().size — for
+            // The window's own size rather than window.geometry().size — for
             // Chromium the latter shrinks on each round-trip (see fit_window). On a
-            // window this fill is taking out of fit, the pre-fit size is the only one
-            // worth coming back to, and it has to be read before `set_fill` below
-            // ends the fit — a fit window that never carried a restore size would
-            // otherwise record the fit size as the rect an unfill restores.
+            // window this fill is taking out of fit, that is the pre-fit size.
+            let saved_size = self.own_size(window);
             let pre_fit = self.stage.fit_saved(window);
-            let saved_size = pre_fit
-                .map(|saved| saved.size)
-                .or_else(|| self.stage.restore_size(window))
-                .unwrap_or_else(|| window.geometry().size);
             // The pre-fit size against the fit rect's top-left describes no rect the
             // window ever had, and an unfill would drop it in the viewport's corner.
             // Re-derive the position around the fit rect's visual center, exactly as
@@ -255,17 +249,15 @@ impl DriftWm {
         }
         self.stage.set_fill(
             window,
+            saved_size,
             FillSaved {
                 pre_fill_position: saved_pos,
-                pre_fill_size: saved_size,
+                filled_size: new_size,
                 viewport_bounds,
                 viewport_output,
                 filled_at: new_loc,
             },
         );
-        // Whatever ends the fill without undoing it (a move) leaves the window
-        // this size; an unfill or a fit puts the pre-fill one back.
-        self.stage.set_restore_size(window, new_size);
         // Cache the filled rect directly: `geometry().size` is still pre-ack, so
         // `refresh_stable_snap_rect` would cache stale dimensions. Unlike plain
         // fit, the filled rect is the window's new in-place identity — leaving
@@ -286,15 +278,13 @@ impl DriftWm {
             return;
         }
         let Some(FillSaved {
-            pre_fill_position,
-            pre_fill_size,
-            ..
+            pre_fill_position, ..
         }) = self.stage.take_fill_saved(window)
         else {
             return;
         };
 
-        self.stage.set_restore_size(window, pre_fill_size);
+        let pre_fill_size = self.own_size(window);
         self.animate_window_geometry(window, pre_fill_size, None);
         self.send_size_configure(window, pre_fill_size);
 
@@ -327,7 +317,7 @@ impl DriftWm {
     fn fill_changed_rect(&self, window: &Window) -> bool {
         self.stage.fill_saved(window).is_some_and(|saved| {
             saved.pre_fill_position != saved.filled_at
-                || saved.pre_fill_size != super::configured_window_size(window)
+                || self.stage.own_size(window) != Some(super::configured_window_size(window))
         })
     }
 

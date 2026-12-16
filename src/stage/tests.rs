@@ -932,7 +932,7 @@ mod harness {
                     let b = s.viewport_bounds;
                     (
                         s.pre_fill_position - base,
-                        s.pre_fill_size,
+                        self.stage.own_size(w),
                         (b.x_low - base.x(), b.x_high - base.x()),
                         (b.y_low - base.y(), b.y_high - base.y()),
                         s.filled_at - base,
@@ -1691,9 +1691,10 @@ mod harness {
                         // fill leaves the window where it already sits.
                         self.stage.set_fill(
                             &w,
+                            size,
                             FillSaved {
                                 pre_fill_position: pos,
-                                pre_fill_size: size,
+                                filled_size: StageElement::size(&w),
                                 viewport_bounds: SnapRect {
                                     x_low: self.base.x(),
                                     x_high: self.base.x() + 1920.0,

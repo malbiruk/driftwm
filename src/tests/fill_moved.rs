@@ -1,7 +1,8 @@
 //! A window moved out of a fill keeps the size the fill gave it: a later fill,
 //! fit or fullscreen hands that size back. A fill that is only unfilled, or that
 //! goes straight to a fit, still hands back the size from before it. A press that
-//! moves nothing does not end a fill.
+//! moves nothing does not end a fill. A resize the client answers only after a
+//! fit, fill or fullscreen landed does not become the size they hand back.
 //!
 //! The view sits at canvas (1000, 1000), so a title bar over the window's top
 //! edge is on screen. A lone 800x600 window at (1300, 1300) fills the content
@@ -635,6 +636,75 @@ fn a_late_answer_to_a_resize_does_not_replace_the_size_of_the_fill_after_it() {
     nudge_out_of_fill(&mut f, &a);
 
     assert_eq!(fit_unfit(&mut f, id, &surface, adopt), filled);
+}
+
+/// Drag `a`'s right edge 100 px out and let go, before the client draws it.
+fn release_a_resize(f: &mut Fixture, id: ClientId, a: &Window, surface: &Surface) {
+    give_ssd(f, a);
+    let edge = pt(f64::from(START.0 + ORIGINAL.0) + 3.0, 1500.0);
+    assert!(
+        matches!(
+            f.state().decoration_under(edge),
+            Some((DecoTarget::Client(_), DecorationHit::ResizeBorder(_)))
+        ),
+        "precondition: the point is on the resize border"
+    );
+    pointer_to(f, &mouse(), edge);
+    press(f, &mouse(), BTN_LEFT);
+    pointer_to(f, &mouse(), edge + pt(100.0, 0.0));
+    release(f, &mouse(), BTN_LEFT);
+    f.double_roundtrip(id);
+    assert_eq!(
+        last_configured(f, id, surface),
+        (900, 600),
+        "precondition: a resize was asked for"
+    );
+}
+
+#[test]
+fn a_late_answer_to_a_resize_does_not_become_the_size_after_a_fit() {
+    let (mut f, id) = fixture("");
+    let (a, surface) = scene(&mut f, id, &[]);
+    release_a_resize(&mut f, id, &a, &surface);
+
+    // The client skips the resize and answers the fit's configure.
+    let fit = fit_toggle(&mut f, id, &surface, adopt);
+    assert_eq!(drawn(&a), fit, "precondition: the late answer");
+    let unfit = fit_toggle(&mut f, id, &surface, adopt);
+
+    assert_eq!((unfit, drawn(&a)), (ORIGINAL, ORIGINAL));
+    assert_eq!(fullscreen_round(&mut f, id, &surface), ORIGINAL);
+}
+
+#[test]
+fn a_late_answer_to_a_resize_does_not_become_the_size_after_a_fullscreen() {
+    let (mut f, id) = fixture("");
+    let (a, surface) = scene(&mut f, id, &[]);
+    release_a_resize(&mut f, id, &a, &surface);
+
+    // The client skips the resize and answers the fullscreen's configure.
+    assert_eq!(fullscreen_round(&mut f, id, &surface), ORIGINAL);
+    assert_eq!(drawn(&a), ORIGINAL);
+    assert_eq!(fit_unfit(&mut f, id, &surface, adopt), ORIGINAL);
+}
+
+#[test]
+fn a_maximize_request_while_fit_keeps_the_size_from_before_the_fit() {
+    let (mut f, id) = fixture("");
+    let (a, surface) = scene(&mut f, id, &[]);
+    release_a_resize(&mut f, id, &a, &surface);
+    fit_toggle(&mut f, id, &surface, adopt);
+    assert!(f.state().stage.is_fit(&a), "precondition: fit");
+
+    f.client(id).window(&surface).set_maximized();
+    f.double_roundtrip(id);
+    adopt(&mut f, id, &surface);
+    f.client(id).window(&surface).unset_maximized();
+    f.double_roundtrip(id);
+    let asked = last_configured(&mut f, id, &surface);
+    adopt(&mut f, id, &surface);
+
+    assert_eq!((asked, drawn(&a)), (ORIGINAL, ORIGINAL));
 }
 
 #[test]

@@ -1232,9 +1232,10 @@ fn suspend_clears_fill_state_through_adoption() {
     let output = f.state().active_output().expect("output").name();
     f.state().stage.set_fill(
         &target,
+        Size::from((100, 100)),
         driftwm::stage::FillSaved {
             pre_fill_position: driftwm::canvas::CanvasLoc::from((10, 10)),
-            pre_fill_size: Size::from((100, 100)),
+            filled_size: Size::from((400, 300)),
             viewport_bounds: driftwm::layout::snap::SnapRect {
                 x_low: 0.0,
                 x_high: 1920.0,

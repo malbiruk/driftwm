@@ -92,6 +92,14 @@ impl DriftWm {
         }
     }
 
+    /// The size `window` goes back to with nothing covering it: its own, or what
+    /// it committed while it has none.
+    pub(super) fn own_size(&self, window: &Window) -> Size<i32, Logical> {
+        self.stage
+            .own_size(window)
+            .unwrap_or_else(|| window.geometry().size)
+    }
+
     fn compute_fit_geometry(&self, window: &Window) -> FitGeometry {
         let usable = self.get_usable_area();
         let chrome = self.element_chrome(window);
@@ -162,19 +170,10 @@ impl DriftWm {
         }
         self.record_drawn_size(window);
 
-        // Use the tracked restore size rather than window.geometry().size —
-        // for Chromium the latter shrinks on each unfit round-trip.
-        // A filled window hands back its pre-fill size, and the restore size
-        // follows so it does not keep the filled one behind the fit.
-        let current_size = if let Some(saved) = self.stage.fill_saved(window) {
-            let size = saved.pre_fill_size;
-            self.stage.set_restore_size(window, size);
-            size
-        } else {
-            self.stage
-                .restore_size(window)
-                .unwrap_or_else(|| window.geometry().size)
-        };
+        // The window's own size rather than window.geometry().size — for
+        // Chromium the latter shrinks on each unfit round-trip. A filled window
+        // hands back its pre-fill size, a fit one its pre-fit size.
+        let current_size = self.own_size(window);
 
         let FitGeometry {
             new_loc,

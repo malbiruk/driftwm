@@ -605,7 +605,7 @@ fn observe(f: &mut Fixture, o: Origin, step: &str, rec: &mut Record) {
         let fill = stage.fill_saved(w).map(|s| {
             (
                 o.back_loc(s.pre_fill_position),
-                s.pre_fill_size,
+                stage.own_size(w),
                 o.back_rect(&s.viewport_bounds),
                 s.viewport_output.clone(),
                 o.back_loc(s.filled_at),
