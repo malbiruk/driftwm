@@ -2,7 +2,10 @@
 //! acked: registering it, discarding it, and re-aiming it.
 //!
 //! The exit registers a `pending_recenter` so the client's next
-//! differently-sized commit lands the window on its pre-exit visual center.
+//! differently-sized commit lands the window on its pre-exit visual center, or
+//! leaves it at the corner the exit mapped it to: always after an unfill or a
+//! fit or filled window's fullscreen exit, and otherwise when the client
+//! commits the size it drew before the entry.
 //! Anything that establishes a new placement in the meantime has to discard
 //! that promise, or it fires later and undoes the placement — unless the new
 //! placement is itself expressed as a center, which can be re-aimed instead,
@@ -22,8 +25,8 @@ impl DriftWm {
     /// exit it has not acked.
     ///
     /// Call this from anywhere that establishes a new placement. The owed
-    /// recenter fires on the client's next differently-sized commit and maps
-    /// the window back to its pre-exit center — undoing the placement being
+    /// recenter fires on the client's next differently-sized commit and can map
+    /// the window back around its pre-exit center — undoing the placement being
     /// established here, at an unpredictable later moment. Dropping beats
     /// merely skipping: an entry left owed also gates
     /// `reflow_grown_snapped_window` forever.
@@ -33,12 +36,35 @@ impl DriftWm {
         }
     }
 
+    /// Remember the size `window` draws as it enters a fit, fill or
+    /// fullscreen. One already fit, filled or settling an exit keeps the size
+    /// it has: that still describes the rect the window goes back to.
+    pub(crate) fn record_drawn_size(&mut self, window: &Window) {
+        let settling = window
+            .wl_surface()
+            .is_some_and(|s| self.pending_recenter.contains_key(&s.id()));
+        if settling || self.stage.is_fit(window) || self.stage.is_fill(window) {
+            return;
+        }
+        // Only once the client has answered the last size sent: what it draws
+        // before that is the size an unanswered resize is replacing.
+        let answered = window
+            .toplevel()
+            .and_then(|t| t.with_committed_state(|state| state.and_then(|s| s.size)));
+        let drawn = (answered == Some(super::configured_window_size(window)))
+            .then(|| window.geometry().size);
+        self.stage.set_drawn_size(window, drawn);
+    }
+
     /// Where `window` goes when it commits `size` and still owes a recenter:
     /// around the owed center, or at the position it already has when the
-    /// recenter keeps its corner.
+    /// recenter keeps its corner or `size` is the one it drew before the entry.
     pub(crate) fn owed_loc(&self, window: &Window, size: Size<i32, Logical>) -> Option<CanvasLoc> {
         let owed = self.pending_recenter.get(&window.wl_surface()?.id())?;
         match owed.target_center {
+            Some(_) if self.stage.drawn_size(window) == Some(size) => {
+                self.stage.position_of(window)
+            }
             Some(center) => {
                 let bar = self.window_ssd_bar(window);
                 Some(super::frame_loc_for_center(center, size, bar))
@@ -130,9 +156,12 @@ impl DriftWm {
     /// from once the client resizes, and is a parameter rather than something
     /// derived from `map_loc`: `unfit_window` maps to a location already
     /// truncated out of its center by `frame_loc_for_center`, and re-deriving
-    /// would shift its center by up to a pixel per axis. `None` keeps the
-    /// window's corner whatever size the client commits: a fill is tied to a
-    /// corner, and a re-derived center would move a client that rounds its size.
+    /// would shift its center by up to a pixel per axis. A client that commits
+    /// the size it drew before the entry keeps the corner mapped here instead
+    /// (`owed_loc`). `None` keeps the corner whatever size the client commits:
+    /// an unfill puts back the corner the window had, a fit or filled window
+    /// leaving fullscreen keeps the one the fit or fill gave it, and a
+    /// re-derived center would move a client that rounds its size.
     ///
     /// `refresh_snap_rect` is true for the fit and fill exits, whose entries
     /// cached a fit/fill rect that this exit invalidates, and false for the

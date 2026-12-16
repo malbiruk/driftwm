@@ -74,9 +74,10 @@ pub struct FitPush {
     pub home: SnapRect,
 }
 
-/// What an unfit hands back: the pre-fit size, and how far the fit moved the
-/// window's centre to keep it inside the canvas. One value, so nothing can put
-/// the size back and leave the window where the shift took it.
+/// What an unfit hands back: the pre-fit size, and the whole way the fit moved
+/// the window's centre, the fence's push and the whole-pixel camera's rounding
+/// both. One value, so nothing can put the size back and leave the window where
+/// the shift took it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FitSaved {
     pub size: Size<i32, Logical>,
@@ -136,6 +137,10 @@ struct Entry<W> {
     /// too — a filled window grows in place rather than centering, so the exact
     /// origin must round-trip.
     fill_saved: Option<FillSaved>,
+    /// The size the client drew at its last fit, fill or fullscreen entry out
+    /// of its own rect: an exit it answers with this size keeps the corner the
+    /// exit mapped it to. `None` when unknown.
+    drawn_size: Option<Size<i32, Logical>>,
     /// `Some` while the window is pinned to an output's screen space.
     pinned: Option<PinnedSite>,
 }
@@ -223,6 +228,7 @@ impl<W: StageElement> Stage<W> {
                 fit_push: None,
                 restore_size: None,
                 fill_saved: None,
+                drawn_size: None,
                 pinned: None,
             });
         }
@@ -593,13 +599,18 @@ impl<W: StageElement> Stage<W> {
         self.entry(window).and_then(|e| e.fit_saved)
     }
 
-    /// Forget how far the fit moved `window`, keeping the rest of its fit
-    /// record: a window told where to go has no earlier place to return to.
+    /// Forget what would bring `window` back to an earlier place: how far a fit
+    /// moved it, and, fit or not, the size it drew there. A window told where
+    /// to go is centred there. The rest of the fit record stays.
     pub fn drop_fit_shift<Q>(&mut self, window: &Q)
     where
         W: PartialEq<Q>,
     {
-        if let Some(saved) = self.entry_mut(window).and_then(|e| e.fit_saved.as_mut()) {
+        let Some(e) = self.entry_mut(window) else {
+            return;
+        };
+        e.drawn_size = None;
+        if let Some(saved) = e.fit_saved.as_mut() {
             saved.shift = Point::default();
         }
     }
@@ -727,6 +738,22 @@ impl<W: StageElement> Stage<W> {
     {
         if let Some(e) = self.entry_mut(window) {
             e.restore_size = None;
+        }
+    }
+
+    pub fn drawn_size<Q>(&self, window: &Q) -> Option<Size<i32, Logical>>
+    where
+        W: PartialEq<Q>,
+    {
+        self.entry(window).and_then(|e| e.drawn_size)
+    }
+
+    pub fn set_drawn_size<Q>(&mut self, window: &Q, size: Option<Size<i32, Logical>>)
+    where
+        W: PartialEq<Q>,
+    {
+        if let Some(e) = self.entry_mut(window) {
+            e.drawn_size = size;
         }
     }
 

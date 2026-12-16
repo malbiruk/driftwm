@@ -247,6 +247,7 @@ impl DriftWm {
         self.release_fit_push(window);
         self.stage.clear_fit(window);
         self.stage.clear_restore_size(window);
+        self.stage.set_drawn_size(window, None);
         self.stage.clear_fill(window);
         self.stage.take_pin(window);
         self.stage.set_position(window, slot.pos);

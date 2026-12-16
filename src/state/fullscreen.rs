@@ -149,6 +149,7 @@ impl DriftWm {
             self.exit_fullscreen_on(&output);
         }
 
+        self.record_drawn_size(window);
         // The exit this supersedes can be the same-window cross-output one just
         // above, not only a prior fullscreen/fit/fill exit.
         self.drop_owed_recenter(window);
@@ -202,6 +203,7 @@ impl DriftWm {
                 saved_camera.x + viewport_size.w as f64 / 2.0 / saved_zoom,
                 saved_camera.y + viewport_size.h as f64 / 2.0 / saved_zoom,
             ))) - Point::from((size.w / 2, size.h / 2));
+            self.stage.set_drawn_size(window, None);
             (size, loc)
         } else {
             (saved_size, saved_location)
@@ -429,9 +431,11 @@ impl DriftWm {
 
         // Restore the window's position; the camera and zoom follow below.
         let bar = self.window_ssd_bar(&entry.window) as f64;
-        // A filled window keeps its corner: a centre re-derived from a smaller
-        // committed size would shift it and lose the fill view.
-        let target_center = (!self.stage.is_fill(&entry.window))
+        // A fit or filled window keeps its corner, where the fit or fill placed
+        // it: a centre re-derived from a smaller committed size would shift it,
+        // and lose a fill its view.
+        let keeps_corner = self.stage.is_fill(&entry.window) || self.stage.is_fit(&entry.window);
+        let target_center = (!keeps_corner)
             .then(|| super::visual_frame_center(entry.saved_location, entry.saved_size, bar));
         self.establish_exit_placement(
             &entry.window,

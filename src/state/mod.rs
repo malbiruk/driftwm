@@ -618,8 +618,8 @@ pub struct FullscreenReturn {
 }
 
 pub struct PendingRecenter {
-    /// `None` after an unfill or a filled window's fullscreen exit: the window
-    /// keeps its corner at whatever size the client commits.
+    /// `None` after an unfill or a fit or filled window's fullscreen exit: the
+    /// window keeps its corner at whatever size the client commits.
     pub target_center: Option<Point<f64, Logical>>,
     pub pre_exit_size: Size<i32, Logical>,
 }
@@ -1135,9 +1135,9 @@ pub struct DriftWm {
     /// the stage id of the stand-in's entry. `Stage::replace` keeps that id, so
     /// it finds the stand-in or the window that has its place since.
     pub front_windows: HashMap<Window, driftwm::stage::ElementId>,
-    /// After unfit, re-center around `target_center` once geometry actually
-    /// shrinks from `pre_exit_size`. Waiting avoids firing while the client
-    /// (Chromium) still reports the fit-era size.
+    /// The settle a fit, fill or fullscreen exit owes, paid by the client's
+    /// first commit at another size than `pre_exit_size` (see `owed_loc`):
+    /// until then the client (Chromium) may still report the pre-exit size.
     pub pending_recenter:
         HashMap<smithay::reexports::wayland_server::backend::ObjectId, PendingRecenter>,
     /// Last "settled" snap rect per window, captured at initial map and

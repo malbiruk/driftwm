@@ -390,9 +390,9 @@ impl CompositorHandler for DriftWm {
 
                 self.handle_resize_commit(&window, &root);
 
-                // Re-center after unfit once the client has actually shrunk
-                // from fit-era geometry — firing earlier would re-center
-                // around the big fit size and land off-screen.
+                // Settle a fit, fill or fullscreen exit once the client has
+                // actually left its pre-exit size — firing earlier would
+                // centre the big old size and land off-screen.
                 if let Some(&PendingRecenter { pre_exit_size, .. }) =
                     self.pending_recenter.get(&root.id())
                 {

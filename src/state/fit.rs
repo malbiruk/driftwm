@@ -69,11 +69,29 @@ struct FitGeometry {
     /// the rounded camera because the animation lands the camera at
     /// `anchor.canvas - anchor.screen / zoom`, not at `target_camera`.
     anchor_canvas: Point<f64, Logical>,
-    /// How far the fence moved the fit from around the window's centre.
+    /// The whole way from the window's own centre to the fitted frame's: the
+    /// fence's push plus what rounding the camera cost.
     shift: Point<f64, Logical>,
 }
 
 impl DriftWm {
+    /// The size `window` has on the canvas, for a fit to measure from: what it
+    /// committed, where that became its restore size (a hand resize the client
+    /// rounded: the size last configured is what the hand asked for, not what is
+    /// there). Otherwise the size last configured, which a fit, a fill and every
+    /// exit map to before the client answers.
+    fn canvas_size_for_fit(&self, window: &Window) -> Size<i32, Logical> {
+        let committed = window.geometry().size;
+        if !self.stage.is_fit(window)
+            && !self.stage.is_fill(window)
+            && self.stage.restore_size(window) == Some(committed)
+        {
+            committed
+        } else {
+            super::configured_window_size(window)
+        }
+    }
+
     fn compute_fit_geometry(&self, window: &Window) -> FitGeometry {
         let usable = self.get_usable_area();
         let chrome = self.element_chrome(window);
@@ -87,14 +105,17 @@ impl DriftWm {
         )));
         let usable_center_x = usable.loc.x as f64 + usable.size.w as f64 / 2.0;
         let usable_center_y = usable.loc.y as f64 + usable.size.h as f64 / 2.0;
-        // `window_visual_center` sizes from the last configure, so a fit pressed
-        // while fullscreen centers on the restored window instead of the viewport
-        // the client is still reporting (see `configured_window_size`).
-        let visual_center = self.window_visual_center(window).unwrap_or_default();
+        let bar = f64::from(chrome.bar);
+        let own_size = self.canvas_size_for_fit(window);
+        let position = self.stage.position_of(window);
+        let visual_center = position
+            .map(|loc| super::visual_frame_center(loc, own_size, bar))
+            .unwrap_or_default();
         // Both centers are half-integers, so an unrounded camera can leave the
         // fitted frame half a pixel inside the usable edge, which the render
         // pass then rounds to a full one — a wallpaper line along two edges.
-        // The window's own center moves by at most half a pixel.
+        // The window's own center moves by at most half a pixel, which `shift`
+        // gives back on the unfit.
         let mut target_camera = Point::from((
             (visual_center.x - usable_center_x).round(),
             (visual_center.y - usable_center_y).round(),
@@ -107,27 +128,26 @@ impl DriftWm {
         };
         // A window inside the canvas is fitted inside it, the view with it, or
         // the view is left hanging over the border after the unfit.
-        let inside = self.stage.position_of(window).is_some_and(|loc| {
-            self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
-        });
+        let inside = position.is_some_and(|loc| self.frame_fits(loc, frame_of(chrome, own_size)));
         let want = fit_loc(target_camera);
-        let shift = if inside {
+        let fence_shift = if inside {
             self.fenced_new(want, frame_of(chrome, target_size)) - want
         } else {
             Point::default()
         };
-        if shift != Point::default() {
-            target_camera += shift;
+        if fence_shift != Point::default() {
+            target_camera += fence_shift;
         }
+        let new_loc = fit_loc(target_camera);
         FitGeometry {
-            new_loc: fit_loc(target_camera),
+            new_loc,
             target_size,
             target_camera,
             anchor_canvas: Point::from((
                 target_camera.x + usable_center_x,
                 target_camera.y + usable_center_y,
             )),
-            shift,
+            shift: super::visual_frame_center(new_loc, target_size, bar) - visual_center,
         }
     }
 
@@ -140,6 +160,7 @@ impl DriftWm {
         {
             return;
         }
+        self.record_drawn_size(window);
 
         // Use the tracked restore size rather than window.geometry().size —
         // for Chromium the latter shrinks on each unfit round-trip.
@@ -270,9 +291,9 @@ impl DriftWm {
             return;
         };
 
-        // Resize in-place around the preserved visual center, less what the fit
-        // moved it to stay inside the canvas. Sized from the last configure, so
-        // an unfit dispatched out of a fullscreen exit centers on the restored
+        // Resize in-place around the preserved visual center, less the whole way
+        // the fit moved it. Sized from the last configure, so an unfit
+        // dispatched out of a fullscreen exit centers on the restored
         // (fit-sized) window, not the viewport still being reported.
         let center = self.window_visual_center(window).unwrap_or_default() - shift;
         let bar = self.window_ssd_bar(window);
@@ -472,11 +493,12 @@ impl DriftWm {
         let Some(old_loc) = self.stage.position_of(window) else {
             return;
         };
-        // Last configured, not last committed, for the same reason as
-        // `unfit_window_snapped`. The restore size can't stand in for it: a
-        // fullscreen entry that rewrote an undersized `saved_size` (see
-        // `MIN_RESTORE_FLOOR`) leaves the two describing different rects.
-        let old_size = super::configured_window_size(window);
+        // The size the fit centres on, so a neighbour docked to the real edge is
+        // pushed and pulled back by the same amounts. The restore size alone
+        // can't stand in for it: a fullscreen entry that rewrote an undersized
+        // `saved_size` (see `MIN_RESTORE_FLOOR`) leaves the two describing
+        // different rects.
+        let old_size = self.canvas_size_for_fit(window);
         let bar = self.window_ssd_bar(window);
         let bw = self.window_border_width(&wl_surface);
         let fit = self.compute_fit_geometry(window);

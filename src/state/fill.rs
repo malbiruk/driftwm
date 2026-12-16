@@ -243,6 +243,7 @@ impl DriftWm {
             (saved_pos, saved_size)
         };
 
+        self.record_drawn_size(window);
         let settling = self.pending_recenter.contains_key(&wl_surface.id());
         // A fill places the window absolutely.
         self.drop_owed_recenter(window);
