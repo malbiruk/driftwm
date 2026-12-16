@@ -24,7 +24,7 @@ use driftwm::config::{
 };
 use driftwm::window_ext::WindowExt;
 
-use crate::grabs::{MoveGrab, ResizeGrab};
+use crate::grabs::ResizeGrab;
 use crate::input::pointer::{edges_from_position, resize_cursor};
 use crate::state::{ClusterMember, DriftWm, StageWindow};
 
@@ -507,52 +507,23 @@ impl DriftWm {
             return false;
         };
         let serial = SERIAL_COUNTER.next_serial();
+        // Screen-pinned windows move in screen space via the same grab as
+        // Alt+drag; the SwipeMove warp drives it.
         let element = match target {
-            // Screen-pinned windows move in screen space via the same grab as
-            // Alt+drag; the SwipeMove warp drives it. The picker above already
-            // resolved a pin site on the active output, so `start_pinned_move`'s
-            // bails can't fire here — checking anyway is defensive, matching the
-            // canvas arm's raise-after-grab-is-certain ordering below in case the
-            // picker's guarantee ever loosens.
-            GestureTarget::Pinned(window) => {
-                let pointer = self.seat.get_pointer().unwrap();
-                if !self.start_pinned_move(&pointer, &window, pos, 0, serial) {
-                    return false;
-                }
-                self.raise_and_focus(&window, serial);
-                self.gesture_state = Some(GestureState::SwipeMove);
-                return true;
-            }
+            GestureTarget::Pinned(window) => StageWindow::Client(window),
             GestureTarget::Canvas(element) => element,
+        };
+        let start = GrabStartData {
+            focus: None,
+            button: 0, // no physical button — gesture-initiated
+            location: pos,
         };
         // Every bail comes before the raise + focus: a gesture that falls back
         // to pan must not leave a z-order and focus change behind.
-        let Some(initial_window_location) = self.stage.position_of(&element) else {
-            return false;
-        };
-        let Some(output) = self.active_output() else {
+        let Some(grab) = self.begin_move(&element, start, self.active_output(), cluster) else {
             return false;
         };
         self.raise_and_focus_element(&element, serial);
-
-        let members = if cluster {
-            self.cluster_snapshot_for_drag(&element, initial_window_location)
-        } else {
-            Vec::new()
-        };
-        let grab_target = ClusterMember::from_element(&element);
-        self.arm_interactive_move(&grab_target);
-        let grab = MoveGrab::new(
-            GrabStartData {
-                focus: None,
-                button: 0, // no physical button — gesture-initiated
-                location: pos,
-            },
-            grab_target,
-            initial_window_location,
-            output,
-            members,
-        );
         let pointer = self.seat.get_pointer().unwrap();
         pointer.set_grab(self, grab, serial, Focus::Clear);
 

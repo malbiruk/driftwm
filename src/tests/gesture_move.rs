@@ -313,7 +313,7 @@ size = [320, 240]
 }
 
 /// A touch move gesture lands a client and a stand-in on the same canvas point,
-/// through the touch picker and `MoveGrab::new_touch`.
+/// through the touch picker and `MoveGrab::on_touch`.
 #[test]
 fn touch_gesture_move_lands_client_and_stand_in_alike() {
     {
@@ -698,7 +698,7 @@ widget = "movable"
 }
 
 /// The touch channel drags a movable widget to where the finger lifts, exactly
-/// as it does a window: the picker and `MoveGrab::new_touch` are both
+/// as it does a window: the picker and `MoveGrab::on_touch` are both
 /// widget-agnostic once the lock is lifted.
 #[test]
 fn touch_gesture_move_drops_a_movable_widget_where_the_finger_leaves_it() {

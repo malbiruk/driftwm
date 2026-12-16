@@ -7,16 +7,16 @@ use crate::decorations::DecorationHit;
 use crate::grabs::{MoveGrab, ResizeGrab, TouchGestureGrab, edge_from_origin};
 use crate::input::{DecoTarget, PinnedChrome};
 use crate::state::{
-    ClusterMember, DriftWm, FocusTarget, NavZoom, PointerOver, StageWindow, SuspendedWindow,
-    output_state,
+    DriftWm, FocusTarget, NavZoom, PointerOver, StageWindow, SuspendedWindow, output_state,
 };
-use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
+use driftwm::canvas::{ScreenPos, screen_to_canvas};
 use driftwm::window_ext::WindowExt;
 use smithay::{
     backend::input::{Device, Event, InputBackend, InputTime, TouchEvent, TouchSlot},
     desktop::Window,
     input::{
         dnd::DnDGrab,
+        pointer::GrabStartData,
         touch::{
             DownEvent, GrabStartData as TouchGrabStartData, MotionEvent, TouchHandle, UpEvent,
         },
@@ -863,35 +863,26 @@ impl DriftWm {
         }
     }
 
-    /// Build a screen-space move grab for a pinned `window`, anchored by the
-    /// finger's offset to the pin site — converted with the site output's own
-    /// camera, so every pinned-touch-move entry point shares one offset
-    /// convention. `None` if the window lost its pin or output.
-    pub(crate) fn build_touch_pinned_move_grab(
-        &self,
-        window: &Window,
+    /// [`Self::begin_move`] for a finger, with `slots` fingers down.
+    pub(crate) fn begin_touch_move(
+        &mut self,
+        element: &StageWindow,
         touch_start: TouchGrabStartData<DriftWm>,
+        output: Option<Output>,
         slots: usize,
+        cluster: bool,
     ) -> Option<MoveGrab> {
-        let site = self.stage.pin_of(window).cloned()?;
-        let output = self.output_by_name(&site.output)?;
-        let (camera, zoom) = {
-            let os = output_state(&output);
-            (os.camera, os.zoom)
+        let start = GrabStartData {
+            focus: None,
+            button: 0,
+            location: touch_start.location,
         };
-        let finger_screen = canvas_to_screen(CanvasPos(touch_start.location), camera, zoom).0;
-        let grab_offset = site.screen_pos.to_f64() - finger_screen;
-        Some(MoveGrab::new_pinned_touch(
-            touch_start,
-            window.clone(),
-            output,
-            grab_offset,
-            slots,
-        ))
+        let grab = self.begin_move(element, start, output, cluster)?;
+        Some(grab.on_touch(touch_start, slots))
     }
 
-    /// Touch analogue of `start_pinned_move`: drag a screen-pinned window by a
-    /// fixed screen-space offset from the finger.
+    /// Drag a screen-pinned window by its title bar, by a fixed screen-space
+    /// offset from the finger.
     fn start_touch_pinned_move(
         &mut self,
         window: &Window,
@@ -904,11 +895,11 @@ impl DriftWm {
             slot,
             location,
         };
-        let Some(grab) = self.build_touch_pinned_move_grab(window, start, 1) else {
+        let element = StageWindow::Client(window.clone());
+        let Some(grab) = self.begin_touch_move(&element, start, None, 1, false) else {
             return;
         };
         self.raise_and_focus(window, serial);
-        self.arm_interactive_move(window);
         self.seat.get_touch().unwrap().set_grab(self, grab, serial);
     }
 
@@ -924,39 +915,23 @@ impl DriftWm {
         cluster: bool,
     ) -> Option<MoveGrab> {
         let element = self.draggable_element_under(at)?;
-        self.build_touch_move_grab_for(&element, touch_start, output, slots, cluster)
+        self.build_touch_move_grab_for(&element, touch_start, Some(output), slots, cluster)
     }
 
-    /// [`Self::build_touch_move_grab`] for an already-resolved element — the
-    /// title-bar drag knows its target from the decoration hit. Takes the side
-    /// effects a move implies (raise + focus, fill invalidation, the
-    /// interactive-move arm); callers only install the grab.
-    fn build_touch_move_grab_for(
+    /// [`Self::begin_touch_move`] for an already-resolved element — the
+    /// title-bar drag knows its target from the decoration hit — raising and
+    /// focusing it once the move can start; callers only install the grab.
+    pub(crate) fn build_touch_move_grab_for(
         &mut self,
         element: &StageWindow,
         touch_start: TouchGrabStartData<DriftWm>,
-        output: Output,
+        output: Option<Output>,
         slots: usize,
         cluster: bool,
     ) -> Option<MoveGrab> {
-        let initial = self.stage.position_of(element)?;
-        let serial = SERIAL_COUNTER.next_serial();
-        self.raise_and_focus_element(element, serial);
-        let members = if cluster {
-            self.cluster_snapshot_for_drag(element, initial)
-        } else {
-            Vec::new()
-        };
-        let target = ClusterMember::from_element(element);
-        self.arm_interactive_move(&target);
-        Some(MoveGrab::new_touch(
-            touch_start,
-            target,
-            initial,
-            output,
-            slots,
-            members,
-        ))
+        let grab = self.begin_touch_move(element, touch_start, output, slots, cluster)?;
+        self.raise_and_focus_element(element, SERIAL_COUNTER.next_serial());
+        Some(grab)
     }
 
     fn start_touch_move(
@@ -974,7 +949,8 @@ impl DriftWm {
         };
         // One finger down (the titlebar press); the grab intercepts its motion
         // and up directly, so no `down` forward is needed.
-        let Some(grab) = self.build_touch_move_grab_for(element, start, output, 1, false) else {
+        let Some(grab) = self.build_touch_move_grab_for(element, start, Some(output), 1, false)
+        else {
             return;
         };
         self.seat.get_touch().unwrap().set_grab(self, grab, serial);

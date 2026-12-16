@@ -540,33 +540,19 @@ impl XdgShellHandler for DriftWm {
             if pointer_moves_or_resizes(&pointer) {
                 return;
             }
-            // Pinned windows move in screen space. A canvas grab would only
-            // shuffle the loc-synced canvas position while the window keeps
-            // rendering at its fixed `screen_pos` — i.e. the drag would do nothing.
-            if self.stage.is_pinned(&window) {
-                self.start_pinned_move(
-                    &pointer,
-                    &window,
-                    start_data.location,
-                    start_data.button,
-                    serial,
-                );
-                return;
-            }
-            let Some(initial_window_location) = self.stage.position_of(&window) else {
+            // A pinned move starts focus-less, as from the compositor's own chrome.
+            let start = if self.stage.is_pinned(&window) {
+                GrabStartData {
+                    focus: None,
+                    ..start_data
+                }
+            } else {
+                start_data
+            };
+            let window = StageWindow::Client(window);
+            let Some(grab) = self.begin_move(&window, start, self.active_output(), false) else {
                 return;
             };
-            let Some(output) = self.active_output() else {
-                return;
-            };
-            self.arm_interactive_move(&window);
-            let grab = MoveGrab::new(
-                start_data,
-                window,
-                initial_window_location,
-                output,
-                Vec::new(),
-            );
             pointer.set_grab(self, grab, serial, Focus::Clear);
             return;
         }
@@ -584,31 +570,15 @@ impl XdgShellHandler for DriftWm {
             {
                 return;
             }
-            // Stop any camera coast before building the grab — the offset
-            // converts the down-time canvas point with the live camera, so a
-            // coast between down and this request would skew it.
-            if self.stage.is_pinned(&window) {
-                self.cancel_animations();
-                let Some(grab) = self.build_touch_pinned_move_grab(&window, touch_start, 1) else {
-                    return;
-                };
-                // Revoke the client's in-flight touch sequence (see the canvas branch below).
-                self.cancel_unframed_touch();
-                self.arm_interactive_move(&window);
-                touch.set_grab(self, grab, serial);
-                return;
-            }
-            let Some(initial_window_location) = self.stage.position_of(&window) else {
-                return;
-            };
             // The finger's own panel: other input can move the focused output
             // between the touch-down and this request.
-            let Some(output) = self
+            let output = self
                 .touch_state
                 .output_of_seat_slot(touch_start.slot)
                 .cloned()
-                .or_else(|| self.active_output())
-            else {
+                .or_else(|| self.active_output());
+            let window = StageWindow::Client(window);
+            let Some(grab) = self.begin_touch_move(&window, touch_start, output, 1, false) else {
                 return;
             };
             // The finger's `down` was forwarded to the client (Forward mode), and
@@ -617,15 +587,6 @@ impl XdgShellHandler for DriftWm {
             // takes over the drag. What a frame already settled stays with the
             // client (`dev/docs/todo.md`).
             self.cancel_unframed_touch();
-            self.arm_interactive_move(&window);
-            let grab = MoveGrab::new_touch(
-                touch_start,
-                window,
-                initial_window_location,
-                output,
-                1,
-                Vec::new(),
-            );
             touch.set_grab(self, grab, serial);
         }
     }

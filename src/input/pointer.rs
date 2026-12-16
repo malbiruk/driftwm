@@ -18,7 +18,7 @@ use smithay::wayland::seat::WaylandFocus;
 use std::rc::Rc;
 
 use crate::decorations::DecorationHit;
-use crate::grabs::{AdaptivePanGrab, MoveGrab, NavigateGrab, PanGrab, PanGrabState, ResizeGrab};
+use crate::grabs::{AdaptivePanGrab, NavigateGrab, PanGrab, PanGrabState, ResizeGrab};
 use crate::input::actions::ZoomStepKind;
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
@@ -585,27 +585,8 @@ impl DriftWm {
                                 if !is_widget {
                                     self.arm_click_navigate(&window, pos, button, true);
                                 }
-                                let Some(initial_window_location) = self.stage.position_of(&window)
-                                else {
-                                    return;
-                                };
-                                let Some(output) = self.active_output() else {
-                                    return;
-                                };
-                                let start_data = GrabStartData {
-                                    focus: None,
-                                    button,
-                                    location: pos,
-                                };
-                                self.arm_interactive_move(&window);
-                                let grab = MoveGrab::new(
-                                    start_data,
-                                    window,
-                                    initial_window_location,
-                                    output,
-                                    Vec::new(),
-                                );
-                                pointer.set_grab(self, grab, serial, Focus::Clear);
+                                let window = StageWindow::Client(window);
+                                self.start_move(&pointer, &window, pos, button, serial, false);
                                 return;
                             }
                             DecorationHit::ResizeBorder(edge)
@@ -902,7 +883,8 @@ impl DriftWm {
                 // `MoveWindow` stays single-window — same as the client path.
                 let want_cluster = matches!(action, MouseAction::MoveSnappedWindows);
                 self.focus_and_raise_suspended(id);
-                self.start_suspended_move(pointer, &s, pos, button, serial, want_cluster);
+                let element = StageWindow::Suspended(s);
+                self.start_move(pointer, &element, pos, button, serial, want_cluster);
                 return true;
             }
             Some(action @ (MouseAction::ResizeWindow | MouseAction::ResizeWindowSnapped))
@@ -929,7 +911,8 @@ impl DriftWm {
                 }
                 DecorationHit::TitleBar => {
                     self.focus_and_raise_suspended(id);
-                    self.start_suspended_move(pointer, &s, pos, button, serial, false);
+                    let element = StageWindow::Suspended(s);
+                    self.start_move(pointer, &element, pos, button, serial, false);
                 }
                 DecorationHit::ResizeBorder(edge) | DecorationHit::Border(Some(edge)) => {
                     self.focus_and_raise_suspended(id);
@@ -1103,48 +1086,24 @@ impl DriftWm {
                 }),
             };
         }
-        match target {
-            PickTarget::Client(window) => {
-                let Some(initial_window_location) = self.stage.position_of(&window) else {
-                    return false;
-                };
-                let Some(output) = self.active_output() else {
-                    return false;
-                };
-                self.arm_interactive_move(&window);
-                let start_data = GrabStartData {
-                    focus: None,
-                    button,
-                    location: canvas_pos,
-                };
-                let grab = MoveGrab::new(
-                    start_data,
-                    window,
-                    initial_window_location,
-                    output,
-                    Vec::new(),
-                );
-                // Own the cursor for the drag; the grab's unset restores it only
-                // because grab_cursor is set here.
-                self.cursor.grab_cursor = true;
-                self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
-                pointer.set_grab(self, grab, serial, Focus::Clear);
-            }
+        let element = match target {
+            PickTarget::Client(window) => StageWindow::Client(window),
             PickTarget::Suspended(id) => {
                 let Some(s) = self.find_suspended(id) else {
                     return false;
                 };
-                // Take the cursor only once the grab is certain — start_suspended_move
-                // has its own silent bails, and a stale grab_cursor would latch
-                // the Grabbing icon forever (update_decoration_cursor early-returns
-                // on it). start_suspended_move installs the grab.
-                if !self.start_suspended_move(&pointer, &s, canvas_pos, button, serial, false) {
-                    return false;
-                }
-                self.cursor.grab_cursor = true;
-                self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
+                StageWindow::Suspended(s)
             }
+        };
+        // Take the cursor only once the grab is certain: a stale grab_cursor
+        // would latch the Grabbing icon forever (update_decoration_cursor
+        // early-returns on it). The grab's unset restores the cursor only
+        // because grab_cursor is set here.
+        if !self.start_move(&pointer, &element, canvas_pos, button, serial, false) {
+            return false;
         }
+        self.cursor.grab_cursor = true;
+        self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
         true
     }
 
@@ -1264,43 +1223,12 @@ impl DriftWm {
         serial: Serial,
     ) -> bool {
         match drag {
-            BindingDrag::Move {
-                window,
-                cluster: want_cluster,
-            } => {
+            BindingDrag::Move { window, cluster } => {
                 self.raise_and_focus(&window, serial);
-
-                let Some(initial_window_location) = self.stage.position_of(&window) else {
-                    return false;
-                };
-                let Some(output) = self.active_output() else {
-                    return false;
-                };
-                let start_data = GrabStartData {
-                    focus: None,
-                    button,
-                    location: pos,
-                };
+                let window = StageWindow::Client(window);
                 // Only MoveSnappedWindows captures the cluster;
                 // plain MoveWindow stays strictly single-window.
-                let cluster_members = if want_cluster {
-                    self.cluster_snapshot_for_drag(
-                        &StageWindow::Client(window.clone()),
-                        initial_window_location,
-                    )
-                } else {
-                    Vec::new()
-                };
-                self.arm_interactive_move(&window);
-                let grab = MoveGrab::new(
-                    start_data,
-                    window,
-                    initial_window_location,
-                    output,
-                    cluster_members,
-                );
-                pointer.set_grab(self, grab, serial, Focus::Clear);
-                true
+                self.start_move(pointer, &window, pos, button, serial, cluster)
             }
             BindingDrag::Resize {
                 window,
@@ -1314,7 +1242,8 @@ impl DriftWm {
             }
             BindingDrag::PinnedMove(window) => {
                 self.raise_and_focus(&window, serial);
-                self.start_pinned_move(pointer, &window, pos, button, serial)
+                let window = StageWindow::Client(window);
+                self.start_move(pointer, &window, pos, button, serial, false)
             }
             BindingDrag::Pan { from_empty_canvas } => {
                 self.start_pan_grab(pointer, pos, button, serial, from_empty_canvas)
@@ -1485,45 +1414,32 @@ impl DriftWm {
         true
     }
 
-    /// Returns `true` when the grab was installed; `false` on a silent bail
-    /// (no position or no active output), so callers that own the cursor can
-    /// avoid latching a grab icon on a move that never started.
-    pub(super) fn start_suspended_move(
+    /// Install [`Self::begin_move`]'s grab on the pointer, focus-less on
+    /// `button`. Returns `true` when the grab was installed; `false` when the
+    /// move cannot start, with nothing touched, so callers that own the cursor
+    /// can avoid latching a grab icon on a move that never started.
+    pub(crate) fn start_move(
         &mut self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
-        s: &Rc<SuspendedWindow>,
+        element: &StageWindow,
         pos: Point<f64, smithay::utils::Logical>,
         button: u32,
         serial: smithay::utils::Serial,
-        want_cluster: bool,
+        cluster: bool,
     ) -> bool {
-        let element = StageWindow::Suspended(s.clone());
-        let Some(origin) = self.stage.position_of(&element) else {
-            return false;
-        };
-        let Some(output) = self.active_output() else {
-            return false;
-        };
-        // Only a cluster-move binding (`MoveSnappedWindows`) carries the
-        // cluster; a plain move / title-bar / body drag stays single-window,
-        // mirroring the client move dispatch.
-        let cluster_members = if want_cluster {
-            self.cluster_snapshot_for_drag(&element, origin)
-        } else {
-            Vec::new()
-        };
-        let start_data = GrabStartData {
+        let start = GrabStartData {
             focus: None,
             button,
             location: pos,
         };
-        self.arm_interactive_move(&s.id);
-        let grab = MoveGrab::new(start_data, s.id, origin, output, cluster_members);
+        let Some(grab) = self.begin_move(element, start, self.active_output(), cluster) else {
+            return false;
+        };
         pointer.set_grab(self, grab, serial, Focus::Clear);
         true
     }
 
-    /// Returns `true` when the grab was installed, as `start_suspended_move`.
+    /// Returns `true` when the grab was installed, as `start_move`.
     #[allow(clippy::too_many_arguments)]
     fn start_suspended_resize(
         &mut self,
@@ -1634,7 +1550,8 @@ impl DriftWm {
                 DecorationHit::CloseButton => window.send_close(),
                 DecorationHit::TitleBar if !immovable => {
                     self.raise_and_focus(&window, serial);
-                    self.start_pinned_move(pointer, &window, pos, button, serial);
+                    let window = StageWindow::Client(window);
+                    self.start_move(pointer, &window, pos, button, serial, false);
                 }
                 DecorationHit::ResizeBorder(edge) | DecorationHit::Border(Some(edge))
                     if !immovable =>
@@ -1755,44 +1672,6 @@ impl DriftWm {
             },
         );
         pointer.frame(self);
-        true
-    }
-
-    /// Start a screen-space move grab for a pinned window. The grab tracks the
-    /// cursor with the fixed screen-offset captured here.
-    ///
-    /// Returns `true` when the grab was installed; `false` on a silent bail (the
-    /// window isn't pinned, or its pin output is gone), so callers that raise or
-    /// focus around the drag can hold that back until the grab is certain.
-    pub(crate) fn start_pinned_move(
-        &mut self,
-        pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
-        window: &smithay::desktop::Window,
-        pos: Point<f64, smithay::utils::Logical>,
-        button: u32,
-        serial: smithay::utils::Serial,
-    ) -> bool {
-        let Some(site) = self.stage.pin_of(window).cloned() else {
-            return false;
-        };
-        let Some(output) = self.output_by_name(&site.output) else {
-            return false;
-        };
-        let screen_pos = site.screen_pos;
-        let (camera, zoom) = {
-            let os = crate::state::output_state(&output);
-            (os.camera, os.zoom)
-        };
-        let cursor_screen = canvas_to_screen(CanvasPos(pos), camera, zoom).0;
-        let grab_offset = screen_pos.to_f64() - cursor_screen;
-        let start_data = GrabStartData {
-            focus: None,
-            button,
-            location: pos,
-        };
-        self.arm_interactive_move(window);
-        let grab = MoveGrab::new_pinned(start_data, window.clone(), output, grab_offset);
-        pointer.set_grab(self, grab, serial, Focus::Clear);
         true
     }
 

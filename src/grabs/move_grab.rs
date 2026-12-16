@@ -108,55 +108,13 @@ impl MoveGrab {
         }
     }
 
-    /// Touch-initiated move. `slots` is the number of fingers already down at
-    /// grab start. Cluster members may be supplied for a hold-extended cluster
-    /// move (the touch analogue of `Shift`-drag); pass an empty
-    /// `cluster_members` for a single-window move. For a pin, use
-    /// [`Self::new_pinned_touch`].
-    pub fn new_touch(
-        touch_start: TouchGrabStartData<DriftWm>,
-        target: impl Into<ClusterMember>,
-        initial_window_location: CanvasLoc,
-        output: Output,
-        slots: usize,
-        cluster_members: Vec<(StageWindow, Point<f64, Logical>)>,
-    ) -> Self {
-        let start_data = GrabStartData {
-            focus: None,
-            button: 0,
-            location: touch_start.location,
-        };
+    /// The same move driven by a finger. `slots` is the number of fingers
+    /// already down at grab start.
+    pub fn on_touch(self, touch_start: TouchGrabStartData<DriftWm>, slots: usize) -> Self {
         Self {
             touch_start: Some(touch_start),
             touch_slots: slots,
-            ..Self::new(
-                start_data,
-                target,
-                initial_window_location,
-                output,
-                cluster_members,
-            )
-        }
-    }
-
-    /// Touch move grab for a screen-pinned window (see [`Self::new_pinned`]).
-    pub fn new_pinned_touch(
-        touch_start: TouchGrabStartData<DriftWm>,
-        target: impl Into<ClusterMember>,
-        output: Output,
-        grab_offset: Point<f64, Logical>,
-        slots: usize,
-    ) -> Self {
-        Self {
-            pinned_grab_offset: Some(grab_offset),
-            ..Self::new_touch(
-                touch_start,
-                target,
-                CanvasLoc::default(),
-                output,
-                slots,
-                Vec::new(),
-            )
+            ..self
         }
     }
 

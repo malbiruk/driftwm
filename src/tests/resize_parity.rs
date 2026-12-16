@@ -1126,35 +1126,32 @@ fn a_resize_that_cannot_start_touches_nothing() {
     );
 }
 
-/// A pinned move that cannot start reports it, rather than leaving the caller
-/// to assume a grab exists. The trackpad's pinned arm keys its raise + focus
-/// and its `SwipeMove` latch off exactly this.
+/// A move that cannot start reports it, rather than leaving the caller to
+/// assume a grab exists. The pick drag keys its grab cursor off exactly this.
 #[test]
-fn a_pinned_move_on_an_unpinned_window_reports_failure() {
+fn a_move_of_a_dismissed_stand_in_reports_failure() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     origin_view(&mut f);
-    let id = f.add_client();
-    map_window(&mut f, id, "c", (400, 300));
-    let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state()
-        .map_window(StageWindow::Client(window.clone()), (400, 300), true);
-    assert!(
-        !f.state().stage.is_pinned(&window),
-        "precondition: the window is a plain canvas window"
-    );
+    let sid = f
+        .state()
+        .insert_suspended_for_test(1, (400, 300), Size::from((400, 300)), "s", "S");
+    let element = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    f.state().dismiss_suspended(sid);
 
     let pointer = f.state().seat.get_pointer().unwrap();
     let serial = SERIAL_COUNTER.next_serial();
+    let at = pt(600.0, 450.0);
     assert!(
         !f.state()
-            .start_pinned_move(&pointer, &window, pt(600.0, 450.0), BTN_LEFT, serial),
-        "there is no pin site to move the window within"
+            .start_move(&pointer, &element, at, BTN_LEFT, serial, false),
+        "there is nothing on the stage to move"
     );
     assert!(
         !f.state().seat.get_pointer().unwrap().is_grabbed(),
         "no grab was installed"
     );
+    assert!(f.state().interactive_move.is_empty(), "nothing was armed");
 }
 
 /// Press the left button over `window` at `loc`, which installs smithay's

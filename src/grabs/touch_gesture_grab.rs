@@ -231,14 +231,12 @@ impl TouchGestureGrab {
                 slot: event.slot,
                 location: event.location,
             };
-            let Some(grab) =
-                data.build_touch_pinned_move_grab(&window, start, self.core.finger_count())
+            let element = StageWindow::Client(window);
+            let slots = self.core.finger_count();
+            let Some(grab) = data.build_touch_move_grab_for(&element, start, None, slots, false)
             else {
                 return false;
             };
-            let serial = SERIAL_COUNTER.next_serial();
-            data.raise_and_focus(&window, serial);
-            data.arm_interactive_move(&window);
             handle.set_grab(self, data, SERIAL_COUNTER.next_serial(), grab);
             return true;
         }
