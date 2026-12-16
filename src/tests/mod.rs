@@ -46,6 +46,7 @@ mod cycle_windows;
 mod dialog_focus;
 mod empty_app_id;
 mod exec_detect;
+mod exit_creep;
 mod ext_workspace;
 mod far_background_pixels;
 mod far_camera;
