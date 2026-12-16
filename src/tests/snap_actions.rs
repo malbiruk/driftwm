@@ -5,7 +5,6 @@
 //! out a gap off an adjacent window's side.
 
 use smithay::desktop::Window;
-use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
@@ -1323,7 +1322,6 @@ fn move_to_snap_during_fullscreen_measures_the_restored_window() {
     window_at(&mut f, id, "b", (1000, 100), (400, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
-    let key = super::server_surface(&a).id();
 
     f.state().enter_fullscreen(&a, Some(output));
     f.double_roundtrip(id);
@@ -1342,9 +1340,12 @@ fn move_to_snap_during_fullscreen_measures_the_restored_window() {
         f.state().camera_target().is_none() && f.state().zoom_target().is_none(),
         "and judged in view by that width too, so the camera stays"
     );
-    assert!(
-        !f.state().pending_recenter.contains_key(&key),
-        "the exit's owed recenter went with the move"
+    f.double_roundtrip(id);
+    super::adopt_last_configure(&mut f, id, &surface);
+    assert_eq!(
+        window_position(&mut f, &a),
+        Point::from((588, 100)),
+        "the client answers the restore and the window stays where the move put it"
     );
 }
 

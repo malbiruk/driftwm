@@ -354,7 +354,7 @@ impl PointerGrab<DriftWm> for ResizeGrab {
             // and balance the grab-target entry its install armed (a client's
             // resize is witnessed by the surface's own `ResizeState`).
             ClusterMember::Client(_) => {
-                self.finalize();
+                self.finalize(data);
                 // A client resize is on no grab-target list, so nothing above
                 // hands back a view move this grab held off — the stand-in arm's
                 // disarm does that for itself.
@@ -389,16 +389,22 @@ impl PointerGrab<DriftWm> for ResizeGrab {
 }
 
 impl ResizeGrab {
-    /// Wind down a *client* resize: drop the Wayland `Resizing` state and arm
-    /// the commit-time reposition (`WaitingForLastCommit`) so a top/left-edge
-    /// resize keeps its opposite edge fixed (see `handle_resize_commit`). Runs
-    /// from `unset`, so the mouse button-release and the gesture-end paths
-    /// finalize identically — gestures deliver no button release. No-op for a
-    /// stand-in (no client surface to configure).
-    fn finalize(&self) {
+    /// Wind down a *client* resize: drop the Wayland `Resizing` state, keep the
+    /// size the user chose as the window's own, and arm the commit-time
+    /// reposition (`WaitingForLastCommit`) so a top/left-edge resize keeps its
+    /// opposite edge fixed (see `handle_resize_commit`). Runs from `unset`, so
+    /// the mouse button-release and the gesture-end paths finalize identically
+    /// — gestures deliver no button release. No-op for a stand-in (no client
+    /// surface to configure).
+    fn finalize(&self, data: &mut DriftWm) {
         let ClusterMember::Client(window) = &self.target else {
             return;
         };
+        // From the release, not the client's answer: a fit, fill or fullscreen
+        // in between would otherwise hand back the size from before the resize.
+        if self.last_window_size != self.initial_window_size && !data.placement_owns_size(window) {
+            data.stage.set_restore_size(window, self.last_window_size);
+        }
         if let Some(toplevel) = window.toplevel() {
             toplevel.with_pending_state(|state| {
                 state.states.unset(xdg_toplevel::State::Resizing);
@@ -977,7 +983,7 @@ impl TouchGrab<DriftWm> for ResizeGrab {
         // would lose the app's shape when the pointer next reappears.
         match &self.target {
             ClusterMember::Client(_) => {
-                self.finalize();
+                self.finalize(data);
                 data.session_store_mark_dirty();
             }
             ClusterMember::Suspended(id) => {

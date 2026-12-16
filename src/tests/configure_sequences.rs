@@ -638,7 +638,10 @@ fn unfit_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_
 ///
 /// The resize interleave is what makes this route distinct from the twin below
 /// rather than what makes it work: the fill lands between a resize release and
-/// its settle commit, and the settle re-anchors `restore_size` under it.
+/// its settle commit, and the settle re-anchors `restore_size` under it. The
+/// resize ends where it began: one that changed the size would make that size
+/// the window's own at the release, the fill would save it, and the unfill
+/// would not take the equal-size branch.
 #[test]
 fn unfill_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does_not_teleport() {
     let mut f = Fixture::with_config(config_outer_gap());
@@ -656,15 +659,16 @@ fn unfill_after_fullscreen_exit_drops_the_stale_recenter_so_the_next_resize_does
     let window = window_by_app_id(&mut f, "a").unwrap();
     f.state().map_window(window.clone(), (0, 0), false);
 
-    // Resize from the right edge and release, but hold the client's final
-    // commit back: the settle that re-anchors `restore_size` is still owed.
+    // Resize from the right edge and back and release, but hold the client's
+    // final commit back: the settle that re-anchors `restore_size` is still
+    // owed.
     let grab_at = pt(1900.0, 540.0);
     assert!(f.state().try_start_gesture_resize(grab_at, false));
     motion(&mut f, grab_at + pt(-100.0, 0.0));
+    motion(&mut f, grab_at);
     end_swipe(&mut f);
 
-    // Fill into that gap: the fill's restore point is still the pre-resize
-    // 1920×1080.
+    // Fill: the fill's restore point is the 1920×1080 the resize ended at.
     f.state().toggle_fill_window(&window);
     assert!(
         f.state().stage.is_fill(&window),
@@ -3281,28 +3285,38 @@ fn fill_drops_the_filled_windows_owed_recenter_alone() {
     );
 }
 
-/// A nudge is the window's new position, so it drops the recenter that would
-/// undo it — and only that window's.
+/// A nudge is the window's new position: the client answers the exit it still
+/// owed and the window stays where the nudge put it, and the other window's
+/// owed recenter is untouched.
 #[test]
-fn nudge_drops_the_nudged_windows_owed_recenter_alone() {
+fn a_nudged_window_stays_where_the_nudge_put_it_when_the_client_answers() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     f.skip_baseline_check();
     origin_view(&mut f);
     let id = f.add_client();
-    let (a, a_key, b_key) = two_owed_recenters(&mut f, id);
+    let (a, _, b_key) = two_owed_recenters(&mut f, id);
+    let a_surface = f.client(id).state.windows[0].surface.clone();
+    let b_owed = f.state().pending_recenter[&b_key].target_center;
 
     let serial = SERIAL_COUNTER.next_serial();
     f.state().raise_and_focus(&a, serial);
     f.state()
         .execute_action(&Action::NudgeWindow(Direction::Right));
+    let nudged = f.state().stage.position_of_i32(&a);
+    adopt_last_configure(&mut f, id, &a_surface);
 
-    assert!(
-        !f.state().pending_recenter.contains_key(&a_key),
-        "the nudge dropped the recenter that would have undone it"
+    assert_eq!(
+        f.state().stage.position_of_i32(&a),
+        nudged,
+        "the client answered and the window stayed where the nudge put it"
     );
-    assert!(
-        f.state().pending_recenter.contains_key(&b_key),
+    assert_eq!(
+        f.state()
+            .pending_recenter
+            .get(&b_key)
+            .map(|p| p.target_center),
+        Some(b_owed),
         "the other window's owed recenter is none of the nudge's business"
     );
 }

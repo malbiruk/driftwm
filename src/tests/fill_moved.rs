@@ -1,8 +1,10 @@
 //! A window moved out of a fill keeps the size the fill gave it: a later fill,
 //! fit or fullscreen hands that size back. A fill that is only unfilled, or that
 //! goes straight to a fit, still hands back the size from before it. A press that
-//! moves nothing does not end a fill. A resize the client answers only after a
-//! fit, fill or fullscreen landed does not become the size they hand back.
+//! moves nothing does not end a fill. A size chosen by hand is kept from the
+//! release, so a fit, fill or fullscreen the client answers first hands it back,
+//! and a resize the client answers only after one of them landed does not become
+//! the size they hand back.
 //!
 //! The view sits at canvas (1000, 1000), so a title bar over the window's top
 //! edge is on screen. A lone 800x600 window at (1300, 1300) fills the content
@@ -38,6 +40,8 @@ type Placed<'a> = (&'a str, (i32, i32), (u16, u16));
 const VIEW: (f64, f64) = (1000.0, 1000.0);
 const START: (i32, i32) = (1300, 1300);
 const ORIGINAL: (i32, i32) = (800, 600);
+/// What a drag of the right edge 100 px out asks for.
+const CHOSEN: (i32, i32) = (900, 600);
 const FILLED_AT: (i32, i32) = (1012, 1012);
 const FILLED: (i32, i32) = (1896, 1056);
 /// Content a terminal fails to fill: whole cells.
@@ -640,6 +644,16 @@ fn a_late_answer_to_a_resize_does_not_replace_the_size_of_the_fill_after_it() {
 
 /// Drag `a`'s right edge 100 px out and let go, before the client draws it.
 fn release_a_resize(f: &mut Fixture, id: ClientId, a: &Window, surface: &Surface) {
+    drag_the_right_edge(f, a, &[100.0]);
+    assert_eq!(
+        last_configured(f, id, surface),
+        CHOSEN,
+        "precondition: a resize was asked for"
+    );
+}
+
+/// Press `a`'s right edge, drag it through `offsets` and let go.
+fn drag_the_right_edge(f: &mut Fixture, a: &Window, offsets: &[f64]) {
     give_ssd(f, a);
     let edge = pt(f64::from(START.0 + ORIGINAL.0) + 3.0, 1500.0);
     assert!(
@@ -651,18 +665,14 @@ fn release_a_resize(f: &mut Fixture, id: ClientId, a: &Window, surface: &Surface
     );
     pointer_to(f, &mouse(), edge);
     press(f, &mouse(), BTN_LEFT);
-    pointer_to(f, &mouse(), edge + pt(100.0, 0.0));
+    for &dx in offsets {
+        pointer_to(f, &mouse(), edge + pt(dx, 0.0));
+    }
     release(f, &mouse(), BTN_LEFT);
-    f.double_roundtrip(id);
-    assert_eq!(
-        last_configured(f, id, surface),
-        (900, 600),
-        "precondition: a resize was asked for"
-    );
 }
 
 #[test]
-fn a_late_answer_to_a_resize_does_not_become_the_size_after_a_fit() {
+fn a_size_chosen_by_hand_comes_back_after_a_fit_the_client_answered_first() {
     let (mut f, id) = fixture("");
     let (a, surface) = scene(&mut f, id, &[]);
     release_a_resize(&mut f, id, &a, &surface);
@@ -672,20 +682,77 @@ fn a_late_answer_to_a_resize_does_not_become_the_size_after_a_fit() {
     assert_eq!(drawn(&a), fit, "precondition: the late answer");
     let unfit = fit_toggle(&mut f, id, &surface, adopt);
 
-    assert_eq!((unfit, drawn(&a)), (ORIGINAL, ORIGINAL));
-    assert_eq!(fullscreen_round(&mut f, id, &surface), ORIGINAL);
+    assert_eq!((unfit, drawn(&a)), (CHOSEN, CHOSEN));
+    assert_eq!(fullscreen_round(&mut f, id, &surface), CHOSEN);
 }
 
 #[test]
-fn a_late_answer_to_a_resize_does_not_become_the_size_after_a_fullscreen() {
+fn a_size_chosen_by_hand_comes_back_after_a_fullscreen_the_client_answered_first() {
     let (mut f, id) = fixture("");
     let (a, surface) = scene(&mut f, id, &[]);
     release_a_resize(&mut f, id, &a, &surface);
 
     // The client skips the resize and answers the fullscreen's configure.
-    assert_eq!(fullscreen_round(&mut f, id, &surface), ORIGINAL);
-    assert_eq!(drawn(&a), ORIGINAL);
-    assert_eq!(fit_unfit(&mut f, id, &surface, adopt), ORIGINAL);
+    assert_eq!(fullscreen_round(&mut f, id, &surface), CHOSEN);
+    assert_eq!(drawn(&a), CHOSEN);
+    assert_eq!(fit_unfit(&mut f, id, &surface, adopt), CHOSEN);
+}
+
+#[test]
+fn a_size_chosen_by_hand_comes_back_after_a_fill_the_client_answered_first() {
+    let (mut f, id) = fixture("");
+    let (a, surface) = scene(&mut f, id, &[]);
+    release_a_resize(&mut f, id, &a, &surface);
+
+    // The client skips the resize and answers the fill's configure.
+    fill_and_adopt(&mut f, id, &surface);
+    assert!(is_fill(&mut f, &a), "precondition: filled");
+    fill_press(&mut f);
+    let unfilled = last_configured(&mut f, id, &surface);
+    adopt(&mut f, id, &surface);
+
+    assert_eq!((unfilled, drawn(&a)), (CHOSEN, CHOSEN));
+}
+
+#[test]
+fn a_fit_answered_after_its_unfit_does_not_become_the_size_after_a_resize_that_changed_nothing() {
+    let (mut f, id) = fixture("");
+    let (a, surface) = scene(&mut f, id, &[]);
+    drag_the_right_edge(&mut f, &a, &[100.0, 0.0]);
+    assert_eq!(
+        last_configured(&mut f, id, &surface),
+        ORIGINAL,
+        "precondition: the resize ended where it began"
+    );
+    f.state().execute_action(&Action::FitWindow);
+    let fit = last_configured(&mut f, id, &surface);
+    let fit_serial = f
+        .client(id)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .0;
+    f.state().execute_action(&Action::FitWindow);
+    assert_eq!(
+        last_configured(&mut f, id, &surface),
+        ORIGINAL,
+        "precondition: unfit before the client drew anything"
+    );
+
+    // The client answers the fit's configure first, then the unfit's.
+    let window = f.client(id).window(&surface);
+    window.set_size(fit.0 as u16, fit.1 as u16);
+    window.attach_new_buffer();
+    window.xdg_surface.ack_configure(fit_serial);
+    window.commit();
+    f.double_roundtrip(id);
+    assert_eq!(drawn(&a), fit, "precondition: the fit's answer");
+    adopt(&mut f, id, &surface);
+    assert_eq!(drawn(&a), ORIGINAL, "precondition: the unfit's answer");
+
+    fit_toggle(&mut f, id, &surface, adopt);
+    assert_eq!(fit_toggle(&mut f, id, &surface, adopt), ORIGINAL);
 }
 
 #[test]
@@ -704,7 +771,7 @@ fn a_maximize_request_while_fit_keeps_the_size_from_before_the_fit() {
     let asked = last_configured(&mut f, id, &surface);
     adopt(&mut f, id, &surface);
 
-    assert_eq!((asked, drawn(&a)), (ORIGINAL, ORIGINAL));
+    assert_eq!((asked, drawn(&a)), (CHOSEN, CHOSEN));
 }
 
 #[test]

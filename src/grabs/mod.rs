@@ -113,8 +113,8 @@ macro_rules! forward_pointer_grab_methods {
 pub(crate) use forward_pointer_grab_methods;
 
 /// Map `element` at `pos` on behalf of a drag, ending the animation entry the
-/// drag is taking its geometry away from, and telling `user_moved` that the
-/// user put it there — but only when the map actually moves it.
+/// drag is taking its geometry away from, and telling `end_fill_and_reaim`
+/// that the user put it there — but only when the map actually moves it.
 ///
 /// Neither at grab install nor on the first motion event: the SSD title bar
 /// installs a `MoveGrab` on every left press, and `warp_pointer` delivers a
@@ -133,7 +133,7 @@ pub(crate) fn drag_map_window(
     }
     data.map_window(element.clone(), pos, false);
     if moved {
-        data.user_moved(&element, crate::state::Settle::Corner);
+        data.end_fill_and_reaim(&element, crate::state::Settle::Corner);
     }
 }
 

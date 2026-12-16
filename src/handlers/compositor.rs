@@ -836,14 +836,16 @@ impl DriftWm {
         }
 
         if matches!(resize_state, ResizeState::WaitingForLastCommit { .. }) {
-            // Anchor the window's own size to the user's final choice so a
-            // subsequent fit/fullscreen round-trip restores to this. A fit, fill
-            // or fullscreen that landed after the release keeps the size it
-            // hands back; an owed recenter does not stop this, the size is still
-            // the user's.
+            // Anchor the window's own size to what the client drew of the
+            // user's final choice so a subsequent fit/fullscreen round-trip
+            // restores to this. A fit, fill or fullscreen that landed after the
+            // release keeps the size it hands back, and so does a commit that
+            // answers an older configure than the last; an owed recenter does
+            // not stop this, the size is still the user's.
             if !self.stage.is_fit(window)
                 && !self.stage.is_fill(window)
                 && !self.stage.is_fullscreen(window)
+                && crate::state::answered_configured_size(window)
             {
                 self.stage.set_restore_size(window, current_geo.size);
             }

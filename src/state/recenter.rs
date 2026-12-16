@@ -34,9 +34,16 @@ pub(crate) enum Settle {
 impl DriftWm {
     /// The user moved `element`, which already stands where it went: its fill
     /// ends there, a recenter it owes is re-aimed as `settle` says instead of
-    /// pulling it back, and, unless a move grab is live (its unset does both
-    /// once), its cached snap rect and the session follow.
+    /// pulling it back, and its cached snap rect and the session follow.
     pub(crate) fn user_moved(&mut self, element: &StageWindow, settle: Settle) {
+        self.end_fill_and_reaim(element, settle);
+        self.cache_moved_snap_rect(element);
+        self.session_store_mark_dirty();
+    }
+
+    /// [`Self::user_moved`] without the cached snap rect and the session, for
+    /// each step of a drag: its grab writes those once, when it ends.
+    pub(crate) fn end_fill_and_reaim(&mut self, element: &StageWindow, settle: Settle) {
         self.stage.clear_fill(element);
         let target_center = match settle {
             Settle::Corner => None,
@@ -53,10 +60,6 @@ impl DriftWm {
             && let Some(owed) = self.pending_recenter.get_mut(&surface.id())
         {
             owed.target_center = target_center;
-        }
-        if self.interactive_move.is_empty() {
-            self.cache_moved_snap_rect(element);
-            self.session_store_mark_dirty();
         }
     }
 

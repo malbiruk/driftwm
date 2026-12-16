@@ -98,8 +98,8 @@ impl DriftWm {
     }
 
     /// Move `element` from `from` toward `to`, as far as the fence lets it, and
-    /// return where it went. The user moved it, and a recenter it owes goes,
-    /// once the cached snap rect has read the size that recenter configured.
+    /// return where it went. The user moved it, so a recenter it owes keeps the
+    /// corner it went to.
     pub(crate) fn keyboard_move_element(
         &mut self,
         element: &StageWindow,
@@ -111,7 +111,6 @@ impl DriftWm {
         self.map_window(element.clone(), to, false);
         self.animate_element_move_from(element, from, None);
         self.user_moved(element, super::Settle::Corner);
-        self.drop_owed_recenter(element);
         to
     }
 

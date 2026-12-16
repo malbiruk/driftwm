@@ -14,7 +14,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::decorations::DecorationHit;
 use crate::input::DecoTarget;
-use crate::ipc::protocol::Request;
+use crate::ipc::protocol::{Request, WindowSelector};
 use crate::state::StageWindow;
 
 use super::client::ClientId;
@@ -151,6 +151,12 @@ fn mouse() -> FakeDevice {
 }
 
 fn title_bar_drag(f: &mut Fixture, a: &Window, by: Point<f64, Logical>) {
+    hold_title_bar_drag(f, a, by);
+    release(f, &mouse(), BTN_LEFT);
+}
+
+/// Press `a`'s title bar and drag it `by`, without letting go.
+fn hold_title_bar_drag(f: &mut Fixture, a: &Window, by: Point<f64, Logical>) {
     give_ssd(f, a);
     let p = window_position(f, a);
     let bar = pt(f64::from(p.x) + 300.0, f64::from(p.y) - 6.0);
@@ -164,7 +170,6 @@ fn title_bar_drag(f: &mut Fixture, a: &Window, by: Point<f64, Logical>) {
     pointer_to(f, &mouse(), bar);
     press(f, &mouse(), BTN_LEFT);
     pointer_to(f, &mouse(), bar + by);
-    release(f, &mouse(), BTN_LEFT);
 }
 
 fn send_right(f: &mut Fixture, _: &Window) {
@@ -285,6 +290,85 @@ fn a_nudge_before_the_client_answers_a_grow_beside_a_snapped_neighbour_does_not_
     adopt(&mut f, id, &surface);
 
     assert_eq!((pos(&mut f, &a), drawn(&a)), (nudged, grown));
+}
+
+/// Commit `size` without acking anything.
+fn commit_at(f: &mut Fixture, id: ClientId, surface: &Surface, size: (i32, i32)) {
+    let window = f.client(id).window(surface);
+    window.set_size(size.0 as u16, size.1 as u16);
+    window.attach_new_buffer();
+    window.commit();
+    f.double_roundtrip(id);
+    tick_until_settled(f);
+}
+
+/// `toggle` on and answered, then off and not answered, beside a snapped
+/// neighbour; a nudge down; then a client that acks the way off but commits
+/// once more at the covering size before the size it was asked for.
+fn nudge_down_and_answer_one_frame_late(f: &mut Fixture, id: ClientId, toggle: Action) {
+    let beside = (START.0 + ORIGINAL.0 + 12, START.1);
+    let (a, surface) = scene(f, id, &[("b", beside, (400, 600))]);
+    f.state().execute_action(&toggle);
+    f.double_roundtrip(id);
+    adopt(f, id, &surface);
+    let covering = drawn(&a);
+    assert_ne!(covering, ORIGINAL, "precondition: it covers more");
+    f.state().execute_action(&toggle);
+    assert_eq!(
+        last_configured(f, id, &surface),
+        ORIGINAL,
+        "precondition: the way off asked for the size from before"
+    );
+    let before = pos(f, &a);
+    f.state()
+        .execute_action(&Action::NudgeWindow(Direction::Down));
+    let nudged = pos(f, &a);
+    assert_ne!(nudged, before, "precondition: the nudge moved it");
+
+    ack_with_size(f, id, &surface, (covering.0 as u16, covering.1 as u16));
+    assert_eq!(pos(f, &a), nudged, "after the frame at the covering size");
+    commit_at(f, id, &surface, ORIGINAL);
+
+    assert_eq!((pos(f, &a), drawn(&a)), (nudged, ORIGINAL));
+}
+
+#[test]
+fn a_nudge_before_the_client_answers_an_unfill_keeps_the_corner_through_a_late_frame() {
+    let (mut f, id) = fixture();
+    nudge_down_and_answer_one_frame_late(&mut f, id, Action::FillWindow);
+}
+
+#[test]
+fn a_nudge_before_the_client_answers_an_unfit_keeps_the_corner_through_a_late_frame() {
+    let (mut f, id) = fixture();
+    nudge_down_and_answer_one_frame_late(&mut f, id, Action::FitWindow);
+}
+
+#[test]
+fn an_ipc_move_of_another_window_during_a_drag_caches_its_snap_rect() {
+    let (mut f, id) = fixture();
+    let (a, _) = scene(&mut f, id, &[("b", (100, 100), (400, 300))]);
+    let b = window_by_app_id(&mut f, "b").unwrap();
+    f.state()
+        .refresh_stable_snap_rect(&StageWindow::Client(b.clone()));
+    hold_title_bar_drag(&mut f, &a, pt(60.0, 40.0));
+    assert!(
+        !f.state().interactive_move.is_empty(),
+        "precondition: the drag is live"
+    );
+
+    let reply = crate::ipc::dispatch(
+        Request::Move {
+            window: Some(WindowSelector::AppId("b".into())),
+            to: Some((2500, -1700)),
+        },
+        f.state(),
+    );
+    assert!(reply.is_ok(), "precondition: the move was accepted");
+    assert_ne!(pos(&mut f, &b), (100, 100), "precondition: it moved");
+
+    assert_eq!(cached(&mut f, &b), live(&mut f, &b));
+    release(&mut f, &mouse(), BTN_LEFT);
 }
 
 #[test]
