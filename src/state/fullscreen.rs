@@ -429,9 +429,8 @@ impl DriftWm {
 
         // Restore the window's position; the camera and zoom follow below.
         let bar = self.window_ssd_bar(&entry.window) as f64;
-        // A filled window's record describes it at one position, so it keeps its
-        // corner: a centre re-derived from a smaller committed size would shift
-        // it, and the shifted window loses its fill view.
+        // A filled window keeps its corner: a centre re-derived from a smaller
+        // committed size would shift it and lose the fill view.
         let target_center = (!self.stage.is_fill(&entry.window))
             .then(|| super::visual_frame_center(entry.saved_location, entry.saved_size, bar));
         self.establish_exit_placement(

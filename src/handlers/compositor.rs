@@ -392,8 +392,7 @@ impl CompositorHandler for DriftWm {
 
                 // Re-center after unfit once the client has actually shrunk
                 // from fit-era geometry — firing earlier would re-center
-                // around the big fit size and land off-screen. An unfill keeps
-                // its corner instead, whatever size the client commits.
+                // around the big fit size and land off-screen.
                 if let Some(&PendingRecenter { pre_exit_size, .. }) =
                     self.pending_recenter.get(&root.id())
                 {

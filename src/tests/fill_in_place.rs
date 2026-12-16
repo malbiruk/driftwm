@@ -217,6 +217,7 @@ fn an_in_place_fill_sends_nothing_moves_nothing_and_animates_nothing() {
     press(&mut f);
     f.double_roundtrip(id);
 
+    assert!(is_fill(&mut f, &a), "precondition: the fill marked it");
     assert_eq!(
         (
             configure_count(&mut f, id, &surface),

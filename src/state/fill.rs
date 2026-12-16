@@ -207,11 +207,10 @@ impl DriftWm {
         let Some(saved_pos) = self.stage.position_of(window) else {
             return;
         };
-        // A window filling in place has nothing to come back to but the rect it
-        // has. So does a filled one: it reaches here through the toggle only with
-        // nothing to undo, its restore size can predate the rect it was marked at,
-        // and pinning moves a window without touching its fill, so the current rect
-        // is read, not the record's.
+        // The rect to come back to is the one the window has. A filled window
+        // gets here only with nothing to undo (`toggle_fill_window`): its
+        // restore size and record can predate that rect (an unpin moves a window
+        // and keeps its fill).
         let (saved_pos, saved_size) = if in_place || self.stage.is_fill(window) {
             (saved_pos, super::configured_window_size(window))
         } else {
@@ -274,10 +273,9 @@ impl DriftWm {
         // settled" (a perpetual reflow scan once something clears the fill
         // state, and a reflow translation if the fill kept an unresolvable
         // overlap), and skews the spatial-focus queries built on this cache.
-        // In place nothing moved and the cached rect stays right, unless a
-        // dropped settle would have refreshed it: after an unfill it still holds
-        // the grown rect. The configured size can differ from the drawn one, so
-        // it is not cached unconditionally.
+        // In place nothing moved, so the cached rect stays right, unless the
+        // settle dropped above would have refreshed it (after an unfill it
+        // still holds the larger rect).
         if !in_place || settling {
             self.stable_snap_rects.insert(wl_surface.id(), frame);
         }
@@ -314,17 +312,18 @@ impl DriftWm {
     }
 
     pub fn toggle_fill_window(&mut self, window: &Window) {
-        if self.unfill_changes_anything(window) {
+        if self.fill_changed_rect(window) {
             self.unfill_window(window);
         } else {
             self.fill_window(window);
         }
     }
 
-    /// Whether an unfill would move or resize the window. The configured size,
-    /// not the drawn one: a second press before the client answers the fill must
-    /// still unfill, and a terminal's drawn size never equals it.
-    fn unfill_changes_anything(&self, window: &Window) -> bool {
+    /// Whether the fill gave `window` another rect than it had, so that there is
+    /// something to undo. The configured size, not the drawn one: a second press
+    /// before the client answers the fill must still unfill, and a terminal's
+    /// drawn size never equals it.
+    fn fill_changed_rect(&self, window: &Window) -> bool {
         self.stage.fill_saved(window).is_some_and(|saved| {
             saved.pre_fill_position != saved.filled_at
                 || saved.pre_fill_size != super::configured_window_size(window)
@@ -359,11 +358,11 @@ impl DriftWm {
 
         // The stored framing describes the window where the fill left it. Every
         // ordinary move clears fill outright and a neighbour's push carries
-        // `filled_at` along, but the fullscreen restore floor relocates a
-        // still-filled window — restoring that camera would then aim at canvas
-        // the window has vacated. Position only: a client that resizes itself
-        // keeps its fill view, since the restored camera still frames the same
-        // canvas region.
+        // `filled_at` along, but a couple of paths (the fullscreen restore
+        // floor, an unpin) relocate a still-filled window — restoring that
+        // camera would then aim at canvas the window has vacated. Position
+        // only: a client that resizes itself keeps its fill view, since the
+        // restored camera still frames the same canvas region.
         if self.stage.position_of(window) != Some(saved.filled_at) {
             return None;
         }

@@ -2,8 +2,7 @@
 //! acked: registering it, discarding it, and re-aiming it.
 //!
 //! The exit registers a `pending_recenter` so the client's next
-//! differently-sized commit lands the window on its pre-exit visual center, or
-//! for an unfill keeps its corner where the exit put it.
+//! differently-sized commit lands the window on its pre-exit visual center.
 //! Anything that establishes a new placement in the meantime has to discard
 //! that promise, or it fires later and undoes the placement — unless the new
 //! placement is itself expressed as a center, which can be re-aimed instead,
@@ -132,9 +131,8 @@ impl DriftWm {
     /// derived from `map_loc`: `unfit_window` maps to a location already
     /// truncated out of its center by `frame_loc_for_center`, and re-deriving
     /// would shift its center by up to a pixel per axis. `None` keeps the
-    /// window's corner at `map_loc` whatever size the client commits: an unfill
-    /// restores a corner, and a client that rounds its size would otherwise be
-    /// moved by half the rounding.
+    /// window's corner whatever size the client commits: a fill is tied to a
+    /// corner, and a re-derived center would move a client that rounds its size.
     ///
     /// `refresh_snap_rect` is true for the fit and fill exits, whose entries
     /// cached a fit/fill rect that this exit invalidates, and false for the
