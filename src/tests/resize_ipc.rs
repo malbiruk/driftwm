@@ -14,7 +14,7 @@ use super::real::TempDir;
 use super::{
     Fixture, PositionOfI32, ack_but_keep_size, adopt_last_configure, canvas_loc,
     client_sees_maximized, config, configure_count, end_grab, install_client_resize_grab,
-    last_configured, map_window, map_window_with_limits, seed_fit_and_fill, server_surface,
+    last_configured, map_window, map_window_with_limits, seed_fill, seed_fit, server_surface,
     window_by_app_id, window_position,
 };
 use crate::ipc::dispatch;
@@ -452,22 +452,24 @@ fn a_fullscreen_window_is_refused() {
 
 #[test]
 fn a_set_clears_fit_and_fill_membership() {
-    let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    let id = f.add_client();
-    let surface = map_window(&mut f, id, "term", (400, 300));
-    let window = window_by_app_id(&mut f, "term").unwrap();
-    seed_fit_and_fill(&mut f, &window);
+    for seed in [seed_fit, seed_fill] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let surface = map_window(&mut f, id, "term", (400, 300));
+        let window = window_by_app_id(&mut f, "term").unwrap();
+        seed(&mut f, &window);
 
-    resize(&mut f, None, Some((600, 500))).unwrap();
+        resize(&mut f, None, Some((600, 500))).unwrap();
 
-    assert_eq!(f.state().stage.fit_saved(&window), None);
-    assert!(!f.state().stage.is_fill(&window));
-    f.double_roundtrip(id);
-    assert!(
-        !client_sees_maximized(&mut f, id, &surface),
-        "the fit clear was mirrored to the client, or its restore button is dead"
-    );
+        assert_eq!(f.state().stage.fit_saved(&window), None);
+        assert!(!f.state().stage.is_fill(&window));
+        f.double_roundtrip(id);
+        assert!(
+            !client_sees_maximized(&mut f, id, &surface),
+            "the fit clear was mirrored to the client, or its restore button is dead"
+        );
+    }
 }
 
 /// A resize is the window's new placement, so it drops the recenter a fullscreen

@@ -26,7 +26,7 @@ use crate::state::StageWindow;
 use super::real::TempDir;
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, assert_resize_entered, canvas_loc,
-    client_sees_maximized, config, fit_and_frame, map_window, seed_fit_and_fill, server_surface,
+    client_sees_maximized, config, fit_and_frame, map_window, seed_fill, seed_fit, server_surface,
     window_by_app_id,
 };
 
@@ -981,7 +981,7 @@ fn gesture_resizes_arm_the_relaunch_adoption_guard() {
 /// so the gesture helper above can't reach it.
 #[test]
 fn touch_resize_entry_establishes_the_whole_resize_invariant() {
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::new();
         let out = f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -993,8 +993,8 @@ fn touch_resize_entry_establishes_the_whole_resize_invariant() {
             canvas_loc(INITIAL),
             true,
         );
-        // Both memberships set, so clearing either is observable.
-        seed_fit_and_fill(&mut f, &window);
+        // Each membership in turn, so clearing either is observable.
+        seed(&mut f, &window);
 
         assert!(start_touch_gesture_resize(&mut f, grab_point(), out));
 
@@ -1008,7 +1008,7 @@ fn touch_resize_entry_establishes_the_whole_resize_invariant() {
         lift_finger(&mut f);
     }
 
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::with_config(config(
             r#"
 [[window_rules]]
@@ -1024,7 +1024,7 @@ size = [400, 300]
         let window = window_by_app_id(&mut f, "pin").unwrap();
         let site = f.state().stage.pin_of(&window).unwrap().screen_pos;
         let element = StageWindow::Client(window.clone());
-        seed_fit_and_fill(&mut f, &window);
+        seed(&mut f, &window);
 
         let start = TouchGrabStartData {
             focus: None,
@@ -1061,28 +1061,30 @@ size = [400, 300]
 /// this arm's `initial_screen_pos` is `None` by construction.
 #[test]
 fn swipe_resize_entry_establishes_the_whole_resize_invariant() {
-    let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    origin_view(&mut f);
-    let id = f.add_client();
-    map_window(&mut f, id, "c", (400, 300));
-    let window = window_by_app_id(&mut f, "c").unwrap();
-    f.state().map_window(
-        StageWindow::Client(window.clone()),
-        canvas_loc(INITIAL),
-        true,
-    );
-    // Both memberships set, so clearing either is observable.
-    seed_fit_and_fill(&mut f, &window);
+    for seed in [seed_fit, seed_fill] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        origin_view(&mut f);
+        let id = f.add_client();
+        map_window(&mut f, id, "c", (400, 300));
+        let window = window_by_app_id(&mut f, "c").unwrap();
+        f.state().map_window(
+            StageWindow::Client(window.clone()),
+            canvas_loc(INITIAL),
+            true,
+        );
+        // Each membership in turn, so clearing either is observable.
+        seed(&mut f, &window);
 
-    assert!(f.state().try_start_gesture_resize(grab_point(), false));
+        assert!(f.state().try_start_gesture_resize(grab_point(), false));
 
-    assert_resize_entered(
-        &mut f,
-        &window,
-        xdg_toplevel::ResizeEdge::Right,
-        initial_size(),
-        None,
-    );
-    end_swipe(&mut f);
+        assert_resize_entered(
+            &mut f,
+            &window,
+            xdg_toplevel::ResizeEdge::Right,
+            initial_size(),
+            None,
+        );
+        end_swipe(&mut f);
+    }
 }

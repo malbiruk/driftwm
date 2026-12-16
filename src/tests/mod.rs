@@ -690,23 +690,29 @@ fn fit_and_frame(
     ))
 }
 
-/// Put `window` into the fit and fill membership a resize entry has to clear,
-/// plus the client-visible `Maximized` a fit sets — directly, without the camera
-/// move and reposition a real fit action makes, which would shift the very
-/// anchors [`assert_resize_entered`] checks.
-///
-/// The seeded state violates the fit/fill exclusivity `window_inventory`
-/// debug-asserts, so a test must not read the inventory (a `state` IPC request
-/// or `window_inventory()`) between seeding and the clearing entry point.
-fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
+/// Put `window` into the fit membership a resize entry has to clear, plus the
+/// client-visible `Maximized` a fit sets — directly, without the camera move and
+/// reposition a real fit action makes, which would shift the very anchors
+/// [`assert_resize_entered`] checks.
+fn seed_fit(f: &mut Fixture, window: &Window) {
+    use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+
+    let size = window.geometry().size;
+    f.state().stage.set_fit(window, size);
+    window
+        .toplevel()
+        .expect("toplevel")
+        .with_pending_state(|s| s.states.set(xdg_toplevel::State::Maximized));
+}
+
+/// [`seed_fit`] for the fill membership, which sets no `Maximized`.
+fn seed_fill(f: &mut Fixture, window: &Window) {
     use driftwm::canvas::CanvasLoc;
     use driftwm::layout::snap::SnapRect;
     use driftwm::stage::FillSaved;
-    use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
     let loc = f.state().stage.position_of_i32(window).expect("staged");
     let size = window.geometry().size;
-    f.state().stage.set_fit(window, size);
     // The viewport rect and its output only matter to the fill-view restore,
     // which no resize entry point reads — a non-degenerate stand-in, with the
     // window seeded where it already is.
@@ -727,10 +733,6 @@ fn seed_fit_and_fill(f: &mut Fixture, window: &Window) {
             filled_at: CanvasLoc::from((loc.x, loc.y)),
         },
     );
-    window
-        .toplevel()
-        .expect("toplevel")
-        .with_pending_state(|s| s.states.set(xdg_toplevel::State::Maximized));
 }
 
 /// A rect's edges, left/top/right/bottom, compared by bits: plain `==` takes

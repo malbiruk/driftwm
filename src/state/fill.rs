@@ -217,9 +217,9 @@ impl DriftWm {
             // Use the tracked restore size rather than window.geometry().size — for
             // Chromium the latter shrinks on each round-trip (see fit_window). On a
             // window this fill is taking out of fit, the pre-fit size is the only one
-            // worth coming back to, and it has to be read before the clear below —
-            // a fit window that never carried a restore size would otherwise record
-            // the fit size as the rect an unfill restores.
+            // worth coming back to, and it has to be read before `set_fill` below
+            // ends the fit — a fit window that never carried a restore size would
+            // otherwise record the fit size as the rect an unfill restores.
             let pre_fit = self.stage.fit_saved(window);
             let saved_size = pre_fit
                 .map(|saved| saved.size)
@@ -266,10 +266,6 @@ impl DriftWm {
         // Whatever ends the fill without undoing it (a move) leaves the window
         // this size; an unfill or a fit puts the pre-fill one back.
         self.stage.set_restore_size(window, new_size);
-        // The fill above inherited the pre-fit size as its own restore point and
-        // the window no longer occupies the fit rect, so fit membership would
-        // only claim a rect nothing holds — and hand the same size back twice.
-        self.stage.clear_fit(window);
         // Cache the filled rect directly: `geometry().size` is still pre-ack, so
         // `refresh_stable_snap_rect` would cache stale dimensions. Unlike plain
         // fit, the filled rect is the window's new in-place identity — leaving

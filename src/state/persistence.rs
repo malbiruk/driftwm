@@ -188,9 +188,6 @@ impl DriftWm {
     fn window_mode(&self, window: &StageWindow) -> WindowMode {
         let fit = self.stage.is_fit(window);
         let fill = self.stage.is_fill(window);
-        // fit_window clears fill and fill_window clears fit, so a window is
-        // never both.
-        debug_assert!(!(fit && fill), "window is both fit and fill");
         if fit {
             WindowMode::Fit
         } else if fill {

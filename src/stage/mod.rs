@@ -119,28 +119,43 @@ pub struct FillSaved {
     pub filled_at: CanvasLoc,
 }
 
-struct Entry<W> {
-    window: W,
-    id: ElementId,
-    position: CanvasLoc,
-    /// `Some` while the window is fit to the viewport.
-    fit_saved: Option<FitSaved>,
-    /// Set while fit by a snapped fit, which pushed its cluster.
-    fit_push: Option<FitPush>,
+/// What a window goes back to, and what covers its own rect meanwhile.
+#[derive(Default)]
+struct Placement {
     /// The size fit/fullscreen restore to. Tracked separately from live
     /// geometry because some clients (Chromium) shrink their reported
     /// geometry after each sized configure. A fill sets it to the size it
     /// gave, an unfill or a fit back to the pre-fill one, so a move that ends
     /// a fill leaves the filled size as the window's own.
     restore_size: Option<Size<i32, Logical>>,
-    /// `Some` while the window is filled. Unlike fit, fill restores position
-    /// too — a filled window grows in place rather than centering, so the exact
-    /// origin must round-trip.
-    fill_saved: Option<FillSaved>,
     /// The size the client drew at its last fit, fill or fullscreen entry out
     /// of its own rect: an exit it answers with this size keeps the corner the
     /// exit mapped it to. `None` when unknown.
     drawn_size: Option<Size<i32, Logical>>,
+    layer: Layer,
+}
+
+/// One at a time: a fit or a fill moves the window off the rect the other's
+/// record describes.
+#[derive(Default)]
+enum Layer {
+    #[default]
+    None,
+    /// `push` is set by a snapped fit, which pushed its cluster.
+    Fit {
+        saved: FitSaved,
+        push: Option<FitPush>,
+    },
+    /// Unlike fit, fill restores position too — a filled window grows in
+    /// place rather than centering, so the exact origin must round-trip.
+    Fill(FillSaved),
+}
+
+struct Entry<W> {
+    window: W,
+    id: ElementId,
+    position: CanvasLoc,
+    placement: Placement,
     /// `Some` while the window is pinned to an output's screen space.
     pinned: Option<PinnedSite>,
 }
@@ -224,11 +239,7 @@ impl<W: StageElement> Stage<W> {
                 window,
                 id,
                 position,
-                fit_saved: None,
-                fit_push: None,
-                restore_size: None,
-                fill_saved: None,
-                drawn_size: None,
+                placement: Placement::default(),
                 pinned: None,
             });
         }
@@ -254,6 +265,22 @@ impl<W: StageElement> Stage<W> {
         if let Some(e) = self.entries.iter_mut().find(|e| &e.window == old) {
             e.window = new;
         }
+    }
+
+    /// Swap `window` for the stand-in taking its place at `position`, in the
+    /// same z-order slot and with the same `ElementId`. A stand-in has no
+    /// focus-history standing, placement or pin.
+    pub fn convert<Q>(&mut self, window: &Q, stand_in: W, position: impl Into<CanvasLoc>)
+    where
+        W: PartialEq<Q>,
+    {
+        self.drop_from_focus_history(window);
+        if let Some(e) = self.entry_mut(window) {
+            e.position = position.into();
+            e.placement = Placement::default();
+            e.pinned = None;
+        }
+        self.replace(window, stand_in);
     }
 
     /// Move an already-mapped window to the top of the z-order. No-op for
@@ -556,14 +583,24 @@ impl<W: StageElement> Stage<W> {
             .map(|(name, _)| name.as_str())
     }
 
-    /// Mark `window` fit, saving what the eventual unfit hands back.
+    fn layer<Q>(&self, window: &Q) -> Option<&Layer>
+    where
+        W: PartialEq<Q>,
+    {
+        self.entry(window).map(|e| &e.placement.layer)
+    }
+
+    /// Mark `window` fit, saving what the eventual unfit hands back. A fill it
+    /// had ends.
     pub fn set_fit<Q>(&mut self, window: &Q, saved: impl Into<FitSaved>)
     where
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.fit_saved = Some(saved.into());
-            e.fit_push = None;
+            e.placement.layer = Layer::Fit {
+                saved: saved.into(),
+                push: None,
+            };
         }
     }
 
@@ -573,8 +610,10 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        if let Some(e) = self.entry_mut(window).filter(|e| e.fit_saved.is_some()) {
-            e.fit_push = Some(push);
+        if let Some(Layer::Fit { push: slot, .. }) =
+            self.entry_mut(window).map(|e| &mut e.placement.layer)
+        {
+            *slot = Some(push);
         }
     }
 
@@ -582,21 +621,27 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.fit_push)
+        match self.layer(window) {
+            Some(Layer::Fit { push, .. }) => *push,
+            _ => None,
+        }
     }
 
     pub fn is_fit<Q>(&self, window: &Q) -> bool
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).is_some_and(|e| e.fit_saved.is_some())
+        matches!(self.layer(window), Some(Layer::Fit { .. }))
     }
 
     pub fn fit_saved<Q>(&self, window: &Q) -> Option<FitSaved>
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.fit_saved)
+        match self.layer(window) {
+            Some(Layer::Fit { saved, .. }) => Some(*saved),
+            _ => None,
+        }
     }
 
     /// Forget what would bring `window` back to an earlier place: how far a fit
@@ -609,8 +654,8 @@ impl<W: StageElement> Stage<W> {
         let Some(e) = self.entry_mut(window) else {
             return;
         };
-        e.drawn_size = None;
-        if let Some(saved) = e.fit_saved.as_mut() {
+        e.placement.drawn_size = None;
+        if let Layer::Fit { saved, .. } = &mut e.placement.layer {
             saved.shift = Point::default();
         }
     }
@@ -620,9 +665,12 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        let e = self.entry_mut(window)?;
-        e.fit_push = None;
-        e.fit_saved.take()
+        let layer = &mut self.entry_mut(window)?.placement.layer;
+        let Layer::Fit { saved, .. } = *layer else {
+            return None;
+        };
+        *layer = Layer::None;
+        Some(saved)
     }
 
     /// [`Self::take_fit_saved`]'s size alone, for the tests of the record's
@@ -639,21 +687,19 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        if let Some(e) = self.entry_mut(window) {
-            e.fit_saved = None;
-            e.fit_push = None;
-        }
+        self.take_fit_saved(window);
     }
 
     /// Mark `window` filled, saving what an unfill and the view restore need
     /// (see [`FillSaved`]). Takes the struct so both locations arrive named —
-    /// positionally they are the same type and swapping them is silent.
+    /// positionally they are the same type and swapping them is silent. A fit
+    /// it had ends.
     pub fn set_fill<Q>(&mut self, window: &Q, saved: FillSaved)
     where
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.fill_saved = Some(saved);
+            e.placement.layer = Layer::Fill(saved);
         }
     }
 
@@ -661,7 +707,7 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).is_some_and(|e| e.fill_saved.is_some())
+        matches!(self.layer(window), Some(Layer::Fill(_)))
     }
 
     /// The saved fill state while `window` is filled — the read half of
@@ -670,7 +716,10 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.fill_saved.as_ref())
+        match self.layer(window) {
+            Some(Layer::Fill(saved)) => Some(saved),
+            _ => None,
+        }
     }
 
     /// Clear fill state, returning the saved pre-fill geometry (the unfill path).
@@ -678,16 +727,21 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry_mut(window).and_then(|e| e.fill_saved.take())
+        let layer = &mut self.entry_mut(window)?.placement.layer;
+        match std::mem::take(layer) {
+            Layer::Fill(saved) => Some(saved),
+            other => {
+                *layer = other;
+                None
+            }
+        }
     }
 
     pub fn clear_fill<Q>(&mut self, window: &Q)
     where
         W: PartialEq<Q>,
     {
-        if let Some(e) = self.entry_mut(window) {
-            e.fill_saved = None;
-        }
+        self.take_fill_saved(window);
     }
 
     /// Move `window`'s fit push and fill records by `by` when a neighbour's
@@ -705,14 +759,19 @@ impl<W: StageElement> Stage<W> {
             y_low: r.y_low + by.y,
             y_high: r.y_high + by.y,
         };
-        if let Some(push) = &mut e.fit_push {
-            push.fitted = shift(&push.fitted);
-            push.home = shift(&push.home);
-        }
-        if let Some(fill) = &mut e.fill_saved {
-            fill.pre_fill_position = fill.pre_fill_position.moved_by(by);
-            fill.filled_at = fill.filled_at.moved_by(by);
-            fill.viewport_bounds = shift(&fill.viewport_bounds);
+        match &mut e.placement.layer {
+            Layer::Fit {
+                push: Some(push), ..
+            } => {
+                push.fitted = shift(&push.fitted);
+                push.home = shift(&push.home);
+            }
+            Layer::Fill(fill) => {
+                fill.pre_fill_position = fill.pre_fill_position.moved_by(by);
+                fill.filled_at = fill.filled_at.moved_by(by);
+                fill.viewport_bounds = shift(&fill.viewport_bounds);
+            }
+            _ => {}
         }
     }
 
@@ -720,7 +779,7 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.restore_size)
+        self.entry(window).and_then(|e| e.placement.restore_size)
     }
 
     pub fn set_restore_size<Q>(&mut self, window: &Q, size: Size<i32, Logical>)
@@ -728,16 +787,7 @@ impl<W: StageElement> Stage<W> {
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.restore_size = Some(size);
-        }
-    }
-
-    pub fn clear_restore_size<Q>(&mut self, window: &Q)
-    where
-        W: PartialEq<Q>,
-    {
-        if let Some(e) = self.entry_mut(window) {
-            e.restore_size = None;
+            e.placement.restore_size = Some(size);
         }
     }
 
@@ -745,7 +795,7 @@ impl<W: StageElement> Stage<W> {
     where
         W: PartialEq<Q>,
     {
-        self.entry(window).and_then(|e| e.drawn_size)
+        self.entry(window).and_then(|e| e.placement.drawn_size)
     }
 
     pub fn set_drawn_size<Q>(&mut self, window: &Q, size: Option<Size<i32, Logical>>)
@@ -753,7 +803,7 @@ impl<W: StageElement> Stage<W> {
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window) {
-            e.drawn_size = size;
+            e.placement.drawn_size = size;
         }
     }
 
@@ -774,9 +824,9 @@ impl<W: StageElement> Stage<W> {
         W: PartialEq<Q>,
     {
         if let Some(e) = self.entry_mut(window)
-            && e.restore_size.is_none()
+            && e.placement.restore_size.is_none()
         {
-            e.restore_size = Some(size);
+            e.placement.restore_size = Some(size);
         }
     }
 
@@ -888,13 +938,13 @@ impl<W: StageElement> Stage<W> {
         }
 
         for e in &self.entries {
-            if let Some(FitSaved { size: saved, .. }) = e.fit_saved {
+            if let Layer::Fit { saved, .. } = &e.placement.layer {
                 assert!(
-                    saved.w > 0 && saved.h > 0,
+                    saved.size.w > 0 && saved.size.h > 0,
                     "fit window has empty saved size"
                 );
             }
-            if let Some(saved) = &e.fill_saved {
+            if let Layer::Fill(saved) = &e.placement.layer {
                 assert!(
                     saved.pre_fill_size.w > 0 && saved.pre_fill_size.h > 0,
                     "fill window has empty saved size"

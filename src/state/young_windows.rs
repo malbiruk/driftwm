@@ -243,16 +243,9 @@ impl DriftWm {
         // The adoption's fade holds this same stand-in, which would draw it
         // twice.
         self.standin_fades.retain(|fade| fade.suspended.id != sid);
-        self.stage.drop_from_focus_history(window);
         self.release_fit_push(window);
-        self.stage.clear_fit(window);
-        self.stage.clear_restore_size(window);
-        self.stage.set_drawn_size(window, None);
-        self.stage.clear_fill(window);
-        self.stage.take_pin(window);
-        self.stage.set_position(window, slot.pos);
         self.stage
-            .replace(window, StageWindow::Suspended(slot.standin));
+            .convert(window, StageWindow::Suspended(slot.standin), slot.pos);
         self.raise_covered_front_windows();
         self.repend_relaunch(sid, slot.place);
         if was_focused {

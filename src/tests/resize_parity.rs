@@ -38,8 +38,8 @@ use crate::state::{ClusterResizeSnapshot, FocusTarget, StageWindow};
 use super::{
     FillRecord, Fixture, PositionOfI32, adopt_last_configure, assert_resize_entered,
     client_sees_maximized, config, fit_and_frame, install_client_resize_grab, map_window,
-    park_view, seed_fit_and_fill, server_surface, tick_until_settled, to_canvas, window_by_app_id,
-    window_position,
+    park_view, seed_fill, seed_fit, server_surface, tick_until_settled, to_canvas,
+    window_by_app_id, window_position,
 };
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
@@ -1204,7 +1204,7 @@ size = [400, 300]
 /// site.
 #[test]
 fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -1213,8 +1213,8 @@ fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
         let window = window_by_app_id(&mut f, "c").unwrap();
         f.state()
             .map_window(StageWindow::Client(window.clone()), (400, 300), true);
-        // Both memberships set, so clearing either is observable.
-        seed_fit_and_fill(&mut f, &window);
+        // Each membership in turn, so clearing either is observable.
+        seed(&mut f, &window);
 
         let pointer = f.state().seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
@@ -1238,7 +1238,7 @@ fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
         release(&mut f);
     }
 
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::with_config(config_pinned());
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -1246,7 +1246,7 @@ fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
         map_window(&mut f, id, "pin", (400, 300));
         let window = window_by_app_id(&mut f, "pin").unwrap();
         let site = f.state().stage.pin_of(&window).unwrap().screen_pos;
-        seed_fit_and_fill(&mut f, &window);
+        seed(&mut f, &window);
 
         let pointer = f.state().seat.get_pointer().unwrap();
         let serial = SERIAL_COUNTER.next_serial();
@@ -1277,7 +1277,7 @@ fn pointer_resize_entry_establishes_the_whole_resize_invariant() {
 /// ends up writing is worth pinning independently.
 #[test]
 fn client_resize_request_establishes_the_whole_resize_invariant() {
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -1286,8 +1286,8 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
         let window = window_by_app_id(&mut f, "c").unwrap();
         f.state()
             .map_window(StageWindow::Client(window.clone()), (400, 300), true);
-        // Both memberships set, so clearing either is observable.
-        seed_fit_and_fill(&mut f, &window);
+        // Each membership in turn, so clearing either is observable.
+        seed(&mut f, &window);
 
         press_over(&mut f, &window, pt(790.0, 450.0));
         f.client(id).window(&csurface).resize(
@@ -1306,7 +1306,7 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
         release(&mut f);
     }
 
-    {
+    for seed in [seed_fit, seed_fill] {
         let mut f = Fixture::with_config(config_pinned());
         f.add_output(1, (1920, 1080));
         origin_view(&mut f);
@@ -1314,7 +1314,7 @@ fn client_resize_request_establishes_the_whole_resize_invariant() {
         let csurface = map_window(&mut f, id, "pin", (400, 300));
         let window = window_by_app_id(&mut f, "pin").unwrap();
         let site = f.state().stage.pin_of(&window).unwrap().screen_pos;
-        seed_fit_and_fill(&mut f, &window);
+        seed(&mut f, &window);
 
         press_over(
             &mut f,

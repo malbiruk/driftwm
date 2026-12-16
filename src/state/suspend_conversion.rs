@@ -514,20 +514,10 @@ impl DriftWm {
         *suspended.relaunch_command.borrow_mut() = RelaunchCommand::get(window);
         let new_element = StageWindow::Suspended(suspended);
 
-        // Cleanup checklist: drop the dead client from focus history, clear the
-        // per-entry fit / restore / pin state (a stand-in has none), and seat
-        // the stand-in at the recorded position. The surface-keyed decoration /
-        // border / shadow / stable-rect / pending entries are purged by the
-        // following `cleanup_surface_state`; suspended chrome renders lazily
-        // under the `Suspended` key.
-        self.stage.drop_from_focus_history(window);
-        self.stage.clear_fit(window);
-        self.stage.clear_restore_size(window);
-        self.stage.set_drawn_size(window, None);
-        self.stage.clear_fill(window);
-        self.stage.take_pin(window);
-        self.stage.set_position(window, body.loc);
-        self.stage.replace(window, new_element);
+        // The surface-keyed decoration / border / shadow / stable-rect /
+        // pending entries are purged by the following `cleanup_surface_state`;
+        // suspended chrome renders lazily under the `Suspended` key.
+        self.stage.convert(window, new_element, body.loc);
 
         if was_focused {
             let serial = SERIAL_COUNTER.next_serial();
