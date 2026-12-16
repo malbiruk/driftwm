@@ -2207,3 +2207,512 @@ mod harness {
         }
     }
 }
+
+/// The placement record against a model of what each window hands back: a fit,
+/// fill or fullscreen undone gives back the position and size it found, a
+/// neighbour's push carries the records and never a size, the own size moves
+/// only where a size is chosen, and a stand-in keeps none of it. The ops drive
+/// the stage the way the compositor's policy does; every size is even, so the
+/// centring halves land on whole pixels.
+mod placement {
+    use proptest::prelude::*;
+    use smithay::utils::{Logical, Point, Size};
+
+    use crate::canvas::CanvasLoc;
+    use crate::layout::snap::SnapRect;
+    use crate::stage::mock::TestWindow;
+    use crate::stage::{FillSaved, FitPush, FitSaved, Stage, StageElement};
+
+    const WINDOWS: usize = 3;
+    const FIT_SIZE: (i32, i32) = (1000, 800);
+    const FILL_AT: (i32, i32) = (-600, -400);
+    const FILL_SIZE: (i32, i32) = (1400, 900);
+    const FULLSCREEN_SIZE: (i32, i32) = (1920, 1080);
+    const VIEW: [f64; 4] = [-700.0, -500.0, 1300.0, 600.0];
+
+    type Delta = (i32, i32);
+    type Edges = [f64; 4];
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Capture(usize),
+        Fit { w: usize, shift: Delta, push: bool },
+        Unfit(usize),
+        ClearFit(usize),
+        Fill { w: usize, in_place: bool },
+        Unfill(usize),
+        Move { w: usize, by: Delta },
+        Resize { w: usize, size: Delta },
+        LateCommit { w: usize, size: Delta },
+        Push { w: usize, by: Delta },
+        Fullscreen(usize),
+        Convert(usize),
+        Adopt { w: usize, size: Delta },
+    }
+
+    fn op_strategy() -> impl Strategy<Value = Op> {
+        let w = 0..WINDOWS;
+        let delta = (-300..300i32, -300..300i32);
+        let size = (25..400i32, 25..400i32).prop_map(|(w, h)| (2 * w, 2 * h));
+        prop_oneof![
+            w.clone().prop_map(Op::Capture),
+            (w.clone(), delta.clone(), any::<bool>()).prop_map(|(w, shift, push)| Op::Fit {
+                w,
+                shift,
+                push
+            }),
+            w.clone().prop_map(Op::Unfit),
+            w.clone().prop_map(Op::ClearFit),
+            (w.clone(), any::<bool>()).prop_map(|(w, in_place)| Op::Fill { w, in_place }),
+            w.clone().prop_map(Op::Unfill),
+            (w.clone(), delta.clone()).prop_map(|(w, by)| Op::Move { w, by }),
+            (w.clone(), size.clone()).prop_map(|(w, size)| Op::Resize { w, size }),
+            (w.clone(), size.clone()).prop_map(|(w, size)| Op::LateCommit { w, size }),
+            (w.clone(), delta).prop_map(|(w, by)| Op::Push { w, by }),
+            w.clone().prop_map(Op::Fullscreen),
+            w.clone().prop_map(Op::Convert),
+            (w, size).prop_map(|(w, size)| Op::Adopt { w, size }),
+        ]
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Layer {
+        None,
+        /// `home` is where an unfit lands.
+        Fit {
+            home: CanvasLoc,
+            shift: Point<f64, Logical>,
+            push: Option<[Edges; 2]>,
+        },
+        Fill {
+            home: CanvasLoc,
+            filled_at: CanvasLoc,
+            filled_size: Size<i32, Logical>,
+            view: Edges,
+        },
+    }
+
+    struct Slot {
+        window: TestWindow,
+        stand_in: bool,
+        /// The size last asked of the client; the window's size is what it
+        /// committed.
+        configured: Size<i32, Logical>,
+        own: Option<Size<i32, Logical>>,
+        layer: Layer,
+        /// Where and at what size the window went fullscreen.
+        fullscreen: Option<(CanvasLoc, Size<i32, Logical>)>,
+    }
+
+    struct Sim {
+        stage: Stage<TestWindow>,
+        slots: Vec<Slot>,
+        next_label: u64,
+    }
+
+    fn size(s: Delta) -> Size<i32, Logical> {
+        Size::from(s)
+    }
+
+    fn moved(loc: CanvasLoc, x: f64, y: f64) -> CanvasLoc {
+        loc.moved_by(Point::from((x, y)))
+    }
+
+    /// `loc` shifted so a `from`-sized rect and a `to`-sized one share a centre.
+    fn recentred(loc: CanvasLoc, from: Size<i32, Logical>, to: Size<i32, Logical>) -> CanvasLoc {
+        moved(
+            loc,
+            f64::from((from.w - to.w) / 2),
+            f64::from((from.h - to.h) / 2),
+        )
+    }
+
+    fn edges_of(loc: CanvasLoc, size: Size<i32, Logical>) -> Edges {
+        let (x, y) = (loc.x(), loc.y());
+        [x, y, x + f64::from(size.w), y + f64::from(size.h)]
+    }
+
+    fn rect(e: Edges) -> SnapRect {
+        SnapRect {
+            x_low: e[0],
+            y_low: e[1],
+            x_high: e[2],
+            y_high: e[3],
+        }
+    }
+
+    fn edges(r: &SnapRect) -> Edges {
+        [r.x_low, r.y_low, r.x_high, r.y_high]
+    }
+
+    fn shifted(e: Edges, by: Delta) -> Edges {
+        let (x, y) = (f64::from(by.0), f64::from(by.1));
+        [e[0] + x, e[1] + y, e[2] + x, e[3] + y]
+    }
+
+    impl Sim {
+        fn new() -> Self {
+            let mut stage = Stage::new();
+            let slots = (0..WINDOWS)
+                .map(|i| {
+                    let window = TestWindow::new(i as u64);
+                    stage.map(window.clone(), (i as i32 * 500, 0));
+                    Slot {
+                        configured: window.size(),
+                        window,
+                        stand_in: false,
+                        own: None,
+                        layer: Layer::None,
+                        fullscreen: None,
+                    }
+                })
+                .collect();
+            Self {
+                stage,
+                slots,
+                next_label: WINDOWS as u64,
+            }
+        }
+
+        fn label(&mut self) -> u64 {
+            self.next_label += 1;
+            self.next_label
+        }
+
+        fn position(&self, i: usize) -> CanvasLoc {
+            self.stage.position_of(&self.slots[i].window).unwrap()
+        }
+
+        /// The client takes the size the compositor asked for.
+        fn configure(&mut self, i: usize, size: Size<i32, Logical>) {
+            self.slots[i].configured = size;
+            self.slots[i].window.set_size(size);
+        }
+
+        fn apply(&mut self, op: &Op) {
+            let i = match *op {
+                Op::Capture(i)
+                | Op::Fit { w: i, .. }
+                | Op::Unfit(i)
+                | Op::ClearFit(i)
+                | Op::Fill { w: i, .. }
+                | Op::Unfill(i)
+                | Op::Move { w: i, .. }
+                | Op::Resize { w: i, .. }
+                | Op::LateCommit { w: i, .. }
+                | Op::Push { w: i, .. }
+                | Op::Fullscreen(i)
+                | Op::Convert(i)
+                | Op::Adopt { w: i, .. } => i,
+            };
+            let slot = &self.slots[i];
+            let w = slot.window.clone();
+            let committed = w.size();
+            let output = format!("OUT-{i}");
+            let fullscreen = slot.fullscreen.is_some();
+            let placed = !slot.stand_in && !fullscreen;
+            match *op {
+                Op::Capture(_) if placed && !matches!(slot.layer, Layer::Fit { .. }) => {
+                    self.stage.set_restore_size_if_missing(&w, committed);
+                    let slot = &mut self.slots[i];
+                    slot.own = slot.own.or(Some(committed));
+                }
+                Op::Fit { shift, push, .. }
+                    if placed && !matches!(slot.layer, Layer::Fit { .. }) =>
+                {
+                    let pos = self.position(i);
+                    let configured = slot.configured;
+                    let own = self.stage.own_size(&w).unwrap_or(committed);
+                    let shift = Point::from((f64::from(shift.0), f64::from(shift.1)));
+                    let fitted =
+                        moved(recentred(pos, configured, size(FIT_SIZE)), shift.x, shift.y);
+                    let pushed = [edges_of(fitted, size(FIT_SIZE)), edges_of(pos, configured)];
+                    self.stage.set_drawn_size(&w, Some(committed));
+                    self.stage.set_fit(&w, FitSaved { size: own, shift });
+                    if push {
+                        let [fitted, home] = pushed.map(rect);
+                        self.stage.set_fit_push(&w, FitPush { fitted, home });
+                    }
+                    self.stage.set_position(&w, fitted);
+                    self.configure(i, size(FIT_SIZE));
+
+                    let slot = &mut self.slots[i];
+                    let own = *slot.own.get_or_insert(committed);
+                    slot.layer = Layer::Fit {
+                        home: recentred(pos, configured, own),
+                        shift,
+                        push: push.then_some(pushed),
+                    };
+                }
+                Op::Unfit(_) if placed && matches!(slot.layer, Layer::Fit { .. }) => {
+                    let Layer::Fit { home, .. } = slot.layer else {
+                        unreachable!()
+                    };
+                    let own = slot.own;
+                    let saved = self.stage.take_fit_saved(&w).unwrap();
+                    let back = recentred(self.position(i), slot.configured, saved.size);
+                    let back = moved(back, -saved.shift.x, -saved.shift.y);
+                    assert_eq!((back, Some(saved.size)), (home, own), "unfit of {w:?}");
+                    self.stage.set_position(&w, back);
+                    self.configure(i, saved.size);
+                    self.slots[i].layer = Layer::None;
+                }
+                Op::ClearFit(_) if placed && matches!(slot.layer, Layer::Fit { .. }) => {
+                    self.stage.clear_fit(&w);
+                    self.slots[i].layer = Layer::None;
+                }
+                Op::Fill { in_place, .. } if placed => {
+                    let pos = self.position(i);
+                    let configured = slot.configured;
+                    let filled = self.stage.is_fill(&w);
+                    let (pre_fill_position, own) = if in_place || filled {
+                        (pos, configured)
+                    } else {
+                        let own = self.stage.own_size(&w).unwrap_or(committed);
+                        let pre = match self.stage.fit_saved(&w) {
+                            Some(fit) => {
+                                let at = recentred(pos, configured, own);
+                                moved(at, -fit.shift.x, -fit.shift.y)
+                            }
+                            None => pos,
+                        };
+                        (pre, own)
+                    };
+                    let (filled_at, filled_size) = if in_place {
+                        (pos, configured)
+                    } else {
+                        (CanvasLoc::from(FILL_AT), size(FILL_SIZE))
+                    };
+                    self.stage.set_drawn_size(&w, Some(committed));
+                    self.stage.set_fill(
+                        &w,
+                        own,
+                        FillSaved {
+                            pre_fill_position,
+                            filled_size,
+                            viewport_bounds: rect(VIEW),
+                            viewport_output: output,
+                            filled_at,
+                        },
+                    );
+                    self.stage.set_position(&w, filled_at);
+                    self.configure(i, filled_size);
+
+                    let slot = &mut self.slots[i];
+                    let home = match slot.layer {
+                        _ if in_place || filled => {
+                            slot.own = Some(configured);
+                            pos
+                        }
+                        Layer::Fit { home, .. } => home,
+                        _ => {
+                            slot.own = slot.own.or(Some(committed));
+                            pos
+                        }
+                    };
+                    slot.layer = Layer::Fill {
+                        home,
+                        filled_at,
+                        filled_size,
+                        view: VIEW,
+                    };
+                }
+                Op::Unfill(_) if placed && matches!(slot.layer, Layer::Fill { .. }) => {
+                    let Layer::Fill { home, .. } = slot.layer else {
+                        unreachable!()
+                    };
+                    let own = slot.own;
+                    let saved = self.stage.take_fill_saved(&w).unwrap();
+                    let back = self.stage.own_size(&w).unwrap_or(committed);
+                    assert_eq!(
+                        (saved.pre_fill_position, Some(back)),
+                        (home, own),
+                        "unfill of {w:?}"
+                    );
+                    self.stage.set_position(&w, saved.pre_fill_position);
+                    self.configure(i, back);
+                    self.slots[i].layer = Layer::None;
+                }
+                Op::Move { by, .. } if placed && by != (0, 0) => {
+                    // A drag that moves the window ends its fill where it stands;
+                    // a fit goes along, its home with it.
+                    let to = moved(self.position(i), f64::from(by.0), f64::from(by.1));
+                    self.stage.clear_fill(&w);
+                    self.stage.set_position(&w, to);
+                    let slot = &mut self.slots[i];
+                    match &mut slot.layer {
+                        Layer::Fit { home, .. } => {
+                            *home = moved(*home, f64::from(by.0), f64::from(by.1));
+                        }
+                        Layer::Fill { filled_size, .. } => {
+                            slot.own = Some(*filled_size);
+                            slot.layer = Layer::None;
+                        }
+                        Layer::None => {}
+                    }
+                }
+                Op::Resize { size: s, .. } if placed => {
+                    self.stage.clear_fit(&w);
+                    self.stage.clear_fill(&w);
+                    self.stage.set_restore_size(&w, size(s));
+                    self.configure(i, size(s));
+                    let slot = &mut self.slots[i];
+                    slot.own = Some(size(s));
+                    slot.layer = Layer::None;
+                }
+                Op::LateCommit { size: s, .. } if !slot.stand_in => {
+                    w.set_size(size(s));
+                    if !self.stage.is_fit(&w)
+                        && !self.stage.is_fill(&w)
+                        && !self.stage.is_fullscreen(&w)
+                    {
+                        self.stage.set_restore_size(&w, size(s));
+                    }
+                    let slot = &mut self.slots[i];
+                    if matches!(slot.layer, Layer::None) && slot.fullscreen.is_none() {
+                        slot.own = Some(size(s));
+                    }
+                }
+                Op::Push { by, .. } if placed => {
+                    let d = Point::from((f64::from(by.0), f64::from(by.1)));
+                    let to = self.position(i).moved_by(d);
+                    self.stage.set_position(&w, to);
+                    self.stage.translate_fit_and_fill(&w, d);
+                    match &mut self.slots[i].layer {
+                        Layer::None => {}
+                        Layer::Fit { home, push, .. } => {
+                            *home = home.moved_by(d);
+                            if let Some(rects) = push {
+                                *rects = rects.map(|e| shifted(e, by));
+                            }
+                        }
+                        Layer::Fill {
+                            home,
+                            filled_at,
+                            view,
+                            ..
+                        } => {
+                            *home = home.moved_by(d);
+                            *filled_at = filled_at.moved_by(d);
+                            *view = shifted(*view, by);
+                        }
+                    }
+                }
+                Op::Fullscreen(_) if !slot.stand_in && !fullscreen => {
+                    let pos = self.position(i);
+                    // A fit or filled window comes back at the size it was
+                    // configured, any other at its own.
+                    let saved_size = if self.stage.is_fit(&w) || self.stage.is_fill(&w) {
+                        slot.configured
+                    } else {
+                        self.stage.own_size(&w).unwrap_or(committed)
+                    };
+                    let expected = match slot.layer {
+                        Layer::None => slot.own.unwrap_or(committed),
+                        _ => slot.configured,
+                    };
+                    self.stage
+                        .set_fullscreen(&output, w.clone(), pos, saved_size);
+                    self.stage.set_position(&w, (0, 0));
+                    self.configure(i, size(FULLSCREEN_SIZE));
+                    self.slots[i].fullscreen = Some((pos, expected));
+                }
+                Op::Fullscreen(_) if fullscreen => {
+                    let entry = self.stage.take_fullscreen(&output).unwrap();
+                    assert_eq!(
+                        Some((entry.saved_location, entry.saved_size)),
+                        slot.fullscreen,
+                        "fullscreen exit of {w:?}"
+                    );
+                    self.stage.set_position(&w, entry.saved_location);
+                    self.configure(i, entry.saved_size);
+                    self.slots[i].fullscreen = None;
+                }
+                Op::Convert(_) if placed => {
+                    let stand_in = TestWindow::new_suspended(self.label());
+                    let pos = self.position(i);
+                    self.stage.convert(&w, stand_in.clone(), pos);
+                    let slot = &mut self.slots[i];
+                    slot.window = stand_in;
+                    slot.stand_in = true;
+                    slot.own = None;
+                    slot.layer = Layer::None;
+                }
+                Op::Adopt { size: s, .. } if slot.stand_in => {
+                    let fresh = TestWindow::new(self.label());
+                    fresh.set_size(size(s));
+                    self.stage.map(fresh.clone(), (5000, 5000));
+                    self.stage.remove(&fresh);
+                    self.stage.replace(&w, fresh.clone());
+                    self.stage.set_restore_size_if_missing(&fresh, size(s));
+                    let slot = &mut self.slots[i];
+                    slot.window = fresh;
+                    slot.stand_in = false;
+                    slot.configured = size(s);
+                    slot.own = Some(size(s));
+                }
+                _ => {}
+            }
+        }
+
+        fn check(&self) {
+            self.stage.verify_invariants();
+            for slot in &self.slots {
+                let w = &slot.window;
+                assert!(!(self.stage.is_fit(w) && self.stage.is_fill(w)));
+                assert_eq!(self.stage.own_size(w), slot.own, "own size of {w:?}");
+                if slot.stand_in {
+                    assert_eq!(self.stage.drawn_size(w), None, "drawn size of {w:?}");
+                }
+                let fit = self.stage.fit_saved(w);
+                let push = self
+                    .stage
+                    .fit_push(w)
+                    .map(|p| [edges(&p.fitted), edges(&p.home)]);
+                let fill = self.stage.fill_saved(w).map(|s| {
+                    (
+                        s.pre_fill_position,
+                        s.filled_at,
+                        s.filled_size,
+                        edges(&s.viewport_bounds),
+                    )
+                });
+                let restore = match slot.layer {
+                    Layer::None => {
+                        assert!(fit.is_none() && fill.is_none(), "layer of {w:?}");
+                        slot.own
+                    }
+                    Layer::Fit { shift, push: p, .. } => {
+                        let expected = slot.own.map(|size| FitSaved { size, shift });
+                        assert_eq!((fit, push), (expected, p), "fit of {w:?}");
+                        slot.own
+                    }
+                    Layer::Fill {
+                        home,
+                        filled_at,
+                        filled_size,
+                        view,
+                    } => {
+                        let expected = (home, filled_at, filled_size, view);
+                        assert_eq!(fill, Some(expected), "fill of {w:?}");
+                        Some(filled_size)
+                    }
+                };
+                assert_eq!(self.stage.restore_size(w), restore, "restore size of {w:?}");
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn placement_follows_the_model(
+            ops in proptest::collection::vec(op_strategy(), 1..60)
+        ) {
+            let mut sim = Sim::new();
+            for op in &ops {
+                sim.apply(op);
+                sim.check();
+            }
+        }
+    }
+}
