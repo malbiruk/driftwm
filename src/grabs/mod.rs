@@ -113,8 +113,8 @@ macro_rules! forward_pointer_grab_methods {
 pub(crate) use forward_pointer_grab_methods;
 
 /// Map `element` at `pos` on behalf of a drag, ending the animation entry the
-/// drag is taking its geometry away from — but only when the map actually moves
-/// it.
+/// drag is taking its geometry away from, and the fill it leaves behind — but
+/// only when the map actually moves it.
 ///
 /// Neither at grab install nor on the first motion event: the SSD title bar
 /// installs a `MoveGrab` on every left press, and `warp_pointer` delivers a
@@ -129,6 +129,7 @@ pub(crate) fn drag_map_window(
 ) {
     if data.stage.position_of(&element) != Some(pos) {
         data.end_element_animation(&element);
+        data.stage.clear_fill(&element);
     }
     data.map_window(element, pos, false);
 }

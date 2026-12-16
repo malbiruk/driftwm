@@ -163,7 +163,7 @@ impl DriftWm {
         // Fit and fill membership both survive fullscreen, so the exit has to
         // hand the window back the rect the stage still believes it holds:
         // capture a size from the same era as the `saved_location` above, not
-        // the pre-fit/pre-fill `restore_size`, which would pair a stale size
+        // `restore_size`, which a fit leaves at the pre-fit size: a stale size
         // with a current position. Both read the size last *configured*, since
         // both map to their new position without waiting for the ack: a
         // fullscreen pressed into that gap still finds committed geometry at

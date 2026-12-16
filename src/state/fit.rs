@@ -143,10 +143,17 @@ impl DriftWm {
 
         // Use the tracked restore size rather than window.geometry().size —
         // for Chromium the latter shrinks on each unfit round-trip.
-        let current_size = self
-            .stage
-            .restore_size(window)
-            .unwrap_or_else(|| window.geometry().size);
+        // A filled window hands back its pre-fill size, and the restore size
+        // follows so it does not keep the filled one behind the fit.
+        let current_size = if let Some(saved) = self.stage.fill_saved(window) {
+            let size = saved.pre_fill_size;
+            self.stage.set_restore_size(window, size);
+            size
+        } else {
+            self.stage
+                .restore_size(window)
+                .unwrap_or_else(|| window.geometry().size)
+        };
 
         let FitGeometry {
             new_loc,

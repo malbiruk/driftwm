@@ -99,7 +99,7 @@ impl From<Size<i32, Logical>> for FitSaved {
 /// That viewport rect is a canvas-space snapshot, not live camera state, and its
 /// lifetime is exactly fill membership's — which is why it lives here rather
 /// than on `DriftWm`: `clear_fill` is a stage method and cannot reach a second
-/// half elsewhere, so each of its ~15 call sites would be a chance to desync.
+/// half elsewhere, so each of its call sites would be a chance to desync.
 pub struct FillSaved {
     pub pre_fill_position: CanvasLoc,
     pub pre_fill_size: Size<i32, Logical>,
@@ -128,7 +128,9 @@ struct Entry<W> {
     fit_push: Option<FitPush>,
     /// The size fit/fullscreen restore to. Tracked separately from live
     /// geometry because some clients (Chromium) shrink their reported
-    /// geometry after each sized configure.
+    /// geometry after each sized configure. A fill sets it to the size it
+    /// gave, an unfill or a fit back to the pre-fill one, so a move that ends
+    /// a fill leaves the filled size as the window's own.
     restore_size: Option<Size<i32, Logical>>,
     /// `Some` while the window is filled. Unlike fit, fill restores position
     /// too — a filled window grows in place rather than centering, so the exact

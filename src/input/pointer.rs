@@ -597,9 +597,6 @@ impl DriftWm {
                                     button,
                                     location: pos,
                                 };
-                                // Moving re-anchors the window, so a fill restore
-                                // point (which includes position) no longer applies.
-                                self.stage.clear_fill(&window);
                                 self.arm_interactive_move(&window);
                                 let grab = MoveGrab::new(
                                     start_data,
@@ -1114,8 +1111,6 @@ impl DriftWm {
                 let Some(output) = self.active_output() else {
                     return false;
                 };
-                // The fill restore point references the pre-drag position.
-                self.stage.clear_fill(&window);
                 self.arm_interactive_move(&window);
                 let start_data = GrabStartData {
                     focus: None,
@@ -1142,7 +1137,7 @@ impl DriftWm {
                 // Take the cursor only once the grab is certain — start_suspended_move
                 // has its own silent bails, and a stale grab_cursor would latch
                 // the Grabbing icon forever (update_decoration_cursor early-returns
-                // on it). start_suspended_move clears fill and installs the grab.
+                // on it). start_suspended_move installs the grab.
                 if !self.start_suspended_move(&pointer, &s, canvas_pos, button, serial, false) {
                     return false;
                 }
@@ -1296,12 +1291,6 @@ impl DriftWm {
                 } else {
                     Vec::new()
                 };
-                // Re-anchoring invalidates any fill restore point —
-                // for the primary and every member dragged along.
-                self.stage.clear_fill(&window);
-                for (member, _) in &cluster_members {
-                    self.stage.clear_fill(member);
-                }
                 self.arm_interactive_move(&window);
                 let grab = MoveGrab::new(
                     start_data,
@@ -1523,12 +1512,6 @@ impl DriftWm {
         } else {
             Vec::new()
         };
-        // Re-anchoring the primary and every member invalidates their fill
-        // restore points.
-        self.stage.clear_fill(&element);
-        for (member, _) in &cluster_members {
-            self.stage.clear_fill(member);
-        }
         let start_data = GrabStartData {
             focus: None,
             button,

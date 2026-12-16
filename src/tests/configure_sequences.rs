@@ -1969,8 +1969,8 @@ fn fit_on_ssd_window_subtracts_the_border_from_the_target_size() {
 
 /// Fill must record its rect as the window's settled footprint. Leaving the
 /// pre-fill rect cached makes every later commit read as "grew past settled" —
-/// a perpetual reflow scan once the fill state is cleared (move-grab start,
-/// nudge), and a real translation whenever the fill kept an unresolvable
+/// a perpetual reflow scan once the fill state is cleared (the first motion
+/// of a drag, nudge), and a real translation whenever the fill kept an unresolvable
 /// overlap. A commit after the clear must leave the window in place.
 #[test]
 fn fill_records_settled_footprint() {
@@ -2019,7 +2019,7 @@ fn fill_records_settled_footprint() {
         "fill must cache its target rect as the settled footprint"
     );
 
-    // Re-anchor: every move path (grab start, nudge, send-to-output) funnels
+    // Re-anchor: every move path (drag motion, nudge, send-to-output) funnels
     // through clear_fill, then the app redraws before any grab-end settle.
     f.state().stage.clear_fill(&a);
     let win = f.client(id).window(&a_surface);
@@ -2395,7 +2395,7 @@ fn center_window_on_an_unfilled_window_still_centers_and_resets_zoom() {
     assert_centered(&mut f, &a);
 }
 
-/// Every interactive move funnels through `clear_fill`, which takes the stored
+/// Every move that ends a fill goes through `clear_fill`, which takes the stored
 /// view with it — the window no longer sits in the framing it describes.
 #[test]
 fn a_move_drops_the_stored_fill_view() {

@@ -167,8 +167,8 @@ impl DriftWm {
             .and_then(|a| a.size)
             .filter(|_| !pending.size_forced);
 
-        // Capture preferred size once; later updated only on
-        // user resize-grab completion. Adoption sets its own
+        // Capture preferred size once; later updated only by
+        // resizes and fills. Adoption sets its own
         // restore size (the body rect). A size the rule forces this
         // pass replaces the one committed here, so the follow-up
         // commit at the rule size is the one captured.

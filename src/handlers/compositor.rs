@@ -837,8 +837,11 @@ impl DriftWm {
 
         if matches!(resize_state, ResizeState::WaitingForLastCommit { .. }) {
             // Anchor restore_size to the user's final choice so a subsequent
-            // fit/fullscreen round-trip restores to this.
-            self.stage.set_restore_size(window, current_geo.size);
+            // fit/fullscreen round-trip restores to this. A fill that landed
+            // after the release has set its own.
+            if !self.stage.is_fill(window) {
+                self.stage.set_restore_size(window, current_geo.size);
+            }
             with_states(surface, |states| {
                 states
                     .data_map

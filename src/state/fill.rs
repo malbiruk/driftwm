@@ -262,6 +262,9 @@ impl DriftWm {
                 filled_at: new_loc,
             },
         );
+        // Whatever ends the fill without undoing it (a move) leaves the window
+        // this size; an unfill or a fit puts the pre-fill one back.
+        self.stage.set_restore_size(window, new_size);
         // The fill above inherited the pre-fit size as its own restore point and
         // the window no longer occupies the fit rect, so fit membership would
         // only claim a rect nothing holds — and hand the same size back twice.
@@ -294,6 +297,7 @@ impl DriftWm {
             return;
         };
 
+        self.stage.set_restore_size(window, pre_fill_size);
         self.animate_window_geometry(window, pre_fill_size, None);
         self.send_size_configure(window, pre_fill_size);
 

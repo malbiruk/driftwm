@@ -540,12 +540,6 @@ impl DriftWm {
         } else {
             Vec::new()
         };
-        // Moving re-anchors the element, invalidating any fill restore point —
-        // for the primary and every member dragged along.
-        self.stage.clear_fill(&element);
-        for (member, _) in &members {
-            self.stage.clear_fill(member);
-        }
         let grab_target = ClusterMember::from_element(&element);
         self.arm_interactive_move(&grab_target);
         let grab = MoveGrab::new(

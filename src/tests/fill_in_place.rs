@@ -315,17 +315,17 @@ fn a_second_press_from_another_view_saves_that_view() {
 #[test]
 fn a_window_that_already_fills_zoomed_out_grows_then_returns_to_its_rect() {
     let (mut f, id) = fixture();
-    // Mapped small and filled, so its restore size is older than the rect it
-    // ends up in place at.
+    // Mapped small, then resized by the client itself to the rect it sits in,
+    // so its restore size is older than that rect.
     let (a, surface) = scene(
         &mut f,
         id,
         (origin(), 1.0),
         &[],
-        ("a", (300, 300), (800, 600)),
+        ("a", (12, 12), (800, 600)),
     );
-    press_and_adopt(&mut f, id, &surface);
-    nudge_there_and_back(&mut f, &a);
+    ack_with_size(&mut f, id, &surface, (1896, 1056));
+    tick_until_settled(&mut f);
     assert_eq!(pos(&mut f, &a), (12, 12), "precondition: at the fill rect");
     assert_eq!(drawn(&a), (1896, 1056), "precondition: at the fill size");
     assert_eq!(

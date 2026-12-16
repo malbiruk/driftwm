@@ -942,18 +942,11 @@ impl DriftWm {
         let initial = self.stage.position_of(element)?;
         let serial = SERIAL_COUNTER.next_serial();
         self.raise_and_focus_element(element, serial);
-        // Moving re-anchors the element, invalidating any fill restore point.
-        self.stage.clear_fill(element);
         let members = if cluster {
             self.cluster_snapshot_for_drag(element, initial)
         } else {
             Vec::new()
         };
-        // Members ride along with the primary, so their fill restore points go
-        // stale too.
-        for (member, _) in &members {
-            self.stage.clear_fill(member);
-        }
         let target = ClusterMember::from_element(element);
         self.arm_interactive_move(&target);
         Some(MoveGrab::new_touch(

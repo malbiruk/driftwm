@@ -559,8 +559,6 @@ impl XdgShellHandler for DriftWm {
             let Some(output) = self.active_output() else {
                 return;
             };
-            // Moving re-anchors the window, invalidating any fill restore point.
-            self.stage.clear_fill(&window);
             self.arm_interactive_move(&window);
             let grab = MoveGrab::new(
                 start_data,
@@ -619,8 +617,6 @@ impl XdgShellHandler for DriftWm {
             // takes over the drag. What a frame already settled stays with the
             // client (`dev/docs/todo.md`).
             self.cancel_unframed_touch();
-            // Moving re-anchors the window, invalidating any fill restore point.
-            self.stage.clear_fill(&window);
             self.arm_interactive_move(&window);
             let grab = MoveGrab::new_touch(
                 touch_start,
