@@ -33,16 +33,16 @@ pub(crate) enum Settle {
 
 impl DriftWm {
     /// The user moved `element`, which already stands where it went: its fill
-    /// ends there, a recenter it owes is re-aimed as `settle` says instead of
-    /// pulling it back, and its cached snap rect and the session follow.
+    /// ends, an owed recenter is re-aimed as `settle` says, and the cached snap
+    /// rect and session follow.
     pub(crate) fn user_moved(&mut self, element: &StageWindow, settle: Settle) {
         self.end_fill_and_reaim(element, settle);
         self.cache_moved_snap_rect(element);
         self.session_store_mark_dirty();
     }
 
-    /// [`Self::user_moved`] without the cached snap rect and the session, for
-    /// each step of a drag: its grab writes those once, when it ends.
+    /// [`Self::user_moved`] without the snap rect and session, for each step of
+    /// a drag: its grab writes those once, at the end.
     pub(crate) fn end_fill_and_reaim(&mut self, element: &StageWindow, settle: Settle) {
         self.stage.clear_fill(element);
         let target_center = match settle {

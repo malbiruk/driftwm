@@ -533,13 +533,11 @@ impl DriftWm {
             .insert(surface.id(), super::fit::snap_rect_at(loc, size, bar, bw));
     }
 
-    /// Cache `w`'s stable snap rect where the user moved it, at the size its
-    /// placement assumes: the configured one while it owes a recenter, the
-    /// larger of configured and committed on each axis while a sized configure
-    /// is unanswered (a smaller one would read the answer as growth, and the
-    /// reflow would move the window), else the committed one. What
-    /// `snap_rect_for` refuses (a pinned or fullscreen window, a widget) keeps
-    /// no rect, and a stand-in has no surface to key one on.
+    /// Cache `w`'s stable snap rect where the user moved it: at the configured
+    /// size while it owes a recenter, at the larger of configured and committed
+    /// per axis while a sized configure is unanswered (a smaller one would read
+    /// the answer as growth and the reflow would move the window), else at the
+    /// committed size. Windows `snap_rect_for` refuses and stand-ins keep none.
     pub(crate) fn cache_moved_snap_rect(&mut self, w: &StageWindow) {
         let Some(window) = w.client().filter(|_| self.snap_rect_for(w).is_some()) else {
             return;

@@ -349,9 +349,9 @@ impl PointerGrab<DriftWm> for MoveGrab {
 }
 
 impl MoveGrab {
-    /// The move is over, however it ended. The cached snap rects of the window
-    /// and its members follow where it left them, so a later close can
-    /// reconstruct the cluster; a pinned window has none.
+    /// The move is over, however it ended: cache the snap rects of the window
+    /// and its members where it left them, so a later close can reconstruct the
+    /// cluster.
     fn finish(&self, data: &mut DriftWm) {
         if let Some(element) = self.target.resolve(&data.stage) {
             data.cache_moved_snap_rect(&element);

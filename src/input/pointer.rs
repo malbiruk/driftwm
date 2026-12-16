@@ -1415,9 +1415,7 @@ impl DriftWm {
     }
 
     /// Install [`Self::begin_move`]'s grab on the pointer, focus-less on
-    /// `button`. Returns `true` when the grab was installed; `false` when the
-    /// move cannot start, with nothing touched, so callers that own the cursor
-    /// can avoid latching a grab icon on a move that never started.
+    /// `button`. `false` means the move cannot start and nothing was touched.
     pub(crate) fn start_move(
         &mut self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
@@ -1439,7 +1437,7 @@ impl DriftWm {
         true
     }
 
-    /// Returns `true` when the grab was installed, as `start_move`.
+    /// Returns `true` when the grab was installed, as [`Self::start_move`].
     #[allow(clippy::too_many_arguments)]
     fn start_suspended_resize(
         &mut self,
