@@ -636,7 +636,7 @@ fn observe(f: &mut Fixture, o: Origin, step: &str, rec: &mut Record) {
                 .state()
                 .pending_recenter
                 .get(&id)
-                .map(|r| (o.back(r.target_center), r.pre_exit_size));
+                .map(|r| (r.target_center.map(|c| o.back(c)), r.pre_exit_size));
             rec.note(field("pending recenter"), recenter);
             let stable = f.state().stable_snap_rects.get(&id).map(|r| o.back_rect(r));
             rec.note(field("stable snap rect"), stable);

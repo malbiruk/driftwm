@@ -192,11 +192,12 @@ impl ClusterResizeSnapshot {
             {
                 let by = new_pos - old;
                 stage.translate_fit_and_fill(&element, by);
-                if let Some(owed) = element
+                if let Some(center) = element
                     .wl_surface()
                     .and_then(|s| pending_recenter.get_mut(&s.id()))
+                    .and_then(|owed| owed.target_center.as_mut())
                 {
-                    owed.target_center += by;
+                    *center += by;
                 }
             }
             stage.map(element, new_pos);

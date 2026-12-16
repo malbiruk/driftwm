@@ -1,7 +1,7 @@
 //! The IPC-facing `WindowInfo.mode` mirrors the stage's fit/fill membership:
 //! `Normal` for a plain window, `Fit` for `fit-window`/`fit-window-snapped`,
 //! `Fill` for `fill-window`, and back to `Normal` once unfit or unfilled.
-//! A fill whose resulting rect equals the window's current one is a silent
+//! A fill that would give a fit window the rect it already has is a silent
 //! no-op (`compute_fill_geometry`'s early return), and on an empty canvas at
 //! `snap.outer_gap = 0` a fit window's rect already *is* that fill rect, since
 //! both cover the usable area. So a fit-to-fill transition takes a neighbour,

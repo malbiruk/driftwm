@@ -147,8 +147,9 @@ fn non_finite(f: &mut Fixture) -> Vec<String> {
         }
     }
     for recenter in state.pending_recenter.values() {
-        let at = recenter.target_center;
-        check("pending recenter".into(), &[at.x, at.y]);
+        if let Some(at) = recenter.target_center {
+            check("pending recenter".into(), &[at.x, at.y]);
+        }
     }
     for r in state.stable_snap_rects.values() {
         check(

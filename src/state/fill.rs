@@ -14,11 +14,14 @@ use driftwm::layout::snap::SnapRect;
 use driftwm::stage::FillSaved;
 
 /// The window's target content size + map location after filling the free space
-/// around it, or `None` when filling is a no-op (already fills the space, or the
-/// window sits entirely outside the usable area).
+/// around it, or `None` when filling is a no-op (a fit window or one its own
+/// maximum holds back that already fills the space, or the window sits entirely
+/// outside the usable area).
 struct FillGeometry {
     new_loc: CanvasLoc,
     new_size: Size<i32, Logical>,
+    /// The window already has this rect: the fill only records the view.
+    in_place: bool,
     /// The filled window's own rect.
     frame: SnapRect,
     /// The usable area in canvas coords the fill grew inside — *not* `frame`.
@@ -132,36 +135,46 @@ impl DriftWm {
             }
             _ => bounds,
         };
-        let filled = driftwm::layout::fill::fill_rect(
-            current,
-            &obstacles,
-            room,
-            inset,
-            self.config.snap_gap,
-            min_size,
-            max_size,
-        )?;
+        let place = |max_size| {
+            let filled = driftwm::layout::fill::fill_rect(
+                current,
+                &obstacles,
+                room,
+                inset,
+                self.config.snap_gap,
+                min_size,
+                max_size,
+            )?;
 
-        // Invert `window_snap_rect` back to a content size + top-left location.
-        let bw = bw as f64;
-        let bar = bar as f64;
-        // Deflating a sliver free-region by borders/bar can go non-positive; a
-        // client size must stay at least 1px on each axis.
-        let new_size = Size::from((
-            ((filled.x_high - filled.x_low - 2.0 * bw).round() as i32).max(1),
-            ((filled.y_high - filled.y_low - 2.0 * bw - bar).round() as i32).max(1),
-        ));
-        let new_loc = CanvasLoc::rounded(Point::from((filled.x_low + bw, filled.y_low + bar + bw)));
+            // Invert `window_snap_rect` back to a content size + top-left location.
+            let bw = bw as f64;
+            let bar = bar as f64;
+            // Deflating a sliver free-region by borders/bar can go non-positive; a
+            // client size must stay at least 1px on each axis.
+            let new_size = Size::from((
+                ((filled.x_high - filled.x_low - 2.0 * bw).round() as i32).max(1),
+                ((filled.y_high - filled.y_low - 2.0 * bw - bar).round() as i32).max(1),
+            ));
+            let new_loc =
+                CanvasLoc::rounded(Point::from((filled.x_low + bw, filled.y_low + bar + bw)));
+            Some((filled, new_loc, new_size))
+        };
+        let (filled, new_loc, new_size) = place(max_size)?;
 
-        // No-op: the window already fills its free space. Return without
-        // committing so `fill_window` won't record a restore point. Compared
-        // against the same restore-authoritative size the seed used.
-        if new_size == cur_size && new_loc == cur_loc {
+        // Compared against the same restore-authoritative size the seed used.
+        let in_place = new_size == cur_size && new_loc == cur_loc;
+        // A fit window that already fills stays fit. One its own maximum holds
+        // back does not fill its space, and marked filled it would be sent to an
+        // old view.
+        let held_back =
+            || place((0.0, 0.0)).is_none_or(|(_, loc, size)| (loc, size) != (new_loc, new_size));
+        if in_place && (self.stage.is_fit(window) || held_back()) {
             return None;
         }
         Some(FillGeometry {
             new_loc,
             new_size,
+            in_place,
             frame: filled,
             viewport_bounds: bounds,
             viewport_output: output.name(),
@@ -182,6 +195,7 @@ impl DriftWm {
         let Some(FillGeometry {
             new_loc,
             new_size,
+            in_place,
             frame,
             viewport_bounds,
             viewport_output,
@@ -190,42 +204,55 @@ impl DriftWm {
             return;
         };
 
-        // Use the tracked restore size rather than window.geometry().size — for
-        // Chromium the latter shrinks on each round-trip (see fit_window). On a
-        // window this fill is taking out of fit, the pre-fit size is the only one
-        // worth coming back to, and it has to be read before the clear below —
-        // a fit window that never carried a restore size would otherwise record
-        // the fit size as the rect an unfill restores.
-        let pre_fit = self.stage.fit_saved(window);
-        let saved_size = pre_fit
-            .map(|saved| saved.size)
-            .or_else(|| self.stage.restore_size(window))
-            .unwrap_or_else(|| window.geometry().size);
         let Some(saved_pos) = self.stage.position_of(window) else {
             return;
         };
-        // The pre-fit size against the fit rect's top-left describes no rect the
-        // window ever had, and an unfill would drop it in the viewport's corner.
-        // Re-derive the position around the fit rect's visual center, exactly as
-        // `unfit_window` restores, so the two halves come from one epoch again.
-        let saved_pos = if let Some(pre_fit) = pre_fit {
-            let bar = self.window_ssd_bar(window);
-            let center = super::visual_frame_center(
-                saved_pos,
-                super::configured_window_size(window),
-                bar as f64,
-            ) - pre_fit.shift;
-            super::frame_loc_for_center(center, saved_size, bar)
+        // A window filling in place has nothing to come back to but the rect it
+        // has. So does a filled one: it reaches here through the toggle only with
+        // nothing to undo, its restore size can predate the rect it was marked at,
+        // and pinning moves a window without touching its fill, so the current rect
+        // is read, not the record's.
+        let (saved_pos, saved_size) = if in_place || self.stage.is_fill(window) {
+            (saved_pos, super::configured_window_size(window))
         } else {
-            saved_pos
+            // Use the tracked restore size rather than window.geometry().size — for
+            // Chromium the latter shrinks on each round-trip (see fit_window). On a
+            // window this fill is taking out of fit, the pre-fit size is the only one
+            // worth coming back to, and it has to be read before the clear below —
+            // a fit window that never carried a restore size would otherwise record
+            // the fit size as the rect an unfill restores.
+            let pre_fit = self.stage.fit_saved(window);
+            let saved_size = pre_fit
+                .map(|saved| saved.size)
+                .or_else(|| self.stage.restore_size(window))
+                .unwrap_or_else(|| window.geometry().size);
+            // The pre-fit size against the fit rect's top-left describes no rect the
+            // window ever had, and an unfill would drop it in the viewport's corner.
+            // Re-derive the position around the fit rect's visual center, exactly as
+            // `unfit_window` restores, so the two halves come from one epoch again.
+            let saved_pos = if let Some(pre_fit) = pre_fit {
+                let bar = self.window_ssd_bar(window);
+                let center = super::visual_frame_center(
+                    saved_pos,
+                    super::configured_window_size(window),
+                    bar as f64,
+                ) - pre_fit.shift;
+                super::frame_loc_for_center(center, saved_size, bar)
+            } else {
+                saved_pos
+            };
+            (saved_pos, saved_size)
         };
 
+        let settling = self.pending_recenter.contains_key(&wl_surface.id());
         // A fill places the window absolutely.
         self.drop_owed_recenter(window);
 
-        self.animate_window_geometry(window, new_size, None);
-        self.send_size_configure(window, new_size);
-        self.map_window(window.clone(), new_loc, false);
+        if !in_place {
+            self.animate_window_geometry(window, new_size, None);
+            self.send_size_configure(window, new_size);
+            self.map_window(window.clone(), new_loc, false);
+        }
         self.stage.set_fill(
             window,
             FillSaved {
@@ -247,7 +274,13 @@ impl DriftWm {
         // settled" (a perpetual reflow scan once something clears the fill
         // state, and a reflow translation if the fill kept an unresolvable
         // overlap), and skews the spatial-focus queries built on this cache.
-        self.stable_snap_rects.insert(wl_surface.id(), frame);
+        // In place nothing moved and the cached rect stays right, unless a
+        // dropped settle would have refreshed it: after an unfill it still holds
+        // the grown rect. The configured size can differ from the drawn one, so
+        // it is not cached unconditionally.
+        if !in_place || settling {
+            self.stable_snap_rects.insert(wl_surface.id(), frame);
+        }
     }
 
     pub fn unfill_window(&mut self, window: &Window) {
@@ -263,11 +296,6 @@ impl DriftWm {
             return;
         };
 
-        // Visual center of the saved geometry; the settle completion re-derives
-        // the loc from it via `frame_loc_for_center`.
-        let bar = self.window_ssd_bar(window) as f64;
-        let target_center = super::visual_frame_center(pre_fill_position, pre_fill_size, bar);
-
         self.animate_window_geometry(window, pre_fill_size, None);
         self.send_size_configure(window, pre_fill_size);
 
@@ -280,17 +308,27 @@ impl DriftWm {
             &StageWindow::Client(window.clone()),
             pre_fill_position,
             pre_fill_size,
-            target_center,
+            None,
             true,
         );
     }
 
     pub fn toggle_fill_window(&mut self, window: &Window) {
-        if self.stage.is_fill(window) {
+        if self.unfill_changes_anything(window) {
             self.unfill_window(window);
         } else {
             self.fill_window(window);
         }
+    }
+
+    /// Whether an unfill would move or resize the window. The configured size,
+    /// not the drawn one: a second press before the client answers the fill must
+    /// still unfill, and a terminal's drawn size never equals it.
+    fn unfill_changes_anything(&self, window: &Window) -> bool {
+        self.stage.fill_saved(window).is_some_and(|saved| {
+            saved.pre_fill_position != saved.filled_at
+                || saved.pre_fill_size != super::configured_window_size(window)
+        })
     }
 
     /// The camera and zoom `window`'s fill was computed in, for `output`, or
@@ -321,10 +359,9 @@ impl DriftWm {
 
         // The stored framing describes the window where the fill left it. Every
         // ordinary move clears fill outright and a neighbour's push carries
-        // `filled_at` along, but a couple of paths (the fullscreen restore
-        // floor, the `pending_recenter` settle) relocate a still-filled window —
-        // restoring that camera would then aim at canvas the window has
-        // vacated. Position only: a client that resizes itself
+        // `filled_at` along, but the fullscreen restore floor relocates a
+        // still-filled window — restoring that camera would then aim at canvas
+        // the window has vacated. Position only: a client that resizes itself
         // keeps its fill view, since the restored camera still frames the same
         // canvas region.
         if self.stage.position_of(window) != Some(saved.filled_at) {

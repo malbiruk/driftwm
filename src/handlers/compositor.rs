@@ -392,17 +392,17 @@ impl CompositorHandler for DriftWm {
 
                 // Re-center after unfit once the client has actually shrunk
                 // from fit-era geometry — firing earlier would re-center
-                // around the big fit size and land off-screen.
-                if let Some(&PendingRecenter {
-                    target_center,
-                    pre_exit_size,
-                }) = self.pending_recenter.get(&root.id())
+                // around the big fit size and land off-screen. An unfill keeps
+                // its corner instead, whatever size the client commits.
+                if let Some(&PendingRecenter { pre_exit_size, .. }) =
+                    self.pending_recenter.get(&root.id())
                 {
                     let geo = window.geometry();
-                    if geo.size.w > 0 && geo.size.h > 0 && geo.size != pre_exit_size {
-                        let bar = self.window_ssd_bar(&window);
-                        let new_loc =
-                            crate::state::frame_loc_for_center(target_center, geo.size, bar);
+                    if geo.size.w > 0
+                        && geo.size.h > 0
+                        && geo.size != pre_exit_size
+                        && let Some(new_loc) = self.owed_loc(&window, geo.size)
+                    {
                         self.map_window(window.clone(), new_loc, false);
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());

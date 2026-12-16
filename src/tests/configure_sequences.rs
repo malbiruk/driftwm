@@ -1826,7 +1826,7 @@ fn fill_on_pinned_window_is_noop() {
 }
 
 #[test]
-fn fill_already_filling_does_not_set_membership() {
+fn fill_already_filling_marks_the_window_filled() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -1844,11 +1844,10 @@ fn fill_already_filling_does_not_set_membership() {
     f.double_roundtrip(id);
 
     // Drop the restore point (as a manual resize/move would), then fill again:
-    // the window already fills its free space, so the geometry is a no-op and no
-    // fill membership is recorded.
+    // the window already fills its free space, so the fill only marks it.
     f.state().stage.clear_fill(&window);
     f.state().fill_window(&window);
-    assert!(!f.state().stage.is_fill(&window));
+    assert!(f.state().stage.is_fill(&window));
 }
 
 #[test]
@@ -3332,7 +3331,7 @@ fn move_to_bookmark_reaims_the_moved_windows_owed_recenter_alone() {
             .pending_recenter
             .get(&a_key)
             .map(|p| p.target_center),
-        Some(Point::from((300.0, 200.0))),
+        Some(Some(Point::from((300.0, 200.0)))),
         "the bookmark move re-aimed the owed recenter at the bookmark"
     );
     assert_eq!(

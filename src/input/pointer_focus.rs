@@ -634,15 +634,12 @@ impl DriftWm {
                 return false;
             }
             CanvasRect::new(position, crate::state::output_logical_size(&output))
-        } else if let Some(owed) = self.pending_recenter.get(&root.id()) {
-            let size = crate::state::configured_window_size(&window);
-            let bar = self.window_ssd_bar(&window);
-            CanvasRect::new(
-                crate::state::frame_loc_for_center(owed.target_center, size, bar),
-                size,
-            )
         } else {
-            return false;
+            let size = crate::state::configured_window_size(&window);
+            let Some(loc) = self.owed_loc(&window, size) else {
+                return false;
+            };
+            CanvasRect::new(loc, size)
         };
         destination.to_f64().contains(canvas_pos)
     }

@@ -278,7 +278,7 @@ impl DriftWm {
             &StageWindow::Client(window.clone()),
             new_loc,
             saved_size,
-            center,
+            Some(center),
             true,
         );
     }

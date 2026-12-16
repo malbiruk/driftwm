@@ -63,6 +63,8 @@ DRIFTWM_SOCKET=$XDG_RUNTIME_DIR/driftwm/ipc-$D.sock driftwm msg state
 - `focus` pans the camera to the window. Focus first, then `setview`, which
   zooms before it sets the camera: a zoom holds an anchor point still and
   drags the camera with it.
-- `fill-window` is a toggle with a guard: when the window already has the
-  geometry a fill would give it, the action does nothing. Move or resize the
-  window first.
+- `fill-window` on a window that already has the geometry a fill would give it
+  changes no geometry: it marks the window filled and saves the view. The next
+  press unfills only if that would change something, else it fills again from
+  the current view. A fit window, one its own maximum holds back, and one
+  outside the usable area stay unchanged.

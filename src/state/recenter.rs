@@ -2,7 +2,8 @@
 //! acked: registering it, discarding it, and re-aiming it.
 //!
 //! The exit registers a `pending_recenter` so the client's next
-//! differently-sized commit lands the window on its pre-exit visual center.
+//! differently-sized commit lands the window on its pre-exit visual center, or
+//! for an unfill keeps its corner where the exit put it.
 //! Anything that establishes a new placement in the meantime has to discard
 //! that promise, or it fires later and undoes the placement — unless the new
 //! placement is itself expressed as a center, which can be re-aimed instead,
@@ -30,6 +31,20 @@ impl DriftWm {
     pub(crate) fn drop_owed_recenter<W: WaylandFocus>(&mut self, window: &W) {
         if let Some(surface) = window.wl_surface() {
             self.pending_recenter.remove(&surface.id());
+        }
+    }
+
+    /// Where `window` goes when it commits `size` and still owes a recenter:
+    /// around the owed center, or at the position it already has when the
+    /// recenter keeps its corner.
+    pub(crate) fn owed_loc(&self, window: &Window, size: Size<i32, Logical>) -> Option<CanvasLoc> {
+        let owed = self.pending_recenter.get(&window.wl_surface()?.id())?;
+        match owed.target_center {
+            Some(center) => {
+                let bar = self.window_ssd_bar(window);
+                Some(super::frame_loc_for_center(center, size, bar))
+            }
+            None => self.stage.position_of(window),
         }
     }
 
@@ -101,7 +116,7 @@ impl DriftWm {
                 super::visual_frame_center(loc, size, f64::from(chrome.bar))
             };
             if let Some(pending) = self.pending_recenter.get_mut(&surface.id()) {
-                pending.target_center = center;
+                pending.target_center = Some(center);
             }
         }
         applied
@@ -116,7 +131,10 @@ impl DriftWm {
     /// from once the client resizes, and is a parameter rather than something
     /// derived from `map_loc`: `unfit_window` maps to a location already
     /// truncated out of its center by `frame_loc_for_center`, and re-deriving
-    /// would shift its center by up to a pixel per axis.
+    /// would shift its center by up to a pixel per axis. `None` keeps the
+    /// window's corner at `map_loc` whatever size the client commits: an unfill
+    /// restores a corner, and a client that rounds its size would otherwise be
+    /// moved by half the rounding.
     ///
     /// `refresh_snap_rect` is true for the fit and fill exits, whose entries
     /// cached a fit/fill rect that this exit invalidates, and false for the
@@ -127,7 +145,7 @@ impl DriftWm {
         window: &StageWindow,
         map_loc: CanvasLoc,
         saved_size: Size<i32, Logical>,
-        target_center: Point<f64, Logical>,
+        target_center: Option<Point<f64, Logical>>,
         refresh_snap_rect: bool,
     ) {
         // The size the client is still committing. Neither the exit configure
