@@ -226,8 +226,11 @@ impl BackgroundElement {
                 }
             }
             BgKind::Tile(e) => {
-                e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
-                if f.camera_moved || f.zoom_changed {
+                let resized =
+                    e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
+                // `u_output_size` is the area's size, which an output change
+                // moves with the camera and zoom still.
+                if f.camera_moved || f.zoom_changed || resized {
                     e.update_uniforms(vec![
                         Uniform::new("u_camera", camera),
                         Uniform::new("u_tile_size", (e.tex_w as f32, e.tex_h as f32)),
@@ -250,8 +253,9 @@ impl BackgroundElement {
                 // Scrolls/zooms like the plain shader bg. `u_output_size` co-varies
                 // with zoom (= output / zoom), so also refresh on zoom_changed even
                 // when the shader reads no camera/zoom/time uniform.
-                e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
-                if f.uniforms_stale || f.zoom_changed {
+                let resized =
+                    e.resize(f.canvas_area, bg_opaque_regions(transparent, f.canvas_area));
+                if f.uniforms_stale || f.zoom_changed || resized {
                     e.update_uniforms(vec![
                         Uniform::new("u_camera", camera),
                         Uniform::new("u_time", f.time_secs),

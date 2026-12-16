@@ -80,17 +80,20 @@ impl TileShaderElement {
         }
     }
 
+    /// Returns whether the area's size changed.
     pub fn resize(
         &mut self,
         area: Rectangle<i32, Logical>,
         opaque_regions: Option<Vec<Rectangle<i32, Logical>>>,
-    ) {
+    ) -> bool {
         let opaque_regions = opaque_regions.unwrap_or_default();
+        let size_changed = self.area.size != area.size;
         if self.area != area || self.opaque_regions != opaque_regions {
             self.area = area;
             self.opaque_regions = opaque_regions;
             self.commit_counter.increment();
         }
+        size_changed
     }
 
     /// Crop the sampled region to a texture sub-rect (buffer/texel coords).
