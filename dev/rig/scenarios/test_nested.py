@@ -1,6 +1,7 @@
 """A nested instance (dev/scripts/nested) started inside the rig's session."""
 
 import json
+import re
 import time
 
 import pytest
@@ -18,6 +19,7 @@ NEST_PID = '"$XDG_RUNTIME_DIR/driftwm-nested/pid"'
 TITLE_BAR = 25
 # Between a free nest's reply (a few ms) and a held-back one's (~1 s).
 SLOWEST_REPLY = 0.4
+INNER_LOG = "/tmp/rig-nest-inner.log"
 RECORDER_SCRIPT = "/tmp/rig-nest-recorder.py"
 RECORDER_LOG = "/tmp/rig-nest-recorder.log"
 RECORDER_PID = "/tmp/rig-nest-recorder.pid"
@@ -418,3 +420,47 @@ def test_the_host_shows_the_nests_new_frames_while_something_records_the_nest(ri
         "pixels of the nest's client area that changed on the host after the nest's camera moved "
         f"while it was recorded ({frames_after - frames_before} frames captured meanwhile): "
         f"{changed}")
+
+
+def nest_output_size(rig):
+    state = json.loads(rig.sh(f"{NESTED} msg state --json"))["Ok"]["State"]
+    return tuple(state["outputs"][0]["size"])
+
+
+def nest_toplevel_sizes(rig):
+    return [tuple(map(int, m)) for m in re.findall(
+        r"xdg_toplevel#\d+\.configure\((\d+), (\d+), ", rig.sh(f"cat {INNER_LOG} 2>/dev/null || true"))]
+
+
+def nest_current_mode(rig):
+    out = rig.sh("WAYLAND_DISPLAY=$(cat $XDG_RUNTIME_DIR/driftwm-nested/display) wlr-randr")
+    return [tuple(map(int, m)) for m in re.findall(r"^\s+(\d+)x(\d+) px, [\d.]+ Hz.*\bcurrent\)",
+                                                   out, re.M)]
+
+
+@pytest.mark.config({"window_placement": "cursor"})
+def test_a_fullscreen_app_in_the_nest_follows_the_nests_window_when_the_host_resizes_it(rig):
+    rig.need("wlr-randr")
+    nest_up(rig)
+    try:
+        host = nest_window(rig)
+        rig.sh(f"rm -f {INNER_LOG}; WAYLAND_DISPLAY=$(cat $XDG_RUNTIME_DIR/driftwm-nested/display) "
+               f"WAYLAND_DEBUG=1 setsid -f foot --app-id rig-inner sleep 600 > {INNER_LOG} 2>&1")
+        rig.sh(f"{NESTED} id rig-inner", timeout=60)
+        rig.sh(f"{NESTED} act toggle-fullscreen", timeout=60)
+        before = (nest_output_size(rig), rig.wait_for(
+            lambda: nest_toplevel_sizes(rig)[-1:] == [nest_output_size(rig)] and nest_toplevel_sizes(rig),
+            "the app configured to the nest's output", error=WaitTimeout)[-1])
+
+        rig.msg("resize", 1000, 700, "--id", host["id"])
+        expected = (1000, 700 - TITLE_BAR)
+        rig.wait_for(lambda: nest_output_size(rig) == expected, "the nest's new output size",
+                     error=WaitTimeout)
+        rig.wait_for(lambda: nest_toplevel_sizes(rig)[-1:] == [expected],
+                     "the app configured to the nest's new size")
+        mode = nest_current_mode(rig)
+    finally:
+        rig.sh(f"{NESTED} down", timeout=60)
+
+    assert before[0] == before[1] != expected
+    assert mode == [expected]
