@@ -818,9 +818,8 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
                     let cur = state.stage.position_of(&element);
                     let (loc, (x, y)) = state.fenced_rule_point(cur, to, size, chrome);
                     state.stage.set_position(&element, loc);
-                    // A stand-in's canvas position is durable — coalesce the
-                    // write like a pointer/touch drag does.
-                    state.session_store_mark_dirty();
+                    let centre = Point::from((x as f64, -(y as f64)));
+                    state.user_moved(&element, crate::state::Settle::Centre(centre));
                     Ok(Response::Position { x, y })
                 }
             };
@@ -867,10 +866,6 @@ fn cmd_move(window: Option<WindowSelector>, to: Option<(i64, i64)>, state: &mut 
             if window.is_widget() {
                 state.enforce_below_windows();
             }
-            // Persist on the session-store debounce, matching the stand-in arm
-            // above. Widgets are excluded from the store, so their move lasts
-            // only this session.
-            state.session_store_mark_dirty();
             Ok(Response::Position { x, y })
         }
     }

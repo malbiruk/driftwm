@@ -8,8 +8,9 @@
 //! commits the size it drew before the entry.
 //! Anything that establishes a new placement in the meantime has to discard
 //! that promise, or it fires later and undoes the placement — unless the new
-//! placement is itself expressed as a center, which can be re-aimed instead,
-//! or is a neighbour's push, which carries it along.
+//! placement is the user's move, which re-aims it at the corner the window
+//! was put at or the point it was told to go to, or a neighbour's push, which
+//! carries it along.
 
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -20,11 +21,50 @@ use super::{DriftWm, PendingRecenter, StageWindow};
 use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 
+/// Where a window the user moved goes when the client answers a recenter it
+/// still owes.
+pub(crate) enum Settle {
+    /// It stays at the corner it was put at, whatever size the client answers.
+    Corner,
+    /// It was told to go to this visual centre and stays centred there, and an
+    /// unfit centres there too.
+    Centre(Point<f64, Logical>),
+}
+
 impl DriftWm {
+    /// The user moved `element`, which already stands where it went: its fill
+    /// ends there, a recenter it owes is re-aimed as `settle` says instead of
+    /// pulling it back, and, unless a move grab is live (its unset does both
+    /// once), its cached snap rect and the session follow.
+    pub(crate) fn user_moved(&mut self, element: &StageWindow, settle: Settle) {
+        self.stage.clear_fill(element);
+        let target_center = match settle {
+            Settle::Corner => None,
+            Settle::Centre(centre) => {
+                let shift = element
+                    .client()
+                    .and_then(|window| self.window_visual_center(window))
+                    .map_or_else(Point::default, |fit_centre| fit_centre - centre);
+                self.stage.retarget(element, shift);
+                Some(centre)
+            }
+        };
+        if let Some(surface) = element.wl_surface()
+            && let Some(owed) = self.pending_recenter.get_mut(&surface.id())
+        {
+            owed.target_center = target_center;
+        }
+        if self.interactive_move.is_empty() {
+            self.cache_moved_snap_rect(element);
+            self.session_store_mark_dirty();
+        }
+    }
+
     /// Discard a recenter this window still owes from a fullscreen/fit/fill
     /// exit it has not acked.
     ///
-    /// Call this from anywhere that establishes a new placement. The owed
+    /// Call this from anywhere that establishes a new placement, except a move
+    /// of the user's, which re-aims it ([`Self::user_moved`]). The owed
     /// recenter fires on the client's next differently-sized commit and can map
     /// the window back around its pre-exit center — undoing the placement being
     /// established here, at an unpredictable later moment. Dropping beats
@@ -48,11 +88,7 @@ impl DriftWm {
         }
         // Only once the client has answered the last size sent: what it draws
         // before that is the size an unanswered resize is replacing.
-        let answered = window
-            .toplevel()
-            .and_then(|t| t.with_committed_state(|state| state.and_then(|s| s.size)));
-        let drawn = (answered == Some(super::configured_window_size(window)))
-            .then(|| window.geometry().size);
+        let drawn = super::answered_configured_size(window).then(|| window.geometry().size);
         self.stage.set_drawn_size(window, drawn);
     }
 
@@ -106,19 +142,14 @@ impl DriftWm {
         y: i64,
         activate: bool,
     ) -> (i64, i64) {
-        // Moving re-anchors the window, invalidating any fill restore point,
-        // and a fit's unfit centres on where the window was told to go.
-        self.stage.clear_fill(window);
-        self.stage.drop_fit_shift(window);
-
         let owed = window
             .wl_surface()
-            .filter(|s| self.pending_recenter.contains_key(&s.id()));
+            .is_some_and(|s| self.pending_recenter.contains_key(&s.id()));
         // Mid-settle the client is still committing its pre-exit buffer, so the
         // size the exit configured is the authority for this provisional
         // placement. Outside a settle committed geometry is, since a
         // client-initiated resize never updates the size we last configured.
-        let size = if owed.is_some() {
+        let size = if owed {
             super::configured_window_size(window)
         } else {
             window.geometry().size
@@ -132,18 +163,14 @@ impl DriftWm {
         let (loc, applied) = self.fenced_rule_point(cur, (x, y), size, chrome);
         self.map_window(window.clone(), loc, activate);
 
-        if let Some(surface) = owed {
-            // The rule point is the visual center outright — only the Y-up flip
-            // — unless the fence stopped the window short of it.
-            let center = if loc == driftwm::canvas::rule_to_content(x, y, size, chrome) {
-                Point::from((x as f64, -(y as f64)))
-            } else {
-                super::visual_frame_center(loc, size, f64::from(chrome.bar))
-            };
-            if let Some(pending) = self.pending_recenter.get_mut(&surface.id()) {
-                pending.target_center = Some(center);
-            }
-        }
+        // The rule point is the visual center outright — only the Y-up flip —
+        // unless the fence stopped the window short of it.
+        let center = if loc == driftwm::canvas::rule_to_content(x, y, size, chrome) {
+            Point::from((x as f64, -(y as f64)))
+        } else {
+            super::visual_frame_center(loc, size, f64::from(chrome.bar))
+        };
+        self.user_moved(&StageWindow::Client(window.clone()), Settle::Centre(center));
         applied
     }
 

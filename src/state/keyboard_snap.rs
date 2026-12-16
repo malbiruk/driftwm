@@ -98,8 +98,8 @@ impl DriftWm {
     }
 
     /// Move `element` from `from` toward `to`, as far as the fence lets it, and
-    /// return where it went. Re-anchors it: its fill restore point and any owed
-    /// recenter go stale, and its position is session state.
+    /// return where it went. The user moved it, and a recenter it owes goes,
+    /// once the cached snap rect has read the size that recenter configured.
     pub(crate) fn keyboard_move_element(
         &mut self,
         element: &StageWindow,
@@ -108,11 +108,10 @@ impl DriftWm {
     ) -> CanvasLoc {
         let frame = self.element_frame(element, self.placed_element_size(element));
         let to = self.fenced(from, to, frame);
-        self.stage.clear_fill(element);
-        self.drop_owed_recenter(element);
         self.map_window(element.clone(), to, false);
         self.animate_element_move_from(element, from, None);
-        self.session_store_mark_dirty();
+        self.user_moved(element, super::Settle::Corner);
+        self.drop_owed_recenter(element);
         to
     }
 

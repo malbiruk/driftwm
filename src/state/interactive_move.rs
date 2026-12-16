@@ -52,11 +52,11 @@ impl DriftWm {
     /// An element mid-interactive-move or -resize is being driven by a live
     /// grab, so nothing may reposition it out from under that grab: adopting a
     /// window into a stand-in slot would be fought by the next motion (which
-    /// snaps it back, with button-up reseeding the snap rect), and an animation
-    /// entry would re-seed its leg on every motion and rubber-band behind the
-    /// cursor. Unlike the durable fullscreen/pinned/widget/dialog carve-outs
-    /// this is transient, so the relaunch caller stashes the adopt for the
-    /// grab's release rather than dismissing.
+    /// snaps it back, with the grab's end reseeding the snap rect), and an
+    /// animation entry would re-seed its leg on every motion and rubber-band
+    /// behind the cursor. Unlike the durable fullscreen/pinned/widget/dialog
+    /// carve-outs this is transient, so the relaunch caller stashes the adopt
+    /// for the grab's release rather than dismissing.
     pub(crate) fn element_under_interactive_grab(&self, element: &StageWindow) -> bool {
         if self.element_under_interactive_move(element) {
             return true;

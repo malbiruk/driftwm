@@ -217,7 +217,7 @@ impl DriftWm {
         self.stage.set_pin(window, site);
         // A fit's unfit centres where the window was sent, as for a window on
         // the canvas.
-        self.stage.drop_fit_shift(window);
+        self.stage.retarget(window, Point::default());
         // Re-anchor the Space loc to the new output now — `sync_pinned_locs`
         // only fires on camera changes, which this rebind doesn't trigger, so
         // without it the window keeps its stale (off the new output) canvas loc

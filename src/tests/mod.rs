@@ -140,6 +140,7 @@ mod trackpad_send_events;
 mod translation;
 mod translucent_fullscreen;
 mod typed_limits;
+mod user_moved;
 mod view_velocity;
 mod virtual_keyboard;
 mod widget_snap;

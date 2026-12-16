@@ -36,6 +36,7 @@ mod pinned;
 pub(crate) use pinned::clamp_pin_frame;
 mod placement;
 mod recenter;
+pub(crate) use recenter::Settle;
 mod redraw;
 mod relaunch;
 mod reload;
@@ -80,7 +81,9 @@ pub(crate) use session_store::{
 pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 pub use suspend_conversion::{SuspendMark, UnmapSnapshot};
-pub(crate) use window_frame::{configured_window_size, frame_loc_for_center, visual_frame_center};
+pub(crate) use window_frame::{
+    answered_configured_size, configured_window_size, frame_loc_for_center, visual_frame_center,
+};
 
 // Kept out of the group above so fixture scenarios can name the interval a
 // window mutation debounces on without widening it for production.

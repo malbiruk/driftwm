@@ -461,6 +461,14 @@ pub(crate) fn configured_window_size(window: &Window) -> Size<i32, Logical> {
         .unwrap_or_else(|| window.geometry().size)
 }
 
+/// Whether the client has committed since acking the last size it was sent.
+pub(crate) fn answered_configured_size(window: &Window) -> bool {
+    let answered = window
+        .toplevel()
+        .and_then(|t| t.with_committed_state(|state| state.and_then(|s| s.size)));
+    answered == Some(configured_window_size(window))
+}
+
 /// Content top-left that places a frame of `size` (plus its `bar` strip) so its
 /// visual center lands on `center`. Inverse of [`visual_frame_center`]; used by
 /// the fit exit and the pending-recenter completion to re-place a window around

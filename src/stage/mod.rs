@@ -650,10 +650,11 @@ impl<W: StageElement> Stage<W> {
         self.entry(window)?.placement.fit_saved()
     }
 
-    /// Forget what would bring `window` back to an earlier place: how far a fit
-    /// moved it, and, fit or not, the size it drew there. A window told where
-    /// to go is centred there. The rest of the fit record stays.
-    pub fn drop_fit_shift<Q>(&mut self, window: &Q)
+    /// `window` was told where to go: forget the size it drew at its last
+    /// entry, and on a fit window take `fit_shift` as how far the fit now
+    /// stands from that point, so the unfit centres there. The rest of the fit
+    /// record stays.
+    pub fn retarget<Q>(&mut self, window: &Q, fit_shift: Point<f64, Logical>)
     where
         W: PartialEq<Q>,
     {
@@ -662,7 +663,7 @@ impl<W: StageElement> Stage<W> {
         };
         e.placement.drawn_size = None;
         if let Layer::Fit { shift, .. } = &mut e.placement.layer {
-            *shift = Point::default();
+            *shift = fit_shift;
         }
     }
 

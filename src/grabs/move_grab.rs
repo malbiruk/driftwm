@@ -371,28 +371,13 @@ impl PointerGrab<DriftWm> for MoveGrab {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
             data.clear_edge_pan(&self.output);
-            // Refresh the primary's and every resolved member's stable snap rect
-            // so a later close can reconstruct the cluster. No-op for a stand-in
-            // primary/member (`refresh_stable_snap_rect` early-returns without a
-            // surface to key), so this stays one shared path across both arms.
-            if let Some(element) = self.target.resolve(&data.stage) {
-                data.refresh_stable_snap_rect(&element);
-            }
-            for (member, _) in self.resolved_members(data) {
-                data.refresh_stable_snap_rect(&member);
-            }
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }
 
     fn unset(&mut self, data: &mut DriftWm) {
         data.clear_edge_pan(&self.output);
-        // Both arms armed `interactive_move` at grab install (guarding relaunch
-        // adoption and animation starts); balance it here.
-        data.disarm_interactive_move(&self.target);
-        // A settled position (including a cross-output teleport) is durable —
-        // persist it on the session-store debounce, live or stand-in alike.
-        data.session_store_mark_dirty();
+        self.finish(data);
         // A pick-mode promote is the only move that sets grab_cursor (title-bar
         // / alt+drag / gesture / pinned moves never do, and resize grabs can't
         // be concurrent), so this restores only that case. A plain clear rather
@@ -406,6 +391,24 @@ impl PointerGrab<DriftWm> for MoveGrab {
 }
 
 impl MoveGrab {
+    /// The move is over, however it ended. The cached snap rects of the window
+    /// and its members follow where it left them, so a later close can
+    /// reconstruct the cluster; a pinned window has none.
+    fn finish(&self, data: &mut DriftWm) {
+        if let Some(element) = self.target.resolve(&data.stage) {
+            data.cache_moved_snap_rect(&element);
+        }
+        for (member, _) in self.resolved_members(data) {
+            data.cache_moved_snap_rect(&member);
+        }
+        // Armed at grab install (guarding relaunch adoption and animation
+        // starts); balance it here.
+        data.disarm_interactive_move(&self.target);
+        // A settled position (including a cross-output teleport) is durable —
+        // persist it on the session-store debounce, live or stand-in alike.
+        data.session_store_mark_dirty();
+    }
+
     /// Screen-pinned move: track the cursor/finger at canvas-space `location`
     /// with a fixed screen-space offset onto `output`. No snap / cluster /
     /// edge-pan. The pointer path passes the cursor's output (free
@@ -594,12 +597,6 @@ impl TouchGrab<DriftWm> for MoveGrab {
             // Stop edge-panning now that the controlling finger lifted.
             data.clear_edge_pan(&self.output);
             data.touch_state.edge_pan = None;
-            if let Some(element) = self.target.resolve(&data.stage) {
-                data.refresh_stable_snap_rect(&element);
-            }
-            for (member, _) in self.resolved_members(data) {
-                data.refresh_stable_snap_rect(&member);
-            }
         }
         if self.touch_slots == 0 {
             handle.unset_grab(self, data);
@@ -689,8 +686,6 @@ impl TouchGrab<DriftWm> for MoveGrab {
     fn unset(&mut self, data: &mut DriftWm) {
         data.clear_edge_pan(&self.output);
         data.touch_state.edge_pan = None;
-        data.disarm_interactive_move(&self.target);
-        // A settled touch move is durable exactly like a pointer one.
-        data.session_store_mark_dirty();
+        self.finish(data);
     }
 }

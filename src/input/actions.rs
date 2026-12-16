@@ -492,9 +492,6 @@ impl DriftWm {
                         if window.is_widget() {
                             self.enforce_below_windows();
                         }
-                        // The new canvas position is durable — persist the move
-                        // on the session-store debounce, like the stand-in arm.
-                        self.session_store_mark_dirty();
                     }
                     Some(StageWindow::Suspended(s)) => {
                         // No live client — move the focused suspended stand-in in
@@ -502,9 +499,11 @@ impl DriftWm {
                         let element = StageWindow::Suspended(s.clone());
                         let cur = self.stage.position_of(&element);
                         let chrome = self.suspended_chrome();
-                        let (loc, _) = self.fenced_rule_point(cur, (rx, ry), s.size.get(), chrome);
+                        let (loc, (x, y)) =
+                            self.fenced_rule_point(cur, (rx, ry), s.size.get(), chrome);
                         self.stage.set_position(&element, loc);
-                        self.session_store_mark_dirty();
+                        let centre = Point::from((x as f64, -(y as f64)));
+                        self.user_moved(&element, crate::state::Settle::Centre(centre));
                     }
                     None => {}
                 }
@@ -712,17 +711,11 @@ impl DriftWm {
                     Some(cur) => self.fenced(cur, new_loc, self.element_frame(&element, geo.size)),
                     None => new_loc,
                 };
-                // Relocating to another output re-anchors the element,
-                // invalidating any fill restore point, and a fit's unfit centres
-                // on where it was sent.
-                self.stage.clear_fill(&element);
-                self.stage.drop_fit_shift(&element);
                 self.map_window(element.clone(), new_loc, true);
+                let centre = crate::state::visual_frame_center(new_loc, geo.size, bar_f);
+                self.user_moved(&element, crate::state::Settle::Centre(centre));
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 self.raise_and_focus_element(&element, serial);
-                // The element's canvas position is durable — persist the move on
-                // the session-store debounce.
-                self.session_store_mark_dirty();
             }
             Action::SendCursorToOutput(dir) => {
                 // The cursor's output (active_output), not keyboard focus or

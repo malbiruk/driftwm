@@ -493,7 +493,7 @@ impl DriftWm {
     }
 
     /// Snapshot `w`'s current `SnapRect` into `stable_snap_rects`. Call on
-    /// settled events: initial map, grab end, post-unfit recenter, a deferred
+    /// settled events: initial map, post-unfit recenter, a deferred
     /// adopt's reveal, the commit that settles a relaunch adopt to the size it
     /// configured, fit/unfit-snapped cluster members. Fit/unfit primaries are
     /// cached by those paths directly (configure not yet acked, so
@@ -531,6 +531,34 @@ impl DriftWm {
         let bw = self.window_border_width(&surface);
         self.stable_snap_rects
             .insert(surface.id(), super::fit::snap_rect_at(loc, size, bar, bw));
+    }
+
+    /// Cache `w`'s stable snap rect where the user moved it, at the size its
+    /// placement assumes: the configured one while it owes a recenter, the
+    /// larger of configured and committed on each axis while a sized configure
+    /// is unanswered (a smaller one would read the answer as growth, and the
+    /// reflow would move the window), else the committed one. What
+    /// `snap_rect_for` refuses (a pinned or fullscreen window, a widget) keeps
+    /// no rect, and a stand-in has no surface to key one on.
+    pub(crate) fn cache_moved_snap_rect(&mut self, w: &StageWindow) {
+        let Some(window) = w.client().filter(|_| self.snap_rect_for(w).is_some()) else {
+            return;
+        };
+        let owed = window
+            .wl_surface()
+            .is_some_and(|s| self.pending_recenter.contains_key(&s.id()));
+        let committed = window.geometry().size;
+        let configured = super::configured_window_size(window);
+        let size = if owed {
+            configured
+        } else if super::answered_configured_size(window) {
+            committed
+        } else {
+            Size::from((configured.w.max(committed.w), configured.h.max(committed.h)))
+        };
+        if let Some(loc) = self.stage.position_of(window) {
+            self.cache_stable_snap_rect(window, loc, size);
+        }
     }
 
     /// Snapshot the focused element's cluster for a move drag: each member with

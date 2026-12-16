@@ -113,8 +113,8 @@ macro_rules! forward_pointer_grab_methods {
 pub(crate) use forward_pointer_grab_methods;
 
 /// Map `element` at `pos` on behalf of a drag, ending the animation entry the
-/// drag is taking its geometry away from, and the fill it leaves behind — but
-/// only when the map actually moves it.
+/// drag is taking its geometry away from, and telling `user_moved` that the
+/// user put it there — but only when the map actually moves it.
 ///
 /// Neither at grab install nor on the first motion event: the SSD title bar
 /// installs a `MoveGrab` on every left press, and `warp_pointer` delivers a
@@ -127,11 +127,14 @@ pub(crate) fn drag_map_window(
     element: crate::state::StageWindow,
     pos: driftwm::canvas::CanvasLoc,
 ) {
-    if data.stage.position_of(&element) != Some(pos) {
+    let moved = data.stage.position_of(&element) != Some(pos);
+    if moved {
         data.end_element_animation(&element);
-        data.stage.clear_fill(&element);
     }
-    data.map_window(element, pos, false);
+    data.map_window(element.clone(), pos, false);
+    if moved {
+        data.user_moved(&element, crate::state::Settle::Corner);
+    }
 }
 
 mod adaptive_pan_grab;
