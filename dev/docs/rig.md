@@ -87,7 +87,7 @@ failure the state, journal tail and a screenshot.
 - With a VM already up, `rig test` reinstalls the build when the session
   started from another one, and stops only a VM it booted. A VM booted from
   another checkout is refused: run `rig down` from that one first.
-- A full run takes close to 10 minutes, and the real apps add about two, so
+- A full run takes about 17 minutes, two of them for the real apps, so
   split long runs with `-k`.
 
 ## Writing a scenario
