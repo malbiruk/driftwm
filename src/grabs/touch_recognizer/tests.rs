@@ -1130,6 +1130,137 @@ fn an_anywhere_gesture_taking_over_a_touch_on_a_layer_cancels_its_sequence() {
     );
 }
 
+/// A finger on a wallpaper: a client's, resolving empty-canvas bindings.
+fn down_on_wallpaper(s: u32, x: f64, y: f64, t: u32) -> TouchInput {
+    TouchInput {
+        time_ms: t,
+        slot: slot(s),
+        kind: TouchKind::Down {
+            location: pt(x, y),
+            app_owns_hit: true,
+            context: BindingContext::OnCanvas,
+        },
+    }
+}
+
+fn config_without_warnings(toml: &str) -> Config {
+    let (cfg, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert!(warnings.is_empty(), "config warnings: {warnings:?}");
+    cfg
+}
+
+#[test]
+fn a_tap_on_a_wallpaper_is_the_programs_however_long_it_lasts() {
+    let cfg = cfg_default();
+    for lift in [50, 2000] {
+        let mut h = Harness::new(&cfg);
+
+        assert_eq!(
+            h.feed(&down_on_wallpaper(0, 500.0, 500.0, 0)),
+            [Decision::Forward]
+        );
+        assert_eq!(
+            h.feed(&up(0, lift)),
+            [Decision::FocusApp, Decision::Forward, Decision::UnsetGrab],
+            "lifted after {lift} ms"
+        );
+    }
+}
+
+#[test]
+fn a_finger_on_a_wallpaper_is_the_programs_until_it_leaves_the_dead_zone() {
+    let cfg = cfg_default();
+    let mut h = Harness::new(&cfg);
+    h.feed(&down_on_wallpaper(0, 500.0, 500.0, 0));
+
+    assert_eq!(
+        h.feed(&motion(0, 505.0, 500.0, 10)),
+        [Decision::Forward],
+        "inside the dead zone"
+    );
+    assert_eq!(
+        h.feed(&motion(0, 530.0, 500.0, 20)),
+        [
+            Decision::Discard,
+            Decision::CancelAppSequence,
+            Decision::Consume
+        ],
+        "leaving the dead zone claims the finger"
+    );
+    let next = h.feed(&motion(0, 560.0, 500.0, 30));
+    assert_eq!(next.first(), Some(&Decision::Consume), "got {next:?}");
+    assert_eq!(count(&next, is_pan), 1, "got {next:?}");
+    let lift = h.feed(&up(0, 40));
+    assert_eq!(
+        count(&lift, |d| matches!(
+            d,
+            Decision::Tap { .. } | Decision::FocusApp
+        )),
+        0,
+        "a drag is no tap, got {lift:?}"
+    );
+    assert_eq!(
+        count(&h.decisions, |d| *d == Decision::CancelAppSequence),
+        1
+    );
+}
+
+#[test]
+fn a_second_finger_on_a_wallpaper_claims_both_and_cancels_once() {
+    let cfg = cfg_default();
+    let mut h = Harness::new(&cfg);
+    h.feed(&down_on_wallpaper(0, 500.0, 500.0, 0));
+
+    assert_eq!(
+        h.feed(&down_on_wallpaper(1, 600.0, 500.0, 10)),
+        [
+            Decision::Discard,
+            Decision::CancelAppSequence,
+            Decision::Consume
+        ]
+    );
+    assert_eq!(
+        h.feed(&motion(0, 503.0, 500.0, 20)),
+        [Decision::Consume],
+        "the first finger is the gesture's, even inside the dead zone"
+    );
+    h.run(&[motion(0, 540.0, 500.0, 30), motion(1, 640.0, 500.0, 30)]);
+    assert_eq!(
+        count(&h.decisions, |d| *d == Decision::CancelAppSequence),
+        1
+    );
+}
+
+/// The program keeps a lone finger only where nothing but a drag is bound: a
+/// tier that binds a tap or a one-shot swipe claims it at once, as on a window.
+#[test]
+fn a_finger_is_claimed_at_once_on_a_window_or_where_its_tier_binds_more_than_a_drag() {
+    let claimed = [
+        Decision::Discard,
+        Decision::CancelAppSequence,
+        Decision::Consume,
+    ];
+    let on_window =
+        config_without_warnings("[touch.on-window]\n\"1-finger-swipe\" = \"pan-viewport\"\n");
+    assert_eq!(
+        run_all(&on_window, &[down(0, 500.0, 500.0, true, 0)]),
+        claimed,
+        "on a window"
+    );
+    for binding in [
+        "\"1-finger-tap\" = \"home-toggle\"",
+        "\"1-finger-doubletap\" = \"home-toggle\"",
+        "\"1-finger-swipe\" = \"center-nearest\"",
+    ] {
+        let cfg = config_without_warnings(&format!("[touch.on-canvas]\n{binding}\n"));
+        assert_eq!(
+            run_all(&cfg, &[down_on_wallpaper(0, 500.0, 500.0, 0)]),
+            claimed,
+            "with {binding}"
+        );
+    }
+}
+
 #[test]
 fn deadline_models_a_flush() {
     let core = TouchRecognizer::new(PX_PER_MM);

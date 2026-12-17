@@ -218,6 +218,9 @@ pub enum Decision {
     /// Escalation: replay a no-op motion on every still-app-forwarded slot, then
     /// cancel the app's touch sequence so it sees no dangling points.
     CancelAppSequence,
+    /// A lone finger on a surface that counts as empty canvas lifts as a tap:
+    /// give that surface the keyboard if it asks for it.
+    FocusApp,
     /// Exit fullscreen on the touch output before a system gesture that ends it
     /// (the adapter no-ops when nothing is fullscreen there).
     PreExitFullscreen,
@@ -282,6 +285,10 @@ pub struct TouchRecognizer {
     max_fingers: usize,
     /// App touch sequence revoked once on escalation to a system gesture.
     system_cancelled: bool,
+    /// The first finger landed on a surface that counts as empty canvas, where
+    /// no tap is bound: it stays the app's until it leaves the dead zone, so a
+    /// tap or a long press reaches the app and a drag pans.
+    first_forwarded: bool,
     /// A finger lifted while the sequence still belonged to the app (unbound
     /// tier). A real multi-finger gesture plants every finger before lifting any,
     /// so this marks the sequence typing-like: no tier may claim it anymore, and
@@ -331,6 +338,7 @@ impl TouchRecognizer {
             plan: Plan::default(),
             max_fingers: 0,
             system_cancelled: false,
+            first_forwarded: false,
             claims_blocked: false,
             higher_tier_bound: false,
             first_down_time: 0,
@@ -637,14 +645,24 @@ impl TouchRecognizer {
                 out.push(Decision::Forward);
             }
         } else {
-            // Anything still withheld is dropped unsent; fingers already delivered
-            // are revoked by the escalation cancel below.
-            out.push(Decision::Discard);
-            if self.app_owns && !self.system_cancelled {
-                out.push(Decision::CancelAppSequence);
-                self.system_cancelled = true;
+            self.first_forwarded = self.points.len() == 1
+                && self.app_owns
+                && self.context == BindingContext::OnCanvas
+                && self.plan.simultaneous()
+                && self.plan.tap.is_none()
+                && self.plan.doubletap.is_none();
+            if self.first_forwarded {
+                out.push(Decision::Forward);
+            } else {
+                // Anything still withheld is dropped unsent; fingers already
+                // delivered are revoked by the escalation cancel below.
+                out.push(Decision::Discard);
+                if self.app_owns && !self.system_cancelled {
+                    out.push(Decision::CancelAppSequence);
+                    self.system_cancelled = true;
+                }
+                out.push(Decision::Consume);
             }
-            out.push(Decision::Consume);
 
             // Re-arm the gesture at start and at each finger-count tier crossing (into
             // 3-finger system gestures, into 4-finger navigation), so a clean tap stays
@@ -707,6 +725,9 @@ impl TouchRecognizer {
             return out;
         }
 
+        if self.first_forwarded {
+            out.push(Decision::FocusApp);
+        }
         out.push(Decision::Forward);
         self.points.remove(&slot);
 
@@ -829,7 +850,15 @@ impl TouchRecognizer {
             // non-translating pinch. Safe because zoom only *engages* with the full
             // set down, so a dropped-contact spread lurch still can't latch it.
             if centroid_disp < dead_zone && !spread_pinch {
-                return out;
+                return if self.first_forwarded {
+                    vec![Decision::Forward]
+                } else {
+                    out
+                };
+            }
+            if std::mem::take(&mut self.first_forwarded) {
+                out.splice(0..0, [Decision::Discard, Decision::CancelAppSequence]);
+                self.system_cancelled = true;
             }
             self.ever_active = true;
             self.active = true;

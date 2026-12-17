@@ -679,6 +679,17 @@ fn a_wheel_notch_on_the_wallpaper_beside_its_own_menu_zooms() {
     assert_ne!(s.f.state().zoom_target(), resting);
 }
 
+#[test]
+fn a_one_finger_drag_on_the_wallpaper_beside_its_own_menu_pans() {
+    let mut s = scene();
+    open_menu_on_the_wallpaper(&mut s);
+    let camera = s.f.state().camera();
+
+    drag_one_finger(&mut s.f, ON_PAPER, 1000);
+
+    assert_ne!(s.f.state().camera(), camera);
+}
+
 /// A menu of the app window, grabbed, with the pointer resting on the
 /// wallpaper away from it: the wallpaper stays empty canvas.
 fn open_the_apps_menu(s: &mut Scene) -> WlSurface {
@@ -904,6 +915,38 @@ fn a_pen_tip_on_a_wallpaper_that_binds_the_tablet_reaches_its_tool_and_does_not_
     assert_eq!(s.f.state().camera(), camera);
 }
 
+#[test]
+fn a_one_finger_tap_on_a_wallpaper_reaches_the_program() {
+    let mut s = scene();
+
+    touch_down_screen_at(&mut s.f, ON_PAPER, 0, 1000);
+    touch_up_at(&mut s.f, 0, 1050);
+
+    assert_eq!(
+        touches(&mut s.f, s.paper),
+        [TouchEvent::Down, TouchEvent::Up]
+    );
+}
+
+#[test]
+fn a_finger_held_long_on_a_wallpaper_reaches_the_program_at_once_and_lifts_with_it() {
+    let mut s = scene();
+
+    touch_down_screen_at(&mut s.f, ON_PAPER, 0, 1000);
+    wait_out_the_holdback(&mut s.f);
+    assert_eq!(
+        touches(&mut s.f, s.paper),
+        [TouchEvent::Down],
+        "down before the lift"
+    );
+    touch_up_at(&mut s.f, 0, 2000);
+
+    assert_eq!(
+        touches(&mut s.f, s.paper),
+        [TouchEvent::Down, TouchEvent::Up]
+    );
+}
+
 /// One finger down at `from` at `time`, past the holdback, then 200 px to the
 /// left in ten steps, and up.
 fn drag_one_finger(f: &mut Fixture, from: Point<f64, Logical>, time: u32) {
@@ -936,4 +979,63 @@ fn a_finger_landing_on_a_wallpaper_stops_a_camera_flight() {
     touch_down_screen_at(&mut s.f, ON_PAPER, 0, 1000);
 
     assert!(!in_flight(&mut s.f), "the finger catches the flight");
+}
+
+/// The cancel rides on one more motion: without it, a finger whose down is
+/// already framed would hear no cancel.
+const TAKEN_AWAY: &[TouchEvent] = &[TouchEvent::Down, TouchEvent::Motion, TouchEvent::Cancel];
+
+#[test]
+fn a_one_finger_drag_on_a_wallpaper_shows_the_program_a_down_then_a_cancel() {
+    let mut s = scene();
+
+    drag_one_finger(&mut s.f, ON_PAPER, 1000);
+
+    assert_eq!(touches(&mut s.f, s.paper), TAKEN_AWAY);
+}
+
+#[test]
+fn a_second_finger_on_a_wallpaper_cancels_the_programs_touch_and_the_two_zoom() {
+    let mut s = scene();
+    let zoom = s.f.state().zoom();
+    let row = |x: f64| Point::from((x, 500.0));
+
+    touch_down_screen_at(&mut s.f, row(810.0), 0, 1000);
+    s.f.state().frame_touch_if_owed();
+    wait_out_the_holdback(&mut s.f);
+    touch_down_screen_at(&mut s.f, row(1110.0), 1, 1100);
+    s.f.state().frame_touch_if_owed();
+    assert_eq!(
+        touches(&mut s.f, s.paper),
+        TAKEN_AWAY,
+        "the second finger cancels the first"
+    );
+    for step in 1..=13u32 {
+        let d = f64::from(step) * 8.0;
+        let t = 1100 + step * 10;
+        touch_motion_screen_at(&mut s.f, row(810.0 + d), 0, t);
+        touch_motion_screen_at(&mut s.f, row(1110.0 - d), 1, t);
+        s.f.state().frame_touch_if_owed();
+    }
+    touch_up_at(&mut s.f, 0, 1400);
+    touch_up_at(&mut s.f, 1, 1400);
+
+    assert!(s.f.state().zoom() < zoom, "got {}", s.f.state().zoom());
+}
+
+#[test]
+fn a_tap_on_an_on_demand_wallpaper_gives_it_the_keyboard_and_a_drag_does_not() {
+    let mut s = scene_with("", KeyboardInteractivity::OnDemand);
+    let root = paper_root(&mut s.f);
+
+    drag_one_finger(&mut s.f, ON_PAPER, 1000);
+    assert_eq!(
+        keyboard_focus(&mut s.f),
+        Some(server_surface(&s.app)),
+        "a pan leaves the keyboard with the window"
+    );
+
+    touch_down_screen_at(&mut s.f, ON_PAPER, 0, 3000);
+    touch_up_at(&mut s.f, 0, 3050);
+    assert_eq!(keyboard_focus(&mut s.f), Some(root));
 }

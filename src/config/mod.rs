@@ -231,8 +231,8 @@ fn context_table(context: BindingContext) -> &'static str {
 }
 
 /// Whether a gesture binding found for `context` runs there. Over a layer
-/// surface no window is there to move or resize, so such a binding counts as
-/// unbound.
+/// surface other than a wallpaper no window is there to move or resize, so
+/// such a binding counts as unbound.
 fn applies_in(entry: &GestureConfigEntry, context: BindingContext) -> bool {
     context != BindingContext::Anywhere
         || !matches!(entry, GestureConfigEntry::Continuous(action) if action.acts_on_window())

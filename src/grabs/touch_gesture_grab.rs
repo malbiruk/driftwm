@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use smithay::{
-    backend::input::TouchSlot,
+    backend::input::{InputTime, TouchSlot},
     input::{
         SeatHandler,
         touch::{
@@ -26,6 +26,13 @@ use crate::input::touch::HeldTouchEvent;
 use crate::state::{DriftWm, FocusTarget, StageWindow, output_state};
 
 use super::touch_recognizer::{Decision, TapOutcome, TouchInput, TouchKind, TouchRecognizer};
+
+/// Every claim discards first. Claimed fingers belong to the gesture and may
+/// not start a drag.
+fn discard_claimed(data: &mut DriftWm) {
+    data.discard_touch_holdback();
+    data.touch_state.forget_down_serials();
+}
 
 /// Logical pixels per millimetre for `output`, used to convert physical gesture
 /// thresholds (dead zone, nav swipe) into the panel's pixel space. Touch points
@@ -396,6 +403,52 @@ impl TouchGestureGrab {
         }
     }
 
+    /// Escalation from app-forwarding to a system gesture: revoke the app's
+    /// in-flight touch sequence so it sees no dangling points. smithay's touch
+    /// cancel skips any slot already framed (current >= pending) — i.e. every
+    /// finger that landed in an earlier frame, the common case for a 3-finger
+    /// gesture. Replay a motion where each finger is on those slots first to
+    /// bump pending past current, so the cancel that follows actually revokes
+    /// them. `landing` is the finger claimed as it lands, which the app never
+    /// got.
+    fn cancel_app_sequence(
+        &self,
+        data: &mut DriftWm,
+        handle: &mut TouchInnerHandle<'_, DriftWm>,
+        landing: Option<TouchSlot>,
+        time: InputTime,
+    ) {
+        let replays: Vec<(TouchSlot, Point<f64, Logical>)> = self
+            .focus
+            .iter()
+            .filter(|(slot, state)| Some(**slot) != landing && state.focus.is_some())
+            .filter_map(|(slot, state)| {
+                self.core.screen_pos(*slot).map(|sp| {
+                    let location = match state.screen_delta {
+                        Some(delta) => sp + delta,
+                        None => {
+                            let (camera, zoom) = self.slot_camera_zoom(data, *slot);
+                            screen_to_canvas(ScreenPos(sp), camera, zoom).0
+                        }
+                    };
+                    (*slot, location)
+                })
+            })
+            .collect();
+        for (slot, location) in replays {
+            handle.motion(
+                data,
+                None,
+                &MotionEvent {
+                    slot,
+                    location,
+                    time,
+                },
+            );
+        }
+        handle.cancel(data);
+    }
+
     /// Apply the recognizer's continuous-pan decision: scale the raw screen
     /// centroid delta by `touch_speed` and the live zoom (inverted, like the
     /// trackpad swipe), then drive the camera.
@@ -576,48 +629,9 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     serial: event.serial,
                     time: event.time,
                 }),
-                // Every claim discards first. Claimed fingers belong to the
-                // gesture and may not start a drag.
-                Decision::Discard => {
-                    data.discard_touch_holdback();
-                    data.touch_state.forget_down_serials();
-                }
-                // Escalation from app-forwarding to a system gesture: revoke the app's
-                // in-flight touch sequence so it sees no dangling points. smithay's touch
-                // cancel skips any slot already framed (current >= pending) — i.e. every
-                // finger that landed in an earlier frame, the common case for a 3-finger
-                // gesture. Replay a no-op motion on those slots first to bump pending past
-                // current, so the cancel that follows actually revokes them.
+                Decision::Discard => discard_claimed(data),
                 Decision::CancelAppSequence => {
-                    let replays: Vec<(TouchSlot, Point<f64, Logical>)> = self
-                        .focus
-                        .iter()
-                        .filter(|(slot, state)| **slot != event.slot && state.focus.is_some())
-                        .filter_map(|(slot, state)| {
-                            self.core.screen_pos(*slot).map(|sp| {
-                                let location = match state.screen_delta {
-                                    Some(delta) => sp + delta,
-                                    None => {
-                                        let (camera, zoom) = self.slot_camera_zoom(data, *slot);
-                                        screen_to_canvas(ScreenPos(sp), camera, zoom).0
-                                    }
-                                };
-                                (*slot, location)
-                            })
-                        })
-                        .collect();
-                    for (slot, location) in replays {
-                        handle.motion(
-                            data,
-                            None,
-                            &MotionEvent {
-                                slot,
-                                location,
-                                time: event.time,
-                            },
-                        );
-                    }
-                    handle.cancel(data);
+                    self.cancel_app_sequence(data, handle, Some(event.slot), event.time);
                 }
                 // Stash the exiting window so a nav firing right after can still
                 // anchor to it. Uses the touch output, which may differ from the
@@ -665,6 +679,12 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
 
         for decision in decisions {
             match decision {
+                Decision::FocusApp => {
+                    let app = self.focus.get(&event.slot).and_then(|s| s.focus.as_ref());
+                    if let Some((target, _)) = app {
+                        data.focus_layer_if_on_demand(Some(target.0.clone()), event.serial);
+                    }
+                }
                 Decision::Forward => handle.up(data, event),
                 Decision::Hold => data.hold_touch_event(HeldTouchEvent::Up {
                     slot: event.slot,
@@ -743,6 +763,10 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
                     handle.motion(data, stored_focus.clone(), &ev);
                 }
                 Decision::Consume => handle.motion(data, None, event),
+                Decision::Discard => discard_claimed(data),
+                Decision::CancelAppSequence => {
+                    self.cancel_app_sequence(data, handle, None, event.time);
+                }
                 Decision::Hold => data.hold_touch_event(HeldTouchEvent::Motion {
                     slot: event.slot,
                     location: forward_location,

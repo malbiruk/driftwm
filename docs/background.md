@@ -87,9 +87,9 @@ Without such a program the background is black. A video is drawn again for every
 costs as much as an animated shader.
 
 A wallpaper that takes clicks, such as the desktop of a shell with a menu, counts as empty
-canvas. A drag, the wheel and the gestures move the view there, and a left click goes to the
-program when the button is released. Icons or sliders in it get the drag with this line, and the
-view moves with `Mod` + drag then:
+canvas. A drag, the wheel and the gestures move the view there. A tap goes to the program, and a
+left click when the button is released. Icons or sliders in it get the drag of the mouse with
+this line, and the view moves with `Mod` + drag then:
 
 ```toml
 [mouse.on-canvas]
