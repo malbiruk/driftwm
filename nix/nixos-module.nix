@@ -47,8 +47,12 @@ in
     # XDG Desktop Portals integration
     xdg.portal = {
       enable = lib.mkDefault true;
+      # mkDefault like the other desktops' modules, so the lists join; without
+      # it, ours would replace theirs.
       configPackages = lib.mkDefault [ cfg.package ];
-      extraPortals = lib.mkDefault [
+      # Not mkDefault: gnome-keyring's module adds its portal at normal
+      # priority, which would replace ours.
+      extraPortals = [
         pkgs.xdg-desktop-portal-gtk
         pkgs.xdg-desktop-portal-wlr
       ];

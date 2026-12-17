@@ -39,6 +39,11 @@ pkgs.testers.runNixOSTest {
     # Verify that the driftwm binary is present and runnable
     print(machine.succeed("driftwm --version"))
 
+    # Verify that the portals driftwm-portals.conf names are installed, beside
+    # the one gnome-keyring's module adds to the same list.
+    for portal in ["gtk", "wlr", "gnome-keyring"]:
+        machine.succeed(f"test -e /run/current-system/sw/share/xdg-desktop-portal/portals/{portal}.portal")
+
     # Verify that the package's systemd user units are installed; only the
     # package ships driftwm-shutdown.target, the module itself adds a drop-in
     # driftwm.service. Retried because the autologin user manager starts late,
