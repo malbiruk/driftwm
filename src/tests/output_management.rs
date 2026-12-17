@@ -495,6 +495,25 @@ fn an_image_copy_session_on_an_output_that_is_off_stops_at_once() {
 }
 
 #[test]
+fn a_running_image_copy_session_stops_when_its_output_goes_off() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let globals = f.client(id).bind_capture_globals();
+    f.roundtrip(id);
+    let (_session, record) = f.client(id).ext_capture_session(&globals, "HEADLESS-1");
+    f.roundtrip(id);
+    assert!(!record.lock().unwrap().failed, "precondition: it runs");
+
+    set_enabled(&mut f, "HEADLESS-1", false);
+    f.roundtrip(id);
+
+    assert!(record.lock().unwrap().failed, "the session is stopped");
+    set_enabled(&mut f, "HEADLESS-1", true);
+}
+
+#[test]
 fn a_window_asking_for_fullscreen_on_an_output_that_is_off_gets_a_live_one() {
     let mut f = Fixture::new();
     f.add_output(0, (1920, 1080));
