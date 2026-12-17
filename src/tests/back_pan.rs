@@ -10,7 +10,7 @@ use super::input_backend::{
 };
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, canvas_loc, config, end_grab, give_ssd,
-    keyboard_focus, map_top_layer, map_window, server_surface, window_by_app_id,
+    keyboard_focus, map_top_layer, map_window, pointer_focus, server_surface, window_by_app_id,
 };
 use crate::decorations::DecorationHit;
 use crate::grabs::{AdaptivePanGrab, MoveGrab, NavigateGrab, PanGrab, ResizeGrab};
@@ -1396,6 +1396,69 @@ fn a_window_closed_during_the_hold_starts_no_drag_and_gets_no_release() {
     assert_eq!(client_buttons(&mut f, under_id), Vec::new());
     assert_eq!(window_pos(&mut f, &under), Point::from((0, 0)));
     assert_eq!(keyboard_focus(&mut f), keyboard);
+}
+
+/// The click belongs to the window the press landed on: a window that maps
+/// under the resting pointer meanwhile never saw the press and takes no click,
+/// as it cannot on bare canvas.
+#[test]
+fn a_window_mapping_under_the_resting_pointer_during_the_hold_gets_no_click() {
+    let (mut f, id, _) = browser(BACK_PANS, 1.0);
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    let (dialog_id, _) = window_at(&mut f, "dialog", (0, 0));
+    hold_view(&mut f, 1.0);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, dialog_id), Vec::new(), "the dialog");
+    assert_eq!(client_buttons(&mut f, id), Vec::new(), "the browser");
+}
+
+/// Likewise when the window pressed closes and another lies beneath it.
+#[test]
+fn a_window_closing_during_the_hold_leaves_the_window_beneath_no_click() {
+    let mut f = Fixture::with_config(config(BACK_PANS));
+    f.add_output(1, (1920, 1080));
+    let (under_id, _) = window_at(&mut f, "under", (0, 0));
+    let (doomed_id, _) = window_at(&mut f, "doomed", (0, 0));
+    hold_view(&mut f, 1.0);
+    pointer_to(&mut f, &FakeDevice::mouse(), ON_BROWSER.into());
+    f.double_roundtrip(under_id);
+    f.client(under_id).state.pointer_buttons.clear();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    let doomed = f.client(doomed_id).state.windows[0].surface.clone();
+    f.client(doomed_id).window(&doomed).destroy();
+    f.double_roundtrip(doomed_id);
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(client_buttons(&mut f, under_id), Vec::new());
+}
+
+/// A pointer that moves onto another surface of the same window, inside the
+/// slop, still clicks that window.
+#[test]
+fn a_click_whose_pointer_crosses_to_a_subsurface_of_the_window_inside_the_slop_arrives() {
+    let (mut f, id, window) = browser(BACK_PANS, 1.0);
+    let parent = f.client(id).state.windows[0].surface.clone();
+    f.client(id)
+        .create_subsurface(&parent, (102, 0), (200, 150));
+    f.double_roundtrip(id);
+    f.client(id).state.pointer_buttons.clear();
+
+    press(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+    nudge(&mut f, 4.0);
+    assert_ne!(
+        pointer_focus(&mut f),
+        Some(server_surface(&window)),
+        "precondition: the pointer is on the subsurface"
+    );
+    release(&mut f, &FakeDevice::mouse(), BTN_SIDE);
+
+    assert_eq!(
+        client_buttons(&mut f, id),
+        vec![(BTN_SIDE, PRESSED), (BTN_SIDE, RELEASED)]
+    );
 }
 
 /// A second button bound bare goes down while Back is held: Back's click is

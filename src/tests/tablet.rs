@@ -1627,12 +1627,12 @@ fn a_tip_pressing_on_another_client_does_not_lend_it_the_tips_serial() {
     );
 }
 
-/// A tip pressed with a bare drag binding under it is held back, and another
-/// button's press delivers it as a click wherever the pointer is then. Once
-/// the mouse has moved the pointer off the pen, that click lands on whatever
-/// client is under the mouse and must not carry the tip's serial either.
+/// A tip pressed with a bare drag binding under it is held back. Once the
+/// mouse has moved the pointer off the pen onto another client, another
+/// button's press drops the tip rather than click there, so no press of that
+/// client carries the tip's serial.
 #[test]
-fn a_held_tip_replayed_under_the_mouse_does_not_lend_the_tips_serial() {
+fn a_held_tip_the_mouse_moves_onto_another_client_lends_it_no_serial() {
     let mut f = Fixture::with_config(config("[mouse.on-window]\n\"left\" = \"move-window\"\n"));
     f.add_output(1, (1920, 1080));
     let (id, surface, _) = tablet_client_with_window(&mut f);
@@ -1659,8 +1659,8 @@ fn a_held_tip_replayed_under_the_mouse_does_not_lend_the_tips_serial() {
     f.double_roundtrip(bar);
     assert_eq!(
         f.client(bar).state.pointer_buttons,
-        vec![(BTN_LEFT, 1), (BTN_RIGHT, 1)],
-        "precondition: the held tip lands on the client under the mouse"
+        vec![(BTN_RIGHT, 1)],
+        "precondition: the held tip is dropped, not given to the client under the mouse"
     );
     let serial = f
         .client(id)

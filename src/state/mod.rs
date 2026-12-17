@@ -320,6 +320,9 @@ pub struct HeldBackPress {
     /// hold does not make the first drag motion jump.
     pub screen_pos: Point<f64, Logical>,
     pub output: Output,
+    /// The root surface under the pointer at the press, `None` over no
+    /// surface: the click goes only to it.
+    pub root: Option<WlSurface>,
     pub drag: BindingDrag,
     pub origin: PressOrigin,
 }

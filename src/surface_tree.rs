@@ -18,6 +18,15 @@ pub fn focus_belongs_to_toplevel(focus: &WlSurface, toplevel: &WlSurface) -> boo
             .any(|(popup, _)| surface_in_tree(focus, popup.wl_surface()))
 }
 
+/// The root of the subsurface tree `surface` is in. A popup is a root.
+pub fn root_of(surface: &WlSurface) -> WlSurface {
+    let mut root = surface.clone();
+    while let Some(parent) = get_parent(&root) {
+        root = parent;
+    }
+    root
+}
+
 fn surface_in_tree(surface: &WlSurface, root: &WlSurface) -> bool {
     if surface == root {
         return true;

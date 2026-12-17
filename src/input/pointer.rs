@@ -13,6 +13,7 @@ use smithay::{
     utils::{IsAlive, Point, SERIAL_COUNTER, Serial},
 };
 
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::wayland::seat::WaylandFocus;
 
 use std::rc::Rc;
@@ -25,6 +26,7 @@ use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
     PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
 };
+use crate::surface_tree::root_of;
 use driftwm::canvas::{
     CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas, zoom_anchor_camera,
 };
@@ -1145,6 +1147,7 @@ impl DriftWm {
                 button,
                 screen_pos: canvas_to_screen(CanvasPos(pos), self.camera(), self.zoom()).0,
                 output,
+                root: self.pointer_focus_root(),
                 drag,
                 origin,
             });
@@ -1320,20 +1323,23 @@ impl DriftWm {
     /// Replay the held-back press as though nothing were bound to it, at
     /// `time` and with a fresh serial (or the one its other stream announced,
     /// while the pointer is still where that stream pressed). A press that can
-    /// no longer reach what it landed on — a grab arrived meanwhile, or the
-    /// pointer is on another output — is dropped instead, and its release
-    /// with it.
+    /// no longer reach what it landed on — a grab arrived meanwhile, the
+    /// pointer is on another output, or another surface lies under it — is
+    /// dropped instead, and its release with it.
     fn deliver_held_press(&mut self, time: InputTime) {
         let Some(held) = self.held_back_press.take() else {
             return;
         };
         let grabbed = self.seat.get_pointer().unwrap().is_grabbed();
-        if grabbed || self.active_output().as_ref() != Some(&held.output) {
+        if grabbed
+            || self.active_output().as_ref() != Some(&held.output)
+            || self.pointer_focus_root() != held.root
+        {
             self.unsent_buttons.insert(held.button);
             return;
         }
         // As on the tip itself, its serial goes only where the tool is: the
-        // mouse may have moved the pointer onto another client meanwhile.
+        // mouse may have moved the pointer meanwhile.
         let origin = PressOrigin {
             forward_serial: held.origin.forward_serial.filter(|_| self.pointer_at_pen()),
             ..held.origin
@@ -1347,6 +1353,11 @@ impl DriftWm {
             ReleaseSuppression::default(),
         );
         self.replaying_press = false;
+    }
+
+    fn pointer_focus_root(&self) -> Option<WlSurface> {
+        let focus = self.seat.get_pointer().unwrap().current_focus()?;
+        Some(root_of(&focus.0))
     }
 
     /// Once a held-back press has dragged past the click slop, start the grab
