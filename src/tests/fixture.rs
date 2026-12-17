@@ -52,10 +52,15 @@ impl Fixture {
     }
 
     pub fn with_config(config: Config) -> Self {
+        Self::with_config_for(config, false)
+    }
+
+    /// For a compositor that runs `nested` in a window of another desktop.
+    pub fn with_config_for(config: Config, nested: bool) -> Self {
         let event_loop = EventLoop::try_new().unwrap();
         let handle = event_loop.handle();
 
-        let server = Server::new((config, Vec::new()));
+        let server = Server::new((config, Vec::new()), nested);
         // Level-triggered so any events still queued after one pump keep the fd
         // readable and get drained on the next outer dispatch.
         let fd = server.event_loop.as_fd().try_clone_to_owned().unwrap();

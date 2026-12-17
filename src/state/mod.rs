@@ -1109,7 +1109,7 @@ pub struct DriftWm {
     pub canvas_layers: Vec<CanvasLayer>,
 
     /// Runs in a window of another desktop; config loads and reloads resolve an
-    /// unset `mod_key` from it.
+    /// unset or unknown `mod_key` from it.
     pub nested: bool,
     pub config: Config,
     /// The widest border any window can wear, the largest

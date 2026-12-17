@@ -1110,11 +1110,12 @@ fn backend_passes(f: &mut Fixture, client: ClientId, output: &Output, passes: us
 fn assert_default_chrome(buffer: &CaptureBuffer) {
     let (w, h) = (i32::from(SCENE_OUTPUT.0), i32::from(SCENE_OUTPUT.1));
     let px = rgb_pixels(&buffer.pool_bytes(), 0, w as usize * 4, (w, h));
+    let corner = crop(&px, w, (0, 0, 160, 100));
     assert!(
-        crop(&px, w, (0, 0, 160, 100)).iter().any(|p| *p != [0; 3]),
+        corner.iter().any(|p| *p != corner[0]),
         "the dot grid shows around the window"
     );
-    // More white than the dots and the cursor together could paint.
+    // More white than the cursor could paint.
     assert!(
         px.iter().filter(|p| **p == [0xff; 3]).count() > 5000,
         "a title bar shows"

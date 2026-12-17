@@ -11,7 +11,8 @@
 # ## General
 # # Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3
 # # in your keymap first). Unset, it is Super, or Alt in a nested window, where
-# # the host desktop keeps most Super combos.
+# # the host desktop keeps most Super combos. When it is Alt, a binding that
+# # names both mod and alt is skipped.
 # mod_key = "super"
 
 # # Keyboard focus follows the pointer onto windows, also when a pan or zoom
@@ -547,7 +548,7 @@
 # # "mod+alt+shift+up" = "center-nearest up"
 # # Example: tap binding, a bare modifier chord fired on release
 # # "alt+shift" = "switch-layout next"
-# # Example: fill-window on a key (mod+middle runs it by default)
+# # Example: fill-window on a key (mod+middle runs it by default, unless mod is alt)
 # # "mod+g" = "fill-window"
 # # Example: set-trackpad (unbound by default)
 # # "mod+f10" = "set-trackpad toggle"   # flip the trackpad between on and off
@@ -610,7 +611,7 @@
 # "alt+shift+right" = "resize-window"
 # "alt+middle" = "maximize-window-snapped"
 # "alt+shift+middle" = "maximize-window"
-# "mod+middle" = "fill-window"
+# "mod+middle" = "fill-window"       # unless mod is alt
 
 [mouse.on-canvas]
 # "left" = "pan-viewport"            # unmodified left-click on empty canvas → pan

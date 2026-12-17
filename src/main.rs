@@ -161,6 +161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "udev".to_string()
         }
     });
+    let nested = backend_name != "udev";
 
     let mut event_loop: smithay::reexports::calloop::EventLoop<DriftWm> =
         smithay::reexports::calloop::EventLoop::try_new()?;
@@ -175,7 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         display.handle(),
         event_loop.handle(),
         event_loop.get_signal(),
-        backend_name != "udev",
+        nested,
     );
 
     // Scan the desktop-entry database off-thread so the first `suspend-window`
@@ -187,7 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // before backend init so udev's connector scan can seed fresh-boot cameras.
     data.session_store.path = match &cli.session_file {
         Some(path) => Some(path.clone()),
-        None if backend_name == "udev" => driftwm::session::default_session_path(),
+        None if !nested => driftwm::session::default_session_path(),
         None => None,
     };
     data.state_file.dir = state::state_file_dir_for(
@@ -248,7 +249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A nested instance is a window inside another session: exporting its
     // displays would point that session's services and D-Bus activations at
     // sockets that go away with the window.
-    let export_to_session = backend_name == "udev";
+    let export_to_session = !nested;
 
     // Export only session-level vars to systemd and D-Bus. Pass them through
     // Command::env() rather than relying on process env — the policy is "don't

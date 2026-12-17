@@ -7,13 +7,15 @@ use smithay::desktop::Window;
 use smithay::utils::{Logical, Point};
 
 use crate::grabs::{MoveGrab, PanGrab};
-use crate::state::DriftWm;
+use crate::state::{DriftWm, capture_spawns, take_captured_spawns};
 
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::{Fixture, PositionOfI32, map_window, window_by_app_id};
 
 /// evdev codes, the space `key_press` reports in.
 const KEY_MINUS: u32 = 12;
+const KEY_Q: u32 = 16;
+const KEY_LEFTSHIFT: u32 = 42;
 const KEY_LEFTALT: u32 = 56;
 const KEY_LEFTMETA: u32 = 125;
 
@@ -23,12 +25,8 @@ fn nested_config(toml: &str) -> Config {
     config
 }
 
-/// A fixture the way `main` builds one for the winit backend: the config
-/// loaded as nested, and the state remembering it for reloads.
 fn nested_fixture(toml: &str) -> Fixture {
-    let mut f = Fixture::with_config(nested_config(toml));
-    f.state().nested = true;
-    f
+    Fixture::with_config_for(nested_config(toml), true)
 }
 
 fn center_of(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
@@ -40,8 +38,7 @@ fn center_of(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
     ))
 }
 
-/// One 400x300 window with the viewport at rest, so a zoom target can only
-/// come from a binding. The pointer rests on the window's center.
+/// The viewport at rest, so a zoom target can only come from a binding.
 fn window_under_pointer(f: &mut Fixture) -> Window {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
@@ -56,7 +53,6 @@ fn window_under_pointer(f: &mut Fixture) -> Window {
     window
 }
 
-/// Empty canvas, with the viewport at rest.
 fn pointer_on_empty_canvas(f: &mut Fixture) {
     f.add_output(1, (1920, 1080));
     f.state().with_output_state(|os| {
@@ -66,8 +62,8 @@ fn pointer_on_empty_canvas(f: &mut Fixture) {
     pointer_to(f, &FakeDevice::mouse(), Point::from((600.0, 450.0)));
 }
 
-/// Hold `modifier` and tap minus, which `mod+minus` binds to zoom-out; the
-/// fixture rests at maximum zoom, so only a zoom out moves the target.
+/// `mod+minus` is zoom-out, and the fixture rests at maximum zoom, so only a
+/// zoom out moves the target.
 fn zooms_out_with(f: &mut Fixture, modifier: u32) -> bool {
     let resting = f.state().zoom_target();
     key_press(f, modifier);
@@ -79,7 +75,6 @@ fn zooms_out_with(f: &mut Fixture, modifier: u32) -> bool {
     moved
 }
 
-/// Hold `modifier` and press the left button; true when it starts a pan.
 fn pans_with(f: &mut Fixture, modifier: u32) -> bool {
     let mouse = FakeDevice::mouse();
     key_press(f, modifier);
@@ -157,12 +152,17 @@ fn a_reload_in_a_nested_session_keeps_alt() {
 fn a_reload_in_a_nested_session_honours_a_mod_key_it_now_sets() {
     let mut f = nested_fixture("");
     window_under_pointer(&mut f);
+    assert!(
+        !zooms_out_with(&mut f, KEY_LEFTMETA),
+        "test setup: super is the host's"
+    );
 
     f.state()
         .reload_config_from_contents("mod_key = \"super\"\n");
     f.state().pending_mode_changes.clear();
 
     assert!(zooms_out_with(&mut f, KEY_LEFTMETA));
+    assert!(!zooms_out_with(&mut f, KEY_LEFTALT));
 }
 
 #[test]
@@ -201,4 +201,26 @@ fn with_alt_as_mod_alt_left_on_a_window_still_moves_it() {
     );
     release(&mut f, &mouse, BTN_LEFT);
     key_release(&mut f, KEY_LEFTALT);
+}
+
+/// Suspending a window with nothing to relaunch it asks it to close.
+#[test]
+fn nested_a_mod_alt_shift_q_binding_leaves_alt_shift_q_to_suspend_window() {
+    let _capture = capture_spawns();
+    let mut f =
+        nested_fixture("[keybindings]\n\"mod+alt+shift+q\" = \"exec systemctl poweroff\"\n");
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "app", (400, 300));
+
+    for key in [KEY_LEFTALT, KEY_LEFTSHIFT, KEY_Q] {
+        key_press(&mut f, key);
+    }
+    for key in [KEY_Q, KEY_LEFTSHIFT, KEY_LEFTALT] {
+        key_release(&mut f, key);
+    }
+    f.roundtrip(id);
+
+    assert_eq!(take_captured_spawns(), Vec::<String>::new());
+    assert!(f.client(id).window(&surface).close_requested);
 }

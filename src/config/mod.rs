@@ -14,7 +14,7 @@ pub use parse::{
 pub use toml::{config_path, set_config_path};
 pub use types::*;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use smithay::backend::input::AxisSource;
@@ -25,13 +25,14 @@ use crate::canvas::{CAMERA_LIMIT, NATIVE_ZOOM, ZOOM_MAX_LIMIT};
 use defaults::{
     default_bindings, default_gesture_bindings, default_mouse_bindings, default_touch_bindings,
 };
+use parse::names_modifier;
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
     non_negative_or_inf, parse_backend_config, parse_canvas_size, parse_decoration_config,
     parse_effects_config, parse_focus_placement, parse_output_outline, parse_output_rule,
     parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
 };
-use toml::{ConfigFile, expand_tilde};
+use toml::{ConfigFile, PassListFile, expand_tilde};
 
 /// Env vars the compositor sets as toolkit fallbacks.
 /// `[env]` config entries take precedence over these.
@@ -139,7 +140,7 @@ fn merge_context_bindings<K: Eq + Hash + Clone, V>(
         let Some(entries) = table else {
             continue;
         };
-        for (key_str, action_str) in &entries {
+        for (key_str, action_str) in &in_apply_order(entries) {
             let key = match parse_key(key_str) {
                 Ok(key) => key,
                 Err(msg) => {
@@ -161,6 +162,60 @@ fn merge_context_bindings<K: Eq + Hash + Clone, V>(
         }
     }
     inserted
+}
+
+/// A binding table's entries in a fixed order, so the same spelling of a combo
+/// wins on every load: by string, and those naming a literal `alt` last (they
+/// beat `mod` when Mod is Alt).
+fn in_apply_order(table: HashMap<String, String>) -> Vec<(String, String)> {
+    let mut entries: Vec<_> = table.into_iter().collect();
+    entries.sort_by_cached_key(|(combo, _)| (names_modifier(combo, "alt"), combo.clone()));
+    entries
+}
+
+/// With Mod as Alt, a combo naming both collides with the plain-alt one, so it
+/// is dropped from every table and pass list. Warns only when the config sets
+/// `mod_key = "alt"` itself; a nested default would show the error bar every start.
+fn skip_mod_alt_combos(raw: &mut ConfigFile, warn: bool, errors: &mut Warnings) {
+    let mut skipped = BTreeSet::new();
+    let mut keep = |combo: &str| {
+        let keep = !(names_modifier(combo, "mod") && names_modifier(combo, "alt"));
+        if !keep {
+            skipped.insert(combo.to_owned());
+        }
+        keep
+    };
+    for table in [
+        &mut raw.keybindings,
+        &mut raw.mouse.on_window,
+        &mut raw.mouse.on_canvas,
+        &mut raw.mouse.anywhere,
+        &mut raw.gestures.on_window,
+        &mut raw.gestures.on_canvas,
+        &mut raw.gestures.anywhere,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        table.retain(|combo, _| keep(combo));
+    }
+    for rule in raw.window_rules.iter_mut().flatten() {
+        for pass in [&mut rule.pass_keys, &mut rule.pass_mouse] {
+            if let Some(PassListFile::List(combos)) = pass {
+                combos.retain(|combo| keep(combo));
+            }
+        }
+    }
+    for combo in skipped {
+        let msg = format!(
+            "config: '{combo}' names both mod and alt, the same key while mod is alt; skipping it"
+        );
+        if warn {
+            collect_warn(errors, msg);
+        } else {
+            tracing::warn!("{msg}");
+        }
+    }
 }
 
 /// The `[section]` sub-table name of a binding context (`on-window`, etc.).
@@ -508,7 +563,7 @@ impl Config {
     }
 
     /// Like `from_toml_collect`, for a compositor that runs `nested` in a window
-    /// of another desktop, where an unset `mod_key` is Alt.
+    /// of another desktop, where an unset or unknown `mod_key` is Alt.
     pub fn from_toml_collect_for(
         toml_str: &str,
         nested: bool,
@@ -588,7 +643,7 @@ impl Config {
     /// Like `from_raw` but returns config file warnings (out-of-bounds values,
     /// deprecated fields, etc.) alongside the config so callers can surface
     /// them in the on-screen error bar.
-    fn from_raw_collect(raw: ConfigFile, nested: bool) -> (Self, Vec<String>) {
+    fn from_raw_collect(mut raw: ConfigFile, nested: bool) -> (Self, Vec<String>) {
         let mut errors: Warnings = Vec::new();
 
         /// Collect a validation warning: log it and also push to the errors vec.
@@ -600,16 +655,25 @@ impl Config {
 
         // A nested window shares the keyboard with the host desktop, which
         // takes most Super combos for itself.
+        let (default_mod_key, default_name) = if nested {
+            (ModKey::Alt, "alt")
+        } else {
+            (ModKey::Super, "super")
+        };
         let mod_key = match raw.mod_key.as_deref() {
+            None => default_mod_key,
             Some("alt") => ModKey::Alt,
-            None if nested => ModKey::Alt,
-            Some("super") | None => ModKey::Super,
+            Some("super") => ModKey::Super,
             Some("mod3") => ModKey::Mod3,
             Some(other) => {
-                warn_and_collect!("config: unknown mod_key '{other}', using super");
-                ModKey::Super
+                warn_and_collect!("config: unknown mod_key '{other}', using {default_name}");
+                default_mod_key
             }
         };
+        if mod_key == ModKey::Alt {
+            let written = raw.mod_key.as_deref() == Some("alt");
+            skip_mod_alt_combos(&mut raw, written, &mut errors);
+        }
 
         let window_placement = match raw.window_placement.as_deref() {
             Some("cursor") => WindowPlacement::Cursor,
@@ -663,7 +727,7 @@ impl Config {
 
         let mut tap_bindings: HashMap<Modifiers, Action> = HashMap::new();
         if let Some(user_bindings) = raw.keybindings {
-            for (key_str, action_str) in &user_bindings {
+            for (key_str, action_str) in &in_apply_order(user_bindings) {
                 // A bare modifier chord (no keysym) is a tap-modifier binding.
                 if let Some(tap_result) = parse::parse_tap_combo(key_str, mod_key) {
                     match tap_result {

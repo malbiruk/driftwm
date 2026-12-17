@@ -96,7 +96,15 @@ def load(rig, name, source, cached=False):
 
 
 def test_the_error_bar_check_sees_a_broken_shader_and_not_the_dot_grid(rig):
+    """The black dot grid has the black rows of the bar, but not its text."""
+    black_grid = WALLPAPERS / "dot_grid.glsl"
+    assert black_grid.is_file(), (
+        f"no {black_grid}: run from a checkout, or set RIG_SOURCES to one")
     grid = rig.grab("bar-proof-grid")
+    load(rig, "dot_grid.glsl", black_grid.read_text())
+    black = rig.grab("bar-proof-black-grid")
+    found, why = error_bar(black, rig.scale(black))
+    assert not found, f"error bar seen on the black dot grid: {why}"
     load(rig, "broken.glsl", BROKEN)
     # The shot draws the frame that compiles the shader: its error is logged
     # only then.

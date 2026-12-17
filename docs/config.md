@@ -15,7 +15,7 @@ config with `driftwm --check-config`.
 
 Default: `"super"`
 
-Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3 in your keymap first). Unset, it is Super, or Alt in a nested window, where the host desktop keeps most Super combos.
+Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3 in your keymap first). Unset, it is Super, or Alt in a nested window, where the host desktop keeps most Super combos. When it is Alt, a binding that names both mod and alt is skipped.
 
 ### `focus_follows_mouse`
 
@@ -964,7 +964,7 @@ The old names fit-window and fit-window-snapped still work.
 "alt+shift" = "switch-layout next"
 ```
 
-**Example: fill-window on a key (mod+middle runs it by default)**
+**Example: fill-window on a key (mod+middle runs it by default, unless mod is alt)**
 
 ```toml
 "mod+g" = "fill-window"
@@ -1039,7 +1039,7 @@ Button and wheel-up / wheel-down triggers also take any [keybindings] action. ad
 | `"alt+shift+right"` | `resize-window` |  |
 | `"alt+middle"` | `maximize-window-snapped` |  |
 | `"alt+shift+middle"` | `maximize-window` |  |
-| `"mod+middle"` | `fill-window` |  |
+| `"mod+middle"` | `fill-window` | unless mod is alt |
 
 ## `[mouse.on-canvas]`
 

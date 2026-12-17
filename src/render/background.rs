@@ -57,9 +57,9 @@ fn without_dot_grid_colors(source: &str) -> String {
     source
         .lines()
         .map(|line| {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("const vec4 BG_COLOR =")
-                || trimmed.starts_with("const vec4 DOT_COLOR =")
+            let unspaced: String = line.split_whitespace().collect();
+            if unspaced.starts_with("constvec4BG_COLOR=")
+                || unspaced.starts_with("constvec4DOT_COLOR=")
             {
                 ""
             } else {
@@ -1592,6 +1592,13 @@ mod tests {
         assert_ne!(black, driftwm::config::DEFAULT_SHADER);
         assert_eq!(
             shader_camera_period(black),
+            Some(Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
+        );
+        let respaced = black
+            .replace("vec4 BG_COLOR =", "vec4 BG_COLOR  =")
+            .replace("DOT_COLOR = ", "DOT_COLOR=");
+        assert_eq!(
+            shader_camera_period(&respaced),
             Some(Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
         );
         let wider = black.replace("80.0", "64.0");

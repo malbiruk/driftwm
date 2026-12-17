@@ -30,13 +30,14 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(config: (Config, Vec<String>)) -> Self {
+    pub fn new(config: (Config, Vec<String>), nested: bool) -> Self {
         let event_loop = EventLoop::try_new().unwrap();
         let handle = event_loop.handle();
         let mut display = Display::<DriftWm>::new().unwrap();
         let dh = display.handle();
 
-        let state = DriftWm::new_with_config(dh, handle.clone(), event_loop.get_signal(), config);
+        let state =
+            DriftWm::new_with_config(dh, handle.clone(), event_loop.get_signal(), config, nested);
 
         // Wake-only source: a dup of the display's poll fd keeps pending client
         // data visible to the outer fixture loop (which nests this loop by fd),

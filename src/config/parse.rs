@@ -22,6 +22,12 @@ fn parse_modifiers(parts: &[&str], mod_key: ModKey) -> Result<Modifiers, String>
     Ok(mods)
 }
 
+pub(super) fn names_modifier(combo: &str, name: &str) -> bool {
+    combo
+        .split('+')
+        .any(|part| part.trim().eq_ignore_ascii_case(name))
+}
+
 /// True if every `+`-separated token names a modifier — a combo with no keysym,
 /// so it's a tap-modifier binding rather than a `parse_key_combo`. Modifier names
 /// are never valid keysym names, so this never shadows a real key binding.

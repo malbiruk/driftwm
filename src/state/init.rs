@@ -63,14 +63,13 @@ impl DriftWm {
         loop_signal: LoopSignal,
         nested: bool,
     ) -> Self {
-        let mut state = Self::new_with_config(
+        Self::new_with_config(
             dh,
             loop_handle,
             loop_signal,
             driftwm::config::Config::load_collect(nested),
-        );
-        state.nested = nested;
-        state
+            nested,
+        )
     }
 
     /// Construct with an explicit config tuple instead of reading the user's
@@ -81,6 +80,7 @@ impl DriftWm {
         loop_handle: LoopHandle<'static, DriftWm>,
         loop_signal: LoopSignal,
         config: (driftwm::config::Config, Vec<String>),
+        nested: bool,
     ) -> Self {
         // Scan system fonts off-thread so the first SSD title bar doesn't block
         // the event loop on a cold ~1s `FontSystem::new()`. The scan pings the
@@ -364,7 +364,7 @@ impl DriftWm {
             pointer_pen: None,
             pointer_mute: super::PointerMute::default(),
             canvas_layers: Vec::new(),
-            nested: false,
+            nested,
             config,
             widest_border,
             map_pending: HashMap::new(),

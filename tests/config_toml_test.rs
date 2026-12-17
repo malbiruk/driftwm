@@ -1667,3 +1667,157 @@ fn nested_with_mod_key_super_binds_super() {
             .is_none()
     );
 }
+
+#[test]
+fn nested_an_unknown_mod_key_falls_back_to_alt() {
+    let (config, warnings) = Config::from_toml_collect_for("mod_key = \"hyper\"", true).unwrap();
+    assert!(matches!(
+        config.lookup(&alt(), Keysym::from(keysyms::KEY_q)),
+        Some(Action::CloseWindow)
+    ));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}
+
+const POWEROFF: &str = "[keybindings]\n\"mod+alt+shift+q\" = \"exec systemctl poweroff\"\n";
+
+fn alt_shift_q(config: &Config) -> Option<&Action> {
+    config.lookup(
+        &mods(true, false, true, false),
+        Keysym::from(keysyms::KEY_q),
+    )
+}
+
+#[test]
+fn nested_a_binding_naming_mod_and_alt_is_skipped_without_a_warning() {
+    let (config, warnings) = Config::from_toml_collect_for(POWEROFF, true).unwrap();
+    assert_eq!(alt_shift_q(&config), Some(&Action::SuspendWindow));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn with_mod_key_alt_a_binding_naming_mod_and_alt_is_skipped_with_a_warning() {
+    let (config, warnings) =
+        Config::from_toml_collect(&format!("mod_key = \"alt\"\n{POWEROFF}")).unwrap();
+    assert_eq!(alt_shift_q(&config), Some(&Action::SuspendWindow));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("mod+alt+shift+q"), "{warnings:?}");
+}
+
+/// The error bar names the first warning, so a reload must not shuffle them.
+#[test]
+fn skipped_bindings_are_warned_about_once_each_and_in_one_order() {
+    let toml = r#"
+        mod_key = "alt"
+
+        [keybindings]
+        "mod+alt+up" = "send-to-output up"
+        "mod+alt+down" = "send-to-output down"
+        "mod+alt+left" = "send-to-output left"
+        "mod+alt+right" = "send-to-output right"
+
+        [[window_rules]]
+        app_id = "term"
+        pass_keys = ["mod+alt+up"]
+    "#;
+    for _ in 0..32 {
+        let (_, warnings) = Config::from_toml_collect(toml).unwrap();
+        let named: Vec<_> = warnings.iter().map(|w| w.split('\'').nth(1)).collect();
+        assert_eq!(
+            named,
+            ["down", "left", "right", "up"]
+                .map(|d| format!("mod+alt+{d}"))
+                .iter()
+                .map(|s| Some(s.as_str()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn not_nested_a_binding_naming_mod_and_alt_binds_super_and_alt() {
+    let (config, warnings) = Config::from_toml_collect(POWEROFF).unwrap();
+    assert_eq!(
+        config.lookup(&mods(true, false, true, true), Keysym::from(keysyms::KEY_q)),
+        Some(&Action::Exec("systemctl poweroff".into()))
+    );
+    assert_eq!(alt_shift_q(&config), None);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn nested_a_combo_naming_mod_and_alt_changes_no_table() {
+    use driftwm::config::{BTN_MIDDLE, PassList};
+    let toml = r#"
+        [keybindings]
+        "mod+alt+q" = "none"
+        "mod+alt" = "zoom-out"
+
+        [mouse.on-window]
+        "mod+alt+middle" = "fill-window"
+
+        [gestures.anywhere]
+        "mod+alt+2-finger-pinch" = "none"
+
+        [[window_rules]]
+        app_id = "term"
+        pass_keys = ["mod+alt+q"]
+        pass_mouse = ["mod+alt+left"]
+    "#;
+    let (config, warnings) = Config::from_toml_collect_for(toml, true).unwrap();
+    let alt_only = Modifiers {
+        alt: true,
+        ..Modifiers::EMPTY
+    };
+    let pinch = GestureTrigger::Pinch { fingers: 2 };
+    assert_eq!(
+        (
+            config.lookup(&alt(), Keysym::from(keysyms::KEY_q)),
+            config.tap_lookup(&alt_only),
+            config.mouse_button_lookup_ctx(&alt(), BTN_MIDDLE, BindingContext::OnWindow),
+            config.gesture_lookup(&alt(), &pinch, BindingContext::OnCanvas),
+            &config.window_rules[0].pass_keys,
+            &config.window_rules[0].pass_mouse,
+        ),
+        (
+            Some(&Action::CloseWindow),
+            None,
+            Some(&MouseAction::Action(Action::FitWindowSnapped)),
+            Some(&GestureConfigEntry::Continuous(ContinuousAction::Zoom)),
+            &PassList::None,
+            &PassList::None,
+        )
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The order a table's entries come out of the TOML differs from load to load.
+#[test]
+fn two_spellings_of_one_combo_resolve_the_same_way_on_every_load() {
+    use driftwm::config::BTN_MIDDLE;
+    let nested = r#"
+        [keybindings]
+        "mod+q" = "zoom-in"
+        "alt+q" = "zoom-out"
+
+        [mouse.on-window]
+        "mod+middle" = "fill-window"
+        "alt+middle" = "maximize-window"
+    "#;
+    let spelled_twice = "[keybindings]\n\"super+x\" = \"zoom-in\"\n\"logo+x\" = \"zoom-out\"\n";
+    for _ in 0..64 {
+        let (config, _) = Config::from_toml_collect_for(nested, true).unwrap();
+        assert_eq!(
+            config.lookup(&alt(), Keysym::from(keysyms::KEY_q)),
+            Some(&Action::ZoomOut)
+        );
+        assert_eq!(
+            config.mouse_button_lookup_ctx(&alt(), BTN_MIDDLE, BindingContext::OnWindow),
+            Some(&MouseAction::Action(Action::FitWindow))
+        );
+        let (config, _) = Config::from_toml_collect(spelled_twice).unwrap();
+        assert_eq!(
+            config.lookup(&logo(), Keysym::from(keysyms::KEY_x)),
+            Some(&Action::ZoomIn)
+        );
+    }
+}

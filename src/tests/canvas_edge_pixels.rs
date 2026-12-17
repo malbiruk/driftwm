@@ -39,6 +39,11 @@ const CORNER_CANVAS: &str = "[canvas]\nsize = [400, 300]\n";
 /// The default line, opaque gray, over the void and over nothing.
 const LINE_OVER_VOID: [u8; 4] = [0x77, 0x76, 0x7B, 255];
 const LINE_OVER_CLEAR: [u8; 4] = [0x77, 0x76, 0x7B, 255];
+
+/// A half-white line, which a corner drawn twice would blend lighter.
+const HALF_LINE: &str = "\n[canvas.outline]\ncolor = \"#ffffff\"\nopacity = 0.5\n";
+const HALF_LINE_OVER_VOID: [u8; 4] = [128, 128, 128, 255];
+const HALF_LINE_OVER_CLEAR: [u8; 4] = [128, 128, 128, 128];
 const VOID: [u8; 4] = [0, 0, 0, 255];
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
 const WINDOW_RGBA: [u8; 4] = [255, 0, 0, 255];
@@ -194,15 +199,15 @@ fn assert_void_line_canvas(scan: &[(Px, usize)], t: usize, what: &str) {
 }
 
 /// With the canvas's top-left corner at the output's centre: the void is
-/// black, the line is the half-white blend over it, its corner blended once,
-/// and the canvas is left as it was.
+/// black, a half-white line blends over it, its corner once, and the canvas
+/// is left as it was.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn the_line_lies_between_the_void_and_the_canvas_at_every_zoom_and_scale() {
     let _gl = gl::lock();
     for scale in [1.0, 1.5, 2.0] {
-        let Some((mut f, output)) = scene(&format!("{TOML}{CORNER_CANVAS}"), (800, 600), scale)
-        else {
+        let toml = format!("{TOML}{CORNER_CANVAS}{HALF_LINE}");
+        let Some((mut f, output)) = scene(&toml, (800, 600), scale) else {
             return;
         };
         let t = line_px(scale);
@@ -214,9 +219,9 @@ fn the_line_lies_between_the_void_and_the_canvas_at_every_zoom_and_scale() {
 
             // The canvas reaches at least 150 device px right of and below
             // the centre.
-            let across = row(&img, 320, LINE_OVER_VOID);
+            let across = row(&img, 320, HALF_LINE_OVER_VOID);
             assert_void_line_canvas(&across, t, &format!("{what}, row 320"));
-            let down = column(&img, 420, LINE_OVER_VOID);
+            let down = column(&img, 420, HALF_LINE_OVER_VOID);
             assert_void_line_canvas(&down, t, &format!("{what}, column 420"));
 
             let left = (across[0].1 + t) as u32;
@@ -224,7 +229,7 @@ fn the_line_lies_between_the_void_and_the_canvas_at_every_zoom_and_scale() {
             for x in left - t as u32..left {
                 for y in top - t as u32..top {
                     assert_eq!(
-                        classify(*img.get_pixel(x, y), LINE_OVER_VOID),
+                        classify(*img.get_pixel(x, y), HALF_LINE_OVER_VOID),
                         Px::Line,
                         "{what}: the corner at ({x}, {y}) is blended once"
                     );
@@ -239,7 +244,7 @@ fn the_line_lies_between_the_void_and_the_canvas_at_every_zoom_and_scale() {
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn without_the_void_the_line_blends_over_the_background_and_its_corner_once() {
     let _gl = gl::lock();
-    let toml = format!("{TOML}{CORNER_CANVAS}void = false\n");
+    let toml = format!("{TOML}{CORNER_CANVAS}void = false\n{HALF_LINE}");
     let Some((mut f, output)) = scene(&toml, (800, 600), 1.0) else {
         return;
     };
@@ -251,15 +256,15 @@ fn without_the_void_the_line_blends_over_the_background_and_its_corner_once() {
     let line = Px::Line;
     let clear = Px::Clear;
     assert_eq!(
-        row(&img, 320, LINE_OVER_CLEAR),
+        row(&img, 320, HALF_LINE_OVER_CLEAR),
         [(clear, 399), (line, 1), (clear, 400)]
     );
     assert_eq!(
-        column(&img, 420, LINE_OVER_CLEAR),
+        column(&img, 420, HALF_LINE_OVER_CLEAR),
         [(clear, 299), (line, 1), (clear, 300)]
     );
     assert_eq!(
-        classify(*img.get_pixel(399, 299), LINE_OVER_CLEAR),
+        classify(*img.get_pixel(399, 299), HALF_LINE_OVER_CLEAR),
         line,
         "the corner is blended once"
     );
