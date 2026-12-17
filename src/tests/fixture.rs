@@ -294,13 +294,10 @@ impl Drop for Fixture {
             self.kill_client(id);
         }
 
-        // output_globals is a debug counter: a scenario may leave its outputs
-        // connected at teardown, so retire the globals whose outputs are still
-        // mapped. An entry for an output that is no longer mapped (a disabled
-        // head whose global was never retired) is a leak — leave it in place so
-        // the comparison below catches it. Some scenarios add outputs through
-        // headless::add_output directly, so go by the state's map, not by the
-        // globals this fixture tracked.
+        // A scenario may leave outputs connected at teardown, so retire the
+        // globals of the still-mapped ones. An entry for an unmapped output is
+        // a leak: leave it for the comparison below. Go by the state's map, as
+        // some scenarios add outputs through headless::add_output directly.
         let active = self
             .state()
             .space

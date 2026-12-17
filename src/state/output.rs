@@ -406,9 +406,8 @@ impl DriftWm {
 
         if is_last {
             // Keep the Output mapped as a virtual placeholder so active_output()
-            // and other queries stay Some while no monitor is attached. Its DRM
-            // surface is being torn down and the caller retires the wl_output
-            // global after the client-facing leaves above, so it's purely an
+            // and other queries stay Some while no monitor is attached. It has no
+            // DRM surface and its wl_output global is retired, so it's purely an
             // input-routing/coordinate-system anchor.
             tracing::warn!(
                 "Last output disconnected — keeping virtual output '{}'",
@@ -455,7 +454,7 @@ impl DriftWm {
                 }
             }
         }
-        // Now that the output is unmapped or a placeholder, its objects fail.
+        // Its output-power objects fail once it is unmapped or a placeholder.
         driftwm::protocols::output_power::OutputPowerState::refresh(self);
 
         // Last, so neither this output's lock surface nor the active output
@@ -497,21 +496,16 @@ impl DriftWm {
         }
     }
 
-    /// Disables an output at runtime (e.g. via `wlr-randr --output <NAME> --off`).
-    /// Reuses the disconnect machinery to unmap from space, exit fullscreen,
-    /// reassign pinned windows, close layer surfaces, and notify clients.
-    /// Returns `Err` if the DRM surface could not be cleared, leaving the head
-    /// enabled so Apply can report the failure and name the error.
+    /// Disables an output at runtime through the disconnect machinery.
+    /// `Err` if the DRM surface could not be cleared; the head stays enabled.
     pub fn disable_output(&mut self, output: &Output) -> Result<(), DrmError> {
         let name = output.name();
-        // A virtual placeholder is a mapped output too: only when this is the
-        // sole one left does the disconnect policy keep it mapped in its place.
+        // A placeholder is a mapped output too.
         let is_last = self.space.outputs().count() <= 1;
 
-        // Stop scanout before the policy can keep this output as a placeholder:
-        // a placeholder has no DRM surface. Client-facing leaves still have to
-        // be sent while the wl_output global is valid, so its teardown stays
-        // after output_disconnected.
+        // Stop scanout before the policy can keep this output as a placeholder,
+        // which has no DRM surface. The global's teardown stays after
+        // output_disconnected so the client-facing leaves reach a valid global.
         if let Some(device) = self
             .udev_devices
             .values()
@@ -519,10 +513,9 @@ impl DriftWm {
             .cloned()
         {
             match device.clear_surface_for_output(output) {
-                // Only a successful clear drops smithay's pending_frame. On a
-                // failed one a flip is still in the air, so forgetting the
-                // CRTC's frame state would miscount the next VBlank — the same
-                // invariant the DPMS-off path keeps.
+                // Only a successful clear drops smithay's pending_frame; after a
+                // failed one a flip is still in the air, and forgetting the
+                // CRTC's frame state would miscount the next VBlank.
                 Ok(Some(crtc)) => {
                     self.frames_pending.remove(&crtc);
                     self.rejected_flip_retried.remove(&crtc);
@@ -534,10 +527,7 @@ impl DriftWm {
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    // The DPMS-off path undoes its off mark on a failed clear.
-                    // Nothing has been unmapped or marked off yet here, so put
-                    // the bookkeeping back on reality (keep rendering) and hand
-                    // the error to Apply, which logs it and reports failure.
+                    // Nothing is unmapped yet; keep rendering and let Apply report it.
                     self.redraws_needed.insert(output.clone());
                     return Err(e);
                 }
@@ -555,10 +545,9 @@ impl DriftWm {
         Ok(())
     }
 
-    /// Turns `off`, an output disabled at runtime, back on (e.g. via
-    /// `wlr-randr --output <NAME> --on`) as a new `Output`, the way a replug
-    /// comes back: a client that kept a `wl_output` of the old one, which it
-    /// cannot release below version 3, must hear no `wl_surface.enter` on it.
+    /// Turns `off` back on as a new `Output`, the way a replug comes back: a
+    /// client that kept a `wl_output` of the old one, which it cannot release
+    /// below version 3, must hear no `wl_surface.enter` on it.
     /// Returns the new output, in `mode` if given.
     pub fn enable_output(&mut self, off: &Output, mode: Option<Mode>) -> Output {
         let name = off.name();
@@ -606,10 +595,9 @@ impl DriftWm {
         fresh
     }
 
-    /// The head an output-management client sees for `output`, offering
-    /// `modes`. An enabled head's current mode is appended when `modes` lacks
-    /// it (a CVT mode this compositor made): without it, a client that set a
-    /// custom mode would see the old list with nothing marked current.
+    /// The head an output-management client sees for `output`. An enabled
+    /// head's current mode is appended when `modes` lacks it (a CVT mode this
+    /// compositor made), so something is marked current.
     pub fn output_head_state(&self, output: &Output, mut modes: Vec<ModeInfo>) -> OutputHeadState {
         let name = output.name();
         let enabled = !self.disabled_outputs.contains_key(&name);

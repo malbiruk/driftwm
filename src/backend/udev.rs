@@ -368,8 +368,7 @@ impl UdevDevice {
             return Ok(None);
         };
         surface.compositor.clear()?;
-        // The head comes back on as a fresh one would: no client buffer on its
-        // plane, and the identity ramp, as its gamma client was failed.
+        // Back on as a fresh head: no client buffer on the plane, identity ramp.
         surface.direct_scanout = false;
         surface.pending_gamma_change = None;
         reset_gamma(surface, drm, crtc);
@@ -400,8 +399,7 @@ impl UdevDevice {
             }
             None => staged,
         };
-        // The CRTC went dark behind the compositor's back; re-read it so the
-        // test starts from the kernel's state.
+        // The CRTC went dark behind smithay's back; re-read the kernel's state.
         surface
             .compositor
             .reset_state()
@@ -437,8 +435,8 @@ impl UdevDevice {
     }
 
     /// Hand the surface of `off`, a head that is off, to `fresh`, the output it
-    /// comes back on as. The compositor reads the new output, which also starts
-    /// its damage afresh, so the first frame is a whole one.
+    /// comes back on as. Swapping the output also restarts damage, so the first
+    /// frame is a whole one.
     pub(crate) fn replace_output(&self, off: &Output, fresh: &Output) {
         let mut dev = self.0.borrow_mut();
         if let Some(surface) = dev.surfaces.values_mut().find(|s| s.output == *off) {
@@ -749,16 +747,14 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
     // wlr-output-management Apply or config reload. Each device claims the
     // entries for outputs it owns and hands the rest back; anything left
     // after every device had a look targets a gone output.
-    // Intents for disabled heads wait in the map. Only drain when one targets
-    // an enabled head, so a waiting intent doesn't spin this loop every frame.
+    // A disabled head has no scanout, so its intent waits (reload queues by name
+    // without knowing which heads are off) until the drain after re-enable. Only
+    // drain when one targets an enabled head, or a waiting intent spins this loop.
     if data
         .pending_mode_changes
         .keys()
         .any(|name| !data.disabled_outputs.contains_key(name))
     {
-        // A disabled head stays in `surfaces` but has no scanout, so its intent
-        // waits: config reload queues intents by name without knowing which heads
-        // are off. Re-enable forces a frame, and the next drain applies it.
         let (waiting, mut pending): (HashMap<_, _>, HashMap<_, _>) =
             std::mem::take(&mut data.pending_mode_changes)
                 .into_iter()
@@ -1906,16 +1902,13 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     connector,
                     crtc: Some(crtc),
                 } => {
-                    // A disabled head keeps its SurfaceData under this CRTC.
-                    // SimpleCrtcMapper reserves the CRTC for the still-connected
-                    // connector, so a resident surface — enabled or not — needs
-                    // no new surface here, but a disabled one has no mode in use.
+                    // A disabled head keeps its SurfaceData under this CRTC, so a
+                    // resident surface, enabled or not, needs no new one here.
                     if let Some(surface) = surfaces.get(&crtc) {
                         let mode = surface.compositor.pending_mode();
-                        // An empty list has nothing to compare against. A mode marked
-                        // user-defined may be one this compositor made, never in the
-                        // list, so its absence there says nothing. A disabled
-                        // surface is no usable surface for this comparison.
+                        // An empty list has nothing to compare against. A user-defined
+                        // mode may be one this compositor made, never in the list. A
+                        // disabled surface has no mode in use.
                         if !data.disabled_outputs.contains_key(&surface.output.name())
                             && modes_changed
                             && !mode.mode_type().contains(control::ModeTypeFlags::USERDEF)
@@ -2744,9 +2737,7 @@ fn teardown_output(data: &mut DriftWm, surface: SurfaceData) {
         return;
     }
 
-    // Off heads keep their SurfaceData, so the surface count says nothing
-    // about how many outputs remain. A placeholder is a mapped output, and
-    // every GPU's outputs are in the one space.
+    // Off heads keep their SurfaceData, so count mapped outputs, not surfaces.
     let is_last = data.space.outputs().count() <= 1;
     data.output_disconnected(&output, is_last);
     if let Some(global) = data.output_globals.remove(&name) {
@@ -3107,9 +3098,8 @@ fn render_frame_inner(
     }
     data.commits_since_render = 0;
 
-    // Single chokepoint for queue_frame: smithay treats a queue after clear()
-    // as a DPMS re-enable, so a disabled head must never reach it even if a
-    // VBlank or a resume path calls this out of order.
+    // Chokepoint for queue_frame: smithay treats a queue after clear() as a
+    // DPMS re-enable, so a disabled head must not get past this.
     if data.disabled_outputs.contains_key(&output.name()) {
         data.redraws_needed.remove(output);
         return;
@@ -3628,10 +3618,9 @@ use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 
 /// Apply queued mode changes for outputs on this device via
 /// `DrmCompositor::use_mode`; entries for other devices' outputs are returned
-/// unclaimed. Intents for disabled heads are not passed in: they stay queued
-/// for the drain after re-enable. Safe with a page flip in flight: `use_mode`
-/// only validates (TEST_ONLY commit) and stages the mode; the real modeset
-/// lands with the next frame commit.
+/// unclaimed. Safe with a page flip in flight: `use_mode` only validates
+/// (TEST_ONLY commit) and stages the mode; the real modeset lands with the next
+/// frame commit.
 fn apply_pending_mode_changes(
     drm: &DrmDevice,
     surfaces: &mut HashMap<crtc::Handle, SurfaceData>,

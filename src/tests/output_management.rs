@@ -28,7 +28,6 @@ fn test_disable_output_unmaps_and_reassigns_pinned() {
     map_window(&mut f, client, "a", (400, 300));
     let window = window_by_app_id(&mut f, "a").unwrap();
 
-    // Pin window to HEADLESS-1
     f.state().stage.set_pin(
         &window,
         PinnedSite {
@@ -41,7 +40,6 @@ fn test_disable_output_unmaps_and_reassigns_pinned() {
         Some("HEADLESS-1")
     );
 
-    // Disable HEADLESS-1
     let req = RequestedHeadConfig {
         output_name: o1.name(),
         enabled: false,
@@ -54,15 +52,12 @@ fn test_disable_output_unmaps_and_reassigns_pinned() {
     let ok = f.state().apply_output_config(vec![req]);
     assert!(ok, "Disabling HEADLESS-1 should succeed");
 
-    // HEADLESS-1 should be unmapped from space and recorded as disabled
     assert!(f.state().disabled_outputs.contains_key("HEADLESS-1"));
     assert!(!f.state().space.outputs().any(|o| o.name() == "HEADLESS-1"));
     assert!(!f.state().active_outputs.contains(&o1));
 
-    // The surviving output (HEADLESS-0) must still be active
     assert!(f.state().space.outputs().any(|o| o.name() == "HEADLESS-0"));
 
-    // Pinned window must have been reassigned to survivor HEADLESS-0
     assert_eq!(
         f.state().stage.pin_of(&window).map(|p| p.output.as_str()),
         Some("HEADLESS-0")
@@ -87,7 +82,6 @@ fn test_reenable_disabled_output() {
     let _o0 = f.add_output(0, (1920, 1080));
     let o1 = f.add_output(1, (1920, 1080));
 
-    // Disable HEADLESS-1
     let disable_req = RequestedHeadConfig {
         output_name: o1.name(),
         enabled: false,
@@ -101,7 +95,6 @@ fn test_reenable_disabled_output() {
     assert!(f.state().disabled_outputs.contains_key("HEADLESS-1"));
     assert!(!f.state().space.outputs().any(|o| o.name() == "HEADLESS-1"));
 
-    // Re-enable HEADLESS-1
     let enable_req = RequestedHeadConfig {
         output_name: o1.name(),
         enabled: true,
@@ -113,7 +106,6 @@ fn test_reenable_disabled_output() {
     };
     assert!(f.state().apply_output_config(vec![enable_req]));
 
-    // HEADLESS-1 should now be back in space.outputs()
     assert!(!f.state().disabled_outputs.contains_key("HEADLESS-1"));
     let o1 = f.state().output_by_name("HEADLESS-1").unwrap();
     assert_eq!(o1.current_scale().fractional_scale(), 1.5);
@@ -258,7 +250,6 @@ fn test_disable_all_outputs_in_one_config_leaves_a_placeholder() {
     let _o0 = f.add_output(0, (1920, 1080));
     let _o1 = f.add_output(1, (1920, 1080));
 
-    // A config with no enabled head is not refused.
     assert!(f.state().apply_output_config(vec![
         head_config("HEADLESS-0", false),
         head_config("HEADLESS-1", false),
@@ -342,7 +333,6 @@ fn test_apply_disable_then_reenable_through_protocol() {
     }
     assert_eq!(f.counters()["output_globals"], 2);
 
-    // Test: a config naming only the head to disable is accepted.
     let test_conf = disable_config(&mut f, id, 1, "HEADLESS-1");
     test_conf.test();
     f.double_roundtrip(id);
@@ -351,7 +341,6 @@ fn test_apply_disable_then_reenable_through_protocol() {
         Some(ConfOutcome::Succeeded)
     );
 
-    // Apply: disable over the protocol, not through the handler directly.
     let conf = disable_config(&mut f, id, 1, "HEADLESS-1");
     conf.apply();
     f.double_roundtrip(id);
@@ -364,7 +353,6 @@ fn test_apply_disable_then_reenable_through_protocol() {
     assert!(f.state().output_config_dirty);
     assert_eq!(f.counters()["output_globals"], 1);
 
-    // The re-notify sends head.enabled(0) and a new serial.
     broadcast(&mut f);
     f.double_roundtrip(id);
     assert_eq!(f.client(id).state.output_management.serial, Some(2));
@@ -373,7 +361,6 @@ fn test_apply_disable_then_reenable_through_protocol() {
         Some(false)
     );
 
-    // Apply: re-enable the disabled head from the fresh head proxy.
     let conf = enable_config(&mut f, id, 2, "HEADLESS-1");
     conf.apply();
     f.double_roundtrip(id);

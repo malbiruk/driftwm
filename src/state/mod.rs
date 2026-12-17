@@ -1461,9 +1461,9 @@ pub struct DriftWm {
     /// Drained by the udev render loop, which resolves each intent to a
     /// concrete `control::Mode`. Keyed by output name; backend resolves CRTCs.
     pub pending_mode_changes: HashMap<String, ModeIntent>,
-    /// wl_output globals for each output by name.
+    /// wl_output globals by output name.
     pub output_globals: HashMap<String, smithay::reexports::wayland_server::backend::GlobalId>,
-    /// Outputs currently disabled via wlr-output-management.
+    /// Outputs turned off through output-management, by name.
     pub disabled_outputs: HashMap<String, Output>,
 
     pub satellite: Option<crate::xwayland::Satellite>,

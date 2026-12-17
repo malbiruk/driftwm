@@ -958,8 +958,8 @@ use driftwm::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyMa
 
 impl ScreencopyHandler for DriftWm {
     fn frame(&mut self, screencopy: Screencopy) {
-        // Dropping it sends `failed`: its output went away, perhaps after the
-        // client asked for the frame and before it sent the buffer.
+        // Dropping it sends `failed`: its output may have gone after the client
+        // asked for the frame.
         if !self.output_is_live(screencopy.output()) {
             return;
         }
@@ -1280,8 +1280,7 @@ impl OutputManagementHandler for DriftWm {
             else {
                 continue;
             };
-            // A mode a reload left waiting gives way to the request's own, and
-            // must not be applied over it later.
+            // A mode a reload left waiting gives way to the request's own.
             let asked = s.mode_intent.take();
             let waiting = self.pending_mode_changes.remove(&s.output_name);
             match device.test_mode(&s.output, asked.as_ref().or(waiting.as_ref())) {
@@ -1320,9 +1319,8 @@ impl OutputManagementHandler for DriftWm {
             let was_enabled = self.space.outputs().any(|o| o.name() == s.output_name);
 
             if !s.enabled {
-                // The last output's virtual placeholder stays mapped in space,
-                // so `was_enabled` alone would disable an already-disabled head
-                // a second time.
+                // The last output's placeholder stays mapped, so `was_enabled`
+                // alone would disable a disabled head twice.
                 if was_enabled
                     && !was_disabled
                     && let Err(e) = self.disable_output(&s.output)
@@ -1365,9 +1363,7 @@ impl OutputManagementHandler for DriftWm {
             self.output_geometry_changed(&output);
         }
         // Phase 3: notify. A head only switched off skips output_geometry_changed,
-        // and a phase 2 failure can leave earlier heads applied, so bound clients
-        // get the state as it actually is. The backend render loop drains
-        // output_config_dirty through notify_changes.
+        // and a phase 2 failure can leave earlier heads applied.
         self.mark_all_dirty();
         self.output_config_dirty = true;
         !failed
@@ -1720,11 +1716,10 @@ impl SessionLockHandler for DriftWm {
             return;
         }
 
-        // A removed output's `wl_output` still resolves for as long as its
-        // global lingers (udev keeps it ten seconds past the disable), and the
-        // last one stays mapped as a placeholder, so resolution is not the
-        // test. Keyed on a dead output, the surface would sit in
-        // `lock_surfaces`, painted by nothing, until the unlock cleared it.
+        // A removed output's `wl_output` still resolves while its global
+        // lingers, and the last one stays mapped as a placeholder, so
+        // resolution is not the test. A surface keyed on a dead output would
+        // sit in `lock_surfaces`, painted by nothing, until unlock.
         let Some(output) = smithay::output::Output::from_resource(&wl_output)
             .filter(|output| self.output_is_live(output))
         else {

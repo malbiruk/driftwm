@@ -174,8 +174,6 @@ pub struct State {
     /// Kept alive for as long as the client: destroying one unsets its blur
     /// region.
     pub background_effects: Vec<ExtBackgroundEffectSurfaceV1>,
-    /// wlr-output-management-v1: the heads, configuration serial and outcomes
-    /// a real client sees over the protocol.
     pub output_management: OutputManagement,
 
     pub windows: Vec<Window>,

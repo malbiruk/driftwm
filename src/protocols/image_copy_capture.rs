@@ -372,8 +372,8 @@ pub trait ImageCopyCaptureHandler {
         let _ = kind;
     }
 
-    /// `output` still shows something to capture: a session on one that went
-    /// away stops at once.
+    /// `output` still shows something to capture; a session on one that went
+    /// away stops.
     fn output_capturable(&self, output: &Output) -> bool;
 
     /// DRM render-node `dev_t` and supported DMA-BUF formats. Returning `None`
