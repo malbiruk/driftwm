@@ -9,7 +9,6 @@ use smithay::desktop::Window;
 use smithay::utils::{Logical, Size};
 use smithay::wayland::xdg_activation::XdgActivationToken;
 
-use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::window_ext::WindowExt;
 
 use crate::state::{DriftWm, SuspendedId};
@@ -109,16 +108,7 @@ impl DriftWm {
             .borrow()
             .as_ref()
             .map(|command| command.argv().to_vec());
-        let argv = relaunch_command.or_else(|| {
-            let cache = self.desktop_entry_cache.get_or_insert_with(|| {
-                tracing::info!(
-                    "desktop-entry cache used before warm completed; building synchronously"
-                );
-                DesktopEntryCache::from_env()
-            });
-            cache.refresh();
-            cache.launch_command(&desktop_id)
-        });
+        let argv = relaunch_command.or_else(|| self.desktop_entries().launch_command(&desktop_id));
         let Some(argv) = argv else {
             tracing::info!(
                 "relaunch of {id:?}: '{desktop_id}' no longer resolves to a launchable entry"

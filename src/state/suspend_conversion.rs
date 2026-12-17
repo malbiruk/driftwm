@@ -250,10 +250,10 @@ impl DriftWm {
         );
     }
 
-    /// Resolve a surface `app_id` to a launchable identity, using the warmed
-    /// desktop-entry cache (built synchronously on the first miss if the warm
-    /// hasn't landed). Refreshes on directory-mtime change (cheap).
-    pub fn resolve_identity(&mut self, app_id: &str) -> Option<AppIdentity> {
+    /// The desktop-entry cache, refreshed on directory-mtime change (cheap). Uses
+    /// the warmed cache, building it synchronously on the first miss if the warm
+    /// hasn't landed.
+    pub(crate) fn desktop_entries(&mut self) -> &mut DesktopEntryCache {
         let cache = self.desktop_entry_cache.get_or_insert_with(|| {
             tracing::info!(
                 "desktop-entry cache used before warm completed; building synchronously"
@@ -261,7 +261,12 @@ impl DriftWm {
             DesktopEntryCache::from_env()
         });
         cache.refresh();
-        cache.resolve(app_id)
+        cache
+    }
+
+    /// Resolve a surface `app_id` to a launchable identity.
+    pub fn resolve_identity(&mut self, app_id: &str) -> Option<AppIdentity> {
+        self.desktop_entries().resolve(app_id)
     }
 
     /// The identity `window` can come back as from a stand-in: its `.desktop`
