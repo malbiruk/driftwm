@@ -703,3 +703,20 @@ fn a_request_turning_one_output_off_and_another_on_lays_them_out_the_same_in_eit
     });
     assert_eq!(layouts[0], layouts[1]);
 }
+
+#[test]
+fn a_nested_session_sends_no_frame_callbacks_while_its_output_is_off() {
+    let mut f = Fixture::new();
+    let output = f.add_output(0, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    set_enabled(&mut f, "HEADLESS-0", false);
+    let frame = f.client(id).frame(&surface);
+    f.roundtrip(id);
+
+    crate::backend::winit::post_render(f.state(), &output);
+    f.roundtrip(id);
+
+    assert!(!frame.done.load(std::sync::atomic::Ordering::Relaxed));
+    set_enabled(&mut f, "HEADLESS-0", true);
+}

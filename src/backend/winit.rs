@@ -287,7 +287,7 @@ pub fn init_winit(
             // --- Post-render ---
             crate::render::refresh_foreign_toplevels(data);
             crate::render::refresh_ext_workspaces(data);
-            crate::render::post_render(data, &output);
+            post_render(data, &output);
             data.render
                 .evict_idle_capture_state(crate::state::monotonic_now());
             data.display_handle.flush_clients().ok();
@@ -328,6 +328,15 @@ pub(crate) fn host_resized(
         None,
     );
     data.output_geometry_changed(output);
+}
+
+/// `post_render` for the nested output, skipped while it is off: the udev
+/// loop, too, runs it only for outputs it draws, and a frame callback paces a
+/// client on a frame nobody shows.
+pub(crate) fn post_render(data: &mut DriftWm, output: &Output) {
+    if !data.disabled_outputs.contains_key(&output.name()) {
+        crate::render::post_render(data, output);
+    }
 }
 
 /// Report the output's live state to output-management clients if
