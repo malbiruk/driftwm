@@ -1188,6 +1188,7 @@ impl OutputManagementHandler for DriftWm {
             new_transform: Option<smithay::utils::Transform>,
             new_scale: Option<smithay::output::Scale>,
             new_position: Option<smithay::utils::Point<i32, smithay::utils::Logical>>,
+            tested_mode: Option<smithay::output::Mode>,
         }
         let mut staged: Vec<Staged> = Vec::with_capacity(configs.len());
 
@@ -1256,7 +1257,49 @@ impl OutputManagementHandler for DriftWm {
                 new_transform,
                 new_scale,
                 new_position,
+                tested_mode: None,
             });
+        }
+
+        // Heads turned on before heads turned off, so a head going off is
+        // never the last one when another comes on in the same request.
+        staged.sort_by(|a, b| (!a.enabled, &a.output_name).cmp(&(!b.enabled, &b.output_name)));
+
+        // A head coming on must light: test-commit it first, so a refused one
+        // leaves the whole request unapplied.
+        let mut tested = Vec::new();
+        for s in &mut staged {
+            if !s.enabled || !self.disabled_outputs.contains_key(&s.output_name) {
+                continue;
+            }
+            let Some(device) = self
+                .udev_devices
+                .values()
+                .find(|device| device.crtc_for_output(&s.output).is_some())
+                .cloned()
+            else {
+                continue;
+            };
+            let intent = s
+                .mode_intent
+                .take()
+                .or_else(|| self.pending_mode_changes.remove(&s.output_name));
+            match device.test_mode(&s.output, intent.as_ref()) {
+                Ok((previous, mode)) => {
+                    s.tested_mode = Some(mode);
+                    tested.push((device, s.output.clone(), previous));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "apply_output_config: '{}' cannot come on: {e}",
+                        s.output_name
+                    );
+                    for (device, output, previous) in tested.into_iter().rev() {
+                        device.restore_mode(&output, previous);
+                    }
+                    return false;
+                }
+            }
         }
 
         // Phase 2: commit. Validation already succeeded for every head.
@@ -1286,7 +1329,7 @@ impl OutputManagementHandler for DriftWm {
             }
 
             let output = if was_disabled {
-                self.enable_output(&s.output)
+                self.enable_output(&s.output, s.tested_mode)
             } else {
                 s.output
             };

@@ -680,3 +680,26 @@ fn an_output_comes_back_on_at_the_scale_and_position_a_reload_gave_it_while_off(
     assert_eq!(output.current_scale().fractional_scale(), 1.5);
     assert_eq!(output.current_location(), Point::from((3000, 100)));
 }
+
+#[test]
+fn a_request_turning_one_output_off_and_another_on_lays_them_out_the_same_in_either_order() {
+    let layouts = [["HEADLESS-0", "HEADLESS-1"], ["HEADLESS-1", "HEADLESS-0"]].map(|order| {
+        let mut f = Fixture::new();
+        f.add_output(0, (1920, 1080));
+        f.add_output(1, (1920, 1080));
+        set_enabled(&mut f, "HEADLESS-1", false);
+
+        let configs = order.map(|name| head_config(name, name == "HEADLESS-1"));
+        assert!(f.state().apply_output_config(configs.into()));
+
+        let layout: Vec<_> = f
+            .state()
+            .space
+            .outputs()
+            .map(|o| (o.name(), o.current_location()))
+            .collect();
+        set_enabled(&mut f, "HEADLESS-0", true);
+        layout
+    });
+    assert_eq!(layouts[0], layouts[1]);
+}

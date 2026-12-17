@@ -368,6 +368,66 @@ impl UdevDevice {
         Ok(Some((*kms_node, crtc)))
     }
 
+    /// Test-commit `off`, a head that is off, in the mode `intent` resolves
+    /// to, else the one it went off in, and stage it. Returns the mode staged
+    /// before, for [`Self::restore_mode`], and the mode that passed.
+    pub(crate) fn test_mode(
+        &self,
+        off: &Output,
+        intent: Option<&crate::state::ModeIntent>,
+    ) -> Result<(control::Mode, Mode), String> {
+        use smithay::reexports::drm::control::Device as ControlDevice;
+        let mut dev = self.0.borrow_mut();
+        let DeviceData { drm, surfaces, .. } = &mut *dev;
+        let Some(surface) = surfaces.values_mut().find(|s| s.output == *off) else {
+            return Err("no surface".to_string());
+        };
+        let staged = surface.compositor.pending_mode();
+        let mode = match intent {
+            Some(intent) => {
+                let connector = ControlDevice::get_connector(drm, surface.connector, false)
+                    .map_err(|e| format!("get_connector failed: {e}"))?;
+                resolve_pending_mode(intent, &connector, &off.name())
+                    .ok_or_else(|| format!("could not resolve {intent:?}"))?
+            }
+            None => staged,
+        };
+        // The CRTC went dark behind the compositor's back; re-read it so the
+        // test starts from the kernel's state.
+        surface
+            .compositor
+            .reset_state()
+            .map_err(|e| format!("reset failed: {e:?}"))?;
+        // A legacy surface only checks the mode against the connector's list.
+        if drm.is_atomic() || mode != staged {
+            surface
+                .compositor
+                .use_mode(mode)
+                .map_err(|e| format!("{mode:?} refused: {e:?}"))?;
+        }
+        let mode_now = Mode {
+            size: (mode.size().0 as i32, mode.size().1 as i32).into(),
+            refresh: (mode.vrefresh() * 1000) as i32,
+        };
+        Ok((staged, mode_now))
+    }
+
+    /// Stage `mode` on `output`'s surface again, undoing a [`Self::test_mode`].
+    pub(crate) fn restore_mode(&self, output: &Output, mode: control::Mode) {
+        let mut dev = self.0.borrow_mut();
+        let Some(surface) = dev.surfaces.values_mut().find(|s| s.output == *output) else {
+            return;
+        };
+        if surface.compositor.pending_mode() != mode
+            && let Err(e) = surface.compositor.use_mode(mode)
+        {
+            tracing::warn!(
+                "{}: putting back mode {mode:?} failed: {e:?}",
+                output.name()
+            );
+        }
+    }
+
     /// Hand the surface of `off`, a head that is off, to `fresh`, the output it
     /// comes back on as. The compositor reads the new output, which also starts
     /// its damage afresh, so the first frame is a whole one.

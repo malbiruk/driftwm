@@ -4,7 +4,7 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use smithay::backend::drm::DrmError;
 use smithay::desktop::Window;
-use smithay::output::Output;
+use smithay::output::{Mode, Output};
 use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 
@@ -559,12 +559,12 @@ impl DriftWm {
     /// `wlr-randr --output <NAME> --on`) as a new `Output`, the way a replug
     /// comes back: a client that kept a `wl_output` of the old one, which it
     /// cannot release below version 3, must hear no `wl_surface.enter` on it.
-    /// Returns the new output.
-    pub fn enable_output(&mut self, off: &Output) -> Output {
+    /// Returns the new output, in `mode` if given.
+    pub fn enable_output(&mut self, off: &Output, mode: Option<Mode>) -> Output {
         let name = off.name();
         let fresh = Output::new(name.clone(), off.physical_properties());
         fresh.change_current_state(
-            off.current_mode(),
+            mode.or(off.current_mode()),
             Some(off.current_transform()),
             Some(off.current_scale()),
             None,
