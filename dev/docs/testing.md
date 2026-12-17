@@ -47,8 +47,9 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
   `cargo test`): pytest scenarios on the host drive driftwm on its real udev,
   libinput and DRM path inside a QEMU guest, with injected input, `driftwm msg`
   state and screenshots. For what the fixture cannot reach: device handling,
-  session start and restore, frame timing. `dev/rig/rig --hw` takes it to the
-  machine's own GPU and panel.
+  session start and restore, frame timing, and programs people use
+  (`test_app_*`: shells, a browser, recorders). `dev/rig/rig --hw` takes it to
+  the machine's own GPU and panel.
 
 ## Rules
 

@@ -5,11 +5,12 @@ pointers, absolute or relative."""
 
 import contextlib
 import json
-import re
 import shlex
 import time
 
 import pytest
+import realapps
+from apps import x_display
 from conftest import WaitTimeout
 
 pytestmark = [
@@ -18,9 +19,6 @@ pytestmark = [
 ]
 
 PROBE = "/mnt/rig/lockprobe.py"
-SPAWNED = re.compile(r"spawned xwayland-satellite pid=\d+ on (:\d+)")
-# Every run logs this before it spawns the X helper.
-RUN_START = "Listening on WAYLAND_DISPLAY="
 # Xwayland's pointer for relative motion, known by name: the X server's own
 # XTEST pointer reads as relative too.
 RELATIVE_POINTER = "xwayland-relative-pointer"
@@ -64,20 +62,6 @@ class Probe:
 
     def stderr(self):
         return self.rig.sh(f"tail -n 20 {self.err}", check=False)
-
-
-def x_display(rig):
-    def spawned():
-        # The journal holds the whole boot: a spawn line before this run's
-        # start is an earlier run's.
-        for line in reversed(rig.logs()):
-            if m := SPAWNED.search(line):
-                return m[1]
-            if RUN_START in line:
-                return None
-        return None
-
-    return rig.wait_for(spawned, "the X display driftwm spawned", error=WaitTimeout)
 
 
 @contextlib.contextmanager
@@ -132,18 +116,24 @@ def stroke_motions(rig, probe, sign):
     return probe.records("motion")[before:]
 
 
-def test_x11_relative_mode_through_xwayland_reads_exact_strokes_after_a_camera_move(rig):
-    """Guard beside the raw-motion test below: the same camera move, then
-    strokes in SDL's relative mouse mode through Xwayland, on an SDL that
-    reads the device mode per raw event and so cannot be misled by the move."""
-    with slid_under_resting_cursor(rig, "sdl", "SDL_VIDEO_DRIVER=x11") as probe:
+@pytest.mark.parametrize("sdl", ["per-event", "first-event"])
+def test_x11_relative_mode_through_xwayland_reads_exact_strokes_after_a_camera_move(rig, sdl):
+    """The same camera move as in the raw-motion test below, then strokes in
+    SDL's relative mouse mode through Xwayland. The guest's SDL reads the
+    device mode per raw event, so the move cannot mislead it; the older one on
+    the disk of real apps, which a game can still ship, can be."""
+    env = ["SDL_VIDEO_DRIVER=x11"]
+    if sdl == "first-event":
+        realapps.need_disk(rig)
+        env.append(f"LD_LIBRARY_PATH={realapps.DISK}/opt/sdl3-old")
+    with slid_under_resting_cursor(rig, "sdl", *env) as probe:
         start = probe.records("start")[0]
         if start["driver"] != "x11":
             pytest.fail(f"the probe runs on SDL's {start['driver']} driver, not x11")
-        if tuple(map(int, start["sdl_version"].split("."))) < SDL_PER_EVENT_MODE:
-            pytest.fail(f"the guest's SDL {start['sdl_version']} reads the device mode once, at "
-                        f"its first raw event: this scenario wants {SDL_PER_EVENT_MODE_NAME} or "
-                        "later")
+        per_event = tuple(map(int, start["sdl_version"].split("."))) >= SDL_PER_EVENT_MODE
+        if per_event != (sdl == "per-event"):
+            pytest.fail(f"the probe runs on SDL {start['sdl_version']}: {SDL_PER_EVENT_MODE_NAME} "
+                        f"is the first to read the device mode per event, and this is {sdl}")
         rig.sh(f"touch {probe.arm}")
         armed = rig.wait_for(lambda: probe.records("armed"), "the probe's arming",
                               error=WaitTimeout)[0]

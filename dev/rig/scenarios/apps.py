@@ -11,6 +11,9 @@ from conftest import WaitTimeout
 
 PASTE_APP_ID = "rig-paste"
 PASTE_TEXT = "RIG-PASTE"
+SPAWNED = re.compile(r"spawned xwayland-satellite pid=\d+ on (:\d+)")
+# Every run logs this before it spawns the X helper.
+RUN_START = "Listening on WAYLAND_DISPLAY="
 
 
 def paste_log(app_id):
@@ -95,3 +98,19 @@ def screen_rect(rig, window, inset=0):
     top = h / 2 - (y + fh / 2 - cy) * zoom
     return (math.ceil(left) + inset, math.ceil(top) + inset,
             math.floor(left + fw * zoom) - inset, math.floor(top + fh * zoom) - inset)
+
+
+def x_display(rig):
+    """The X display driftwm spawned for this run."""
+
+    def spawned():
+        # The journal holds the whole boot: a spawn line before this run's
+        # start is an earlier run's.
+        for line in reversed(rig.logs()):
+            if m := SPAWNED.search(line):
+                return m[1]
+            if RUN_START in line:
+                return None
+        return None
+
+    return rig.wait_for(spawned, "the X display driftwm spawned", error=WaitTimeout)

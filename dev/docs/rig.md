@@ -48,7 +48,8 @@ dev/rig/rig provision     # a few minutes, longer with the first image download
 `provision` is the only step with network. It bakes
 `dev/rig/cloud-init.yaml` into an image, and guest packages live there; after
 that file changes, `rig up` refuses the stale image until you provision again.
-Files in `dev/rig/guest/` are installed on every boot.
+Files in `dev/rig/guest/` are installed on every boot. `provision --apps` adds
+the optional disk of [real apps](#real-apps).
 
 ## Daily commands
 
@@ -86,7 +87,8 @@ failure the state, journal tail and a screenshot.
 - With a VM already up, `rig test` reinstalls the build when the session
   started from another one, and stops only a VM it booted. A VM booted from
   another checkout is refused: run `rig down` from that one first.
-- A full run takes close to 10 minutes, so split long runs with `-k`.
+- A full run takes close to 10 minutes, and the real apps add about two, so
+  split long runs with `-k`.
 
 ## Writing a scenario
 
@@ -118,6 +120,41 @@ compositor's state per rendered frame with guest-side timestamps
 - X11 scenarios (`test_x11_*.py`) turn Xwayland on with a `config` marker
   (`BASE_CONFIG` has it off) and run clients through `xwayland-satellite`;
   `dev/rig/lockprobe.py` stands in for a game that captures the mouse.
+
+## Real apps
+
+The `test_app_*` scenarios run programs people use, each around something that
+broke for a user once. Their programs sit on a second disk, which `rig up`
+attaches when it is there; without it they skip.
+
+```sh
+dev/rig/rig down
+dev/rig/rig provision --apps    # about 3 minutes; a 1.3 GB image
+dev/rig/rig test -k app_        # only these
+```
+
+- `dev/rig/apps.yaml` bakes the disk: an Arch Linux root from one day's
+  snapshot of the package archive, plus two pinned downloads. To move to newer
+  versions, change the snapshot's date; `/opt/rig-apps/etc/rig-apps` in the
+  guest lists what is on it. After the file changes, `rig up` leaves the stale
+  disk out and says so.
+- In the guest, `rig-app CMD` runs a program from that disk in the session,
+  under that root's own libraries: `rig sh 'setsid -f rig-app chromium
+  >/dev/null 2>&1'`. Its D-Bus services do not start by themselves, since the
+  guest's bus knows only the guest's; `test_app_obs.py` starts a bus of its own.
+- `realapps.py` has the helpers. An `App` runs in an empty home under
+  `/tmp/rig-apps/` with `WAYLAND_DEBUG` on, so a scenario can wait for what
+  the program said or got; a failed run keeps the log.
+- Places on the screen are the program's own layout. They hold as long as its
+  version does, so check them after changing the snapshot.
+- REAPER is proprietary: download its archive yourself and name it in
+  `RIG_REAPER_TARBALL`. The scenario's skip says which.
+
+The VM has no GPU, so its programs draw in software and nothing here shows a
+driver's bug. Two fixtures stand in for what a program needs of one.
+`shared_buffers` lets clients hand the compositor dmabufs, through the virtual
+display's own node; `virtual_gpu` runs the compositor on the kernel's virtual
+display driver (vkms), for a program that wants more than 32 bits a pixel.
 
 ## How it is built
 

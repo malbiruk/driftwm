@@ -27,11 +27,14 @@ from pathlib import Path
 import pytest
 from pixels import read_ppm
 
+pytest.register_assert_rewrite("realapps")
+
 RIG = Path(__file__).resolve().parent.parent / "rig"
 REPO = RIG.parent.parent.parent
 SCENARIO_SECONDS = 180
 HEADS_MAX = 2
 CONFIG = "~/.config/driftwm/config.toml"
+HOMES = "/tmp/rig-apps"  # where realapps.py runs its apps
 NO_INPUT = ("no injected input on real hardware: an injected device reaches "
             "whichever session is on screen")
 NO_HEADS = "no virtual heads on real hardware: the displays are the machine's own"
@@ -663,6 +666,9 @@ class Rig:
                            ("journal.txt", ["logs", "-n", "300"])):
             out = self.run(*args, check=False)
             (where / file).write_text(out.stdout + out.stderr)
+        for log in self.sh(f"ls {HOMES}/*/*.log 2>/dev/null || true").split():
+            (where / log.removeprefix(f"{HOMES}/").replace("/", "-")).write_text(
+                self.sh(f"tail -n 3000 {log}"))
         for head in range(len(getattr(self, "plugged", [0]))):
             shot = self.run("shot", f"failure-{time.monotonic_ns()}-head{head}.png", "--head",
                             str(head), check=False)

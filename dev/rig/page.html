@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- The page test_app_chromium.py drives. It reports what it saw in its title,
+which `driftwm msg state` carries: no debugging port, no script injected. -->
+<meta charset="utf-8">
+<style>
+  body { margin: 0; background: #204060; }
+  button, select, video { position: absolute; left: 40px; width: 300px; height: 60px; font-size: 24px; }
+  #pip { top: 40px } #full { top: 140px } #choice { top: 240px }
+  video { left: 400px; top: 40px; height: 169px }
+</style>
+<button id="pip">picture in picture</button>
+<button id="full">fullscreen</button>
+<select id="choice"><option>zero<option>one<option>two<option>three<option>four</select>
+<video muted autoplay></video>
+<canvas width="320" height="180" hidden></canvas>
+<script>
+  const $ = (q) => document.querySelector(q), said = {pip: "off", choice: "zero", typed: "", clicks: 0};
+  const report = () => {
+    said.full = document.fullscreenElement ? "on" : "off";
+    said.inner = `${innerWidth}x${innerHeight}`;
+    document.title = Object.entries(said).map(([k, v]) => `${k}=${v}`).join(" ");
+  };
+  const brush = $("canvas").getContext("2d"), video = $("video");
+  let frame = 0;
+  setInterval(() => { brush.fillStyle = `hsl(${frame++ * 7 % 360} 80% 50%)`; brush.fillRect(0, 0, 320, 180); }, 50);
+  video.srcObject = $("canvas").captureStream(20);
+  const tell = (key, value) => { said[key] = value; report(); };
+  $("#pip").onclick = () => (document.pictureInPictureElement ? document.exitPictureInPicture()
+    : video.requestPictureInPicture()).catch((e) => tell("pip", e.name));
+  video.onenterpictureinpicture = () => tell("pip", "on");
+  video.onleavepictureinpicture = () => tell("pip", "off");
+  $("#full").onclick = () => document.fullscreenElement ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen();
+  $("#choice").onchange = (e) => tell("choice", e.target.value);
+  addEventListener("click", () => tell("clicks", said.clicks + 1));
+  addEventListener("keydown", (e) => e.key.length === 1 && tell("typed", said.typed + e.key));
+  addEventListener("resize", report);
+  document.onfullscreenchange = report;
+  report();
+</script>
