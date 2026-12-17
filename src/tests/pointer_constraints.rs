@@ -987,6 +987,34 @@ fn a_scroll_pan_over_a_locked_pinned_window_keeps_the_lock_and_sends_no_motion()
     key_release(&mut f, KEY_LEFTMETA);
 }
 
+/// A client that moves its own cursor with a hint knows where it is, so
+/// tearing the lock down and putting it back must not tell it as motion — over
+/// a pin as over any window.
+#[test]
+fn relocking_over_a_pinned_window_does_not_replay_the_hint_as_motion() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let lock = locked_pinned_game(&mut f, id);
+    let surface = f.client(id).state.windows[0].surface.clone();
+    let before = f.state().seat.get_pointer().unwrap().current_location();
+
+    lock.set_cursor_position_hint(400.0, 300.0);
+    f.client(id).window(&surface).commit();
+    f.double_roundtrip(id);
+    f.client(id).state.pointer_positions.clear();
+    lock.destroy();
+    let _relock = f.client(id).lock_pointer(&surface);
+    f.double_roundtrip(id);
+
+    assert_ne!(
+        f.state().seat.get_pointer().unwrap().current_location(),
+        before,
+        "precondition: the hint moved the cursor"
+    );
+    assert_eq!(f.client(id).state.pointer_positions, Vec::new());
+}
+
 #[test]
 fn a_camera_flight_under_a_locked_pinned_window_keeps_the_lock() {
     let mut f = Fixture::new();

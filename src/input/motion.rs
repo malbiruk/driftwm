@@ -10,6 +10,7 @@ use smithay::wayland::compositor::RegionAttributes;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use super::constraint::{ConstraintKind, find_constraint};
+use super::pointer_focus::PointerPick;
 use super::{event_screen_pos, window_origin_for_surface};
 use crate::grabs::MoveGrab;
 use crate::state::{DriftWm, FocusTarget, cursor_edge_pan_velocity, layer_map_output_size};
@@ -437,7 +438,6 @@ impl DriftWm {
             driftwm::canvas::screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
 
         let prev_focused_output = self.focused_output.clone();
-        let prev_pointer_over = self.pointer_over;
         self.focused_output = Some(target_output.clone());
 
         let old_focus = pointer.current_focus();
@@ -445,7 +445,7 @@ impl DriftWm {
         // so zwp_relative_pointer clients agree with wl_pointer about the target
         // surface — otherwise relative motion lands on a window underneath a
         // layer surface while wl_pointer.motion lands on the layer.
-        let mut under = self.pointer_focus_under_pick(screen_pos, canvas_pos);
+        let PointerPick { mut under, over } = self.pointer_pick(screen_pos, canvas_pos);
 
         // Reject a confined move that would leave the surface or its region:
         // forward only the relative delta (the app still tracks motion) and hold
@@ -477,7 +477,6 @@ impl DriftWm {
             };
             if leaves_surface || leaves_region {
                 self.focused_output = prev_focused_output;
-                self.pointer_over = prev_pointer_over;
                 // The record the last dispatch wrote, the focused surface with
                 // its own origin: smithay's `relative_motion` overwrites
                 // `pending_focus`, which a grab release restores focus from.
@@ -495,6 +494,8 @@ impl DriftWm {
                 return;
             }
         }
+        // Not refused, so the cursor is over what the pick found.
+        self.pointer_over = over;
 
         // Promote an armed pick to a move once the drag clears the slop. Before
         // pointer.motion so the freshly installed grab receives this event.

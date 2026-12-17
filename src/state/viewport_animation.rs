@@ -3,12 +3,11 @@
 //! them from the event loop.
 //!
 //! Carries a second, unrelated subject that belongs in `src/input/`:
-//! `apply_key_repeat`, the pointer group (`focus_under`,
-//! `pointer_constraint_active`, `pointer_constraint_locked`, `locked_to`,
-//! `cursor_over_surface`, `warp_pointer`), and
-//! `check_exec_cursor_timeout`. They are here because they were already in
-//! `animation.rs` when its window half was split off, and are pending
-//! relocation — the module name does not describe them.
+//! `apply_key_repeat`, the pointer group (`pointer_constraint_active`,
+//! `pointer_constraint_locked`, `locked_to`, `cursor_over_surface`,
+//! `warp_pointer`), and `check_exec_cursor_timeout`. They are here because
+//! they were already in `animation.rs` when its window half was split off,
+//! and are pending relocation — the module name does not describe them.
 
 use std::time::{Duration, Instant};
 
@@ -17,12 +16,11 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point};
 
 use driftwm::canvas::{self, CanvasPos};
-use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
-use super::{DriftWm, FocusTarget, output_state};
+use super::{DriftWm, output_state};
 use crate::input::actions::ZoomStepKind;
 use crate::input::constraint::{ConstraintKind, deactivate_constraint, find_constraint};
 
@@ -100,45 +98,6 @@ impl DriftWm {
         self.execute_action_as(&action, ZoomStepKind::Repeat);
     }
 
-    /// Compute focus target at the given canvas position, respecting whether
-    /// the pointer is currently over a layer surface or a canvas window.
-    fn focus_under(
-        &self,
-        canvas_pos: Point<f64, Logical>,
-    ) -> Option<(FocusTarget, Point<f64, Logical>)> {
-        if self.pointer_over.is_layer() {
-            let screen_pos =
-                canvas::canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
-            self.layer_surface_under(
-                screen_pos,
-                canvas_pos,
-                &[
-                    WlrLayer::Overlay,
-                    WlrLayer::Top,
-                    WlrLayer::Bottom,
-                    WlrLayer::Background,
-                ],
-            )
-        } else {
-            // A resync landing on a stand-in must yield no focus, matching
-            // pointer_focus_under — otherwise the hidden client gets a stray enter.
-            if self.suspended_occludes(canvas_pos) {
-                return None;
-            }
-            let window_hit = self.surface_under(canvas_pos, Some(false));
-            // Pick mode: a canvas window under the pointer holds no pointer
-            // focus, mirroring focus_cascade's pick guard, so every per-frame
-            // resync agrees and can't hand the client its enter back. Widgets /
-            // canvas layers / Bottom layers keep focus.
-            if window_hit.is_some() && self.pick_mode() {
-                return None;
-            }
-            window_hit
-                .or_else(|| self.canvas_layer_under(canvas_pos))
-                .or_else(|| self.surface_under(canvas_pos, Some(true)))
-        }
-    }
-
     /// Whether the focused surface holds an active pointer constraint. Motion
     /// to a locked surface reads as a phantom absolute move (snap-back).
     pub(crate) fn pointer_constraint_active(&self) -> bool {
@@ -174,8 +133,11 @@ impl DriftWm {
     /// without re-seating focus (the pull does that later), so between the
     /// two the focused surface is one the cursor has already left.
     pub(crate) fn cursor_over_surface(&self, surface: &WlSurface) -> bool {
-        let pointer = self.seat.get_pointer().unwrap();
-        self.focus_under(pointer.current_location())
+        let canvas_pos = self.seat.get_pointer().unwrap().current_location();
+        let screen_pos =
+            canvas::canvas_to_screen(CanvasPos(canvas_pos), self.camera(), self.zoom()).0;
+        self.pointer_pick(screen_pos, canvas_pos)
+            .under
             .is_some_and(|(under, _)| {
                 if under.0 == *surface {
                     return true;
@@ -211,16 +173,21 @@ impl DriftWm {
             return;
         }
         let pointer = self.seat.get_pointer().unwrap();
+        let constrained = self.pointer_constraint_active();
+        if !constrained && !pointer.is_grabbed() {
+            pointer.set_location(new_pos);
+            return;
+        }
 
-        if self.pointer_constraint_active() {
+        // The cursor lands on `new_pos` on every path below, so the
+        // `pointer_over` this pick writes stands.
+        let screen_pos = canvas::canvas_to_screen(CanvasPos(new_pos), self.camera(), self.zoom()).0;
+        let under = self.pointer_focus_under_pick(screen_pos, new_pos);
+
+        if constrained {
             // A camera warp can slide another surface under a screen-fixed
             // cursor, stranding input on a stale lock. Reactivates itself once
-            // the cursor returns. Judged by the pull's own pick, the one that
-            // sees a pinned window; the cursor lands on `new_pos` either way,
-            // so the `pointer_over` the pick writes stands.
-            let screen_pos =
-                canvas::canvas_to_screen(CanvasPos(new_pos), self.camera(), self.zoom()).0;
-            let under = self.pointer_focus_under_pick(screen_pos, new_pos);
+            // the cursor returns.
             let same_surface_under_cursor = pointer.current_focus().is_some_and(|current| {
                 under.as_ref().is_some_and(|(under, _)| {
                     if *under == current {
@@ -245,7 +212,6 @@ impl DriftWm {
         }
 
         if pointer.is_grabbed() {
-            let under = self.focus_under(new_pos);
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
             let time = crate::input::monotonic_time();
             self.dispatch_compositor_pointer_motion(under, new_pos, serial, time);

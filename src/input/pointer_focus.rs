@@ -38,6 +38,13 @@ pub(crate) enum PointerGrabKind {
     Other,
 }
 
+/// What a hit test landed on: the surface that takes the pointer there, if
+/// any, and the kind of thing the point is over.
+pub(crate) struct PointerPick {
+    pub under: Option<(FocusTarget, Point<f64, Logical>)>,
+    pub over: PointerOver,
+}
+
 impl DriftWm {
     /// Hit-test the pointer against all surface layers in z-order. Sets
     /// `self.pointer_over` as a side effect. The caller is responsible for
@@ -49,7 +56,9 @@ impl DriftWm {
         screen_pos: Point<f64, smithay::utils::Logical>,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
-        self.focus_cascade(screen_pos, canvas_pos, false)
+        let pick = self.focus_cascade(screen_pos, canvas_pos, false);
+        self.pointer_over = pick.over;
+        pick.under
     }
 
     /// As `pointer_focus_under`, but suppresses pointer focus on a canvas window
@@ -62,30 +71,47 @@ impl DriftWm {
         screen_pos: Point<f64, smithay::utils::Logical>,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+        let pick = self.pointer_pick(screen_pos, canvas_pos);
+        self.pointer_over = pick.over;
+        pick.under
+    }
+
+    /// The hit test of [`Self::pointer_focus_under_pick`], recording nothing.
+    pub(crate) fn pointer_pick(
+        &self,
+        screen_pos: Point<f64, Logical>,
+        canvas_pos: Point<f64, Logical>,
+    ) -> PointerPick {
         // Evaluated before the cascade so no output_state guard is live inside it.
         let pick_guard = self.pick_mode();
         self.focus_cascade(screen_pos, canvas_pos, pick_guard)
     }
 
     fn focus_cascade(
-        &mut self,
+        &self,
         screen_pos: Point<f64, smithay::utils::Logical>,
         canvas_pos: Point<f64, smithay::utils::Logical>,
         pick_guard: bool,
-    ) -> Option<(FocusTarget, Point<f64, smithay::utils::Logical>)> {
+    ) -> PointerPick {
         if let Some(hit) = self.layer_above_windows_under(screen_pos, canvas_pos) {
-            self.pointer_over = PointerOver::Layer;
-            return Some(hit);
+            return PointerPick {
+                under: Some(hit),
+                over: PointerOver::Layer,
+            };
         }
 
         // Screen-pinned windows: above normal canvas windows, below Top/Overlay.
         if let Some(hit) = self.pinned_window_under(screen_pos, canvas_pos) {
-            self.pointer_over = PointerOver::Pinned;
-            return Some(hit);
+            return PointerPick {
+                under: Some(hit),
+                over: PointerOver::Pinned,
+            };
         }
         if !matches!(self.pinned_decoration_under(screen_pos), PinnedChrome::Miss) {
-            self.pointer_over = PointerOver::Pinned;
-            return None;
+            return PointerPick {
+                under: None,
+                over: PointerOver::Pinned,
+            };
         }
 
         // A suspended window is an opaque canvas element that sits with normal
@@ -94,41 +120,49 @@ impl DriftWm {
         // wallpaper, canvas layer, widget, or window — is reachable. Its clicks
         // are routed through the decoration channel, not surface focus.
         if self.suspended_occludes(canvas_pos) {
-            self.pointer_over = PointerOver::Canvas;
-            return None;
+            return PointerPick {
+                under: None,
+                over: PointerOver::Canvas,
+            };
         }
 
         // Non-widget canvas windows (visually above canvas layers)
         if let Some(hit) = self.surface_under(canvas_pos, Some(false)) {
-            self.pointer_over = PointerOver::Canvas;
             // Pick mode: this window receives no pointer input — clicks pick or
             // move it. Return None rather than skipping the branch so the click
             // can't fall through to the canvas layers / widgets / Bottom layers
             // beneath, which must not receive it either. (Stand-ins are handled
             // above.)
-            if pick_guard {
-                return None;
-            }
-            return Some(hit);
+            let under = if pick_guard { None } else { Some(hit) };
+            return PointerPick {
+                under,
+                over: PointerOver::Canvas,
+            };
         }
         // Compositor chrome on canvas windows (SSD title bar, close button, drawn border,
         // resize band) occludes lower layers (canvas layers, widgets, bottom layers) while
         // yielding no client pointer focus.
         if self.decoration_under(canvas_pos).is_some() || self.resize_margin_under(canvas_pos) {
-            self.pointer_over = PointerOver::Canvas;
-            return None;
+            return PointerPick {
+                under: None,
+                over: PointerOver::Canvas,
+            };
         }
 
         // Canvas-positioned layer surfaces
         if let Some(hit) = self.canvas_layer_under(canvas_pos) {
-            self.pointer_over = PointerOver::Canvas;
-            return Some(hit);
+            return PointerPick {
+                under: Some(hit),
+                over: PointerOver::Canvas,
+            };
         }
 
         // Widget canvas windows (visually below canvas layers)
         if let Some(hit) = self.surface_under(canvas_pos, Some(true)) {
-            self.pointer_over = PointerOver::Canvas;
-            return Some(hit);
+            return PointerPick {
+                under: Some(hit),
+                over: PointerOver::Canvas,
+            };
         }
 
         // Bottom and Background layers (also occluded by a fullscreen window)
@@ -139,12 +173,16 @@ impl DriftWm {
                 &[WlrLayer::Bottom, WlrLayer::Background],
             )
         {
-            self.pointer_over = PointerOver::Layer;
-            return Some(hit);
+            return PointerPick {
+                under: Some(hit),
+                over: PointerOver::Layer,
+            };
         }
 
-        self.pointer_over = PointerOver::Canvas;
-        None
+        PointerPick {
+            under: None,
+            over: PointerOver::Canvas,
+        }
     }
 
     /// A camera move the user drove: a pan, its fling, a zoom, an edge-pan, a

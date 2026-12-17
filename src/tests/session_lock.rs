@@ -988,7 +988,7 @@ fn new_surface_from_a_refused_client_does_not_overwrite_the_incumbent_lock_surfa
     );
 }
 
-/// The pull runs every iteration, locked or not, and `focus_under` is
+/// The pull runs every iteration, locked or not, and the hit test is
 /// lock-unaware — so the gate has to live in the pull itself, or a pump
 /// mid-lock would re-target focus at the app behind the lock screen.
 #[test]

@@ -282,6 +282,9 @@ impl DriftWm {
         // the finger lands — and the routing below reads `pointer_over` and
         // focus, which are only as fresh as the last pull.
         self.refresh_pointer_focus();
+        // Read once: the press belongs to what it landed on, and the warp of a
+        // fullscreen exit below hit-tests again when a grab is live.
+        let over_layer = self.pointer_over.is_layer();
         self.resolve_held_back_press(button, button_state, time, &mut suppression);
         let serial = SERIAL_COUNTER.next_serial();
         let forward_serial = origin.forward_serial.unwrap_or(serial);
@@ -361,7 +364,7 @@ impl DriftWm {
             if self.is_fullscreen() {
                 // An Overlay layer still renders over the window, and only what
                 // the layer branch below runs applies over it.
-                let mut fs_lookup = if self.pointer_over.is_layer() {
+                let mut fs_lookup = if over_layer {
                     self.layer_button_binding(&pointer, &mods, button)
                 } else {
                     self.press_binding(&mods, button, BindingContext::OnWindow)
@@ -371,7 +374,7 @@ impl DriftWm {
                 // needs its own gate here: the `Action(_)` arm falls through
                 // without returning.
                 if fs_lookup.is_some()
-                    && !self.pointer_over.is_layer()
+                    && !over_layer
                     && self.fullscreen_claims(&mods, config::MouseTrigger::for_button(button))
                 {
                     fs_lookup = None;
@@ -386,9 +389,7 @@ impl DriftWm {
                         if action.is_drag() && config::Modifiers::from_state(&mods).is_empty() =>
                     {
                         // Over a layer, the layer branch below holds it.
-                        if !self.pointer_over.is_layer()
-                            && let Some(window) = self.active_fullscreen_window()
-                        {
+                        if !over_layer && let Some(window) = self.active_fullscreen_window() {
                             let drag = BindingDrag::Unresolved { action, window };
                             self.start_or_hold_binding_drag(
                                 &pointer, drag, pos, button, serial, true, origin,
@@ -412,7 +413,6 @@ impl DriftWm {
                         // popup grab keeps its focus). A layer's claim leaves the
                         // intent on the window, so the intent alone does not say it
                         // holds focus.
-                        let over_layer = self.pointer_over.is_layer();
                         if over_layer {
                             let layer = pointer.current_focus().map(|f| f.0);
                             self.focus_layer_if_on_demand(layer, serial);
@@ -448,7 +448,7 @@ impl DriftWm {
 
             // A press grants keyboard focus to an `OnDemand` layer under the
             // pointer.
-            if self.pointer_over.is_layer() {
+            if over_layer {
                 if self.try_layer_button(&pointer, pos, button, serial, &mods, origin) {
                     return;
                 }

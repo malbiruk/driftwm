@@ -108,6 +108,7 @@ mod lock_state;
 mod move_starts;
 mod nested_mod_key;
 mod nested_state_file;
+mod one_hit_test;
 mod opacity;
 mod outer_gap;
 mod output_for_window;

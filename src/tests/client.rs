@@ -205,6 +205,10 @@ pub struct State {
     /// with `pointer_positions.len()` catches an empty frame a plain position
     /// count would miss.
     pub pointer_frames: usize,
+    /// Count of `wl_pointer.enter` and `wl_pointer.leave` this client has
+    /// received.
+    pub pointer_enters: usize,
+    pub pointer_leaves: usize,
     /// Every `wl_pointer.button` this client has received as
     /// `(button code, state)`, oldest first — the record of which clicks the
     /// compositor forwarded rather than acting on itself.
@@ -732,6 +736,8 @@ impl Client {
             constraint_events: Vec::new(),
             pointer_positions: Vec::new(),
             pointer_frames: 0,
+            pointer_enters: 0,
+            pointer_leaves: 0,
             pointer_buttons: Vec::new(),
             pointer_axes: Vec::new(),
             pointer_axes_h: Vec::new(),
@@ -2993,6 +2999,10 @@ impl Dispatch<WlPointer, ()> for State {
     ) {
         if let wl_pointer::Event::Enter { serial, .. } = &event {
             state.pointer_enter_serial = Some(*serial);
+            state.pointer_enters += 1;
+        }
+        if let wl_pointer::Event::Leave { .. } = &event {
+            state.pointer_leaves += 1;
         }
         // `enter` carries a position too, so a regression that dropped focus and
         // re-entered instead of re-motioning would still land one on the client.
