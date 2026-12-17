@@ -74,6 +74,16 @@ Udev backend build deps (Fedora): `libseat-devel libdisplay-info-devel libinput-
 - `dev/rig/rig --hw`: the same verbs on the machine's own GPU, only once its owner has said it is free; no injected input.
 - Never run `dev/rig/input.py` or `dev/scripts/fake-pen` on your own machine: they type into your session. An unpinned `driftwm msg` drives your own session too (pin: `dev/docs/nested.md`).
 
+### Show that it works
+
+Passing tests are not enough for a change in behaviour. Before you call it done or open a pull request:
+
+- Run the change the way a user would, with the tools above, and say what you ran and what you saw: a number, a screenshot, a video.
+- For a bug fix, show that the same check fails without the change.
+- Find out what else uses the same path (mouse, trackpad, touch, pen, pinned windows, suspended windows, a second output) and say which of them you tried.
+- Say what you could not check, such as hardware you don't have.
+- A test that fails at random is a bug: find the cause, don't rerun it until it passes.
+
 ## Architecture
 
 The compositor uses a **camera/viewport** model: the screen is a viewport onto an infinite 2D plane. Each window has absolute `(x, y)` canvas coordinates. The viewport has a camera `(cx, cy)` and zoom `z`. Screen position = `(wx - cx) * z`. Multiple monitors = multiple independent viewports on the same canvas.
