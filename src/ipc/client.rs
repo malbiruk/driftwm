@@ -21,8 +21,8 @@ pub enum Msg {
     /// The canvas line names the `[canvas] size` mode and, when the canvas has
     /// a border, its center (Y-up) and size. Also prints the keyboard layout
     /// and its Caps Lock and Num Lock state, the fullscreen and pinned screen-space inventories, layer-shell
-    /// namespaces, and each output's viewport. Every window entry carries the
-    /// stable `id` other commands take as a selector.
+    /// namespaces, canvas layers, and each output's viewport. Every window entry
+    /// carries the stable `id` other commands take as a selector.
     ///
     /// `--json` reply: `{"Ok":{"State":{"camera":[..],"zoom":1.0,"canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},"windows":[..],"outputs":[..]}}}`.
     State,
@@ -50,7 +50,8 @@ pub enum Msg {
     /// Print the focused window, or focus one by `app_id` substring or `--id`.
     ///
     /// Focusing pans the camera to the window unless it is already fully
-    /// visible. Widgets cannot be focused.
+    /// visible, and with `[zoom] reset_on_activation` on (the default) the pan
+    /// also zooms to 1.0. Widgets cannot be focused.
     ///
     /// `--json` reply: `{"Ok":{"Focused":{"id":5,"app_id":"alacritty"}}}` (or `{"Ok":{"Focused":null}}`).
     Focus {
@@ -125,8 +126,9 @@ pub enum Msg {
     /// Get whether a window is pinned to the screen, or set it with `on`/`off`.
     ///
     /// The pin `toggle-pin-to-screen` sets: neither direction moves the window
-    /// visually, and setting the state it already has changes nothing.
-    /// Fullscreen windows and stand-ins are refused.
+    /// visually, and setting the state it already has changes nothing. A
+    /// fullscreen window reads `false` and refuses a set; a stand-in is refused
+    /// outright.
     ///
     /// `--json` reply: `{"Ok":{"Pin":true}}`.
     Pin {
@@ -224,10 +226,10 @@ pub enum Msg {
     Zoom { level: Option<f64> },
     /// List bookmarks, get or set one by `<name>`, or delete with `--delete`.
     ///
-    /// Coordinates are canvas points, Y-up and window-center, the same
-    /// convention as `move`; setting an existing name overwrites it. A bookmark
-    /// stores a position only, never zoom — jump to one with the
-    /// `go-to-bookmark` action or a `mod+<n>` keybinding.
+    /// Coordinates are canvas points, Y-up, as `camera` takes them:
+    /// `go-to-bookmark` centers the view on the point. Setting an existing name
+    /// overwrites it. A bookmark stores a position only, never zoom — jump to
+    /// one with the `go-to-bookmark` action or a `mod+<n>` keybinding.
     ///
     /// `--json` reply: `{"Ok":{"Bookmark":{"x":500.0,"y":300.0}}}` (get/set), or
     /// `{"Ok":{"Bookmarks":{"home":[0.0,0.0]}}}` (list), or `{"Ok":"Ok"}` (delete).
@@ -294,7 +296,8 @@ pub enum Msg {
     ///
     /// Blur caveat: a scene capture (viewport/`all`/`region`) shows a translucent
     /// window over a sharp backdrop, never a blurred one; a `window` capture keeps
-    /// the translucency over transparent pixels. A gigapixel TIFF wallpaper uses
+    /// an opacity set by a rule or `msg opacity` (not the `[decorations]`
+    /// default) over transparent pixels. A gigapixel TIFF wallpaper uses
     /// a coarse pyramid level, softening at extreme `--scale`. Captures tile
     /// internally but cap at 16384 px/side.
     ///
@@ -336,7 +339,8 @@ pub enum ShotTarget {
         #[arg(long, conflicts_with = "app_id")]
         id: Option<u64>,
     },
-    /// The bounding box of all non-widget windows.
+    /// The bounding box of all canvas windows and stand-ins (not widgets,
+    /// pinned or fullscreen windows).
     ///
     /// A scene with the canvas background plus every window's chrome, framed with
     /// a `[zoom] fit_padding` margin. `--json` reply shape is the shared `Screenshot`
@@ -344,7 +348,8 @@ pub enum ShotTarget {
     All,
     /// A rectangle — `X Y W H` (canvas coords, center/Y-up) or slurp's native
     /// `X,Y WxH`. Commas and the `x` separator are tolerated, so `$(slurp)`
-    /// drops in directly. Treated as output-screen pixels with `--from-screen`.
+    /// drops in directly. With `--from-screen` it is in output-layout pixels
+    /// (top-left, Y-down, as slurp prints).
     ///
     /// Captures a scene (canvas background plus window chrome) over the rectangle.
     /// `--json` reply shape is the shared `Screenshot` reply above.
@@ -353,7 +358,8 @@ pub enum ShotTarget {
         /// Four ints `X Y W H`, or slurp's `X,Y WxH` (quoted or not).
         #[arg(required = true, num_args = 1..=4)]
         coords: Vec<String>,
-        /// Treat the rectangle as output-screen pixels mapped via the active viewport.
+        /// Treat the rectangle as output-layout pixels (top-left, Y-down, as
+        /// slurp prints), mapped through the view of the output under that corner.
         #[arg(long)]
         from_screen: bool,
     },

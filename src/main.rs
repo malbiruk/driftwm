@@ -53,15 +53,18 @@ enum Sub {
     /// Auto-targets the instance named by `WAYLAND_DISPLAY` (override with
     /// `DRIFTWM_SOCKET`).
     ///
-    /// A window command selects its target by `app_id` substring
-    /// (case-insensitive) or by `--id <n>`, the stable id `state` prints.
+    /// Most window commands select their target by `app_id` substring
+    /// (case-insensitive) or by `--id <n>`, the stable id `state` prints;
+    /// `move`, `resize`, `opacity` and `pin` take `--id` only. With neither,
+    /// a command acts on the focused window, except `relaunch-command`.
     /// Widgets match no `app_id` search — reach one by `--id`.
     ///
-    /// Add `--json` for the raw JSON reply. A command that fails (bad value, no
-    /// match, no focused window) prints an error to stderr and exits non-zero,
-    /// so scripts can branch on it.
+    /// Add `--json` for the JSON reply, pretty-printed. A command that fails
+    /// prints an error and exits non-zero, so scripts can branch on it. Without
+    /// `--json` the error goes to stderr; with `--json` the `{"Err":...}` reply
+    /// goes to stdout.
     Msg {
-        /// Print the raw JSON reply
+        /// Print the JSON reply (pretty-printed)
         #[arg(long, global = true)]
         json: bool,
         #[command(subcommand)]
