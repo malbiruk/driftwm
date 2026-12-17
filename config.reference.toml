@@ -867,6 +867,9 @@
 # #   focus_on_open — false: map the window without focusing it or moving the
 # #                camera to it (default: true). A dialog takes focus only
 # #                when its parent has it.
+# #   snap       — false: take no part in snapping: the window does not snap to
+# #                its neighbours while dragged or resized, and they do not snap
+# #                to it (default: true). For free-form widgets such as stickers.
 # #   widget     — a widget sits below normal windows, skipped by navigation
 # #                and Alt-Tab:
 # #                  widget = true — can't be moved or resized by hand

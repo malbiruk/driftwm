@@ -345,6 +345,13 @@ impl WindowExt for StageWindow {
         }
     }
 
+    fn takes_part_in_snapping(&self) -> bool {
+        match self {
+            Self::Client(w) => WindowExt::takes_part_in_snapping(w),
+            Self::Suspended(_) => true,
+        }
+    }
+
     fn is_suspended(&self) -> bool {
         matches!(self, Self::Suspended(_))
     }
