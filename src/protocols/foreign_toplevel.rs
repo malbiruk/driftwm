@@ -155,17 +155,18 @@ pub fn surface_for_ext_handle(handle: &ForeignToplevelHandle) -> Option<WlSurfac
     handle.user_data().get::<WlSurface>().cloned()
 }
 
-/// Send output_enter for a newly connected output to all existing toplevels.
-pub fn send_output_enter_all(ft_state: &mut ForeignToplevelManagerState, output: &Output) {
+/// Send output_enter for a `wl_output` a client just bound, on that client's
+/// handles. The resource is new, so no handle has entered it yet.
+pub fn send_output_enter(ft_state: &mut ForeignToplevelManagerState, wl_output: &WlOutput) {
+    let Some(client) = wl_output.client() else {
+        return;
+    };
     for data in ft_state.toplevels.values_mut() {
         for (instance, outputs) in &mut data.instances {
-            if let Some(client) = instance.client() {
-                for wl_output in output.client_outputs(&client) {
-                    if !outputs.iter().any(|o| o == &wl_output) {
-                        instance.output_enter(&wl_output);
-                        outputs.push(wl_output);
-                    }
-                }
+            if instance.client().as_ref() == Some(&client) {
+                instance.output_enter(wl_output);
+                outputs.retain(WlOutput::is_alive);
+                outputs.push(wl_output.clone());
                 instance.done();
             }
         }

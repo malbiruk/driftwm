@@ -413,7 +413,7 @@ fn test_apply_disable_only_output_through_protocol() {
     assert!(f.state().active_output().is_some());
 }
 
-fn set_enabled(f: &mut Fixture, name: &str, enabled: bool) {
+pub(super) fn set_enabled(f: &mut Fixture, name: &str, enabled: bool) {
     assert!(
         f.state()
             .apply_output_config(vec![head_config(name, enabled)])

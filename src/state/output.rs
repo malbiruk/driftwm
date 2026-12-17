@@ -296,14 +296,13 @@ impl DriftWm {
             .map_output(output, effective_camera.to_i32_round());
         self.recompute_canvas_density();
 
-        // Both are no-ops when no windows exist, so this is safe at boot too.
+        // A no-op when no windows exist, so this is safe at boot too.
         self.reassign_orphaned_pinned(output);
-        driftwm::protocols::foreign_toplevel::send_output_enter_all(
-            &mut self.foreign_toplevel_state,
-            output,
-        );
-        // ext-workspace output_enter is reconciled per frame in `refresh` (the
-        // client hasn't bound the new wl_output global yet at this point).
+        // No client has bound the new wl_output global yet: none may be
+        // dispatched between its creation and here. Foreign-toplevel
+        // output_enter follows each bind (`OutputHandler::output_bound`), and
+        // only for an output already mapped; ext-workspace output_enter is
+        // reconciled per frame in `refresh`.
     }
 
     /// Backend-independent disconnect policy for an output. Runs whether the

@@ -212,7 +212,17 @@ impl dnd::DndGrabHandler for DriftWm {
     }
 }
 
-impl OutputHandler for DriftWm {}
+impl OutputHandler for DriftWm {
+    fn output_bound(&mut self, output: smithay::output::Output, wl_output: WlOutput) {
+        // A retired global can still be bound for a few seconds.
+        if self.output_is_live(&output) {
+            driftwm::protocols::foreign_toplevel::send_output_enter(
+                &mut self.foreign_toplevel_state,
+                &wl_output,
+            );
+        }
+    }
+}
 
 impl TabletSeatHandler for DriftWm {
     type ToolFocus = FocusTarget;
@@ -836,7 +846,11 @@ impl ForeignToplevelHandler for DriftWm {
     }
 
     fn foreign_toplevel_outputs(&self) -> Vec<smithay::output::Output> {
-        self.space.outputs().cloned().collect()
+        self.space
+            .outputs()
+            .filter(|o| self.output_is_live(o))
+            .cloned()
+            .collect()
     }
 
     fn activate(&mut self, wl_surface: WlSurface) {
