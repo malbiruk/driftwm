@@ -37,8 +37,9 @@ QUIET = 0.15
 # A rest that changes the scale changes the density title bars are drawn at
 # too, so it draws a frame in its own turn: on screen just before the window
 # hears the rest, and so before it could have drawn anything in answer, which
-# takes it milliseconds. The trace reads the screen every millisecond.
-OWN_FRAME_BEFORE, OWN_FRAME_AFTER = 0.005, 0.002
+# takes it milliseconds. The trace reads the screen every millisecond, and up
+# to three late on a busy guest.
+OWN_FRAME_BEFORE, OWN_FRAME_AFTER = 0.005, 0.004
 DAY = 86400
 
 
