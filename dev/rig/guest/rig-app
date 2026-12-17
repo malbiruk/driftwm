@@ -1,0 +1,18 @@
+#!/bin/bash
+# rig-app COMMAND [ARGS]: run a program from the disk of real apps
+# (dev/rig/apps.yaml) in the session: that disk's root, the guest's own
+# devices, processes, sockets and home.
+ROOT=/opt/rig-apps
+
+if [[ ! -f $ROOT/etc/rig-apps ]]; then
+    echo "rig-app: this VM has no apps disk: rig provision --apps, then rig down and up" >&2
+    exit 127
+fi
+# bwrap comes from that root too, so it runs on that root's own loader. It
+# refuses the capability a login session hands down to all it starts.
+exec setpriv --inh-caps=-all --ambient-caps=-all "$ROOT/usr/lib/ld-linux-x86-64.so.2" --library-path "$ROOT/usr/lib" "$ROOT/usr/bin/bwrap" \
+    --ro-bind "$ROOT" / --dev-bind /dev /dev --bind /proc /proc --ro-bind /sys /sys \
+    --bind /run /run --bind /tmp /tmp --bind /home /home --ro-bind /mnt /mnt --tmpfs /var/tmp \
+    --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+    --ro-bind /etc/machine-id /etc/machine-id --ro-bind /etc/localtime /etc/localtime \
+    -- "$@"

@@ -1,0 +1,86 @@
+#cloud-config
+# The disk of real apps, baked by `rig provision --apps`: an Arch Linux root
+# from one day's snapshot of the package archive, which the rig guest mounts
+# read-only and runs programs from with rig-app. The snapshot's date pins
+# every version. Editing this file asks for a new `rig provision --apps`.
+
+runcmd:
+  - - bash
+    - -exc
+    - |
+      SNAPSHOT=2026/12/16
+      BOOTSTRAP=2026.12.01
+      BOOTSTRAP_SHA256=9aae9261f3cbbbec396f73ca0173834f0f451e33679ad753f1a80a0dec7eeb0c
+      DMS=2.1.2
+      DMS_SHA256=3e3eeb235b64158ebd14c78113a4178bc9947b1a628238d74449327d69ecea9a
+      # The last SDL3 line that takes a pointer's mode from its first raw event.
+      SDL=3.2.20
+      SDL_SHA256=c8d8d56903ddc9802bf6e268335587188ad1d6db648e1b83b9d9efb01c7cbf37
+      PACKAGES=(
+          bubblewrap mesa ttf-dejavu python-gobject libayatana-appindicator
+          noctalia hyprpaper quickshell chromium gtk3
+          obs-studio wf-recorder
+          xdg-desktop-portal xdg-desktop-portal-wlr pipewire pipewire-pulse wireplumber
+      )
+
+      fetch() {
+          curl -fsSL --retry 5 -o "$1" "$2"
+          echo "$3  $1" | sha256sum -c --quiet
+      }
+
+      cd /var/tmp
+      root=/mnt/apps
+      # rig attaches it after the guest's own disk and the cloud-init seed.
+      disk=/dev/vdc
+      mkfs.btrfs -q -L rig-apps "$disk"
+      mkdir -p "$root" pkg
+      mount -o compress-force=zstd:9,discard "$disk" "$root"
+
+      # The network can come up after cloud-init's last stage has begun.
+      timeout 60 sh -c 'until getent hosts archive.archlinux.org; do sleep 1; done'
+      dnf -y -q install zstd tar btrfs-progs
+      fetch bootstrap.tar.zst \
+          "https://archive.archlinux.org/iso/$BOOTSTRAP/archlinux-bootstrap-$BOOTSTRAP-x86_64.tar.zst" \
+          "$BOOTSTRAP_SHA256"
+      tar -xf bootstrap.tar.zst -C "$root" --strip-components=1 --numeric-owner
+      echo "Server = https://archive.archlinux.org/repos/$SNAPSHOT/\$repo/os/\$arch" \
+          >"$root/etc/pacman.d/mirrorlist"
+      sed -i -e 's|^\[options\]|&\nNoExtract = usr/share/doc/* usr/share/man/* usr/share/locale/* usr/share/gtk-doc/* usr/include/*|' \
+          -e 's/^CheckSpace/#&/' "$root/etc/pacman.conf"
+      mount --bind pkg "$root/var/cache/pacman/pkg"
+      in_root() { "$root/usr/bin/arch-chroot" "$root" "$@"; }
+      in_root pacman-key --init
+      in_root pacman-key --populate archlinux
+      in_root pacman -Sy --noconfirm --needed archlinux-keyring
+      in_root pacman -Su --noconfirm --needed "${PACKAGES[@]}"
+      umount "$root/var/cache/pacman/pkg"
+
+      fetch dms.tar.gz \
+          "https://github.com/duxlabs-dev/dux-shell/releases/download/v$DMS/dms-full-amd64.tar.gz" \
+          "$DMS_SHA256"
+      mkdir -p "$root/opt/dms"
+      tar -xf dms.tar.gz -C "$root/opt/dms" --no-same-owner
+
+      fetch sdl.rpm \
+          "https://kojipkgs.fedoraproject.org/packages/SDL3/$SDL/1.fc43/x86_64/SDL3-$SDL-1.fc43.x86_64.rpm" \
+          "$SDL_SHA256"
+      mkdir -p "$root/opt/sdl3-old" sdl
+      rpm2archive - <sdl.rpm | tar -xzf - -C sdl
+      cp -a sdl/usr/lib64/libSDL3.so.* "$root/opt/sdl3-old/"
+
+      # Where rig-app binds the guest's own files.
+      touch "$root/etc/machine-id" "$root/etc/localtime"
+      {
+          in_root pacman -Q "${PACKAGES[@]}"
+          echo "dms $DMS"
+          echo "sdl3-old $SDL"
+      } >"$root/etc/rig-apps"
+      cat "$root/etc/rig-apps"
+      df -h "$root"
+      pkill gpg-agent || true
+      umount -R "$root"
+      echo rig-provision-ok >/dev/ttyS0
+
+power_state:
+  mode: poweroff
+  condition: true

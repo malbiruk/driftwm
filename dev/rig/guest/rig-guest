@@ -136,6 +136,11 @@ clean_state() {
 cmd_setup() {
     install -m644 "$SHARE"/guest/*.service /etc/systemd/system/
     install -Dm755 "$SHARE/guest/rig-idle" /usr/local/libexec/rig-idle
+    install -Dm755 "$SHARE/guest/rig-app" /usr/local/bin/rig-app
+    if [[ -e /dev/disk/by-label/rig-apps ]]; then
+        mkdir -p /opt/rig-apps
+        mountpoint -q /opt/rig-apps || mount -o ro /dev/disk/by-label/rig-apps /opt/rig-apps
+    fi
     # The layout `make install` produces.
     install -Dm755 /mnt/resources/driftwm-session /usr/local/bin/driftwm-session
     install -Dm644 /mnt/resources/driftwm.desktop /usr/local/share/wayland-sessions/driftwm.desktop

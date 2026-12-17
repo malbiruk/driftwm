@@ -50,7 +50,9 @@ usage: rig COMMAND [ARGS]
                                  (rig --hw help)
 
   doctor                     check KVM and every host tool
-  provision                  download Fedora and bake the guest image (network)
+  provision [--apps]         download Fedora and bake the guest image (network);
+                             with --apps, the disk of real apps some
+                             scenarios want instead
   up [--heads N] [--bin PATH]
                              boot the VM and start driftwm (direct mode)
   status                     exit 0 when a rig VM is up, and describe it;
@@ -112,6 +114,20 @@ provision_hash() {
         cat "$RIG/cloud-init.yaml" "$STATE/id_rig.pub" "$STATE/guest_host_ed25519.pub" 2>/dev/null || true
         echo "$IMAGE"
     } | sha256sum | cut -d' ' -f1
+}
+
+apps_hash() {
+    sha256sum "$RIG/apps.yaml" | cut -d' ' -f1
+}
+
+apps_state() {
+    if [[ ! -f $STATE/img/apps.qcow2 || ! -f $STATE/img/apps.hash ]]; then
+        echo none
+    elif [[ $(cat "$STATE/img/apps.hash") == "$(apps_hash)" ]]; then
+        echo current
+    else
+        echo stale
+    fi
 }
 
 check_image() {
@@ -227,34 +243,85 @@ cmd_doctor() {
     else
         echo "  guest image: none (rig provision)"
     fi
+    case $(apps_state) in
+        current) echo "  apps disk: current" ;;
+        stale) echo "  apps disk: STALE (rig provision --apps)" ;;
+        none) echo "  apps disk: none (optional: rig provision --apps)" ;;
+    esac
     if vm_pid >/dev/null; then echo "  VM: up"; else echo "  VM: down"; fi
     return "$missing"
 }
 
+fetch_image() {
+    [[ -f $STATE/img/$IMAGE ]] && return
+    say "downloading $IMAGE"
+    (
+        cd "$STATE/img"
+        low curl -fsSLo "$IMAGE.part" "$IMAGE_URL/$IMAGE"
+        echo "$IMAGE_SHA256  $IMAGE.part" | sha256sum -c --quiet || die "checksum mismatch for $IMAGE"
+        mv "$IMAGE.part" "$IMAGE"
+    )
+}
+
+# bake DISK SEED [QEMU ARGS]: boot the Fedora image on the fresh overlay DISK
+# with the cloud-init data in the directory SEED, which powers the guest off
+# when done. This boot alone has an unrestricted network.
+bake() {
+    local disk=$1 seed=$2 status=0
+    shift 2
+    xorriso -as mkisofs -quiet -output "$seed/seed.iso" -volid cidata -joliet -rock \
+        "$seed/user-data" "$seed/meta-data" </dev/null 2>"$STATE/xorriso.log" ||
+        die "building the seed failed: $(cat "$STATE/xorriso.log")"
+
+    # What a VM that went down by itself (the idle guard, a crash) left.
+    cmd_down >/dev/null 2>&1 || true
+    mkdir -p "$RUN"
+    qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$disk" 20G
+    # No -daemonize: qemu exits when cloud-init powers the guest off.
+    low timeout --foreground -k 10 1800 qemu-system-x86_64 -name "$NAME" -nodefaults \
+        -enable-kvm -cpu host -smp "$CPUS" -m "$MEMORY_MB" \
+        -drive file="$disk",if=virtio \
+        -drive file="$seed/seed.iso",if=virtio,media=cdrom,readonly=on "$@" \
+        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+        -display none -serial file:"$RUN/serial.log" -pidfile "$RUN/qemu.pid" </dev/null || status=$?
+    cp "$RUN/serial.log" "$STATE/provision-serial.log" 2>/dev/null || : >"$STATE/provision-serial.log"
+    rm -rf "$seed" "$RUN"
+    if [[ $status != 0 ]] || ! grep -aq '^rig-provision-ok' "$STATE/provision-serial.log"; then
+        rm -f "$disk"
+        die "provisioning failed (qemu exit $status); see $STATE/provision-serial.log"
+    fi
+}
+
 cmd_provision() {
+    local apps=
+    [[ ${1-} == --apps ]] && apps=1 && shift
+    (($# == 0)) || die "provision: unknown argument $1"
     mkdir -p "$STATE/img"
     chmod 700 "$STATE"
     lock
     vm_pid >/dev/null && die "a rig VM is up: rig down first"
-    if [[ ! -f $STATE/img/$IMAGE ]]; then
-        say "downloading $IMAGE"
-        (
-            cd "$STATE/img"
-            low curl -fsSLo "$IMAGE.part" "$IMAGE_URL/$IMAGE"
-            echo "$IMAGE_SHA256  $IMAGE.part" | sha256sum -c --quiet || die "checksum mismatch for $IMAGE"
-            mv "$IMAGE.part" "$IMAGE"
-        )
+    fetch_image
+    local seed=$STATE/seed hash t0
+    t0=$(now_ms)
+    rm -rf "$seed"
+    mkdir -p "$seed"
+    if [[ $apps ]]; then
+        provision_apps "$seed"
+    else
+        provision_guest "$seed"
     fi
+    say "provisioned in $((($(now_ms) - t0) / 1000)) s"
+}
+
+provision_guest() {
+    local seed=$1 hash
     [[ -f $STATE/id_rig ]] || ssh-keygen -q -t ed25519 -N '' -C driftwm-rig -f "$STATE/id_rig" </dev/null
     if [[ ! -f $STATE/guest_host_ed25519 ]]; then
         ssh-keygen -q -t ed25519 -N '' -C driftwm-rig-guest -f "$STATE/guest_host_ed25519" </dev/null
     fi
     echo "$NAME $(cut -d' ' -f1-2 "$STATE/guest_host_ed25519.pub")" >"$STATE/known_hosts"
 
-    local seed=$STATE/seed hash
     hash=$(provision_hash)
-    rm -rf "$seed"
-    mkdir -p "$seed"
     printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$NAME" "${hash:0:12}" "$NAME" >"$seed/meta-data"
     {
         sed "s|@ADMIN_KEY@|$(cat "$STATE/id_rig.pub")|" "$RIG/cloud-init.yaml"
@@ -264,35 +331,29 @@ cmd_provision() {
         sed 's/^/    /' "$STATE/guest_host_ed25519"
         echo "  ed25519_public: $(cat "$STATE/guest_host_ed25519.pub")"
     } >"$seed/user-data"
-    xorriso -as mkisofs -quiet -output "$seed/seed.iso" -volid cidata -joliet -rock \
-        "$seed/user-data" "$seed/meta-data" </dev/null 2>"$STATE/xorriso.log" ||
-        die "building the seed failed: $(cat "$STATE/xorriso.log")"
-
-    # What a VM that went down by itself (the idle guard, a crash) left.
-    cmd_down >/dev/null 2>&1 || true
-    mkdir -p "$RUN"
     rm -f "$STATE/img/provisioned.qcow2" "$STATE/img/provisioned.hash"
-    qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$STATE/img/provisioning.qcow2" 20G
     say "baking the guest image (about five minutes; serial log: $RUN/serial.log)"
-    local t0 status=0
-    t0=$(now_ms)
-    # No -daemonize: qemu exits when cloud-init powers the guest off. This
-    # boot alone has an unrestricted network, for dnf.
-    low timeout --foreground -k 10 1800 qemu-system-x86_64 -name "$NAME" -nodefaults \
-        -enable-kvm -cpu host -smp "$CPUS" -m "$MEMORY_MB" \
-        -drive file="$STATE/img/provisioning.qcow2",if=virtio \
-        -drive file="$seed/seed.iso",if=virtio,media=cdrom,readonly=on \
-        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -display none -serial file:"$RUN/serial.log" -pidfile "$RUN/qemu.pid" </dev/null || status=$?
-    cp "$RUN/serial.log" "$STATE/provision-serial.log" 2>/dev/null || : >"$STATE/provision-serial.log"
-    rm -rf "$seed" "$RUN"
-    if [[ $status != 0 ]] || ! grep -aq '^rig-provision-ok' "$STATE/provision-serial.log"; then
-        rm -f "$STATE/img/provisioning.qcow2"
-        die "provisioning failed (qemu exit $status); see $STATE/provision-serial.log"
-    fi
+    bake "$STATE/img/provisioning.qcow2" "$seed"
     mv "$STATE/img/provisioning.qcow2" "$STATE/img/provisioned.qcow2"
     echo "$hash" >"$STATE/img/provisioned.hash"
-    say "provisioned in $((($(now_ms) - t0) / 1000)) s"
+}
+
+# The apps live on a disk of their own, so the guest image and what its
+# scenarios find in it are the same with and without them.
+provision_apps() {
+    local seed=$1 hash disk=$STATE/img/apps-provisioning.qcow2
+    hash=$(apps_hash)
+    printf 'instance-id: %s-apps-%s\nlocal-hostname: %s\n' "$NAME" "${hash:0:12}" "$NAME" >"$seed/meta-data"
+    cp "$RIG/apps.yaml" "$seed/user-data"
+    rm -f "$STATE/img/apps.qcow2" "$STATE/img/apps.hash"
+    qemu-img create -q -f qcow2 "$disk" 12G
+    say "baking the apps disk (about three minutes; serial log: $RUN/serial.log)"
+    trap 'rm -f "$STATE/img/apps-provisioning.qcow2"' EXIT
+    bake "$STATE/img/apps-baker.qcow2" "$seed" \
+        -drive file="$disk",if=virtio,discard=unmap
+    rm -f "$STATE/img/apps-baker.qcow2"
+    mv "$disk" "$STATE/img/apps.qcow2"
+    echo "$hash" >"$STATE/img/apps.hash"
 }
 
 resolve_bin() {
@@ -336,6 +397,11 @@ cmd_up() {
     echo "$REPO" >"$RUN/repo"
     chmod 700 "$STATE" "$RUN"
     qemu-img create -q -f qcow2 -F qcow2 -b "$STATE/img/provisioned.qcow2" "$RUN/disk.qcow2" 20G
+    local apps=()
+    case $(apps_state) in
+        current) apps=(-drive file="$STATE/img/apps.qcow2",if=virtio,readonly=on) ;;
+        stale) say "the apps disk is older than dev/rig/apps.yaml, so it stays out: rig provision --apps" ;;
+    esac
     free_port >"$RUN/ssh.port"
     free_port >"$RUN/tracy.port"
 
@@ -350,7 +416,7 @@ cmd_up() {
     low qemu-system-x86_64 -name "$NAME" -nodefaults \
         -enable-kvm -cpu host,+invtsc -smp "$CPUS" -m "$MEMORY_MB" \
         -smbios type=1,product="$NAME" \
-        -drive file="$RUN/disk.qcow2",if=virtio \
+        -drive file="$RUN/disk.qcow2",if=virtio "${apps[@]}" \
         -netdev user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:"$(cat "$RUN/ssh.port")"-:22,hostfwd=tcp:127.0.0.1:"$(cat "$RUN/tracy.port")"-:$TRACY_PORT \
         -device virtio-net-pci,netdev=n0 \
         -virtfs local,path="$RIG",mount_tag=rig,security_model=none,readonly=on \
