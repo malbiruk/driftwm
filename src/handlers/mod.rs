@@ -885,41 +885,19 @@ impl ForeignToplevelHandler for DriftWm {
 
     fn set_fullscreen(&mut self, wl_surface: WlSurface, wl_output: Option<WlOutput>) {
         let client_output = wl_output.and_then(|wo| smithay::output::Output::from_resource(&wo));
-        if self.queues_geometry_request(&wl_surface) {
-            self.pending_fullscreen.insert(wl_surface, client_output);
-            return;
-        }
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            let target = self.resolve_fullscreen_output(&wl_surface, client_output);
-            self.enter_fullscreen(&window, target);
-        }
+        self.request_fullscreen(&wl_surface, client_output);
     }
 
     fn unset_fullscreen(&mut self, wl_surface: WlSurface) {
-        self.pending_fullscreen.remove(&wl_surface);
-        if let Some(output) = self.find_fullscreen_output_for_surface(&wl_surface) {
-            self.exit_fullscreen_on(&output);
-        }
+        self.request_unfullscreen(&wl_surface);
     }
 
     fn set_maximized(&mut self, wl_surface: WlSurface) {
-        if self.queues_geometry_request(&wl_surface) {
-            self.pending_fit.insert(wl_surface);
-            return;
-        }
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            self.decoration_fit(&window);
-        }
+        self.request_maximize(&wl_surface);
     }
 
     fn unset_maximized(&mut self, wl_surface: WlSurface) {
-        self.pending_fit.remove(&wl_surface);
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            self.decoration_unfit(&window);
-        }
+        self.request_unmaximize(&wl_surface);
     }
 }
 

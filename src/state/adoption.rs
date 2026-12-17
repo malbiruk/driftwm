@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use smithay::desktop::Window;
+use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -210,6 +211,46 @@ impl DriftWm {
     /// condition, the placement or the reveal.
     pub(crate) fn queues_geometry_request(&self, surface: &WlSurface) -> bool {
         self.map_pending.contains_key(surface) || self.root_hidden_by_deferred_adopt(surface)
+    }
+
+    pub(crate) fn request_fullscreen(
+        &mut self,
+        surface: &WlSurface,
+        client_output: Option<Output>,
+    ) {
+        if self.queues_geometry_request(surface) {
+            self.pending_fullscreen
+                .insert(surface.clone(), client_output);
+            return;
+        }
+        if let Some(window) = self.window_for_surface(surface) {
+            let target = self.resolve_fullscreen_output(surface, client_output);
+            self.enter_fullscreen(&window, target);
+        }
+    }
+
+    pub(crate) fn request_unfullscreen(&mut self, surface: &WlSurface) {
+        self.pending_fullscreen.remove(surface);
+        if let Some(output) = self.find_fullscreen_output_for_surface(surface) {
+            self.exit_fullscreen_on(&output);
+        }
+    }
+
+    pub(crate) fn request_maximize(&mut self, surface: &WlSurface) {
+        if self.queues_geometry_request(surface) {
+            self.pending_fit.insert(surface.clone());
+            return;
+        }
+        if let Some(window) = self.window_for_surface(surface) {
+            self.decoration_fit(&window);
+        }
+    }
+
+    pub(crate) fn request_unmaximize(&mut self, surface: &WlSurface) {
+        self.pending_fit.remove(surface);
+        if let Some(window) = self.window_for_surface(surface) {
+            self.decoration_unfit(&window);
+        }
     }
 
     /// Put a window the stash was hiding back on screen at the placement it has

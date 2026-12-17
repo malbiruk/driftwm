@@ -211,45 +211,20 @@ impl XdgShellHandler for DriftWm {
         surface: ToplevelSurface,
         output: Option<wl_output::WlOutput>,
     ) {
-        let wl_surface = surface.wl_surface().clone();
         let client_output = output.and_then(|wo| smithay::output::Output::from_resource(&wo));
-        if self.queues_geometry_request(&wl_surface) {
-            self.pending_fullscreen.insert(wl_surface, client_output);
-            return;
-        }
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            let target = self.resolve_fullscreen_output(&wl_surface, client_output);
-            self.enter_fullscreen(&window, target);
-        }
+        self.request_fullscreen(surface.wl_surface(), client_output);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.pending_fullscreen.remove(surface.wl_surface());
-        if let Some(output) = self.find_fullscreen_output_for_surface(surface.wl_surface()) {
-            self.exit_fullscreen_on(&output);
-        }
+        self.request_unfullscreen(surface.wl_surface());
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        let wl_surface = surface.wl_surface().clone();
-        if self.queues_geometry_request(&wl_surface) {
-            self.pending_fit.insert(wl_surface);
-            return;
-        }
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            self.decoration_fit(&window);
-        }
+        self.request_maximize(surface.wl_surface());
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        let wl_surface = surface.wl_surface().clone();
-        self.pending_fit.remove(&wl_surface);
-        let window = self.window_for_surface(&wl_surface);
-        if let Some(window) = window {
-            self.decoration_unfit(&window);
-        }
+        self.request_unmaximize(surface.wl_surface());
     }
 
     // driftwm has no minimize concept, but a client that minimizes itself
