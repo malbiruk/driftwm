@@ -3,6 +3,7 @@ from its stand-in, the main window belongs in the stand-in's place and the
 splash only in front of it. REAPER is proprietary, so its archive is the
 tester's own download."""
 
+import math
 import os
 from pathlib import Path
 
@@ -10,12 +11,14 @@ import pytest
 import realapps
 from apps import screen_rect, x_display
 from conftest import WaitTimeout
-from pixels import read_ppm
+from pixels import near, read_ppm
 
-pytestmark = [realapps.VM_ONLY, pytest.mark.config({"xwayland": {"enabled": True}})]
-
-ARCHIVE_HELP = ("set RIG_REAPER_TARBALL to reaper786_linux_x86_64.tar.xz (the version tested) "
+ARCHIVE = Path(os.environ.get("RIG_REAPER_TARBALL", ""))
+ARCHIVE_HELP = ("no REAPER archive: set RIG_REAPER_TARBALL to reaper786_linux_x86_64.tar.xz (the version tested) "
                 "from www.reaper.fm/files/7.x/")
+pytestmark = [*realapps.MARKS, pytest.mark.skipif(not ARCHIVE.is_file(), reason=ARCHIVE_HELP),
+              pytest.mark.config({"xwayland": {"enabled": True}})]
+
 UNPACKED = "/tmp/rig-reaper-program"
 PROGRAM = f"{UNPACKED}/reaper_linux_x86_64/REAPER/reaper"
 # The dummy sound device: without a real one, any other choice opens an error window.
@@ -25,13 +28,10 @@ MAIN, SPLASH = "REAPER v", "REAPER (initializing)"
 
 @pytest.fixture
 def reaper(rig):
-    realapps.need_disk(rig)
-    archive = os.environ.get("RIG_REAPER_TARBALL")
-    if not archive or not Path(archive).is_file():
-        pytest.skip(f"no REAPER archive: {ARCHIVE_HELP}")
-    if rig.sh(f"test -x {PROGRAM} && echo yes || echo no").strip() != "yes":
-        rig.run("sh", f"mkdir -p {UNPACKED} && tar -xJf - -C {UNPACKED}",
-                stdin=Path(archive).read_bytes(), text=False)
+    if rig.sh(f"test -d {UNPACKED} && echo yes || echo no").strip() != "yes":
+        part = f"{UNPACKED}.part"
+        rig.run("sh", f"mkdir -p {part} && tar -xJf - -C {part} && mv {part} {UNPACKED}",
+                stdin=ARCHIVE.read_bytes(), text=False)
     app = realapps.App(rig, "reaper", {"reaper.ini": SETTINGS})
     app.command = [PROGRAM, "-cfgfile", f"{app.home}/reaper.ini"]
     app.start(*app.command, DISPLAY=x_display(rig))
@@ -56,43 +56,57 @@ def wait_main(rig):
     return rig.settle(lambda: titled(rig.windows(), MAIN))
 
 
+def differing(a, b, box):
+    """The share of points in `box` where two shots differ."""
+    left, top, right, bottom = box
+    points = [(x, y) for x in range(left, right, 10) for y in range(top, bottom, 10)]
+    return sum(not near(a.pixel(*p), b.pixel(*p)) for p in points) / len(points)
+
+
 def test_reopened_from_its_stand_in_the_splash_is_in_front_and_the_main_window_in_its_place(
         rig, reaper):
     wid = wait_main(rig)["id"]
-    rig.msg("move", "--id", wid, "--", 900, 300)
+    rig.msg("move", "--id", wid, "--", 200, -60)
     slot = rig.settle(lambda: rig.window(wid))
     rig.msg("relaunch-command", "--id", wid, "--", "env", f"HOME={reaper.home}", "rig-app",
             *reaper.command)
     rig.msg("suspend", "--id", wid)
     rig.wait_for(lambda: rig.window(wid)["suspended"], "the stand-in")
 
-    waiting = rig.grab("stand-in")
-    trace = rig.trace(15, launch=f"driftwm msg relaunch --id {wid}", after=1,
+    trace = rig.trace(20, launch=f"driftwm msg relaunch --id {wid}", after=2,
                       grab=("Virtual-1", f"{reaper.home}/shots"))
 
-    both = [(t, state["windows"]) for t, state in trace.states()
-            if titled(state["windows"], SPLASH)]
+    states = trace.states()
+    both = [(t, state) for t, state in states if titled(state["windows"], SPLASH)]
     if not both:
         pytest.fail("setup: REAPER showed no splash, only "
-                    f"{sorted({w['title'] for _, s in trace.states() for w in s['windows']})}")
-    for _, windows in both:
-        splash = titled(windows, SPLASH)
+                    f"{sorted({w['title'] for _, s in states for w in s['windows']})}")
+    for _, state in both:
+        splash = titled(state["windows"], SPLASH)
         assert splash["id"] != wid, "the splash took the stand-in's place"
         assert splash["position"] == pytest.approx(slot["position"], abs=1)
-    waited = [t for t, windows in both
-              if any(w["id"] == wid and w["suspended"] for w in windows)]
+    waited = [(t, state) for t, state in both
+              if any(w["id"] == wid and w["suspended"] for w in state["windows"])]
     assert waited, "the stand-in did not wait for the main window"
-    # The state has no stacking order, so the last shot of the two together says.
-    until = min(t for t, _ in trace.states() if t > waited[-1])
-    shots = [path for t0, t1, path in trace.grabs() if waited[0] < t0 and t1 < until]
-    if not shots:
-        pytest.fail("setup: no shot fell between the splash and the main window")
-    over = read_ppm(rig.sh_bytes(f"cat {shots[-1]}"))
-    left, top, right, bottom = screen_rect(rig, splash, inset=20)
-    points = [(x, y) for x in range(left, right, 10) for y in range(top, bottom, 10)]
-    covered = sum(over.pixel(*p) != waiting.pixel(*p) for p in points)
-    assert covered > len(points) / 2, f"the splash covers {covered} of {len(points)} points of " \
-        "the stand-in"
+
+    # The state has no stacking order, so shots of the stand-in say: the last
+    # ones without the splash, and the last one with it.
+    until = min((t for t, _ in states if t > waited[-1][0]), default=math.inf)
+    alone = [path for _, t1, path in trace.grabs() if t1 < both[0][0]][-2:]
+    together = [path for t0, t1, path in trace.grabs() if waited[0][0] < t0 and t1 < until]
+    if len(alone) < 2 or not together:
+        pytest.fail(f"setup: {len(alone)} shots before the splash and {len(together)} with it")
+    if len({tuple(state["outputs"][0]["camera"]) for _, state in states}) > 1:
+        pytest.fail("setup: the view moved, so the shots do not compare")
+    earlier, before, after = (read_ppm(rig.sh_bytes(f"cat {path}"))
+                              for path in (*alone, together[-1]))
+    box = screen_rect(rig, splash, inset=20, state=waited[-1][1])
+    if min(box) < 0 or box[2] > after.width or box[3] > after.height:
+        pytest.fail(f"setup: the splash at {box} is partly off the screen")
+    if differing(earlier, before, box):
+        pytest.fail("setup: the stand-in was still changing when the splash came")
+    covered = differing(before, after, box)
+    assert covered > 0.5, f"the splash covers {covered:.0%} of its place over the stand-in"
 
     main = rig.settle(lambda: titled(rig.windows(), MAIN))
     assert (main["id"], main["position"], main["size"]) == (wid, slot["position"], slot["size"])

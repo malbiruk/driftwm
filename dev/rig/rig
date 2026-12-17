@@ -301,7 +301,7 @@ cmd_provision() {
     lock
     vm_pid >/dev/null && die "a rig VM is up: rig down first"
     fetch_image
-    local seed=$STATE/seed hash t0
+    local seed=$STATE/seed t0
     t0=$(now_ms)
     rm -rf "$seed"
     mkdir -p "$seed"
@@ -331,7 +331,6 @@ provision_guest() {
         sed 's/^/    /' "$STATE/guest_host_ed25519"
         echo "  ed25519_public: $(cat "$STATE/guest_host_ed25519.pub")"
     } >"$seed/user-data"
-    rm -f "$STATE/img/provisioned.qcow2" "$STATE/img/provisioned.hash"
     say "baking the guest image (about five minutes; serial log: $RUN/serial.log)"
     bake "$STATE/img/provisioning.qcow2" "$seed"
     mv "$STATE/img/provisioning.qcow2" "$STATE/img/provisioned.qcow2"
@@ -345,13 +344,11 @@ provision_apps() {
     hash=$(apps_hash)
     printf 'instance-id: %s-apps-%s\nlocal-hostname: %s\n' "$NAME" "${hash:0:12}" "$NAME" >"$seed/meta-data"
     cp "$RIG/apps.yaml" "$seed/user-data"
-    rm -f "$STATE/img/apps.qcow2" "$STATE/img/apps.hash"
     qemu-img create -q -f qcow2 "$disk" 12G
     say "baking the apps disk (about three minutes; serial log: $RUN/serial.log)"
-    trap 'rm -f "$STATE/img/apps-provisioning.qcow2"' EXIT
+    trap 'rm -f "$STATE/img/apps-provisioning.qcow2" "$STATE/img/apps-baker.qcow2"' EXIT
     bake "$STATE/img/apps-baker.qcow2" "$seed" \
         -drive file="$disk",if=virtio,discard=unmap
-    rm -f "$STATE/img/apps-baker.qcow2"
     mv "$disk" "$STATE/img/apps.qcow2"
     echo "$hash" >"$STATE/img/apps.hash"
 }

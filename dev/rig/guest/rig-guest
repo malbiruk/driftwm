@@ -125,8 +125,8 @@ stop_session() {
     fi
     systemctl stop rig-direct.service rig-login.service
     systemctl stop rig-clients.slice 2>/dev/null || true
-    # A recorder was a client: it went with the slice.
-    rm -rf "$RECORD_DIR"
+    # The recorder and the real apps were clients: they went with the slice.
+    rm -rf "$RECORD_DIR" /tmp/rig-apps
 }
 
 clean_state() {
@@ -139,7 +139,9 @@ cmd_setup() {
     install -Dm755 "$SHARE/guest/rig-app" /usr/local/bin/rig-app
     if [[ -e /dev/disk/by-label/rig-apps ]]; then
         mkdir -p /opt/rig-apps
-        mountpoint -q /opt/rig-apps || mount -o ro /dev/disk/by-label/rig-apps /opt/rig-apps
+        mountpoint -q /opt/rig-apps ||
+            mount -o ro /dev/disk/by-label/rig-apps /opt/rig-apps ||
+            echo "rig-guest: the disk of real apps does not mount" >&2
     fi
     # The layout `make install` produces.
     install -Dm755 /mnt/resources/driftwm-session /usr/local/bin/driftwm-session

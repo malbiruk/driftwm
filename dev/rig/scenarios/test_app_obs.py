@@ -6,10 +6,10 @@ import json
 import pytest
 import realapps
 from apps import screen_rect
-from conftest import WaitTimeout
-from realapps import shared_buffers  # noqa: F401
+from conftest import HOMES, WaitTimeout
+from pixels import near
 
-pytestmark = realapps.VM_ONLY
+pytestmark = realapps.MARKS
 
 # A session bus of its own with PipeWire and the portal, then "$@" on it: the
 # guest's bus starts the guest's services, not those of the apps' disk.
@@ -76,6 +76,7 @@ SCENE = json.dumps({
 OBS = "com.obsproject.Studio"
 DMABUF = r"selected buffertype 3"
 OLD, NEW = (0xc0, 0, 0), (0, 0xa0, 0)
+CODEC = 40  # how far the recording may shift a colour
 
 
 class Obs:
@@ -83,19 +84,16 @@ class Obs:
         self.rig = rig
         output = rig.state()["outputs"][0]
         width, height = output["size"]
-        self.app = realapps.App(rig, "obs")
-        self.xdpw = f"{self.app.home}/xdpw.log"
-        files = {
+        self.app = realapps.App(rig, "obs", {
             "session": SESSION,
             "xdpw.conf": XDPW.format(output["name"]),
             ".config/xdg-desktop-portal/driftwm-portals.conf": PORTALS,
             ".config/obs-studio/user.ini": USER,
             ".config/obs-studio/basic/profiles/rig/basic.ini":
-                PROFILE.format(home=self.app.home, width=width, height=height),
+                PROFILE.format(home=f"{HOMES}/obs", width=width, height=height),
             ".config/obs-studio/basic/scenes/rig.json": SCENE,
-        }
-        for path, text in files.items():
-            rig.put(f"{self.app.home}/{path}", text)
+        })
+        self.xdpw = f"{self.app.home}/xdpw.log"
 
     def start(self, *args):
         self.app.start("dbus-run-session", "--", "bash", "./session", "obs", "--disable-updater",
@@ -114,9 +112,7 @@ class Obs:
 
     def stop(self):
         """End the recording the way a user's quit does; returns its path."""
-        self.rig.sh("pkill -INT -x obs")
-        self.rig.wait_for(lambda: not self.rig.sh("pgrep -x obs || true").strip(), "OBS gone", 20,
-                          error=WaitTimeout)
+        self.app.interrupt("obs")
         return self.rig.sh(f"ls {self.app.home}/*.mkv").strip()
 
 
@@ -125,10 +121,6 @@ def pixel_over_time(rig, app, video, x, y):
     raw = rig.sh_bytes(f"env HOME={app.home} rig-app ffmpeg -v error -i '{video}' "
                        f"-vf crop=8:8:{x - 4}:{y - 4},scale=1:1 -f rawvideo -pix_fmt rgb24 -")
     return [tuple(raw[i:i + 3]) for i in range(0, len(raw), 3)]
-
-
-def near(colour, wanted):
-    return all(abs(a - b) < 40 for a, b in zip(colour, wanted, strict=True))
 
 
 @pytest.mark.usefixtures("shared_buffers")
@@ -166,12 +158,12 @@ def test_a_recording_shows_every_window_as_it_is_now(rig):
     video = obs.stop()
 
     seen = pixel_over_time(rig, obs.app, video, (left + right) // 2, (top + bottom) // 2)
-    first = next((i for i, c in enumerate(seen) if near(c, OLD)), len(seen))
-    turned = next((i for i, c in enumerate(seen) if near(c, NEW)), len(seen))
+    first = next((i for i, c in enumerate(seen) if near(c, OLD, CODEC)), len(seen))
+    turned = next((i for i, c in enumerate(seen) if near(c, NEW, CODEC)), len(seen))
     if not first < turned < len(seen):
         pytest.fail(f"setup: the recording misses the window or its new colour: {seen[::10]}")
     wrong = [i for i, c in enumerate(seen[first:], first)
-             if not near(c, OLD if i < turned else NEW)]
+             if not near(c, OLD if i < turned else NEW, CODEC)]
     assert wrong == [], f"{len(wrong)} of {len(seen) - first} frames do not show the window as " \
         f"it was, first {seen[wrong[0]]} in frame {wrong[0]}"
     obs.app.assert_no_protocol_error()
@@ -190,9 +182,7 @@ def test_a_recording_with_sound_starts_both_together(rig):
               "--file", "out.mkv")
     rig.wait_for(lambda: len(app.lines(r"frame_v1#[0-9]+\.ready\(")) >= 60, "60 captured frames",
                  40, error=WaitTimeout)
-    rig.sh("pkill -INT -x wf-recorder")
-    rig.wait_for(lambda: not rig.sh("pgrep -x wf-recorder || true").strip(), "wf-recorder gone",
-                 error=WaitTimeout)
+    app.interrupt("wf-recorder")
 
     packets = json.loads(app.run("ffprobe", "-v", "error", "-of", "json", "-show_entries",
                                  "stream=codec_type:packet=codec_type,pts_time",

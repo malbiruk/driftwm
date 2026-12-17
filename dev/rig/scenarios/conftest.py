@@ -34,7 +34,36 @@ REPO = RIG.parent.parent.parent
 SCENARIO_SECONDS = 180
 HEADS_MAX = 2
 CONFIG = "~/.config/driftwm/config.toml"
+APPS_DISK = "/opt/rig-apps"
 HOMES = "/tmp/rig-apps"  # where realapps.py runs its apps
+RENDER_NODE = "/dev/dri/renderD128"
+VKMS_CARD = "/dev/dri/rig-vkms"
+VIRTUAL_GPU = {"backend": {"render_gpu": VKMS_CARD, "gpus": "render"}}
+# The least that makes a display for the kernel's virtual display driver.
+VKMS = f"""set -e
+modprobe vkms create_default_dev=0
+cd /sys/kernel/config/vkms
+if [ ! -d rig ]; then
+    mkdir rig rig/planes/p rig/crtcs/c rig/encoders/e rig/connectors/o
+    echo 1 >rig/planes/p/type
+    ln -s $PWD/rig/crtcs/c rig/planes/p/possible_crtcs/
+    ln -s $PWD/rig/crtcs/c rig/encoders/e/possible_crtcs/
+    ln -s $PWD/rig/encoders/e rig/connectors/o/possible_encoders/
+fi
+echo 1 >rig/enabled
+udevadm settle
+ln -sfn $(basename /sys/devices/faux/rig/drm/card*) {VKMS_CARD}
+"""
+# Undoes what `shared_buffers` and `virtual_gpu` change, if anything.
+DEVICES_BACK = f"""set -e
+if [ -e {RENDER_NODE}.real ]; then mv -f {RENDER_NODE}.real {RENDER_NODE}; fi
+if [ -e {VKMS_CARD} ]; then
+    # Not from under a running compositor.
+    systemctl stop rig-direct.service
+    echo 0 >/sys/kernel/config/vkms/rig/enabled
+    rm {VKMS_CARD}
+fi
+"""
 NO_INPUT = ("no injected input on real hardware: an injected device reaches "
             "whichever session is on screen")
 NO_HEADS = "no virtual heads on real hardware: the displays are the machine's own"
@@ -666,9 +695,9 @@ class Rig:
                            ("journal.txt", ["logs", "-n", "300"])):
             out = self.run(*args, check=False)
             (where / file).write_text(out.stdout + out.stderr)
-        for log in self.sh(f"ls {HOMES}/*/*.log 2>/dev/null || true").split():
+        for log in self.sh(f"ls {HOMES}/*/*.log", check=False).split():
             (where / log.removeprefix(f"{HOMES}/").replace("/", "-")).write_text(
-                self.sh(f"tail -n 3000 {log}"))
+                self.sh(f"tail -n 3000 {log}", check=False))
         for head in range(len(getattr(self, "plugged", [0]))):
             shot = self.run("shot", f"failure-{time.monotonic_ns()}-head{head}.png", "--head",
                             str(head), check=False)
@@ -849,6 +878,9 @@ def rig_vm(request):
     if hw:
         vm.pick_output()
         vm.begin_log()
+    else:
+        # A run killed in the middle leaves them changed.
+        vm.run("sh", "--root", DEVICES_BACK)
     yield vm
     vm.close()
     if hw:
@@ -856,6 +888,42 @@ def rig_vm(request):
         bad = [line for line in lines if denied(line)]
         if bad:
             pytest.fail("deny-listed log lines after the last scenario:\n" + "\n".join(bad))
+
+
+@pytest.fixture
+def apps_disk(rig_vm):
+    """Skips a scenario whose programs are on the disk of real apps, when the
+    VM has none. Built before `rig`, so no compositor starts for a skip."""
+    if "yes" not in rig_vm.sh(f"test -f {APPS_DISK}/etc/rig-apps && echo yes || echo no"):
+        pytest.skip("this VM has no disk of real apps: dev/rig/rig down, then dev/rig/rig "
+                    "provision --apps, then dev/rig/rig up")
+
+
+# The next two change the guest's devices. Neither asks for `rig`, so the
+# scenario's compositor starts after the change and its time limit and failure
+# dump are over before the change is undone.
+
+
+@pytest.fixture
+def shared_buffers(rig_vm, apps_disk):
+    """Clients can hand the compositor dmabufs, as on a real GPU: the VM's
+    render node cannot allocate any, its display node can, so for this test
+    the render node's path leads there."""
+    rig_vm.run("sh", "--root", f"cp -a /dev/dri/card0 {RENDER_NODE}.new && "
+               f"mv {RENDER_NODE} {RENDER_NODE}.real && mv {RENDER_NODE}.new {RENDER_NODE}")
+    yield
+    rig_vm.run("sh", "--root", DEVICES_BACK)
+
+
+@pytest.fixture
+def virtual_gpu(rig_vm, apps_disk):
+    """The kernel's virtual display driver (vkms) with one display of
+    1024x768, for a compositor configured with VIRTUAL_GPU. Clients can
+    allocate buffers of any format there, where the VM's own display takes
+    only 32 bits a pixel."""
+    rig_vm.run("sh", "--root", VKMS)
+    yield
+    rig_vm.run("sh", "--root", DEVICES_BACK)
 
 
 def scenario_on_hardware(request, rig):

@@ -5,7 +5,7 @@
 ROOT=/opt/rig-apps
 
 if [[ ! -f $ROOT/etc/rig-apps ]]; then
-    echo "rig-app: this VM has no apps disk: rig provision --apps, then rig down and up" >&2
+    echo "rig-app: this VM has no apps disk: rig down, rig provision --apps, rig up" >&2
     exit 127
 fi
 # bwrap comes from that root too, so it runs on that root's own loader. It

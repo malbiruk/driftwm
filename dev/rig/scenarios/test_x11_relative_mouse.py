@@ -9,9 +9,8 @@ import shlex
 import time
 
 import pytest
-import realapps
 from apps import x_display
-from conftest import WaitTimeout
+from conftest import APPS_DISK, WaitTimeout
 
 pytestmark = [
     pytest.mark.vm_only("no injected input reaches real hardware"),
@@ -117,15 +116,16 @@ def stroke_motions(rig, probe, sign):
 
 
 @pytest.mark.parametrize("sdl", ["per-event", "first-event"])
-def test_x11_relative_mode_through_xwayland_reads_exact_strokes_after_a_camera_move(rig, sdl):
+def test_x11_relative_mode_through_xwayland_reads_exact_strokes_after_a_camera_move(
+        rig, request, sdl):
     """The same camera move as in the raw-motion test below, then strokes in
     SDL's relative mouse mode through Xwayland. The guest's SDL reads the
     device mode per raw event, so the move cannot mislead it; the older one on
     the disk of real apps, which a game can still ship, can be."""
     env = ["SDL_VIDEO_DRIVER=x11"]
     if sdl == "first-event":
-        realapps.need_disk(rig)
-        env.append(f"LD_LIBRARY_PATH={realapps.DISK}/opt/sdl3-old")
+        request.getfixturevalue("apps_disk")
+        env.append(f"LD_LIBRARY_PATH={APPS_DISK}/opt/sdl3-old")
     with slid_under_resting_cursor(rig, "sdl", *env) as probe:
         start = probe.records("start")[0]
         if start["driver"] != "x11":

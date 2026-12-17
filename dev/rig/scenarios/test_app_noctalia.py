@@ -6,7 +6,7 @@ which its pinned version holds still."""
 import pytest
 import realapps
 
-pytestmark = realapps.VM_ONLY
+pytestmark = realapps.MARKS
 
 CONFIG = """
 [shell]
@@ -36,8 +36,9 @@ WIDGET = "noctalia-desktop-widget-clock-clock_main"
 WIDGET_AT = (400, 300)
 CANVAS_AT = (960, 700)
 TRAY_ICON = (1798, 17)
-BAR_PLAIN = (1600, 17)
 MENU_ENTRY_TWO = (1700, 95)
+DRAG = "goto {} {} , down left , move 60 40 --steps 6 --ms 120 , up left"
+GRAB_ORDER = r"set_keyboard_interactivity\(2\)|xdg_popup#[0-9]+\.grab"
 
 
 @pytest.fixture
@@ -54,19 +55,15 @@ def shell(rig):
 
 def test_a_tray_menu_stays_open_and_takes_a_click(rig, shell):
     clicks = f"{shell.home}/clicks"
+    bare = rig.grab("tray").pixel(*TRAY_ICON)
     item = realapps.App(rig, "trayitem").start("python", "/mnt/rig/trayitem.py", clicks)
-
-    def icon_shown():
-        shot = rig.grab("tray")
-        return shot.pixel(*TRAY_ICON) != shot.pixel(*BAR_PLAIN)
-
-    rig.wait_for(icon_shown, "the tray icon", 20)
+    rig.wait_for(lambda: rig.grab("tray").pixel(*TRAY_ICON) != bare, "the tray icon", 20)
+    earlier = len(shell.lines(GRAB_ORDER))
     rig.inp("goto {} {} , click right".format(*TRAY_ICON))
     shell.wait_line(r"xdg_popup#[0-9]+\.grab", "the menu's grab")
     # The menu grows once it has its entries.
     rig.settle(lambda: shell.lines(r"xdg_popup#[0-9]+\.(configure|popup_done)"))
-    order = shell.lines(r"set_keyboard_interactivity\(2\)|xdg_popup#[0-9]+\.grab")
-    if "interactivity" not in order[0]:
+    if "interactivity" not in shell.lines(GRAB_ORDER)[earlier]:
         pytest.fail("setup: noctalia's bar no longer takes the keyboard before its menu's grab, "
                     "which is what this scenario is about")
 
@@ -80,7 +77,7 @@ def test_a_tray_menu_stays_open_and_takes_a_click(rig, shell):
 
 def test_the_canvas_pans_and_zooms_over_a_desktop_widget(rig, shell):
     camera = rig.settle(rig.camera)
-    rig.inp("goto {} {} , down left , move 60 40 --steps 6 --ms 120 , up left".format(*WIDGET_AT))
+    rig.inp(DRAG.format(*WIDGET_AT))
     if rig.settle(rig.camera) != camera:
         pytest.fail("setup: a plain drag on the widget pans, so the widget takes no input")
 
@@ -88,7 +85,7 @@ def test_the_canvas_pans_and_zooms_over_a_desktop_widget(rig, shell):
     realapps.assert_mod_scroll_zooms(rig, *WIDGET_AT)
 
 
-def test_its_panels_open_type_and_close_and_the_canvas_pans_beside_them(rig, shell):
+def test_its_panels_open_type_and_close_and_leave_the_canvas_free(rig, shell):
     for panel in ("control-center", "launcher"):
         before, enters = realapps.layers(rig), len(shell.lines(realapps.KEYBOARD_IN))
         shell.run("noctalia", "msg", "panel-toggle", panel)
@@ -106,6 +103,6 @@ def test_its_panels_open_type_and_close_and_the_canvas_pans_beside_them(rig, she
         rig.wait_for(lambda: realapps.layers(rig) == before, f"{panel} closed")
 
     camera = rig.settle(rig.camera)
-    rig.inp("goto {} {} , down left , move 60 40 --steps 6 --ms 120 , up left".format(*CANVAS_AT))
+    rig.inp(DRAG.format(*CANVAS_AT))
     assert rig.settle(rig.camera) != camera, "a drag on bare canvas does not pan"
     shell.assert_no_protocol_error()

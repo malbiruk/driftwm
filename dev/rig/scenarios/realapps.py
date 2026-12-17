@@ -5,11 +5,10 @@ new, empty home, so no scenario meets what another one saved."""
 import shlex
 
 import pytest
-from conftest import BASE_CONFIG, HOMES, merge
+from conftest import HOMES, WaitTimeout
 
-DISK = "/opt/rig-apps"
-PROVISION = "dev/rig/rig down, then dev/rig/rig provision --apps, then dev/rig/rig up"
-VM_ONLY = pytest.mark.vm_only("the real apps are on a disk of the VM's own")
+MARKS = [pytest.mark.vm_only("the real apps are on a disk of the VM's own"),
+         pytest.mark.usefixtures("apps_disk")]
 # What a client killed over a protocol error leaves in the compositor's log.
 KILLED = " disconnected: "
 BUTTON = r"wl_pointer#[0-9]+\.button\("
@@ -17,22 +16,15 @@ KEYBOARD_IN = r"wl_keyboard#[0-9]+\.enter\("
 KEY = r"wl_keyboard#[0-9]+\.key\("
 
 
-def need_disk(rig):
-    if rig.sh(f"test -f {DISK}/etc/rig-apps && echo yes || echo no").strip() != "yes":
-        pytest.skip(f"this VM has no disk of real apps: {PROVISION}")
-
-
 class App:
     """A program run by rig-app, with its output and its Wayland messages in
     `log`. `home` is the HOME it ran with."""
 
     def __init__(self, rig, name, files=None):
-        need_disk(rig)
         self.rig, self.name = rig, name
         self.home = f"{HOMES}/{name}"
         self.log = f"{self.home}/output.log"
-        # Only one per app is kept: they would fill the guest's /tmp.
-        rig.sh(f"rm -rf {self.home} && mkdir -p {self.home}")
+        rig.sh(f"mkdir -p {self.home}")
         for path, text in (files or {}).items():
             rig.put(f"{self.home}/{path}", text)
         self.mark = rig.log_mark()
@@ -46,6 +38,12 @@ class App:
     def run(self, *argv):
         """Another command in the same home, to its end; returns its output."""
         return self.rig.sh(shlex.join(["env", f"HOME={self.home}", "rig-app", *argv]))
+
+    def interrupt(self, process):
+        """End the app's `process` the way Ctrl-C does, and wait until it is gone."""
+        self.rig.sh(f"pkill -INT -x {process}")
+        self.rig.wait_for(lambda: not self.rig.sh(f"pgrep -x {process} || true").strip(),
+                          f"{process} gone", error=WaitTimeout)
 
     def lines(self, pattern):
         """The lines of the log that match `pattern`, an extended regex."""
@@ -158,48 +156,3 @@ def smoke(rig, wid, typed):
 
     rig.msg("close", "--id", wid)
     rig.wait_for(lambda: rig.window(wid) is None, "the window closed")
-
-
-@pytest.fixture
-def shared_buffers(rig):
-    """A compositor whose clients can hand it dmabufs, as on a real GPU: the
-    VM's render node cannot allocate any, its display node can, so for this
-    test the render node's path leads there."""
-    node = "/dev/dri/renderD128"
-    rig.run("sh", "--root", f"mv {node} {node}.real && cp -a /dev/dri/card0 {node}")
-    try:
-        rig.start(rig.config)
-        yield
-    finally:
-        rig.run("sh", "--root", f"mv -f {node}.real {node}")
-
-
-# The least that makes a display for the kernel's virtual display driver.
-VKMS = """set -e
-modprobe vkms create_default_dev=0
-cd /sys/kernel/config/vkms
-if [ ! -d rig ]; then
-    mkdir rig rig/planes/p rig/crtcs/c rig/encoders/e rig/connectors/o
-    echo 1 >rig/planes/p/type
-    ln -s $PWD/rig/crtcs/c rig/planes/p/possible_crtcs/
-    ln -s $PWD/rig/crtcs/c rig/encoders/e/possible_crtcs/
-    ln -s $PWD/rig/encoders/e rig/connectors/o/possible_encoders/
-fi
-echo 1 >rig/enabled
-"""
-
-
-@pytest.fixture
-def virtual_gpu(rig):
-    """A compositor on the kernel's virtual display driver (vkms) and its one
-    display of 1024x768. Clients can allocate buffers of any format there,
-    where the VM's own display takes only 32 bits a pixel."""
-    rig.run("sh", "--root", VKMS)
-    try:
-        card = rig.sh("basename /sys/devices/faux/rig/drm/card*").strip()
-        rig.start(merge(rig.config, {"backend": {"render_gpu": f"/dev/dri/{card}",
-                                                 "gpus": "render"}}))
-        yield
-    finally:
-        rig.start(BASE_CONFIG)
-        rig.run("sh", "--root", "echo 0 >/sys/kernel/config/vkms/rig/enabled")

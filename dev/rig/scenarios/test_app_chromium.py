@@ -10,9 +10,10 @@ import realapps
 from apps import screen_rect
 from conftest import WaitTimeout
 
-pytestmark = realapps.VM_ONLY
+pytestmark = realapps.MARKS
 
 PIP_TITLE = "Picture in picture"
+MENU_PLACED = r"xdg_popup#[0-9]+\.configure"
 PAGE_COLOUR = (0x20, 0x40, 0x60)
 # page.html's layout, in CSS pixels from the page's corner.
 PIP, FULLSCREEN, CHOICE = (190, 70), (190, 170), (190, 270)
@@ -75,7 +76,7 @@ def test_picture_in_picture_is_a_window_like_any_other(rig, page):
     rig.msg("close", "--id", pip["id"])
 
     page.wait_said("pip", "off")
-    assert [w["id"] for w in rig.windows()] == [page.id]
+    rig.wait_for(lambda: [w["id"] for w in rig.windows()] == [page.id], "the page's window alone")
     page.app.assert_no_protocol_error()
 
 
@@ -84,7 +85,8 @@ def test_a_menu_opens_where_it_was_placed_and_takes_a_click(rig, page, zoom):
     rig.msg("zoom", zoom)
     rig.settle(rig.zoom)
     rig.inp(f"{page.aim(*CHOICE)} , click left")
-    placed = page.app.wait_line(r"xdg_popup#[0-9]+\.configure", "the menu's place")[-1]
+    page.app.wait_line(MENU_PLACED, "the menu's place")
+    placed = rig.settle(lambda: page.app.lines(MENU_PLACED))[-1]
     x, y, width, height = map(int, re.search(r"configure\(([-0-9, ]+)\)", placed)[1].split(","))
     left, top, _, _ = screen_rect(rig, page.window())
     top += page.title_bar() * zoom

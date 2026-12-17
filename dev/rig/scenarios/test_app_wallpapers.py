@@ -5,11 +5,10 @@ modifier held."""
 
 import pytest
 import realapps
-from conftest import WaitTimeout
+from conftest import VIRTUAL_GPU, WaitTimeout
 from pixels import png, read_ppm
-from realapps import virtual_gpu  # noqa: F401
 
-pytestmark = [realapps.VM_ONLY, pytest.mark.config({"background": {"type": "none"}})]
+pytestmark = [*realapps.MARKS, pytest.mark.config({"background": {"type": "none"}})]
 
 # DankMaterialShell's own layout, held still by its pinned version.
 CLOCK = (960, 22)
@@ -48,13 +47,16 @@ def test_dank_material_shell_opens_its_popups_and_the_canvas_pans_under_it(rig):
 
 
 @pytest.mark.usefixtures("virtual_gpu")
+@pytest.mark.config(VIRTUAL_GPU)
 def test_hyprpaper_covers_the_display_and_the_canvas_pans_under_it(rig):
+    width, height = rig.state()["outputs"][0]["size"]
+    if (width, height) != (1024, 768):
+        pytest.fail(f"setup: driftwm drives a display of {width}x{height}, not the virtual one")
     app = realapps.App(rig, "hyprpaper")
     rig.put(f"{app.home}/wall.png", png(64, 64, lambda x, y: WALLPAPER))
     rig.put(f"{app.home}/hyprpaper.conf", HYPRPAPER.format(f"{app.home}/wall.png"))
     app.start("hyprpaper", "-c", f"{app.home}/hyprpaper.conf")
     realapps.wait_layer(rig, "hyprpaper")
-    width, height = rig.state()["outputs"][0]["size"]
     corners = [(x, y) for x in (4, width - 5) for y in (4, height - 5)]
 
     def shown():

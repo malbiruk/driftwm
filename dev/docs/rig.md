@@ -130,7 +130,7 @@ attaches when it is there; without it they skip.
 ```sh
 dev/rig/rig down
 dev/rig/rig provision --apps    # about 3 minutes; a 1.3 GB image
-dev/rig/rig test -k app_        # only these
+dev/rig/rig test -k 'test_app_ or first-event'    # only what needs it
 ```
 
 - `dev/rig/apps.yaml` bakes the disk: an Arch Linux root from one day's
@@ -149,12 +149,28 @@ dev/rig/rig test -k app_        # only these
   version does, so check them after changing the snapshot.
 - REAPER is proprietary: download its archive yourself and name it in
   `RIG_REAPER_TARBALL`. The scenario's skip says which.
+- The snapshot's packages are signed with keys that expire one day. When a bake
+  fails over a signature, move the snapshot's date.
 
 The VM has no GPU, so its programs draw in software and nothing here shows a
 driver's bug. Two fixtures stand in for what a program needs of one.
 `shared_buffers` lets clients hand the compositor dmabufs, through the virtual
 display's own node; `virtual_gpu` runs the compositor on the kernel's virtual
 display driver (vkms), for a program that wants more than 32 bits a pixel.
+
+What stays unseen, per program:
+
+- **Chromium:** video decoded on the GPU, and its windows' dmabufs: it hands
+  over shared memory here.
+- **OBS, wf-recorder:** a GPU's buffer formats and modifiers, and hardware
+  encoders. The sound comes from a silent null device, so only where the two
+  streams start is judged, not whether they drift apart.
+- **REAPER:** audio devices and plugin windows.
+- **noctalia, DankMaterialShell:** the parts about hardware the guest lacks, such
+  as Wi-Fi, Bluetooth, a battery and a backlight.
+- **hyprpaper:** a real display; vkms has one 1024x768 output that only a
+  capture shows.
+- **The old SDL3:** a game. `lockprobe.py` reads the mouse the way one does.
 
 ## How it is built
 

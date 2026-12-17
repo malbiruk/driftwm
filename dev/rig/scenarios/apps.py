@@ -86,11 +86,11 @@ def title_bar(rig, window):
     return (left + right) // 2 - 100, top + 12
 
 
-def screen_rect(rig, window, inset=0):
+def screen_rect(rig, window, inset=0, state=None):
     """A window frame's (left, top, right, bottom) on the first display, in
-    whole pixels, shrunk by `inset`. The camera is the canvas point at the
-    display's centre, and canvas Y points up."""
-    output = rig.state()["outputs"][0]
+    whole pixels, shrunk by `inset`, now or at a trace's `state`. The camera
+    is the canvas point at the display's centre, and canvas Y points up."""
+    output = (state or rig.state())["outputs"][0]
     (cx, cy), zoom = output["camera"], output["zoom"]
     (w, h) = output["size"]
     (x, y), (fw, fh) = window["position"], window["size"]
