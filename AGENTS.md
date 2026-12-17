@@ -32,7 +32,7 @@ Actively developed and released — a public, multi-contributor project, so matc
 cargo build              # build
 cargo run                # run nested in existing Wayland session (winit backend)
 cargo run -- --backend udev   # run on real hardware (from TTY)
-cargo test               # run tests (all of them — no display/GPU needed)
+cargo test               # run tests (no display/GPU needed); `-- --include-ignored` adds those that need Mesa
 cargo test test_name     # run a single test
 cargo clippy             # lint
 cargo fmt                # format (CI runs cargo fmt --check)
@@ -114,4 +114,4 @@ The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desk
 
 ## Smithay API Reference
 
-When you discover smithay API signatures by reading source in `~/.cargo/registry/src/`, document them in `dev/docs/smithay-api.md` so you don't need to re-read the source next time. Include trait signatures, key type definitions, and how pieces fit together.
+When you discover smithay API signatures by reading source in `~/.cargo/git/checkouts/smithay-*/`, document them in `dev/docs/smithay-api.md` so you don't need to re-read the source next time. Include trait signatures, key type definitions, and how pieces fit together.
