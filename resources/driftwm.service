@@ -1,5 +1,7 @@
 [Unit]
 Description=driftwm, a trackpad-first infinite canvas Wayland compositor
+# A package update that restarts user units would close every app.
+RefuseManualStop=yes
 BindsTo=graphical-session.target
 Before=graphical-session.target
 Wants=graphical-session-pre.target

@@ -127,11 +127,12 @@ user_manager_up() {
 
 stop_session() {
     if systemctl -q is-active rig-login.service; then
-        # The wrapper waits on the user unit and runs its shutdown target
-        # when that ends; stopping the system unit alone would orphan the
-        # compositor.
+        # The shutdown target stops the user unit despite its refusal of a
+        # manual stop, and works on a hung compositor, which the quit action
+        # does not. Stopping the system unit alone would orphan the compositor.
         if user_manager_up; then
-            systemctl --user -M "$SESSION_USER@" stop driftwm.service || true
+            systemctl --user -M "$SESSION_USER@" start --job-mode=replace-irreversibly \
+                driftwm-shutdown.target || true
         fi
         wait_inactive rig-login.service 30
     fi
@@ -206,13 +207,13 @@ cmd_start() {
     logger -t rig "started a $mode session on driftwm $(cat "$RIG_RUN/session.sha256")"
 }
 
-# A real logout and login: the user unit stops, the wrapper runs its
-# shutdown target and exits, the user manager and $XDG_RUNTIME_DIR go with
-# the last session, then a new login starts. The disk keeps what driftwm
+# A real logout and login: the quit action ends the compositor, the wrapper
+# runs its shutdown target and exits, the user manager and $XDG_RUNTIME_DIR go
+# with the last session, then a new login starts. The disk keeps what driftwm
 # saved, which is what session restore reads.
 cmd_relogin() {
     systemctl -q is-active rig-login.service || die "relogin needs a login session: rig restart --login"
-    systemctl --user -M "$SESSION_USER@" stop driftwm.service
+    probe 'driftwm msg action quit' >/dev/null || die "the quit action did not reach driftwm"
     wait_inactive rig-login.service 30
     wait_inactive "user@$SESSION_UID.service" 60
     systemctl stop rig-clients.slice 2>/dev/null || true
