@@ -304,27 +304,42 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
 }
 
 fn is_mutating(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Camera(Some(_))
-            | Request::Zoom(Some(_))
-            | Request::Focus(Some(_))
-            | Request::Move { to: Some(_), .. }
-            | Request::Resize { to: Some(_), .. }
-            | Request::Opacity { value: Some(_), .. }
-            | Request::Pin { value: Some(_), .. }
-            | Request::Close(_)
-            | Request::Suspend(_)
-            | Request::Relaunch(_)
-            | Request::Action(_)
-            | Request::RelaunchCommand { command: Some(_), .. }
-            | Request::RelaunchCommand { clear: true, .. }
-            // Setting or deleting a bookmark can flip an active-bookmark incumbent
-            // without moving the camera; the per-frame refresh needs a render to
-            // pick it up. Bare get/list (no `to`, no `delete`) stays a pure query.
-            | Request::Bookmark { to: Some(_), .. }
-            | Request::Bookmark { delete: true, .. }
-    )
+    match request {
+        Request::Camera(to) => to.is_some(),
+        Request::Zoom(to) => to.is_some(),
+        Request::Focus(window) => window.is_some(),
+        Request::Move { window: _, to } => to.is_some(),
+        Request::Resize { window: _, to } => to.is_some(),
+        Request::Opacity { window: _, value } => value.is_some(),
+        Request::Pin { window: _, value } => value.is_some(),
+        Request::Close(_) | Request::Suspend(_) | Request::Relaunch(_) | Request::Action(_) => true,
+        Request::RelaunchCommand {
+            window: _,
+            pids: _,
+            command,
+            label: _,
+            clear,
+        } => command.is_some() || *clear,
+        // Setting or deleting a bookmark can flip an active-bookmark incumbent
+        // without moving the camera; the per-frame refresh needs a render to
+        // pick it up. Bare get/list (no `to`, no `delete`) stays a pure query.
+        Request::Bookmark {
+            name: _,
+            to,
+            delete,
+        } => to.is_some() || *delete,
+        Request::Layout { short: _ }
+        | Request::Cursor
+        | Request::State
+        | Request::Bindings
+        | Request::DebugCounters
+        | Request::Subscribe
+        | Request::Screenshot {
+            target: _,
+            scale: _,
+            path: _,
+        } => false,
+    }
 }
 
 fn cmd_camera(arg: Option<(f64, f64)>, state: &mut DriftWm) -> Reply {

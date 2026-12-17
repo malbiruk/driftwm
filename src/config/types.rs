@@ -118,40 +118,97 @@ pub enum TrackpadState {
 impl Action {
     /// Actions that should auto-repeat when their key is held.
     pub fn is_repeatable(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Action::ZoomIn
-                | Action::ZoomOut
-                | Action::NudgeWindow(_)
-                | Action::MoveToSnap(_)
-                | Action::GrowWindow(_)
-                | Action::ShrinkWindow(_)
-                | Action::ResizeToSnap(_)
-                | Action::PanViewport(_)
-                | Action::CycleWindows { .. }
-                | Action::Spawn(_)
-                | Action::SpawnLocked(_)
-        )
+            | Action::ZoomOut
+            | Action::NudgeWindow(_)
+            | Action::MoveToSnap(_)
+            | Action::GrowWindow(_)
+            | Action::ShrinkWindow(_)
+            | Action::ResizeToSnap(_)
+            | Action::PanViewport(_)
+            | Action::CycleWindows { .. }
+            | Action::Spawn(_)
+            | Action::SpawnLocked(_) => true,
+            Action::Exec(_)
+            | Action::ExecTerminal
+            | Action::ExecLauncher
+            | Action::CloseWindow
+            | Action::SuspendWindow
+            | Action::CenterWindow
+            | Action::CenterNearest(_)
+            | Action::FocusNearest(_)
+            | Action::HomeToggle
+            | Action::GoToBookmark(_)
+            | Action::SetBookmark(_)
+            | Action::MoveToBookmark(_)
+            | Action::ZoomReset
+            | Action::ZoomToFit
+            | Action::ZoomToFitSnapped
+            | Action::ToggleFullscreen
+            | Action::FitWindow
+            | Action::FitWindowSnapped
+            | Action::FillWindow
+            | Action::SendToOutput(_)
+            | Action::SendCursorToOutput(_)
+            | Action::FocusCenter
+            | Action::TogglePinToScreen
+            | Action::ToggleDecoration(_)
+            | Action::SwitchLayout(_)
+            | Action::ReloadConfig
+            | Action::ToggleCursorPan
+            | Action::SetTrackpad(_)
+            | Action::Quit => false,
+        }
     }
 
     /// Actions the fullscreen guard lets run in place — everything else
     /// exits fullscreen before executing.
     pub fn runs_during_fullscreen(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Action::ToggleFullscreen
-                | Action::Spawn(_)
-                | Action::SpawnLocked(_)
-                | Action::ReloadConfig
-                | Action::SwitchLayout(_)
-                | Action::ToggleCursorPan
-                | Action::SetTrackpad(_)
-                | Action::SendToOutput(_)
-                | Action::ToggleDecoration(_)
-                // Its session write saves the windowed rect from the fullscreen
-                // record, which an exit would drop before the client resizes.
-                | Action::Quit
-        )
+            | Action::Spawn(_)
+            | Action::SpawnLocked(_)
+            | Action::ReloadConfig
+            | Action::SwitchLayout(_)
+            | Action::ToggleCursorPan
+            | Action::SetTrackpad(_)
+            | Action::SendToOutput(_)
+            | Action::ToggleDecoration(_)
+            // Its session write saves the windowed rect from the fullscreen
+            // record, which an exit would drop before the client resizes.
+            | Action::Quit => true,
+            Action::Exec(_)
+            | Action::ExecTerminal
+            | Action::ExecLauncher
+            | Action::CloseWindow
+            | Action::SuspendWindow
+            | Action::NudgeWindow(_)
+            | Action::MoveToSnap(_)
+            | Action::GrowWindow(_)
+            | Action::ShrinkWindow(_)
+            | Action::ResizeToSnap(_)
+            | Action::PanViewport(_)
+            | Action::CenterWindow
+            | Action::CenterNearest(_)
+            | Action::FocusNearest(_)
+            | Action::CycleWindows { .. }
+            | Action::HomeToggle
+            | Action::GoToBookmark(_)
+            | Action::SetBookmark(_)
+            | Action::MoveToBookmark(_)
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::ZoomToFit
+            | Action::ZoomToFitSnapped
+            | Action::FitWindow
+            | Action::FitWindowSnapped
+            | Action::FillWindow
+            | Action::SendCursorToOutput(_)
+            | Action::FocusCenter
+            | Action::TogglePinToScreen => false,
+        }
     }
 
     /// Whether dispatching this during fullscreen ends it — either the guard
@@ -360,17 +417,17 @@ pub enum MouseAction {
 impl MouseAction {
     /// Whether the button follows the pointer from press to release.
     pub fn is_drag(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::MoveWindow
-                | Self::MoveSnappedWindows
-                | Self::ResizeWindow
-                | Self::ResizeWindowSnapped
-                | Self::PanViewport
-                | Self::CenterNearest
-                | Self::FocusNearest
-                | Self::AdaptivePan(_)
-        )
+            | Self::MoveSnappedWindows
+            | Self::ResizeWindow
+            | Self::ResizeWindowSnapped
+            | Self::PanViewport
+            | Self::CenterNearest
+            | Self::FocusNearest
+            | Self::AdaptivePan(_) => true,
+            Self::Zoom | Self::Action(_) => false,
+        }
     }
 }
 
@@ -1105,62 +1162,87 @@ impl AppliedWindowRule {
     /// (see `PassList::merge_from`).
     /// Scalar fields (decoration, opacity, position, size) use last-wins.
     pub fn merge_from(&mut self, rule: &WindowRule) {
-        self.widget = self.widget.max(rule.widget);
-        if rule.pinned_to_screen {
+        let WindowRule {
+            app_id: _,
+            title: _,
+            position,
+            size,
+            fullscreen,
+            focus_on_open,
+            widget,
+            pinned_to_screen,
+            suspend_on_close,
+            restore_windows,
+            preserve_aspect_ratio,
+            decoration,
+            blur,
+            opacity,
+            pass_keys,
+            pass_mouse,
+            border_width,
+            border_color,
+            border_color_focused,
+            corner_radius,
+            shadow,
+            output,
+            layer_order,
+        } = rule;
+        self.widget = self.widget.max(*widget);
+        if *pinned_to_screen {
             self.pinned_to_screen = true;
         }
-        if let Some(soc) = rule.suspend_on_close {
-            self.suspend_on_close = Some(soc);
+        if let Some(soc) = suspend_on_close {
+            self.suspend_on_close = Some(*soc);
         }
-        if let Some(rw) = rule.restore_windows {
-            self.restore_windows = Some(rw);
+        if let Some(rw) = restore_windows {
+            self.restore_windows = Some(*rw);
         }
-        if rule.preserve_aspect_ratio {
+        if *preserve_aspect_ratio {
             self.preserve_aspect_ratio = true;
         }
-        if let Some(f) = rule.focus_on_open {
-            self.focus_on_open = Some(f);
+        if let Some(f) = focus_on_open {
+            self.focus_on_open = Some(*f);
         }
-        if rule.blur {
+        if *blur {
             self.blur = true;
         }
-        self.pass_keys.merge_from(&rule.pass_keys);
-        self.pass_mouse.merge_from(&rule.pass_mouse);
-        if rule.decoration.is_some() {
-            self.decoration = rule.decoration.clone();
+        self.pass_keys.merge_from(pass_keys);
+        self.pass_mouse.merge_from(pass_mouse);
+        if decoration.is_some() {
+            self.decoration = decoration.clone();
         }
-        if let Some(op) = rule.opacity {
-            self.opacity = Some(op);
+        if let Some(op) = opacity {
+            self.opacity = Some(*op);
         }
-        if let Some(pos) = rule.position {
-            self.position = Some(pos);
+        if let Some(pos) = position {
+            self.position = Some(*pos);
         }
-        if let Some(sz) = rule.size {
-            self.size = Some(sz);
+        if let Some(sz) = size {
+            self.size = Some(*sz);
         }
-        if let Some(fs) = rule.fullscreen {
-            self.fullscreen = Some(fs);
+        if let Some(fs) = fullscreen {
+            self.fullscreen = Some(*fs);
         }
-        if let Some(bw) = rule.border_width {
-            self.border_width = Some(bw);
+        if let Some(bw) = border_width {
+            self.border_width = Some(*bw);
         }
-        if let Some(bc) = rule.border_color {
-            self.border_color = Some(bc);
+        if let Some(bc) = border_color {
+            self.border_color = Some(*bc);
         }
-        if let Some(bcf) = rule.border_color_focused {
-            self.border_color_focused = Some(bcf);
+        if let Some(bcf) = border_color_focused {
+            self.border_color_focused = Some(*bcf);
         }
-        if let Some(cr) = rule.corner_radius {
-            self.corner_radius = Some(cr);
+        if let Some(cr) = corner_radius {
+            self.corner_radius = Some(*cr);
         }
-        if let Some(sh) = rule.shadow {
-            self.shadow = Some(sh);
+        if let Some(sh) = shadow {
+            self.shadow = Some(*sh);
         }
-        if rule.output.is_some() {
-            self.output = rule.output.clone();
+        if output.is_some() {
+            self.output = output.clone();
         }
-        if let Some(lo) = rule.layer_order {
-            self.layer_order = Some(lo);
+        if let Some(lo) = layer_order {
+            self.layer_order = Some(*lo);
         }
     }
 
@@ -1177,30 +1259,9 @@ impl AppliedWindowRule {
 
 impl From<&WindowRule> for AppliedWindowRule {
     fn from(rule: &WindowRule) -> Self {
-        Self {
-            focus_on_open: rule.focus_on_open,
-            widget: rule.widget,
-            pinned_to_screen: rule.pinned_to_screen,
-            suspend_on_close: rule.suspend_on_close,
-            restore_windows: rule.restore_windows,
-            preserve_aspect_ratio: rule.preserve_aspect_ratio,
-            decoration: rule.decoration.clone(),
-            blur: rule.blur,
-            opacity: rule.opacity,
-            pass_keys: rule.pass_keys.clone(),
-            pass_mouse: rule.pass_mouse.clone(),
-            position: rule.position,
-            size: rule.size,
-            fullscreen: rule.fullscreen,
-            border_width: rule.border_width,
-            border_color: rule.border_color,
-            border_color_focused: rule.border_color_focused,
-            corner_radius: rule.corner_radius,
-            shadow: rule.shadow,
-            output: rule.output.clone(),
-            layer_order: rule.layer_order,
-            opened_decoration: None,
-        }
+        let mut applied = Self::default();
+        applied.merge_from(rule);
+        applied
     }
 }
 
