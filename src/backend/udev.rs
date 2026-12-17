@@ -1321,29 +1321,64 @@ pub fn init_udev(
                         // The kernel refuses a per-surface commit while the other VT still routes
                         // its connector or CRTC elsewhere; only a device-wide reset clears that. A
                         // legacy modeset moves the connector by itself.
+                        let mut changes = Vec::new();
                         if drm.is_atomic() {
                             let ours: Vec<_> = surfaces
                                 .iter()
                                 .map(|(&crtc, s)| (s.connector, crtc))
                                 .collect();
-                            let changes = match kernel_routes(drm) {
+                            changes = match kernel_routes(drm) {
                                 Ok(routes) => {
                                     routing_changes(&ours, &routes, |c| connector_name(drm, c))
                                 }
                                 Err(e) => vec![format!("connectors unreadable ({e})")],
                             };
-                            if !changes.is_empty() {
-                                tracing::info!(
-                                    "Display routing changed while away: {}; resetting all outputs",
-                                    changes.join(", ")
-                                );
-                                if let Err(e) = drm.reset_state() {
-                                    tracing::warn!("Failed to reset DRM device state: {e}");
+                        }
+                        // The other VT may have lit a head that is off here. A legacy
+                        // clear only switches the connector's DPMS, so it leaves the CRTC
+                        // scanning out: there the device-wide reset darkens it.
+                        if changes.is_empty() {
+                            for surface in surfaces.values_mut() {
+                                let name = surface.output.name();
+                                if !data.disabled_outputs.contains_key(&name) {
+                                    continue;
                                 }
+                                if !drm.is_atomic() {
+                                    changes.push(format!("{name} is off on a legacy device"));
+                                } else if let Err(e) = surface
+                                    .compositor
+                                    .reset_state()
+                                    .and_then(|()| surface.compositor.clear())
+                                {
+                                    changes.push(format!("{name} would not go dark ({e})"));
+                                }
+                            }
+                        }
+                        if !changes.is_empty() {
+                            tracing::info!(
+                                "Displays changed while away: {}; resetting all outputs",
+                                changes.join(", ")
+                            );
+                            if let Err(e) = drm.reset_state() {
+                                tracing::warn!("Failed to reset DRM device state: {e}");
                             }
                         }
                         use smithay::reexports::drm::control::Device as _;
                         for (&crtc, surface) in surfaces.iter_mut() {
+                            let gone = |surface: &SurfaceData| {
+                                drm.get_connector(surface.connector, false)
+                                    .map_or(true, |info| info.state() == connector::State::Disconnected)
+                            };
+                            if data.disabled_outputs.contains_key(&surface.output.name()) {
+                                // No ramp and no frame: queueing one is smithay's DPMS
+                                // re-enable, and a redraw mark would keep it in the render
+                                // gate. A monitor unplugged from it while away still goes.
+                                if gone(surface) {
+                                    *rescan_on_resume = true;
+                                }
+                                data.redraws_needed.remove(&surface.output);
+                                continue;
+                            }
                             if let Err(e) = surface.compositor.reset_state() {
                                 tracing::warn!("Failed to reset DRM surface state: {e}");
                             }
@@ -1374,15 +1409,7 @@ pub fn init_udev(
                             // is the kernel's last known one, read without probing. A stale
                             // "connected" takes the ordinary path; a stale "disconnected" is
                             // corrected by the scan below and the redraw mark.
-                            if data.disabled_outputs.contains_key(&surface.output.name()) {
-                                // A disabled head has no scanout. Queueing a frame
-                                // here is smithay's DPMS re-enable, and a redraw
-                                // mark would keep it in the render gate.
-                                data.redraws_needed.remove(&surface.output);
-                            } else if drm
-                                .get_connector(surface.connector, false)
-                                .map_or(true, |info| info.state() == connector::State::Disconnected)
-                            {
+                            if gone(surface) {
                                 *rescan_on_resume = true;
                                 data.redraws_needed.insert(surface.output.clone());
                             } else if let Some(render_node) = render_node {
@@ -2009,25 +2036,7 @@ fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) -> bool {
                     tracing::info!("Hotplug: CRTC {crtc:?} disconnected");
                     *software_only = false;
                     if let Some(surface) = surfaces.remove(&crtc) {
-                        // A head disabled via wlr-output-management already ran
-                        // the disconnect policy and retired its wl_output global.
-                        // Tearing it down again would repeat the client leaves and
-                        // schedule a second removal timer for a retired global.
-                        let was_disabled = data
-                            .disabled_outputs
-                            .remove(&surface.output.name())
-                            .is_some();
-                        if !was_disabled {
-                            // Disabled heads keep their SurfaceData, so the
-                            // surface count says nothing about how many live
-                            // outputs remain. Use the same derivation as
-                            // disable_output: a virtual placeholder is a
-                            // mapped output, and only when this unplug leaves
-                            // no other mapped output do we keep one.
-                            // Every GPU's outputs are in the one space: the count spans devices.
-                            let is_last = data.space.outputs().count() <= 1;
-                            teardown_output(data, surface, is_last);
-                        }
+                        teardown_output(data, surface);
                     }
                     let key: CrtcKey = (kms_node, crtc);
                     data.frames_pending.remove(&key);
@@ -2158,13 +2167,7 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
         data.loop_handle.remove(token);
     }
 
-    let surviving: usize = data
-        .udev_devices
-        .values()
-        .map(|d| d.0.borrow().surfaces.len())
-        .sum();
-    let count = surfaces.len();
-    for (i, (crtc, surface)) in surfaces.into_iter().enumerate() {
+    for (crtc, surface) in surfaces {
         let key: CrtcKey = (node, crtc);
         data.frames_pending.remove(&key);
         data.fence_failures.remove(&key);
@@ -2172,7 +2175,7 @@ fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
         if let Some(t) = data.estimated_vblank_timers.remove(&key) {
             data.loop_handle.remove(t);
         }
-        teardown_output(data, surface, surviving == 0 && i + 1 == count);
+        teardown_output(data, surface);
     }
 
     // On split-DRM boards several KMS devices can route to one render node;
@@ -2730,11 +2733,24 @@ fn reset_gamma(surface: &mut SurfaceData, drm: &DrmDevice, crtc: crtc::Handle) {
 /// Here we own the two udev-side pieces: the `wl_output` global teardown, run
 /// *after* the policy so every client-facing leave is sent while the global is
 /// still valid, and the `active_outputs` removal, symmetric with its insert.
-fn teardown_output(data: &mut DriftWm, surface: SurfaceData, is_last: bool) {
+///
+/// A head that was off already ran the policy and retired its global, so it
+/// is only forgotten, with the mode change waiting for it: tearing it down
+/// again would repeat the client leaves and time a second removal.
+fn teardown_output(data: &mut DriftWm, surface: SurfaceData) {
     let SurfaceData { output, .. } = surface;
+    let name = output.name();
+    if data.disabled_outputs.remove(&name).is_some() {
+        data.pending_mode_changes.remove(&name);
+        return;
+    }
 
+    // Off heads keep their SurfaceData, so the surface count says nothing
+    // about how many outputs remain. A placeholder is a mapped output, and
+    // every GPU's outputs are in the one space.
+    let is_last = data.space.outputs().count() <= 1;
     data.output_disconnected(&output, is_last);
-    if let Some(global) = data.output_globals.remove(&output.name()) {
+    if let Some(global) = data.output_globals.remove(&name) {
         data.remove_output_global(global);
     }
     data.active_outputs.remove(&output);
