@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         display.handle(),
         event_loop.handle(),
         event_loop.get_signal(),
+        backend_name != "udev",
     );
 
     // Scan the desktop-entry database off-thread so the first `suspend-window`

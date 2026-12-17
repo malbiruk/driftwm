@@ -6,7 +6,8 @@ terminals with a chosen app_id, runs actions, reads the camera, zoom and
 windows, and takes canvas screenshots. It is the quick step between the
 in-process fixture and the VM rig ([rig.md](rig.md)): no VM, no root.
 
-It has one output and no input devices of its own, so there is no second
+Its `mod` is Alt, as in any nested window, so the host desktop keeps its Super
+combos. It has one output and no input devices of its own, so there is no second
 output, touch, gestures or tablet, and `msg` cannot move the pointer. For
 those, use the rig.
 

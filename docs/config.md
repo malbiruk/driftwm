@@ -15,7 +15,7 @@ config with `driftwm --check-config`.
 
 Default: `"super"`
 
-Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3 in your keymap first).
+Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3 in your keymap first). Unset, it is Super, or Alt in a nested window, where the host desktop keeps most Super combos.
 
 ### `focus_follows_mouse`
 

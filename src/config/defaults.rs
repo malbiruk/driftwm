@@ -495,7 +495,7 @@ pub(super) fn default_mouse_bindings(
         ..m.clone()
     };
 
-    let on_window = HashMap::from([
+    let mut on_window = HashMap::from([
         (
             MouseBinding {
                 modifiers: alt_only.clone(),
@@ -538,14 +538,17 @@ pub(super) fn default_mouse_bindings(
             },
             MouseAction::Action(Action::FitWindow),
         ),
-        (
+    ]);
+    // With Alt as the mod key this is alt+middle, which maximizes.
+    if mod_key != ModKey::Alt {
+        on_window.insert(
             MouseBinding {
                 modifiers: m.clone(),
                 trigger: MouseTrigger::Button(BTN_MIDDLE),
             },
             MouseAction::Action(Action::FillWindow),
-        ),
-    ]);
+        );
+    }
 
     let on_canvas = HashMap::from([
         (

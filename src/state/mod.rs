@@ -1108,6 +1108,9 @@ pub struct DriftWm {
     pub pointer_mute: PointerMute,
     pub canvas_layers: Vec<CanvasLayer>,
 
+    /// Runs in a window of another desktop; config loads and reloads resolve an
+    /// unset `mod_key` from it.
+    pub nested: bool,
     pub config: Config,
     /// The widest border any window can wear, the largest
     /// [`Config::widest_border`] of every config loaded: a window keeps the

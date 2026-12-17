@@ -1639,3 +1639,31 @@ fn backend_gpu_selection_rejects_unknown_values_with_a_warning() {
     assert_eq!(config.backend.gpus, GpuScope::All);
     assert_eq!(warnings.len(), 2, "{warnings:?}");
 }
+
+#[test]
+fn nested_with_no_mod_key_binds_alt() {
+    let (config, _) = Config::from_toml_collect_for("", true).unwrap();
+    assert!(matches!(
+        config.lookup(&alt(), Keysym::from(keysyms::KEY_q)),
+        Some(Action::CloseWindow)
+    ));
+    assert!(
+        config
+            .lookup(&logo(), Keysym::from(keysyms::KEY_q))
+            .is_none()
+    );
+}
+
+#[test]
+fn nested_with_mod_key_super_binds_super() {
+    let (config, _) = Config::from_toml_collect_for("mod_key = \"super\"", true).unwrap();
+    assert!(matches!(
+        config.lookup(&logo(), Keysym::from(keysyms::KEY_q)),
+        Some(Action::CloseWindow)
+    ));
+    assert!(
+        config
+            .lookup(&alt(), Keysym::from(keysyms::KEY_q))
+            .is_none()
+    );
+}

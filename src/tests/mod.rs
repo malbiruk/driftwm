@@ -96,6 +96,7 @@ mod lock_modifiers;
 mod lock_resize;
 mod lock_state;
 mod move_starts;
+mod nested_mod_key;
 mod nested_state_file;
 mod opacity;
 mod outer_gap;

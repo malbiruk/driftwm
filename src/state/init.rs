@@ -61,13 +61,16 @@ impl DriftWm {
         dh: DisplayHandle,
         loop_handle: LoopHandle<'static, DriftWm>,
         loop_signal: LoopSignal,
+        nested: bool,
     ) -> Self {
-        Self::new_with_config(
+        let mut state = Self::new_with_config(
             dh,
             loop_handle,
             loop_signal,
-            driftwm::config::Config::load_collect(),
-        )
+            driftwm::config::Config::load_collect(nested),
+        );
+        state.nested = nested;
+        state
     }
 
     /// Construct with an explicit config tuple instead of reading the user's
@@ -361,6 +364,7 @@ impl DriftWm {
             pointer_pen: None,
             pointer_mute: super::PointerMute::default(),
             canvas_layers: Vec::new(),
+            nested: false,
             config,
             widest_border,
             map_pending: HashMap::new(),

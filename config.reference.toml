@@ -10,7 +10,8 @@
 
 # ## General
 # # Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3
-# # in your keymap first).
+# # in your keymap first). Unset, it is Super, or Alt in a nested window, where
+# # the host desktop keeps most Super combos.
 # mod_key = "super"
 
 # # Keyboard focus follows the pointer onto windows, also when a pan or zoom

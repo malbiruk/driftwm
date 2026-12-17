@@ -106,7 +106,7 @@ impl DriftWm {
     /// drive reload without a config file.
     pub fn reload_config_from_contents(&mut self, contents: &str) {
         let (mut new_config, config_errors) =
-            match driftwm::config::Config::from_toml_collect(contents) {
+            match driftwm::config::Config::from_toml_collect_for(contents, self.nested) {
                 Ok((c, errs)) => (c, errs),
                 Err(e) => {
                     tracing::error!("Config reload: parse error: {e}");

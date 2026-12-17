@@ -504,8 +504,17 @@ impl Config {
     /// Parse a TOML string into a Config, collecting validation warnings
     /// (out-of-bounds values, deprecated fields, etc.) alongside.
     pub fn from_toml_collect(toml_str: &str) -> Result<(Self, Vec<String>), ::toml::de::Error> {
+        Self::from_toml_collect_for(toml_str, false)
+    }
+
+    /// Like `from_toml_collect`, for a compositor that runs `nested` in a window
+    /// of another desktop, where an unset `mod_key` is Alt.
+    pub fn from_toml_collect_for(
+        toml_str: &str,
+        nested: bool,
+    ) -> Result<(Self, Vec<String>), ::toml::de::Error> {
         let raw: ConfigFile = ::toml::from_str(toml_str)?;
-        Ok(Self::from_raw_collect(raw))
+        Ok(Self::from_raw_collect(raw, nested))
     }
 
     /// Load config from `$XDG_CONFIG_HOME/driftwm/config.toml` (or `~/.config/driftwm/config.toml`).
@@ -516,18 +525,18 @@ impl Config {
 
     /// Like `load()` but returns config file warnings (out-of-bounds values, etc.)
     /// alongside the config so callers can surface them in the on-screen error bar.
-    pub fn load_collect() -> (Self, Vec<String>) {
-        Self::load_from_collect(&config_path())
+    pub fn load_collect(nested: bool) -> (Self, Vec<String>) {
+        Self::load_from_collect(&config_path(), nested)
     }
 
     /// Load config from an explicit path. Used by `--config <path>` CLI arg.
     /// Missing file → all defaults. Parse failure → error log + all defaults.
     pub fn load_from(config_path: &std::path::Path) -> Self {
-        Self::load_from_collect(config_path).0
+        Self::load_from_collect(config_path, false).0
     }
 
     /// Like `load_from` but returns config file warnings alongside the config.
-    pub fn load_from_collect(config_path: &std::path::Path) -> (Self, Vec<String>) {
+    pub fn load_from_collect(config_path: &std::path::Path, nested: bool) -> (Self, Vec<String>) {
         let (raw, mut warnings) = match std::fs::read_to_string(config_path) {
             Ok(contents) => {
                 tracing::info!("Loaded config from {}", config_path.display());
@@ -550,7 +559,7 @@ impl Config {
                 (ConfigFile::default(), vec![msg])
             }
         };
-        let (cfg, extra) = Self::from_raw_collect(raw);
+        let (cfg, extra) = Self::from_raw_collect(raw, nested);
         warnings.extend(extra);
         (cfg, warnings)
     }
@@ -573,13 +582,13 @@ impl Config {
     /// Never touches process env — child env is built into `child_env` and
     /// applied via `Command::envs()` per spawn.
     fn from_raw(raw: ConfigFile) -> Self {
-        Self::from_raw_collect(raw).0
+        Self::from_raw_collect(raw, false).0
     }
 
     /// Like `from_raw` but returns config file warnings (out-of-bounds values,
     /// deprecated fields, etc.) alongside the config so callers can surface
     /// them in the on-screen error bar.
-    fn from_raw_collect(raw: ConfigFile) -> (Self, Vec<String>) {
+    fn from_raw_collect(raw: ConfigFile, nested: bool) -> (Self, Vec<String>) {
         let mut errors: Warnings = Vec::new();
 
         /// Collect a validation warning: log it and also push to the errors vec.
@@ -589,8 +598,11 @@ impl Config {
             };
         }
 
+        // A nested window shares the keyboard with the host desktop, which
+        // takes most Super combos for itself.
         let mod_key = match raw.mod_key.as_deref() {
             Some("alt") => ModKey::Alt,
+            None if nested => ModKey::Alt,
             Some("super") | None => ModKey::Super,
             Some("mod3") => ModKey::Mod3,
             Some(other) => {
