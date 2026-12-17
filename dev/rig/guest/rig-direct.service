@@ -19,4 +19,6 @@ SyslogIdentifier=driftwm
 UtmpIdentifier=tty1
 UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland
-ExecStart=/usr/local/bin/driftwm --backend udev
+# pam_systemd gives a login CAP_WAKE_ALARM, and bwrap refuses to start with
+# it. login(1) drops it from the ambient set, a unit's User= does not.
+ExecStart=/usr/bin/setpriv --ambient-caps=-all /usr/local/bin/driftwm --backend udev

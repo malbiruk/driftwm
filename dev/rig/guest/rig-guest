@@ -23,7 +23,7 @@ die() {
 
 active_mode() {
     local mode
-    for mode in direct login; do
+    for mode in direct login tty; do
         if systemctl -q is-active "rig-$mode.service"; then
             echo "$mode"
             return 0
@@ -52,7 +52,7 @@ wayland_display() {
             systemctl --user -M "$SESSION_USER@" show-environment 2>/dev/null |
                 sed -n 's/^WAYLAND_DISPLAY=//p'
             ;;
-        direct) live_wayland_display || true ;;
+        direct | tty) live_wayland_display || true ;;
     esac
 }
 
@@ -96,7 +96,7 @@ wait_ready() {
         fi
         sleep 0.1
     done
-    systemctl --no-pager --lines=0 status rig-direct.service rig-login.service >&2 || true
+    systemctl --no-pager --lines=0 status rig-direct.service rig-login.service rig-tty.service >&2 || true
     journalctl -b --no-pager -t driftwm -t driftwm-session -n 30 >&2 || true
     die "driftwm did not answer within ${1:-30} s"
 }
@@ -107,6 +107,18 @@ wait_inactive() {
         ((SECONDS < deadline)) || die "$unit is still active after $2 s"
         sleep 0.1
     done
+}
+
+type_on_tty1() {
+    local deadline=$((SECONDS + 10))
+    until pgrep -P "$(systemctl show -P MainPID rig-tty.service)" -x bash >/dev/null; do
+        ((SECONDS < deadline)) || die "nobody logged in on tty1"
+        sleep 0.1
+    done
+    python3 -c 'import fcntl, sys, termios
+with open("/dev/tty1", "w") as tty:
+    for key in sys.argv[1] + "\n":
+        fcntl.ioctl(tty, termios.TIOCSTI, key.encode())' "$1"
 }
 
 user_manager_up() {
@@ -123,8 +135,13 @@ stop_session() {
         fi
         wait_inactive rig-login.service 30
     fi
-    systemctl stop rig-direct.service rig-login.service
+    systemctl stop rig-direct.service rig-login.service rig-tty.service
     systemctl stop rig-clients.slice 2>/dev/null || true
+    # A hung driftwm outlives rig-tty.service: logind has moved it out of the
+    # unit, so the stop kills only login(1). The rig would talk to it again.
+    if pkill -KILL -u "$SESSION_USER" -x driftwm; then
+        timeout 10 pidwait -u "$SESSION_USER" -x driftwm || true
+    fi
     # The recorder and the real apps were clients: they went with the slice.
     rm -rf "$RECORD_DIR" /tmp/rig-apps
 }
@@ -175,12 +192,15 @@ cmd_install_bin() {
 }
 
 cmd_start() {
-    local mode=${1:?start needs direct or login} keep=0
-    [[ $mode == direct || $mode == login ]] || die "start: mode is direct or login"
+    local mode=${1:?start needs direct, login or tty} keep=0
+    [[ $mode == direct || $mode == login || $mode == tty ]] ||
+        die "start: mode is direct, login or tty"
     [[ ${2:-} == --keep-state ]] && keep=1
     stop_session
     ((keep)) || clean_state
     systemctl start "rig-$mode.service"
+    # systemd-cat: rig logs reads the journal.
+    [[ $mode == tty ]] && type_on_tty1 "exec systemd-cat -t driftwm driftwm"
     wait_ready 30
     cp /var/lib/rig/driftwm.sha256 "$RIG_RUN/session.sha256"
     logger -t rig "started a $mode session on driftwm $(cat "$RIG_RUN/session.sha256")"

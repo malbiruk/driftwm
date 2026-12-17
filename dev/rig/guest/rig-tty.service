@@ -1,0 +1,18 @@
+[Unit]
+Description=A user's login on tty1, who types driftwm into the shell
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service rig-direct.service rig-login.service
+
+# As getty@.service, except that the user needs no password.
+[Service]
+ExecStart=/usr/sbin/agetty --autologin drift --noreset --noclear - linux
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty1
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=10s

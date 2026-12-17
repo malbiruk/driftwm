@@ -57,9 +57,11 @@ usage: rig COMMAND [ARGS]
                              boot the VM and start driftwm (direct mode)
   status                     exit 0 when a rig VM is up, and describe it;
                              clears a run whose VM has gone
-  restart [--login] [--keep-state]
-                             a fresh compositor; clears saved session state
-                             unless --keep-state
+  restart [--login|--tty] [--keep-state]
+                             a fresh compositor: from a unit, from
+                             driftwm-session, or typed into a login on the
+                             console; clears saved session state unless
+                             --keep-state
   relogin                    log out and in again (login mode); the disk keeps
                              what the session saved
   sh CMD...                  run CMD in the guest as the session user
@@ -345,7 +347,7 @@ provision_apps() {
     printf 'instance-id: %s-apps-%s\nlocal-hostname: %s\n' "$NAME" "${hash:0:12}" "$NAME" >"$seed/meta-data"
     cp "$RIG/apps.yaml" "$seed/user-data"
     qemu-img create -q -f qcow2 "$disk" 12G
-    say "baking the apps disk (about three minutes; serial log: $RUN/serial.log)"
+    say "baking the apps disk (about six minutes; serial log: $RUN/serial.log)"
     trap 'rm -f "$STATE/img/apps-provisioning.qcow2" "$STATE/img/apps-baker.qcow2"' EXIT
     bake "$STATE/img/apps-baker.qcow2" "$seed" \
         -drive file="$disk",if=virtio,discard=unmap
@@ -489,6 +491,7 @@ cmd_restart() {
     while (($#)); do
         case $1 in
             --login) mode=login ;;
+            --tty) mode=tty ;;
             --keep-state) keep=(--keep-state) ;;
             *) die "restart: unknown argument $1" ;;
         esac

@@ -67,7 +67,7 @@ fi
 NO_INPUT = ("no injected input on real hardware: an injected device reaches "
             "whichever session is on screen")
 NO_HEADS = "no virtual heads on real hardware: the displays are the machine's own"
-NO_LOGIN = "no login mode on real hardware: a run is one direct session"
+NO_LOGIN = "only the direct mode on real hardware: a run is one direct session"
 NO_RELOGIN = "no relogin on real hardware: a run is one direct session"
 
 # Momentum off: a mouse pan otherwise coasts after release, and "exactly
@@ -543,7 +543,7 @@ class Rig:
         """Write and check `config`, then start a fresh compositor on it. On
         real hardware the run keeps its one compositor and reloads instead."""
         if self.hw:
-            if mode == "login":
+            if mode != "direct":
                 pytest.skip(NO_LOGIN)
             self.reload(config)
             return
@@ -553,7 +553,7 @@ class Rig:
         # A warning drops the binding it names without failing the check.
         if not checked.strip().endswith("Config OK"):
             raise RuntimeError(f"config not clean:\n{checked}\n{text}")
-        args = ["restart"] + (["--login"] if mode == "login" else [])
+        args = ["restart"] + ([f"--{mode}"] if mode != "direct" else [])
         self.run(*args, timeout=120)
 
     def pick_output(self):
@@ -820,7 +820,7 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "config(overrides): merged over BASE_CONFIG for this test")
-    config.addinivalue_line("markers", "session_mode(mode): direct (default) or login")
+    config.addinivalue_line("markers", "session_mode(mode): direct (default), login or tty")
     config.addinivalue_line("markers", "heads(n): plug n displays for this test")
     config.addinivalue_line("markers", "hw: a real-hardware scenario: runs only with --hw")
     config.addinivalue_line("markers", "vm_only(reason): skipped with --hw, for that reason")
@@ -935,7 +935,7 @@ def scenario_on_hardware(request, rig):
     if heads and heads.args[0] > 1:
         pytest.skip(NO_HEADS)
     mode = request.node.get_closest_marker("session_mode")
-    if mode and mode.args[0] == "login":
+    if mode and mode.args[0] != "direct":
         pytest.skip(NO_LOGIN)
     config = BASE_CONFIG_HW
     for marker in reversed(list(request.node.iter_markers("config"))):
