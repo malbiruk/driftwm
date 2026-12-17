@@ -324,7 +324,7 @@ fn a_pan_over_the_splash_leaves_it_young() {
     let (cfg, warnings) = Config::from_toml_collect(
         r#"
 [gestures.on-window]
-"3-finger-swipe-up" = "fit-window"
+"3-finger-swipe-up" = "maximize-window"
 "#,
     )
     .unwrap();

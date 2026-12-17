@@ -431,12 +431,12 @@ def test_fitting_the_right_most_window_of_a_wide_box_fills_the_screen_and_unfit_
     assert before["is_focused"], "the second window is not focused"
     assert rect(rig.state())[1] - rect(rig.state())[0] > SCREEN[0] + 1000, "the box is not wide"
 
-    rig.msg("action", "fit-window")
+    rig.msg("action", "maximize-window")
 
     state = assert_fills_the_screen(rig, second["id"], "fit")
     assert centre_in(tuple(state["camera"]), rect(state)), (state["camera"], rect(state))
 
-    rig.msg("action", "fit-window")
+    rig.msg("action", "maximize-window")
 
     rig.settle(rig.state, interval=0.3)
     time.sleep(1.5)
@@ -508,13 +508,13 @@ def test_fitting_a_window_near_the_right_border_fills_the_screen_inside_the_canv
     rig.msg("camera", "--", *before["position"])
     rig.settle(rig.camera)
 
-    rig.msg("action", "fit-window")
+    rig.msg("action", "maximize-window")
 
     state = assert_fills_the_screen(rig, wid, "fit")
     assert inside(edges(rig.window(wid)), bounds), (edges(rig.window(wid)), bounds)
     assert centre_in(tuple(state["camera"]), bounds), (state["camera"], bounds)
 
-    rig.msg("action", "fit-window")
+    rig.msg("action", "maximize-window")
 
     rig.settle(rig.state, interval=0.3)
     time.sleep(1.0)

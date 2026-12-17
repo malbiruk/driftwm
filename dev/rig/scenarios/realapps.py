@@ -144,7 +144,7 @@ def smoke(rig, wid, typed):
     rig.msg("resize", "--id", wid, *size)
     rig.wait_for(lambda: rig.window(wid)["size"] == size, "the new size")
     before = rig.settle(lambda: rig.window(wid))
-    for action, entered in (("fit-window", lambda: rig.window(wid)["mode"] == "Fit"),
+    for action, entered in (("maximize-window", lambda: rig.window(wid)["mode"] == "Fit"),
                             ("toggle-fullscreen", lambda: any(
                                 w["id"] == wid for w in rig.state()["fullscreen"]))):
         rig.msg("action", action)

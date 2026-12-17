@@ -432,3 +432,24 @@ fn every_action_spelling_is_listed_as_written_and_loads_back() {
         );
     }
 }
+
+#[test]
+fn a_config_with_the_old_action_names_lists_the_new_ones() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[keybindings]
+"mod+m" = "fit-window-snapped"
+"mod+shift+m" = "fit-window"
+"#,
+    ));
+    let info = bindings(&mut f);
+
+    assert_eq!(
+        action_of(&info.keys, "super+m"),
+        Some("maximize-window-snapped")
+    );
+    assert_eq!(
+        action_of(&info.keys, "super+shift+m"),
+        Some("maximize-window")
+    );
+}

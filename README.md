@@ -88,7 +88,7 @@ Move window with 3-finger doubletap-swipe or `Alt` + drag. Resize with `Alt` + 3
 > While dragging a window, keyboard shortcuts still work. Use `Mod+1-4`
 > to jump to a bookmark or `Mod+A` to go home — your held window comes with you.
 
-Fit-window (`Mod+M`) is the maximize analogue — centers the viewport, resets
+Maximize (`Mod+M`) centers the viewport, resets
 zoom to 1.0, and resizes the window to fill the screen, its snapped neighbors
 moving out to stay attached. Toggle again to restore. Fullscreen (`Mod+F`)
 fills the screen with the focused window until any canvas action — launching
@@ -105,8 +105,8 @@ an app, navigating — exits it.
 | `Alt+Shift` + 3-finger swipe              | Resize window                         |
 | `Alt` + RMB drag                          | Resize snapped window                 |
 | `Alt+Shift` + RMB drag                    | Resize window                         |
-| `Alt` + MMB click / `Mod+M`               | Fit snapped window (maximize/restore) |
-| `Alt+Shift` + MMB click / `Mod+Shift+M`   | Fit window                            |
+| `Alt` + MMB click / `Mod+M`               | Maximize snapped window (or restore)  |
+| `Alt+Shift` + MMB click / `Mod+Shift+M`   | Maximize window                       |
 | `Mod` + MMB click                         | Fill free space (press again to undo) |
 | `Mod` + 4-finger pinch in / `Mod+Shift+W` | Zoom-to-fit snapped windows           |
 | `Mod+F`                                   | Toggle fullscreen                     |
@@ -135,7 +135,7 @@ trackpad.
 | 4-finger swipe           | Focus nearest window        | anywhere  |
 | 4-finger pinch in / out  | Zoom-to-fit / home toggle   | anywhere  |
 | 3-finger tap             | Center window               | anywhere  |
-| 3-finger double-tap      | Fit snapped window          | on-window |
+| 3-finger double-tap      | Maximize snapped window     | on-window |
 | 3-finger doubletap-swipe | Move window (hold: cluster) | on-window |
 | 3-finger hold-swipe      | Resize snapped window       | on-window |
 

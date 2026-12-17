@@ -889,7 +889,7 @@ fn a_bare_middle_action_binding_in_pick_mode_yields_to_the_close() {
         [zoom]
         interact_min = 0.5
         [mouse.on-window]
-        "middle" = "fit-window"
+        "middle" = "maximize-window"
     "#,
     ));
     f.add_output(1, (1920, 1080));

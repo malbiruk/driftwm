@@ -3863,7 +3863,7 @@ fn queued_fit_frames_the_adopted_slot(snapped: bool) {
 
     let tmp = TempDir::new();
     let mut f = Fixture::with_config(config(&format!(
-        "[mouse]\ndecoration_fit_snapped = {snapped}\n"
+        "[mouse]\ndecoration_maximize_snapped = {snapped}\n"
     )));
     f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &tmp, &["myapp"]);

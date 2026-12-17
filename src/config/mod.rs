@@ -712,7 +712,11 @@ impl Config {
 
         let resize_on_border = raw.mouse.resize_on_border.unwrap_or(true);
         let decoration_resize_snapped = raw.mouse.decoration_resize_snapped.unwrap_or(true);
-        let decoration_fit_snapped = raw.mouse.decoration_fit_snapped.unwrap_or(true);
+        let decoration_fit_snapped = raw
+            .mouse
+            .decoration_maximize_snapped
+            .or(raw.mouse.decoration_fit_snapped)
+            .unwrap_or(true);
         let mut mouse_bindings = if disable_mouse {
             ContextBindings::empty()
         } else {

@@ -378,7 +378,7 @@ pub enum Event {
 pub enum WindowMode {
     #[default]
     Normal,
-    /// `fit-window` or `fit-window-snapped`.
+    /// `maximize-window` or `maximize-window-snapped`.
     Fit,
     /// `fill-window`.
     Fill,

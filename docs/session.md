@@ -45,7 +45,7 @@ A suspended window differs from a live window in two ways:
   it's still focusable by hovering or clicking, but cycling and MRU never
   land on it, and neither does a taskbar's window list.
 - **Unpinnable, unfullscreenable, unfittable** — `toggle-pin-to-screen`,
-  `toggle-fullscreen`, `fit-window`, `fit-window-snapped` and `fill-window`
+  `toggle-fullscreen`, `maximize-window`, `maximize-window-snapped` and `fill-window`
   no-op on it: each needs a client to configure or a screen slot to pin to.
   Two things that sound like they belong here don't. `zoom-to-fit-snapped`
   only moves the camera, so it frames a suspended window's cluster like any

@@ -287,7 +287,7 @@ sets no `app_id` is listed with an empty `app_id` and is selectable by `id`
 only. `suspended` marks a
 compositor-drawn stand-in rather than a live client — see
 [Suspended windows](#suspended-windows).
-`mode` is `"Normal"`, `"Fit"` (`fit-window` or `fit-window-snapped`), or
+`mode` is `"Normal"`, `"Fit"` (`maximize-window` or `maximize-window-snapped`), or
 `"Fill"` (`fill-window`); it's the compositor's own record, so it tells fit from
 a fill that grew to the same rect and doesn't flicker during a configure
 round-trip the way a geometric guess does. A compositor older than this field

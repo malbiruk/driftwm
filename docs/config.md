@@ -465,7 +465,7 @@ Default: `"infinite"`
 The canvas's size:
 
 - `"infinite"` — no border
-- `[width, height]` — canvas px, centered on the origin. A window's frame, title bar and border included, stays inside through drags, keyboard moves, resizes, fit-window, fill-window, move-to-bookmark, send-to-output, `msg move`, `msg resize` and new windows. A window rule's position is used as written, and an app may grow its own window past the border. A window already outside is not pulled in: it moves and resizes inward freely and never farther out. A frame larger than the canvas keeps its top-left corner inside.
+- `[width, height]` — canvas px, centered on the origin. A window's frame, title bar and border included, stays inside through drags, keyboard moves, resizes, maximize-window, fill-window, move-to-bookmark, send-to-output, `msg move`, `msg resize` and new windows. A window rule's position is used as written, and an app may grow its own window past the border. A window already outside is not pulled in: it moves and resizes inward freely and never farther out. A frame larger than the canvas keeps its top-left corner inside.
 - `"windows"` — the box round the windows on the canvas (widgets aside), each grown by [snap] gap, and every [navigation] anchor, and round home too while there is no window, never smaller than the largest monitor's usable area. It holds no window back: it follows them. A view the box shrinks away from flies back onto it once no drag or pinch holds it; a view navigation took outside stays.
 
 ### `void`
@@ -574,7 +574,7 @@ canvas px between windows: snapping, auto placement, fill-window, which windows 
 
 Default: `12.0`
 
-canvas px from the usable area's edge, for fill-window, focus_placement, focus-nearest and resize-to-snap (fit-window is edge to edge). Overridable per monitor (see Outputs).
+canvas px from the usable area's edge, for fill-window, focus_placement, focus-nearest and resize-to-snap (maximize-window is edge to edge). Overridable per monitor (see Outputs).
 
 ### `distance`
 
@@ -865,11 +865,11 @@ Actions:
 - `zoom-to-fit` — zoom out to show every window
 - `zoom-to-fit-snapped` — zoom to the focused window's snap cluster
 - `toggle-fullscreen` — toggle the focused window fullscreen
-- `fit-window` — maximize the focused window edge to edge; again to restore
-- `fit-window-snapped` — fit-window, moving its snap cluster along
+- `maximize-window` — maximize the focused window edge to edge; again to restore
+- `maximize-window-snapped` — maximize-window, moving its snap cluster along
 - `fill-window` — grow the focused window into the free space around it; again to restore
 - `toggle-pin-to-screen` — pin the focused window to the screen, ignoring pan and zoom
-- `toggle-decoration <mode>` — switch the focused window to server, minimal or none (the decoration rule's modes); again to return to the mode it opened with. Windows in client mode, and fit, fill, fullscreen, pinned or widget windows, are left alone
+- `toggle-decoration <mode>` — switch the focused window to server, minimal or none (the decoration rule's modes); again to return to the mode it opened with. Windows in client mode, and maximized, filled, fullscreen, pinned or widget windows, are left alone
 - `reload-config` — hot-reload the config file
 - `toggle-cursor-pan` — toggle bare-cursor edge-pan (see [navigation.edge_pan])
 - `set-trackpad on|off|toggle` — turn every trackpad on or off for this session
@@ -881,6 +881,8 @@ Actions:
 
 Directions: up, down, left, right, up-left, up-right, down-left, down-right
 
+The old names fit-window and fit-window-snapped still work.
+
 | Binding | Action | Notes |
 | --- | --- | --- |
 | `"mod+return"` | `exec-terminal` | $TERMINAL, else first of: foot, alacritty, ptyxis, kitty, wezterm, gnome-terminal, konsole |
@@ -888,8 +890,8 @@ Directions: up, down, left, right, up-left, up-right, down-left, down-right
 | `"mod+q"` | `close-window` |  |
 | `"mod+shift+q"` | `suspend-window` |  |
 | `"mod+f"` | `toggle-fullscreen` |  |
-| `"mod+m"` | `fit-window-snapped` |  |
-| `"mod+shift+m"` | `fit-window` |  |
+| `"mod+m"` | `maximize-window-snapped` |  |
+| `"mod+shift+m"` | `maximize-window` |  |
 | `"mod+t"` | `toggle-pin-to-screen` |  |
 | `"mod+c"` | `center-window` |  |
 | `"mod+x"` | `focus-center` |  |
@@ -1002,11 +1004,11 @@ Default: `true`
 
 A border drag carries the window's snap cluster along, as resize-window-snapped does. Bindings follow their own action (resize-window or resize-window-snapped).
 
-### `decoration_fit_snapped`
+### `decoration_maximize_snapped`
 
 Default: `true`
 
-A maximize from the window (its maximize button or a title-bar double-click), the app or a taskbar carries the window's snap cluster along, as fit-window-snapped does. Bindings follow their own action (fit-window or fit-window-snapped).
+A maximize from the window (its maximize button or a title-bar double-click), the app or a taskbar carries the window's snap cluster along, as maximize-window-snapped does. Bindings follow their own action (maximize-window or maximize-window-snapped). The old name decoration_fit_snapped still works; the new one counts if both are there.
 
 Mouse bindings: "Modifier+...+Trigger" = "action", merged with the defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere as the fallback. Triggers: left, right, middle, back, forward, trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
 
@@ -1035,8 +1037,8 @@ Button and wheel-up / wheel-down triggers also take any [keybindings] action. ad
 | `"alt+shift+left"` | `move-snapped-windows` |  |
 | `"alt+right"` | `resize-window-snapped` |  |
 | `"alt+shift+right"` | `resize-window` |  |
-| `"alt+middle"` | `fit-window-snapped` |  |
-| `"alt+shift+middle"` | `fit-window` |  |
+| `"alt+middle"` | `maximize-window-snapped` |  |
+| `"alt+shift+middle"` | `maximize-window` |  |
 | `"mod+middle"` | `fill-window` |  |
 
 ## `[mouse.on-canvas]`
@@ -1116,10 +1118,10 @@ Threshold actions: any [keybindings] action. Bare center-nearest and focus-neare
 | `"alt+shift+3-finger-swipe"` | `resize-window` |  |
 | `"3-finger-doubletap-swipe"` | `move-window` |  |
 
-**Example: fit and fullscreen on a pinch (unbound by default)**
+**Example: maximize and fullscreen on a pinch (unbound by default)**
 
 ```toml
-"alt+2-finger-pinch-out" = "fit-window-snapped"
+"alt+2-finger-pinch-out" = "maximize-window-snapped"
 "alt+3-finger-pinch-out" = "toggle-fullscreen"
 ```
 
@@ -1235,7 +1237,7 @@ These act on the window under the fingers; 1–2 fingers on a window go to the a
 
 | Binding | Action | Notes |
 | --- | --- | --- |
-| `"3-finger-doubletap"` | `fit-window-snapped` |  |
+| `"3-finger-doubletap"` | `maximize-window-snapped` |  |
 | `"3-finger-doubletap-swipe"` | `move-window` | continuous |
 | `"3-finger-hold-swipe"` | `resize-window-snapped` | continuous (dwell, then drag) |
 | `"3-finger-doubletap-hold-swipe"` | `move-snapped-windows` | continuous (tap, hold, then drag) |

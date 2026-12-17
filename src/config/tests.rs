@@ -25,6 +25,7 @@ fn every_config_field_is_documented() {
         "snap.same_edge",
         "snap.edge_center",
         "effects.animate_blur",
+        "mouse.decoration_fit_snapped",
     ];
 
     // Each `[a.b]` header is itself a documented path and sets the section
@@ -1366,7 +1367,7 @@ fn touch_tap_accepts_center_window() {
 fn touch_doubletap_accepts_fit_window() {
     let trigger = GestureTrigger::Doubletap { fingers: 3 };
     assert_eq!(
-        parse_touch_config_entry(&trigger, "fit-window"),
+        parse_touch_config_entry(&trigger, "maximize-window"),
         Ok(GestureConfigEntry::Threshold(ThresholdAction::Fixed(
             Action::FitWindow
         )))

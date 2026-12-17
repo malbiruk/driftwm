@@ -161,3 +161,25 @@ fn filling_then_fitting_reports_fit_not_fill() {
 
     assert_eq!(mode_of(&mut f, "w"), WindowMode::Fit);
 }
+
+#[test]
+fn the_old_action_names_still_fit_over_ipc() {
+    use crate::ipc::dispatch;
+    use crate::ipc::protocol::{Request, Response};
+
+    for name in ["fit-window", "fit-window-snapped"] {
+        let mut f = Fixture::new();
+        f.skip_baseline_check();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        map_window(&mut f, id, "w", (400, 300));
+
+        assert_eq!(
+            dispatch(Request::Action(name.into()), f.state()),
+            Ok(Response::Ok)
+        );
+        settle(&mut f);
+
+        assert_eq!(mode_of(&mut f, "w"), WindowMode::Fit, "{name}");
+    }
+}
