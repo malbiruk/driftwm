@@ -464,3 +464,37 @@ def test_a_fullscreen_app_in_the_nest_follows_the_nests_window_when_the_host_res
 
     assert before[0] == before[1] != expected
     assert mode == [expected]
+
+
+@pytest.mark.config({"window_placement": "cursor"})
+def test_a_nest_whose_output_was_turned_off_and_on_draws_again_and_can_be_recorded(rig):
+    rig.need("wlr-randr")
+    nest_up(rig)
+    try:
+        window = nest_window(rig)
+        client = client_area(rig, window)
+        rig.inp("goto 100 1000 , sleep 0.5")
+        if over_nest(rig, window):
+            pytest.fail(f"the pointer is over the nest: {rig.cursor()}")
+        nest_randr = "WAYLAND_DISPLAY=$(cat $XDG_RUNTIME_DIR/driftwm-nested/display) wlr-randr"
+        rig.sh(f"{nest_randr} --output winit --off")
+        rig.sh(f"{nest_randr} --output winit --on")
+        rig.sh(f"{NESTED} settle", timeout=60)
+
+        recorder_start(rig, 60)
+        rig.wait_for(lambda: recorder_frames(rig)[0] > 0 or None, "a first captured frame")
+        before = rig.grab("nest-back-on-first")
+        rig.sh(f"{NESTED} setview {' '.join(map(str, NEST_VIEW_MOVED))}", timeout=90)
+        view = tuple(map(float, rig.sh(f"{NESTED} view").split()))
+        if view != NEST_VIEW_MOVED:
+            pytest.fail(f"the nest's view is {view}, not {NEST_VIEW_MOVED}")
+        time.sleep(1)
+        after = rig.grab("nest-back-on-second")
+    finally:
+        rig.sh(f"kill $(cat {RECORDER_PID}) 2>/dev/null; true")
+        rig.sh(f"{NESTED} down", timeout=60)
+
+    changed = differing(before, after, client)
+    assert changed > 0, (
+        "pixels of the nest's client area that changed on the host after the nest's camera moved, "
+        f"its output turned off and on before: {changed}")
