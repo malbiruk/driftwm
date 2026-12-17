@@ -395,9 +395,7 @@ pub fn post_render(state: &mut crate::state::DriftWm, output: &Output) {
     }
 
     // Cleanup
-    state.stage.retain_alive();
-    state.refresh_window_outputs();
-    state.popups.cleanup();
+    state.sweep_dead_and_refresh_outputs();
     layer_map_for_output(output).cleanup();
     #[cfg(debug_assertions)]
     state.verify_stage_invariants();

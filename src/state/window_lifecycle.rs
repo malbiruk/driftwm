@@ -160,14 +160,22 @@ impl DriftWm {
         }
     }
 
+    /// Drop dead windows and popups, and bring the outputs each window is entered
+    /// on up to date. Runs every loop turn and again after each rendered output.
+    pub(crate) fn sweep_dead_and_refresh_outputs(&mut self) {
+        self.stage.retain_alive();
+        self.refresh_window_outputs();
+        self.popups.cleanup();
+    }
+
     /// The per-iteration duties shared by the main loop and the test server
     /// pump, so the two can't drift apart; runs even on idle (no-render) turns.
-    /// The adoption sweep sits behind `retain_alive` on purpose — it adopts by
-    /// stage lookup, and a window whose client died in this iteration's
-    /// dispatch must be gone first — and ahead of the pull, so a reveal is
-    /// re-seated in the iteration that made it.
+    /// The adoption sweep sits behind the dead-window sweep on purpose — it
+    /// adopts by stage lookup, and a window whose client died in this
+    /// iteration's dispatch must be gone first — and ahead of the pull, so a
+    /// reveal is re-seated in the iteration that made it.
     pub fn refresh_and_flush_clients(&mut self) {
-        self.stage.retain_alive();
+        self.sweep_dead_and_refresh_outputs();
         // Prune animation entries whose window left the stage — covers crash
         // paths (no `unmap_window`) and lets the fixture baseline drain without
         // a tick source.
@@ -181,8 +189,6 @@ impl DriftWm {
             .retain_ids(|id| stage.window_by_id(id).is_some());
         self.resize_crossfades
             .retain(|id, _| stage.window_by_id(*id).is_some());
-        self.refresh_window_outputs();
-        self.popups.cleanup();
         self.sweep_deferred_adoptions();
         self.refresh_pointer_focus();
         self.display_handle.flush_clients().ok();
