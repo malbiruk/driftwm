@@ -185,8 +185,10 @@ pub struct TouchInput {
 pub enum TouchKind {
     Down {
         location: Point<f64, Logical>,
-        /// The first finger landed on a client surface (`OnWindow` context).
+        /// The finger landed on a client surface.
         app_owns_hit: bool,
+        /// The bindings a gesture resolves from when this is its first finger.
+        context: BindingContext,
     },
     Motion {
         location: Point<f64, Logical>,
@@ -535,12 +537,14 @@ impl TouchRecognizer {
             TouchKind::Down {
                 location,
                 app_owns_hit,
+                context,
             } => self.down(
                 cfg,
                 thresholds,
                 input.slot,
                 location,
                 app_owns_hit,
+                context,
                 input.time_ms,
                 last_three_finger_tap,
             ),
@@ -569,6 +573,7 @@ impl TouchRecognizer {
         slot: TouchSlot,
         screen: Point<f64, Logical>,
         app_owns_hit: bool,
+        context: BindingContext,
         time: u32,
         last_three_finger_tap: Option<u32>,
     ) -> Vec<Decision> {
@@ -577,20 +582,14 @@ impl TouchRecognizer {
         self.points.insert(slot, screen);
         self.max_fingers = self.max_fingers.max(self.points.len());
 
-        // The first finger fixes the gesture's binding context from its focus: on a
-        // surface → app content (`OnWindow`, forwarded unless a system gesture is
-        // bound), on empty canvas → viewport gesture (`OnCanvas`). `app_owns` comes
-        // from the same focus so they can't disagree. A recent tap arms this touch
-        // for a double-tap-drag move. Later fingers don't flip either, so a stray
+        // The first finger fixes the gesture's binding context and whether the
+        // app owns the sequence. A recent tap arms this touch for a
+        // double-tap-drag move. Later fingers don't flip either, so a stray
         // contact can't strand an in-progress gesture.
         if self.points.len() == 1 {
             self.first_down_time = time;
             self.app_owns = app_owns_hit;
-            self.context = if app_owns_hit {
-                BindingContext::OnWindow
-            } else {
-                BindingContext::OnCanvas
-            };
+            self.context = context;
             self.armed_for_move = last_three_finger_tap
                 .is_some_and(|t| time.saturating_sub(t) < thresholds.double_tap_ms);
         } else {

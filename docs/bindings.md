@@ -71,6 +71,11 @@ Mouse bindings are in three tables, by what is under the pointer:
 - `[mouse.on-canvas]`: over the empty canvas,
 - `[mouse.anywhere]`: everywhere, if the other two have no binding for it.
 
+Over a panel, an on-screen keyboard or another
+[layer surface](window-rules.md#panels-and-other-layer-surfaces) on the screen only
+`[mouse.anywhere]` counts. The four actions that move or resize a window with a drag don't run
+there, and the click goes to the panel.
+
 The triggers are `left`, `right`, `middle`, `back`, `forward`, `wheel-scroll`,
 `trackpad-scroll`, and `wheel-up` and `wheel-down` for one notch of the wheel.
 
@@ -95,7 +100,8 @@ An app that needs `Alt` + drag for itself gets it with a
 ## Trackpad gestures
 
 The tables are `[gestures.on-window]`, `[gestures.on-canvas]` and `[gestures.anywhere]`. A
-gesture without a binding goes to the app.
+gesture without a binding goes to the app. Over a panel only `[gestures.anywhere]` counts, as
+for the mouse.
 
 `N` is the number of fingers, from 2 to 5.
 
@@ -157,9 +163,9 @@ How far they spread before a pinch out counts. 1.15 is 115%.
 ## Touchscreen gestures
 
 The tables are `[touch.on-window]`, `[touch.on-canvas]` and `[touch.anywhere]`. There are no
-modifiers. The actions are the same as for the trackpad. A swipe that begins with a tap works only
-with a number of fingers that also has a binding for a tap or a double tap, as 3 fingers have by
-default.
+modifiers. The actions are the same as for the trackpad, and over a panel only
+`[touch.anywhere]` counts. A swipe that begins with a tap works only with a number of fingers that
+also has a binding for a tap or a double tap, as 3 fingers have by default.
 
 Some of the defaults are in the way of other gestures. Set those to `"none"`:
 

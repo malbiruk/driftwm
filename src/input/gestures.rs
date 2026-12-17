@@ -96,6 +96,13 @@ impl DriftWm {
             .is_some_and(|o| self.is_output_fullscreen(&o))
     }
 
+    /// The bindings a gesture that begins now resolves from: those of a press or
+    /// a scroll at the pointer.
+    fn gesture_context(&mut self) -> BindingContext {
+        self.refresh_pointer_focus();
+        self.binding_context()
+    }
+
     pub(crate) fn cancel_animations(&mut self) {
         if let Some(output) = self.active_output() {
             self.cancel_animations_on(&output);

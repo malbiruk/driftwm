@@ -343,6 +343,8 @@ impl KeyCombo {
 pub enum BindingContext {
     OnWindow,
     OnCanvas,
+    /// As a lookup context: over a layer surface, where only `anywhere`
+    /// bindings apply.
     Anywhere,
 }
 
@@ -486,6 +488,19 @@ pub enum ContinuousAction {
     /// focused window's snap-cluster neighbors. Opt-in via explicit binding.
     ResizeWindowSnapped,
     AdaptivePan(AdaptivePanAction),
+}
+
+impl ContinuousAction {
+    /// Whether the action moves or resizes the window the gesture is on.
+    pub fn acts_on_window(&self) -> bool {
+        match self {
+            Self::MoveWindow
+            | Self::MoveSnappedWindows
+            | Self::ResizeWindow
+            | Self::ResizeWindowSnapped => true,
+            Self::PanViewport | Self::Zoom | Self::AdaptivePan(_) => false,
+        }
+    }
 }
 
 /// Actions for threshold gesture triggers (fire once after accumulation).

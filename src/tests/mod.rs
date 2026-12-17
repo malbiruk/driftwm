@@ -96,6 +96,7 @@ mod ipc_socket;
 mod layer_bindings;
 mod layer_destroy_focus;
 mod layer_frame_gating;
+mod layer_gestures;
 mod layer_hide_focus;
 mod layer_lock_scale;
 mod layer_map_focus;

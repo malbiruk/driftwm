@@ -13,9 +13,7 @@ use smithay::{
 };
 
 use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
-use driftwm::config::{
-    BindingContext, ContinuousAction, GestureConfigEntry, GestureTrigger, ThresholdAction,
-};
+use driftwm::config::{ContinuousAction, GestureConfigEntry, GestureTrigger, ThresholdAction};
 
 use crate::state::DriftWm;
 
@@ -28,15 +26,9 @@ impl DriftWm {
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
-        let pointer = self.seat.get_pointer().unwrap();
-        let pos = pointer.current_location();
         // The fullscreen window fills the screen; a continuous zoom exits it
         // eagerly below (the gesture baselines against post-exit camera/zoom).
-        let context = if self.is_fullscreen() {
-            BindingContext::OnWindow
-        } else {
-            self.pointer_context(pos)
-        };
+        let context = self.gesture_context();
         self.touch_young_window_by_gesture(
             context,
             &mods,

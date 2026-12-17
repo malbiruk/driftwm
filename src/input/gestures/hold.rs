@@ -6,7 +6,7 @@ use smithay::{
     utils::SERIAL_COUNTER,
 };
 
-use driftwm::config::{BindingContext, GestureConfigEntry, GestureTrigger, ThresholdAction};
+use driftwm::config::{GestureConfigEntry, GestureTrigger, ThresholdAction};
 
 use crate::state::DriftWm;
 
@@ -19,15 +19,9 @@ impl DriftWm {
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
-        let pointer = self.seat.get_pointer().unwrap();
-        let pos = pointer.current_location();
         // The fullscreen window fills the screen; the hold action fires on
         // release through execute_action, whose guard exits fullscreen then.
-        let context = if self.is_fullscreen() {
-            BindingContext::OnWindow
-        } else {
-            self.pointer_context(pos)
-        };
+        let context = self.gesture_context();
 
         let hold_trigger = GestureTrigger::Hold { fingers };
         self.touch_young_window_by_gesture(context, &mods, std::slice::from_ref(&hold_trigger));

@@ -16,7 +16,7 @@ use smithay::{
 };
 
 use driftwm::canvas::{self, CanvasPos, ScreenPos, canvas_to_screen, screen_to_canvas};
-use driftwm::config::ContinuousAction;
+use driftwm::config::{BindingContext, ContinuousAction};
 
 use driftwm::window_ext::WindowExt;
 
@@ -477,13 +477,20 @@ impl TouchGestureGrab {
         // A canvas window's drawn border is its window's whatever lies under
         // it, so it comes before the content beneath; its invisible band does
         // not.
-        let under = data
-            .pinned_owner_under(focus_at)
-            .or_else(|| match data.decoration_under(canvas) {
-                Some((DecoTarget::Client(window), DecorationHit::Border(_))) => Some(window),
-                _ => None,
-            })
-            .or_else(|| data.element_under_raw(canvas).map(|(w, _)| w.clone()));
+        //
+        // A layer surface at the tap's centre covers what lies beneath,
+        // whatever the first finger landed on: nothing there is raised.
+        let over_layer = data.pointer_pick(focus_at, canvas).over.is_layer();
+        let under = if over_layer {
+            None
+        } else {
+            data.pinned_owner_under(focus_at)
+                .or_else(|| match data.decoration_under(canvas) {
+                    Some((DecoTarget::Client(window), DecorationHit::Border(_))) => Some(window),
+                    _ => None,
+                })
+                .or_else(|| data.element_under_raw(canvas).map(|(w, _)| w.clone()))
+        };
         if let Some(window) = &under {
             data.raise_and_focus(window, serial);
         }
@@ -523,6 +530,11 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
         // smithay freezes at down.
         let screen_delta = (focus.is_some() && data.pointer_over.is_screen_space())
             .then(|| event.location - screen);
+        let context = match focus {
+            None => BindingContext::OnCanvas,
+            Some(_) if data.pointer_over.is_layer() => BindingContext::Anywhere,
+            Some(_) => BindingContext::OnWindow,
+        };
         self.focus.insert(
             event.slot,
             SlotDown {
@@ -537,6 +549,7 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             kind: TouchKind::Down {
                 location: screen,
                 app_owns_hit: focus.is_some(),
+                context,
             },
         };
         let decisions = self.core.process(

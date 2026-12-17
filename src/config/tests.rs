@@ -1677,6 +1677,61 @@ fn touch_lookup_on_canvas_falls_back_to_anywhere_default() {
     );
 }
 
+/// Looked up for a layer surface (`Anywhere`), a binding that moves or resizes
+/// a window counts as unbound, for trackpad and touch alike; every other
+/// stays, and on a window all of them apply.
+#[test]
+fn an_anywhere_lookup_drops_the_window_actions_and_keeps_every_other() {
+    let cases = [
+        ("5-finger-swipe", "move-window", false),
+        ("5-finger-swipe", "move-snapped-windows", false),
+        ("5-finger-swipe", "resize-window", false),
+        ("5-finger-swipe", "resize-window-snapped", false),
+        ("5-finger-swipe", "pan-viewport", true),
+        ("5-finger-swipe", "adaptive-pan center 300", true),
+        ("5-finger-pinch", "zoom", true),
+        ("5-finger-swipe", "center-nearest", true),
+        ("5-finger-swipe", "zoom-in", true),
+    ];
+    let mods = ModifiersState::default();
+    for (trigger, action, kept) in cases {
+        let (config, warnings) = Config::from_toml_collect(&format!(
+            "[gestures.anywhere]\n\"{trigger}\" = \"{action}\"\n\
+             [touch.anywhere]\n\"{trigger}\" = \"{action}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(warnings, Vec::<String>::new(), "{action}");
+        let trigger = parse_gesture_trigger(trigger).unwrap();
+
+        assert_eq!(
+            config
+                .gesture_lookup(&mods, &trigger, BindingContext::Anywhere)
+                .is_some(),
+            kept,
+            "trackpad {action}"
+        );
+        assert_eq!(
+            config
+                .touch_lookup(&trigger, BindingContext::Anywhere)
+                .is_some(),
+            kept,
+            "touch {action}"
+        );
+        assert!(
+            config
+                .gesture_lookup(&mods, &trigger, BindingContext::OnWindow)
+                .is_some(),
+            "trackpad {action} on a window"
+        );
+        assert!(
+            config
+                .touch_lookup(&trigger, BindingContext::OnWindow)
+                .is_some(),
+            "touch {action} on a window"
+        );
+    }
+}
+
 #[test]
 fn invalid_touch_binding_is_skipped_and_default_remains() {
     let toml_str = r#"

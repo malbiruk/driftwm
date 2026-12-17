@@ -65,6 +65,19 @@ impl DriftWm {
         }
     }
 
+    /// The bindings that apply at the pointer. Reads what the last hit test
+    /// recorded, so callers make it current first.
+    pub(super) fn binding_context(&self) -> BindingContext {
+        if self.pointer_over.is_layer() {
+            BindingContext::Anywhere
+        } else if self.is_fullscreen() {
+            // The fullscreen window fills the screen.
+            BindingContext::OnWindow
+        } else {
+            self.pointer_context(self.seat.get_pointer().unwrap().current_location())
+        }
+    }
+
     /// Look up the mouse-button binding for `mods`/`button`/`context`, paired with
     /// whether it's a *held-modifier* binding. The bool gates SSD chrome: a chrome
     /// margin's context is OnCanvas where bare LMB is also bound (pan), so "a binding
@@ -1851,14 +1864,7 @@ impl DriftWm {
                 .map(|v| v / 120.0)
                 .or_else(|| event.amount(Axis::Vertical).map(|v| v / 15.0))
                 .unwrap_or(0.0);
-            let notch_context = if over_layer {
-                BindingContext::Anywhere
-            } else if self.is_fullscreen() {
-                // The fullscreen window fills the screen.
-                BindingContext::OnWindow
-            } else {
-                self.pointer_context(pos)
-            };
+            let notch_context = self.binding_context();
             if v != 0.0
                 && let Some(MouseAction::Action(act)) = self
                     .config

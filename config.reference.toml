@@ -611,7 +611,9 @@
 
 # # A binding is "modifier+button" = "action". The ones here are added to the defaults,
 # # and "none" removes one. They go into `[mouse.on-window]`, `[mouse.on-canvas]` for the empty
-# # canvas, or `[mouse.anywhere]`, which counts where the other two have none.
+# # canvas, or `[mouse.anywhere]`, which counts where the other two have none. Over a panel,
+# # an on-screen keyboard or another layer surface on the screen only `[mouse.anywhere]`
+# # counts, without the four actions that move or resize a window with a drag.
 # # Triggers: left, right, middle, back, forward, trackpad-scroll, wheel-scroll, and wheel-up and wheel-down for one notch.
 # #
 # # A drag without a modifier, over a window or a panel, starts after a few pixels. A

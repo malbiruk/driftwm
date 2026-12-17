@@ -17,14 +17,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
-    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GesturePinchBeginEvent,
-    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-    GestureSwipeUpdateEvent, InputBackend, InputEvent, InputTime, KeyState, KeyboardKeyEvent,
-    Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
-    ProximityState, TabletToolAxisEvent, TabletToolButtonEvent, TabletToolCapabilities,
-    TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
-    TabletToolTipState, TabletToolType, TouchCancelEvent, TouchDownEvent, TouchEvent,
-    TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
+    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GestureHoldBeginEvent,
+    GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+    GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, InputBackend,
+    InputEvent, InputTime, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent,
+    PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent, ProximityState,
+    TabletToolAxisEvent, TabletToolButtonEvent, TabletToolCapabilities, TabletToolDescriptor,
+    TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
+    TabletToolType, TouchCancelEvent, TouchDownEvent, TouchEvent, TouchMotionEvent, TouchSlot,
+    TouchUpEvent, UnusedEvent,
 };
 use smithay::utils::{Logical, Point};
 
@@ -454,6 +455,34 @@ impl GestureEndEvent<FakeInput> for FakePinchEndEvent {
 
 impl GesturePinchEndEvent<FakeInput> for FakePinchEndEvent {}
 
+pub struct FakeHoldBeginEvent {
+    device: FakeDevice,
+    fingers: u32,
+    time: u32,
+}
+
+impl GestureBeginEvent<FakeInput> for FakeHoldBeginEvent {
+    fn fingers(&self) -> u32 {
+        self.fingers
+    }
+}
+
+impl GestureHoldBeginEvent<FakeInput> for FakeHoldBeginEvent {}
+
+pub struct FakeHoldEndEvent {
+    device: FakeDevice,
+    cancelled: bool,
+    time: u32,
+}
+
+impl GestureEndEvent<FakeInput> for FakeHoldEndEvent {
+    fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+impl GestureHoldEndEvent<FakeInput> for FakeHoldEndEvent {}
+
 /// The tablet-tool axes a scenario chose to report. `None` means "unchanged"
 /// and drives the `*_has_changed` half of [`TabletToolEvent`], so an unset axis
 /// stays silent instead of reaching the client as a zero.
@@ -657,6 +686,8 @@ impl_event!(
     FakePinchBeginEvent,
     FakePinchUpdateEvent,
     FakePinchEndEvent,
+    FakeHoldBeginEvent,
+    FakeHoldEndEvent,
     FakeTabletAxisEvent,
     FakeTabletProximityEvent,
     FakeTabletTipEvent,
@@ -690,8 +721,8 @@ impl InputBackend for FakeInput {
     type GesturePinchBeginEvent = FakePinchBeginEvent;
     type GesturePinchUpdateEvent = FakePinchUpdateEvent;
     type GesturePinchEndEvent = FakePinchEndEvent;
-    type GestureHoldBeginEvent = UnusedEvent;
-    type GestureHoldEndEvent = UnusedEvent;
+    type GestureHoldBeginEvent = FakeHoldBeginEvent;
+    type GestureHoldEndEvent = FakeHoldEndEvent;
     type TouchFrameEvent = UnusedEvent;
     type TabletToolAxisEvent = FakeTabletAxisEvent;
     type TabletToolProximityEvent = FakeTabletProximityEvent;
@@ -1037,6 +1068,19 @@ pub fn touch_up(f: &mut Fixture, slot: u32) {
     f.state().process_input_event::<FakeInput>(event);
 }
 
+/// [`touch_up`] with the timestamp pinned, for a tap whose duration the
+/// recognizer measures against the pinned time of its downs.
+pub fn touch_up_at(f: &mut Fixture, slot: u32, time_ms: u32) {
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::TouchUp {
+            event: FakeTouchUpEvent {
+                device: FakeDevice::touchscreen(),
+                slot: TouchSlot::from(Some(slot)),
+                time: time_ms,
+            },
+        });
+}
+
 /// [`touch_up`] from a chosen touchscreen.
 pub fn touch_up_from(f: &mut Fixture, device: &FakeDevice, slot: u32) {
     f.state()
@@ -1251,6 +1295,28 @@ pub fn trackpad_pinch_end(f: &mut Fixture) {
         .process_input_event::<FakeInput>(InputEvent::GesturePinchEnd {
             event: FakePinchEndEvent {
                 device: FakeDevice::touchpad(),
+                time: next_time(),
+            },
+        });
+}
+
+/// `fingers` rest on the trackpad without moving and lift: a hold that ends
+/// uncancelled, wherever the pointer already is.
+pub fn trackpad_hold(f: &mut Fixture, fingers: u32) {
+    let device = FakeDevice::touchpad();
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::GestureHoldBegin {
+            event: FakeHoldBeginEvent {
+                device: device.clone(),
+                fingers,
+                time: next_time(),
+            },
+        });
+    f.state()
+        .process_input_event::<FakeInput>(InputEvent::GestureHoldEnd {
+            event: FakeHoldEndEvent {
+                device,
+                cancelled: false,
                 time: next_time(),
             },
         });

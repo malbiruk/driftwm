@@ -48,11 +48,7 @@ impl DriftWm {
         let mut pos = pointer.current_location();
         // The fullscreen window fills the screen; a continuous gesture exits it
         // eagerly below (the grab needs post-exit geometry).
-        let context = if self.is_fullscreen() {
-            BindingContext::OnWindow
-        } else {
-            self.pointer_context(pos)
-        };
+        let context = self.gesture_context();
         // A doubletap swipe needs no trigger here: its tap's press counted.
         self.touch_young_window_by_gesture(
             context,

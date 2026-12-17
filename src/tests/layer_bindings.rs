@@ -577,7 +577,7 @@ fn a_bare_scroll_over_a_bar_covering_a_stand_in_reaches_the_bar() {
 
 /// A fullscreen window with an Overlay layer (the one layer drawn above it)
 /// under the pointer. Returns the overlay's client.
-fn overlay_over_fullscreen(f: &mut Fixture) -> ClientId {
+pub(super) fn overlay_over_fullscreen(f: &mut Fixture) -> ClientId {
     f.add_output(1, (1920, 1080));
     let app = f.add_client();
     let surface = map_window(f, app, "app", (400, 300));

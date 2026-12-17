@@ -230,6 +230,14 @@ fn context_table(context: BindingContext) -> &'static str {
     }
 }
 
+/// Whether a gesture binding found for `context` runs there. Over a layer
+/// surface no window is there to move or resize, so such a binding counts as
+/// unbound.
+fn applies_in(entry: &GestureConfigEntry, context: BindingContext) -> bool {
+    context != BindingContext::Anywhere
+        || !matches!(entry, GestureConfigEntry::Continuous(action) if action.acts_on_window())
+}
+
 /// Session-persistence settings (`[session]`).
 #[derive(Debug, PartialEq)]
 pub struct SessionConfig {
@@ -524,7 +532,9 @@ impl Config {
             modifiers: Modifiers::from_state(modifiers),
             trigger: trigger.clone(),
         };
-        self.gestures.lookup(&binding, context)
+        self.gestures
+            .lookup(&binding, context)
+            .filter(|entry| applies_in(entry, context))
     }
 
     /// Whether `trigger` is bound in `[gestures.on-window]` itself, not only
@@ -548,7 +558,9 @@ impl Config {
         trigger: &GestureTrigger,
         context: BindingContext,
     ) -> Option<&GestureConfigEntry> {
-        self.touch_gestures.lookup(trigger, context)
+        self.touch_gestures
+            .lookup(trigger, context)
+            .filter(|entry| applies_in(entry, context))
     }
 
     /// Find the output config for a given connector name (e.g. "eDP-1"). An

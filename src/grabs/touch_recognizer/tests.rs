@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use smithay::backend::input::TouchSlot;
 use smithay::utils::{Logical, Point};
 
-use driftwm::config::{Action, ContextBindings, ContinuousAction, Direction};
+use driftwm::config::{Action, BindingContext, ContextBindings, ContinuousAction, Direction};
 
 use super::{Config, Decision, TapOutcome, TouchInput, TouchKind, TouchRecognizer};
 
@@ -21,12 +21,31 @@ fn pt(x: f64, y: f64) -> Point<f64, Logical> {
 }
 
 fn down(s: u32, x: f64, y: f64, app_owns: bool, t: u32) -> TouchInput {
+    let context = if app_owns {
+        BindingContext::OnWindow
+    } else {
+        BindingContext::OnCanvas
+    };
     TouchInput {
         time_ms: t,
         slot: slot(s),
         kind: TouchKind::Down {
             location: pt(x, y),
             app_owns_hit: app_owns,
+            context,
+        },
+    }
+}
+
+/// A finger on a layer surface: a client's, resolving `anywhere` bindings.
+fn down_on_layer(s: u32, x: f64, y: f64, t: u32) -> TouchInput {
+    TouchInput {
+        time_ms: t,
+        slot: slot(s),
+        kind: TouchKind::Down {
+            location: pt(x, y),
+            app_owns_hit: true,
+            context: BindingContext::Anywhere,
         },
     }
 }
@@ -1055,6 +1074,60 @@ fn holdback_flushes_on_lift() {
     assert!(d.contains(&Decision::Hold), "lift is buffered, got {d:?}");
     assert!(d.contains(&Decision::Flush), "lift flushes, got {d:?}");
     assert!(d.contains(&Decision::UnsetGrab));
+}
+
+/// The on-window hold-swipe resolves for fingers on a window; on a layer, with
+/// nothing bound `anywhere`, the same touches all go to the app.
+#[test]
+fn a_touch_on_a_layer_resolves_anywhere_bindings_only() {
+    let mut cfg = cfg_default();
+    cfg.touch_gestures.anywhere.clear();
+    let hold_drag = |land: &dyn Fn(u32, f64, f64, u32) -> TouchInput| {
+        let mut inputs: Vec<TouchInput> = (0..3)
+            .map(|s| land(s, 500.0 + 50.0 * f64::from(s), 500.0, 5 * s))
+            .collect();
+        inputs.extend((0..3).map(|s| motion(s, 500.0 + 50.0 * f64::from(s), 560.0, 400 + s)));
+        inputs.extend((0..3).map(|s| up(s, 450 + s)));
+        run_all(&cfg, &inputs)
+    };
+
+    let on_window = hold_drag(&|s, x, y, t| down(s, x, y, true, t));
+    assert!(
+        on_window.iter().any(is_grab),
+        "precondition: the hold-swipe grabs on a window, got {on_window:?}"
+    );
+    let on_layer = hold_drag(&down_on_layer);
+    assert!(
+        on_layer
+            .iter()
+            .all(|d| matches!(d, Decision::Forward | Decision::UnsetGrab)),
+        "every touch on the layer is the app's, got {on_layer:?}"
+    );
+}
+
+/// A gesture bound `anywhere` still takes over a sequence begun on a layer,
+/// revoking what the layer was given.
+#[test]
+fn an_anywhere_gesture_taking_over_a_touch_on_a_layer_cancels_its_sequence() {
+    let cfg = cfg_default();
+    let mut inputs: Vec<TouchInput> = (0..3)
+        .map(|s| down_on_layer(s, 500.0 + 50.0 * f64::from(s), 500.0, 10 * s))
+        .collect();
+    for (step, y) in [(1, 560.0), (2, 620.0)] {
+        inputs.extend((0..3).map(|s| motion(s, 500.0 + 50.0 * f64::from(s), y, 20 * step + s)));
+    }
+
+    let decs = run_all(&cfg, &inputs);
+
+    assert_eq!(
+        count(&decs, |d| *d == Decision::CancelAppSequence),
+        1,
+        "the layer's touches are revoked once, got {decs:?}"
+    );
+    assert!(
+        count(&decs, is_pan) >= 1,
+        "3-finger-swipe is anywhere, got {decs:?}"
+    );
 }
 
 #[test]

@@ -74,6 +74,12 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1::{
     Lifetime, ZwpPointerConstraintsV1,
 };
+use wayland_protocols::wp::pointer_gestures::zv1::client::{
+    zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
+    zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
+    zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
+    zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+};
 use wayland_protocols::wp::relative_pointer::zv1::client::{
     zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
     zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
@@ -160,6 +166,7 @@ pub struct State {
     /// Bound alongside the seat, for the same reason as `touch`.
     pub keyboard: Option<WlKeyboard>,
     pub pointer_constraints: Option<ZwpPointerConstraintsV1>,
+    pub pointer_gestures: Option<ZwpPointerGesturesV1>,
     pub xdg_activation: Option<XdgActivationV1>,
     pub xdg_wm_dialog: Option<XdgWmDialogV1>,
     pub ext_session_lock_manager: Option<ExtSessionLockManagerV1>,
@@ -209,6 +216,9 @@ pub struct State {
     /// received.
     pub pointer_enters: usize,
     pub pointer_leaves: usize,
+    /// Every swipe, pinch and hold event this client's gesture objects have
+    /// received, oldest first. Empty until [`Client::get_pointer_gestures`] runs.
+    pub gesture_events: Vec<GestureEvent>,
     /// Every `wl_pointer.button` this client has received as
     /// `(button code, state)`, oldest first — the record of which clicks the
     /// compositor forwarded rather than acting on itself.
@@ -480,6 +490,20 @@ pub enum TouchEvent {
     Cancel,
 }
 
+/// A `zwp_pointer_gestures_v1` event, recorded without its payload beyond the
+/// finger count and whether an end was cancelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureEvent {
+    SwipeBegin { fingers: u32 },
+    SwipeUpdate,
+    SwipeEnd { cancelled: bool },
+    PinchBegin { fingers: u32 },
+    PinchUpdate,
+    PinchEnd { cancelled: bool },
+    HoldBegin { fingers: u32 },
+    HoldEnd { cancelled: bool },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyboardEvent {
     /// The keymap text read out of the event's fd.
@@ -712,6 +736,7 @@ impl Client {
             pointer: None,
             keyboard: None,
             pointer_constraints: None,
+            pointer_gestures: None,
             xdg_activation: None,
             xdg_wm_dialog: None,
             ext_session_lock_manager: None,
@@ -738,6 +763,7 @@ impl Client {
             pointer_frames: 0,
             pointer_enters: 0,
             pointer_leaves: 0,
+            gesture_events: Vec::new(),
             pointer_buttons: Vec::new(),
             pointer_axes: Vec::new(),
             pointer_axes_h: Vec::new(),
@@ -1216,6 +1242,17 @@ impl Client {
         let tablet_seat = manager.get_tablet_seat(seat, &self.qh, ());
         self.connection.flush().unwrap();
         tablet_seat
+    }
+
+    /// Ask for swipe, pinch and hold objects on this client's pointer, from
+    /// which point the gestures forwarded to it reach [`State::gesture_events`].
+    pub fn get_pointer_gestures(&mut self) {
+        let manager = self.state.pointer_gestures.as_ref().unwrap();
+        let pointer = self.state.pointer.as_ref().unwrap();
+        manager.get_swipe_gesture(pointer, &self.qh, ());
+        manager.get_pinch_gesture(pointer, &self.qh, ());
+        manager.get_hold_gesture(pointer, &self.qh, ());
+        self.connection.flush().unwrap();
     }
 
     /// `wl_data_device_manager.get_data_device` on this client's seat, from
@@ -2321,6 +2358,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == ZwpPointerConstraintsV1::interface().name {
                     let version = min(version, ZwpPointerConstraintsV1::interface().version);
                     state.pointer_constraints = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZwpPointerGesturesV1::interface().name {
+                    let version = min(version, ZwpPointerGesturesV1::interface().version);
+                    state.pointer_gestures = Some(registry.bind(name, version, qh, ()));
                 } else if interface == XdgActivationV1::interface().name {
                     let version = min(version, XdgActivationV1::interface().version);
                     state.xdg_activation = Some(registry.bind(name, version, qh, ()));
@@ -3039,6 +3079,84 @@ impl Dispatch<WlPointer, ()> for State {
             wl_pointer::Event::Frame => state.pointer_frames += 1,
             _ => (),
         }
+    }
+}
+
+impl Dispatch<ZwpPointerGesturesV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpPointerGesturesV1,
+        _event: <ZwpPointerGesturesV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        unreachable!()
+    }
+}
+
+impl Dispatch<ZwpPointerGestureSwipeV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpPointerGestureSwipeV1,
+        event: <ZwpPointerGestureSwipeV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        state.gesture_events.push(match event {
+            zwp_pointer_gesture_swipe_v1::Event::Begin { fingers, .. } => {
+                GestureEvent::SwipeBegin { fingers }
+            }
+            zwp_pointer_gesture_swipe_v1::Event::Update { .. } => GestureEvent::SwipeUpdate,
+            zwp_pointer_gesture_swipe_v1::Event::End { cancelled, .. } => GestureEvent::SwipeEnd {
+                cancelled: cancelled != 0,
+            },
+            _ => unreachable!(),
+        });
+    }
+}
+
+impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpPointerGesturePinchV1,
+        event: <ZwpPointerGesturePinchV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        state.gesture_events.push(match event {
+            zwp_pointer_gesture_pinch_v1::Event::Begin { fingers, .. } => {
+                GestureEvent::PinchBegin { fingers }
+            }
+            zwp_pointer_gesture_pinch_v1::Event::Update { .. } => GestureEvent::PinchUpdate,
+            zwp_pointer_gesture_pinch_v1::Event::End { cancelled, .. } => GestureEvent::PinchEnd {
+                cancelled: cancelled != 0,
+            },
+            _ => unreachable!(),
+        });
+    }
+}
+
+impl Dispatch<ZwpPointerGestureHoldV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpPointerGestureHoldV1,
+        event: <ZwpPointerGestureHoldV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        state.gesture_events.push(match event {
+            zwp_pointer_gesture_hold_v1::Event::Begin { fingers, .. } => {
+                GestureEvent::HoldBegin { fingers }
+            }
+            zwp_pointer_gesture_hold_v1::Event::End { cancelled, .. } => GestureEvent::HoldEnd {
+                cancelled: cancelled != 0,
+            },
+            _ => unreachable!(),
+        });
     }
 }
 
