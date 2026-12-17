@@ -28,6 +28,14 @@ impl DriftWm {
         self.space.outputs().find(|o| o.name() == name).cloned()
     }
 
+    /// `output` is this very mapped output, not a placeholder. Identity, never
+    /// the name: a handle a client kept from before an output went off and on
+    /// again carries the name of the output that replaced it.
+    pub fn output_is_live(&self, output: &Output) -> bool {
+        self.space.outputs().any(|o| o == output)
+            && !self.disconnected_outputs.contains(&output.name())
+    }
+
     /// The output the pointer is currently on; falls back to the first output.
     pub fn active_output(&self) -> Option<Output> {
         self.focused_output
@@ -393,6 +401,8 @@ impl DriftWm {
         self.lock_surfaces.remove(output);
         self.redraws_needed.remove(output);
         self.stop_awaiting_lock_frame(output);
+        self.dpms_off_outputs.remove(output);
+        self.pending_dpms.remove(output);
 
         if is_last {
             // Keep the Output mapped as a virtual placeholder so active_output()
@@ -415,8 +425,6 @@ impl DriftWm {
             self.recompute_decoration_scale();
             output_state(output).fullscreen_return = None;
             self.stage.take_fullscreen(&output.name());
-            self.dpms_off_outputs.remove(output);
-            self.pending_dpms.remove(output);
             self.hot_corner_latch.take_if(|(o, _)| o == output);
 
             if self.focused_output.as_ref().is_some_and(|fo| fo == output) {
@@ -447,6 +455,8 @@ impl DriftWm {
                 }
             }
         }
+        // Now that the output is unmapped or a placeholder, its objects fail.
+        driftwm::protocols::output_power::OutputPowerState::refresh(self);
 
         // Last, so neither this output's lock surface nor the active output
         // still naming this one can steer the pick.

@@ -46,23 +46,25 @@ impl OutputPowerState {
     }
 
     /// Re-broadcast `mode` events for any output whose DPMS state changed since
-    /// the last refresh. Call this after applying compositor-initiated DPMS
-    /// transitions (e.g. drained pending requests). Client-initiated changes are
-    /// already broadcast inline.
+    /// the last refresh, and fail the objects of outputs that went away. Call
+    /// this after applying compositor-initiated DPMS transitions (e.g. drained
+    /// pending requests) and after an output goes. Client-initiated changes
+    /// are already broadcast inline.
     pub fn refresh<D: OutputPowerHandler>(state: &mut D) {
         let mut output_powers = mem::take(&mut state.output_power_state().output_powers);
-        for (output_power, old_mode) in output_powers.iter_mut() {
+        output_powers.retain(|output_power, old_mode| {
             let data = output_power.data::<OutputPowerData>().unwrap();
-            if let Some(output) = data.output.upgrade()
-                && let Some(on) = state.get_dpms(&output)
-            {
-                let mode = mode_for(on);
-                if mode != *old_mode {
-                    output_power.mode(mode);
-                    *old_mode = mode;
-                }
+            let Some(on) = data.output.upgrade().and_then(|o| state.get_dpms(&o)) else {
+                output_power.failed();
+                return false;
+            };
+            let mode = mode_for(on);
+            if mode != *old_mode {
+                output_power.mode(mode);
+                *old_mode = mode;
             }
-        }
+            true
+        });
         state.output_power_state().output_powers = output_powers;
     }
 }

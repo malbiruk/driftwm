@@ -958,6 +958,11 @@ use driftwm::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyMa
 
 impl ScreencopyHandler for DriftWm {
     fn frame(&mut self, screencopy: Screencopy) {
+        // Dropping it sends `failed`: its output went away, perhaps after the
+        // client asked for the frame and before it sent the buffer.
+        if !self.output_is_live(screencopy.output()) {
+            return;
+        }
         // A plain `copy` (e.g. grim) wants the current frame now, so kick a
         // redraw: render_if_needed bails when redraws_needed is empty, and an
         // idle-system capture would otherwise stall until unrelated damage.
@@ -998,11 +1003,13 @@ impl OutputPowerHandler for DriftWm {
     fn get_dpms(&mut self, output: &smithay::output::Output) -> Option<bool> {
         // Winit (nested) doesn't have DPMS — reply `failed` to the client.
         self.session.as_ref()?;
-        Some(!self.dpms_off_outputs.contains(output))
+        self.output_is_live(output)
+            .then(|| !self.dpms_off_outputs.contains(output))
     }
 
     fn set_dpms(&mut self, output: &smithay::output::Output, on: bool) {
-        if self.session.is_none() {
+        // A gone output's mark would never be cleared.
+        if self.session.is_none() || !self.output_is_live(output) {
             return;
         }
         let already = !self.dpms_off_outputs.contains(output);
@@ -1110,6 +1117,10 @@ impl ImageCopyCaptureHandler for DriftWm {
 
     fn wake_capture(&mut self, kind: &driftwm::protocols::image_copy_capture::PendingCaptureKind) {
         wake_capture_output(self, kind);
+    }
+
+    fn output_capturable(&self, output: &smithay::output::Output) -> bool {
+        self.output_is_live(output)
     }
 
     fn dmabuf_constraints(&self) -> Option<(u64, smithay::backend::allocator::format::FormatSet)> {
@@ -1656,12 +1667,12 @@ impl SessionLockHandler for DriftWm {
         }
 
         // A removed output's `wl_output` still resolves for as long as its
-        // global lingers (udev keeps it ten seconds past the disable), so
-        // membership in the space is the test, not resolution. Keyed on a dead
-        // output, the surface would sit in `lock_surfaces`, painted by nothing,
-        // until the unlock cleared it.
+        // global lingers (udev keeps it ten seconds past the disable), and the
+        // last one stays mapped as a placeholder, so resolution is not the
+        // test. Keyed on a dead output, the surface would sit in
+        // `lock_surfaces`, painted by nothing, until the unlock cleared it.
         let Some(output) = smithay::output::Output::from_resource(&wl_output)
-            .filter(|output| self.space.outputs().any(|o| o == output))
+            .filter(|output| self.output_is_live(output))
         else {
             return;
         };
@@ -1695,6 +1706,9 @@ impl GammaControlHandler for DriftWm {
     }
 
     fn get_gamma_size(&mut self, output: &smithay::output::Output) -> Option<u32> {
+        if !self.output_is_live(output) {
+            return None;
+        }
         self.udev_devices
             .values()
             .find_map(|d| d.get_gamma_size(output))

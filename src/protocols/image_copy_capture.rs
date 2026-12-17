@@ -372,6 +372,10 @@ pub trait ImageCopyCaptureHandler {
         let _ = kind;
     }
 
+    /// `output` still shows something to capture: a session on one that went
+    /// away stops at once.
+    fn output_capturable(&self, output: &Output) -> bool;
+
     /// DRM render-node `dev_t` and supported DMA-BUF formats. Returning `None`
     /// leaves SHM as the only buffer path — modern clients (xdph-cosmic) skip
     /// SHM entirely and will fail unless DMA-BUF is advertised.
@@ -489,8 +493,11 @@ where
 
                 // Source already gone by the time the session was created —
                 // accept it but immediately stop, so the client cleans up.
-                let stopped = matches!(kind, SourceKind::Destroyed)
-                    || matches!(&kind, SourceKind::Toplevel { surface, .. } if !surface.is_alive());
+                let stopped = match &kind {
+                    SourceKind::Destroyed => true,
+                    SourceKind::Toplevel { surface, .. } => !surface.is_alive(),
+                    SourceKind::Output(output) => !state.output_capturable(output),
+                };
                 if stopped {
                     session_obj.stopped();
                 }

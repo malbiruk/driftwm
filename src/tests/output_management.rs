@@ -5,8 +5,11 @@ use driftwm::stage::PinnedSite;
 use smithay::output::Output;
 use smithay::utils::Point;
 use std::collections::HashMap;
+use wayland_client::protocol::wl_shm::Format;
 use wayland_protocols_wlr::output_management::v1::client::zwlr_output_configuration_v1::ZwlrOutputConfigurationV1;
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
+use super::capture_client::{CaptureBuffer, Record};
 use super::client::{ClientId, ConfOutcome};
 use super::*;
 
@@ -422,4 +425,145 @@ fn test_apply_disable_only_output_through_protocol() {
     assert!(f.state().disconnected_outputs.is_empty());
     assert!(f.state().space.outputs().any(|o| o.name() == "HEADLESS-0"));
     assert!(f.state().active_output().is_some());
+}
+
+fn set_enabled(f: &mut Fixture, name: &str, enabled: bool) {
+    assert!(
+        f.state()
+            .apply_output_config(vec![head_config(name, enabled)])
+    );
+}
+
+/// Copy a wlr frame into a buffer of the size it asked for.
+fn copy_frame(
+    f: &mut Fixture,
+    id: ClientId,
+    frame: &ZwlrScreencopyFrameV1,
+    record: &Record,
+) -> CaptureBuffer {
+    let (w, h, stride) = record.lock().unwrap().shm.expect("the frame's buffer");
+    let buffer = f.client(id).capture_buffer(
+        Format::Xrgb8888,
+        (w, h),
+        stride,
+        0,
+        (stride * h) as usize,
+        0,
+    );
+    frame.copy(&buffer.buffer);
+    buffer
+}
+
+#[test]
+fn a_screen_capture_begun_before_its_output_went_off_fails() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let globals = f.client(id).bind_capture_globals();
+    f.roundtrip(id);
+    let (frame, record) = f.client(id).wlr_capture(&globals, "HEADLESS-1", None);
+    f.roundtrip(id);
+
+    set_enabled(&mut f, "HEADLESS-1", false);
+    let _buffer = copy_frame(&mut f, id, &frame, &record);
+    f.roundtrip(id);
+
+    assert!(record.lock().unwrap().failed);
+    set_enabled(&mut f, "HEADLESS-1", true);
+}
+
+#[test]
+fn a_screen_capture_of_the_last_output_while_it_is_off_fails() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    let id = f.add_client();
+    let globals = f.client(id).bind_capture_globals();
+    f.roundtrip(id);
+
+    set_enabled(&mut f, "HEADLESS-0", false);
+    let (frame, record) = f.client(id).wlr_capture(&globals, "HEADLESS-0", None);
+    f.roundtrip(id);
+    let _buffer = copy_frame(&mut f, id, &frame, &record);
+    f.roundtrip(id);
+
+    assert!(record.lock().unwrap().failed);
+    set_enabled(&mut f, "HEADLESS-0", true);
+}
+
+#[test]
+fn an_image_copy_session_on_an_output_that_is_off_stops_at_once() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let globals = f.client(id).bind_capture_globals();
+    f.roundtrip(id);
+
+    set_enabled(&mut f, "HEADLESS-1", false);
+    let (_session, record) = f.client(id).ext_capture_session(&globals, "HEADLESS-1");
+    f.roundtrip(id);
+
+    assert!(record.lock().unwrap().failed, "the session is stopped");
+    set_enabled(&mut f, "HEADLESS-1", true);
+}
+
+#[test]
+fn a_window_asking_for_fullscreen_on_an_output_that_is_off_gets_a_live_one() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let window = window_by_app_id(&mut f, "a").unwrap();
+    let gone = f.client(id).output("HEADLESS-1");
+
+    set_enabled(&mut f, "HEADLESS-1", false);
+    f.client(id).window(&surface).set_fullscreen(Some(&gone));
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        f.state().stage.fullscreen_output_of(&window),
+        Some("HEADLESS-0")
+    );
+    set_enabled(&mut f, "HEADLESS-1", true);
+}
+
+#[test]
+fn a_lock_surface_on_the_last_output_while_it_is_off_is_not_configured() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    let id = f.add_client();
+    f.roundtrip(id);
+    let gone = f.client(id).output("HEADLESS-0");
+
+    set_enabled(&mut f, "HEADLESS-0", false);
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    let surface = f.client(id).create_lock_surface(&gone).surface.clone();
+    f.roundtrip(id);
+
+    assert!(
+        f.client(id)
+            .lock_surface(&surface)
+            .configures_received
+            .is_empty()
+    );
+    assert!(f.state().lock_surfaces.is_empty());
+    set_enabled(&mut f, "HEADLESS-0", true);
+}
+
+#[test]
+fn the_last_output_turned_off_forgets_that_its_panel_was_dark() {
+    let mut f = Fixture::new();
+    let output = f.add_output(0, (1920, 1080));
+    // Set by hand: a DPMS request needs the seat session the fixture lacks.
+    f.state().dpms_off_outputs.insert(output.clone());
+    f.state().pending_dpms.insert(output, false);
+
+    set_enabled(&mut f, "HEADLESS-0", false);
+
+    assert!(f.state().dpms_off_outputs.is_empty());
+    assert!(f.state().pending_dpms.is_empty());
+    set_enabled(&mut f, "HEADLESS-0", true);
 }
