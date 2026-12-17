@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use super::{
-    CursorState, DriftWm, ErrorSource, PointerOver, RenderCache, SessionLock, StateFileBaseline,
+    CursorState, DriftWm, ErrorSource, PointerOver, RenderCache, SessionLock, StateFile,
     TapTracker, client_is_unrestricted,
 };
 
@@ -351,7 +351,7 @@ impl DriftWm {
             backend: None,
             ipc_server: None,
             ipc_subscribers: Vec::new(),
-            ipc_last_event_hash: None,
+            ipc_last_event: None,
             decorations: HashMap::new(),
             pending_ssd: HashSet::new(),
             decoration_scale: 1,
@@ -457,10 +457,9 @@ impl DriftWm {
             session: None,
             input_devices: Vec::new(),
             trackpad_send_events: None,
-            state_file: StateFileBaseline::new(),
+            state_file: StateFile::new(),
             session_env: HashMap::new(),
             active_layout: String::new(),
-            active_bookmark_dirty: false,
             autostart,
             active_outputs: HashSet::new(),
             redraws_needed: HashSet::new(),

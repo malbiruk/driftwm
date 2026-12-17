@@ -7,9 +7,8 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
 ## The map
 
 - **Unit tests** — `#[cfg(test)]` modules across `src/` (canvas math, config
-  parsing, membership, persistence change detection, …). Pure logic; smithay
-  glue (handlers, delegates) is deliberately untested — see
-  [caveats.md](caveats.md).
+  parsing, membership, …). Pure logic; smithay glue (handlers, delegates) is
+  deliberately untested — see [caveats.md](caveats.md).
 - **Integration tests** — `tests/*.rs`, linking the lib crate: config
   parse/docs-sync gates, canvas transforms, snap, window-rule matching. One,
   `tests/msg_screenshot_stdout_test.rs`, runs the built `driftwm msg` client as

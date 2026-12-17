@@ -2,7 +2,7 @@
 //!
 //! External tools (launcher, status bars, scripts) read this file to learn
 //! the current camera/zoom and window/layer inventory. Writes are throttled
-//! to ~10/sec and only fire when something actually changed.
+//! to ~10/sec and only fire when the text changed, a title alone aside.
 //!
 //! The `windows=` line is a JSON array of objects with fields `id` (stable
 //! per-session window handle), `app_id`, `title`, `position` ([x, y]), `size`
@@ -26,7 +26,7 @@
 //! internal camera.
 
 use serde::Serialize;
-use smithay::utils::{Logical, Point, Size};
+use smithay::utils::{Logical, Size};
 use smithay::wayland::seat::WaylandFocus;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use driftwm::window_ext::WindowExt;
 
 use crate::ipc::protocol::{
-    CanvasInfo, CanvasLayerInfo, OutputFullscreen, OutputPinned, WindowInfo, WindowMode,
+    CanvasLayerInfo, Event, OutputFullscreen, OutputPinned, StateInfo, WindowInfo, WindowMode,
 };
 
 use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state};
@@ -45,105 +45,97 @@ pub(crate) const STATE_FILE_NAME: &str = "state";
 /// The write is a temporary file and a rename, the costly part of a frame.
 pub(crate) const STATE_FILE_WRITE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Change-detection baseline for the state file, and when the throttle last
-/// let a write through.
-pub struct StateFileBaseline {
-    pub cameras: HashMap<String, (Point<f64, Logical>, f64)>,
+/// The state file's own bookkeeping: what it needs to know whether to write,
+/// and where.
+pub struct StateFile {
+    /// The state changed since the file was last brought up to date.
+    pub stale: bool,
+    /// The text last written, with every title blanked: apps retitle on every
+    /// keystroke, and a title alone is no reason to rewrite the file.
+    pub written: String,
     pub last_write: Instant,
-    pub layout: String,
-    /// `(caps_lock, num_lock)` as of the last write.
-    pub locks: (bool, bool),
-    pub windows: Vec<WindowInfo>,
-    pub layer_count: usize,
-    /// Sorted `(id, output, position, size)` of screen-pinned windows, as the
-    /// state file reports them: `position` is the frame center in rule
-    /// coordinates. Excluded from the canvas window list, like fullscreen
-    /// windows, so they need their own change detection to keep the state
-    /// file's per-output sections from going stale.
-    pub pinned: Vec<(u64, String, [i32; 2], [i32; 2])>,
-    /// Sorted `(output, id, app_id)` of fullscreen windows, kept for the same
-    /// reason as `pinned`.
-    pub fullscreen: Vec<(String, u64, String)>,
-    /// Sorted `(namespace, position, size)` of canvas-positioned layers, for
-    /// the same staleness detection as the pinned/fullscreen signatures.
-    pub canvas_layers: Vec<(String, [i64; 2], [i32; 2])>,
-    /// Name of the active output at the last state-file write. The file's
-    /// top-level camera and `StateInfo`'s per-output `active` flags follow the
-    /// active output, so switching outputs must dirty them even when no camera
-    /// moved.
-    pub active_output: Option<String>,
-    /// The canvas the last event carried. The file does not carry it, so a
-    /// change is broadcast only.
-    pub canvas: CanvasInfo,
     /// Where the file lives; `None` writes and removes nothing, as in a nested
     /// instance that must leave its host session's file alone.
     pub dir: Option<std::path::PathBuf>,
 }
 
-impl StateFileBaseline {
+impl StateFile {
     pub fn new() -> Self {
         Self {
-            cameras: HashMap::new(),
+            stale: false,
+            written: String::new(),
             last_write: Instant::now(),
-            layout: String::new(),
-            locks: (false, false),
-            windows: Vec::new(),
-            layer_count: 0,
-            pinned: Vec::new(),
-            fullscreen: Vec::new(),
-            canvas_layers: Vec::new(),
-            active_output: None,
-            canvas: CanvasInfo::default(),
             dir: None,
         }
     }
 }
 
-/// Whether an output's viewport moved far enough to count as motion rather than
-/// float jitter. The thresholds live here, inside the one predicate both change
-/// detectors call — this one for the runtime state file, and the durable session
-/// store's [`DriftWm::session_store_watch_cameras`]. A tighter threshold in
-/// either would have its file rewritten on an idle desktop at whatever cadence
-/// that caller runs, so neither gets to re-type them.
-///
-/// A non-finite camera or zoom compares false throughout and so reads as
-/// unmoved. Deliberate: it can't be persisted usefully (`valid_camera_seed`
-/// refuses it on load), and calling it motion would re-arm on every iteration
-/// forever, since it never equals the baseline it was stored as either.
-pub(crate) fn viewport_moved(
-    (was_camera, was_zoom): (Point<f64, Logical>, f64),
-    (camera, zoom): (Point<f64, Logical>, f64),
-) -> bool {
-    const CAMERA_EPSILON: f64 = 0.5;
-    const ZOOM_EPSILON: f64 = 0.001;
-    (camera.x - was_camera.x).abs() >= CAMERA_EPSILON
-        || (camera.y - was_camera.y).abs() >= CAMERA_EPSILON
-        || (zoom - was_zoom).abs() >= ZOOM_EPSILON
-}
-
-/// A fullscreen window in the state file's per-output section.
+/// A fullscreen window in the state file's per-output section: the event's
+/// entry without the output, which the line's key names. Built by
+/// destructuring, so a field added to the entry does not compile until it has
+/// an answer here.
 #[derive(Serialize)]
-struct FullscreenInfo {
+struct FullscreenInfo<'a> {
     id: u64,
-    app_id: String,
-    title: String,
+    app_id: &'a str,
+    title: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
 }
 
-/// A screen-pinned window in the state file's per-output section. `position` is
-/// the visual frame's center in rule coordinates (output-center origin, Y-up) —
-/// the numbers a `pinned_to_screen` rule's `position` takes; `size` is that
-/// frame, in pixels.
+impl<'a> From<&'a OutputFullscreen> for FullscreenInfo<'a> {
+    fn from(fullscreen: &'a OutputFullscreen) -> Self {
+        let OutputFullscreen {
+            id,
+            output: _,
+            app_id,
+            title,
+            pid,
+        } = fullscreen;
+        Self {
+            id: *id,
+            app_id,
+            title,
+            pid: *pid,
+        }
+    }
+}
+
+/// A screen-pinned window in the state file's per-output section, as
+/// [`FullscreenInfo`] is. `position` is the visual frame's center in rule
+/// coordinates (output-center origin, Y-up) — the numbers a `pinned_to_screen`
+/// rule's `position` takes; `size` is that frame, in pixels.
 #[derive(Serialize)]
-struct PinnedInfo {
+struct PinnedInfo<'a> {
     id: u64,
-    app_id: String,
-    title: String,
+    app_id: &'a str,
+    title: &'a str,
     position: [i32; 2],
     size: [i32; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
+}
+
+impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
+    fn from(pinned: &'a OutputPinned) -> Self {
+        let OutputPinned {
+            id,
+            output: _,
+            app_id,
+            title,
+            position,
+            size,
+            pid,
+        } = pinned;
+        Self {
+            id: *id,
+            app_id,
+            title,
+            position: *position,
+            size: *size,
+            pid: *pid,
+        }
+    }
 }
 
 /// `(app_id, title)` for a toplevel surface; empty strings when unavailable.
@@ -163,31 +155,6 @@ fn window_app_id_title(
             })
             .unwrap_or_default()
     })
-}
-
-// Title is intentionally excluded from change detection: apps update their title
-// on every keystroke / tab switch, and a write per title change would spam
-// consumers. Title is still serialized when some other change triggers a write.
-fn window_list_changed(a: &[WindowInfo], b: &[WindowInfo]) -> bool {
-    a.len() != b.len()
-        || a.iter().zip(b).any(|(x, y)| {
-            x.id != y.id
-                || x.app_id != y.app_id
-                || x.position != y.position
-                || x.size != y.size
-                || x.is_focused != y.is_focused
-                || x.is_widget != y.is_widget
-                || x.suspended != y.suspended
-                || x.mode != y.mode
-                || x.pid != y.pid
-        })
-}
-
-// Titles are excluded from file dirtiness (see above), but IPC subscribers want
-// them, so a title-only change still pushes an event without rewriting the file.
-// A length change is already covered by `window_list_changed`.
-fn window_titles_changed(a: &[WindowInfo], b: &[WindowInfo]) -> bool {
-    a.iter().zip(b).any(|(x, y)| x.title != y.title)
 }
 
 impl DriftWm {
@@ -277,7 +244,7 @@ impl DriftWm {
             let (app_id, title) = window_app_id_title(&surface);
             let loc = self.stage.position_of(window).unwrap_or_default();
             // window.geometry().size can flicker for some Chromium-class clients
-            // (see fit.rs), causing the occasional spurious write.
+            // (see fit.rs), causing the occasional spurious event and write.
             let chrome = self.element_chrome(window);
             let (rx, ry) = driftwm::canvas::content_to_rule(loc, window.geometry().size, chrome);
             let size = chrome.frame_size(window.geometry().size);
@@ -348,10 +315,9 @@ impl DriftWm {
         (layers, canvas_layers)
     }
 
-    /// Screen-space windows (fullscreen + pinned) for the IPC `state` reply,
-    /// each tagged with its output. Mirrors the state file's per-output
-    /// `outputs.{name}.{fullscreen,pinned}` sections (same source fields), so a
-    /// consumer reading either representation sees the same windows. Sorted for
+    /// Screen-space windows (fullscreen + pinned), each tagged with its output:
+    /// the IPC `state` reply's lists, and through them the state file's
+    /// per-output `outputs.{name}.{fullscreen,pinned}` sections. Sorted for
     /// deterministic output (the underlying maps are unordered).
     pub fn screen_space_inventory(&self) -> (Vec<OutputFullscreen>, Vec<OutputPinned>) {
         let mut fullscreen: Vec<OutputFullscreen> = Vec::new();
@@ -426,274 +392,140 @@ impl DriftWm {
         ))
     }
 
-    /// `(caps_lock, num_lock)` of the seat's keyboard.
+    /// `(caps_lock, num_lock)` of the seat's keyboard. Read from the keyboard
+    /// rather than a LED callback, which a start-up lock or a reload that sets
+    /// one never reaches.
     pub(crate) fn lock_state(&self) -> (bool, bool) {
         let mods = self.seat.get_keyboard().unwrap().modifier_state();
         (mods.caps_lock, mods.num_lock)
     }
 
-    /// Broadcast a changed state to subscribers and write it to `state` in
-    /// `state_file.dir`, atomically: a `.tmp`, then a rename. With no directory
-    /// nothing is written, and the change is recorded as if it had been.
+    /// Send subscribers the state if it changed, and bring the file in
+    /// `state_file.dir` up to date with it, at most once per
+    /// [`STATE_FILE_WRITE_INTERVAL`].
     pub fn write_state_file_if_dirty(&mut self) {
-        // Subscribers get an event per rendered frame while something changes —
+        // Subscribers get an event per rendered frame while something changes:
         // a client animating from snapshots (a minimap) can't work from the
-        // file's rate. Only the file write stays on the
-        // `STATE_FILE_WRITE_INTERVAL` throttle. With no subscribers, keep the
-        // cheap early-out before the allocating window_inventory() +
-        // with_states locks.
-        let throttle_elapsed = self.state_file.last_write.elapsed() >= STATE_FILE_WRITE_INTERVAL;
-        if !throttle_elapsed && self.ipc_subscribers.is_empty() {
+        // file's rate. Only the file write waits for the throttle.
+        let may_write = self.state_file.dir.is_some()
+            && self.state_file.last_write.elapsed() >= STATE_FILE_WRITE_INTERVAL;
+        if !may_write && self.ipc_subscribers.is_empty() {
             return;
         }
 
         // Retry any event bytes a stalled subscriber couldn't take, so it
         // converges after draining even if nothing else changes.
         crate::ipc::flush_subscriber_outboxes(self);
-
-        let window_fps = self.window_inventory();
-
-        let (layers, canvas_layer_infos) = self.layer_inventory();
-        let canvas_sig: Vec<(String, [i64; 2], [i32; 2])> = canvas_layer_infos
-            .iter()
-            .map(|c| (c.app_id.clone(), c.position, c.size))
-            .collect();
-
-        // Screen-space windows (pinned + fullscreen) live outside `windows=`, so
-        // they need their own change detection or the per-output sections go
-        // stale — e.g. dragging a pinned window, or a window opening straight
-        // into fullscreen on an untouched monitor (no camera move, never in the
-        // canvas list).
-        let mut pinned_by_output: HashMap<String, Vec<PinnedInfo>> = HashMap::new();
-        for window in self.stage.windows() {
-            let Some(surface) = window.wl_surface() else {
-                continue;
-            };
-            let Some(p) = self.stage.pin_of(window) else {
-                continue;
-            };
-            let (app_id, title) = window_app_id_title(&surface);
-            let chrome = self.element_chrome(window);
-            let Some((rx, ry)) = self.pinned_rule_coords(p, window.geometry().size, chrome) else {
-                continue;
-            };
-            let size = chrome.frame_size(window.geometry().size);
-            let id = self
-                .stage
-                .id_of(window)
-                .expect("window from stage.windows() has an id")
-                .0;
-            pinned_by_output
-                .entry(p.output.clone())
-                .or_default()
-                .push(PinnedInfo {
-                    id,
-                    app_id,
-                    title,
-                    position: [rx, ry],
-                    size: [size.w, size.h],
-                    pid: self.client_pid(&surface),
-                });
-        }
-
-        let mut fullscreen_by_output: HashMap<String, FullscreenInfo> = HashMap::new();
-        for (output, fs) in self.stage.fullscreen_entries() {
-            // Dead fullscreen windows may lack an id until the reap pass runs —
-            // skip them here too (see `screen_space_inventory`).
-            let Some(id) = self.stage.id_of(&fs.window) else {
-                continue;
-            };
-            if let Some(surface) = fs.window.wl_surface() {
-                let (app_id, title) = window_app_id_title(&surface);
-                fullscreen_by_output.insert(
-                    output.clone(),
-                    FullscreenInfo {
-                        id: id.0,
-                        app_id,
-                        title,
-                        pid: self.client_pid(&surface),
-                    },
-                );
-            }
-        }
-
-        // Sorted signatures for change detection (HashMap order is
-        // nondeterministic; title excluded, matching the windows= title policy).
-        let mut pinned_sig: Vec<(u64, String, [i32; 2], [i32; 2])> = Vec::new();
-        for (name, pins) in &pinned_by_output {
-            for p in pins {
-                pinned_sig.push((p.id, name.clone(), p.position, p.size));
-            }
-        }
-        pinned_sig.sort();
-        let mut fullscreen_sig: Vec<(String, u64, String)> = fullscreen_by_output
-            .iter()
-            .map(|(name, f)| (name.clone(), f.id, f.app_id.clone()))
-            .collect();
-        fullscreen_sig.sort();
-
-        // Read from the keyboard rather than a LED callback, which a start-up
-        // lock or a reload that sets one never reaches.
-        let keyboard_dirty = self.state_file.layout != self.active_layout
-            || self.state_file.locks != self.lock_state();
-        let mut any_output_dirty = false;
-        for output in self.space.outputs() {
-            let os = output_state(output);
-            let name = output.name();
-            let (cam, z) = (os.camera, os.zoom);
-            drop(os);
-            if let Some(&cached) = self.state_file.cameras.get(&name) {
-                if viewport_moved(cached, (cam, z)) {
-                    any_output_dirty = true;
-                    break;
-                }
-            } else {
-                any_output_dirty = true;
-                break;
-            }
-        }
-        let windows_dirty = window_list_changed(&window_fps, &self.state_file.windows)
-            || layers.len() != self.state_file.layer_count
-            || canvas_sig != self.state_file.canvas_layers;
-        let screen_space_dirty =
-            pinned_sig != self.state_file.pinned || fullscreen_sig != self.state_file.fullscreen;
-
-        let titles_dirty = window_titles_changed(&window_fps, &self.state_file.windows);
-        let active_name = self.active_output().map(|o| o.name());
-        let active_dirty = active_name != self.state_file.active_output;
-        // Broadcast-only, like a title change (see `active_bookmark_dirty`).
-        let incumbent_dirty = std::mem::take(&mut self.active_bookmark_dirty);
-        // A reload, a bar or a monitor can change it with nothing else moving.
-        let canvas = crate::ipc::canvas_info(self);
-        let canvas_dirty = canvas != self.state_file.canvas;
-        self.state_file.canvas = canvas;
-
-        if !keyboard_dirty
-            && !any_output_dirty
-            && !windows_dirty
-            && !screen_space_dirty
-            && !active_dirty
-        {
-            if titles_dirty || incumbent_dirty || canvas_dirty {
-                crate::ipc::broadcast_state_event(self);
-                // Cache the new titles or this re-fires every tick; the file
-                // itself deliberately stays stale on title-only changes.
-                if titles_dirty {
-                    self.state_file.windows = window_fps;
-                }
-            }
-            return;
-        }
         crate::ipc::broadcast_state_event(self);
-
-        // The file and the caches that gate the dirty flags wait for the
-        // throttle. Sub-throttle frames where the `StateInfo` didn't actually
-        // change are deduped by the event-bytes hash in the broadcast.
-        if !throttle_elapsed {
-            return;
-        }
-        self.state_file.last_write = Instant::now();
-
-        let z = self.zoom();
-        let vp = self.get_viewport_size();
-        let (cx, cy) = driftwm::canvas::viewport_center(self.camera(), z, vp);
-
-        // no separate dirty field: layout_short follows the active XKB group, so the
-        // layout compare covers it (except two layouts sharing a display name).
-        let layout_short = crate::ipc::active_layout_short(self);
-        let on_off = |on: bool| if on { "on" } else { "off" };
-        let (caps_lock, num_lock) = self.lock_state();
-        let mut content = format!(
-            "x={cx:.0}\ny={cy:.0}\nzoom={z:.3}\nlayout={}\nlayout_short={layout_short}\ncaps_lock={}\nnum_lock={}\n",
-            self.active_layout,
-            on_off(caps_lock),
-            on_off(num_lock),
-        );
-
-        if let Some(output) = self.active_output() {
-            let home_return = output_state(&output).home_return.clone();
-            if let Some(ref ret) = home_return {
-                let sz = ret.zoom;
-                let (sx, sy) = driftwm::canvas::viewport_center(ret.camera, sz, vp);
-                content += &format!("saved_x={sx:.0}\nsaved_y={sy:.0}\nsaved_zoom={sz:.3}\n");
-            }
-        }
-
-        if !window_fps.is_empty()
-            && let Ok(json) = serde_json::to_string(&window_fps)
-        {
-            content += "windows=";
-            content += &json;
-            content.push('\n');
-        }
-
-        let layers_line = state_file_layers(&layers);
-        if !layers_line.is_empty() {
-            content += &format!("layers={layers_line}\n");
-        }
-
-        if !canvas_layer_infos.is_empty()
-            && let Ok(json) = serde_json::to_string(&canvas_layer_infos)
-        {
-            content += &format!("canvas_layers={json}\n");
-        }
-
-        // Per-output camera/zoom + screen-space (fullscreen, pinned) inventory.
-        for output in self.space.outputs() {
-            let name = output.name();
-            let (cam, z) = {
-                let os = output_state(output);
-                (os.camera, os.zoom)
-            };
-            content += &per_output_camera_lines(&name, cam, z, output_logical_size(output));
-
-            if let Some(info) = fullscreen_by_output.get(&name)
-                && let Ok(json) = serde_json::to_string(info)
-            {
-                content += &format!("outputs.{name}.fullscreen={json}\n");
-            }
-
-            if let Some(pins) = pinned_by_output.get(&name)
-                && let Ok(json) = serde_json::to_string(pins)
-            {
-                content += &format!("outputs.{name}.pinned={json}\n");
-            }
-        }
-
-        // Update content caches only after a successful atomic rename, so a
-        // transient FS error gets retried on the next call instead of being
-        // silently swallowed. With no directory there is nothing to retry:
-        // the caches advance so the dirty flags settle.
-        let written = match &self.state_file.dir {
-            Some(dir) => {
-                std::fs::create_dir_all(dir).is_ok()
-                    && driftwm::session::write_private(
-                        &state_tmp_path(dir),
-                        &dir.join(STATE_FILE_NAME),
-                        content.as_bytes(),
-                        false,
-                    )
-                    .is_ok()
-            }
-            None => true,
-        };
-        if written {
-            self.state_file.layer_count = layers.len();
-            for output in self.space.outputs() {
-                let os = output_state(output);
-                self.state_file
-                    .cameras
-                    .insert(output.name(), (os.camera, os.zoom));
-            }
-            self.state_file.layout = self.active_layout.clone();
-            self.state_file.locks = self.lock_state();
-            self.state_file.windows = window_fps;
-            self.state_file.pinned = pinned_sig;
-            self.state_file.fullscreen = fullscreen_sig;
-            self.state_file.canvas_layers = canvas_sig;
-            self.state_file.active_output = active_name;
+        if may_write && self.state_file.stale {
+            self.write_state_file();
         }
     }
+
+    /// Write the last event's state to `state`, atomically: a `.tmp`, then a
+    /// rename. Skipped when the text, titles aside, is the one last written.
+    fn write_state_file(&mut self) {
+        let (Some(dir), Some(Event::State(info))) = (&self.state_file.dir, &self.ipc_last_event)
+        else {
+            return;
+        };
+        let viewport = self.get_viewport_size();
+        let saved = self.active_output().and_then(|output| {
+            output_state(&output).home_return.as_ref().map(|ret| {
+                let (x, y) = driftwm::canvas::viewport_center(ret.camera, ret.zoom, viewport);
+                (x, y, ret.zoom)
+            })
+        });
+        let mut blanked = info.clone();
+        blanked.windows.iter_mut().for_each(|w| w.title.clear());
+        blanked.fullscreen.iter_mut().for_each(|f| f.title.clear());
+        blanked.pinned.iter_mut().for_each(|p| p.title.clear());
+        let untitled = state_file_text(&blanked, saved);
+        if untitled == self.state_file.written {
+            self.state_file.stale = false;
+            return;
+        }
+
+        self.state_file.last_write = Instant::now();
+        let text = state_file_text(info, saved);
+        // Recorded only once the rename is done, so a failed write is retried at
+        // the next pass past the throttle.
+        if std::fs::create_dir_all(dir).is_ok()
+            && driftwm::session::write_private(
+                &state_tmp_path(dir),
+                &dir.join(STATE_FILE_NAME),
+                text.as_bytes(),
+                false,
+            )
+            .is_ok()
+        {
+            self.state_file.written = untitled;
+            self.state_file.stale = false;
+        }
+    }
+}
+
+/// The state file's text for `info`. `saved` is the active output's home
+/// return as `(x, y, zoom)`, its centre Y-up: the file carries it, the event
+/// does not.
+fn state_file_text(info: &StateInfo, saved: Option<(f64, f64, f64)>) -> String {
+    let (cx, cy) = info.camera;
+    let z = info.zoom;
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let mut content = format!(
+        "x={cx:.0}\ny={cy:.0}\nzoom={z:.3}\nlayout={}\nlayout_short={}\ncaps_lock={}\nnum_lock={}\n",
+        info.layout,
+        info.layout_short,
+        on_off(info.caps_lock),
+        on_off(info.num_lock),
+    );
+
+    if let Some((sx, sy, sz)) = saved {
+        content += &format!("saved_x={sx:.0}\nsaved_y={sy:.0}\nsaved_zoom={sz:.3}\n");
+    }
+
+    if !info.windows.is_empty()
+        && let Ok(json) = serde_json::to_string(&info.windows)
+    {
+        content += "windows=";
+        content += &json;
+        content.push('\n');
+    }
+
+    let layers_line = state_file_layers(&info.layers);
+    if !layers_line.is_empty() {
+        content += &format!("layers={layers_line}\n");
+    }
+
+    if !info.canvas_layers.is_empty()
+        && let Ok(json) = serde_json::to_string(&info.canvas_layers)
+    {
+        content += &format!("canvas_layers={json}\n");
+    }
+
+    for output in &info.outputs {
+        let name = &output.name;
+        content += &per_output_camera_lines(name, output.camera, output.zoom);
+
+        if let Some(fullscreen) = info.fullscreen.iter().find(|f| &f.output == name)
+            && let Ok(json) = serde_json::to_string(&FullscreenInfo::from(fullscreen))
+        {
+            content += &format!("outputs.{name}.fullscreen={json}\n");
+        }
+
+        let pins: Vec<PinnedInfo> = info
+            .pinned
+            .iter()
+            .filter(|p| &p.output == name)
+            .map(PinnedInfo::from)
+            .collect();
+        if !pins.is_empty()
+            && let Ok(json) = serde_json::to_string(&pins)
+        {
+            content += &format!("outputs.{name}.pinned={json}\n");
+        }
+    }
+    content
 }
 
 /// Layer namespaces as the state file's comma-separated `layers=` value. A
@@ -713,17 +545,11 @@ fn state_file_layers(layers: &[String]) -> String {
         .join(",")
 }
 
-/// The `outputs.{name}.camera_x/camera_y/zoom` lines for one output. The camera
-/// is published as the viewport centre in canvas coordinates (Y-up), the same
-/// convention as the top-level `x=`/`y=` and IPC's per-output `camera`, not the
+/// The `outputs.{name}.camera_x/camera_y/zoom` lines for one output.
+/// `(cx, cy)` is IPC's per-output `camera`: the viewport centre in canvas
+/// coordinates (Y-up), the same convention as the top-level `x=`/`y=`, not the
 /// internal top-left camera.
-fn per_output_camera_lines(
-    name: &str,
-    camera: Point<f64, Logical>,
-    zoom: f64,
-    logical: Size<i32, Logical>,
-) -> String {
-    let (cx, cy) = driftwm::canvas::viewport_center(camera, zoom, logical);
+fn per_output_camera_lines(name: &str, (cx, cy): (f64, f64), zoom: f64) -> String {
     format!(
         "outputs.{name}.camera_x={cx:.1}\noutputs.{name}.camera_y={cy:.1}\noutputs.{name}.zoom={zoom:.3}\n"
     )
@@ -842,59 +668,14 @@ mod tests {
         assert_eq!(state_file_layers(&layers), "waybar,evilx=1e9,ab");
     }
 
-    fn win(id: u64, title: &str) -> WindowInfo {
-        WindowInfo {
-            id,
-            app_id: "app".into(),
-            title: title.into(),
-            position: [0, 0],
-            size: [100, 100],
-            is_focused: false,
-            is_widget: false,
-            suspended: false,
-            mode: WindowMode::Normal,
-            pid: None,
-        }
-    }
-
-    #[test]
-    fn viewport_motion_thresholds_hold_for_both_detectors() {
-        let at = |x: f64, y: f64, zoom: f64| (Point::from((x, y)), zoom);
-        let origin = at(0.0, 0.0, 1.0);
-
-        assert!(viewport_moved(origin, at(0.5, 0.0, 1.0)));
-        assert!(viewport_moved(origin, at(0.0, -0.5, 1.0)));
-        assert!(!viewport_moved(origin, at(0.49, 0.49, 1.0)));
-        assert!(viewport_moved(origin, at(0.0, 0.0, 0.999)));
-        assert!(!viewport_moved(origin, at(0.0, 0.0, 0.9995)));
-
-        // Non-finite reads as unmoved either way — see viewport_moved's doc.
-        let nan = at(f64::NAN, 0.0, 1.0);
-        assert!(!viewport_moved(origin, nan));
-        assert!(!viewport_moved(nan, nan));
-    }
-
-    #[test]
-    fn titles_changed_detects_title_only_diff() {
-        let a = vec![win(1, "one"), win(2, "two")];
-        let b = vec![win(1, "one"), win(2, "TWO")];
-        assert!(window_titles_changed(&a, &b));
-    }
-
-    #[test]
-    fn titles_changed_ignores_equal_titles() {
-        let a = vec![win(1, "one"), win(2, "two")];
-        let b = vec![win(1, "one"), win(2, "two")];
-        assert!(!window_titles_changed(&a, &b));
-    }
-
     #[test]
     fn per_output_camera_publishes_the_viewport_center() {
         let logical = Size::from((1920, 1080));
-        let camera = Point::from((-1234.0, -5678.0));
+        let camera = smithay::utils::Point::from((-1234.0, -5678.0));
         let zoom = 0.75;
 
-        let content = per_output_camera_lines("eDP-1", camera, zoom, logical);
+        let center = driftwm::canvas::viewport_center(camera, zoom, logical);
+        let content = per_output_camera_lines("eDP-1", center, zoom);
         assert!(
             content.contains("outputs.eDP-1.camera_x=46.0\n")
                 && content.contains("outputs.eDP-1.camera_y=4958.0\n"),
@@ -911,37 +692,5 @@ mod tests {
             (resolved.x - camera.x).abs() < 0.1 && (resolved.y - camera.y).abs() < 0.1,
             "round trip landed at {resolved:?}"
         );
-    }
-
-    #[test]
-    fn list_changed_detects_suspend_transition() {
-        // A suspend conversion is in-place: same id/app_id/rect/focus — only
-        // `suspended` flips. Without it in the closure, subscribers and the
-        // state file never see the transition.
-        let a = vec![win(1, "one")];
-        let mut b = a.clone();
-        b[0].suspended = true;
-        assert!(window_list_changed(&a, &b));
-    }
-
-    #[test]
-    fn list_changed_detects_mode_only_diff() {
-        // fit_window and fill_window can change a window's mode without
-        // touching its geometry, so mode needs its own place in the closure.
-        let a = vec![win(1, "one")];
-        let mut b = a.clone();
-        b[0].mode = WindowMode::Fill;
-        assert!(window_list_changed(&a, &b));
-    }
-
-    #[test]
-    fn list_changed_detects_pid_only_diff() {
-        // A live client's pid never changes, but a dead client's unreaped
-        // window loses it.
-        let mut a = vec![win(1, "one")];
-        a[0].pid = Some(4242);
-        let mut b = a.clone();
-        b[0].pid = None;
-        assert!(window_list_changed(&a, &b));
     }
 }

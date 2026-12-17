@@ -71,7 +71,7 @@ pub use map_pending::MapPending;
 pub(crate) use membership::{end_popup_membership, enter_canvas_layer, send_layer_output_leaves};
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
-pub use persistence::{StateFileBaseline, read_all_per_output_state, state_file_dir_for};
+pub use persistence::{StateFile, read_all_per_output_state, state_file_dir_for};
 pub use relaunch::{PendingRelaunch, RelaunchMarker};
 pub use render_cache::{BorderCacheEntry, RenderCache, ShadowCacheEntry};
 pub(crate) use resize::{owes_a_configured_size, resize_constraints};
@@ -992,9 +992,9 @@ pub struct DriftWm {
     /// Subscribed IPC connections receiving pushed state events. Pruned when a
     /// push write finds the connection gone, and on connection teardown.
     pub ipc_subscribers: Vec<crate::ipc::Subscriber>,
-    /// Hash of the last broadcast event, to skip re-sending an identical
-    /// snapshot when a dirty tick didn't change what subscribers see.
-    pub ipc_last_event_hash: Option<u64>,
+    /// The state every subscriber holds or has queued, and the one the state
+    /// file is written from: a pass that builds an equal one sends nothing.
+    pub ipc_last_event: Option<crate::ipc::protocol::Event>,
     // -- global: SSD decorations --
     pub decorations:
         HashMap<crate::decorations::DecorationKey, crate::decorations::WindowDecoration>,
@@ -1337,7 +1337,7 @@ pub struct DriftWm {
     /// re-enable a trackpad the user turned off.
     pub trackpad_send_events: Option<driftwm::config::SendEvents>,
 
-    pub state_file: StateFileBaseline,
+    pub state_file: StateFile,
     /// The session variables every child sees (`WAYLAND_DISPLAY`, `XDG_*`);
     /// empty until [`DriftWm::set_session_env`] runs. Layered into
     /// `config.child_env` rather than the process environment, so a config
@@ -1345,12 +1345,6 @@ pub struct DriftWm {
     pub session_env: HashMap<String, String>,
     /// Active XKB layout name (e.g. "English (US)"), updated on key events.
     pub active_layout: String,
-    /// Set by the per-frame ext-workspace refresh when any output's active
-    /// bookmark flipped. Broadcast-only (like a title change): forces a
-    /// subscription push without marking the state file dirty, since an
-    /// incumbent can flip with the camera still (set-bookmark under the current
-    /// viewport, delete of the active bookmark).
-    pub active_bookmark_dirty: bool,
 
     pub autostart: Vec<String>,
 
@@ -1637,7 +1631,6 @@ impl DriftWm {
                 "virtual_keymaps_held",
                 self.virtual_kb_bindings.held_keymap_count(),
             ),
-            ("state_file_cameras", self.state_file.cameras.len()),
             ("disconnected_outputs", self.disconnected_outputs.len()),
             ("disabled_outputs", self.disabled_outputs.len()),
             ("output_globals", self.output_globals.len()),

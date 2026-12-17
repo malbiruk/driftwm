@@ -85,7 +85,6 @@ fn subscribe_and_drain(f: &mut Fixture, ipc: &Path) -> UnixStream {
 /// the start-up state and the layout name, so any line it reads next was pushed by a change.
 fn subscribed(toml: &str, socket_dir: &TempDir) -> (Fixture, UnixStream) {
     let mut f = fixture(toml);
-    f.skip_baseline_check();
     let ipc = f.start_ipc(socket_dir.path());
     let mut subscriber = subscribe_and_drain(&mut f, &ipc);
     // The first physical key reports the layout name, which is not under test.

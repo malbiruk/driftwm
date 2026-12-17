@@ -109,8 +109,6 @@ fn a_pinned_window_with_an_empty_app_id_is_listed() {
     let id = f.add_client();
     map_nameless(&mut f, id, Some(""));
     let dir = TempDir::new();
-    // The writer's camera baseline outlives the scenario by design.
-    f.skip_baseline_check();
 
     let (fullscreen, pinned) = f.state().screen_space_inventory();
     let file = state_file(&mut f, &dir);
@@ -139,8 +137,6 @@ fn a_fullscreen_window_with_an_empty_app_id_is_listed() {
     let window = map_nameless(&mut f, id, Some(""));
     f.state().enter_fullscreen(&window, Some(output));
     let dir = TempDir::new();
-    // The writer's camera baseline outlives the scenario by design.
-    f.skip_baseline_check();
 
     let (fullscreen, pinned) = f.state().screen_space_inventory();
     let file = state_file(&mut f, &dir);

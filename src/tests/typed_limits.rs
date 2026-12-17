@@ -224,8 +224,6 @@ fn msg_move_takes_its_limit_and_reads_back_the_same_number_everywhere() {
     let state_dir = TempDir::new();
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    // The state file writer's camera baseline outlives the scenario.
-    f.skip_baseline_check();
     let client = f.add_client();
     map_window(&mut f, client, "app", (400, 300));
 
@@ -295,8 +293,6 @@ fn a_position_past_the_i32_range_round_trips_exactly() {
         let cache = TempDir::new();
         let mut f = Fixture::with_config(config(RESTORE_WINDOWS));
         f.add_output(1, (1920, 1080));
-        // The state file writer's camera baseline outlives the scenario.
-        f.skip_baseline_check();
         f.state().session_store.path = Some(path.clone());
         map_saveable(&mut f, &cache, "app");
 

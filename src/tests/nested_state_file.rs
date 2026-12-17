@@ -53,8 +53,6 @@ fn subscribe_and_drain(f: &mut Fixture, ipc: &Path) -> UnixStream {
 fn subscribed_fixture(socket_dir: &TempDir) -> (Fixture, UnixStream) {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
-    // The writer's camera baseline outlives the scenario by design.
-    f.skip_baseline_check();
     let ipc = f.start_ipc(socket_dir.path());
     let subscriber = subscribe_and_drain(&mut f, &ipc);
     (f, subscriber)
@@ -142,30 +140,13 @@ fn another_instances_temp_file_is_neither_used_nor_deleted() {
     }
 }
 
-/// With nothing to write, the writer still records the change as written;
-/// otherwise its dirty checks never settle, and every pass past the throttle
-/// rebuilds the file's content.
 #[test]
-fn an_instance_with_no_state_directory_records_each_change_and_still_feeds_subscribers() {
+fn an_instance_with_no_state_directory_still_feeds_subscribers() {
     let socket_dir = TempDir::new();
     let (mut f, mut subscriber) = subscribed_fixture(&socket_dir);
     assert!(
         f.state().state_file.dir.is_none(),
         "precondition: no directory"
-    );
-    let output = f.state().active_output().unwrap().name();
-    let recorded = |f: &mut Fixture| {
-        f.state()
-            .state_file
-            .cameras
-            .get(&output)
-            .map(|&(camera, _)| camera)
-    };
-    let moved_to = Point::from((700.0, 400.0));
-    assert_ne!(
-        recorded(&mut f),
-        Some(moved_to),
-        "precondition: the camera is not recorded yet"
     );
 
     change_state_and_write(&mut f);
@@ -175,18 +156,13 @@ fn an_instance_with_no_state_directory_records_each_change_and_still_feeds_subsc
         1,
         "the subscriber must get the change"
     );
-    assert_eq!(
-        recorded(&mut f),
-        Some(moved_to),
-        "the writer must record the camera as written"
-    );
 }
 
 /// A client that subscribes after the last broadcast, with nothing changed
-/// since, still gets the next broadcast: the repeat of an unchanged state is
-/// suppressed only between subscribers who already hold it.
+/// since, holds the state from its snapshot: the next broadcast of that same
+/// state sends it nothing.
 #[test]
-fn a_later_subscriber_gets_the_next_event_though_the_state_is_unchanged() {
+fn a_later_subscriber_gets_no_repeat_of_the_state_its_snapshot_holds() {
     let socket_dir = TempDir::new();
     let (mut f, mut first) = subscribed_fixture(&socket_dir);
     change_state_and_write(&mut f);
@@ -199,5 +175,5 @@ fn a_later_subscriber_gets_the_next_event_though_the_state_is_unchanged() {
     let mut second = subscribe_and_drain(&mut f, &socket_dir.path().join("ipc.sock"));
     crate::ipc::broadcast_state_event(f.state());
 
-    assert_eq!(lines_ready(&mut second), 1);
+    assert_eq!(lines_ready(&mut second), 0);
 }

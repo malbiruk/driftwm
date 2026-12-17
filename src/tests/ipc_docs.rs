@@ -1559,8 +1559,6 @@ const STATE_FILE_BRANCHES: &[&str] = &[
 /// `<name>`, as the page writes it.
 fn state_file_with_every_key() -> Vec<(String, String)> {
     let mut f = Fixture::with_config(config(WIDGET_ON_CANVAS));
-    // The writer's camera baseline outlives the scenario by design.
-    f.skip_baseline_check();
     let first = f.add_output(1, (1920, 1080));
     let second = f.add_output(2, (1280, 720));
     let id = f.add_client();

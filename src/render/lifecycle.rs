@@ -66,10 +66,7 @@ pub fn refresh_ext_workspaces(state: &mut crate::state::DriftWm) {
             usable_center,
             incumbent.as_deref(),
         );
-        if winner != incumbent {
-            output_state(output).active_bookmark = winner;
-            state.active_bookmark_dirty = true;
-        }
+        output_state(output).active_bookmark = winner;
     }
 
     let active = state

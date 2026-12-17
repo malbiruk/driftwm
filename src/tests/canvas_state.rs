@@ -153,8 +153,8 @@ fn a_subscription_event_carries_the_canvas() {
     );
 }
 
-/// A subscriber that has read its acknowledgement and first snapshot, with the
-/// state writer's baseline caught up, so what it reads next a change pushed.
+/// A subscriber that has read its acknowledgement and first snapshot, so what
+/// it reads next a change pushed.
 fn subscribed(f: &mut Fixture, ipc: &Path) -> BufReader<UnixStream> {
     let mut stream = UnixStream::connect(ipc).expect("connect ipc socket");
     let mut request = serde_json::to_vec(&Request::Subscribe).unwrap();
@@ -181,7 +181,6 @@ fn subscribed(f: &mut Fixture, ipc: &Path) -> BufReader<UnixStream> {
             Err(e) => panic!("ipc read error: {e}"),
         }
     }
-    events_after_a_write(f, &mut reader);
     reader
 }
 
@@ -209,7 +208,7 @@ fn a_reload_that_changes_only_the_size_reaches_subscribers_and_one_that_changes_
     let temp = TempDir::new();
     let toml = "[canvas]\nsize = [4000, 3000]\n";
     let mut f = fixture(toml);
-    // The writer's camera baseline outlives the scenario by design.
+    // A reload queues a mode change only the udev render loop drains.
     f.skip_baseline_check();
     let ipc = f.start_ipc(temp.path());
     let mut subscriber = subscribed(&mut f, &ipc);

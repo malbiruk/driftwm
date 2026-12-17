@@ -5,11 +5,9 @@ starts through IPC: the pointer is sent to the second output, the move
 asked for, and the pointer sent back, all within a fraction of a second of
 the move's start.
 
-A snapshot follows each drawn frame, but none when the view moved less
-than half a pixel from the one the state file last took, which a landing
-sometimes is. So a move whose last snapshot is short of the target by
-less than that says nothing, and the move runs again, up to ATTEMPTS
-times: a compositor that never draws the landing ends every one short."""
+A snapshot follows each drawn frame. A move whose last snapshot is short of
+the target runs again, up to ATTEMPTS times: a compositor that never draws
+the landing ends every one short."""
 
 import json
 

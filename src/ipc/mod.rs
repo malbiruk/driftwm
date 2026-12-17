@@ -233,8 +233,8 @@ fn serve_connection(
 
 /// Tear down a connection, forgetting its subscription. Must run while the
 /// serving fd is still open: once calloop closes it, the fd number can be
-/// reused by a new connection, and a stale registry entry keyed on it would
-/// swallow that connection's own `Subscribe`.
+/// reused by a new connection, which would be sent the events a stale registry
+/// entry keyed on it still holds.
 fn disconnect(stream: &UnixStream, state: &mut DriftWm) -> PostAction {
     let fd = stream.as_raw_fd();
     state.ipc_subscribers.retain(|s| s.fd != fd);
@@ -1530,10 +1530,11 @@ fn wait_writable(stream: &UnixStream, deadline: Instant) -> std::io::Result<()> 
     }
 }
 
-/// A subscribed IPC connection: the serving stream's fd (for dedup and
-/// disconnect cleanup), a cloned write handle, and at most two buffered
-/// events — the unwritten tail of the one in flight, plus the newest queued
-/// one (older queued events are superseded, since each is a full snapshot).
+/// A subscribed IPC connection: the serving stream's fd (what a repeated
+/// `Subscribe` and a disconnect find it by), a cloned write handle, and at
+/// most two buffered events — the unwritten tail of the one in flight, plus the
+/// newest queued one (older queued events are superseded, since each is a full
+/// snapshot).
 /// Writes never block, so a subscriber that stops reading just accumulates a
 /// queued event and converges once its socket drains.
 pub struct Subscriber {
@@ -1543,10 +1544,10 @@ pub struct Subscriber {
     queued: Option<Vec<u8>>,
 }
 
-/// Ack a `Subscribe`, push the current snapshot, and register the connection for
-/// future pushes. A repeat on an already-subscribed connection just re-sends the
-/// snapshot (deduped by the serving stream's fd). A failed `try_clone` replies
-/// `Err` and registers nothing.
+/// Ack a `Subscribe`, push the last event as the snapshot, and register the
+/// connection for future pushes. A repeat on an already-subscribed connection
+/// re-sends the snapshot and replaces its entry. A failed `try_clone` replies
+/// `Err` and changes nothing.
 fn subscribe(stream: &UnixStream, state: &mut DriftWm) -> std::io::Result<()> {
     // Clone the write half before acking, so a clone failure surfaces as an
     // error reply rather than a silently half-registered subscriber.
@@ -1556,64 +1557,60 @@ fn subscribe(stream: &UnixStream, state: &mut DriftWm) -> std::io::Result<()> {
             return write_reply(stream, &Err(format!("cannot subscribe: {e}")));
         }
     };
+    // Off the list while the others get the state brought up to date, or half
+    // an event could land in front of the ack. `serve_connection` has just
+    // flushed what this connection had pending.
+    let fd = stream.as_raw_fd();
+    state.ipc_subscribers.retain(|s| s.fd != fd);
+    broadcast_state_event(state);
     write_reply(stream, &Ok(Response::Ok))?;
-    // The initial snapshot may block (bounded): the client just asked for it,
-    // so it's reading — same guarantee a `state` reply gets.
-    let mut bytes = serde_json::to_vec(&Event::State(state_info(state)))?;
+    // The snapshot is the last event, so every subscriber holds that event or
+    // has it queued, and the next change reaches this one too. It may block
+    // (bounded): the client just asked for it, so it's reading — same
+    // guarantee a `state` reply gets.
+    let event = state
+        .ipc_last_event
+        .as_ref()
+        .expect("broadcast_state_event records the event");
+    let mut bytes = serde_json::to_vec(event)?;
     bytes.push(b'\n');
     write_line(stream, &bytes, Instant::now() + WRITE_TIMEOUT)?;
-    let fd = stream.as_raw_fd();
-    if !state.ipc_subscribers.iter().any(|s| s.fd == fd) {
-        state.ipc_subscribers.push(Subscriber {
-            fd,
-            stream: clone,
-            partial: Vec::new(),
-            queued: None,
-        });
-        // The dedupe hash may describe a broadcast made before this client
-        // (or with no subscriber at all): the next dirty tick must reach it.
-        state.ipc_last_event_hash = None;
-    }
+    state.ipc_subscribers.push(Subscriber {
+        fd,
+        stream: clone,
+        partial: Vec::new(),
+        queued: None,
+    });
     Ok(())
 }
 
-/// Push the current state to every subscriber, dropping the ones whose
-/// connection is gone. Writes never block: a subscriber still draining a
-/// previous event gets this one queued (superseding any older queued event)
-/// and converges once its socket drains.
+/// Send every subscriber the state if it differs from the last event, and
+/// record it as that, subscribers or not: the state file is written from it.
+/// Writes never block: a subscriber still draining a previous event gets this
+/// one queued (superseding any older queued event) and converges once its
+/// socket drains; one whose connection is gone is dropped.
 pub(crate) fn broadcast_state_event(state: &mut DriftWm) {
-    if state.ipc_subscribers.is_empty() {
+    let event = Event::State(state_info(state));
+    if state.ipc_last_event.as_ref() == Some(&event) {
         return;
     }
-    let Ok(mut bytes) = serde_json::to_vec(&Event::State(state_info(state))) else {
-        return;
-    };
-    bytes.push(b'\n');
-    // A dirty tick that serializes to the same snapshot (e.g. the state-file
-    // write failing persistently and retrying) carries no information — don't
-    // re-send it. A new subscriber got the snapshot at subscribe time and resets
-    // the hash, so a repeat reaches it once.
-    let digest = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        bytes.hash(&mut h);
-        h.finish()
-    };
-    if state.ipc_last_event_hash == Some(digest) {
-        return;
+    if !state.ipc_subscribers.is_empty()
+        && let Ok(mut bytes) = serde_json::to_vec(&event)
+    {
+        bytes.push(b'\n');
+        let mut subs = std::mem::take(&mut state.ipc_subscribers);
+        subs.retain_mut(|sub| {
+            if sub.partial.is_empty() {
+                sub.partial = bytes.clone();
+            } else {
+                sub.queued = Some(bytes.clone());
+            }
+            drain_subscriber(sub)
+        });
+        state.ipc_subscribers = subs;
     }
-    state.ipc_last_event_hash = Some(digest);
-
-    let mut subs = std::mem::take(&mut state.ipc_subscribers);
-    subs.retain_mut(|sub| {
-        if sub.partial.is_empty() {
-            sub.partial = bytes.clone();
-        } else {
-            sub.queued = Some(bytes.clone());
-        }
-        drain_subscriber(sub)
-    });
-    state.ipc_subscribers = subs;
+    state.ipc_last_event = Some(event);
+    state.state_file.stale = true;
 }
 
 /// Retry buffered event writes for subscribers whose socket was full, so a

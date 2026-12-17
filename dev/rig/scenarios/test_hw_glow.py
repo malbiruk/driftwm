@@ -115,8 +115,7 @@ def move(rig, name, distance, shots):
     cameras = [(t, output_camera(s, name)) for t, s in trace.states()]
     moving = [t for t, camera in cameras if camera != start]
     assert moving, f"{name}: the camera never left {start}"
-    # The last snapshot is the landing, or within half a pixel of it when
-    # the landing sent none.
+    # The last snapshot is the landing.
     landing, last = cameras[-1]
     assert last == pytest.approx(target, abs=0.5), f"{name}: the move stopped at {last}, not {target}"
     return moving[0], landing, trace

@@ -63,9 +63,7 @@ class Flight:
         flying = [t for t, z in zooms if z != zoom]
         if not flying:
             pytest.fail(f"msg zoom {zoom} did not fly: {zooms}")
-        # The zoom was still flying when the last of these was read. A
-        # subscriber may never see the landing itself: the compositor sends
-        # no snapshot for a zoom that moved less than 0.001.
+        # The zoom was still flying when the last of these was read.
         self.left = flying[-1]
         self.landed = next((t for t, z in zooms if z == zoom and t > self.left), None)
         self.scales = [(t, v) for t, kind, v in records if kind == "scale" and t > launched]

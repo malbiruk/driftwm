@@ -4,10 +4,8 @@ then equal a shot taken before any zoom.
 
 A grim shot makes the compositor draw a frame for it, so no shot is taken
 until the zoom is over: which frames the screen got comes from the
-snapshots, one per drawn frame. None is sent when the zoom moved less than
-a thousandth from the one the state file last took, which a landing
-sometimes is, so a reset whose last snapshot is that close to 1 says
-nothing and runs again, up to ATTEMPTS times."""
+snapshots, one per drawn frame. A reset with none at zoom 1 runs again, up
+to ATTEMPTS times."""
 
 import json
 

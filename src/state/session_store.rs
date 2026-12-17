@@ -41,7 +41,6 @@ use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope, SessionOutpu
 use driftwm::stage::ElementId;
 use driftwm::window_ext::WindowExt;
 
-use super::persistence::viewport_moved;
 use super::{
     AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, RelaunchCommand, StageWindow, SuspendedId,
     SuspendedWindow, output_state,
@@ -57,6 +56,26 @@ pub(crate) const WRITE_DEBOUNCE: Duration = Duration::from_secs(1);
 /// interaction on this canvas, sharing that interval would rewrite the file once
 /// a second for the length of every gesture.
 pub(crate) const CAMERA_WRITE_DEBOUNCE: Duration = Duration::from_secs(5);
+
+/// Whether an output's viewport moved far enough to count as motion rather than
+/// float jitter, for [`DriftWm::session_store_watch_cameras`]. A tighter
+/// threshold would let jitter keep re-arming the session file's write on an
+/// idle desktop.
+///
+/// A non-finite camera or zoom compares false throughout and so reads as
+/// unmoved. Deliberate: it can't be persisted usefully (`valid_camera_seed`
+/// refuses it on load), and calling it motion would re-arm on every iteration
+/// forever, since it never equals the baseline it was stored as either.
+fn viewport_moved(
+    (was_camera, was_zoom): (Point<f64, Logical>, f64),
+    (camera, zoom): (Point<f64, Logical>, f64),
+) -> bool {
+    const CAMERA_EPSILON: f64 = 0.5;
+    const ZOOM_EPSILON: f64 = 0.001;
+    (camera.x - was_camera.x).abs() >= CAMERA_EPSILON
+        || (camera.y - was_camera.y).abs() >= CAMERA_EPSILON
+        || (zoom - was_zoom).abs() >= ZOOM_EPSILON
+}
 
 /// A per-output viewport seed waiting for its output to connect. The two
 /// sources speak different conventions, so the variant carries which one this
@@ -134,10 +153,9 @@ pub struct SessionStore {
     /// Per-output camera/zoom as of the last viewport motion that armed the
     /// debounce — the baseline [`DriftWm::session_store_watch_cameras`] diffs
     /// against. Keyed by output name, and dropped there on the first iteration
-    /// that finds the output gone. Bounded by the connected outputs, so unlike
-    /// its sibling `state_file.cameras` it is deliberately absent from
-    /// `debug_counters`: the fixture does drive this one, and every scenario
-    /// with a session path would end above baseline.
+    /// that finds the output gone. Bounded by the connected outputs, so it is
+    /// deliberately absent from `debug_counters`: the fixture drives it, and
+    /// every scenario with a session path would end above baseline.
     last_seen_cameras: HashMap<String, (Point<f64, Logical>, f64)>,
     /// A change is waiting for the debounce timer to write it.
     dirty: bool,
@@ -509,13 +527,8 @@ impl DriftWm {
     /// the user panned and zoomed but touched no window never persists its
     /// viewport.
     ///
-    /// The runtime state file's [`DriftWm::write_state_file_if_dirty`] carries a
-    /// second camera-delta detector over the same [`viewport_moved`]. They stay
-    /// separate because their seed semantics differ: that one arms on an output
-    /// it has never cached, since it wants an initial state-file write for it,
-    /// while a first sight here must only seed — arming would leave a pending
-    /// debounce behind every output connect, boot ones included. That detector
-    /// also runs only in the render loops, which no test drives.
+    /// A first sight of an output only seeds: arming would leave a pending
+    /// debounce behind every output connect, boot ones included.
     pub fn session_store_watch_cameras(&mut self) {
         if self.session_store.path.is_none() {
             return;
@@ -1197,6 +1210,23 @@ mod tests {
             valid_entry_geometry(&geom_entry([400, 300], [i32::MAX.into(), i32::MIN.into()])),
             "the i32 ends are ordinary positions"
         );
+    }
+
+    #[test]
+    fn viewport_motion_thresholds_hold() {
+        let at = |x: f64, y: f64, zoom: f64| (Point::from((x, y)), zoom);
+        let origin = at(0.0, 0.0, 1.0);
+
+        assert!(viewport_moved(origin, at(0.5, 0.0, 1.0)));
+        assert!(viewport_moved(origin, at(0.0, -0.5, 1.0)));
+        assert!(!viewport_moved(origin, at(0.49, 0.49, 1.0)));
+        assert!(viewport_moved(origin, at(0.0, 0.0, 0.999)));
+        assert!(!viewport_moved(origin, at(0.0, 0.0, 0.9995)));
+
+        // Non-finite reads as unmoved either way — see viewport_moved's doc.
+        let nan = at(f64::NAN, 0.0, 1.0);
+        assert!(!viewport_moved(origin, nan));
+        assert!(!viewport_moved(nan, nan));
     }
 
     #[test]
