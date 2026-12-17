@@ -388,6 +388,10 @@ pub(super) struct WindowRuleFile {
     /// `false` — don't focus or navigate the camera to this window when it
     /// first maps. Omit to keep the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
+    /// `false` — this window has no invisible resize margin (and so no edge
+    /// cursors), whatever `[mouse] resize_on_border` says. A mouse binding such as
+    /// `resize-window` still resizes it.
+    pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetFile>,
     /// Pin the window to one output's screen space: it ignores pan/zoom and
     /// renders above normal windows. `position` is then output-relative

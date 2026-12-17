@@ -345,6 +345,13 @@ impl WindowExt for StageWindow {
         }
     }
 
+    fn resize_on_border_rule(&self) -> Option<bool> {
+        match self {
+            Self::Client(w) => WindowExt::resize_on_border_rule(w),
+            Self::Suspended(_) => None,
+        }
+    }
+
     fn is_suspended(&self) -> bool {
         matches!(self, Self::Suspended(_))
     }

@@ -985,6 +985,10 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
+    /// `Some(false)` takes away the window's invisible resize margin, so its
+    /// edges show no resize cursor, whatever `[mouse] resize_on_border` says. A
+    /// mouse binding such as `resize-window` still resizes it.
+    pub resize_on_border: Option<bool>,
     /// `Some` makes the window a widget: excluded from navigation/alt-tab,
     /// always stacked below normal windows, and repositioned by
     /// `driftwm msg move` whatever its kind. The kind says whether it also
@@ -1061,6 +1065,7 @@ impl WindowRule {
 pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
     pub focus_on_open: Option<bool>,
+    pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
     pub suspend_on_close: Option<bool>,
@@ -1121,6 +1126,9 @@ impl AppliedWindowRule {
         if let Some(f) = rule.focus_on_open {
             self.focus_on_open = Some(f);
         }
+        if let Some(v) = rule.resize_on_border {
+            self.resize_on_border = Some(v);
+        }
         if rule.blur {
             self.blur = true;
         }
@@ -1179,6 +1187,7 @@ impl From<&WindowRule> for AppliedWindowRule {
     fn from(rule: &WindowRule) -> Self {
         Self {
             focus_on_open: rule.focus_on_open,
+            resize_on_border: rule.resize_on_border,
             widget: rule.widget,
             pinned_to_screen: rule.pinned_to_screen,
             suspend_on_close: rule.suspend_on_close,
