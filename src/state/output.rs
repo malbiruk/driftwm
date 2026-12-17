@@ -555,41 +555,54 @@ impl DriftWm {
         Ok(())
     }
 
-    /// Re-enables a previously disabled output at runtime (e.g. via `wlr-randr --output <NAME> --on`).
-    /// Reuses the connect machinery to initialize output state, restore camera, map to space,
-    /// re-anchor pinned windows, and create a wl_output global.
-    pub fn enable_output(&mut self, output: &Output) {
-        let name = output.name();
-        self.disabled_outputs.remove(&name);
-
-        let saved = self.saved_camera_state();
-        self.output_connected(output, &saved);
-        // A re-enabled output still carries its OutputState, so
-        // init_output_state bailed and left the config-derived fields as they
-        // were at the last connect. output_connected has just resolved the
-        // position from config (or auto-placement) and applied it to the
-        // Output; mirror those fields back so a position changed while the
-        // output was disabled takes effect. The view itself stays as it was.
-        {
-            let mut os = output_state(output);
-            os.layout_position = output.current_location();
-            os.momentum.drift = self.config.drift;
+    /// Turns `off`, an output disabled at runtime, back on (e.g. via
+    /// `wlr-randr --output <NAME> --on`) as a new `Output`, the way a replug
+    /// comes back: a client that kept a `wl_output` of the old one, which it
+    /// cannot release below version 3, must hear no `wl_surface.enter` on it.
+    /// Returns the new output.
+    pub fn enable_output(&mut self, off: &Output) -> Output {
+        let name = off.name();
+        let fresh = Output::new(name.clone(), off.physical_properties());
+        fresh.change_current_state(
+            off.current_mode(),
+            Some(off.current_transform()),
+            Some(off.current_scale()),
+            None,
+        );
+        if let Some(preferred) = off.preferred_mode() {
+            fresh.set_preferred(preferred);
         }
-        self.active_outputs.insert(output.clone());
-
-        let global = output.create_global::<DriftWm>(&self.display_handle);
-        self.output_globals.insert(name, global);
-
-        // clear() blanked the udev framebuffer; force a full frame so the
-        // re-enabled head repaints instead of waiting for damage it never got.
-        if let Some(device) = self
+        let device = self
             .udev_devices
             .values()
-            .find(|device| device.crtc_for_output(output).is_some())
-        {
-            device.reset_surface_after_enable(output);
+            .find(|device| device.crtc_for_output(off).is_some())
+            .cloned();
+        if let Some(device) = &device {
+            device.replace_output(off, &fresh);
         }
-        self.redraws_needed.insert(output.clone());
+        self.disabled_outputs.remove(&name);
+        self.redraws_needed.remove(off);
+
+        // The view comes from `unplugged_cameras`, which the off filled.
+        self.output_connected(&fresh, &HashMap::new());
+        {
+            let (backend_owned_mode, render_only_transform) = {
+                let os = output_state(off);
+                (os.backend_owned_mode, os.render_only_transform)
+            };
+            let mut os = output_state(&fresh);
+            os.backend_owned_mode = backend_owned_mode;
+            os.render_only_transform = render_only_transform;
+        }
+
+        let global = fresh.create_global::<DriftWm>(&self.display_handle);
+        self.output_globals.insert(name, global);
+        // Only the udev backend reports the lock frames a member is awaited for.
+        if device.is_some() {
+            self.active_outputs.insert(fresh.clone());
+        }
+        self.redraws_needed.insert(fresh.clone());
+        fresh
     }
 
     /// The head an output-management client sees for `output`, offering

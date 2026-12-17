@@ -10,7 +10,8 @@ use wayland_protocols_wlr::output_management::v1::client::zwlr_output_configurat
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
 use super::capture_client::{CaptureBuffer, Record};
-use super::client::{ClientId, ConfOutcome};
+use super::client::{ClientId, ConfOutcome, LockEvent};
+use super::session_lock::confirm_lock;
 use super::*;
 
 #[test]
@@ -112,10 +113,9 @@ fn test_reenable_disabled_output() {
     };
     assert!(f.state().apply_output_config(vec![enable_req]));
 
-    // HEADLESS-1 should now be back in space.outputs() and active_outputs
+    // HEADLESS-1 should now be back in space.outputs()
     assert!(!f.state().disabled_outputs.contains_key("HEADLESS-1"));
-    assert!(f.state().space.outputs().any(|o| o.name() == "HEADLESS-1"));
-    assert!(f.state().active_outputs.contains(&o1));
+    let o1 = f.state().output_by_name("HEADLESS-1").unwrap();
     assert_eq!(o1.current_scale().fractional_scale(), 1.5);
     assert!(f.state().output_globals.contains_key("HEADLESS-1"));
 }
@@ -155,7 +155,6 @@ fn test_disable_last_active_output_keeps_placeholder_and_reenables() {
     assert_eq!(f.state().space.outputs().count(), 1);
     assert!(f.state().space.outputs().any(|o| o.name() == "HEADLESS-0"));
     assert!(f.state().active_output().is_some());
-    assert!(f.state().active_outputs.contains(&o0));
     assert!(f.state().output_globals.contains_key("HEADLESS-0"));
     assert_eq!(f.counters()["output_globals"], 1);
 }
@@ -181,7 +180,6 @@ fn test_disable_drops_active_outputs_bookkeeping() {
         f.state()
             .apply_output_config(vec![head_config("HEADLESS-1", true)])
     );
-    assert_eq!(f.state().active_outputs.len(), 2);
 }
 
 fn head_config(output_name: &str, enabled: bool) -> RequestedHeadConfig {
@@ -315,6 +313,7 @@ position = [2000, 0]
         f.state()
             .apply_output_config(vec![head_config("HEADLESS-1", true)])
     );
+    let o1 = f.state().output_by_name("HEADLESS-1").unwrap();
     let pos = crate::state::output_state(&o1).layout_position;
     assert_eq!((pos.x, pos.y), (3000, 100));
     assert_eq!(
@@ -566,4 +565,118 @@ fn the_last_output_turned_off_forgets_that_its_panel_was_dark() {
     assert!(f.state().dpms_off_outputs.is_empty());
     assert!(f.state().pending_dpms.is_empty());
     set_enabled(&mut f, "HEADLESS-0", true);
+}
+
+#[test]
+fn a_client_keeping_the_wl_output_of_an_output_that_went_off_hears_nothing_on_it_once_it_is_back() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "a", (400, 300));
+    let kept = f.client(id).output("HEADLESS-1");
+    set_enabled(&mut f, "HEADLESS-1", false);
+    f.double_roundtrip(id);
+    let seen = f.client(id).state.surface_output_events.len();
+
+    set_enabled(&mut f, "HEADLESS-1", true);
+    f.double_roundtrip(id);
+
+    let client = f.client(id);
+    let since: Vec<_> = client.state.surface_output_events[seen..]
+        .iter()
+        .filter(|(s, ..)| *s == surface)
+        .map(|(_, output, entered)| (output.clone(), *entered))
+        .collect();
+    assert!(
+        since.iter().all(|(output, _)| *output != kept),
+        "events on the kept wl_output: {since:?}"
+    );
+    assert!(
+        since
+            .iter()
+            .any(|(output, entered)| *entered && client.state.outputs[output] == "HEADLESS-1"),
+        "the window entered the output again: {since:?}"
+    );
+}
+
+#[test]
+fn an_output_turned_off_and_on_keeps_its_view() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    let second = f.add_output(1, (1920, 1080));
+    for output in [f.state().output_by_name("HEADLESS-0").unwrap(), second] {
+        let mut os = crate::state::output_state(&output);
+        os.camera = Point::from((3000.0, -200.0));
+        os.zoom = 0.8;
+    }
+
+    for name in ["HEADLESS-1", "HEADLESS-0"] {
+        set_enabled(&mut f, name, false);
+        set_enabled(&mut f, name, true);
+
+        let output = f.state().output_by_name(name).unwrap();
+        let os = crate::state::output_state(&output);
+        assert_eq!(
+            (os.camera, os.zoom),
+            (Point::from((3000.0, -200.0)), 0.8),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_last_output_turned_off_and_on_keeps_its_view() {
+    let mut f = Fixture::new();
+    let output = f.add_output(0, (1920, 1080));
+    {
+        let mut os = crate::state::output_state(&output);
+        os.camera = Point::from((3000.0, -200.0));
+        os.zoom = 0.8;
+    }
+
+    set_enabled(&mut f, "HEADLESS-0", false);
+    set_enabled(&mut f, "HEADLESS-0", true);
+
+    let output = f.state().output_by_name("HEADLESS-0").unwrap();
+    let os = crate::state::output_state(&output);
+    assert_eq!((os.camera, os.zoom), (Point::from((3000.0, -200.0)), 0.8));
+}
+
+#[test]
+fn a_nested_session_confirms_a_lock_at_once_after_its_output_was_off_and_on() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    set_enabled(&mut f, "HEADLESS-0", false);
+    set_enabled(&mut f, "HEADLESS-0", true);
+    let id = f.add_client();
+    f.roundtrip(id);
+
+    f.client(id).lock_session();
+    f.roundtrip(id);
+    let output = f.state().output_by_name("HEADLESS-0").unwrap();
+    confirm_lock(&mut f, id, &output);
+
+    assert_eq!(f.client(id).lock_events(), &[LockEvent::Locked]);
+    f.client(id).unlock_session();
+    f.roundtrip(id);
+}
+
+#[test]
+fn an_output_comes_back_on_at_the_scale_and_position_a_reload_gave_it_while_off() {
+    let mut f = Fixture::new();
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    set_enabled(&mut f, "HEADLESS-1", false);
+
+    f.state().reload_config_from_contents(
+        "[[outputs]]\nname = \"HEADLESS-1\"\nscale = 1.5\nposition = [3000, 100]\n",
+    );
+    // The reload queues the backend's mode pick, which the fixture has none for.
+    f.state().pending_mode_changes.clear();
+    set_enabled(&mut f, "HEADLESS-1", true);
+
+    let output = f.state().output_by_name("HEADLESS-1").unwrap();
+    assert_eq!(output.current_scale().fractional_scale(), 1.5);
+    assert_eq!(output.current_location(), Point::from((3000, 100)));
 }

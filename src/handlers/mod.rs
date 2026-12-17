@@ -1285,30 +1285,30 @@ impl OutputManagementHandler for DriftWm {
                 continue;
             }
 
-            if was_disabled {
-                self.enable_output(&s.output);
-            }
+            let output = if was_disabled {
+                self.enable_output(&s.output)
+            } else {
+                s.output
+            };
             if let Some(intent) = s.mode_intent {
                 self.pending_mode_changes
                     .insert(s.output_name.clone(), intent);
             }
 
             if let Some(pos) = s.new_position {
-                let mut os = crate::state::output_state(&s.output);
+                let mut os = crate::state::output_state(&output);
                 os.layout_position = pos;
             }
 
-            let new_transform = s
-                .new_transform
-                .or_else(|| Some(s.output.current_transform()));
-            s.output.change_current_state(
-                s.output.current_mode(),
+            let new_transform = s.new_transform.or_else(|| Some(output.current_transform()));
+            output.change_current_state(
+                output.current_mode(),
                 new_transform,
                 s.new_scale,
                 s.new_position,
             );
 
-            self.output_geometry_changed(&s.output);
+            self.output_geometry_changed(&output);
         }
         // Phase 3: notify. A head only switched off skips output_geometry_changed,
         // and a phase 2 failure can leave earlier heads applied, so bound clients

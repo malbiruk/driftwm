@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::Once;
 use std::time::Duration;
 
-use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::{
     backend::{
         allocator::{
@@ -192,7 +191,6 @@ struct SurfaceData {
     compositor: GbmDrmCompositor,
     output: Output,
     connector: connector::Handle,
-    global: GlobalId,
     /// Atomic GAMMA_LUT/GAMMA_LUT_SIZE property handles. `None` if the driver
     /// doesn't expose them; in that case we fall back to legacy `set_gamma`.
     gamma_props: Option<GammaProps>,
@@ -370,13 +368,17 @@ impl UdevDevice {
         Ok(Some((*kms_node, crtc)))
     }
 
-    /// Force a full repaint when a disabled head comes back: `clear()` blanked
-    /// the framebuffer and left the damage tracker's age history stale, so the
-    /// first frame after re-enable must not be an `EmptyFrame`.
-    pub(crate) fn reset_surface_after_enable(&self, output: &Output) {
+    /// Hand the surface of `off`, a head that is off, to `fresh`, the output it
+    /// comes back on as. The compositor reads the new output, which also starts
+    /// its damage afresh, so the first frame is a whole one.
+    pub(crate) fn replace_output(&self, off: &Output, fresh: &Output) {
         let mut dev = self.0.borrow_mut();
-        if let Some((_, surface)) = dev.surfaces.iter_mut().find(|(_, s)| s.output == *output) {
-            surface.compositor.reset_buffer_ages();
+        if let Some(surface) = dev.surfaces.values_mut().find(|s| s.output == *off) {
+            surface.output = fresh.clone();
+            surface.compositor.set_output_mode_source(fresh.into());
+            surface.frame_failures = 0;
+            surface.rebuild_requested = false;
+            surface.scanout_refused = false;
         }
     }
 
@@ -2622,12 +2624,11 @@ fn create_surface(
     // `SurfaceData`, so no teardown would ever disable the global, and clients
     // would see a phantom monitor until restart, one more per retry scan.
     let global = output.create_global::<DriftWm>(dh);
-    state.output_globals.insert(output.name(), global.clone());
+    state.output_globals.insert(output.name(), global);
     let mut surface = SurfaceData {
         compositor,
         output,
         connector: connector.handle(),
-        global,
         gamma_props,
         pending_gamma_change: None,
         dmabuf_feedback,
@@ -2657,12 +2658,10 @@ fn create_surface(
 /// *after* the policy so every client-facing leave is sent while the global is
 /// still valid, and the `active_outputs` removal, symmetric with its insert.
 fn teardown_output(data: &mut DriftWm, surface: SurfaceData, is_last: bool) {
-    let SurfaceData { output, global, .. } = surface;
+    let SurfaceData { output, .. } = surface;
 
     data.output_disconnected(&output, is_last);
-    if let Some(g) = data.output_globals.remove(&output.name()) {
-        data.remove_output_global(g);
-    } else {
+    if let Some(global) = data.output_globals.remove(&output.name()) {
         data.remove_output_global(global);
     }
     data.active_outputs.remove(&output);

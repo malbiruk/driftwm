@@ -295,7 +295,17 @@ impl DriftWm {
         use driftwm::config::{OutputMode as ConfigOutputMode, OutputPosition};
         use smithay::utils::Transform;
 
-        let outputs: Vec<smithay::output::Output> = self.space.outputs().cloned().collect();
+        let mut outputs: Vec<smithay::output::Output> = self.space.outputs().cloned().collect();
+        // A head that is off comes back on as the reload left it. Last, so the
+        // others keep their auto positions.
+        let mut off: Vec<_> = self
+            .disabled_outputs
+            .values()
+            .filter(|o| !outputs.contains(o))
+            .cloned()
+            .collect();
+        off.sort_by_key(|o| o.name());
+        outputs.extend(off);
         // Cumulative width for auto-positioning, mirroring `output_connected`.
         // Widths read post-change_current_state so a scale change affects
         // subsequent outputs' auto positions.

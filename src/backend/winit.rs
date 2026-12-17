@@ -31,7 +31,7 @@ pub fn init_winit(
 
     // Store backend on state so protocol handlers can access the renderer
     data.backend = Some(Backend::Winit(Box::new(backend)));
-    let output = Output::new(
+    let mut output = Output::new(
         "winit".to_string(),
         PhysicalProperties {
             size: (0, 0).into(), // unknown physical size
@@ -121,11 +121,19 @@ pub fn init_winit(
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
     // Render loop: fires immediately, then re-arms at ~60fps
-    let mut head_was_disabled = false;
     let timer = Timer::immediate();
     event_loop
         .handle()
         .insert_source(timer, move |_, _, data| {
+            // While the head is off, its placeholder; once it is on again, the
+            // new output it came back as.
+            if let Some(current) = data.output_by_name(&output.name())
+                && current != output
+            {
+                damage_tracker = OutputDamageTracker::from_output(&current);
+                output = current;
+            }
+
             // --- Dispatch winit events ---
             let mut stop = false;
             winit_evt.dispatch_new_events(|event| match event {
@@ -191,11 +199,7 @@ pub fn init_winit(
                     output.current_scale().fractional_scale(),
                     1.0,
                 );
-                let mut age = if head_was_disabled {
-                    0
-                } else {
-                    backend.buffer_age().unwrap_or(0)
-                };
+                let mut age = backend.buffer_age().unwrap_or(0);
                 if data.render.cached_bg.values().any(|b| b.is_tile())
                     && (camera_moved || zoom_changed)
                 {
@@ -294,7 +298,6 @@ pub fn init_winit(
                 tracy_client::Client::running().map(|c| c.frame_mark());
             }
 
-            head_was_disabled = head_disabled;
             TimeoutAction::ToDuration(Duration::from_millis(16))
         })?;
 
