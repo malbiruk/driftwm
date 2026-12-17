@@ -16,6 +16,27 @@ runcmd:
       # The last SDL3 line that takes a pointer's mode from its first raw event.
       SDL=3.2.20
       SDL_SHA256=c8d8d56903ddc9802bf6e268335587188ad1d6db648e1b83b9d9efb01c7cbf37
+      # Commits on Flathub, which drops old ones one day: pin newer ones then.
+      FLATPAKS=(
+          runtime/org.freedesktop.Platform/x86_64/26.08=55c0997eecae4eeeb6701b6f95c830388eee17280bb4d9e48f5e50368200188b
+          app/org.xfce.mousepad/x86_64/stable=450dd6e10260e53bdb373cdea688771861de824f5a78539f59809c0165d9b46b
+      )
+      # Flatpak for the guest itself, as Fedora builds it, and what it needs
+      # beyond the guest image: rig-app would put a sandbox of its own between
+      # driftwm and Flatpak's.
+      GUEST_RPMS="
+          bfbf65666959fac879c218c245ecbc9b38131d8e9b7a203663fb6b9ff57dc62f flatpak/1.16.6/2.fc43/x86_64/flatpak-1.16.6-2.fc43.x86_64.rpm
+          ba210ae73cf84f41b068b9ff02dfdd8d455f8b907f7d1459763dc6520fe79781 flatpak/1.16.6/2.fc43/noarch/flatpak-selinux-1.16.6-2.fc43.noarch.rpm
+          1b0ea3745fbec139be20838501c25d10820461c65b551cff4c0ad0df8989599b flatpak/1.16.6/2.fc43/x86_64/flatpak-session-helper-1.16.6-2.fc43.x86_64.rpm
+          45b4f2160d4cc4f4ae8fc2482133736082cc3208b98f05afdb706805d09c81bd appstream/1.1.3/1.fc43/x86_64/appstream-1.1.3-1.fc43.x86_64.rpm
+          5b0dd61e31d9b75498b626f8a4ca95b7f710fe175a696b435370e0901a08c9a4 libfyaml/0.8/8.fc43/x86_64/libfyaml-0.8-8.fc43.x86_64.rpm
+          ad92e244cc04a0ff8a899b604c982978d3c2a5c1e2cb36aed5be7b40e1d1c471 libxmlb/0.3.29/1.fc43/x86_64/libxmlb-0.3.29-1.fc43.x86_64.rpm
+          5540275b0dc333d9430fbbc021d85e86065dd2e5542685ff582238d9c28d4f6f malcontent/0.13.1/1.fc43/x86_64/malcontent-libs-0.13.1-1.fc43.x86_64.rpm
+          8f025566257ed45d7ba01b086e7e511e2daa18c1b005227809450183e2d8aa34 ostree/2026.2/1.fc43/x86_64/ostree-libs-2026.2-1.fc43.x86_64.rpm
+          6baa30d456d850a67102075fd826cd41c13c9e02d6e13990cae5d2e1427200db policycoreutils/3.9/7.fc43/noarch/policycoreutils-python-utils-3.9-7.fc43.noarch.rpm
+          19fb5e894322ecee08017edf839bb4281a965807f33ee276eef8375e7bc2e9b8 xdg-dbus-proxy/0.1.9/1.fc43/x86_64/xdg-dbus-proxy-0.1.9-1.fc43.x86_64.rpm
+      "
+      KOJI=https://kojipkgs.fedoraproject.org/packages
       PACKAGES=(
           bubblewrap mesa ttf-dejavu python-gobject libayatana-appindicator
           noctalia hyprpaper quickshell chromium gtk3
@@ -62,11 +83,25 @@ runcmd:
       tar -xf dms.tar.gz -C "$root/opt/dms" --no-same-owner
 
       fetch sdl.rpm \
-          "https://kojipkgs.fedoraproject.org/packages/SDL3/$SDL/1.fc43/x86_64/SDL3-$SDL-1.fc43.x86_64.rpm" \
+          "$KOJI/SDL3/$SDL/1.fc43/x86_64/SDL3-$SDL-1.fc43.x86_64.rpm" \
           "$SDL_SHA256"
       mkdir -p "$root/opt/sdl3-old" sdl
       rpm2archive - <sdl.rpm | tar -xzf - -C sdl
       cp -a sdl/usr/lib64/libSDL3.so.* "$root/opt/sdl3-old/"
+
+      mkdir -p "$root/opt/flatpak/rpms"
+      while read -r sum path; do
+          [[ -z $path ]] || fetch "$root/opt/flatpak/rpms/${path##*/}" "$KOJI/$path" "$sum"
+      done <<<"$GUEST_RPMS"
+      dnf -y -q install "$root"/opt/flatpak/rpms/*.rpm
+      export FLATPAK_SYSTEM_DIR=$root/opt/flatpak/system
+      flatpak remote-add flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      for pin in "${FLATPAKS[@]}"; do
+          ref=${pin%=*} commit=${pin#*=}
+          flatpak install -y --noninteractive --no-related --no-deps flathub "$ref"
+          flatpak update -y --noninteractive --no-related --no-deps --commit="$commit" "$ref"
+          [[ $(flatpak info --show-commit "$ref") == "$commit" ]]
+      done
 
       # Where rig-app binds the guest's own files.
       touch "$root/etc/machine-id" "$root/etc/localtime"
@@ -74,6 +109,8 @@ runcmd:
           in_root pacman -Q "${PACKAGES[@]}"
           echo "dms $DMS"
           echo "sdl3-old $SDL"
+          flatpak list --columns=ref,version
+          rpm -q flatpak
       } >"$root/etc/rig-apps"
       cat "$root/etc/rig-apps"
       df -h "$root"

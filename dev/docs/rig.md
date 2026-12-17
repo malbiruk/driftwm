@@ -59,7 +59,7 @@ dev/rig/rig msg state                    # driftwm msg in the guest
 dev/rig/rig sh 'setsid -f foot >/dev/null 2>&1'   # any command, as the session user
 dev/rig/rig sh --root CMD                # ... or as root
 dev/rig/rig logs -n 50                   # the compositor's journal
-dev/rig/rig restart [--login]            # a fresh compositor; saved session state cleared
+dev/rig/rig restart [--login|--tty]      # a fresh compositor; saved session state cleared
 dev/rig/rig input goto 400 300 , click left , key a
 dev/rig/rig input --serve                # one op list per line, JSON answers
 dev/rig/rig test [--bin PATH] [-k EXPR]  # the scenarios; boots a VM if none is up
@@ -87,7 +87,7 @@ failure the state, journal tail and a screenshot.
 - With a VM already up, `rig test` reinstalls the build when the session
   started from another one, and stops only a VM it booted. A VM booted from
   another checkout is refused: run `rig down` from that one first.
-- A full run takes about 17 minutes, two of them for the real apps, so
+- A full run takes about 20 minutes, three of them for the real apps, so
   split long runs with `-k`.
 
 ## Writing a scenario
@@ -98,7 +98,7 @@ own `@pytest.mark.config({...})`. The config must pass
 `driftwm --check-config` without a warning, because a warning silently drops
 a binding.
 
-Markers: `config`, `session_mode` (`direct` or `login`), `heads` (n
+Markers: `config`, `session_mode` (`direct`, `login` or `tty`), `heads` (n
 displays), `seconds` (the time limit, 180 by default), `hw` (hardware only)
 and `vm_only` (skipped on hardware, with a reason).
 
@@ -129,12 +129,12 @@ attaches when it is there; without it they skip.
 
 ```sh
 dev/rig/rig down
-dev/rig/rig provision --apps    # about 3 minutes; a 1.3 GB image
+dev/rig/rig provision --apps    # about 6 minutes; a 2.1 GB image
 dev/rig/rig test -k 'test_app_ or first-event'    # only what needs it
 ```
 
 - `dev/rig/apps.yaml` bakes the disk: an Arch Linux root from one day's
-  snapshot of the package archive, plus two pinned downloads. To move to newer
+  snapshot of the package archive, plus pinned downloads. To move to newer
   versions, change the snapshot's date; `/opt/rig-apps/etc/rig-apps` in the
   guest lists what is on it. After the file changes, `rig up` leaves the stale
   disk out and says so.
@@ -142,6 +142,9 @@ dev/rig/rig test -k 'test_app_ or first-event'    # only what needs it
   under that root's own libraries: `rig sh 'setsid -f rig-app chromium
   >/dev/null 2>&1'`. Its D-Bus services do not start by themselves, since the
   guest's bus knows only the guest's; `test_app_obs.py` starts a bus of its own.
+- Flatpak is the exception: `test_app_flatpak.py` installs Fedora's packages of
+  it from the disk into the guest, where it runs its app as for any user. They
+  stay until `rig down`.
 - `realapps.py` has the helpers. An `App` runs in an empty home under
   `/tmp/rig-apps/` with `WAYLAND_DEBUG` on, so a scenario can wait for what
   the program said or got; a failed run keeps the log.
@@ -150,7 +153,8 @@ dev/rig/rig test -k 'test_app_ or first-event'    # only what needs it
 - REAPER is proprietary: download its archive yourself and name it in
   `RIG_REAPER_TARBALL`. The scenario's skip says which.
 - The snapshot's packages are signed with keys that expire one day. When a bake
-  fails over a signature, move the snapshot's date.
+  fails over a signature, move the snapshot's date. Flathub drops old commits:
+  when one is gone, pin the app's and its runtime's current ones.
 
 The VM has no GPU, so its programs draw in software and nothing here shows a
 driver's bug. Two fixtures stand in for what a program needs of one.
@@ -170,6 +174,7 @@ What stays unseen, per program:
   as Wi-Fi, Bluetooth, a battery and a backlight.
 - **hyprpaper:** a real display; vkms has one 1024x768 output that only a
   capture shows.
+- **Flatpak:** portals, and an app that draws on the GPU.
 - **The old SDL3:** a game. `lockprobe.py` reads the mouse the way one does.
 
 ## How it is built
@@ -179,8 +184,10 @@ images, a throwaway ssh key and, in `run/`, the running VM, one per state
 directory. Every boot gets a fresh overlay disk, so nothing survives `down`.
 Direct mode (the default) starts `driftwm --backend udev` from a unit on tty1;
 login mode (`rig restart --login`) starts `driftwm-session`, as a display
-manager would. The binary is copied into the guest; `dev/rig/`, `dev/scripts/`
-and `resources/` are shared read-only.
+manager would; tty mode (`rig restart --tty`) logs in on the console and types
+`exec driftwm` into the shell, with its output sent to the journal. The binary
+is copied into the guest; `dev/rig/`, `dev/scripts/` and `resources/` are shared
+read-only.
 
 ## The sandbox and limits
 
