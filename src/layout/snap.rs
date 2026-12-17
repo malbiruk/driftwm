@@ -292,15 +292,20 @@ pub fn next_origin(
 }
 
 /// The lines the primary's high edge can stop on: every one offered that
-/// edge up to `bound`, and `bound` itself.
+/// edge up to `bound`, the neighbours' middles, and `bound` itself. A middle
+/// counts half the gap early, so two windows sharing a neighbour's width come
+/// out equal.
 fn edge_lines<'a>(
     bound: f64,
     others: &'a [SnapRect],
     q: &'a StopQuery,
 ) -> impl Iterator<Item = f64> + 'a {
     stops(others, q)
-        .filter(|s| s.line == Line::High)
-        .map(|s| s.at)
+        .filter_map(|s| match s.line {
+            Line::High => Some(s.at),
+            Line::Center => Some(s.at - q.gap / 2.0),
+            Line::Low => None,
+        })
         .filter(move |&at| at <= bound)
         .chain(std::iter::once(bound))
 }
@@ -1029,6 +1034,86 @@ mod tests {
             next_shrink_line(1000.0, 588.0, 1000.0, &others, &query(true)),
             None
         );
+    }
+
+    #[test]
+    fn a_grow_stops_half_a_gap_before_the_middle_of_a_neighbour() {
+        let others = [rect(0.0, 112.0, 1200.0, 100.0)];
+        let q = query(true);
+        assert_eq!(
+            next_grow_line(300.0, 300.0, 2000.0, &others, &q),
+            Some(594.0)
+        );
+        assert_eq!(
+            next_grow_line(594.0, 594.0, 2000.0, &others, &q),
+            Some(1200.0)
+        );
+    }
+
+    #[test]
+    fn a_grow_along_y_stops_half_a_gap_before_the_middle_of_a_neighbour() {
+        let others = [rect(112.0, 0.0, 100.0, 1200.0)];
+        assert_eq!(
+            next_grow_line(300.0, 300.0, 2000.0, &others, &query(false)),
+            Some(594.0)
+        );
+    }
+
+    #[test]
+    fn a_grow_docks_before_a_middle_past_the_dock() {
+        let others = [
+            rect(0.0, 112.0, 1200.0, 100.0),
+            rect(500.0, 50.0, 200.0, 100.0),
+        ];
+        let q = query(true);
+        assert_eq!(
+            next_grow_line(300.0, 300.0, 2000.0, &others, &q),
+            Some(488.0)
+        );
+        assert_eq!(next_grow_line(488.0, 488.0, 2000.0, &others, &q), None);
+    }
+
+    #[test]
+    fn a_grow_ignores_a_middle_past_the_bound() {
+        let others = [rect(0.0, 112.0, 1200.0, 100.0)];
+        assert_eq!(
+            next_grow_line(300.0, 300.0, 500.0, &others, &query(true)),
+            Some(500.0)
+        );
+    }
+
+    #[test]
+    fn a_shrink_pulls_back_to_the_middle_of_a_neighbour() {
+        let others = [rect(0.0, 112.0, 1200.0, 100.0)];
+        assert_eq!(
+            next_shrink_line(1200.0, 0.0, 2000.0, &others, &query(true)),
+            Some(594.0)
+        );
+    }
+
+    #[test]
+    fn dragging_an_edge_does_not_stop_at_the_middle_of_a_neighbour() {
+        // Below the dragged window, whose right edge is dragged to 698, two
+        // px from the neighbour's middle at 700.
+        let others = [rect(100.0, 412.0, 1200.0, 300.0)];
+        let (mut w, mut h) = (598, 300);
+        snap_resize_edges(
+            &mut SnapState::default(),
+            8,
+            (100.0, 100.0),
+            (400, 300),
+            0,
+            0,
+            &mut w,
+            &mut h,
+            &others,
+            1.0,
+            12.0,
+            16.0,
+            32.0,
+            false,
+        );
+        assert_eq!(w, 598);
     }
 
     fn any_rect() -> impl Strategy<Value = SnapRect> {

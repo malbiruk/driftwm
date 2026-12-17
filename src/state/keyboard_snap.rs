@@ -1,6 +1,7 @@
 //! `move-to-snap` / `resize-to-snap`: the keyboard walks between the stops
-//! drag snapping offers, every family at any distance, and a move also to the
-//! side docks a gap off an adjacent neighbour's sides.
+//! drag snapping offers, every family at any distance. A move also walks to the
+//! side docks a gap off an adjacent neighbour's sides, a resize to half a gap
+//! before its middle.
 
 use std::collections::HashSet;
 

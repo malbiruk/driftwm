@@ -2,7 +2,8 @@
 //! drag snapping offers, `resize-to-snap` walks its right or bottom edge
 //! between them and the usable area's edge — clients and stand-ins alike —
 //! and neither ever lands the element on another window. A move also steps
-//! out a gap off an adjacent window's side.
+//! out a gap off an adjacent window's side, a resize stops half a gap before
+//! its middle.
 
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -927,8 +928,9 @@ fn resize_to_snap_walks_the_right_edge_out_to_a_dock_and_back() {
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
     window_at(&mut f, id, "b", (1000, 100), (400, 300));
-    // Below `a`, offering its right edge at 700 as an alignment.
-    window_at(&mut f, id, "c", (100, 412), (600, 300));
+    // Below `a`, offering its right edge at 700 as an alignment. Its middle is
+    // at `a`'s left edge, so it is no stop for the walk.
+    window_at(&mut f, id, "c", (-500, 412), (1200, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
     let before = window_position(&mut f, &a);
@@ -976,6 +978,131 @@ fn resize_to_snap_walks_the_right_edge_out_to_a_dock_and_back() {
     );
 }
 
+/// The middle of a window below counts half the gap early, so a window grown
+/// to it and one docked a gap further and grown to its far edge come out the
+/// same width, with their outer edges on the neighbour's.
+#[test]
+fn resize_to_snap_right_splits_the_width_of_a_window_below_in_two_equal_halves() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (a, a_surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+    window_at(&mut f, id, "n", (100, 412), (1200, 300));
+    focus(&mut f, &a);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(last_configured(&mut f, id, &a_surface), (594, 300));
+    ack_with_size(&mut f, id, &a_surface, (594, 300));
+
+    let (b, b_surface) = window_at(&mut f, id, "b", (706, 100), (300, 300));
+    focus(&mut f, &b);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(
+        last_configured(&mut f, id, &b_surface),
+        (594, 300),
+        "b's right edge reaches n's, and the halves are equal"
+    );
+    assert_eq!(window_position(&mut f, &a), Point::from((100, 100)));
+    assert_eq!(window_position(&mut f, &b), Point::from((706, 100)));
+}
+
+/// The same on the vertical axis, beside a window to the right, where the
+/// title bars count.
+#[test]
+fn resize_to_snap_down_splits_the_height_of_a_window_beside_in_two_equal_halves() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (a, a_surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+    let (n, _) = window_at(&mut f, id, "n", (512, 100), (400, 825));
+    give_ssd(&mut f, &a);
+    give_ssd(&mut f, &n);
+    focus(&mut f, &a);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Down));
+    assert_eq!(last_configured(&mut f, id, &a_surface), (400, 394));
+    ack_with_size(&mut f, id, &a_surface, (400, 394));
+
+    let (b, b_surface) = window_at(&mut f, id, "b", (100, 531), (400, 300));
+    give_ssd(&mut f, &b);
+    focus(&mut f, &b);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+    act(&mut f, Action::ResizeToSnap(Direction::Down));
+    assert_eq!(
+        last_configured(&mut f, id, &b_surface),
+        (400, 394),
+        "b's bottom edge reaches n's, and the halves are equal"
+    );
+    assert_eq!(window_position(&mut f, &a), Point::from((100, 100)));
+    assert_eq!(window_position(&mut f, &b), Point::from((100, 531)));
+}
+
+#[test]
+fn resize_to_snap_left_pulls_back_from_the_far_edge_to_the_middle_of_a_window_below() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+    window_at(&mut f, id, "n", (100, 412), (1200, 300));
+    focus(&mut f, &a);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    ack_with_size(&mut f, id, &surface, (594, 300));
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(last_configured(&mut f, id, &surface), (1200, 300));
+    ack_with_size(&mut f, id, &surface, (1200, 300));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Left));
+    assert_eq!(last_configured(&mut f, id, &surface), (594, 300));
+    assert_eq!(window_position(&mut f, &a), Point::from((100, 100)));
+}
+
+#[test]
+fn resize_to_snap_up_pulls_back_from_the_far_edge_to_the_middle_of_a_window_beside() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+    window_at(&mut f, id, "n", (512, 100), (400, 800));
+    focus(&mut f, &a);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Down));
+    ack_with_size(&mut f, id, &surface, (400, 394));
+    act(&mut f, Action::ResizeToSnap(Direction::Down));
+    assert_eq!(last_configured(&mut f, id, &surface), (400, 800));
+    ack_with_size(&mut f, id, &surface, (400, 800));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Up));
+    assert_eq!(last_configured(&mut f, id, &surface), (400, 394));
+    assert_eq!(window_position(&mut f, &a), Point::from((100, 100)));
+}
+
+/// A window docked ahead on the row comes first: the middle of the one below
+/// lies past it.
+#[test]
+fn resize_to_snap_right_docks_before_a_middle_that_lies_past_the_dock() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+    window_at(&mut f, id, "n", (100, 412), (1200, 300));
+    window_at(&mut f, id, "d", (600, 100), (200, 300));
+    focus(&mut f, &a);
+    park_view(&mut f, Point::from((0.0, 0.0)));
+
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(last_configured(&mut f, id, &surface), (488, 300));
+
+    let configures = configure_count(&mut f, id, &surface);
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(configure_count(&mut f, id, &surface), configures);
+}
+
 /// With no stop inside, a shrink steps the right or bottom edge in by
 /// `resize_step`, the left and top edges holding, down to the client's
 /// minimum.
@@ -1019,8 +1146,9 @@ fn resize_to_snap_shrinks_by_resize_step_from_an_outstanding_request() {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
-    // Below `a`, offering its right edge at 300 as an alignment.
-    window_at(&mut f, id, "c", (100, 412), (200, 300));
+    // Below `a`, offering its right edge at 300 as an alignment; its middle is
+    // at `a`'s left edge, so it is no stop.
+    window_at(&mut f, id, "c", (-100, 412), (400, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
 
@@ -1044,8 +1172,9 @@ fn a_zero_resize_step_leaves_resize_to_snap_with_no_stop_alone() {
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
-    // Below `a`, offering its right edge at 300 as an alignment.
-    window_at(&mut f, id, "c", (100, 412), (200, 300));
+    // Below `a`, offering its right edge at 300 as an alignment; its middle is
+    // at `a`'s left edge, so it is no stop.
+    window_at(&mut f, id, "c", (-100, 412), (400, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
     act(&mut f, Action::ResizeToSnap(Direction::Left));
@@ -1104,19 +1233,22 @@ fn resize_to_snap_grows_over_a_window_it_already_overlaps() {
     assert_eq!(last_configured(&mut f, id, &surface), (1808, 300));
 }
 
-/// A window diagonally ahead isn't in the way: the edge walks on to its far
-/// edge rather than docking short of it.
+/// A window diagonally ahead isn't in the way: the edge walks past its middle
+/// to its far edge rather than docking short of it.
 #[test]
 fn resize_to_snap_grows_past_a_window_diagonally_ahead() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
-    // Below and right of `a`, offering its right edge at 1100 as an alignment.
+    // Below and right of `a`, offering its middle at 900 and its right edge at
+    // 1100 as alignments.
     window_at(&mut f, id, "c", (700, 412), (400, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
 
+    act(&mut f, Action::ResizeToSnap(Direction::Right));
+    assert_eq!(last_configured(&mut f, id, &surface), (794, 300));
     act(&mut f, Action::ResizeToSnap(Direction::Right));
     assert_eq!(last_configured(&mut f, id, &surface), (1000, 300));
 }
@@ -1130,9 +1262,10 @@ fn resize_to_snap_walks_on_past_a_cell_rounded_answer() {
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
     window_at(&mut f, id, "b", (1000, 100), (400, 300));
-    // Above and below `a`, offering their right edges at 350 and 700.
+    // Above and below `a`, offering their right edges at 350 and 700. `c`'s
+    // middle is at `a`'s left edge, so it is no stop.
     window_at(&mut f, id, "d", (100, -212), (250, 300));
-    window_at(&mut f, id, "c", (100, 412), (600, 300));
+    window_at(&mut f, id, "c", (-500, 412), (1200, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
 
@@ -1205,9 +1338,10 @@ fn resize_to_snap_counts_a_stop_the_rounding_landed_on_as_reached() {
     let id = f.add_client();
     let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
     window_at(&mut f, id, "b", (1000, 100), (400, 300));
-    // Above and below `a`, offering their right edges at 350 and 983.
+    // Above and below `a`, offering their right edges at 350 and 983. `c`'s
+    // middle is at `a`'s left edge, so it is no stop.
     window_at(&mut f, id, "d", (100, -212), (250, 300));
-    window_at(&mut f, id, "c", (100, 412), (883, 300));
+    window_at(&mut f, id, "c", (-783, 412), (1766, 300));
     focus(&mut f, &a);
     park_view(&mut f, Point::from((0.0, 0.0)));
 
