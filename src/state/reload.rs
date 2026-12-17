@@ -1,14 +1,91 @@
 //! Config hot-reload. On parse failure the old config is kept and an error
 //! is logged — a bad edit never crashes the compositor.
 
+use std::ffi::OsStr;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use inotify::{Event, EventMask, Inotify, WatchMask, Watches};
 use smithay::input::keyboard::XkbConfig;
 
 use super::{DriftWm, ErrorSource, output_state};
 
 impl DriftWm {
+    /// Reloads the config at `path` when it is saved or replaced, and when it
+    /// or a folder on its way appears. inotify rather than an mtime poll, so an
+    /// idle session never wakes the CPU.
+    pub fn watch_config(&mut self, path: PathBuf) {
+        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+        use std::os::fd::AsFd;
+
+        // A relative `--config` still has the start folder above it.
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let mut inotify = match Inotify::init() {
+            Ok(inotify) => inotify,
+            Err(e) => {
+                tracing::warn!("Config hot-reload disabled: inotify init failed: {e}");
+                return;
+            }
+        };
+        let mut stamp = config_stamp(&path);
+        let mut target = match arm_config_watches(&mut inotify.watches(), &path) {
+            Ok(target) => target,
+            Err(e) => {
+                tracing::warn!("Config hot-reload disabled: {e}");
+                return;
+            }
+        };
+        // calloop only hands the callback a shared ref to the Generic's
+        // payload, but read_events needs &mut. Poll a dup'd fd (same inotify
+        // description) and keep the instance in the closure, where it can be
+        // read mutably.
+        let watch_fd = match inotify.as_fd().try_clone_to_owned() {
+            Ok(fd) => fd,
+            Err(e) => {
+                tracing::warn!("Config hot-reload disabled: fd clone failed: {e}");
+                return;
+            }
+        };
+        let source = Generic::new(watch_fd, Interest::READ, Mode::Level);
+        let registered = self
+            .loop_handle
+            .insert_source(source, move |_, _, data: &mut DriftWm| {
+                let mut buffer = [0u8; 1024];
+                let counts = match inotify.read_events(&mut buffer) {
+                    Ok(mut events) => events.any(|e| event_counts(&e, &path, target.as_deref())),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+                    Err(e) => {
+                        tracing::warn!("inotify read error: {e}");
+                        false
+                    }
+                };
+                if counts {
+                    match arm_config_watches(&mut inotify.watches(), &path) {
+                        Ok(armed) => target = armed,
+                        Err(e) => tracing::warn!("Config hot-reload: {e}"),
+                    }
+                    // One save can send several events, and a folder moving away
+                    // sends one too: reload only when the file changed.
+                    let now = config_stamp(&path);
+                    if now.is_some() && now != stamp {
+                        stamp = now;
+                        data.reload_config_from(&path);
+                    }
+                }
+                Ok(PostAction::Continue)
+            });
+        if let Err(e) = registered {
+            tracing::warn!("Config hot-reload disabled: {e}");
+        }
+    }
+
     pub fn reload_config(&mut self) {
-        let config_path = driftwm::config::config_path();
-        let contents = match std::fs::read_to_string(&config_path) {
+        self.reload_config_from(&driftwm::config::config_path());
+    }
+
+    pub fn reload_config_from(&mut self, config_path: &Path) {
+        let contents = match std::fs::read_to_string(config_path) {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!(
@@ -409,4 +486,79 @@ impl DriftWm {
             auto_x += crate::state::output_logical_size(&output).w;
         }
     }
+}
+
+/// Watches the nearest folder above `path` that exists, for the config or a
+/// folder on its way appearing and for that folder moving away, and the folder
+/// of the file `path` resolves to, for edits through a link. Folders, not files:
+/// an atomic save replaces the file, and a watch on it would go with it.
+/// Returns the resolved file.
+fn arm_config_watches(watches: &mut Watches, path: &Path) -> Result<Option<PathBuf>, String> {
+    let mut armed = None;
+    // Looking again after each add catches a folder made in between.
+    while let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir())
+        && armed != Some(dir)
+    {
+        // MASK_ADD, so that a folder in both roles keeps both masks.
+        let mask = WatchMask::CREATE
+            | WatchMask::CLOSE_WRITE
+            | WatchMask::MOVED_TO
+            | WatchMask::MOVE_SELF
+            | WatchMask::MASK_ADD;
+        watches
+            .add(dir, mask)
+            .map_err(|e| format!("cannot watch {dir:?}: {e}"))?;
+        armed = Some(dir);
+    }
+    if armed.is_none() {
+        return Err("config path has no parent directory".into());
+    }
+    // No CREATE: a save of the resolved file ends in a CLOSE_WRITE or a
+    // MOVED_TO, and with the link's name its CREATE would read as the link's.
+    let target = std::fs::canonicalize(path).ok();
+    if let Some(dir) = target.as_deref().and_then(Path::parent)
+        && let Err(e) = watches.add(
+            dir,
+            WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO | WatchMask::MASK_ADD,
+        )
+    {
+        tracing::warn!("Config hot-reload: cannot watch {dir:?}, edits there are missed: {e}");
+    }
+    Ok(target)
+}
+
+/// Whether `event` can change what `path` leads to. One without a name says a
+/// watched folder moved or went away, or that events were lost.
+fn event_counts(event: &Event<&OsStr>, path: &Path, target: Option<&Path>) -> bool {
+    let Some(name) = event.name else {
+        return true;
+    };
+    let file = [Some(path), target]
+        .into_iter()
+        .flatten()
+        .find(|file| file.file_name() == Some(name));
+    // A new plain file may still be written to: its CLOSE_WRITE follows. (Not
+    // if it was closed under a temporary name, linked in here and that name
+    // removed: such a file waits for its next save.) A link or another hard
+    // link is whole as it appears.
+    if event.mask.contains(EventMask::CREATE)
+        && file.is_some_and(|file| {
+            std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file() && m.nlink() == 1)
+        })
+    {
+        return false;
+    }
+    // A file made without a name and linked in later closes under "#<inode>",
+    // the only sign that it is complete.
+    if event.mask.contains(EventMask::CLOSE_WRITE) && name.as_encoded_bytes().starts_with(b"#") {
+        return true;
+    }
+    file.is_some() || path.components().any(|c| c.as_os_str() == name)
+}
+
+/// Device and inode tell a link pointed at a file of the same mtime and size;
+/// the size tells a save within one mtime tick.
+fn config_stamp(path: &Path) -> Option<(u64, u64, SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.dev(), meta.ino(), meta.modified().ok()?, meta.len()))
 }

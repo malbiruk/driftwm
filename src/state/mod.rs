@@ -1364,8 +1364,6 @@ pub struct DriftWm {
     /// CRTCs whose currently scanned-out frame was composed as a lock frame.
     pub lock_frame_on_screen: HashSet<CrtcKey>,
 
-    pub config_file_mtime: Option<std::time::SystemTime>,
-
     /// Clock for `tick_all_animations`' dt: one per frame, not per output, so
     /// outputs rendering in one iteration don't double-tick.
     pub last_animation_tick: Instant,

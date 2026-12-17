@@ -1,8 +1,15 @@
 //! Config hot-reload behavior: a bad edit must never take down the session,
 //! a good edit applies live.
 
+use std::fs::{self, File};
+use std::io::Write as _;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use wayland_protocols_misc::server_decoration::client::org_kde_kwin_server_decoration_manager::Mode as KdeMode;
 
+use super::real::TempDir;
 use super::{Fixture, config, map_window};
 use crate::state::{ErrorSource, ModeIntent};
 
@@ -380,4 +387,393 @@ fn reload_keeps_the_displays_children_are_pointed_at() {
         Some("wayland-7")
     );
     assert_eq!(env.get("DISPLAY").map(String::as_str), Some(":3"));
+}
+
+/// Runs on `drift = 0.25` and watches `path`. Tests save values of another
+/// length, so a reload never depends on the mtime alone; the ones that test
+/// the mtime set it.
+fn watching(path: &Path) -> Fixture {
+    let mut f = Fixture::with_config(config("[navigation]\ndrift = 0.25\n"));
+    f.state().watch_config(path.to_owned());
+    f
+}
+
+fn save(path: &Path, drift: &str) {
+    fs::write(path, format!("[navigation]\ndrift = {drift}\n")).unwrap();
+}
+
+fn pump_until(f: &mut Fixture, time: Duration, done: impl Fn(&mut Fixture) -> bool) {
+    let deadline = Instant::now() + time;
+    while !done(f) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        f.pump(1);
+    }
+}
+
+fn pump_for(f: &mut Fixture, time: Duration) {
+    pump_until(f, time, |_| false);
+}
+
+/// Waits a few seconds at most: a CLOSE_WRITE comes late while a child another
+/// test forked still holds the file.
+#[track_caller]
+fn assert_applies(f: &mut Fixture, drift: f64, what: &str) {
+    pump_until(f, Duration::from_secs(5), |f| {
+        f.state().config.drift == drift
+    });
+    assert_eq!(f.state().config.drift, drift, "{what} did not apply");
+}
+
+#[test]
+fn a_config_made_in_a_missing_folder_applies_and_so_does_its_next_save() {
+    let base = TempDir::new();
+    let path = base.path().join("driftwm/config.toml");
+    let mut f = watching(&path);
+
+    fs::create_dir(base.path().join("driftwm")).unwrap();
+    save(&path, "0.75");
+    assert_applies(&mut f, 0.75, "the new config");
+
+    save(&path, "0.125");
+    assert_applies(&mut f, 0.125, "the next save");
+}
+
+#[test]
+fn a_config_two_missing_folders_down_applies() {
+    let base = TempDir::new();
+    let path = base.path().join("a/b/config.toml");
+    let mut f = watching(&path);
+
+    fs::create_dir_all(base.path().join("a/b")).unwrap();
+    save(&path, "0.75");
+
+    assert_applies(&mut f, 0.75, "the new config");
+}
+
+#[test]
+fn a_linked_folder_put_in_place_of_a_missing_one_applies_and_so_do_edits_in_it() {
+    let base = TempDir::new();
+    let dotfiles = base.path().join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    save(&dotfiles.join("config.toml"), "0.75");
+    let path = base.path().join("driftwm/config.toml");
+    let mut f = watching(&path);
+
+    symlink(&dotfiles, base.path().join("driftwm")).unwrap();
+    assert_applies(&mut f, 0.75, "the config in the linked folder");
+
+    save(&dotfiles.join("config.toml"), "0.125");
+    assert_applies(&mut f, 0.125, "the edit");
+}
+
+#[test]
+fn a_config_linked_in_later_applies_and_so_do_edits_of_its_target() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let target = dotfiles.path().join("driftwm.toml");
+    save(&target, "0.75");
+    let path = folder.path().join("config.toml");
+    let mut f = watching(&path);
+
+    symlink(&target, &path).unwrap();
+    assert_applies(&mut f, 0.75, "the link");
+
+    save(&target, "0.125");
+    assert_applies(&mut f, 0.125, "the edit of the target");
+}
+
+#[test]
+fn a_link_pointed_at_a_file_of_the_same_size_and_mtime_applies() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let first = dotfiles.path().join("first.toml");
+    let second = dotfiles.path().join("second.toml");
+    save(&first, "0.25");
+    save(&second, "0.75");
+    let mtime = fs::metadata(&first).unwrap().modified().unwrap();
+    File::options()
+        .write(true)
+        .open(&second)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let (a, b) = (
+        fs::metadata(&first).unwrap(),
+        fs::metadata(&second).unwrap(),
+    );
+    assert_eq!(
+        (a.len(), a.modified().unwrap()),
+        (b.len(), b.modified().unwrap())
+    );
+    let path = folder.path().join("config.toml");
+    symlink(&first, &path).unwrap();
+    let mut f = watching(&path);
+
+    let temporary = folder.path().join("config.toml.new");
+    symlink(&second, &temporary).unwrap();
+    fs::rename(&temporary, &path).unwrap();
+
+    assert_applies(&mut f, 0.75, "the file the link points at now");
+}
+
+#[test]
+fn a_new_config_still_open_and_half_written_keeps_the_running_one_until_closed() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    let mut f = watching(&path);
+
+    let mut file = File::create(&path).unwrap();
+    file.write_all(b"[navigation]\ndrift = 0.75\n").unwrap();
+    // An editor's swap file, written meanwhile.
+    fs::write(folder.path().join(".config.toml.swp"), "x").unwrap();
+    pump_for(&mut f, Duration::from_millis(100));
+    assert_eq!(
+        f.state().config.drift,
+        0.25,
+        "a file still being written replaced the running config"
+    );
+
+    file.write_all(b"[input.keyboard]\nrepeat_rate = 40\n")
+        .unwrap();
+    drop(file);
+    assert_applies(&mut f, 0.75, "the written config");
+    assert_eq!(
+        f.state().config.repeat_rate,
+        40,
+        "its second half did not apply"
+    );
+}
+
+#[test]
+fn an_atomic_save_applies() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    save(&path, "0.25");
+    let mut f = watching(&path);
+
+    let temporary = folder.path().join("config.toml.tmp");
+    save(&temporary, "0.125");
+    fs::rename(&temporary, &path).unwrap();
+
+    assert_applies(&mut f, 0.125, "the save");
+}
+
+#[test]
+fn an_edit_of_a_linked_configs_target_applies() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let target = dotfiles.path().join("driftwm.toml");
+    save(&target, "0.25");
+    let path = folder.path().join("config.toml");
+    symlink(&target, &path).unwrap();
+    let mut f = watching(&path);
+
+    save(&target, "0.125");
+
+    assert_applies(&mut f, 0.125, "the edit");
+}
+
+#[test]
+fn other_files_in_the_folder_do_not_reload() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    save(&path, "0.25");
+    let mut f = watching(&path);
+    f.state()
+        .reload_config_from_contents("[navigation]\ndrift = 0.75\n");
+
+    for name in ["other.toml", "config.toml~", ".config.toml.swp"] {
+        fs::write(folder.path().join(name), "x").unwrap();
+    }
+    pump_for(&mut f, Duration::from_millis(200));
+
+    assert_eq!(
+        f.state().config.drift,
+        0.75,
+        "a file other than the config reloaded it"
+    );
+
+    save(&path, "0.125");
+    assert_applies(&mut f, 0.125, "the save after them");
+}
+
+#[test]
+fn a_plain_config_replaced_by_a_link_applies() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let target = dotfiles.path().join("driftwm.toml");
+    save(&target, "0.75");
+    let path = folder.path().join("config.toml");
+    save(&path, "0.25");
+    let mut f = watching(&path);
+
+    fs::remove_file(&path).unwrap();
+    symlink(&target, &path).unwrap();
+
+    assert_applies(&mut f, 0.75, "the link");
+}
+
+#[test]
+fn a_config_hard_linked_in_later_applies() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let target = dotfiles.path().join("driftwm.toml");
+    save(&target, "0.75");
+    let path = folder.path().join("config.toml");
+    let mut f = watching(&path);
+
+    fs::hard_link(&target, &path).unwrap();
+
+    assert_applies(&mut f, 0.75, "the hard link");
+}
+
+#[test]
+fn a_save_that_leaves_the_mtime_as_it_was_applies() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    save(&path, "0.25");
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut f = watching(&path);
+
+    let mut file = File::create(&path).unwrap();
+    file.write_all(b"[navigation]\ndrift = 0.125\n").unwrap();
+    // Before 6.13 the kernel moves file times once per timer tick.
+    file.set_modified(mtime).unwrap();
+    drop(file);
+
+    assert_applies(&mut f, 0.125, "the save");
+}
+
+#[test]
+fn a_save_of_the_same_size_applies() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    save(&path, "0.25");
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut f = watching(&path);
+
+    let mut file = File::create(&path).unwrap();
+    file.write_all(b"[navigation]\ndrift = 0.75\n").unwrap();
+    // Moved on whatever the kernel's timestamp granularity.
+    file.set_modified(mtime + Duration::from_secs(1)).unwrap();
+    drop(file);
+
+    assert_applies(&mut f, 0.75, "the save");
+}
+
+#[test]
+fn a_linked_sibling_made_anew_and_still_empty_keeps_the_running_config_until_written() {
+    let folder = TempDir::new();
+    let target = folder.path().join("laptop.toml");
+    save(&target, "0.25");
+    let path = folder.path().join("config.toml");
+    symlink("laptop.toml", &path).unwrap();
+    let mut f = watching(&path);
+
+    // How vim and emacs save: the old file aside, a new one written.
+    fs::rename(&target, folder.path().join("laptop.toml~")).unwrap();
+    let mut file = File::create(&target).unwrap();
+    pump_for(&mut f, Duration::from_millis(100));
+    assert_eq!(
+        f.state().config.drift,
+        0.25,
+        "an empty file still being written replaced the running config"
+    );
+
+    file.write_all(b"[navigation]\ndrift = 0.125\n").unwrap();
+    drop(file);
+    assert_applies(&mut f, 0.125, "the written config");
+}
+
+/// How Qt's QSaveFile saves a new file: written without a name, linked in,
+/// then closed. Pumps while it is linked in and still open.
+fn save_unnamed_then_link(f: &mut Fixture, path: &Path, drift: &str) {
+    use smithay::reexports::rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, open};
+    use std::os::fd::AsRawFd;
+
+    let unnamed = open(
+        path.parent().unwrap(),
+        OFlags::WRONLY | OFlags::TMPFILE | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o644),
+    )
+    .unwrap();
+    let mut file = File::from(unnamed);
+    file.write_all(format!("[navigation]\ndrift = {drift}\n").as_bytes())
+        .unwrap();
+    linkat(
+        CWD,
+        format!("/proc/self/fd/{}", file.as_raw_fd()),
+        CWD,
+        path,
+        AtFlags::SYMLINK_FOLLOW,
+    )
+    .unwrap();
+    pump_for(f, Duration::from_millis(100));
+    drop(file);
+}
+
+#[test]
+fn a_new_config_given_its_name_once_written_applies() {
+    let folder = TempDir::new();
+    let path = folder.path().join("config.toml");
+    let mut f = watching(&path);
+
+    save_unnamed_then_link(&mut f, &path, "0.75");
+
+    assert_applies(&mut f, 0.75, "the new config");
+}
+
+#[test]
+fn a_linked_configs_target_made_anew_without_a_name_applies() {
+    let folder = TempDir::new();
+    let dotfiles = TempDir::new();
+    let target = dotfiles.path().join("driftwm.toml");
+    save(&target, "0.25");
+    let path = folder.path().join("config.toml");
+    symlink(&target, &path).unwrap();
+    let mut f = watching(&path);
+
+    fs::remove_file(&target).unwrap();
+    save_unnamed_then_link(&mut f, &target, "0.125");
+
+    assert_applies(&mut f, 0.125, "the new target");
+}
+
+#[test]
+fn a_linked_folder_put_in_place_of_a_removed_one_applies_and_so_do_edits_in_it() {
+    let base = TempDir::new();
+    let dotfiles = base.path().join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    save(&dotfiles.join("config.toml"), "0.75");
+    let folder = base.path().join("driftwm");
+    fs::create_dir(&folder).unwrap();
+    save(&folder.join("config.toml"), "0.25");
+    let mut f = watching(&folder.join("config.toml"));
+
+    fs::remove_dir_all(&folder).unwrap();
+    // Lets the watch see the folder go before another takes its place.
+    pump_for(&mut f, Duration::from_millis(50));
+    symlink(&dotfiles, &folder).unwrap();
+    assert_applies(&mut f, 0.75, "the config in the linked folder");
+
+    save(&dotfiles.join("config.toml"), "0.125");
+    assert_applies(&mut f, 0.125, "the edit");
+}
+
+#[test]
+fn a_folder_made_in_place_of_one_renamed_away_applies() {
+    let base = TempDir::new();
+    let folder = base.path().join("driftwm");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("config.toml");
+    save(&path, "0.25");
+    let mut f = watching(&path);
+
+    fs::rename(&folder, base.path().join("driftwm.bak")).unwrap();
+    // Lets the watch see the folder go before another takes its place.
+    pump_for(&mut f, Duration::from_millis(50));
+    fs::create_dir(&folder).unwrap();
+    save(&path, "0.75");
+
+    assert_applies(&mut f, 0.75, "the config in the new folder");
 }
