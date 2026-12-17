@@ -335,33 +335,21 @@ pub(crate) fn notify_output_head(data: &mut DriftWm, output: &Output) {
     }
     data.output_config_dirty = false;
 
-    use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
+    use driftwm::protocols::output_management::ModeInfo;
     let mode = output.current_mode().unwrap();
-    let position = crate::state::output_state(output).layout_position;
-    let mut heads = std::collections::HashMap::new();
-    let is_winit_enabled = !data.disabled_outputs.contains_key("winit");
-    heads.insert(
-        "winit".to_string(),
-        OutputHeadState {
-            name: "winit".to_string(),
-            description: "driftwm winit virtual output".to_string(),
-            make: "driftwm".to_string(),
-            model: "winit".to_string(),
-            serial_number: String::new(),
-            physical_size: (0, 0),
-            modes: vec![ModeInfo {
-                width: mode.size.w,
-                height: mode.size.h,
-                refresh: mode.refresh,
-                preferred: true,
-            }],
-            enabled: is_winit_enabled,
-            current_mode_index: if is_winit_enabled { Some(0) } else { None },
-            position: (position.x, position.y),
-            transform: output.current_transform(),
-            scale: output.current_scale().fractional_scale(),
-        },
+    let mut head = data.output_head_state(
+        output,
+        vec![ModeInfo {
+            width: mode.size.w,
+            height: mode.size.h,
+            refresh: mode.refresh,
+            preferred: true,
+        }],
     );
+    head.description = "driftwm winit virtual output".to_string();
+    head.serial_number = String::new();
+    let mut heads = std::collections::HashMap::new();
+    heads.insert(head.name.clone(), head);
     driftwm::protocols::output_management::notify_changes::<crate::state::DriftWm>(
         &mut data.output_management_state,
         heads,

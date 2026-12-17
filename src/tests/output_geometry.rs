@@ -249,12 +249,12 @@ fn a_host_resize_event_of_the_same_size_and_scale_sends_the_window_and_the_bar_n
     );
 }
 
-/// The size and scale the output-management head named "winit" reports.
-fn head_reports(f: &mut Fixture) -> Option<((i32, i32), f64)> {
+/// The size and scale `output`'s output-management head reports.
+fn head_reports(f: &mut Fixture, output: &Output) -> Option<((i32, i32), f64)> {
     let head = f
         .state()
         .output_management_state
-        .current_state_for("winit")?;
+        .current_state_for(&output.name())?;
     let mode = &head.modes[head.current_mode_index?];
     Some(((mode.width, mode.height), head.scale))
 }
@@ -267,7 +267,7 @@ fn output_management_reports_the_size_and_scale_the_host_resized_the_output_to()
     crate::backend::winit::host_resized(f.state(), &output, (2560, 1440).into(), 2.0);
     crate::backend::winit::notify_output_head(f.state(), &output);
 
-    assert_eq!(head_reports(&mut f), Some(((2560, 1440), 2.0)));
+    assert_eq!(head_reports(&mut f, &output), Some(((2560, 1440), 2.0)));
 }
 
 const PICTURE: (u32, u32) = (37, 23);

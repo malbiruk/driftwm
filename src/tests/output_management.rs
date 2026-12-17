@@ -1,5 +1,5 @@
 use driftwm::protocols::output_management::{
-    ModeInfo, OutputHeadState, OutputManagementHandler, RequestedHeadConfig,
+    ModeInfo, OutputManagementHandler, RequestedHeadConfig,
 };
 use driftwm::stage::PinnedSite;
 use smithay::output::Output;
@@ -196,35 +196,27 @@ fn head_config(output_name: &str, enabled: bool) -> RequestedHeadConfig {
 /// The backend's post-Apply re-notify: a fresh atomic head state and serial.
 /// The headless test server has no render loop, so a scenario drives it where
 /// production's udev/winit loop would.
-fn broadcast(f: &mut Fixture, outputs: &[(&Output, bool)]) {
-    let mut heads = HashMap::new();
-    for &(output, enabled) in outputs {
-        let name = output.name();
-        let mode = output.current_mode().unwrap();
-        let layout_pos = crate::state::output_state(output).layout_position;
-        heads.insert(
-            name.clone(),
-            OutputHeadState {
-                name: name.clone(),
-                description: format!("driftwm headless ({name})"),
-                make: "driftwm".to_string(),
-                model: "headless".to_string(),
-                serial_number: String::new(),
-                physical_size: (0, 0),
-                modes: vec![ModeInfo {
-                    width: mode.size.w,
-                    height: mode.size.h,
-                    refresh: mode.refresh,
-                    preferred: true,
-                }],
-                enabled,
-                current_mode_index: enabled.then_some(0),
-                position: (layout_pos.x, layout_pos.y),
-                transform: output.current_transform(),
-                scale: output.current_scale().fractional_scale(),
-            },
-        );
-    }
+fn broadcast(f: &mut Fixture) {
+    let state = f.state();
+    let outputs: HashMap<String, Output> = state
+        .space
+        .outputs()
+        .chain(state.disabled_outputs.values())
+        .map(|output| (output.name(), output.clone()))
+        .collect();
+    let heads = outputs
+        .into_iter()
+        .map(|(name, output)| {
+            let mode = output.current_mode().unwrap();
+            let modes = vec![ModeInfo {
+                width: mode.size.w,
+                height: mode.size.h,
+                refresh: mode.refresh,
+                preferred: true,
+            }];
+            (name, state.output_head_state(&output, modes))
+        })
+        .collect();
     driftwm::protocols::output_management::notify_changes::<crate::state::DriftWm>(
         &mut f.state().output_management_state,
         heads,
@@ -334,9 +326,9 @@ position = [2000, 0]
 #[test]
 fn test_apply_disable_then_reenable_through_protocol() {
     let mut f = Fixture::new();
-    let o0 = f.add_output(0, (1920, 1080));
-    let o1 = f.add_output(1, (1920, 1080));
-    broadcast(&mut f, &[(&o0, true), (&o1, true)]);
+    f.add_output(0, (1920, 1080));
+    f.add_output(1, (1920, 1080));
+    broadcast(&mut f);
 
     let id = f.add_client();
     f.double_roundtrip(id);
@@ -371,7 +363,7 @@ fn test_apply_disable_then_reenable_through_protocol() {
     assert_eq!(f.counters()["output_globals"], 1);
 
     // The re-notify sends head.enabled(0) and a new serial.
-    broadcast(&mut f, &[(&o0, true), (&o1, false)]);
+    broadcast(&mut f);
     f.double_roundtrip(id);
     assert_eq!(f.client(id).state.output_management.serial, Some(2));
     assert_eq!(
@@ -396,8 +388,8 @@ fn test_apply_disable_then_reenable_through_protocol() {
 #[test]
 fn test_apply_disable_only_output_through_protocol() {
     let mut f = Fixture::new();
-    let o0 = f.add_output(0, (1920, 1080));
-    broadcast(&mut f, &[(&o0, true)]);
+    f.add_output(0, (1920, 1080));
+    broadcast(&mut f);
 
     let id = f.add_client();
     f.double_roundtrip(id);
@@ -415,7 +407,7 @@ fn test_apply_disable_only_output_through_protocol() {
     assert!(f.state().disconnected_outputs.contains("HEADLESS-0"));
     assert!(f.state().active_output().is_some());
 
-    broadcast(&mut f, &[(&o0, false)]);
+    broadcast(&mut f);
     f.double_roundtrip(id);
     assert_eq!(f.client(id).state.output_management.serial, Some(2));
 

@@ -192,9 +192,6 @@ struct SurfaceData {
     compositor: GbmDrmCompositor,
     output: Output,
     connector: connector::Handle,
-    make: String,
-    model: String,
-    serial_number: String,
     global: GlobalId,
     /// Atomic GAMMA_LUT/GAMMA_LUT_SIZE property handles. `None` if the driver
     /// doesn't expose them; in that case we fall back to legacy `set_gamma`.
@@ -2570,9 +2567,9 @@ fn create_surface(
         PhysicalProperties {
             size: (phys_w as i32, phys_h as i32).into(),
             subpixel: convert_subpixel(connector.subpixel()),
-            make: make.clone(),
-            model: model.clone(),
-            serial_number: serial_number.clone(),
+            make,
+            model,
+            serial_number,
         },
     );
 
@@ -2630,9 +2627,6 @@ fn create_surface(
         compositor,
         output,
         connector: connector.handle(),
-        make,
-        model,
-        serial_number,
         global,
         gamma_props,
         pending_gamma_change: None,
@@ -3628,85 +3622,39 @@ fn collect_all_head_states(data: &DriftWm) -> HashMap<String, OutputHeadState> {
     for device in data.udev_devices.values() {
         let dev = device.0.borrow();
         head_state.extend(collect_output_state_from_surfaces(
+            data,
             &dev.surfaces,
             &dev.drm,
-            &data.disabled_outputs,
         ));
     }
     head_state
 }
 
 fn collect_output_state_from_surfaces(
+    data: &DriftWm,
     surfaces: &HashMap<crtc::Handle, SurfaceData>,
     drm: &DrmDevice,
-    disabled: &HashMap<String, Output>,
 ) -> HashMap<String, OutputHeadState> {
     use smithay::reexports::drm::control::Device as ControlDevice;
     let mut result = HashMap::new();
     for surface in surfaces.values() {
-        let output = &surface.output;
-        let name = output.name();
-        let is_enabled = !disabled.contains_key(&name);
-        let mode = output.current_mode().unwrap();
-        let transform = output.current_transform();
-        let scale = output.current_scale().fractional_scale();
-        let layout_pos = crate::state::output_state(output).layout_position;
-
-        let mut modes: Vec<ModeInfo> =
-            match ControlDevice::get_connector(drm, surface.connector, false) {
-                Ok(info) => info
-                    .modes()
-                    .iter()
-                    .map(|m| ModeInfo {
-                        width: m.size().0 as i32,
-                        height: m.size().1 as i32,
-                        refresh: (m.vrefresh() as i32) * 1000,
-                        preferred: m.mode_type().contains(control::ModeTypeFlags::PREFERRED),
-                    })
-                    .collect(),
-                Err(_) => vec![],
-            };
-
-        // If the active mode is a CVT-synthesized one (not in the EDID list),
-        // append it so `wlr-randr` can show it as current. Without this the
-        // user runs `wlr-randr --custom-mode ...`, sees the display change,
-        // and then sees the old mode list with nothing marked current — looks
-        // broken.
-        let current_mode_index = if is_enabled {
-            let mut idx = modes.iter().position(|m| {
-                m.width == mode.size.w && m.height == mode.size.h && m.refresh == mode.refresh
-            });
-            if idx.is_none() {
-                modes.push(ModeInfo {
-                    width: mode.size.w,
-                    height: mode.size.h,
-                    refresh: mode.refresh,
-                    preferred: false,
-                });
-                idx = Some(modes.len() - 1);
-            }
-            idx
-        } else {
-            None
+        let modes: Vec<ModeInfo> = match ControlDevice::get_connector(drm, surface.connector, false)
+        {
+            Ok(info) => info
+                .modes()
+                .iter()
+                .map(|m| ModeInfo {
+                    width: m.size().0 as i32,
+                    height: m.size().1 as i32,
+                    refresh: (m.vrefresh() as i32) * 1000,
+                    preferred: m.mode_type().contains(control::ModeTypeFlags::PREFERRED),
+                })
+                .collect(),
+            Err(_) => vec![],
         };
-
-        let phys = output.physical_properties().size;
         result.insert(
-            name.clone(),
-            OutputHeadState {
-                name,
-                description: format!("{} {} ({})", surface.make, surface.model, output.name()),
-                make: surface.make.clone(),
-                model: surface.model.clone(),
-                serial_number: surface.serial_number.clone(),
-                physical_size: (phys.w, phys.h),
-                modes,
-                enabled: is_enabled,
-                current_mode_index,
-                position: (layout_pos.x, layout_pos.y),
-                transform,
-                scale,
-            },
+            surface.output.name(),
+            data.output_head_state(&surface.output, modes),
         );
     }
     result

@@ -10,6 +10,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
+use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 use driftwm::sharp_zoom::{ZoomRest, sharp_scale};
 use driftwm::stage::StageElement;
 
@@ -579,6 +580,47 @@ impl DriftWm {
             device.reset_surface_after_enable(output);
         }
         self.redraws_needed.insert(output.clone());
+    }
+
+    /// The head an output-management client sees for `output`, offering
+    /// `modes`. An enabled head's current mode is appended when `modes` lacks
+    /// it (a CVT mode this compositor made): without it, a client that set a
+    /// custom mode would see the old list with nothing marked current.
+    pub fn output_head_state(&self, output: &Output, mut modes: Vec<ModeInfo>) -> OutputHeadState {
+        let name = output.name();
+        let enabled = !self.disabled_outputs.contains_key(&name);
+        let current_mode_index = output.current_mode().filter(|_| enabled).map(|mode| {
+            modes
+                .iter()
+                .position(|m| {
+                    m.width == mode.size.w && m.height == mode.size.h && m.refresh == mode.refresh
+                })
+                .unwrap_or_else(|| {
+                    modes.push(ModeInfo {
+                        width: mode.size.w,
+                        height: mode.size.h,
+                        refresh: mode.refresh,
+                        preferred: false,
+                    });
+                    modes.len() - 1
+                })
+        });
+        let physical = output.physical_properties();
+        let position = output_state(output).layout_position;
+        OutputHeadState {
+            description: format!("{} {} ({name})", physical.make, physical.model),
+            name,
+            make: physical.make,
+            model: physical.model,
+            serial_number: physical.serial_number,
+            physical_size: (physical.size.w, physical.size.h),
+            modes,
+            enabled,
+            current_mode_index,
+            position: (position.x, position.y),
+            transform: output.current_transform(),
+            scale: output.current_scale().fractional_scale(),
+        }
     }
 
     /// Effective render transform for `window` in one pass: the pre-zoom,
