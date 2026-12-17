@@ -101,7 +101,7 @@ The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desk
 
 ## Key Design Decisions
 
-- **CSD-first**: the compositor advertises only the `fullscreen` and `maximize` capabilities (no minimize; maximize maps to fit-window). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
+- **CSD-first**: the compositor advertises only the `fullscreen` and `maximize` capabilities (no minimize; maximize maps to `maximize-window`). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
 - **Gesture-driven**: configurable gesture and mouse bindings with context-awareness (on-window/on-canvas/anywhere); unbound gestures forward to apps.
 - **Canvas background**: scrolls with the viewport (not fixed to screen); default is a GLSL dot-grid shader, static shaders are cached and only re-render on viewport changes.
 - **Widgets**: layer-shell surfaces or xdg-toplevel windows placed at canvas positions via window rules. Canvas layers bypass the layer map and render at fixed canvas coordinates.
