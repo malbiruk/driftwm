@@ -359,12 +359,20 @@ impl UdevDevice {
     ) -> Result<Option<CrtcKey>, DrmError> {
         let mut dev = self.0.borrow_mut();
         let DeviceData {
-            kms_node, surfaces, ..
+            kms_node,
+            surfaces,
+            drm,
+            ..
         } = &mut *dev;
         let Some((&crtc, surface)) = surfaces.iter_mut().find(|(_, s)| s.output == *output) else {
             return Ok(None);
         };
         surface.compositor.clear()?;
+        // The head comes back on as a fresh one would: no client buffer on its
+        // plane, and the identity ramp, as its gamma client was failed.
+        surface.direct_scanout = false;
+        surface.pending_gamma_change = None;
+        reset_gamma(surface, drm, crtc);
         Ok(Some((*kms_node, crtc)))
     }
 
@@ -2699,15 +2707,20 @@ fn create_surface(
         scanout_refused: false,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
-    // this one until a gamma client sets its own. A CRTC with no LUT has nothing
-    // to reset, and the helper would warn about it.
+    // this one until a gamma client sets its own.
+    reset_gamma(&mut surface, drm, crtc);
+    Some(surface)
+}
+
+/// Put `surface`'s CRTC back on the identity ramp. A CRTC with no LUT has
+/// nothing to reset, and `apply_gamma` would warn about it.
+fn reset_gamma(surface: &mut SurfaceData, drm: &DrmDevice, crtc: crtc::Handle) {
     use smithay::reexports::drm::control::Device as _;
     let has_lut = surface.gamma_props.is_some()
         || drm.get_crtc(crtc).is_ok_and(|info| info.gamma_length() > 0);
-    if has_lut && apply_gamma(&mut surface, drm, crtc, None).is_none() {
-        tracing::debug!("Output {connector_name}: could not reset gamma");
+    if has_lut && apply_gamma(surface, drm, crtc, None).is_none() {
+        tracing::debug!("Output {}: could not reset gamma", surface.output.name());
     }
-    Some(surface)
 }
 
 /// Drop everything bound to a disconnected output.
