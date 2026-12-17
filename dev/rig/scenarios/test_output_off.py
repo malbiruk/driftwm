@@ -9,7 +9,6 @@ import time
 import pytest
 from conftest import merge
 from pixels import mismatch, near, read_ppm, rgb, samples, share
-from test_two_displays import journal_panics
 
 pytestmark = pytest.mark.vm_only("virtual heads, and wlr-randr and the VT drive the guest's displays")
 
@@ -159,10 +158,10 @@ def shows_lock(image):
 @pytest.fixture
 def started(rig):
     rig.need("wlr-randr")
-    stamp = rig.sh("date '+%F %T'").strip()
+    mark = rig.log_mark()
     yield rig
     rig.sh("pkill -x swaylock; true", check=False)
-    assert journal_panics(rig, stamp) == []
+    assert [line for line in rig.log_since(mark) if "panicked" in line] == []
 
 
 @pytest.mark.heads(2)
@@ -267,6 +266,26 @@ def test_a_mode_the_kernel_refuses_leaves_the_display_off(started):
 
 
 @pytest.mark.heads(2)
+def test_one_refused_display_keeps_the_others_of_its_request_off_in_the_mode_they_had(started):
+    rig = started
+    size = outputs(rig)["Virtual-1"]["size"]
+    turn_off(rig)
+    turn_off(rig, "Virtual-1")
+    wait_dark(rig, 0)
+
+    status = randr(rig, "--output", "Virtual-1", "--on", "--custom-mode", "1280x720@60",
+                   "--output", SECOND, "--on", "--custom-mode", "9000x1080@30")
+
+    assert status != 0
+    assert randr_enabled(rig) == {"Virtual-1": False, SECOND: False}
+    stays_dark(rig, 0)
+
+    turn_on(rig, "Virtual-1")
+    wait_lit(rig, 0)
+    assert outputs(rig)["Virtual-1"]["size"] == size
+
+
+@pytest.mark.heads(2)
 def test_a_display_unplugged_while_off_is_lit_when_plugged_again(started):
     rig = started
     turn_off(rig)
@@ -324,6 +343,20 @@ def test_a_display_comes_on_in_the_mode_a_reload_gave_it_while_off(started):
 
     rig.wait_outputs(2)
     assert outputs(rig)[SECOND]["size"] == [1280, 768]
+
+
+@pytest.mark.heads(2)
+def test_the_mode_a_display_is_turned_on_in_wins_over_the_one_a_reload_left_waiting(started):
+    rig = started
+    turn_off(rig)
+    rig.wait_outputs(1)
+
+    rig.reload(merge(rig.config, {"outputs": [{"name": SECOND, "mode": "1280x768@60"}]}))
+    assert randr(rig, "--output", SECOND, "--on", "--custom-mode", "1280x720@60") == 0
+
+    rig.wait_outputs(2)
+    wait_lit(rig, 1)
+    assert rig.settle(lambda: outputs(rig)[SECOND]["size"]) == [1280, 720]
 
 
 @pytest.mark.heads(2)

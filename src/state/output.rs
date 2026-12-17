@@ -562,15 +562,16 @@ impl DriftWm {
     /// Returns the new output, in `mode` if given.
     pub fn enable_output(&mut self, off: &Output, mode: Option<Mode>) -> Output {
         let name = off.name();
+        let mode = mode.or(off.current_mode());
         let fresh = Output::new(name.clone(), off.physical_properties());
         fresh.change_current_state(
-            mode.or(off.current_mode()),
+            mode,
             Some(off.current_transform()),
             Some(off.current_scale()),
             None,
         );
-        if let Some(preferred) = off.preferred_mode() {
-            fresh.set_preferred(preferred);
+        if let Some(mode) = mode {
+            fresh.set_preferred(mode);
         }
         let device = self
             .udev_devices

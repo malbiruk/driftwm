@@ -1280,22 +1280,33 @@ impl OutputManagementHandler for DriftWm {
             else {
                 continue;
             };
-            let intent = s
-                .mode_intent
-                .take()
-                .or_else(|| self.pending_mode_changes.remove(&s.output_name));
-            match device.test_mode(&s.output, intent.as_ref()) {
+            // A mode a reload left waiting gives way to the request's own, and
+            // must not be applied over it later.
+            let asked = s.mode_intent.take();
+            let waiting = self.pending_mode_changes.remove(&s.output_name);
+            match device.test_mode(&s.output, asked.as_ref().or(waiting.as_ref())) {
                 Ok((previous, mode)) => {
                     s.tested_mode = Some(mode);
-                    tested.push((device, s.output.clone(), previous));
+                    tested.push((device, s.output.clone(), previous, waiting));
                 }
                 Err(e) => {
                     tracing::warn!(
                         "apply_output_config: '{}' cannot come on: {e}",
                         s.output_name
                     );
-                    for (device, output, previous) in tested.into_iter().rev() {
+                    // Refused itself, a waiting mode is dropped, or it would keep
+                    // the head from ever coming on without a mode of its own.
+                    if asked.is_some()
+                        && let Some(waiting) = waiting
+                    {
+                        self.pending_mode_changes
+                            .insert(s.output_name.clone(), waiting);
+                    }
+                    for (device, output, previous, waiting) in tested {
                         device.restore_mode(&output, previous);
+                        if let Some(waiting) = waiting {
+                            self.pending_mode_changes.insert(output.name(), waiting);
+                        }
                     }
                     return false;
                 }

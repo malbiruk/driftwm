@@ -351,7 +351,7 @@ impl UdevDevice {
     }
 
     /// Clear the compositor surface for `output` (stops CRTC scanout), returning
-    /// its CRTC handle. A failed clear leaves a flip in flight, so the caller
+    /// its CRTC. A failed clear leaves a flip in flight, so the caller
     /// must not tear down the CRTC's frame bookkeeping on `Err`.
     pub(crate) fn clear_surface_for_output(
         &self,
@@ -445,7 +445,6 @@ impl UdevDevice {
             surface.output = fresh.clone();
             surface.compositor.set_output_mode_source(fresh.into());
             surface.frame_failures = 0;
-            surface.rebuild_requested = false;
             surface.scanout_refused = false;
         }
     }
@@ -1335,8 +1334,8 @@ pub fn init_udev(
                             };
                         }
                         // The other VT may have lit a head that is off here. A legacy
-                        // clear only switches the connector's DPMS, so it leaves the CRTC
-                        // scanning out: there the device-wide reset darkens it.
+                        // surface cleared before takes a second clear for done, so there
+                        // only the device-wide reset darkens it.
                         if changes.is_empty() {
                             for surface in surfaces.values_mut() {
                                 let name = surface.output.name();
