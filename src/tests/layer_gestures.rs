@@ -227,30 +227,25 @@ fn bar_only() -> Scene {
     s
 }
 
-/// Whether a Bottom or a Background surface takes a trackpad gesture from the
-/// canvas is its own choice: such a surface is a layer for the wheel, and the
-/// gestures follow the wheel.
+/// Whether a Bottom surface takes a trackpad gesture from the canvas is its
+/// own choice: such a surface is a layer for the wheel, and the gestures
+/// follow the wheel. A wallpaper's Background surface counts as empty canvas
+/// instead (`wallpaper_canvas.rs`).
 #[test]
-fn a_two_finger_pinch_over_a_bottom_or_background_surface_that_takes_input_goes_to_it() {
-    for layer in [Layer::Bottom, Layer::Background] {
-        let (mut f, shell) = widget_layer(layer);
-        pointer_to_screen(&mut f, &FakeDevice::mouse(), ON_WIDGET);
-        assert!(
-            f.state().pointer_over.is_layer(),
-            "{layer:?}: the pointer must rest on the surface"
-        );
-        let zoom = f.state().zoom();
+fn a_two_finger_pinch_over_a_bottom_surface_that_takes_input_goes_to_it() {
+    let (mut f, shell) = widget_layer(Layer::Bottom);
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), ON_WIDGET);
+    assert!(
+        f.state().pointer_over.is_layer(),
+        "the pointer must rest on the surface"
+    );
+    let zoom = f.state().zoom();
 
-        pinch(&mut f, 2, 0.7);
+    pinch(&mut f, 2, 0.7);
 
-        assert_eq!(
-            f.state().zoom(),
-            zoom,
-            "{layer:?}: the pinch is the surface's"
-        );
-        f.double_roundtrip(shell);
-        assert_eq!(f.client(shell).state.gesture_events, PINCH_2, "{layer:?}");
-    }
+    assert_eq!(f.state().zoom(), zoom, "the pinch is the surface's");
+    f.double_roundtrip(shell);
+    assert_eq!(f.client(shell).state.gesture_events, PINCH_2);
 }
 
 #[test]

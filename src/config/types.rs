@@ -343,8 +343,8 @@ impl KeyCombo {
 pub enum BindingContext {
     OnWindow,
     OnCanvas,
-    /// As a lookup context: over a layer surface, where only `anywhere`
-    /// bindings apply.
+    /// As a lookup context: over a layer surface other than a wallpaper,
+    /// where only `anywhere` bindings apply.
     Anywhere,
 }
 

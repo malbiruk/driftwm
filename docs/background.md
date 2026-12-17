@@ -86,6 +86,16 @@ type = "none"
 Without such a program the background is black. A video is drawn again for every frame, so it
 costs as much as an animated shader.
 
+A wallpaper that takes clicks, such as the desktop of a shell with a menu, counts as empty
+canvas. A drag, the wheel and the gestures move the view there, and a left click goes to the
+program when the button is released. Icons or sliders in it get the drag with this line, and the
+view moves with `Mod` + drag then:
+
+```toml
+[mouse.on-canvas]
+"left" = "none"
+```
+
 ## See-through backgrounds
 
 A background with transparent parts shows the wallpaper program below it, for example dots

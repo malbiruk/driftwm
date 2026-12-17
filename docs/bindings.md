@@ -74,7 +74,8 @@ Mouse bindings are in three tables, by what is under the pointer:
 Over a panel, an on-screen keyboard or another
 [layer surface](window-rules.md#panels-and-other-layer-surfaces) on the screen only
 `[mouse.anywhere]` counts. The four actions that move or resize a window with a drag don't run
-there, and the click goes to the panel.
+there, and the click goes to the panel. The
+[wallpaper of another program](background.md#another-programs-wallpaper) counts as empty canvas.
 
 The triggers are `left`, `right`, `middle`, `back`, `forward`, `wheel-scroll`,
 `trackpad-scroll`, and `wheel-up` and `wheel-down` for one notch of the wheel.

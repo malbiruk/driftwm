@@ -165,6 +165,7 @@ mod typed_limits;
 mod user_moved;
 mod view_velocity;
 mod virtual_keyboard;
+mod wallpaper_canvas;
 mod widget_snap;
 mod widget_stacking;
 mod window_animation;

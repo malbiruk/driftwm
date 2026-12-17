@@ -804,12 +804,15 @@ impl DriftWm {
         }
 
         // Otherwise start the canvas-gesture grab. A content touch focuses +
-        // raises (same as click-to-focus); empty canvas stops any coast.
+        // raises (same as click-to-focus); empty canvas, a wallpaper
+        // included, stops any coast.
         let under = self.pointer_focus_under(screen_pos, canvas_pos);
         // Read before the cancel below ends a flight: a pinch starts from where
         // the view was heading.
         let heading_zoom = self.landing_view_on(&output).1;
-        if let Some((ref target, _)) = under {
+        if let Some((ref target, _)) = under
+            && self.pointer_over != PointerOver::Background
+        {
             // The hit may be a subsurface; windows are keyed by their root.
             let mut root = target.0.clone();
             while let Some(parent) = get_parent(&root) {

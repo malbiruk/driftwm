@@ -1113,7 +1113,7 @@ const RETOLD: &[(&str, &str, u32)] = &[
     ("navigation.edge_pan.text", "navigation.md", 0x6807a5dc),
     ("background.text", "background.md", 0x2ca2212b),
     ("keybindings.text", "bindings.md", 0x8a5b27f4),
-    ("mouse.text", "bindings.md", 0xf09aa52c),
+    ("mouse.text", "bindings.md", 0x28e7eddc),
     ("mouse.anywhere.text", "bindings.md", 0x5385701b),
     ("gestures.text", "bindings.md", 0xf3e7bb38),
     ("gestures.on-window.text", "bindings.md", 0x59c371b0),

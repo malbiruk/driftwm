@@ -22,6 +22,7 @@ use super::window_origin_for_surface;
 use super::zero_relative_motion_armed;
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PointerOver, StageWindow};
+use crate::surface_tree::root_of;
 
 /// What holds the pointer grab, as far as focus delivery is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,17 +167,29 @@ impl DriftWm {
         }
 
         // Bottom and Background layers (also occluded by a fullscreen window)
-        if !self.is_fullscreen()
-            && let Some(hit) = self.layer_surface_under(
-                screen_pos,
-                canvas_pos,
-                &[WlrLayer::Bottom, WlrLayer::Background],
-            )
-        {
-            return PointerPick {
-                under: Some(hit),
-                over: PointerOver::Layer,
-            };
+        if !self.is_fullscreen() {
+            if let Some(hit) = self.layer_surface_under(screen_pos, canvas_pos, &[WlrLayer::Bottom])
+            {
+                return PointerPick {
+                    under: Some(hit),
+                    over: PointerOver::Layer,
+                };
+            }
+            if let Some(hit) =
+                self.layer_surface_under(screen_pos, canvas_pos, &[WlrLayer::Background])
+            {
+                // The program's menu is no wallpaper.
+                let on_popup = self.popups.find_popup(&root_of(&hit.0.0)).is_some();
+                let over = if on_popup {
+                    PointerOver::Layer
+                } else {
+                    PointerOver::Background
+                };
+                return PointerPick {
+                    under: Some(hit),
+                    over,
+                };
+            }
         }
 
         PointerPick {

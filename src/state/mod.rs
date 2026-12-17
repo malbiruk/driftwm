@@ -169,7 +169,7 @@ use crate::input::gestures::GestureState;
 use crate::input::keyboard::TapTracker;
 use crate::input::{PointerDevices, PointerMotionKind, RelativeMotionCarry};
 use driftwm::canvas::{CanvasLoc, CanvasRect, MomentumState, ViewVelocity, ZoomDetent};
-use driftwm::config::{Action, Config, Direction, HotCorner, MouseAction};
+use driftwm::config::{Action, BindingContext, Config, Direction, HotCorner, MouseAction};
 use driftwm::sharp_zoom::ZoomRest;
 
 /// Min visible fraction an element needs before auto-placement will anchor a
@@ -296,6 +296,19 @@ impl BindingDrag {
             | Self::Unresolved { window, .. } => Some(window),
             Self::Pan { .. } | Self::Navigate(_) | Self::AdaptivePan { .. } => None,
         }
+    }
+
+    /// A pan pressed on empty canvas, whose click clears window focus.
+    pub fn pans_from_empty_canvas(&self) -> bool {
+        matches!(
+            self,
+            Self::Pan {
+                from_empty_canvas: true
+            } | Self::AdaptivePan {
+                from_empty_canvas: true,
+                ..
+            }
+        )
     }
 }
 
@@ -941,19 +954,32 @@ pub enum PointerOver {
     /// A screen-pinned window or its chrome.
     Pinned,
     /// A screen-anchored layer surface (one in the layer map), any of the four
-    /// layers.
+    /// layers, where [`Self::Background`] does not apply.
     Layer,
+    /// A surface on the `Background` layer, a wallpaper program's.
+    Background,
 }
 
 impl PointerOver {
+    /// Any screen-anchored layer surface.
     pub fn is_layer(self) -> bool {
-        self == Self::Layer
+        self.layer_context().is_some()
+    }
+
+    /// The bindings that apply over a layer surface; `None` over anything
+    /// else. A wallpaper counts as empty canvas.
+    pub fn layer_context(self) -> Option<BindingContext> {
+        match self {
+            Self::Layer => Some(BindingContext::Anywhere),
+            Self::Background => Some(BindingContext::OnCanvas),
+            Self::Canvas | Self::Pinned => None,
+        }
     }
 
     /// A screen-anchored layer surface or a screen-pinned window: both are hit
     /// in screen coordinates, unlike anything on the canvas.
     pub fn is_screen_space(self) -> bool {
-        matches!(self, Self::Layer | Self::Pinned)
+        matches!(self, Self::Layer | Self::Background | Self::Pinned)
     }
 }
 

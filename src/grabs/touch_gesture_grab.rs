@@ -532,8 +532,10 @@ impl TouchGrab<DriftWm> for TouchGestureGrab {
             .then(|| event.location - screen);
         let context = match focus {
             None => BindingContext::OnCanvas,
-            Some(_) if data.pointer_over.is_layer() => BindingContext::Anywhere,
-            Some(_) => BindingContext::OnWindow,
+            Some(_) => data
+                .pointer_over
+                .layer_context()
+                .unwrap_or(BindingContext::OnWindow),
         };
         self.focus.insert(
             event.slot,

@@ -24,7 +24,8 @@ use crate::input::actions::ZoomStepKind;
 use crate::input::{DecoTarget, HitKind, PinnedChrome};
 use crate::state::{
     BindingDrag, CLICK_NAVIGATE_SLOP, ClusterResizeSnapshot, DriftWm, FocusTarget, HeldBackPress,
-    PendingMiddleClick, PickTarget, PressOrigin, StageWindow, SuspendedWindow, ZoomAnimationAnchor,
+    PendingMiddleClick, PickTarget, PointerOver, PressOrigin, StageWindow, SuspendedWindow,
+    ZoomAnimationAnchor,
 };
 use crate::surface_tree::root_of;
 use driftwm::canvas::{
@@ -70,8 +71,8 @@ impl DriftWm {
     /// The bindings that apply at the pointer. Reads what the last hit test
     /// recorded, so callers make it current first.
     pub(super) fn binding_context(&self) -> BindingContext {
-        if self.pointer_over.is_layer() {
-            BindingContext::Anywhere
+        if let Some(context) = self.pointer_over.layer_context() {
+            context
         } else if self.is_fullscreen() {
             // The fullscreen window fills the screen.
             BindingContext::OnWindow
@@ -101,9 +102,10 @@ impl DriftWm {
     ///
     /// A bare drag binding over something counts as unbound where a drag
     /// could not start, or a held-back press would break what the client
-    /// relies on: a pointer already grabbed or with another button down, and
-    /// a locked pointer. Empty canvas is exempt, since a press there starts
-    /// its drag at once.
+    /// relies on: a pointer already grabbed or with another button down, a
+    /// locked pointer, and on a wallpaper a pen whose tool the program has
+    /// bound, since the tool draws there whatever the pointer does. Bare
+    /// canvas is exempt, since a press there starts its drag at once.
     fn press_binding(
         &self,
         mods: &smithay::input::keyboard::ModifiersState,
@@ -114,12 +116,15 @@ impl DriftWm {
             return None;
         }
         let binding = self.config.mouse_button_lookup_ctx(mods, button, context)?;
-        let counts_as_unbound = context != BindingContext::OnCanvas
+        let pointer = self.seat.get_pointer().unwrap();
+        let wallpaper = self.pointer_over == PointerOver::Background;
+        let counts_as_unbound = (context != BindingContext::OnCanvas || wallpaper)
             && binding.is_drag()
             && config::Modifiers::from_state(mods).is_empty()
-            && (self.seat.get_pointer().unwrap().is_grabbed()
+            && (pointer.is_grabbed()
                 || self.held_buttons.iter().any(|&held| held != button)
-                || self.pointer_constraint_locked());
+                || self.pointer_constraint_locked()
+                || (wallpaper && pointer.current_focus().is_some_and(|f| self.pen_mutes(&f))));
         (!counts_as_unbound).then(|| binding.clone())
     }
 
@@ -803,13 +808,14 @@ impl DriftWm {
         pointer.set_grab(self, grab, serial, smithay::input::pointer::Focus::Keep);
     }
 
-    /// The binding a press over a screen-space layer surface runs: an
-    /// `anywhere` one, since on-window and on-canvas bindings never apply there
-    /// (`pointer_context` would read the canvas beneath the layer). A window
-    /// binding has no window to act on over a layer, so it counts as unbound.
-    /// So does everything while a grab owns the pointer: a layer's open popup
-    /// or a click held on it keeps routing the press, and a binding's grab
-    /// would replace it, orphaning the popup.
+    /// The binding a press over a screen-space layer surface runs, from its
+    /// [`PointerOver::layer_context`]: an `anywhere` one, since
+    /// `pointer_context` would read the canvas beneath the layer, or over a
+    /// wallpaper one of empty canvas. A window binding has no window to act on
+    /// over a layer, so it counts as unbound. So does everything while a grab
+    /// owns the pointer: a layer's open popup or a click held on it keeps
+    /// routing the press, and a binding's grab would replace it, orphaning the
+    /// popup.
     fn layer_button_binding(
         &self,
         pointer: &smithay::input::pointer::PointerHandle<DriftWm>,
@@ -819,7 +825,7 @@ impl DriftWm {
         if pointer.is_grabbed() {
             return None;
         }
-        self.press_binding(mods, button, BindingContext::Anywhere)
+        self.press_binding(mods, button, self.pointer_over.layer_context()?)
             .filter(|b| {
                 matches!(
                     b,
@@ -845,14 +851,13 @@ impl DriftWm {
         origin: PressOrigin,
     ) -> bool {
         let hold = config::Modifiers::from_state(mods).is_empty();
+        let from_empty_canvas = self.pointer_over == PointerOver::Background;
         let drag = match self.layer_button_binding(pointer, mods, button) {
-            Some(MouseAction::PanViewport) => BindingDrag::Pan {
-                from_empty_canvas: false,
-            },
+            Some(MouseAction::PanViewport) => BindingDrag::Pan { from_empty_canvas },
             Some(MouseAction::CenterNearest) => BindingDrag::Navigate(Action::CenterNearest),
             Some(MouseAction::FocusNearest) => BindingDrag::Navigate(Action::FocusNearest),
             Some(MouseAction::AdaptivePan(action)) => BindingDrag::AdaptivePan {
-                from_empty_canvas: false,
+                from_empty_canvas,
                 action,
             },
             Some(MouseAction::Action(action)) => {
@@ -1137,6 +1142,11 @@ impl DriftWm {
         origin: PressOrigin,
     ) {
         if hold && let Some(output) = self.active_output() {
+            // A pan from empty canvas stops a flight at the press, as its
+            // grab does unheld.
+            if drag.pans_from_empty_canvas() {
+                self.cancel_animations_on(&output);
+            }
             // The edge is the one pressed on: the grab starts from the press
             // point as the camera shows it at promotion, which a flight during
             // the hold can carry into another cell of the window.
@@ -1337,6 +1347,11 @@ impl DriftWm {
         {
             self.unsent_buttons.insert(held.button);
             return;
+        }
+        // A click on empty canvas clears window focus, as the pan's grab does
+        // unheld.
+        if held.drag.pans_from_empty_canvas() {
+            self.clear_window_focus_to_empty_canvas(SERIAL_COUNTER.next_serial());
         }
         // As on the tip itself, its serial goes only where the tool is: the
         // mouse may have moved the pointer meanwhile.
@@ -1848,10 +1863,11 @@ impl DriftWm {
         // A scene change and this scroll can share one dispatch, and the
         // routing below is only as fresh as the last pull.
         self.refresh_pointer_focus();
-        // Over a layer surface only `anywhere` bindings apply, and what they
-        // leave unbound is the layer's scroll. The canvas-space hit tests below
-        // read what lies beneath the layer, so each one skips it.
-        let over_layer = self.pointer_over.is_layer();
+        // Over a layer surface only its own context's bindings apply, and what
+        // they leave unbound is the layer's scroll. The canvas-space hit tests
+        // below read what lies beneath the layer, so each one skips it.
+        let layer_context = self.pointer_over.layer_context();
+        let over_layer = layer_context.is_some();
 
         let keyboard = self.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
@@ -1919,11 +1935,7 @@ impl DriftWm {
         // unexited (a no-op below); unbound scroll forwards to the app.
         if self.is_fullscreen() {
             // An Overlay layer still renders over the window.
-            let fs_context = if over_layer {
-                BindingContext::Anywhere
-            } else {
-                BindingContext::OnWindow
-            };
+            let fs_context = layer_context.unwrap_or(BindingContext::OnWindow);
             let mut fs_scroll = self
                 .config
                 .mouse_scroll_lookup_ctx(&mods, source, fs_context)
@@ -1955,8 +1967,8 @@ impl DriftWm {
         let recent_pan = self.last_scroll_pan().is_some_and(|t: std::time::Instant| {
             t.elapsed() < std::time::Duration::from_millis(150)
         });
-        let context = if over_layer {
-            BindingContext::Anywhere
+        let context = if let Some(context) = layer_context {
+            context
         } else if recent_pan {
             BindingContext::OnCanvas
         } else {

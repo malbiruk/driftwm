@@ -145,6 +145,15 @@ impl DriftWm {
         self.suppress_auto_anchor = true;
     }
 
+    /// [`Self::clear_focus_to_empty_canvas`] for a click on a wallpaper,
+    /// which counts as empty canvas: an on-demand claim the wallpaper holds
+    /// stays, so it sees no keyboard leave between two clicks.
+    pub fn clear_window_focus_to_empty_canvas(&mut self, serial: smithay::utils::Serial) {
+        self.set_focus_intent(None);
+        self.suppress_auto_anchor = true;
+        self.update_keyboard_focus(serial);
+    }
+
     /// Focus a suspended window: record the intent and clear seat keyboard
     /// focus (a suspended window has no surface to hold it). Higher-priority
     /// owners (lock / exclusive-or-on-demand layer) still win via
