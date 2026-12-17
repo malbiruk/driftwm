@@ -52,6 +52,29 @@ pub struct UnmapSnapshot {
 /// survivor: the mark lapses and a later close behaves per `suspend_on_close`.
 pub(crate) const MARK_TTL: Duration = Duration::from_secs(10);
 
+/// What the commit in flight does to a surface's buffer.
+pub(crate) enum BufferChange {
+    Unmap,
+    Remap,
+    Other,
+}
+
+/// Read from a pre-commit hook, where the pending state is still the commit's own.
+pub(crate) fn pending_buffer_change(surface: &WlSurface) -> BufferChange {
+    with_states(surface, |states| {
+        match states
+            .cached_state
+            .get::<SurfaceAttributes>()
+            .pending()
+            .buffer
+        {
+            Some(BufferAssignment::Removed) => BufferChange::Unmap,
+            Some(BufferAssignment::NewBuffer(_)) => BufferChange::Remap,
+            None => BufferChange::Other,
+        }
+    })
+}
+
 impl DriftWm {
     /// The pre-fullscreen restore rect (saved location + size) of the focused
     /// window, if it is fullscreen. Captured by the action dispatcher *before*
@@ -187,32 +210,15 @@ impl DriftWm {
     /// A remap (a fresh buffer) drops any stale snapshot; every other commit is
     /// a no-op.
     pub fn capture_unmap_snapshot(&mut self, surface: &WlSurface) {
-        enum Change {
-            Unmap,
-            Remap,
-            Other,
-        }
-        let change = with_states(surface, |states| {
-            match states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .pending()
-                .buffer
-            {
-                Some(BufferAssignment::Removed) => Change::Unmap,
-                Some(BufferAssignment::NewBuffer(_)) => Change::Remap,
-                None => Change::Other,
-            }
-        });
-        match change {
-            Change::Unmap => {}
-            Change::Remap => {
+        match pending_buffer_change(surface) {
+            BufferChange::Unmap => {}
+            BufferChange::Remap => {
                 // An app that unmaps to hide and shows itself again must never
                 // leave a stand-in behind on a later close.
                 self.unmap_snapshots.remove(&surface.id());
                 return;
             }
-            Change::Other => return,
+            BufferChange::Other => return,
         }
 
         let Some(window) = self.window_for_surface(surface) else {

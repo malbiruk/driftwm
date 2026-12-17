@@ -17,12 +17,13 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use driftwm::canvas::{CanvasLoc, CanvasRect, round_loc_and_size};
 use driftwm::stage::{ElementId, StageElement};
-use smithay::wayland::compositor::{BufferAssignment, SurfaceAttributes, get_parent, with_states};
+use smithay::wayland::compositor::get_parent;
 use smithay::wayland::seat::WaylandFocus;
 
 use smithay::output::Output;
 
 use super::membership::held_sharp_scale;
+use super::suspend_conversion::{BufferChange, pending_buffer_change};
 use super::window_animation::{
     AnimSpace, AnimatedVisual, ContentPolicy, FrozenPicture, FullscreenCover, GeometryRole,
     MIN_ANIMATED_RESIZE,
@@ -969,17 +970,7 @@ impl DriftWm {
         if self.config.effects.animation_speed >= 1.0 {
             return;
         }
-        let new_buffer = with_states(surface, |states| {
-            matches!(
-                states
-                    .cached_state
-                    .get::<SurfaceAttributes>()
-                    .pending()
-                    .buffer,
-                Some(BufferAssignment::NewBuffer(_))
-            )
-        });
-        if !new_buffer {
+        if !matches!(pending_buffer_change(surface), BufferChange::Remap) {
             return;
         }
         // Only a root surface is ever a stage window, so a subsurface's commit
@@ -1511,31 +1502,14 @@ impl DriftWm {
     /// and invalidated on remap — the unmap hook fires on every hide, not just
     /// closes, so a hide-to-tray app must not pin stale textures.
     pub fn capture_close_pixels_on_unmap(&mut self, surface: &WlSurface) {
-        enum Change {
-            Unmap,
-            Remap,
-            Other,
-        }
-        let change = with_states(surface, |states| {
-            match states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .pending()
-                .buffer
-            {
-                Some(BufferAssignment::Removed) => Change::Unmap,
-                Some(BufferAssignment::NewBuffer(_)) => Change::Remap,
-                None => Change::Other,
-            }
-        });
         let id = surface.id();
-        match change {
-            Change::Remap => {
+        match pending_buffer_change(surface) {
+            BufferChange::Remap => {
                 self.close_pixels.remove(&id);
                 return;
             }
-            Change::Other => return,
-            Change::Unmap => {}
+            BufferChange::Other => return,
+            BufferChange::Unmap => {}
         }
         // First capture wins for this surface.
         if self.close_pixels.contains_key(&id) {
