@@ -145,6 +145,7 @@ mod soak;
 mod spawn;
 mod splash_handoff;
 mod stand_in_parity;
+mod state_events;
 mod state_file_text;
 mod step_units;
 mod suspend_flows;
