@@ -178,8 +178,9 @@ void main() {
   whole canvas pixel only up to 16,777,216 px from the origin. Past that it
   moves in coarser and coarser steps (65,536 px at a trillion pixels out), so
   a custom shader's pattern jumps in those steps instead of scrolling with the
-  windows, live or under `cache_shader`. The built-in dot grid (and an
-  unedited copy of `dot_grid.glsl`) and `tile` images stay in step with the
+  windows, live or under `cache_shader`. The built-in dot grid, any
+  copy of it that differs only in `BG_COLOR` and `DOT_COLOR` (such as
+  `extras/wallpapers/dot_grid.glsl`), and `tile` images stay in step with the
   windows at any distance: driftwm knows how often they repeat and sends
   `u_camera` reduced by that repeat.
 - **Animated shaders**: `u_time` gives seconds since compositor start, enabling
@@ -205,8 +206,10 @@ void main() {
   only on the canvas position captures seamlessly; one that depends on where
   the view is (a parallax) differs from the screen and shows seams between
   tiles.
-- **Shipped examples**: `extras/wallpapers/` holds `dot_grid.glsl` alongside
-  `static/` (`blue_drift`, `compass_grid`, `dark_sea`, `pink_cloud`),
+- **Shipped examples**: `extras/wallpapers/` holds `dot_grid.glsl`, the
+  black version of the built-in grid (white dots on black; set it with
+  `type = "shader"` and its `path`), alongside `static/` (`blue_drift`,
+  `compass_grid`, `dark_sea`, `pink_cloud`),
   `animated/` (`acid_lava`, `dense_clouds`, `fast_smoke`), and `textured/`
   (`mirrored_parallax`, `parallax`, `ripple`). `make install` copies them to
   `$(PREFIX)/share/driftwm/wallpapers/` — `/usr/local/share/driftwm/wallpapers/`

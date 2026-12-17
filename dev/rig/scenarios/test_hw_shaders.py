@@ -132,8 +132,8 @@ def still_shot(rig, label, timeout=3):
 @pytest.mark.parametrize("name, source, cached", cases())
 def test_a_shipped_shader_renders_on_the_gpu_without_an_error(rig, name, source, cached):
     """Live, then for a bakeable shader cached too: no error, and proof it
-    drew. An animated shader moves; the shipped dot grid repeats the default
-    background; any other static one clearly differs from it; a bake repeats
+    drew. An animated shader moves; any static one clearly differs from the
+    default background, the black dot grid included; a bake repeats
     the live shader."""
     assert source is not None, (
         f"no shaders under {WALLPAPERS}: run from a checkout, or set RIG_SOURCES to one")
@@ -157,9 +157,6 @@ def test_a_shipped_shader_renders_on_the_gpu_without_an_error(rig, name, source,
             assert not found, f"the shader fell back: {why}"
     if animated:
         assert changed(live, later) > 0.005, "two shots of an animated shader 0.5 s apart match"
-    elif name == "dot_grid.glsl":
-        missed = mismatch(grid, live)
-        assert missed <= SAME, f"the shipped dot grid misses {missed:.1%} of the default one"
     else:
         moved = changed(grid, live, tolerance=8)
         assert moved >= DRAWN, f"only {moved:.1%} of the screen moved off the dot grid"

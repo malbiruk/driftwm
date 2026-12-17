@@ -260,9 +260,9 @@
 [canvas.outline]
 # # The line just outside the canvas's border, drawn once a size is set.
 
-# color = "#ffffff"
+# color = "#77767b"
 # thickness = 1               # screen pixels at every zoom; 0 = no line
-# opacity = 0.5               # 0.0–1.0
+# opacity = 1.0               # 0.0–1.0
 
 [zoom]
 # min = "fit"                 # how far out the view zooms. "fit": half the
@@ -789,9 +789,9 @@
                                      # never capped
 
 [output.outline]
-# color = "#ffffff"           # outline color for other monitors' viewports
+# color = "#77767b"           # outline color for other monitors' viewports
 # thickness = 1               # pixels (0 to disable)
-# opacity = 0.5               # 0.0–1.0
+# opacity = 1.0               # 0.0–1.0
 
 # ## Outputs
 # # Per-monitor settings, matched by connector name (see `wlr-randr` or the

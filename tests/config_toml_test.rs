@@ -1200,15 +1200,15 @@ fn toml_home_inside_or_on_the_edge_of_a_canvas_or_with_no_fixed_size_says_nothin
 }
 
 #[test]
-fn toml_canvas_void_and_outline_default_to_black_and_a_half_white_line() {
+fn toml_canvas_void_and_outline_default_to_black_and_a_gray_line() {
     let (config, warnings) = Config::from_toml_collect("").unwrap();
     assert!(config.canvas_void);
     assert_eq!(
         config.canvas_outline,
         OutputOutlineSettings {
-            color: [0xFF, 0xFF, 0xFF, 0xFF],
+            color: [0x77, 0x76, 0x7B, 0xFF],
             thickness: 1,
-            opacity: 0.5,
+            opacity: 1.0,
         }
     );
     assert!(warnings.is_empty(), "got {warnings:?}");

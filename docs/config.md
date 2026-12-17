@@ -480,7 +480,7 @@ The line just outside the canvas's border, drawn once a size is set.
 
 ### `color`
 
-Default: `"#ffffff"`
+Default: `"#77767b"`
 
 ### `thickness`
 
@@ -490,7 +490,7 @@ screen pixels at every zoom; 0 = no line
 
 ### `opacity`
 
-Default: `0.5`
+Default: `1.0`
 
 0.0–1.0
 
@@ -1340,7 +1340,7 @@ FPS cap for screen recording and casting (0 = none; 30 or 60 trims the cost whil
 
 ### `color`
 
-Default: `"#ffffff"`
+Default: `"#77767b"`
 
 outline color for other monitors' viewports
 
@@ -1352,7 +1352,7 @@ pixels (0 to disable)
 
 ### `opacity`
 
-Default: `0.5`
+Default: `1.0`
 
 0.0–1.0
 

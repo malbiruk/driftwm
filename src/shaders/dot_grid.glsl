@@ -9,8 +9,8 @@ uniform vec2 size;
 uniform vec2 u_camera;
 
 // --- Tweak these ---
-const vec4 BG_COLOR = vec4(0.0, 0.0, 0.0, 1.0);
-const vec4 DOT_COLOR = vec4(1.0, 1.0, 1.0, 1.0);
+const vec4 BG_COLOR = vec4(0.92156863, 0.92156863, 0.92941176, 1.0);
+const vec4 DOT_COLOR = vec4(0.46666667, 0.46274510, 0.48235294, 1.0);
 const float DOT_SPACING = 80.0; // canvas pixels between dots
 const float DOT_RADIUS = 1.0; // dot radius in canvas pixels
 // -------------------

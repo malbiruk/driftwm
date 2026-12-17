@@ -13,8 +13,8 @@ ERROR_BAR_PAD_X = 12
 # How far into the bar the check reads text, in logical px: about twenty
 # characters of the message.
 ERROR_BAR_TEXT_SPAN = 150
-# Text lights well over half the columns it spans; the dot grid's dots, the
-# only light pixels its black field has, about one in twenty-five.
+# Text lights well over half the columns it spans; the white dots of a black
+# dot grid, about one in twenty-five.
 ERROR_BAR_TEXT_DENSITY = 0.25
 BLACK = 3
 
@@ -169,9 +169,8 @@ def is_text(p):
 
 def error_bar(image, scale):
     """(found, why): whether the bottom of the shot is the error bar, an
-    opaque black strip with light text from its left inset on. The fallback
-    a failed shader leaves, the dot grid, is black with white dots, so black
-    rows alone prove nothing: the text decides."""
+    opaque black strip with light text from its left inset on. A black window
+    or wallpaper has the black rows too, so the text decides."""
     width, height = image.width, image.height
     top = height - round(ERROR_BAR_HEIGHT * scale)
     # Two logical rows at each edge of the bar lie clear of the text; the

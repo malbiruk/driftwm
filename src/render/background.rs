@@ -46,10 +46,28 @@ const DOT_GRID_PERIOD: f64 = 80.0;
 const F32_WHOLE_LIMIT: f64 = 16_777_216.0;
 
 /// The camera period of the background shader compiled from `source`, where
-/// the compositor knows it: the built-in dot grid's, matched by its exact text.
+/// the compositor knows it: the built-in dot grid's, matched by its text with
+/// the two colour constants blanked, so a recoloured copy keeps its period.
 pub(super) fn shader_camera_period(source: &str) -> Option<Size<f64, Logical>> {
-    (source == driftwm::config::DEFAULT_SHADER)
+    (without_dot_grid_colors(source) == without_dot_grid_colors(driftwm::config::DEFAULT_SHADER))
         .then(|| Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
+}
+
+fn without_dot_grid_colors(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("const vec4 BG_COLOR =")
+                || trimmed.starts_with("const vec4 DOT_COLOR =")
+            {
+                ""
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The camera period of an image tiled at `w`x`h` canvas px: twice the image,
@@ -1566,6 +1584,18 @@ mod tests {
             "the declaration and the two reductions are the only uses"
         );
         assert_eq!(tile_camera_period(37.0, 23.0), Size::from((74.0, 46.0)));
+    }
+
+    #[test]
+    fn a_recoloured_dot_grid_keeps_its_period() {
+        let black = include_str!("../../extras/wallpapers/dot_grid.glsl");
+        assert_ne!(black, driftwm::config::DEFAULT_SHADER);
+        assert_eq!(
+            shader_camera_period(black),
+            Some(Size::from((DOT_GRID_PERIOD, DOT_GRID_PERIOD)))
+        );
+        let wider = black.replace("80.0", "64.0");
+        assert_eq!(shader_camera_period(&wider), None);
     }
 
     #[test]

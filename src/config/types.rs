@@ -1471,9 +1471,9 @@ pub struct OutputOutlineSettings {
 impl Default for OutputOutlineSettings {
     fn default() -> Self {
         Self {
-            color: [0xFF, 0xFF, 0xFF, 0xFF],
+            color: [0x77, 0x76, 0x7B, 0xFF],
             thickness: 1,
-            opacity: 0.5,
+            opacity: 1.0,
         }
     }
 }

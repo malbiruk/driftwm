@@ -36,9 +36,9 @@ const TOML: &str = "[background]\n\
 
 const CORNER_CANVAS: &str = "[canvas]\nsize = [400, 300]\n";
 
-/// The default line, half-transparent white, over the void and over nothing.
-const LINE_OVER_VOID: [u8; 4] = [128, 128, 128, 255];
-const LINE_OVER_CLEAR: [u8; 4] = [128, 128, 128, 128];
+/// The default line, opaque gray, over the void and over nothing.
+const LINE_OVER_VOID: [u8; 4] = [0x77, 0x76, 0x7B, 255];
+const LINE_OVER_CLEAR: [u8; 4] = [0x77, 0x76, 0x7B, 255];
 const VOID: [u8; 4] = [0, 0, 0, 255];
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
 const WINDOW_RGBA: [u8; 4] = [255, 0, 0, 255];
