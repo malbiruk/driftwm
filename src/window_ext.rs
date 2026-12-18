@@ -89,6 +89,11 @@ pub trait WindowExt {
     fn widget_is_immovable(&self) -> bool {
         self.is_widget()
     }
+    /// The `resize_on_border` window rule, if one matched: `Some(false)` takes
+    /// away the window's invisible resize margin.
+    fn resize_on_border_rule(&self) -> Option<bool> {
+        None
+    }
     /// True only for a compositor-drawn suspended window (no client surface).
     fn is_suspended(&self) -> bool {
         false
@@ -213,6 +218,14 @@ impl WindowExt for Window {
             .as_deref()
             .and_then(crate::config::applied_rule)
             .is_some_and(|r| r.is_widget())
+    }
+
+    fn resize_on_border_rule(&self) -> Option<bool> {
+        use smithay::wayland::seat::WaylandFocus;
+        self.wl_surface()
+            .as_deref()
+            .and_then(crate::config::applied_rule)
+            .and_then(|r| r.resize_on_border)
     }
 
     fn widget_is_immovable(&self) -> bool {

@@ -12,6 +12,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         size: None,
         fullscreen: None,
         focus_on_open: None,
+        resize_on_border: None,
         widget: None,
         pinned_to_screen: false,
         suspend_on_close: None,
