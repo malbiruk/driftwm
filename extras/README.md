@@ -40,8 +40,8 @@ After a `git pull`, run it again to get the new versions.
 - A file you edited stays. The new version goes next to it, as `config.toml.new`
   for example.
 - A file it didn't install, such as a config.toml you had before, moves to
-  `config.toml.<date>.bak` first. Your background stays: the new config.toml
-  gets the `[background]` of the old one, and counts as a file you edited.
+  `config.toml.<date>.bak` first, so the photo is the background and your old
+  one is in the backup.
 - Other files in `scripts/` and `wallpapers/` stay as they are.
 
 It compares with the copies it keeps in

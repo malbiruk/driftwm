@@ -18,12 +18,8 @@ focus_follows_mouse = true
 [background]
 type = "tile"
 path = "~/.config/driftwm/wallpapers/seaside.jpg"
-mirror_tile = true
-# Put one of these in place of the lines under [background] for
-# - a picture that scrolls with the canvas (mirror_tile hides the seams):
-#     type = "tile"
-#     path = "~/.config/driftwm/wallpapers/seaside.jpg"
-#     mirror_tile = true
+mirror_tile = true   # hides the seams between the copies
+# In place of the lines above, for
 # - a shader:
 #     type = "shader"
 #     path = "~/.config/driftwm/wallpapers/static/dark_sea.glsl"

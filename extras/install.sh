@@ -103,20 +103,6 @@ keep_record() {
     cp -f -- "$from" "$record"
 }
 
-# keep_background OLD NEW puts the [background] of OLD in place of the one in NEW,
-# or the default background if OLD has none.
-keep_background() {
-    awk '
-        { header = /^[ \t]*\[[ \t]*background[ \t]*\]/ }
-        /^[ \t]*\[/ || FNR == 1 { inside = header }
-        { setting = inside && NF && $1 !~ /^#/ }
-        FILENAME == ARGV[1] { if (setting) old = old $0 "\n"; next }
-        header { printf "%s", old ? old : "[background]\ntype = \"default\"\n" }
-        !setting
-    ' "$1" "$2" >"$2.part"
-    mv -f -- "$2.part" "$2"
-}
-
 island_pinned() {
     [ -x /usr/bin/flotsam ] && [ "$(cat "$state/flotsam-ref" 2>/dev/null)" = "$ref" ]
 }
@@ -191,11 +177,6 @@ place fuzzel/fuzzel.ini fuzzel/fuzzel.ini
 # Last, because a running driftwm loads it at once, and its wallpaper with it.
 place config.toml driftwm/config.toml
 config_bak=$bak
-if [ -f "$config_bak" ]; then
-    keep_background "$config_bak" "$config/driftwm/config.toml"
-    echo "The new config.toml has the [background] of the old one, or the dot grid if"
-    echo "there was none."
-fi
 
 case $family in
     fedora | arch) ;;

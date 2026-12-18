@@ -56,6 +56,8 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+const PHOTO: &str = "~/.config/driftwm/wallpapers/seaside.jpg";
+
 #[test]
 fn config_parses_without_warnings() {
     let (_, warnings) = Config::from_toml_collect(&read(format!("{EXTRAS}/config.toml")))
@@ -91,7 +93,9 @@ fn fresh_install_and_a_second_run_that_changes_nothing() {
         read(config.join("fuzzel/fuzzel.ini")),
         read(extras.join("fuzzel/fuzzel.ini"))
     );
-    let parsed: toml::Table = read(config.join("driftwm/config.toml")).parse().unwrap();
+    let installed = read(config.join("driftwm/config.toml"));
+    assert_eq!(installed.matches(PHOTO).count(), 1, "{installed}");
+    let parsed: toml::Table = installed.parse().unwrap();
     let picture = parsed["background"]["path"].as_str().unwrap();
     let picture = home.join(picture.strip_prefix("~/").unwrap());
     assert!(picture.is_file(), "{}", picture.display());
@@ -107,48 +111,14 @@ fn fresh_install_and_a_second_run_that_changes_nothing() {
     assert_eq!(files(&home), before, "the second run changed files:\n{log}");
 }
 
-/// Installs over a config.toml with `old` in it, and returns the new one.
-fn install_over(old: &str, name: &str) -> String {
-    let home = scratch(name);
-    let config = home.join(".config/driftwm/config.toml");
-    fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, old).unwrap();
-    let (ok, log) = install(Path::new(EXTRAS), &home, "--no-island");
-    assert!(ok, "{log}");
-    let installed = read(&config);
-    let (_, warnings) = Config::from_toml_collect(&installed).unwrap();
-    assert!(warnings.is_empty(), "{warnings:#?}\n{installed}");
-    let (ok, log) = install(Path::new(EXTRAS), &home, "--no-island");
-    assert!(ok, "{log}");
-    assert_eq!(read(&config), installed, "{log}");
-    installed
-}
-
-#[test]
-fn the_background_of_an_earlier_config_stays() {
-    let own = "autostart = []\n\n[background] # mine\n# a comment\ntype = \"shader\"\n\
-               path = \"~/my[1].glsl\"\n";
-    let dot_grid = "[background]\ntype = \"default\"\n";
-    for (name, old, background) in [
-        ("last", own.to_owned(), own),
-        ("middle", format!("{own}\n[zoom]\nmax = 2.0\n"), own),
-        ("none", "focus_follows_mouse = true\n".to_owned(), dot_grid),
-        ("empty", String::new(), dot_grid),
-    ] {
-        let new: toml::Table = install_over(&old, name).parse().unwrap();
-        let background: toml::Table = background.parse().unwrap();
-        assert_eq!(new["background"], background["background"], "{name}");
-        assert!(!new["autostart"].as_array().unwrap().is_empty(), "{name}");
-    }
-}
-
 #[test]
 fn an_earlier_config_moves_to_a_backup_and_nothing_else_is_touched() {
     let home = scratch("earlier");
     let driftwm = home.join(".config/driftwm");
     fs::create_dir_all(driftwm.join("scripts")).unwrap();
     fs::create_dir_all(driftwm.join("quickshell")).unwrap();
-    fs::write(driftwm.join("config.toml"), "# my old config\n").unwrap();
+    let old = "[background]\ntype = \"shader\"\npath = \"~/my.glsl\"\n";
+    fs::write(driftwm.join("config.toml"), old).unwrap();
     fs::write(driftwm.join("scripts/mine.sh"), "# mine\n").unwrap();
     fs::write(
         driftwm.join("quickshell/shell.qml"),
@@ -168,8 +138,12 @@ fn an_earlier_config_moves_to_a_backup_and_nothing_else_is_touched() {
         })
         .collect();
     assert_eq!(backups.len(), 1, "{backups:?}\n{log}");
-    assert_eq!(read(&backups[0]), "# my old config\n");
-    assert!(read(driftwm.join("config.toml")).contains("driftwm-shortcuts"));
+    assert_eq!(read(&backups[0]), old);
+    let installed = read(driftwm.join("config.toml"));
+    assert!(installed.contains("driftwm-shortcuts"));
+    assert_eq!(installed.matches(PHOTO).count(), 1, "{installed}");
+    let parsed: toml::Table = installed.parse().unwrap();
+    assert_eq!(parsed["background"]["path"].as_str(), Some(PHOTO));
     assert_eq!(read(driftwm.join("scripts/mine.sh")), "# mine\n");
     assert_eq!(
         read(driftwm.join("quickshell/shell.qml")),
