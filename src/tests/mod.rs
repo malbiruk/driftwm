@@ -67,6 +67,7 @@ mod foreign_toplevel;
 mod frame_space;
 mod front_window;
 mod fullscreen_centering;
+mod fullscreen_dialogs;
 mod fullscreen_exit_cost;
 mod fullscreen_handoff;
 mod gesture_move;

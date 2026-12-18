@@ -38,8 +38,7 @@ use super::relaunch::RelaunchMatch;
 #[derive(Debug, Default)]
 pub struct MapPending {
     /// The focus at `new_toplevel` time — the live window or stand-in the user
-    /// was working with — which auto placement docks beside and
-    /// behind-fullscreen placement takes its output from. `None` when nothing
+    /// was working with — which auto placement docks beside. `None` when nothing
     /// was focused (e.g. empty canvas was clicked) or once the anchor's surface
     /// has died, unless it was a young window leading its app, which leaves its
     /// own anchor here instead.
@@ -574,7 +573,7 @@ impl DriftWm {
             // center placement handled here: a new window must
             // never land on top of a fullscreen window on its own
             // output.
-            let bg_pos = self.fullscreen_background_pos(window, anchor, size, chrome);
+            let bg_pos = self.fullscreen_background_pos(window, size, chrome);
             behind_fullscreen = bg_pos.is_some();
             let cursor_pos = if bg_pos.is_none()
                 && matches!(self.config.window_placement, WindowPlacement::Cursor)

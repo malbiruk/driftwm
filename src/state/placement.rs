@@ -331,30 +331,17 @@ impl DriftWm {
     /// (pre-fullscreen) canvas rect so the new window tucks in beside it, off
     /// the fullscreen viewport — culled now, revealed cleanly on exit.
     ///
-    /// Output-scoped: only fires when the new window's own output is the
-    /// fullscreen one, so a window on a monitor you're actively using still
-    /// places normally. `None` when there's no fullscreen window to tuck behind.
+    /// Output-scoped: only fires when the output the window opens on, the
+    /// pointer's, is the fullscreen one, so a window on a monitor you're actively
+    /// using still places normally, whichever window holds the focus. `None` when
+    /// there's no fullscreen window to tuck behind.
     pub fn fullscreen_background_pos(
         &self,
         new_window: &Window,
-        anchor: Option<&StageWindow>,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
-        // The fullscreen window to tuck behind: the map-time focus anchor when
-        // it is itself fullscreen (auto/center/cursor all snapshot it), else the
-        // active output's fullscreen window. The fallback covers a no-anchor map
-        // and the case where focus sits on some other window while an output is
-        // fullscreen — the pointer's output is the one the window lands on.
-        let output = anchor
-            .and_then(|a| {
-                let name = self.stage.fullscreen_output_of(a).map(str::to_owned)?;
-                self.output_by_name(&name)
-            })
-            .or_else(|| {
-                let out = self.active_output()?;
-                self.is_output_fullscreen(&out).then_some(out)
-            })?;
+        let output = self.active_output()?;
         let fs = self.stage.fullscreen_on(&output.name())?;
 
         // Anchor rect = the fullscreen window's canvas home, reconstructed as a
