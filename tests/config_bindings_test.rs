@@ -322,3 +322,16 @@ fn alt_shift_tab_resolves_to_cycle_windows_backward() {
         "Alt+Shift+Tab should resolve to CycleWindows {{ backward: true }}"
     );
 }
+
+// ── Ctrl+Print → window screenshot to the clipboard ──────────────────────
+
+#[test]
+fn ctrl_print_resolves_to_window_screenshot_spawn() {
+    let config = Config::default();
+    let ctrl = mods(false, true, false, false);
+    let result = config.lookup(&ctrl, Keysym::from(keysyms::KEY_Print));
+    assert!(
+        matches!(result, Some(Action::Spawn(cmd)) if cmd == "driftwm msg screenshot window -o - | wl-copy"),
+        "Ctrl+Print should spawn the window screenshot into wl-copy, got {result:?}"
+    );
+}

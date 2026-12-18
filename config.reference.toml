@@ -542,8 +542,7 @@
 # "XF86AudioStop" = "spawn-locked playerctl stop"
 # "Print" = "spawn grim - | wl-copy"
 # "shift+Print" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"
-# # Example: built-in window capture (isolated window + shadow) to clipboard
-# # "ctrl+Print" = "spawn driftwm msg screenshot window -o - | wl-copy"
+# "ctrl+Print" = "spawn driftwm msg screenshot window -o - | wl-copy"
 # # Example: center-nearest, which parks the target even when it's on screen
 # # "mod+alt+shift+up" = "center-nearest up"
 # # Example: tap binding, a bare modifier chord fired on release

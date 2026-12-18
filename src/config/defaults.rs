@@ -425,6 +425,16 @@ pub(super) fn default_bindings(mod_key: ModKey) -> HashMap<KeyCombo, Action> {
             },
             Action::Spawn("grim -g \"$(slurp -d)\" - | wl-copy".into()),
         ),
+        (
+            KeyCombo {
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::EMPTY
+                },
+                sym: Keysym::from(keysyms::KEY_Print),
+            },
+            Action::Spawn("driftwm msg screenshot window -o - | wl-copy".into()),
+        ),
         // Lock screen
         (
             KeyCombo {
