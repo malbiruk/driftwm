@@ -790,6 +790,129 @@ fn activation_without_serial_does_not_move_focus() {
     );
 }
 
+/// A notification daemon mints the token; the app presents it to raise a
+/// window it already has open.
+#[test]
+fn activating_an_open_window_for_another_client_ends_the_launch_cursor() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let app = f.add_client();
+    let target = map_window(&mut f, app, "target", (400, 300));
+    let daemon = f.add_client();
+    let notification = map_window(&mut f, daemon, "notification", (400, 300));
+
+    f.client(daemon)
+        .request_activation_token(&notification, true);
+    f.roundtrip(daemon);
+    let cursor = &f.state().cursor;
+    assert!(
+        cursor.exec_cursor_deadline.is_some() && cursor.exec_cursor_show_at.is_some(),
+        "precondition: the token started the launch cursor"
+    );
+
+    let token = f.client(daemon).state.activation_token.clone();
+    f.client(app).state.activation_token = token;
+    f.client(app).activate(&target);
+    f.double_roundtrip(app);
+
+    let target_win = window_by_app_id(&mut f, "target").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&target_win)));
+    let cursor = &f.state().cursor;
+    assert!(cursor.exec_cursor_deadline.is_none());
+    assert!(cursor.exec_cursor_show_at.is_none());
+}
+
+#[test]
+fn activating_an_open_window_for_another_client_clears_the_wait_cursor() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let app = f.add_client();
+    let target = map_window(&mut f, app, "target", (400, 300));
+    let daemon = f.add_client();
+    let notification = map_window(&mut f, daemon, "notification", (400, 300));
+
+    f.client(daemon)
+        .request_activation_token(&notification, true);
+    f.roundtrip(daemon);
+    f.state().cursor.exec_cursor_show_at = None;
+    f.state().cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Wait);
+
+    let token = f.client(daemon).state.activation_token.clone();
+    f.client(app).state.activation_token = token;
+    f.client(app).activate(&target);
+    f.double_roundtrip(app);
+
+    assert_eq!(
+        f.state().cursor.cursor_status,
+        CursorImageStatus::default_named()
+    );
+}
+
+#[test]
+fn activating_an_open_window_keeps_a_cursor_the_client_set() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let app = f.add_client();
+    let target = map_window(&mut f, app, "target", (400, 300));
+    let daemon = f.add_client();
+    let notification = map_window(&mut f, daemon, "notification", (400, 300));
+
+    f.client(daemon)
+        .request_activation_token(&notification, true);
+    f.roundtrip(daemon);
+    f.state().cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Text);
+
+    let token = f.client(daemon).state.activation_token.clone();
+    f.client(app).state.activation_token = token;
+    f.client(app).activate(&target);
+    f.double_roundtrip(app);
+
+    let cursor = &f.state().cursor;
+    assert!(cursor.exec_cursor_deadline.is_none());
+    assert!(cursor.exec_cursor_show_at.is_none());
+    assert_eq!(
+        cursor.cursor_status,
+        CursorImageStatus::Named(CursorIcon::Text)
+    );
+}
+
+#[test]
+fn a_refused_activation_leaves_the_launch_cursor_pending() {
+    use std::time::{Duration, Instant};
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let app = f.add_client();
+    let target = map_window(&mut f, app, "target", (400, 300));
+    let daemon = f.add_client();
+    let notification = map_window(&mut f, daemon, "notification", (400, 300));
+    let notification_win = window_by_app_id(&mut f, "notification").unwrap();
+
+    f.client(daemon)
+        .request_activation_token(&notification, false);
+    f.roundtrip(daemon);
+    let now = Instant::now();
+    f.state().cursor.exec_cursor_show_at = Some(now + Duration::from_millis(150));
+    f.state().cursor.exec_cursor_deadline = Some(now + Duration::from_secs(5));
+
+    let token = f.client(daemon).state.activation_token.clone();
+    f.client(app).state.activation_token = token;
+    f.client(app).activate(&target);
+    f.double_roundtrip(app);
+
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&notification_win))
+    );
+    let cursor = &f.state().cursor;
+    assert!(cursor.exec_cursor_deadline.is_some());
+    assert!(cursor.exec_cursor_show_at.is_some());
+}
+
 /// The serial of the keyboard's most recent enter, as the client it entered
 /// would read it off `wl_keyboard.enter`.
 pub(super) fn keyboard_enter_serial(f: &mut Fixture) -> u32 {

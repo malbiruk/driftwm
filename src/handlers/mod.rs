@@ -432,6 +432,16 @@ impl XdgActivationHandler for DriftWm {
             if self_activation && self.window_already_active(&window) {
                 return;
             }
+            // The token answered a click on an already-open window: nothing is starting.
+            if self.cursor.exec_cursor_deadline.take().is_some() {
+                self.cursor.exec_cursor_show_at = None;
+                // Wait is the launch cursor's shape. Any other status belongs to
+                // a client, a grab or a decoration hover.
+                if self.cursor.cursor_status == CursorImageStatus::Named(CursorIcon::Wait) {
+                    self.cursor.cursor_status = CursorImageStatus::default_named();
+                    self.mark_all_dirty();
+                }
+            }
             self.activate_window_output_local(&window);
             self.xdg_activation_state.remove_token(&token);
         }
