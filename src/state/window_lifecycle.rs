@@ -230,4 +230,19 @@ impl DriftWm {
         }
         self.window_for_surface(&root)
     }
+
+    /// `window`'s parent, that one's parent and so on, nearest first; capped at
+    /// ten against circular parents.
+    pub(crate) fn ancestors(&self, window: &Window) -> Vec<Window> {
+        let mut chain = Vec::new();
+        let mut next = window.parent_surface();
+        while let Some(surface) = next.take()
+            && chain.len() < 10
+            && let Some(parent) = self.window_for_surface(&surface)
+        {
+            next = parent.parent_surface();
+            chain.push(parent);
+        }
+        chain
+    }
 }

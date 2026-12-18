@@ -44,6 +44,7 @@ mod client_teardown;
 mod config_reload;
 mod configure_sequences;
 mod cycle_windows;
+mod dialog_ends_fullscreen;
 mod dialog_focus;
 mod empty_app_id;
 mod exec_detect;

@@ -8,6 +8,7 @@ use smithay::{
 use super::window_animation::{AnimSpace, ContentPolicy, GeometryRole};
 use super::{DriftWm, FocusTarget, StageWindow};
 use crate::input::constraint::{deactivate_constraint, find_constraint};
+use crate::surface_tree::focus_belongs_to_toplevel;
 use driftwm::canvas::CanvasLoc;
 use driftwm::window_ext::WindowExt;
 
@@ -493,6 +494,54 @@ impl DriftWm {
         // The exit uncovers this output's layers, and an exclusive one among
         // them takes the keyboard it could not hold while hidden.
         self.update_keyboard_focus(smithay::utils::SERIAL_COUNTER.next_serial());
+    }
+
+    /// The output whose fullscreen hides `window`, a dialog, from view: its
+    /// parent's, or when no other output shows the parent, an ancestor's. Also
+    /// whether the keyboard intent is on the parent or an ancestor.
+    pub(crate) fn fullscreen_hiding_dialog(&self, window: &Window) -> Option<(Output, bool)> {
+        let chain = self.ancestors(window);
+        let parent = chain.first()?;
+        let fullscreen_of = |w: &Window| {
+            w.wl_surface()
+                .and_then(|s| self.find_fullscreen_output_for_surface(&s))
+        };
+        let shown_elsewhere = || {
+            self.space.outputs().any(|o| {
+                !self.is_output_fullscreen(o)
+                    && (self.window_intersects_viewport_on(parent, o)
+                        || self
+                            .stage
+                            .pin_of(parent)
+                            .is_some_and(|pin| pin.output == o.name()))
+            })
+        };
+        let output = fullscreen_of(parent).or_else(|| {
+            (!shown_elsewhere())
+                .then(|| chain.iter().find_map(fullscreen_of))
+                .flatten()
+        })?;
+        let intent = self.window_focus_surface();
+        let on_chain = chain.iter().any(|w| {
+            w.wl_surface()
+                .zip(intent)
+                .is_some_and(|(s, t)| focus_belongs_to_toplevel(&t.0, &s))
+        });
+        Some((output, on_chain))
+    }
+
+    /// End the fullscreen on `output` that hides a dialog. One that takes the
+    /// keyboard deactivates the fullscreen window first, so its exit configure
+    /// carries that too instead of a second configure behind it.
+    pub(crate) fn end_fullscreen_for_dialog(
+        &mut self,
+        output: &Output,
+        dialog_takes_keyboard: bool,
+    ) {
+        if dialog_takes_keyboard && let Some(window) = self.fullscreen_window_on(output) {
+            window.set_activated(false);
+        }
+        self.exit_fullscreen_on(output);
     }
 
     /// Restore an output's camera/zoom after fullscreen ends. Drops any

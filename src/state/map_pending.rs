@@ -183,10 +183,11 @@ impl DriftWm {
 
         // In front of a stand-in it takes the keyboard only if the stand-in has
         // it, as an adopting window does, whatever the rules say.
-        let may_focus = match in_front_of {
+        let mut may_focus = match in_front_of {
             Some(sid) => self.window_focus == Some(FocusIntent::Suspended(sid)),
             None => self.may_focus_on_map(window, applied.as_ref()),
         };
+        let mut ended_fullscreen: Option<Output> = None;
 
         let placement = if let Some(sid) = adopted_sid {
             // An adopted window keeps the stand-in's canvas rect;
@@ -238,6 +239,21 @@ impl DriftWm {
             // Fullscreen / fit windows already sit at their final
             // location — skip positioning so bar-shifted
             // centering doesn't override that.
+
+            // Ended before the map: the exit maps its window, which would
+            // stack it over the dialog.
+            if !hidden_for_adopt
+                && applied
+                    .as_ref()
+                    .is_none_or(|a| a.position.is_none() && !a.is_widget())
+                && let Some((output, on_chain)) = self.fullscreen_hiding_dialog(window)
+            {
+                // A dialog of a hidden dialog: the keyboard on the app counts
+                // as on its parent.
+                may_focus |= on_chain && Self::rule_allows_focus_on_map(applied.as_ref());
+                self.end_fullscreen_for_dialog(&output, may_focus);
+                ended_fullscreen = Some(output);
+            }
             let redirect = self.redirected_anchor(window, pending.anchor.as_ref());
             let spawn = self.canvas_spawn(
                 window,
@@ -360,6 +376,9 @@ impl DriftWm {
                 {
                     let serial = SERIAL_COUNTER.next_serial();
                     self.raise_and_focus(window, serial);
+                } else if let Some(output) = &ended_fullscreen {
+                    // Not always the active output.
+                    self.navigate_to_window_on(window, output, NavZoom::from_reset(reset));
                 } else {
                     self.navigate_to_window(window, NavZoom::from_reset(reset));
                 }
@@ -544,7 +563,15 @@ impl DriftWm {
             && let Some(parent_win) = self.window_for_surface(&parent_surface)
             && let Some(parent_loc) = self.stage.position_of(&parent_win)
         {
-            let parent_size = parent_win.geometry().size;
+            // A parent leaving fullscreen still commits the fullscreen size;
+            // the size it was sent is where it is going.
+            let parent_size = if self.pending_recenter.contains_key(&parent_surface.id())
+                || super::owes_a_configured_size(&parent_win)
+            {
+                super::configured_window_size(&parent_win)
+            } else {
+                parent_win.geometry().size
+            };
             let pos = parent_loc
                 + Point::from((
                     parent_size.w / 2 - size.w / 2,

@@ -402,7 +402,10 @@ impl CompositorHandler for DriftWm {
                         && geo.size != pre_exit_size
                         && let Some(new_loc) = self.owed_loc(&window, geo.size)
                     {
-                        self.map_window(window.clone(), new_loc, false);
+                        // A move, not a restack: the exit already raised it,
+                        // and a dialog above it must stay above.
+                        self.stage
+                            .set_position(&StageWindow::Client(window.clone()), new_loc);
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());
                     }

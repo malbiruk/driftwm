@@ -332,6 +332,10 @@ impl DriftWm {
         if snapshot.active {
             return;
         }
+        // A lock would keep the pointer from the dialog that has the keyboard.
+        if self.keyboard_on_dialog_of(&constraining_surface) {
+            return;
+        }
 
         if let Some(region) = snapshot.region {
             let pointer_canvas = pointer.current_location();
@@ -359,11 +363,11 @@ impl DriftWm {
     }
 
     /// Whether pointer focus still lies in the surface tree of the constraint on
-    /// `surface`. A held button pins focus to its press target, and a dead focus
-    /// waits for the re-pick that replaces it; both count as inside until the
-    /// pull after them decides.
+    /// `surface`, with the keyboard on no dialog of its window. A held button
+    /// pins focus to its press target, and a dead focus waits for the re-pick
+    /// that replaces it; both count as inside until the pull after them decides.
     pub(crate) fn focus_within_constraint(&self, surface: &WlSurface) -> bool {
-        if self.session_lock.is_locked() {
+        if self.session_lock.is_locked() || self.keyboard_on_dialog_of(surface) {
             return false;
         }
         let pointer = self.seat.get_pointer().unwrap();
@@ -375,6 +379,30 @@ impl DriftWm {
                 || find_constraint(&focus.0, &pointer)
                     .is_some_and(|(constraining, _)| constraining == *surface)
         })
+    }
+
+    /// Whether the keyboard is on a dialog, at any depth, of the window holding
+    /// the constraint on `surface`. A popup of that window is the window's own.
+    fn keyboard_on_dialog_of(&self, surface: &WlSurface) -> bool {
+        let Some(focus) = self.seat.get_keyboard().unwrap().current_focus() else {
+            return false;
+        };
+        let mut root = surface.clone();
+        while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+            root = parent;
+        }
+        // The usual case; skips the stage walk.
+        if focus.0 == root {
+            return false;
+        }
+        // Through popups too: a popup's grab moves the keyboard onto it.
+        let (Some(window), Some(constrained)) = (
+            self.window_for_surface_root(&focus.0),
+            self.window_for_surface(&root),
+        ) else {
+            return false;
+        };
+        self.ancestors(&window).contains(&constrained)
     }
 
     /// smithay's leave releases only a constraint on the exact surface the
