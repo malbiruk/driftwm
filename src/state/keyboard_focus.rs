@@ -7,7 +7,7 @@
 
 use smithay::desktop::{PopupKeyboardGrab, PopupPointerGrab, PopupUngrabStrategy, Window};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::SERIAL_COUNTER;
+use smithay::utils::{IsAlive, SERIAL_COUNTER};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::window_ext::WindowExt;
@@ -20,13 +20,16 @@ use super::{
 impl DriftWm {
     /// Innermost modal descendant for focus redirect. Chases modal chains
     /// (e.g. file picker → overwrite confirm); capped at 10 to guard against
-    /// circular parents.
+    /// circular parents. A closing dialog is still in the stage while its
+    /// parent takes the focus back, so a dead one doesn't count.
     pub fn topmost_modal_child(&self, window: &Window) -> Option<Window> {
         let parent_surface = window.wl_surface()?;
         let child = self
             .stage
             .windows()
-            .rfind(|w| w.parent_surface().as_ref() == Some(&*parent_surface) && w.is_modal())
+            .rfind(|w| {
+                w.parent_surface().as_ref() == Some(&*parent_surface) && w.is_modal() && w.alive()
+            })
             .and_then(|w| w.client())
             .cloned()?;
         self.topmost_modal_child_inner(&child, 9).or(Some(child))
@@ -40,7 +43,9 @@ impl DriftWm {
         let child = self
             .stage
             .windows()
-            .rfind(|w| w.parent_surface().as_ref() == Some(&*parent_surface) && w.is_modal())
+            .rfind(|w| {
+                w.parent_surface().as_ref() == Some(&*parent_surface) && w.is_modal() && w.alive()
+            })
             .and_then(|w| w.client())
             .cloned()?;
         self.topmost_modal_child_inner(&child, depth - 1)

@@ -1,5 +1,6 @@
-//! Which window gets the keyboard when a dialog opens: the dialog takes it only
-//! when its parent is the window the user is working in.
+//! Which window gets the keyboard when a dialog opens or closes: the dialog
+//! takes it only when its parent is the window the user is working in, and
+//! gives it back to that window when it closes.
 
 use driftwm::window_ext::WindowExt;
 use smithay::utils::{Point, SERIAL_COUNTER};
@@ -418,4 +419,40 @@ fn a_dialog_that_turns_modal_while_its_parent_is_focused_takes_the_focus() {
 
     let dialog = window_by_app_id(&mut f, "dialog").unwrap();
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&dialog)));
+}
+
+fn close(f: &mut Fixture, id: ClientId, surface: &wayland_client::protocol::wl_surface::WlSurface) {
+    f.client(id).window(surface).destroy();
+    f.double_roundtrip(id);
+}
+
+/// Typing would otherwise go to the closed dialog.
+#[test]
+fn closing_a_modal_dialog_gives_the_keyboard_back_to_its_window() {
+    let mut f = fixture();
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", PARENT_SIZE);
+    let parent_toplevel = toplevel_of(&mut f, id, &parent);
+    let dialog = map_modal_child(&mut f, id, "dialog", &parent_toplevel, true);
+
+    close(&mut f, id, &dialog);
+
+    let parent = window_by_app_id(&mut f, "parent").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&parent)));
+}
+
+#[test]
+fn closing_a_modal_dialog_with_a_modal_dialog_of_its_own_leaves_the_keyboard_on_that() {
+    let mut f = fixture();
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "parent", PARENT_SIZE);
+    let parent_toplevel = toplevel_of(&mut f, id, &parent);
+    let first = map_modal_child(&mut f, id, "first", &parent_toplevel, true);
+    let first_toplevel = toplevel_of(&mut f, id, &first);
+    map_modal_child(&mut f, id, "second", &first_toplevel, true);
+
+    close(&mut f, id, &first);
+
+    let second = window_by_app_id(&mut f, "second").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&second)));
 }
