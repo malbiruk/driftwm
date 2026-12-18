@@ -507,9 +507,8 @@ it doubles as a starting point for other bring-it-here tools.
 The binding finds `driftwm-summon` on the session's `PATH`: copy the script
 from `extras/scripts/` to a directory on it, or write its full path instead.
 `extras/install.sh` puts it in `~/.config/driftwm/scripts/` as part of the full
-example setup, which replaces `config.toml`, `scripts/`, `quickshell/` and
-`wallpapers/` in `~/.config/driftwm/` and the fuzzel and swaync themes, backing
-up the old ones first.
+example setup, which also installs its own `config.toml` and fuzzel theme. A file
+of yours with the same name moves to a `.bak` first.
 
 ### Suppress a stray window titled "winit window"
 

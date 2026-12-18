@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 720 500">
+  <style>
+    text { font-family: sans-serif; font-size: 13px; fill: #ffffff; }
+    .title { font-size: 26px; font-weight: 600; }
+    .head { font-size: 11px; font-weight: 600; letter-spacing: 1.2px; fill: #8a8a8a; }
+    .key { font-weight: 600; }
+    .what { fill: #b4b4b4; }
+    .note { font-size: 12px; fill: #8a8a8a; }
+  </style>
+  <rect width="720" height="500" rx="20" fill="#000000"/>
+
+  <text x="36" y="58" class="title">driftwm</text>
+
+  <text x="36" y="100" class="head">OPEN</text>
+  <text x="36" y="124"><tspan class="key">Super+Return</tspan><tspan x="196" class="what">terminal</tspan></text>
+  <text x="36" y="144"><tspan class="key">Super+D</tspan><tspan x="196" class="what">find windows and apps</tspan></text>
+  <text x="36" y="164"><tspan class="key">Super+Q</tspan><tspan x="196" class="what">close the window</tspan></text>
+  <text x="36" y="184"><tspan class="key">Super+L</tspan><tspan x="196" class="what">lock the screen</tspan></text>
+  <text x="36" y="204"><tspan class="key">Super+Ctrl+Shift+Q</tspan><tspan x="196" class="what">log out</tspan></text>
+  <text x="36" y="240" class="head">WINDOWS</text>
+  <text x="36" y="264"><tspan class="key">Alt+drag</tspan><tspan x="196" class="what">move</tspan></text>
+  <text x="36" y="284"><tspan class="key">Alt+right-drag</tspan><tspan x="196" class="what">resize</tspan></text>
+  <text x="36" y="304"><tspan class="key">Super+Shift+arrows</tspan><tspan x="196" class="what">move</tspan></text>
+  <text x="36" y="324"><tspan class="key">Super+Ctrl+arrows</tspan><tspan x="196" class="what">resize</tspan></text>
+  <text x="36" y="344"><tspan class="key">Super+M</tspan><tspan x="196" class="what">maximize</tspan></text>
+  <text x="36" y="364"><tspan class="key">Super+F</tspan><tspan x="196" class="what">fullscreen</tspan></text>
+
+  <text x="372" y="100" class="head">MOVE AROUND</text>
+  <text x="372" y="124"><tspan class="key">Two fingers, drag</tspan><tspan x="520" class="what">pan, on empty canvas</tspan></text>
+  <text x="372" y="144"><tspan class="key">Pinch, wheel</tspan><tspan x="520" class="what">zoom, on empty canvas</tspan></text>
+  <text x="372" y="164"><tspan class="key">Hold Super</tspan><tspan x="520" class="what">the same over windows</tspan></text>
+  <text x="372" y="184"><tspan class="key">Three fingers</tspan><tspan x="520" class="what">pan or zoom, anywhere</tspan></text>
+  <text x="372" y="220" class="head">GO TO</text>
+  <text x="684" y="220" class="head" text-anchor="end">FOUR FINGERS</text>
+  <text x="372" y="244"><tspan class="key">Super+arrows</tspan><tspan x="520" class="what">nearest window</tspan></text>
+  <text x="684" y="244" class="key" text-anchor="end">swipe</text>
+  <text x="372" y="264"><tspan class="key">Super+W</tspan><tspan x="520" class="what">all windows</tspan></text>
+  <text x="684" y="264" class="key" text-anchor="end">pinch in</text>
+  <text x="372" y="284"><tspan class="key">Super+A</tspan><tspan x="520" class="what">home / back</tspan></text>
+  <text x="684" y="284" class="key" text-anchor="end">pinch out</text>
+  <text x="372" y="304"><tspan class="key">Alt+Tab</tspan><tspan x="520" class="what">next window</tspan></text>
+  <text x="372" y="324"><tspan class="key">Super+C</tspan><tspan x="520" class="what">center the window</tspan></text>
+  <text x="372" y="344"><tspan class="key">Super+1 to 4</tspan><tspan x="520" class="what">bookmark</tspan></text>
+  <text x="372" y="364"><tspan class="key">Super+Shift+1 to 4</tspan><tspan x="520" class="what">save a bookmark</tspan></text>
+
+  <text x="36" y="400" class="head">WITH FLOTSAM</text>
+  <text x="36" y="424"><tspan class="key">Super+E, or click the island</tspan><tspan dx="10" class="what">control center</tspan><tspan dx="24" class="key">Super+N</tspan><tspan dx="10" class="what">notifications</tspan><tspan dx="24" class="key">Super+V</tspan><tspan dx="10" class="what">clipboard</tspan></text>
+
+  <text x="36" y="456" class="note">For the rest, run driftwm msg bindings in a terminal.</text>
+  <text x="36" y="474" class="note">To remove this sheet, delete the driftwm-shortcuts line from autostart in ~/.config/driftwm/config.toml</text>
+</svg>
