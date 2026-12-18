@@ -151,6 +151,6 @@ Super+V. If flotsam is installed, turn off its service too:
     doesn't suspend the machine.
 - `wallpapers/`: the photo `seaside.jpg` and shader backgrounds.
 - `fuzzel/`: the launcher's theme.
-- `flotsam/`: the island's settings and colors.
+- `flotsam/`: the island's settings.
 - `waybar/`: a bar for touchscreens, with a button for the on-screen keyboard.
   Not installed. The line that starts it is at the top of `touchbar.jsonc`.

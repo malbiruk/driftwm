@@ -135,7 +135,7 @@ build_island() {
     if [ ! -e "$config/flotsam" ] && [ ! -L "$config/flotsam" ] &&
         [ ! -e "$config/tide-island" ]; then
         mkdir -p "$config/flotsam" || return 1
-        cp -- "$src/flotsam/userconfig.json" "$src/flotsam/colors.json" "$config/flotsam/" || return 1
+        cp -- "$src/flotsam/userconfig.json" "$config/flotsam/" || return 1
     fi
     # Extras asked already, so --yes.
     (cd "$dir" && ./install.sh --yes --clean-build-deps) || return 1

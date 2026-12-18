@@ -1,13 +1,5 @@
 {
-    "bodyFontSize": 14,
     "clockFormat": "24",
-    "dynamicIslandMiddleAction": "none",
-    "dynamicIslandPrimaryAction": "toggleControlCenter",
-    "dynamicIslandSecondaryAction": "none",
     "idleInhibitCommand": "~/.config/driftwm/scripts/caffeine.sh",
-    "islandAutoHideKeepActivities": false,
-    "islandBackgroundOpacity": 70,
-    "islandHeight": 36,
-    "islandWidth": 80,
     "lockCommand": "~/.config/driftwm/scripts/lock.sh"
 }
