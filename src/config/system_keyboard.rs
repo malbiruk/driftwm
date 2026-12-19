@@ -67,13 +67,19 @@ impl Config {
     /// system belongs to the layout it came with.
     pub fn keep_keyboard_of(&mut self, old: &Config) {
         self.keyboard_layout = old.keyboard_layout.clone();
-        self.tap_bindings
-            .retain(|chord, _| self.named_taps.contains(chord));
+        self.drop_system_taps();
         for (chord, action) in &old.tap_bindings {
             if !old.named_taps.contains(chord) && !self.named_taps.contains(chord) {
                 self.tap_bindings.insert(chord.clone(), action.clone());
             }
         }
+    }
+
+    /// Drops the taps the system's layout switch options became, leaving those
+    /// `[keybindings]` names.
+    pub fn drop_system_taps(&mut self) {
+        self.tap_bindings
+            .retain(|chord, _| self.named_taps.contains(chord));
     }
 }
 

@@ -217,6 +217,30 @@ fn a_rejected_system_layout_falls_back_to_us_and_says_so_again_after_a_reload() 
 }
 
 #[test]
+fn a_rejected_system_layout_leaves_no_tap_from_its_switch_option() {
+    let mut f = Fixture::with_system_keyboard(
+        config(""),
+        system(("nosuchlayout,ru", "grp:alt_shift_toggle")),
+    );
+
+    let Ok(Response::Bindings(info)) = dispatch(Request::Bindings, f.state()) else {
+        panic!("expected a Bindings reply");
+    };
+
+    assert!(info.taps.is_empty(), "{:?}", info.taps);
+    assert_eq!(
+        f.state()
+            .errors
+            .get(&ErrorSource::Keyboard)
+            .map(String::as_str),
+        Some(
+            "keyboard: the system's keyboard layout is not valid, using us; \
+             [input.keyboard] layout in the config replaces it"
+        )
+    );
+}
+
+#[test]
 fn a_reload_that_adds_an_invalid_layout_keeps_the_systems_layout_and_its_tap() {
     let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
 

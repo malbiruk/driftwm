@@ -285,6 +285,8 @@ impl DriftWm {
                     options: None,
                     model: String::new(),
                 };
+                // They would switch between layouts that `us` does not have.
+                config.drop_system_taps();
                 // Explicit "us" rather than XkbConfig::default(): an empty layout
                 // defers to XKB_DEFAULT_LAYOUT, which could be the same garbage we
                 // just rejected.
