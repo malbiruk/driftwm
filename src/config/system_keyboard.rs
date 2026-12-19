@@ -61,12 +61,19 @@ impl Config {
         Some(result)
     }
 
-    /// Takes the keyboard layout and the tap bindings of `old`, for a reload
-    /// whose layout xkb rejected: a tap the system's layout brought belongs to
-    /// that layout.
+    /// Takes the keyboard layout of `old`, for a reload whose layout xkb
+    /// rejected. The taps are this config's own, and those the system's layout
+    /// brought to `old` on a chord this config does not name: a tap from the
+    /// system belongs to the layout it came with.
     pub fn keep_keyboard_of(&mut self, old: &Config) {
         self.keyboard_layout = old.keyboard_layout.clone();
-        self.tap_bindings = old.tap_bindings.clone();
+        self.tap_bindings
+            .retain(|chord, _| self.named_taps.contains(chord));
+        for (chord, action) in &old.tap_bindings {
+            if !old.named_taps.contains(chord) && !self.named_taps.contains(chord) {
+                self.tap_bindings.insert(chord.clone(), action.clone());
+            }
+        }
     }
 }
 

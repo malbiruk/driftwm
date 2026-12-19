@@ -228,6 +228,55 @@ fn a_reload_that_adds_an_invalid_layout_keeps_the_systems_layout_and_its_tap() {
     assert_eq!(active_layout(&mut f), 1);
 }
 
+/// A layout xkb rejects, at start-up and on every reload.
+const REJECTED_LAYOUT: &str = "[input.keyboard]\nlayout = \"nosuchlayout\"\n";
+
+const TAP_SPAWNS: &str = "[keybindings]\n\"ctrl+shift\" = \"spawn echo tap\"\n";
+
+fn tap_ctrl_shift(f: &mut Fixture) {
+    key_press(f, KEY_LEFTCTRL);
+    key_press(f, KEY_LEFTSHIFT);
+    key_release(f, KEY_LEFTSHIFT);
+    key_release(f, KEY_LEFTCTRL);
+}
+
+#[test]
+fn a_tap_added_by_a_reload_whose_layout_is_rejected_runs() {
+    let _capture = capture_spawns();
+    let (mut f, _) = focused(REJECTED_LAYOUT, ("de", ""));
+
+    reload(&mut f, &format!("{REJECTED_LAYOUT}{TAP_SPAWNS}"));
+    tap_ctrl_shift(&mut f);
+
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+    assert_eq!(take_captured_spawns(), ["echo tap"]);
+}
+
+#[test]
+fn a_tap_removed_by_a_reload_whose_layout_is_rejected_is_gone() {
+    let _capture = capture_spawns();
+    let (mut f, _) = focused(&format!("{REJECTED_LAYOUT}{TAP_SPAWNS}"), ("de", ""));
+
+    reload(&mut f, REJECTED_LAYOUT);
+    tap_ctrl_shift(&mut f);
+
+    assert_eq!(take_captured_spawns(), Vec::<String>::new());
+}
+
+#[test]
+fn a_reload_whose_layout_is_rejected_and_that_sets_the_systems_chord_to_none_drops_its_tap() {
+    let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
+
+    reload(
+        &mut f,
+        &format!("{REJECTED_LAYOUT}[keybindings]\n\"alt+shift\" = \"none\"\n"),
+    );
+    tap_alt_shift(&mut f);
+
+    assert_eq!(f.state().config.keyboard_layout.layout, "us,ru");
+    assert_eq!(active_layout(&mut f), 0);
+}
+
 /// What a client is sent for `layout` with `options`.
 fn keymap_text_with(layout: &str, options: &str) -> String {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
