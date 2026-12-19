@@ -26,6 +26,11 @@ const ROW: f64 = 450.0;
 const WIDTH: f64 = 401.0;
 const GAP: f64 = 12.0;
 
+/// The values the snap tests depend on, written out so a changed default cannot
+/// empty them. The latency is long enough that a slow runner never ends the wait
+/// at an edge shared with a monitor.
+const PINNED: &str = "[snap]\ngap = 12.0\ndistance = 24.0\nbreak_force = 32.0\n\n[navigation.edge_pan]\nzone = 100.0\nlatency_ms = 3600000\n";
+
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
     Point::from((x, y))
 }
@@ -263,7 +268,7 @@ fn a_window_held_in_the_edge_zone_by_a_finger_stays_under_it_while_windows_slide
 
 #[test]
 fn a_snap_is_let_go_by_the_motion_that_enters_the_edge_zone() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_config(config(PINNED));
     let out = f.add_output(1, (1920, 1080));
     place_at_origin(&mut f);
     let snapped_x = 1708.0;
@@ -288,7 +293,7 @@ fn a_snap_is_let_go_by_the_motion_that_enters_the_edge_zone() {
 
 #[test]
 fn the_first_motion_out_of_the_edge_zone_snaps_at_once() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_config(config(PINNED));
     f.skip_baseline_check();
     let out = f.add_output(1, (1920, 1080));
     place_at_origin(&mut f);
@@ -300,7 +305,7 @@ fn the_first_motion_out_of_the_edge_zone_snaps_at_once() {
     let camera = f.state().camera().x.floor() as i32;
     assert!(camera > 0, "precondition: the view panned");
     let target_x = camera + 1600 + (WIDTH + GAP) as i32 + 10;
-    add_target(&mut f, (target_x, 300));
+    let target = add_target(&mut f, (target_x, 300));
 
     stand_in_pointer_to(&mut f, 1700.0);
 
@@ -311,6 +316,43 @@ fn the_first_motion_out_of_the_edge_zone_snaps_at_once() {
     );
     release_stand_in(&mut f);
     f.state().dismiss_suspended(sid);
+    f.state().dismiss_suspended(target);
+}
+
+#[test]
+fn a_snap_held_before_the_edge_zone_does_not_block_the_snap_after_it() {
+    let mut f = Fixture::with_config(config(PINNED));
+    let out = f.add_output(1, (1920, 1080));
+    place_at_origin(&mut f);
+    let first_x = 1708.0;
+    let first = add_target(&mut f, ((first_x + WIDTH + GAP) as i32, 300));
+    let (sid, held) = drag_stand_in(&mut f, (1000, 300), out);
+    stand_in_pointer_to(&mut f, 1810.0);
+    assert_eq!(
+        canvas_x(&mut f, &held),
+        first_x,
+        "precondition: snapped to the first target outside the zone"
+    );
+    stand_in_pointer_to(&mut f, 1900.0);
+    for _ in 0..30 {
+        f.state().tick_viewports(TICK);
+    }
+    let camera = f.state().camera().x.floor() as i32;
+    assert!(camera > 200, "precondition: the view panned away from it");
+    let target_x = camera + 1600 + (WIDTH + GAP) as i32 + 10;
+    let second = add_target(&mut f, (target_x, 300));
+
+    stand_in_pointer_to(&mut f, 1700.0);
+
+    assert_eq!(
+        canvas_x(&mut f, &held),
+        f64::from(target_x) - WIDTH - GAP,
+        "the window snaps beside the new target, GAP px away"
+    );
+    release_stand_in(&mut f);
+    f.state().dismiss_suspended(sid);
+    f.state().dismiss_suspended(first);
+    f.state().dismiss_suspended(second);
 }
 
 #[test]
@@ -338,7 +380,7 @@ fn a_drag_with_the_edge_pan_turned_off_snaps_in_the_zone() {
 
 #[test]
 fn a_drag_held_at_an_edge_shared_with_a_monitor_does_not_snap_while_the_pan_waits() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_config(config(PINNED));
     let out = f.add_output(1, (1920, 1080));
     f.add_output(2, (1920, 1080));
     place_at_origin(&mut f);
