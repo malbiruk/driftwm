@@ -7,30 +7,10 @@ use std::time::{Duration, Instant};
 
 use driftwm::config::{KeyboardLayout, SystemKeyboard, parse_locale1_json};
 
-/// The four properties in the order `parse_locale1_json` reads them.
-const LOCALE1_ARGS: &[&str] = &[
-    "--system",
-    "--json=short",
-    "get-property",
-    "org.freedesktop.locale1",
-    "/org/freedesktop/locale1",
-    "org.freedesktop.locale1",
-    "X11Layout",
-    "X11Model",
-    "X11Variant",
-    "X11Options",
-];
-
-/// Asks systemd-localed for the keyboard layout. Blocks for up to two seconds,
-/// so it runs only before the event loop starts, and before SIGCHLD is
-/// ignored, after which the child could not be waited on.
-pub(super) fn ask_system() -> Option<KeyboardLayout> {
-    query("busctl", LOCALE1_ARGS, Duration::from_secs(2))
-}
-
 /// Runs `program` with `args` and reads its output as busctl's answer. A child
-/// still running at `limit` is killed and its output left unread.
-fn query(program: &str, args: &[&str], limit: Duration) -> Option<KeyboardLayout> {
+/// still running at `limit` is killed and its output left unread. Blocks for
+/// up to `limit`, so it must not run once the event loop has started.
+pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<KeyboardLayout> {
     let mut command = Command::new(program);
     command
         .args(args)
