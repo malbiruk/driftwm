@@ -270,6 +270,12 @@ impl DriftWm {
             super::system_keyboard::log_adopted(system, &adopted);
             Some(adopted)
         });
+        if adopted.as_ref().is_some_and(|adopted| adopted.unswitched) {
+            init_errors.insert(
+                ErrorSource::Keyboard,
+                super::errors::UNSWITCHED_LAYOUTS_ERROR.into(),
+            );
+        }
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat-0");
         let kb = &config.keyboard_layout;

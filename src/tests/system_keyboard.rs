@@ -257,6 +257,68 @@ fn a_rejected_system_layout_leaves_no_tap_from_its_switch_option() {
     );
 }
 
+/// The taps `msg bindings` lists, as `(trigger, action)`.
+fn listed_taps(f: &mut Fixture) -> Vec<(String, String)> {
+    let Ok(Response::Bindings(info)) = dispatch(Request::Bindings, f.state()) else {
+        panic!("expected a Bindings reply");
+    };
+    info.taps
+        .into_iter()
+        .map(|binding| (binding.trigger, binding.action))
+        .collect()
+}
+
+const NOTHING_SWITCHES: (&str, &str) = ("us,ru", "");
+
+#[test]
+fn several_system_layouts_that_nothing_switches_switch_on_a_tap_of_alt_shift() {
+    let (mut f, _) = focused("", NOTHING_SWITCHES);
+
+    assert_eq!(
+        listed_taps(&mut f),
+        [("alt+shift".to_owned(), "switch-layout next".to_owned())]
+    );
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+    assert!(!f.state().errors.contains_key(&ErrorSource::Keyboard));
+}
+
+#[test]
+fn with_alt_shift_named_and_no_switch_the_error_bar_says_so_until_a_reload_binds_one() {
+    const UNBOUND: &str = "[keybindings]\n\"alt+shift\" = \"none\"\n";
+    let (mut f, _) = focused(UNBOUND, NOTHING_SWITCHES);
+
+    assert_eq!(listed_taps(&mut f), []);
+    assert_eq!(
+        f.state()
+            .errors
+            .get(&ErrorSource::Keyboard)
+            .map(String::as_str),
+        Some(
+            "keyboard: the system's layouts have no key to switch them; \
+             bind switch-layout in [keybindings]"
+        )
+    );
+    reload(&mut f, &format!("{UNBOUND}[navigation]\ndrift = 0.25\n"));
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+
+    reload(
+        &mut f,
+        &format!("{UNBOUND}\"ctrl+shift\" = \"switch-layout next\"\n"),
+    );
+    assert!(!f.state().errors.contains_key(&ErrorSource::Keyboard));
+}
+
+#[test]
+fn a_rejected_system_list_that_nothing_switches_gets_no_tap() {
+    let mut f = Fixture::with_system_keyboard(config(""), system(("nosuchlayout,ru", "")));
+    assert_eq!(listed_taps(&mut f), []);
+
+    reload(&mut f, "[navigation]\ndrift = 0.25\n");
+    assert_eq!(listed_taps(&mut f), []);
+    assert_eq!(f.state().config.keyboard_layout.layout, "us");
+}
+
 #[test]
 fn a_reload_that_adds_an_invalid_layout_keeps_the_systems_layout_and_its_tap() {
     let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);

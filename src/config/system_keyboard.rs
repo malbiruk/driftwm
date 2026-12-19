@@ -1,8 +1,22 @@
 //! The keyboard layout systemd-localed holds, for a config that names none.
 
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use serde::Deserialize;
 
-use super::{Action, Config, KeyboardLayout, LayoutSwitch, Modifiers, tap_combo_label};
+use super::{
+    Action, Config, ContextBindings, GestureConfigEntry, KeyboardLayout, LayoutSwitch, Modifiers,
+    MouseAction, ThresholdAction, tap_combo_label,
+};
+
+/// The chord that switches a list of layouts from the system that nothing else
+/// switches.
+const FALLBACK_SWITCH: Modifiers = Modifiers {
+    alt: true,
+    shift: true,
+    ..Modifiers::EMPTY
+};
 
 /// What [`Config::use_system_keyboard`] made of the system's layout switch
 /// options, each as `(option, chord)`.
@@ -12,6 +26,11 @@ pub struct SystemKeyboard {
     pub taps: Vec<(String, String)>,
     /// Options dropped with no tap because `[keybindings]` names their chord.
     pub chords_in_keybindings: Vec<(String, String)>,
+    /// Several layouts and nothing to switch them got a tap of alt+shift.
+    pub added_switch: bool,
+    /// Several layouts and nothing to switch them, and `[keybindings]` names
+    /// alt+shift, so nothing switches them.
+    pub unswitched: bool,
 }
 
 impl Config {
@@ -22,7 +41,9 @@ impl Config {
     /// A switch on a modifier pair makes the pair's second key a switch inside
     /// xkb, which stops every binding that holds the pair, so it does not reach
     /// xkb: with two or more layouts a tap of the pair switches instead, unless
-    /// `[keybindings]` names that chord.
+    /// `[keybindings]` names that chord. Two or more layouts that nothing
+    /// switches, no `grp:` option and no `switch-layout` binding, get a tap of
+    /// alt+shift unless `[keybindings]` names it.
     pub fn use_system_keyboard(&mut self, system: &KeyboardLayout) -> Option<SystemKeyboard> {
         if !self.keyboard_layout_unset || system.layout.is_empty() {
             return None;
@@ -48,6 +69,19 @@ impl Config {
                 self.tap_bindings
                     .insert(chord, Action::SwitchLayout(LayoutSwitch::Next));
                 result.taps.push(entry);
+            }
+        }
+        // A tap converted above counts as a switch-layout binding.
+        if several_layouts
+            && !kept.iter().any(|option| option.trim().starts_with("grp:"))
+            && !self.binds_switch_layout()
+        {
+            if self.named_taps.contains(&FALLBACK_SWITCH) {
+                result.unswitched = true;
+            } else {
+                self.tap_bindings
+                    .insert(FALLBACK_SWITCH, Action::SwitchLayout(LayoutSwitch::Next));
+                result.added_switch = true;
             }
         }
         self.keyboard_layout = KeyboardLayout {
@@ -80,6 +114,23 @@ impl Config {
     pub fn drop_system_taps(&mut self) {
         self.tap_bindings
             .retain(|chord, _| self.named_taps.contains(chord));
+    }
+
+    /// Whether a key, tap, mouse, gesture or touch binding runs `switch-layout`.
+    fn binds_switch_layout(&self) -> bool {
+        fn all<K: Eq + Hash, V>(bindings: &ContextBindings<K, V>) -> impl Iterator<Item = &V> {
+            [&bindings.on_window, &bindings.on_canvas, &bindings.anywhere]
+                .into_iter()
+                .flat_map(HashMap::values)
+        }
+        let switches = |action: &Action| matches!(action, Action::SwitchLayout(_));
+        self.bindings.values().chain(self.tap_bindings.values()).any(switches)
+            || all(&self.mouse).any(|action| matches!(action, MouseAction::Action(a) if switches(a)))
+            || all(&self.gestures)
+                .chain(all(&self.touch_gestures))
+                .any(|entry| {
+                    matches!(entry, GestureConfigEntry::Threshold(ThresholdAction::Fixed(a)) if switches(a))
+                })
     }
 }
 
@@ -338,7 +389,7 @@ mod tests {
             result,
             Some(SystemKeyboard {
                 taps: vec![("grp:alt_shift_toggle".into(), "alt+shift".into())],
-                chords_in_keybindings: vec![],
+                ..SystemKeyboard::default()
             })
         );
     }
@@ -400,6 +451,72 @@ mod tests {
             Some("caps:escape")
         );
         assert_eq!(config.iter_tap_bindings().count(), 0);
+    }
+
+    #[test]
+    fn several_layouts_with_nothing_to_switch_them_get_a_tap_of_alt_shift() {
+        let mut config = config("");
+        let result = config.use_system_keyboard(&system("us,ru", "caps:escape"));
+
+        assert_eq!(config.tap_lookup(&chord(false, true, true)), Some(&NEXT));
+        assert_eq!(config.iter_tap_bindings().count(), 1);
+        assert_eq!(
+            result,
+            Some(SystemKeyboard {
+                added_switch: true,
+                ..SystemKeyboard::default()
+            })
+        );
+    }
+
+    #[test]
+    fn a_grp_option_left_for_xkb_or_a_switch_layout_binding_adds_no_tap() {
+        let with_grp_option = adopted("", &system("us,ru", "grp:win_space_toggle"));
+        assert_eq!(with_grp_option.iter_tap_bindings().count(), 0);
+
+        for toml in [
+            "[keybindings]\n\"mod+space\" = \"switch-layout next\"\n",
+            "[keybindings]\n\"ctrl+shift\" = \"switch-layout next\"\n",
+            "[mouse.anywhere]\n\"mod+wheel-up\" = \"switch-layout prev\"\n",
+            "[gestures.anywhere]\n\"4-finger-hold\" = \"switch-layout 1\"\n",
+            "[touch.anywhere]\n\"4-finger-doubletap\" = \"switch-layout next\"\n",
+        ] {
+            let mut config = config(toml);
+            let result = config.use_system_keyboard(&system("us,ru", ""));
+            assert_eq!(config.tap_lookup(&chord(false, true, true)), None, "{toml}");
+            assert_eq!(result, Some(SystemKeyboard::default()), "{toml}");
+        }
+    }
+
+    #[test]
+    fn one_layout_or_a_layout_in_the_config_gets_no_tap() {
+        let one_layout = adopted("", &system("us", ""));
+        assert_eq!(one_layout.iter_tap_bindings().count(), 0);
+
+        let mut own_layout = config("[input.keyboard]\nlayout = \"us,ru\"\n");
+        assert_eq!(own_layout.use_system_keyboard(&system("de,fr", "")), None);
+        assert_eq!(own_layout.iter_tap_bindings().count(), 0);
+    }
+
+    #[test]
+    fn with_alt_shift_named_nothing_switches_and_the_result_says_so() {
+        for binding in ["\"alt+shift\" = \"none\"", "\"alt+shift\" = \"zoom-in\""] {
+            let mut config = config(&format!("[keybindings]\n{binding}\n"));
+            let result = config.use_system_keyboard(&system("us,ru", ""));
+            assert_ne!(
+                config.tap_lookup(&chord(false, true, true)),
+                Some(&NEXT),
+                "{binding}"
+            );
+            assert_eq!(
+                result,
+                Some(SystemKeyboard {
+                    unswitched: true,
+                    ..SystemKeyboard::default()
+                }),
+                "{binding}"
+            );
+        }
     }
 
     #[test]

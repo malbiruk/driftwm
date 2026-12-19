@@ -117,12 +117,18 @@ impl DriftWm {
 
         // Before the comparison, so that an edit elsewhere leaves the system's
         // layout as it is.
-        let from_system = self
+        let adopted = self
             .system_keyboard
             .as_ref()
-            .and_then(|system| new_config.use_system_keyboard(system))
-            .is_some();
+            .and_then(|system| new_config.use_system_keyboard(system));
+        let from_system = adopted.is_some();
         self.clear_error(ErrorSource::Keyboard);
+        if adopted.is_some_and(|adopted| adopted.unswitched) {
+            self.set_error(
+                ErrorSource::Keyboard,
+                super::errors::UNSWITCHED_LAYOUTS_ERROR,
+            );
+        }
         if new_config.keyboard_layout != self.config.keyboard_layout {
             let keyboard = self.seat.get_keyboard().unwrap();
             let num_lock = keyboard.modifier_state().num_lock;

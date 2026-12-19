@@ -130,6 +130,9 @@ pub(super) fn log_adopted(system: &KeyboardLayout, adopted: &SystemKeyboard) {
     for (option, chord) in &adopted.chords_in_keybindings {
         line.push_str(&format!("; {option} dropped, [keybindings] binds {chord}"));
     }
+    if adopted.added_switch {
+        line.push_str("; no switch among the layouts, added a tap of alt+shift");
+    }
     tracing::info!("{line}");
 }
 
