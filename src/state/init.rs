@@ -68,18 +68,21 @@ impl DriftWm {
             loop_handle,
             loop_signal,
             driftwm::config::Config::load_collect(nested),
+            super::system_keyboard::ask_system(),
             nested,
         )
     }
 
     /// Construct with an explicit config tuple instead of reading the user's
-    /// `config.toml`. The seam the in-process test harness builds on: it feeds a
-    /// parsed config so a live session's real config file never touches a test.
+    /// `config.toml`, and the system's keyboard layout instead of asking for it.
+    /// The seam the in-process test harness builds on: it feeds a parsed config
+    /// so a live session's real config file never touches a test.
     pub fn new_with_config(
         dh: DisplayHandle,
         loop_handle: LoopHandle<'static, DriftWm>,
         loop_signal: LoopSignal,
         config: (driftwm::config::Config, Vec<String>),
+        system_keyboard: Option<driftwm::config::KeyboardLayout>,
         nested: bool,
     ) -> Self {
         // Scan system fonts off-thread so the first SSD title bar doesn't block
@@ -218,6 +221,12 @@ impl DriftWm {
             init_errors.insert(ErrorSource::Config, msg);
         }
 
+        let adopted = system_keyboard.as_ref().and_then(|system| {
+            let adopted = config.use_system_keyboard(system)?;
+            super::system_keyboard::log_adopted(system, &adopted);
+            Some(adopted)
+        });
+
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat-0");
         let kb = &config.keyboard_layout;
         let xkb = XkbConfig {
@@ -243,10 +252,12 @@ impl DriftWm {
                     kb.options,
                     kb.model,
                 );
-                init_errors.insert(
-                    ErrorSource::Keyboard,
-                    "keyboard: invalid layout config — using default (us)".into(),
-                );
+                let message = if adopted.is_some() {
+                    super::errors::system_layout_error("us")
+                } else {
+                    "keyboard: invalid layout config — using default (us)".into()
+                };
+                init_errors.insert(ErrorSource::Keyboard, message);
                 // Pin the stored config to the keymap we actually loaded, so
                 // index-by-group readers (`layout --short`) can't report a
                 // rejected code the keymap never compiled.
@@ -362,6 +373,7 @@ impl DriftWm {
             canvas_layers: Vec::new(),
             nested,
             config,
+            system_keyboard,
             widest_border,
             map_pending: HashMap::new(),
             pending_fit: HashSet::new(),

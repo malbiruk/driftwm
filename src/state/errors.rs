@@ -14,6 +14,16 @@ pub fn summarize_config_errors(warnings: &[String]) -> Option<String> {
     })
 }
 
+/// The error bar's line when xkb rejects the layout the system gave and
+/// `in_use` is loaded instead. Start-up and reload both take it from here, so
+/// a reload that meets the same rejected layout says what start-up said.
+pub fn system_layout_error(in_use: &str) -> String {
+    format!(
+        "keyboard: the system's keyboard layout is not valid, using {in_use}; \
+         [input.keyboard] layout in the config replaces it"
+    )
+}
+
 /// Source of a compositor-generated error shown in the on-screen error bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ErrorSource {

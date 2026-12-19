@@ -1,0 +1,186 @@
+//! The system's keyboard layout for a config that names none: what clients get
+//! at start-up, what reloads keep, and the tap a modifier-pair layout switch
+//! from the system becomes.
+
+use smithay::input::keyboard::xkb;
+
+use driftwm::config::KeyboardLayout;
+
+use super::client::{ClientId, KeyboardEvent};
+use super::input_backend::{key_press, key_release};
+use super::virtual_keyboard::compile_keymap;
+use super::{Fixture, config, map_window};
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Request, Response};
+use crate::state::ErrorSource;
+
+/// evdev codes, the space `key_press` reports in.
+const KEY_LEFTALT: u32 = 56;
+const KEY_LEFTSHIFT: u32 = 42;
+const KEY_TAB: u32 = 15;
+
+const SWITCHES_ON_ALT_SHIFT: (&str, &str) = ("us,ru", "grp:alt_shift_toggle");
+
+fn system((layout, options): (&str, &str)) -> KeyboardLayout {
+    KeyboardLayout {
+        layout: layout.into(),
+        variant: String::new(),
+        options: (!options.is_empty()).then(|| options.into()),
+        model: String::new(),
+    }
+}
+
+/// A focused window under `toml` and the system's `layout`, its client's
+/// keyboard events drained.
+fn focused(toml: &str, layout: (&str, &str)) -> (Fixture, ClientId) {
+    let mut f = Fixture::with_system_keyboard(config(toml), system(layout));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "term", (400, 300));
+    f.client(id).drain_keyboard_events();
+    (f, id)
+}
+
+fn keymap_text(layout: &str) -> String {
+    compile_keymap(layout).get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
+}
+
+/// The keymaps `id` received since its events were last drained.
+fn keymaps(f: &mut Fixture, id: ClientId) -> Vec<String> {
+    f.roundtrip(id);
+    f.client(id)
+        .drain_keyboard_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            KeyboardEvent::Keymap(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn active_layout(f: &mut Fixture) -> u32 {
+    let keyboard = f.state().seat.get_keyboard().unwrap();
+    keyboard.with_xkb_state(f.state(), |ctx| ctx.xkb().lock().unwrap().active_layout().0)
+}
+
+fn tap_alt_shift(f: &mut Fixture) {
+    key_press(f, KEY_LEFTALT);
+    key_press(f, KEY_LEFTSHIFT);
+    key_release(f, KEY_LEFTSHIFT);
+    key_release(f, KEY_LEFTALT);
+}
+
+/// Reloads `toml`, then drops the mode change the reload queues for the
+/// headless output, which nothing here applies and the leak check counts.
+fn reload(f: &mut Fixture, toml: &str) {
+    f.state().reload_config_from_contents(toml);
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
+fn a_client_gets_the_systems_layout_when_the_config_names_none() {
+    let mut f = Fixture::with_system_keyboard(config(""), system(("de", "")));
+    let id = f.add_client();
+    // The keyboard binds off the seat global, which shows up after the first
+    // roundtrip; the second sees the keymap that bind brings.
+    f.double_roundtrip(id);
+
+    assert_eq!(keymaps(&mut f, id), [keymap_text("de")]);
+    assert_eq!(crate::ipc::active_layout_short(f.state()), "de");
+}
+
+#[test]
+fn a_tap_of_alt_shift_moves_one_layout_on_and_alt_shift_tab_still_cycles() {
+    let (mut f, id) = focused("", SWITCHES_ON_ALT_SHIFT);
+    map_window(&mut f, id, "other", (400, 300));
+
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+    assert_eq!(crate::ipc::active_layout_short(f.state()), "ru");
+
+    key_press(&mut f, KEY_LEFTALT);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    key_press(&mut f, KEY_TAB);
+    assert!(
+        f.state().stage.cycle_state().is_some(),
+        "alt+shift+tab cycles windows"
+    );
+    key_release(&mut f, KEY_TAB);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTALT);
+    assert_eq!(
+        active_layout(&mut f),
+        1,
+        "the chord with tab switched nothing"
+    );
+}
+
+#[test]
+fn the_tap_from_the_system_is_listed_with_the_bindings() {
+    let mut f = Fixture::with_system_keyboard(config(""), system(SWITCHES_ON_ALT_SHIFT));
+
+    let Ok(Response::Bindings(info)) = dispatch(Request::Bindings, f.state()) else {
+        panic!("expected a Bindings reply");
+    };
+
+    assert!(
+        info.taps
+            .iter()
+            .any(|b| b.trigger == "alt+shift" && b.action == "switch-layout next"),
+        "{:?}",
+        info.taps
+    );
+}
+
+#[test]
+fn a_reload_of_something_else_sends_no_keymap_and_shows_no_keyboard_error() {
+    let (mut f, id) = focused("", SWITCHES_ON_ALT_SHIFT);
+
+    reload(&mut f, "[navigation]\ndrift = 0.25\n");
+
+    assert_eq!(keymaps(&mut f, id), Vec::<String>::new());
+    assert!(!f.state().errors.contains_key(&ErrorSource::Keyboard));
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1, "the tap outlives the reload");
+}
+
+#[test]
+fn a_reload_that_adds_a_layout_uses_it_and_one_that_removes_it_returns_to_the_systems() {
+    let (mut f, id) = focused("", ("de", ""));
+
+    reload(&mut f, "[input.keyboard]\nlayout = \"fr\"\n");
+    assert_eq!(keymaps(&mut f, id), [keymap_text("fr")]);
+
+    reload(&mut f, "");
+    assert_eq!(keymaps(&mut f, id), [keymap_text("de")]);
+}
+
+#[test]
+fn a_rejected_system_layout_falls_back_to_us_and_says_so_again_after_a_reload() {
+    let (mut f, _) = focused("", ("nosuchlayout", ""));
+    let said = f.state().errors.get(&ErrorSource::Keyboard).cloned();
+
+    assert_eq!(
+        said.as_deref(),
+        Some(
+            "keyboard: the system's keyboard layout is not valid, using us; \
+             [input.keyboard] layout in the config replaces it"
+        )
+    );
+    assert_eq!(crate::ipc::active_layout_short(f.state()), "us");
+
+    reload(&mut f, "[navigation]\ndrift = 0.25\n");
+    assert_eq!(f.state().errors.get(&ErrorSource::Keyboard), said.as_ref());
+}
+
+#[test]
+fn a_reload_that_adds_an_invalid_layout_keeps_the_systems_layout_and_its_tap() {
+    let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
+
+    reload(&mut f, "[input.keyboard]\nlayout = \"nosuchlayout\"\n");
+
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+    assert_eq!(f.state().config.keyboard_layout.layout, "us,ru");
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+}

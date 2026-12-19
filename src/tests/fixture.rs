@@ -11,7 +11,7 @@ use smithay::reexports::calloop::{
 };
 use smithay::reexports::wayland_server::backend::GlobalId;
 
-use driftwm::config::Config;
+use driftwm::config::{Config, KeyboardLayout};
 
 use super::client::{Client, ClientId};
 use super::headless;
@@ -57,10 +57,22 @@ impl Fixture {
 
     /// For a compositor that runs `nested` in a window of another desktop.
     pub fn with_config_for(config: Config, nested: bool) -> Self {
+        Self::with_server(Server::new((config, Vec::new()), nested))
+    }
+
+    /// With `system` as the keyboard layout systemd-localed would give.
+    pub fn with_system_keyboard(config: Config, system: KeyboardLayout) -> Self {
+        Self::with_server(Server::with_system_keyboard(
+            (config, Vec::new()),
+            Some(system),
+            false,
+        ))
+    }
+
+    fn with_server(server: Server) -> Self {
         let event_loop = EventLoop::try_new().unwrap();
         let handle = event_loop.handle();
 
-        let server = Server::new((config, Vec::new()), nested);
         // Level-triggered so any events still queued after one pump keep the fd
         // readable and get drained on the next outer dispatch.
         let fd = server.event_loop.as_fd().try_clone_to_owned().unwrap();

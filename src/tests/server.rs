@@ -6,7 +6,7 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 
-use driftwm::config::Config;
+use driftwm::config::{Config, KeyboardLayout};
 
 use crate::state::{ClientState, DriftWm};
 
@@ -31,13 +31,28 @@ pub struct Server {
 
 impl Server {
     pub fn new(config: (Config, Vec<String>), nested: bool) -> Self {
+        Self::with_system_keyboard(config, None, nested)
+    }
+
+    /// With `system_keyboard` as what systemd-localed would have answered.
+    pub fn with_system_keyboard(
+        config: (Config, Vec<String>),
+        system_keyboard: Option<KeyboardLayout>,
+        nested: bool,
+    ) -> Self {
         let event_loop = EventLoop::try_new().unwrap();
         let handle = event_loop.handle();
         let mut display = Display::<DriftWm>::new().unwrap();
         let dh = display.handle();
 
-        let state =
-            DriftWm::new_with_config(dh, handle.clone(), event_loop.get_signal(), config, nested);
+        let state = DriftWm::new_with_config(
+            dh,
+            handle.clone(),
+            event_loop.get_signal(),
+            config,
+            system_keyboard,
+            nested,
+        );
 
         // Wake-only source: a dup of the display's poll fd keeps pending client
         // data visible to the outer fixture loop (which nests this loop by fd),

@@ -48,6 +48,7 @@ mod sharp_zoom;
 mod stage_window;
 mod suspend_conversion;
 mod suspended;
+mod system_keyboard;
 mod viewport;
 pub(crate) mod viewport_animation;
 pub(crate) mod window_animation;
@@ -1112,6 +1113,9 @@ pub struct DriftWm {
     /// unset or unknown `mod_key` from it.
     pub nested: bool,
     pub config: Config,
+    /// The keyboard layout systemd-localed gave at start-up, for every config
+    /// loaded that names none. Asked once: a reload must not block the loop.
+    pub system_keyboard: Option<driftwm::config::KeyboardLayout>,
     /// The widest border any window can wear, the largest
     /// [`Config::widest_border`] of every config loaded: a window keeps the
     /// rule it was mapped under, so a reload never lowers it. Bounds the

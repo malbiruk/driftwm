@@ -116,6 +116,13 @@ impl DriftWm {
                 }
             };
 
+        // Before the comparison, so that an edit elsewhere leaves the system's
+        // layout as it is.
+        let from_system = self
+            .system_keyboard
+            .as_ref()
+            .and_then(|system| new_config.use_system_keyboard(system))
+            .is_some();
         self.clear_error(ErrorSource::Keyboard);
         if new_config.keyboard_layout != self.config.keyboard_layout {
             let kb = &new_config.keyboard_layout;
@@ -135,11 +142,13 @@ impl DriftWm {
             };
             if let Err(err) = applied {
                 tracing::warn!("Config reload: error updating keyboard layout: {err:?}");
-                self.set_error(
-                    ErrorSource::Keyboard,
-                    "keyboard: invalid layout config — keeping previous".to_string(),
-                );
-                new_config.keyboard_layout = self.config.keyboard_layout.clone();
+                let message = if from_system {
+                    super::errors::system_layout_error(&self.config.keyboard_layout.layout)
+                } else {
+                    "keyboard: invalid layout config — keeping previous".to_string()
+                };
+                self.set_error(ErrorSource::Keyboard, message);
+                new_config.keep_keyboard_of(&self.config);
             } else {
                 tracing::info!("Config reload: keyboard layout updated");
                 driftwm::protocols::virtual_keyboard::seat_keymap_changed(self, &keyboard);
