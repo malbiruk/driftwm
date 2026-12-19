@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use inotify::{Event, EventMask, Inotify, WatchMask, Watches};
 use smithay::input::keyboard::XkbConfig;
 
+use super::output::{current_auto_scale, log_auto_scale};
 use super::{DriftWm, ErrorSource, output_state};
 
 impl DriftWm {
@@ -445,10 +446,18 @@ impl DriftWm {
                 }
             }
 
-            // Missing field reverts to 1.0.
-            let want_scale = cfg.and_then(|c| c.scale).unwrap_or(1.0);
+            // Missing field is automatic, for the mode in use. Written here,
+            // not left to the mode landing, which skips a queued mode that is
+            // already in use.
+            let configured = cfg.and_then(|c| c.scale);
+            let want_scale = configured.unwrap_or_else(|| current_auto_scale(&output));
             let cur_scale = output.current_scale().fractional_scale();
             let new_scale = if !backend_owned && (cur_scale - want_scale).abs() > f64::EPSILON {
+                if configured.is_none()
+                    && let Some(mode) = output.current_mode()
+                {
+                    log_auto_scale(&output, mode, want_scale);
+                }
                 Some(smithay::output::Scale::Fractional(want_scale))
             } else {
                 None

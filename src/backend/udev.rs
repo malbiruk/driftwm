@@ -2642,15 +2642,7 @@ fn create_surface(
         size: (mode.size().0 as i32, mode.size().1 as i32).into(),
         refresh: (mode.vrefresh() * 1000) as i32,
     };
-    let scale_val = output_cfg.and_then(|c| c.scale).unwrap_or_else(|| {
-        tracing::info!(
-            "No [[outputs]] entry for '{}' — defaulting to scale 1.0. \
-                 Add an [[outputs]] section to config.toml to set a custom scale.",
-            connector_name,
-        );
-        1.0
-    });
-    let scale = smithay::output::Scale::Fractional(scale_val);
+    let scale = smithay::output::Scale::Fractional(state.connect_scale(&output, output_mode));
     let transform = output_cfg
         .and_then(|c| c.transform)
         .unwrap_or(Transform::Normal);
@@ -3670,11 +3662,7 @@ fn apply_pending_mode_changes(
 
         match surface.compositor.use_mode(mode) {
             Ok(_) => {
-                surface
-                    .output
-                    .change_current_state(Some(new_smithay_mode), None, None, None);
-                surface.output.set_preferred(new_smithay_mode);
-                data.output_geometry_changed(&surface.output);
+                data.mode_landed(&surface.output, new_smithay_mode);
                 tracing::info!(
                     "Mode change applied to '{name}': {}x{}@{}Hz",
                     mode.size().0,

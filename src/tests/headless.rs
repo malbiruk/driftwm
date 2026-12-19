@@ -23,7 +23,7 @@ pub fn add_output_with_saved(
     size: (u16, u16),
     saved: &std::collections::HashMap<String, (crate::state::CameraSeed, f64)>,
 ) -> (Output, GlobalId) {
-    add_output_full(state, n, size, saved, None)
+    add_output_full(state, n, size, saved, None, None)
 }
 
 /// Like [`add_output`] but at a fractional output scale.
@@ -39,6 +39,25 @@ pub fn add_output_scaled(
         size,
         &std::collections::HashMap::new(),
         Some(Scale::Fractional(scale)),
+        None,
+    )
+}
+
+/// Like [`add_output`] but on a panel `size_mm` large, at the scale the udev
+/// backend connects it at: its config entry's, else the one for its size.
+pub fn add_output_sized(
+    state: &mut DriftWm,
+    n: u8,
+    size: (u16, u16),
+    size_mm: (i32, i32),
+) -> (Output, GlobalId) {
+    add_output_full(
+        state,
+        n,
+        size,
+        &std::collections::HashMap::new(),
+        None,
+        Some(size_mm),
     )
 }
 
@@ -48,11 +67,12 @@ fn add_output_full(
     size: (u16, u16),
     saved: &std::collections::HashMap<String, (crate::state::CameraSeed, f64)>,
     scale: Option<Scale>,
+    size_mm: Option<(i32, i32)>,
 ) -> (Output, GlobalId) {
     let output = Output::new(
         format!("HEADLESS-{n}"),
         PhysicalProperties {
-            size: (0, 0).into(),
+            size: size_mm.unwrap_or((0, 0)).into(),
             subpixel: Subpixel::Unknown,
             make: "driftwm".to_string(),
             model: "headless".to_string(),
@@ -64,6 +84,8 @@ fn add_output_full(
         size: Size::from((i32::from(size.0), i32::from(size.1))),
         refresh: 60_000,
     };
+    let scale =
+        scale.or_else(|| size_mm.map(|_| Scale::Fractional(state.connect_scale(&output, mode))));
     output.change_current_state(Some(mode), Some(Transform::Normal), scale, None);
     output.set_preferred(mode);
     let global = output.create_global::<DriftWm>(&state.display_handle);

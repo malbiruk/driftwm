@@ -4,12 +4,13 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use smithay::backend::drm::DrmError;
 use smithay::desktop::Window;
-use smithay::output::{Mode, Output};
+use smithay::output::{Mode, Output, Scale};
 use smithay::utils::{Logical, Point};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
+use driftwm::output_scale::guess_scale;
 use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 use driftwm::sharp_zoom::{ZoomRest, sharp_scale};
 use driftwm::stage::StageElement;
@@ -547,17 +548,16 @@ impl DriftWm {
     /// Turns `off` back on as a new `Output`, the way a replug comes back: a
     /// client that kept a `wl_output` of the old one, which it cannot release
     /// below version 3, must hear no `wl_surface.enter` on it.
-    /// Returns the new output, in `mode` if given.
+    /// Returns the new output, in `mode` if given, and at the scale for that
+    /// mode if `off`'s scale follows its mode.
     pub fn enable_output(&mut self, off: &Output, mode: Option<Mode>) -> Output {
         let name = off.name();
         let mode = mode.or(off.current_mode());
+        let scale = mode
+            .and_then(|mode| self.scale_for_new_mode(off, mode))
+            .unwrap_or(off.current_scale());
         let fresh = Output::new(name.clone(), off.physical_properties());
-        fresh.change_current_state(
-            mode,
-            Some(off.current_transform()),
-            Some(off.current_scale()),
-            None,
-        );
+        fresh.change_current_state(mode, Some(off.current_transform()), Some(scale), None);
         if let Some(mode) = mode {
             fresh.set_preferred(mode);
         }
@@ -592,6 +592,60 @@ impl DriftWm {
         }
         self.redraws_needed.insert(fresh.clone());
         fresh
+    }
+
+    /// The scale `output`, just made in `mode`, connects at: its config
+    /// entry's, else the one its physical size and `mode` call for.
+    pub fn connect_scale(&self, output: &Output, mode: Mode) -> f64 {
+        if let Some(scale) = self
+            .config
+            .output_config(&output.name())
+            .and_then(|c| c.scale)
+        {
+            return scale;
+        }
+        let scale = auto_scale(output, mode);
+        log_auto_scale(output, mode, scale);
+        scale
+    }
+
+    /// `output`'s scale is automatic, so a new mode brings the scale for it:
+    /// the backend does not own its mode, its config entry gives no scale, and
+    /// its scale is the one its current mode calls for. A scale a client set
+    /// to that same value counts, as the rule picks it anyway. Ask before a new
+    /// mode is written, since the answer reads the old one.
+    pub fn scale_follows_mode(&self, output: &Output) -> bool {
+        let backend_owned = output_state(output).backend_owned_mode;
+        !backend_owned
+            && self
+                .config
+                .output_config(&output.name())
+                .and_then(|c| c.scale)
+                .is_none()
+            && output.current_scale().fractional_scale() == current_auto_scale(output)
+    }
+
+    /// The scale `output` takes with `mode`, where its scale follows its mode
+    /// and `mode` calls for another one.
+    fn scale_for_new_mode(&self, output: &Output, mode: Mode) -> Option<Scale> {
+        if !self.scale_follows_mode(output) {
+            return None;
+        }
+        let scale = auto_scale(output, mode);
+        if scale == output.current_scale().fractional_scale() {
+            return None;
+        }
+        log_auto_scale(output, mode, scale);
+        Some(Scale::Fractional(scale))
+    }
+
+    /// Writes `mode`, which the backend has just staged, into `output`, with
+    /// the scale for it where the scale follows the mode.
+    pub fn mode_landed(&mut self, output: &Output, mode: Mode) {
+        let scale = self.scale_for_new_mode(output, mode);
+        output.change_current_state(Some(mode), None, scale, None);
+        output.set_preferred(mode);
+        self.output_geometry_changed(output);
     }
 
     /// The head an output-management client sees for `output`. An enabled
@@ -853,6 +907,31 @@ impl DriftWm {
             crate::handlers::send_lock_preferred_scale(lock, output);
         }
     }
+}
+
+/// The scale `output`'s physical size calls for in `mode`.
+fn auto_scale(output: &Output, mode: Mode) -> f64 {
+    let size_mm = output.physical_properties().size;
+    guess_scale((size_mm.w, size_mm.h), (mode.size.w, mode.size.h))
+}
+
+/// [`auto_scale`] in `output`'s current mode, 1 with none.
+pub(super) fn current_auto_scale(output: &Output) -> f64 {
+    output
+        .current_mode()
+        .map_or(1.0, |mode| auto_scale(output, mode))
+}
+
+pub(super) fn log_auto_scale(output: &Output, mode: Mode, scale: f64) {
+    let size_mm = output.physical_properties().size;
+    tracing::info!(
+        "output {}: scale {scale} from {}x{} mm at {}x{} px",
+        output.name(),
+        size_mm.w,
+        size_mm.h,
+        mode.size.w,
+        mode.size.h,
+    );
 }
 
 #[cfg(test)]

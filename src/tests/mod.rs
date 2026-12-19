@@ -24,6 +24,7 @@ mod server;
 mod adaptive_pan;
 mod auto_navigate_click;
 mod auto_placement;
+mod auto_scale;
 mod blur_pixels;
 mod bookmarks;
 mod border_ring;

@@ -177,6 +177,14 @@ impl Fixture {
         output
     }
 
+    /// [`Fixture::add_output`] on a panel `size_mm` large, at the scale the udev
+    /// backend connects it at.
+    pub fn add_output_sized(&mut self, n: u8, size: (u16, u16), size_mm: (i32, i32)) -> Output {
+        let (output, global) = headless::add_output_sized(self.state(), n, size, size_mm);
+        self.output_globals.insert(output.name(), global);
+        output
+    }
+
     /// Disconnect an output the way the udev backend does: run the backend-
     /// independent disconnect policy, then disable and remove its `wl_output`
     /// global. udev delays the removal 10s for in-flight binds; the fixture pumps

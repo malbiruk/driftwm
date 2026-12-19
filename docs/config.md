@@ -1355,7 +1355,7 @@ Default: `1.0`
 
 ## Outputs
 
-Per-monitor settings, matched by connector name (see `wlr-randr` or the startup log). An output with no entry gets scale 1.0. On the winit backend only `position`, `focus_placement` and `outer_gap` apply.
+Per-monitor settings, matched by connector name (see `wlr-randr` or the startup log). An output with no `scale` gets one from its size and resolution. On the winit backend only `position`, `focus_placement` and `outer_gap` apply.
 
 `name = "*"` matches every output without its own entry; its `position` is ignored (always "auto"). An exact entry replaces it wholesale: fields don't merge.
 
@@ -1364,7 +1364,7 @@ Per-monitor settings, matched by connector name (see `wlr-randr` or the startup 
 Supported fields:
 
 - `name` — connector name, or "*" for the fallback entry; required.
-- `scale` — fractional scale factor (default: 1.0).
+- `scale` — fractional scale factor (default: from the monitor's size and resolution).
 - `transform` — normal, 90, 180, 270, flipped, flipped-90, flipped-180, or flipped-270 (default: normal).
 - `position` — "auto" (left to right) or [x, y] in layout coords.
 - `mode` — see above (default: preferred).
@@ -1379,7 +1379,7 @@ Hot corners run any [keybindings] action when the cursor enters a corner of this
 ```toml
 [[outputs]]
 name = "eDP-1"           # connector name, or "*" for a fallback entry (required)
-scale = 1.5              # fractional scale (default: 1.0)
+scale = 1.5              # fractional scale (default: from the monitor's size and resolution)
 transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
 position = "auto"        # "auto" (left-to-right) or [x, y] in layout coords
 mode = "preferred"       # "preferred", "max", "1920x1080", or "2560x1440@144"
