@@ -215,6 +215,9 @@
 # "4" = [-1750, -1750]
 
 [navigation.edge_pan]
+# # A window held in the zone follows the pointer and does not snap. It snaps
+# # again once it is out of the zone.
+
 # zone = 100.0                # activation zone width (px from viewport edge)
 # speed_min = 4.0             # 1 = 180 screen px/s: raises the speed inside the
                               # zone; the pan starts from 0 at its inner boundary

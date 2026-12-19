@@ -315,9 +315,9 @@ impl PointerGrab<DriftWm> for MoveGrab {
         }
 
         // Normal case — event.location is in self.output's canvas space.
-        self.apply_move(data, &element, event.location);
+        let edge_panning = self.update_edge_pan(data, event.location);
+        self.apply_move(data, &element, event.location, edge_panning);
         handle.motion(data, None, event);
-        self.update_edge_pan(data, event.location);
     }
 
     fn button(
@@ -433,14 +433,15 @@ impl MoveGrab {
     }
 
     /// Reposition the primary `element` (and any cluster members) to follow the
-    /// cursor/finger at canvas-space `location`, applying magnetic snap. Shared
-    /// by the pointer and touch move paths; the caller passes the element
-    /// resolved for this tick.
+    /// cursor/finger at canvas-space `location`, applying magnetic snap unless
+    /// `edge_panning`. Shared by the pointer and touch move paths; the caller
+    /// passes the element resolved for this tick.
     fn apply_move(
         &mut self,
         data: &mut DriftWm,
         element: &StageWindow,
         location: Point<f64, Logical>,
+        edge_panning: bool,
     ) {
         let delta = location - self.start_canvas;
         let natural = self.initial_window_location.to_f64() + delta;
@@ -449,7 +450,14 @@ impl MoveGrab {
         // exclude them from the primary's snap targets so it doesn't snap onto
         // its own cluster.
         let members = self.resolved_members(data);
-        let snapped = if data.config.snap_enabled {
+        let snapped = if edge_panning {
+            // The pan slides other windows past the held one, so a snap would
+            // catch it on each in turn and tear it from under the pointer.
+            // Dropping the state lets the first motion out of the zone snap at
+            // once, with no stale hold or cooldown.
+            self.snap = SnapState::default();
+            natural
+        } else if data.config.snap_enabled {
             #[allow(clippy::mutable_key_type)]
             let excludes: HashSet<StageWindow> = members.iter().map(|(w, _)| w.clone()).collect();
             let zoom = output_state(&self.output).zoom;
@@ -487,7 +495,8 @@ impl MoveGrab {
     }
 
     /// Update edge auto-pan velocity from the cursor/finger screen position.
-    fn update_edge_pan(&mut self, data: &mut DriftWm, location: Point<f64, Logical>) {
+    /// Returns whether it armed a velocity that is not zero.
+    fn update_edge_pan(&mut self, data: &mut DriftWm, location: Point<f64, Logical>) -> bool {
         let (camera, zoom) = {
             let os = output_state(&self.output);
             (os.camera, os.zoom)
@@ -523,6 +532,9 @@ impl MoveGrab {
             };
 
             data.update_edge_pan_request(&self.output, effective_velocity, screen_pos);
+            effective_velocity.is_some_and(|v| v.x != 0.0 || v.y != 0.0)
+        } else {
+            false
         }
     }
 }
@@ -587,12 +599,12 @@ impl TouchGrab<DriftWm> for MoveGrab {
             handle.motion(data, None, event);
             return;
         }
-        self.apply_move(data, &element, event.location);
-        handle.motion(data, None, event);
         // Drag the window to a screen edge and the canvas scrolls under it. The
         // animation loop re-drives this grab from the recorded finger position
         // as the camera pans (there's no pointer to warp on touch).
-        self.update_edge_pan(data, event.location);
+        let edge_panning = self.update_edge_pan(data, event.location);
+        self.apply_move(data, &element, event.location, edge_panning);
+        handle.motion(data, None, event);
         let (camera, zoom) = {
             let os = output_state(&self.output);
             (os.camera, os.zoom)
