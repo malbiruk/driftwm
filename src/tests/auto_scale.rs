@@ -118,3 +118,152 @@ fn an_output_turned_back_on_in_another_mode_takes_the_automatic_scale_for_it() {
     assert_eq!(on.current_mode(), Some(lower()));
     assert_eq!(scale_of(&on), 1.25);
 }
+
+const ONE_PANEL_1_25: (u16, u16) = (1920, 1200);
+
+const POSITIONS_FOR_1: &str = "\
+[[outputs]]
+name = \"HEADLESS-0\"
+position = [0, 0]
+
+[[outputs]]
+name = \"HEADLESS-1\"
+position = [1920, 0]
+";
+
+fn gap_error(f: &mut Fixture) -> Option<String> {
+    f.state()
+        .errors
+        .get(&crate::state::ErrorSource::Outputs)
+        .cloned()
+}
+
+/// A panel that guesses 1.25 at the left, a plain 1080p monitor right of it.
+fn gap_fixture(toml: &str) -> Fixture {
+    let mut f = Fixture::with_config(config(toml));
+    f.add_output_sized(0, ONE_PANEL_1_25, PANEL_MM);
+    f.add_output(1, (1920, 1080));
+    f
+}
+
+#[test]
+fn an_automatic_scale_that_cuts_two_outputs_apart_shows_in_the_error_bar() {
+    let mut f = gap_fixture(POSITIONS_FOR_1);
+
+    assert_eq!(
+        gap_error(&mut f).as_deref(),
+        Some(
+            "outputs: HEADLESS-0 at scale 1.25 leaves a gap to HEADLESS-1, \
+             the pointer cannot cross. Set scale or position in [[outputs]]"
+        )
+    );
+}
+
+#[test]
+fn a_scale_in_the_config_is_no_gap_to_report_even_the_same_value() {
+    let mut f = gap_fixture(
+        &POSITIONS_FOR_1.replace("position = [0, 0]\n", "position = [0, 0]\nscale = 1.25\n"),
+    );
+
+    assert_eq!(gap_error(&mut f), None);
+}
+
+#[test]
+fn a_gap_that_is_there_at_scale_1_too_is_not_reported() {
+    let mut f = gap_fixture(&POSITIONS_FOR_1.replace("[1920, 0]", "[2100, 0]"));
+
+    assert_eq!(gap_error(&mut f), None);
+}
+
+#[test]
+fn a_third_output_that_still_joins_the_two_hides_the_gap() {
+    let mut f = Fixture::with_config(config(&format!(
+        "{POSITIONS_FOR_1}\n[[outputs]]\nname = \"HEADLESS-2\"\nposition = [0, 960]\n"
+    )));
+    f.add_output_sized(0, ONE_PANEL_1_25, PANEL_MM);
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1920, 1080));
+
+    assert_eq!(gap_error(&mut f), None);
+}
+
+#[test]
+fn a_reload_that_moves_the_position_to_close_the_gap_clears_the_message() {
+    let mut f = gap_fixture(POSITIONS_FOR_1);
+    assert!(gap_error(&mut f).is_some());
+
+    f.state()
+        .reload_config_from_contents(&POSITIONS_FOR_1.replace("[1920, 0]", "[1536, 0]"));
+
+    assert_eq!(gap_error(&mut f), None);
+
+    // Only the udev render loop drains the queued mode pick.
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
+fn a_reload_that_adds_the_scale_clears_the_message() {
+    let mut f = gap_fixture(POSITIONS_FOR_1);
+    assert!(gap_error(&mut f).is_some());
+
+    f.state().reload_config_from_contents(
+        &POSITIONS_FOR_1.replace("position = [0, 0]\n", "position = [0, 0]\nscale = 1.25\n"),
+    );
+
+    assert_eq!(gap_error(&mut f), None);
+
+    // Only the udev render loop drains the queued mode pick.
+    f.state().pending_mode_changes.clear();
+}
+
+#[test]
+fn turning_the_second_output_off_clears_the_message_and_on_brings_it_back() {
+    let mut f = gap_fixture(POSITIONS_FOR_1);
+    assert!(gap_error(&mut f).is_some());
+
+    set_enabled(&mut f, "HEADLESS-1", false);
+    assert_eq!(gap_error(&mut f), None);
+
+    set_enabled(&mut f, "HEADLESS-1", true);
+    assert!(gap_error(&mut f).is_some());
+}
+
+#[test]
+fn a_scale_a_client_sets_ends_the_message() {
+    let mut f = gap_fixture(POSITIONS_FOR_1);
+    assert!(gap_error(&mut f).is_some());
+
+    set_scale(&mut f, "HEADLESS-0", 1.5);
+
+    assert_eq!(gap_error(&mut f), None);
+}
+
+#[test]
+fn an_output_on_auto_position_that_no_longer_reaches_a_fixed_one_is_reported() {
+    let mut f = Fixture::with_config(config(
+        "[[outputs]]\nname = \"HEADLESS-1\"\nposition = [1920, 0]\n",
+    ));
+    f.add_output_sized(0, ONE_PANEL_1_25, PANEL_MM);
+    f.add_output(1, (1920, 1080));
+
+    assert!(gap_error(&mut f).is_some_and(|m| m.contains("HEADLESS-0 at scale 1.25")));
+}
+
+#[test]
+fn a_mode_that_brings_a_scale_opens_the_gap_and_one_that_takes_it_away_closes_it() {
+    // 15.6in at 1080p guesses 1, at 1600p 1.5.
+    let mut f = Fixture::with_config(config(POSITIONS_FOR_1));
+    let panel = f.add_output_sized(0, (1920, 1080), (344, 194));
+    f.add_output(1, (1920, 1080));
+    assert_eq!(gap_error(&mut f), None);
+
+    let landed = |size: (i32, i32)| Mode {
+        size: size.into(),
+        refresh: 60_000,
+    };
+    f.state().mode_landed(&panel, landed((2560, 1600)));
+    assert!(gap_error(&mut f).is_some());
+
+    f.state().mode_landed(&panel, landed((1920, 1080)));
+    assert_eq!(gap_error(&mut f), None);
+}

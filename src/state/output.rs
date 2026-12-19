@@ -10,7 +10,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
 use driftwm::config::OutputPosition;
-use driftwm::output_scale::guess_scale;
+use driftwm::output_scale::{LayoutRect, OutputRects, guess_scale, scale_gap};
 use driftwm::protocols::output_management::{ModeInfo, OutputHeadState};
 use driftwm::sharp_zoom::{ZoomRest, sharp_scale};
 use driftwm::stage::StageElement;
@@ -18,8 +18,8 @@ use driftwm::stage::StageElement;
 #[cfg(test)]
 use super::OutputState;
 use super::{
-    CameraSeed, DriftWm, SessionLock, StageWindow, canvas_render_loc, init_output_state,
-    output_logical_size, output_state,
+    CameraSeed, DriftWm, ErrorSource, SessionLock, StageWindow, canvas_render_loc,
+    init_output_state, output_logical_size, output_state,
 };
 
 impl DriftWm {
@@ -299,6 +299,7 @@ impl DriftWm {
 
         // A no-op when no windows exist, so this is safe at boot too.
         self.reassign_orphaned_pinned(output);
+        self.update_scale_gap_error();
         // No client has bound the new wl_output global yet: none may be
         // dispatched between its creation and here. Foreign-toplevel
         // output_enter follows each bind (`OutputHandler::output_bound`), and
@@ -454,6 +455,7 @@ impl DriftWm {
                 }
             }
         }
+        self.update_scale_gap_error();
         // Its output-power objects fail once it is unmapped or a placeholder.
         driftwm::protocols::output_power::OutputPowerState::refresh(self);
 
@@ -892,6 +894,65 @@ impl DriftWm {
         // outline of this one's viewport.
         self.mark_all_dirty();
         self.output_config_dirty = true;
+        self.update_scale_gap_error();
+    }
+
+    /// Shows in the error bar when an automatic scale has cut two outputs
+    /// apart: they would touch with those outputs at scale 1, and are not
+    /// connected now. Run wherever the outputs, their positions, their scales
+    /// or the config's say over them change, never per frame.
+    pub fn update_scale_gap_error(&mut self) {
+        let rects: Vec<_> = self
+            .space
+            .outputs()
+            .filter(|o| !self.disconnected_outputs.contains(&o.name()))
+            .map(|o| {
+                let position = output_state(o).layout_position;
+                let size = output_logical_size(o);
+                let now = LayoutRect {
+                    x: position.x,
+                    y: position.y,
+                    w: size.w,
+                    h: size.h,
+                };
+                let at_one = match o.current_mode() {
+                    Some(mode) if self.scale_follows_mode(o) => {
+                        let size = o.current_transform().transform_size(mode.size);
+                        LayoutRect {
+                            w: size.w,
+                            h: size.h,
+                            ..now
+                        }
+                    }
+                    _ => now,
+                };
+                (o.name(), o.current_scale().fractional_scale(), now, at_one)
+            })
+            .collect();
+        let outputs: Vec<_> = rects
+            .iter()
+            .map(|(name, _, now, at_one)| OutputRects {
+                name,
+                now: *now,
+                at_one: *at_one,
+            })
+            .collect();
+        match scale_gap(&outputs) {
+            Some((scaled, other)) => {
+                let scale = rects
+                    .iter()
+                    .find(|(name, ..)| name == scaled)
+                    .map_or(1.0, |(_, scale, ..)| *scale);
+                self.set_error(
+                    ErrorSource::Outputs,
+                    format!(
+                        "outputs: {scaled} at scale {scale} leaves a gap to {other}, \
+                         the pointer cannot cross. Set scale or position in [[outputs]]"
+                    ),
+                );
+            }
+            None => self.clear_error(ErrorSource::Outputs),
+        }
     }
 
     /// Tell `output`'s screen-anchored layers and its lock surface the output's

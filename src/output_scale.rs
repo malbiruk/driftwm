@@ -52,6 +52,70 @@ pub fn guess_scale(size_mm: (i32, i32), resolution: (i32, i32)) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// An output's rectangle in layout space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl LayoutRect {
+    /// Overlapping, or sharing an edge of positive length. A shared corner is
+    /// not enough: the pointer cannot cross it.
+    fn touches(&self, other: &LayoutRect) -> bool {
+        let across_x = (self.x + self.w).min(other.x + other.w) - self.x.max(other.x);
+        let across_y = (self.y + self.h).min(other.y + other.h) - self.y.max(other.y);
+        (across_x > 0 && across_y >= 0) || (across_y > 0 && across_x >= 0)
+    }
+}
+
+/// An enabled output as the gap search sees it: where it is now, and where its
+/// edges would be had its automatic scale been 1 (the same as `now` for an
+/// output whose scale is not automatic).
+#[derive(Debug, Clone, Copy)]
+pub struct OutputRects<'a> {
+    pub name: &'a str,
+    pub now: LayoutRect,
+    pub at_one: LayoutRect,
+}
+
+/// The first pair, by output name, that touches at scale 1 but is in different
+/// connected groups now, as (the one the automatic scale moved the edge of,
+/// the other). A third output that still joins the two means no pair.
+pub fn scale_gap<'a>(outputs: &[OutputRects<'a>]) -> Option<(&'a str, &'a str)> {
+    let mut outputs = outputs.to_vec();
+    outputs.sort_by_key(|o| o.name);
+
+    let mut group: Vec<usize> = (0..outputs.len()).collect();
+    for i in 0..outputs.len() {
+        for j in i + 1..outputs.len() {
+            if outputs[i].now.touches(&outputs[j].now) {
+                let (from, to) = (group[j], group[i]);
+                group
+                    .iter_mut()
+                    .filter(|g| **g == from)
+                    .for_each(|g| *g = to);
+            }
+        }
+    }
+
+    for i in 0..outputs.len() {
+        for j in i + 1..outputs.len() {
+            let (a, b) = (&outputs[i], &outputs[j]);
+            if group[i] != group[j] && a.at_one.touches(&b.at_one) {
+                return Some(if a.now != a.at_one {
+                    (a.name, b.name)
+                } else {
+                    (b.name, a.name)
+                });
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +193,80 @@ mod tests {
     #[test]
     fn no_candidate_gives_1() {
         assert_eq!(guess_scale((100, 60), (640, 480)), 1.0);
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> LayoutRect {
+        LayoutRect { x, y, w, h }
+    }
+
+    fn output(name: &str, now: LayoutRect, at_one: LayoutRect) -> OutputRects<'_> {
+        OutputRects { name, now, at_one }
+    }
+
+    /// `b` is a panel shown at 1.25 whose edge moved from 1920 to 1536.
+    fn pair_with_b_at(
+        b_now: LayoutRect,
+        b_at_one: LayoutRect,
+    ) -> Option<(&'static str, &'static str)> {
+        let a = rect(0, 0, 1920, 1080);
+        scale_gap(&[output("A", a, a), output("B", b_now, b_at_one)])
+    }
+
+    #[test]
+    fn outputs_that_abut_at_one_and_are_apart_now_are_a_gap() {
+        let gap = pair_with_b_at(rect(2000, 0, 1536, 960), rect(1920, 0, 1920, 1200));
+        assert_eq!(gap, Some(("B", "A")));
+    }
+
+    #[test]
+    fn outputs_that_overlap_at_one_and_are_apart_now_are_a_gap() {
+        let gap = pair_with_b_at(rect(2000, 0, 1536, 960), rect(1800, 0, 1920, 1200));
+        assert_eq!(gap, Some(("B", "A")));
+    }
+
+    #[test]
+    fn outputs_that_share_only_a_corner_at_one_are_no_gap() {
+        let gap = pair_with_b_at(rect(2000, 2000, 1536, 960), rect(1920, 1080, 1920, 1200));
+        assert_eq!(gap, None);
+    }
+
+    #[test]
+    fn outputs_still_touching_now_are_no_gap() {
+        let gap = pair_with_b_at(rect(1920, 0, 1536, 960), rect(1920, 0, 1920, 1200));
+        assert_eq!(gap, None);
+    }
+
+    #[test]
+    fn a_gap_that_is_there_at_one_too_is_no_gap() {
+        let b = rect(2000, 0, 1920, 1080);
+        let a = rect(0, 0, 1920, 1080);
+        assert_eq!(scale_gap(&[output("A", a, a), output("B", b, b)]), None);
+    }
+
+    #[test]
+    fn a_third_output_that_still_joins_the_pair_hides_the_gap() {
+        let a = rect(0, 0, 1920, 1080);
+        let c = rect(0, 1080, 4000, 500);
+        let outputs = [
+            output("A", a, a),
+            output("B", rect(2000, 0, 1536, 960), rect(1920, 0, 1920, 1200)),
+            output("C", c, c),
+        ];
+        // C reaches A but not B: still a gap. Widen C to reach B as well.
+        assert_eq!(scale_gap(&outputs), Some(("B", "A")));
+        let bridge = rect(0, 960, 4000, 500);
+        let outputs = [outputs[0], outputs[1], output("C", bridge, bridge)];
+        assert_eq!(scale_gap(&outputs), None);
+    }
+
+    #[test]
+    fn the_first_pair_by_name_is_the_one_named() {
+        let a = rect(0, 0, 1000, 1000);
+        let outputs = [
+            output("Z", rect(5000, 0, 800, 800), rect(1000, 0, 1000, 1000)),
+            output("A", a, a),
+            output("M", rect(5000, 5000, 800, 800), rect(0, 1000, 1000, 1000)),
+        ];
+        assert_eq!(scale_gap(&outputs), Some(("M", "A")));
     }
 }

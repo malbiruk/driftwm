@@ -494,6 +494,9 @@ impl DriftWm {
             // Use *post-change* width so a scale change cascades to next.
             auto_x += crate::state::output_logical_size(&output).w;
         }
+        // A `scale` added to the config changes no output, but ends the
+        // automatic scale the gap came from.
+        self.update_scale_gap_error();
     }
 }
 

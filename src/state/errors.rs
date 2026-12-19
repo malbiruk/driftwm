@@ -24,6 +24,8 @@ pub enum ErrorSource {
     /// Invalid keyboard layout/variant/options/model (falls back to the default
     /// layout at startup, or keeps the previous layout on reload).
     Keyboard,
+    /// An automatic output scale cut two outputs apart (the layout stays as is).
+    Outputs,
 }
 
 impl DriftWm {
