@@ -241,6 +241,24 @@ impl DriftWm {
             }
         }
 
+        // Active pointer/gesture input on top of a held modifier chord makes it
+        // a binding prefix, not a tap — cancel any pending tap binding. Motion is
+        // passive (the cursor can drift mid-chord), so it's deliberately excluded.
+        // Before the lock's branch: a tap runs on the lock screen too.
+        if matches!(
+            event,
+            InputEvent::PointerButton { .. }
+                | InputEvent::PointerAxis { .. }
+                | InputEvent::GestureSwipeBegin { .. }
+                | InputEvent::GesturePinchBegin { .. }
+                | InputEvent::GestureHoldBegin { .. }
+                | InputEvent::TouchDown { .. }
+                | InputEvent::TouchMotion { .. }
+                | InputEvent::TabletToolTip { .. }
+        ) {
+            self.tap.taint();
+        }
+
         // When locked, forward keyboard (VT switch + lock surface input) and
         // pointer events directly to smithay — no compositor grabs or gestures.
         // Device add/remove is bookkeeping, not input delivery: a tablet plugged
@@ -305,23 +323,6 @@ impl DriftWm {
                 _ => {}
             }
             return;
-        }
-
-        // Active pointer/gesture input on top of a held modifier chord makes it
-        // a binding prefix, not a tap — cancel any pending tap binding. Motion is
-        // passive (the cursor can drift mid-chord), so it's deliberately excluded.
-        if matches!(
-            event,
-            InputEvent::PointerButton { .. }
-                | InputEvent::PointerAxis { .. }
-                | InputEvent::GestureSwipeBegin { .. }
-                | InputEvent::GesturePinchBegin { .. }
-                | InputEvent::GestureHoldBegin { .. }
-                | InputEvent::TouchDown { .. }
-                | InputEvent::TouchMotion { .. }
-                | InputEvent::TabletToolTip { .. }
-        ) {
-            self.tap.taint();
         }
 
         match event {

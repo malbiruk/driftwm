@@ -5,10 +5,10 @@
 use smithay::input::keyboard::xkb;
 use smithay::utils::SERIAL_COUNTER;
 
-use driftwm::config::KeyboardLayout;
+use driftwm::config::{BTN_LEFT, KeyboardLayout};
 
 use super::client::{ClientId, KeyboardEvent};
-use super::input_backend::{key_press, key_release};
+use super::input_backend::{FakeDevice, key_press, key_release, press, release};
 use super::session_lock::confirm_lock;
 use super::virtual_keyboard::compile_keymap;
 use super::{Fixture, config, map_window, window_by_app_id};
@@ -138,6 +138,23 @@ fn a_tap_of_alt_shift_switches_the_layout_on_the_lock_screen() {
     tap_alt_shift(&mut f);
 
     assert_eq!(active_layout(&mut f), 1);
+}
+
+#[test]
+fn on_the_lock_screen_a_click_inside_the_chord_cancels_the_tap() {
+    let mut f = locked("", SWITCHES_ON_ALT_SHIFT);
+    let mouse = FakeDevice::mouse();
+
+    key_press(&mut f, KEY_LEFTALT);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    press(&mut f, &mouse, BTN_LEFT);
+    release(&mut f, &mouse, BTN_LEFT);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTALT);
+    assert_eq!(active_layout(&mut f), 0);
+
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1, "a plain tap still switches");
 }
 
 #[test]
