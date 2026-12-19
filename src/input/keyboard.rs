@@ -121,8 +121,7 @@ impl DriftWm {
                     FilterResult::Forward
                 },
             );
-            // Only a layout switch is ever queued above.
-            if let Some(tap_action) = self.pending_tap_action.take() {
+            if let Some(tap_action @ Action::SwitchLayout(_)) = self.pending_tap_action.take() {
                 self.execute_action(&tap_action);
             }
             return;
