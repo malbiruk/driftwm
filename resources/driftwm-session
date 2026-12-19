@@ -3,7 +3,8 @@
 # Re-execs through a login shell to pick up /etc/profile, ~/.profile and PAM
 # env vars, then runs driftwm. When systemd user manager is available it starts
 # driftwm as a user service for cgroup isolation and journald logging; otherwise
-# it falls back to running driftwm directly (e.g. on runit-based distros).
+# it falls back to running driftwm directly (e.g. on runit-based distros), under
+# dbus-run-session when no session bus is already present.
 
 if [ -z "$_DRIFTWM_WRAPPER" ]; then
     export _DRIFTWM_WRAPPER=1
@@ -40,7 +41,12 @@ if [ "$has_systemd" -eq 1 ]; then
 
     systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 else
-    # No systemd user manager — run compositor directly (runit, OpenRC, etc.).
-    # Environment is already set up via the login-shell re-exec above.
+    # No systemd user manager (runit, OpenRC, etc.) — run compositor directly.
+    # Environment is already set up via the login-shell re-exec above. Without
+    # a session bus (nothing imported one via PAM) start a private one, so
+    # D-Bus-activated services (xdg-desktop-portal, PipeWire, ...) keep working.
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && hash dbus-run-session >/dev/null 2>&1; then
+        exec dbus-run-session -- driftwm --backend udev
+    fi
     exec driftwm --backend udev
 fi
