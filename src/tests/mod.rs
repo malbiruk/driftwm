@@ -46,6 +46,7 @@ mod configure_sequences;
 mod cycle_windows;
 mod dialog_ends_fullscreen;
 mod dialog_focus;
+mod edge_pan_snap;
 mod empty_app_id;
 mod exec_detect;
 mod exit_creep;
