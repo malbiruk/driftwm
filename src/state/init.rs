@@ -58,8 +58,9 @@ use super::{
 
 /// Asks systemd-localed for the keyboard layout. Private to start-up: it blocks
 /// for up to two seconds, and must run before SIGCHLD is ignored, after which
-/// the child could not be waited on.
-fn ask_system() -> Option<driftwm::config::KeyboardLayout> {
+/// the child could not be waited on. A late or broken answer is a warning only
+/// for a config that leaves the layout to the system.
+fn ask_system(config: &driftwm::config::Config) -> Option<driftwm::config::KeyboardLayout> {
     let args = [
         "--system",
         "--json=short",
@@ -71,7 +72,12 @@ fn ask_system() -> Option<driftwm::config::KeyboardLayout> {
     .into_iter()
     .chain(driftwm::config::LOCALE1_PROPERTIES)
     .collect::<Vec<_>>();
-    super::system_keyboard::query("busctl", &args, std::time::Duration::from_secs(2))
+    super::system_keyboard::query(
+        "busctl",
+        &args,
+        std::time::Duration::from_secs(2),
+        config.keyboard_layout_unset,
+    )
 }
 
 impl DriftWm {
@@ -81,12 +87,15 @@ impl DriftWm {
         loop_signal: LoopSignal,
         nested: bool,
     ) -> Self {
+        let config = driftwm::config::Config::load_collect(nested);
+        // Asked even for a config with its own layout: a reload may drop it.
+        let system_keyboard = ask_system(&config.0);
         Self::new_with_config(
             dh,
             loop_handle,
             loop_signal,
-            driftwm::config::Config::load_collect(nested),
-            ask_system(),
+            config,
+            system_keyboard,
             nested,
         )
     }

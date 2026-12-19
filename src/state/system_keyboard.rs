@@ -14,8 +14,14 @@ const ANSWER_LIMIT: u64 = 64 * 1024;
 /// Runs `program` with `args` and reads its output as busctl's answer: the
 /// output up to its end, if that comes within `limit`. Returns by `limit`
 /// whatever the child does, and kills and reaps it on every path. Blocks for up
-/// to `limit`, so it must not run once the event loop has started.
-pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<KeyboardLayout> {
+/// to `limit`, so it must not run once the event loop has started. An answer
+/// that is late or does not parse is a warning with `warn`, else a debug line.
+pub(super) fn query(
+    program: &str,
+    args: &[&str],
+    limit: Duration,
+    warn: bool,
+) -> Option<KeyboardLayout> {
     let deadline = Instant::now() + limit;
     let mut command = Command::new(program);
     command
@@ -58,9 +64,9 @@ pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<Key
             return None;
         }
         Err(_) => {
-            tracing::warn!(
-                "keyboard: no answer from systemd-localed within {limit:?}; \
-                 [input.keyboard] layout in the config sets the layout"
+            unanswered(
+                warn,
+                format_args!("no answer from systemd-localed within {limit:?}"),
             );
             return None;
         }
@@ -76,9 +82,9 @@ pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<Key
         .flatten()
         .and_then(|stdout| parse_locale1_json(&stdout));
     let Some(layout) = layout else {
-        tracing::warn!(
-            "keyboard: the answer from systemd-localed did not parse; \
-             [input.keyboard] layout in the config sets the layout"
+        unanswered(
+            warn,
+            format_args!("the answer from systemd-localed did not parse"),
         );
         return None;
     };
@@ -86,6 +92,14 @@ pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<Key
         tracing::debug!("keyboard: no layout from the system (systemd-localed has none set)");
     }
     Some(layout)
+}
+
+fn unanswered(warn: bool, what: std::fmt::Arguments) {
+    if warn {
+        tracing::warn!("keyboard: {what}; [input.keyboard] layout in the config sets the layout");
+    } else {
+        tracing::debug!("keyboard: {what}");
+    }
 }
 
 /// `child`'s exit status once it exits, by `deadline`. `None` for a child still
@@ -150,7 +164,7 @@ mod tests {
     fn a_query_past_its_limit_returns_nothing_and_leaves_no_child() {
         let started = Instant::now();
 
-        let answer = query("sleep", &["7.31"], Duration::from_millis(150));
+        let answer = query("sleep", &["7.31"], Duration::from_millis(150), true);
 
         assert_eq!(answer, None);
         assert!(
@@ -169,6 +183,7 @@ mod tests {
             "sh",
             &["-c", "sleep 3.31 & echo"],
             Duration::from_millis(150),
+            true,
         );
 
         assert_eq!(answer, None);
@@ -189,6 +204,7 @@ mod tests {
             "printf",
             &["%s\\n", &huge, &empty, &empty, &empty],
             Duration::from_secs(5),
+            true,
         );
 
         assert_eq!(answer, None);
@@ -213,6 +229,7 @@ mod tests {
             "printf",
             &["%s\\n", &layout, &model, &variant, &options],
             Duration::from_secs(5),
+            true,
         );
 
         assert_eq!(
