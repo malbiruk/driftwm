@@ -2,15 +2,21 @@
 
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use driftwm::config::{KeyboardLayout, SystemKeyboard, parse_locale1_json};
 
-/// Runs `program` with `args` and reads its output as busctl's answer. A child
-/// still running at `limit` is killed and its output left unread. Blocks for
-/// up to `limit`, so it must not run once the event loop has started.
+/// The most of an answer that is read; four properties take a few hundred bytes.
+const ANSWER_LIMIT: u64 = 64 * 1024;
+
+/// Runs `program` with `args` and reads its output as busctl's answer: the
+/// output up to its end, if that comes within `limit`. Returns by `limit`
+/// whatever the child does, and kills and reaps it on every path. Blocks for up
+/// to `limit`, so it must not run once the event loop has started.
 pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<KeyboardLayout> {
+    let deadline = Instant::now() + limit;
     let mut command = Command::new(program);
     command
         .args(args)
@@ -28,39 +34,48 @@ pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<Key
             return None;
         }
     };
-    let deadline = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                tracing::warn!(
-                    "keyboard: no answer from systemd-localed within {limit:?}; \
-                     [input.keyboard] layout in the config sets the layout"
-                );
-                return None;
-            }
-            Err(e) => {
-                tracing::debug!("keyboard: no layout from the system ({program}: {e})");
-                return None;
-            }
+    // Read on a thread of its own: a child blocks once the pipe is full, and a
+    // process that inherited the pipe can hold it open after the child exits.
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (sender, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut answer = Vec::new();
+        let read = stdout.take(ANSWER_LIMIT + 1).read_to_end(&mut answer);
+        let _ = sender.send(read.map(|_| answer));
+    });
+    let answer = received.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let fits = matches!(&answer, Ok(Ok(answer)) if answer.len() as u64 <= ANSWER_LIMIT);
+    // A busctl that fails writes nothing: its status tells that from an answer
+    // that does not parse.
+    let status = fits.then(|| exit_status_by(&mut child, deadline)).flatten();
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let answer = match answer {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => {
+            tracing::debug!("keyboard: no layout from the system ({program}: {e})");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!(
+                "keyboard: no answer from systemd-localed within {limit:?}; \
+                 [input.keyboard] layout in the config sets the layout"
+            );
+            return None;
         }
     };
-    if !status.success() {
+    if let Some(status) = status
+        && !status.success()
+    {
         tracing::debug!("keyboard: no layout from the system ({program}: {status})");
         return None;
     }
-    // The answer is smaller than the pipe's buffer, so all of it is there once
-    // the child has exited.
-    let mut stdout = String::new();
-    let read = child
-        .stdout
-        .take()
-        .is_some_and(|mut pipe| pipe.read_to_string(&mut stdout).is_ok());
-    let answer = read.then(|| parse_locale1_json(&stdout)).flatten();
-    let Some(layout) = answer else {
+    let layout = fits
+        .then(|| String::from_utf8(answer).ok())
+        .flatten()
+        .and_then(|stdout| parse_locale1_json(&stdout));
+    let Some(layout) = layout else {
         tracing::warn!(
             "keyboard: the answer from systemd-localed did not parse; \
              [input.keyboard] layout in the config sets the layout"
@@ -71,6 +86,18 @@ pub(super) fn query(program: &str, args: &[&str], limit: Duration) -> Option<Key
         tracing::debug!("keyboard: no layout from the system (systemd-localed has none set)");
     }
     Some(layout)
+}
+
+/// `child`'s exit status once it exits, by `deadline`. `None` for a child still
+/// running then, and for a status that cannot be read, as with SIGCHLD ignored.
+fn exit_status_by(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => return None,
+        }
+    }
 }
 
 /// The start-up line that names the layout taken from the system and what
@@ -132,6 +159,44 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(leftover_sleeps(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_query_whose_output_a_leftover_process_holds_open_returns_by_its_limit() {
+        let started = Instant::now();
+
+        let answer = query(
+            "sh",
+            &["-c", "sleep 3.31 & echo"],
+            Duration::from_millis(150),
+        );
+
+        assert_eq!(answer, None);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_answer_past_the_size_limit_is_no_answer_and_does_not_wait() {
+        let line = |value: &str| format!("{{\"type\":\"s\",\"data\":\"{value}\"}}");
+        let (huge, empty) = (line(&"a".repeat(70_000)), line(""));
+        let started = Instant::now();
+
+        let answer = query(
+            "printf",
+            &["%s\\n", &huge, &empty, &empty, &empty],
+            Duration::from_secs(5),
+        );
+
+        assert_eq!(answer, None);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
