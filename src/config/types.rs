@@ -678,7 +678,8 @@ impl Default for TouchThresholds {
 pub struct KeyboardLayout {
     pub layout: String,
     pub variant: String,
-    pub options: String,
+    /// `None` leaves the options to `XKB_DEFAULT_OPTIONS`; `Some("")` is none.
+    pub options: Option<String>,
     pub model: String,
 }
 
@@ -687,9 +688,14 @@ impl KeyboardLayout {
     /// panics on one in the layout, variant or model, and cuts the options short
     /// at it.
     pub fn contains_nul(&self) -> bool {
-        [&self.layout, &self.variant, &self.options, &self.model]
-            .iter()
-            .any(|field| field.contains('\0'))
+        [
+            &self.layout,
+            &self.variant,
+            self.options.as_deref().unwrap_or_default(),
+            &self.model,
+        ]
+        .iter()
+        .any(|field| field.contains('\0'))
     }
 }
 

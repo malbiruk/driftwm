@@ -223,11 +223,7 @@ impl DriftWm {
         let xkb = XkbConfig {
             layout: &kb.layout,
             variant: &kb.variant,
-            options: if kb.options.is_empty() {
-                None
-            } else {
-                Some(kb.options.clone())
-            },
+            options: kb.options.clone(),
             model: &kb.model,
             ..Default::default()
         };
@@ -257,7 +253,7 @@ impl DriftWm {
                 config.keyboard_layout = driftwm::config::KeyboardLayout {
                     layout: "us".into(),
                     variant: String::new(),
-                    options: String::new(),
+                    options: None,
                     model: String::new(),
                 };
                 // Explicit "us" rather than XkbConfig::default(): an empty layout

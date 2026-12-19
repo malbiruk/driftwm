@@ -647,7 +647,7 @@ fn a_nul_in_any_keyboard_layout_field_is_reported() {
     let clean = KeyboardLayout {
         layout: "de".into(),
         variant: "nodeadkeys".into(),
-        options: "caps:escape".into(),
+        options: Some("caps:escape".into()),
         model: "pc105".into(),
     };
     assert!(!clean.contains_nul());
@@ -661,7 +661,7 @@ fn a_nul_in_any_keyboard_layout_field_is_reported() {
             ..clean.clone()
         },
         KeyboardLayout {
-            options: "caps:escape\0".into(),
+            options: Some("caps:escape\0".into()),
             ..clean.clone()
         },
         KeyboardLayout {

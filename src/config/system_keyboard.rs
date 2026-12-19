@@ -1,0 +1,437 @@
+//! The keyboard layout systemd-localed holds, for a config that names none.
+
+use serde::Deserialize;
+
+use super::{Action, Config, KeyboardLayout, LayoutSwitch, Modifiers, tap_combo_label};
+
+/// What [`Config::use_system_keyboard`] made of the system's layout switch
+/// options, each as `(option, chord)`.
+#[derive(Debug, Default, PartialEq)]
+pub struct SystemKeyboard {
+    /// Options that became a tap binding of their chord.
+    pub taps: Vec<(String, String)>,
+    /// Options dropped with no tap because `[keybindings]` names their chord.
+    pub chords_in_keybindings: Vec<(String, String)>,
+}
+
+impl Config {
+    /// Installs `system` as the keyboard layout when the config names none of
+    /// layout, variant, options and model, and says what became of its layout
+    /// switch options; `None` when nothing was installed.
+    ///
+    /// A switch on a modifier pair makes the pair's second key a switch inside
+    /// xkb, which stops every binding that holds the pair, so it does not reach
+    /// xkb: with two or more layouts a tap of the pair switches instead, unless
+    /// `[keybindings]` names that chord.
+    pub fn use_system_keyboard(&mut self, system: &KeyboardLayout) -> Option<SystemKeyboard> {
+        if !self.keyboard_layout_unset || system.layout.is_empty() {
+            return None;
+        }
+        let several_layouts = system
+            .layout
+            .split(',')
+            .filter(|layout| !layout.trim().is_empty())
+            .count()
+            > 1;
+        let options = system.options.as_deref().unwrap_or_default();
+        let mut kept = Vec::new();
+        let mut result = SystemKeyboard::default();
+        for option in options.split(',') {
+            let Some(chord) = switch_chord(option.trim()) else {
+                kept.push(option);
+                continue;
+            };
+            let entry = (option.trim().to_owned(), tap_combo_label(&chord));
+            if self.named_taps.contains(&chord) {
+                result.chords_in_keybindings.push(entry);
+            } else if several_layouts {
+                self.tap_bindings
+                    .insert(chord, Action::SwitchLayout(LayoutSwitch::Next));
+                result.taps.push(entry);
+            }
+        }
+        self.keyboard_layout = KeyboardLayout {
+            layout: system.layout.clone(),
+            variant: system.variant.clone(),
+            // Empty but set once a switch is dropped, so that
+            // XKB_DEFAULT_OPTIONS cannot put it back.
+            options: (!options.is_empty()).then(|| kept.join(",")),
+            model: system.model.clone(),
+        };
+        Some(result)
+    }
+
+    /// Takes the keyboard layout and the tap bindings of `old`, for a reload
+    /// whose layout xkb rejected: a tap the system's layout brought belongs to
+    /// that layout.
+    pub fn keep_keyboard_of(&mut self, old: &Config) {
+        self.keyboard_layout = old.keyboard_layout.clone();
+        self.tap_bindings = old.tap_bindings.clone();
+    }
+}
+
+/// The modifier pair a layout switch option puts the switch on. Exact names
+/// only: these are the options that take a key of a pair that bindings hold.
+fn switch_chord(option: &str) -> Option<Modifiers> {
+    let (ctrl, alt, shift) = match option {
+        "grp:alt_shift_toggle"
+        | "grp:lalt_lshift_toggle"
+        | "grp:ralt_rshift_toggle"
+        | "grp:alt_shift_toggle_bidir" => (false, true, true),
+        "grp:ctrl_shift_toggle"
+        | "grp:lctrl_lshift_toggle"
+        | "grp:rctrl_rshift_toggle"
+        | "grp:ctrl_shift_toggle_bidir" => (true, false, true),
+        "grp:ctrl_alt_toggle"
+        | "grp:lctrl_lalt_toggle"
+        | "grp:rctrl_ralt_toggle"
+        | "grp:ctrl_alt_toggle_bidir" => (true, true, false),
+        _ => return None,
+    };
+    Some(Modifiers {
+        ctrl,
+        alt,
+        shift,
+        ..Modifiers::EMPTY
+    })
+}
+
+#[derive(Deserialize)]
+struct Property {
+    #[serde(rename = "type")]
+    kind: String,
+    data: String,
+}
+
+/// The keyboard layout in `busctl --json=short get-property` output for
+/// systemd-localed's X11Layout, X11Model, X11Variant and X11Options, asked in
+/// that order: four lines of `{"type":"s","data":...}`. `None` for anything
+/// else, and for a NUL in a value, which no xkb name holds.
+pub fn parse_locale1_json(stdout: &str) -> Option<KeyboardLayout> {
+    let values = stdout
+        .lines()
+        .map(|line| {
+            let property: Property = serde_json::from_str(line).ok()?;
+            (property.kind == "s" && !property.data.contains('\0')).then_some(property.data)
+        })
+        .collect::<Option<Vec<String>>>()?;
+    let [layout, model, variant, options] = <[String; 4]>::try_from(values).ok()?;
+    Some(KeyboardLayout {
+        layout,
+        variant,
+        options: (!options.is_empty()).then_some(options),
+        model,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(layout: &str, model: &str, variant: &str, options: &str) -> String {
+        [layout, model, variant, options]
+            .map(|value| format!("{{\"type\":\"s\",\"data\":\"{value}\"}}\n"))
+            .concat()
+    }
+
+    fn system(layout: &str, options: &str) -> KeyboardLayout {
+        KeyboardLayout {
+            layout: layout.into(),
+            variant: String::new(),
+            options: (!options.is_empty()).then(|| options.into()),
+            model: String::new(),
+        }
+    }
+
+    fn config(toml: &str) -> Config {
+        let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+        assert!(warnings.is_empty(), "test config warns: {warnings:#?}");
+        config
+    }
+
+    fn adopted(toml: &str, system: &KeyboardLayout) -> Config {
+        let mut config = config(toml);
+        config.use_system_keyboard(system);
+        config
+    }
+
+    fn chord(ctrl: bool, alt: bool, shift: bool) -> Modifiers {
+        Modifiers {
+            ctrl,
+            alt,
+            shift,
+            ..Modifiers::EMPTY
+        }
+    }
+
+    const NEXT: Action = Action::SwitchLayout(LayoutSwitch::Next);
+
+    #[test]
+    fn a_full_answer_parses_in_the_order_asked() {
+        assert_eq!(
+            parse_locale1_json(&answer(
+                "us,ru",
+                "pc105",
+                ",phonetic",
+                "grp:alt_shift_toggle"
+            )),
+            Some(KeyboardLayout {
+                layout: "us,ru".into(),
+                variant: ",phonetic".into(),
+                options: Some("grp:alt_shift_toggle".into()),
+                model: "pc105".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_empty_layout_parses_and_installs_nothing() {
+        let parsed = parse_locale1_json(&answer("", "", "", "")).unwrap();
+        assert_eq!(parsed.layout, "");
+
+        let mut config = config("");
+        assert_eq!(config.use_system_keyboard(&parsed), None);
+        assert_eq!(config.keyboard_layout.layout, "us");
+    }
+
+    #[test]
+    fn values_with_commas_are_kept_whole() {
+        let parsed = parse_locale1_json(&answer(
+            "us,de,ru",
+            "",
+            ",nodeadkeys,",
+            "caps:escape,compose:ralt",
+        ))
+        .unwrap();
+        assert_eq!(parsed.layout, "us,de,ru");
+        assert_eq!(parsed.variant, ",nodeadkeys,");
+        assert_eq!(parsed.options.as_deref(), Some("caps:escape,compose:ralt"));
+    }
+
+    #[test]
+    fn anything_but_four_string_lines_is_no_answer() {
+        let good = answer("us", "", "", "");
+        let three: String = good.lines().take(3).map(|l| format!("{l}\n")).collect();
+        let broken = good.replacen("{\"type\"", "{\"type", 1);
+        let not_a_string = good.replacen("\"type\":\"s\"", "\"type\":\"as\"", 1);
+        let five = format!("{good}{}", good.lines().next().unwrap());
+        for stdout in [three, broken, not_a_string, five, String::new()] {
+            assert_eq!(parse_locale1_json(&stdout), None, "{stdout:?}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_nul_in_a_value_is_no_answer() {
+        assert_eq!(
+            parse_locale1_json(&answer("us", "", "", "caps:escape\\u0000")),
+            None
+        );
+    }
+
+    #[test]
+    fn with_no_keyboard_key_the_system_layout_is_used_whole() {
+        let system = KeyboardLayout {
+            layout: "de,fr".into(),
+            variant: "nodeadkeys,".into(),
+            options: Some("caps:escape".into()),
+            model: "pc105".into(),
+        };
+        assert_eq!(adopted("", &system).keyboard_layout, system);
+    }
+
+    #[test]
+    fn any_one_keyboard_key_keeps_the_config_alone() {
+        let system = KeyboardLayout {
+            layout: "de".into(),
+            variant: "nodeadkeys".into(),
+            options: Some("compose:ralt".into()),
+            model: "pc105".into(),
+        };
+        for line in [
+            "layout = \"fr\"",
+            "variant = \"dvorak\"",
+            "options = \"caps:escape\"",
+            "model = \"pc104\"",
+        ] {
+            let toml = format!("[input.keyboard]\n{line}\n");
+            let mut config = config(&toml);
+            let before = config.keyboard_layout.clone();
+            assert_eq!(config.use_system_keyboard(&system), None, "{line}");
+            assert_eq!(config.keyboard_layout, before, "{line}");
+        }
+        assert_eq!(
+            config("[input.keyboard]\noptions = \"caps:escape\"\n")
+                .keyboard_layout
+                .layout,
+            "us"
+        );
+    }
+
+    #[test]
+    fn a_keyboard_key_set_empty_counts_as_set() {
+        let config = adopted("[input.keyboard]\noptions = \"\"\n", &system("de", ""));
+        assert!(!config.keyboard_layout_unset);
+        assert_eq!(config.keyboard_layout.layout, "us");
+    }
+
+    #[test]
+    fn the_other_keys_of_the_section_do_not_count() {
+        let config = adopted(
+            "[input.keyboard]\nrepeat_rate = 30\nremember_layout_per_window = true\n",
+            &system("de", ""),
+        );
+        assert_eq!(config.keyboard_layout.layout, "de");
+    }
+
+    #[test]
+    fn with_no_keyboard_key_and_no_system_layout_the_layout_is_us() {
+        let config = config("");
+        assert!(config.keyboard_layout_unset);
+        assert_eq!(
+            config.keyboard_layout,
+            KeyboardLayout {
+                layout: "us".into(),
+                variant: String::new(),
+                options: None,
+                model: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn system_options_with_no_layout_give_us_with_no_options() {
+        let config = adopted("", &system("", "caps:escape"));
+        assert_eq!(config.keyboard_layout.layout, "us");
+        assert_eq!(config.keyboard_layout.options, None);
+    }
+
+    #[test]
+    fn an_alt_shift_switch_becomes_a_tap_and_the_rest_reaches_xkb() {
+        let mut config = config("");
+        let result =
+            config.use_system_keyboard(&system("us,ru", "grp:alt_shift_toggle,caps:escape"));
+
+        assert_eq!(
+            config.keyboard_layout.options.as_deref(),
+            Some("caps:escape")
+        );
+        assert_eq!(config.tap_lookup(&chord(false, true, true)), Some(&NEXT));
+        assert_eq!(
+            result,
+            Some(SystemKeyboard {
+                taps: vec![("grp:alt_shift_toggle".into(), "alt+shift".into())],
+                chords_in_keybindings: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_and_ctrl_alt_switches_become_taps() {
+        for (option, pair) in [
+            ("grp:lctrl_lshift_toggle", chord(true, false, true)),
+            ("grp:rctrl_ralt_toggle", chord(true, true, false)),
+        ] {
+            let config = adopted("", &system("us,ru", option));
+            assert_eq!(config.tap_lookup(&pair), Some(&NEXT), "{option}");
+            assert_eq!(
+                config.keyboard_layout.options.as_deref(),
+                Some(""),
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_that_take_no_key_of_a_held_pair_pass_through() {
+        let options =
+            "caps:ctrl_shifted_capslock,grp:win_space_toggle,grp:shifts_toggle,grp:caps_toggle";
+        let config = adopted("", &system("us,ru", options));
+        assert_eq!(config.keyboard_layout.options.as_deref(), Some(options));
+        assert_eq!(config.iter_tap_bindings().count(), 0);
+    }
+
+    #[test]
+    fn with_one_layout_a_pair_switch_is_dropped_and_no_tap_added() {
+        let config = adopted("", &system("us", "grp:alt_shift_toggle,caps:escape"));
+        assert_eq!(
+            config.keyboard_layout.options.as_deref(),
+            Some("caps:escape")
+        );
+        assert_eq!(config.iter_tap_bindings().count(), 0);
+    }
+
+    #[test]
+    fn a_chord_unbound_with_none_gets_no_tap_and_no_option() {
+        let mut config = config("[keybindings]\n\"alt+shift\" = \"none\"\n");
+        let result = config.use_system_keyboard(&system("us,ru", "grp:alt_shift_toggle"));
+
+        assert_eq!(config.tap_lookup(&chord(false, true, true)), None);
+        assert_eq!(config.keyboard_layout.options.as_deref(), Some(""));
+        assert_eq!(
+            result.unwrap().chords_in_keybindings,
+            [("grp:alt_shift_toggle".into(), "alt+shift".into())]
+        );
+    }
+
+    #[test]
+    fn a_chord_the_user_binds_through_mod_keeps_the_users_action() {
+        let config = adopted(
+            "mod_key = \"alt\"\n[keybindings]\n\"mod+shift\" = \"zoom-in\"\n",
+            &system("us,ru", "grp:alt_shift_toggle"),
+        );
+        assert_eq!(
+            config.tap_lookup(&chord(false, true, true)),
+            Some(&Action::ZoomIn)
+        );
+        assert_eq!(config.keyboard_layout.options.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn two_switches_in_one_list_are_both_handled() {
+        let mut config = config("");
+        let result = config.use_system_keyboard(&system(
+            "us,ru",
+            "grp:alt_shift_toggle,compose:ralt,grp:ctrl_shift_toggle",
+        ));
+
+        assert_eq!(
+            config.keyboard_layout.options.as_deref(),
+            Some("compose:ralt")
+        );
+        assert_eq!(config.tap_lookup(&chord(false, true, true)), Some(&NEXT));
+        assert_eq!(config.tap_lookup(&chord(true, false, true)), Some(&NEXT));
+        assert_eq!(result.unwrap().taps.len(), 2);
+    }
+
+    #[test]
+    fn options_from_the_config_are_not_rewritten() {
+        let mut config =
+            config("[input.keyboard]\nlayout = \"us,ru\"\noptions = \"grp:alt_shift_toggle\"\n");
+        assert_eq!(
+            config.use_system_keyboard(&system("us,ru", "grp:ctrl_shift_toggle")),
+            None
+        );
+        assert_eq!(
+            config.keyboard_layout.options.as_deref(),
+            Some("grp:alt_shift_toggle")
+        );
+        assert_eq!(config.iter_tap_bindings().count(), 0);
+    }
+
+    #[test]
+    fn the_last_option_removed_leaves_an_explicit_empty_string() {
+        let config = adopted("", &system("us,ru", "grp:alt_shift_toggle"));
+        assert_eq!(config.keyboard_layout.options, Some(String::new()));
+    }
+
+    #[test]
+    fn a_failed_layout_keeps_the_old_layout_and_its_taps() {
+        let old = adopted("", &system("us,ru", "grp:alt_shift_toggle"));
+        let mut new = config("[input.keyboard]\nlayout = \"nosuch\"\n");
+
+        new.keep_keyboard_of(&old);
+
+        assert_eq!(new.keyboard_layout, old.keyboard_layout);
+        assert_eq!(new.tap_lookup(&chord(false, true, true)), Some(&NEXT));
+    }
+}

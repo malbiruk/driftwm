@@ -3,6 +3,7 @@ mod display;
 
 mod parse;
 mod parse_helpers;
+mod system_keyboard;
 mod toml;
 mod types;
 
@@ -11,6 +12,7 @@ pub use parse::{
     parse_gesture_trigger, parse_key_combo, parse_mouse_action, parse_mouse_binding,
     parse_tap_combo, parse_touch_config_entry, parse_touch_trigger,
 };
+pub use system_keyboard::{SystemKeyboard, parse_locale1_json};
 pub use toml::{config_path, set_config_path};
 pub use types::*;
 
@@ -357,6 +359,9 @@ pub struct Config {
     pub touch_thresholds: TouchThresholds,
     pub layout_independent: bool,
     pub keyboard_layout: KeyboardLayout,
+    /// None of `[input.keyboard]` layout, variant, options and model is in the
+    /// file, so the system's keyboard layout may stand in for them.
+    pub keyboard_layout_unset: bool,
     /// Restore each window's last-used keyboard layout when it regains focus.
     pub remember_layout_per_window: bool,
     pub autostart: Vec<String>,
@@ -396,6 +401,9 @@ pub struct Config {
     /// fires its action when the chord is pressed and released with no other
     /// key on top. Keyed by the exact modifier set.
     tap_bindings: HashMap<Modifiers, Action>,
+    /// Every tap chord `[keybindings]` names, `"none"` included: a layout
+    /// switch from the system never takes a chord the user spoke for.
+    named_taps: HashSet<Modifiers>,
     pub mouse: ContextBindings<MouseBinding, MouseAction>,
     /// When `true` (default), dragging a window's edge or corner resizes it
     /// via its drawn border and the invisible resize band beyond it. When
@@ -726,12 +734,14 @@ impl Config {
         };
 
         let mut tap_bindings: HashMap<Modifiers, Action> = HashMap::new();
+        let mut named_taps: HashSet<Modifiers> = HashSet::new();
         if let Some(user_bindings) = raw.keybindings {
             for (key_str, action_str) in &in_apply_order(user_bindings) {
                 // A bare modifier chord (no keysym) is a tap-modifier binding.
                 if let Some(tap_result) = parse::parse_tap_combo(key_str, mod_key) {
                     match tap_result {
                         Ok(mods) => {
+                            named_taps.insert(mods.clone());
                             if action_str == "none" {
                                 tap_bindings.remove(&mods);
                             } else {
@@ -1078,14 +1088,14 @@ impl Config {
             ),
         };
 
-        let keyboard_layout = {
-            let k = &raw.input.keyboard;
-            KeyboardLayout {
-                layout: k.layout.clone().unwrap_or_else(|| "us".into()),
-                variant: k.variant.clone().unwrap_or_default(),
-                options: k.options.clone().unwrap_or_default(),
-                model: k.model.clone().unwrap_or_default(),
-            }
+        let k = &raw.input.keyboard;
+        let keyboard_layout_unset =
+            k.layout.is_none() && k.variant.is_none() && k.options.is_none() && k.model.is_none();
+        let keyboard_layout = KeyboardLayout {
+            layout: k.layout.clone().unwrap_or_else(|| "us".into()),
+            variant: k.variant.clone().unwrap_or_default(),
+            options: k.options.clone().filter(|options| !options.is_empty()),
+            model: k.model.clone().unwrap_or_default(),
         };
 
         // A group-switch xkb option bound to a modifier pair (alt+shift,
@@ -1093,7 +1103,9 @@ impl Config {
         // exact chord never registers — a tap binding on it would silently
         // never fire. Flag it instead of letting the user debug the silence.
         for mods in tap_bindings.keys() {
-            if let Some(opt) = tap_option_conflict(mods, &keyboard_layout.options) {
+            if let Some(opt) =
+                tap_option_conflict(mods, keyboard_layout.options.as_deref().unwrap_or_default())
+            {
                 warn_and_collect!(
                     "config: tap binding '{}' will never fire while [input.keyboard] options has \
                      {} (it consumes those modifiers for layout switching) — remove the option \
@@ -1469,6 +1481,7 @@ impl Config {
             touch_thresholds,
             layout_independent: raw.input.keyboard.layout_independent.unwrap_or(true),
             keyboard_layout,
+            keyboard_layout_unset,
             remember_layout_per_window: raw
                 .input
                 .keyboard
@@ -1528,6 +1541,7 @@ impl Config {
             output_configs,
             bindings,
             tap_bindings,
+            named_taps,
             mouse: mouse_bindings,
             resize_on_border,
             decoration_resize_snapped,
