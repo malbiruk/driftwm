@@ -614,9 +614,8 @@ impl DriftWm {
     /// `output`'s scale is automatic, so a new mode brings the scale for it:
     /// the backend does not own its mode, its config entry gives no scale, and
     /// its scale is the one its current mode calls for. A scale a client set
-    /// to that same value counts, as the rule picks it anyway. Ask before a new
-    /// mode is written, since the answer reads the old one.
-    pub fn scale_follows_mode(&self, output: &Output) -> bool {
+    /// to that same value counts, as the rule picks it anyway.
+    fn scale_follows_mode(&self, output: &Output) -> bool {
         let backend_owned = output_state(output).backend_owned_mode;
         !backend_owned
             && self
@@ -628,7 +627,8 @@ impl DriftWm {
     }
 
     /// The scale `output` takes with `mode`, where its scale follows its mode
-    /// and `mode` calls for another one.
+    /// and `mode` calls for another one. Reads the old mode, so callers ask
+    /// before writing the new one.
     fn scale_for_new_mode(&self, output: &Output, mode: Mode) -> Option<Scale> {
         if !self.scale_follows_mode(output) {
             return None;
