@@ -105,7 +105,7 @@ pub fn scale_gap<'a>(outputs: &[OutputRects<'a>]) -> Option<(&'a str, &'a str)> 
         for j in i + 1..outputs.len() {
             let (a, b) = (&outputs[i], &outputs[j]);
             if group[i] != group[j] && a.at_one.touches(&b.at_one) {
-                return Some(if a.now != a.at_one {
+                return Some(if a.at_one.touches(&b.now) {
                     (a.name, b.name)
                 } else {
                     (b.name, a.name)
@@ -257,6 +257,16 @@ mod tests {
         let bridge = rect(0, 960, 4000, 500);
         let outputs = [outputs[0], outputs[1], output("C", bridge, bridge)];
         assert_eq!(scale_gap(&outputs), None);
+    }
+
+    #[test]
+    fn with_both_scales_automatic_the_one_whose_edge_moved_is_named() {
+        // Two 4K panels at 1.5; DP-1 is fixed where HDMI-A-1 ends at scale 1.
+        let outputs = [
+            output("DP-1", rect(3840, 0, 2560, 1440), rect(3840, 0, 3840, 2160)),
+            output("HDMI-A-1", rect(0, 0, 2560, 1440), rect(0, 0, 3840, 2160)),
+        ];
+        assert_eq!(scale_gap(&outputs), Some(("HDMI-A-1", "DP-1")));
     }
 
     #[test]

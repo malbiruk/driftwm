@@ -197,6 +197,26 @@ fn an_automatic_scale_that_cuts_two_outputs_apart_shows_in_the_error_bar() {
 }
 
 #[test]
+fn with_both_scales_automatic_the_message_names_the_output_whose_edge_moved() {
+    // Two 27in 4K panels, both at 1.5: HEADLESS-1's right edge moved away
+    // from HEADLESS-0, whose left edge stayed where it is fixed.
+    let mut f = Fixture::with_config(config(
+        "[[outputs]]\nname = \"HEADLESS-0\"\nposition = [3840, 0]\n\n\
+         [[outputs]]\nname = \"HEADLESS-1\"\nposition = [0, 0]\n",
+    ));
+    f.add_output_sized(0, (3840, 2160), (597, 336));
+    f.add_output_sized(1, (3840, 2160), (597, 336));
+
+    assert_eq!(
+        gap_error(&mut f).as_deref(),
+        Some(
+            "outputs: HEADLESS-1 at scale 1.5 leaves a gap to HEADLESS-0, \
+             the pointer cannot cross. Set scale or position in [[outputs]]"
+        )
+    );
+}
+
+#[test]
 fn a_scale_in_the_config_is_no_gap_to_report_even_the_same_value() {
     let mut f = gap_fixture(
         &POSITIONS_FOR_1.replace("position = [0, 0]\n", "position = [0, 0]\nscale = 1.25\n"),
