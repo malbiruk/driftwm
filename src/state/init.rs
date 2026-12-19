@@ -80,6 +80,23 @@ fn ask_system(config: &driftwm::config::Config) -> Option<driftwm::config::Keybo
     )
 }
 
+/// `layout` as the seat keyboard takes it; a bad keymap for a NUL in a field,
+/// on which xkbcommon's wrapper panics.
+pub(super) fn xkb_config(
+    layout: &driftwm::config::KeyboardLayout,
+) -> Result<XkbConfig<'_>, smithay::input::keyboard::Error> {
+    if layout.contains_nul() {
+        return Err(smithay::input::keyboard::Error::BadKeymap);
+    }
+    Ok(XkbConfig {
+        layout: &layout.layout,
+        variant: &layout.variant,
+        options: layout.options.clone(),
+        model: &layout.model,
+        ..Default::default()
+    })
+}
+
 impl DriftWm {
     pub fn new(
         dh: DisplayHandle,
@@ -256,18 +273,8 @@ impl DriftWm {
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat-0");
         let kb = &config.keyboard_layout;
-        let xkb = XkbConfig {
-            layout: &kb.layout,
-            variant: &kb.variant,
-            options: kb.options.clone(),
-            model: &kb.model,
-            ..Default::default()
-        };
-        let added = if kb.contains_nul() {
-            Err(smithay::input::keyboard::Error::BadKeymap)
-        } else {
-            seat.add_keyboard(xkb, config.repeat_delay, config.repeat_rate)
-        };
+        let added = xkb_config(kb)
+            .and_then(|xkb| seat.add_keyboard(xkb, config.repeat_delay, config.repeat_rate));
         let keyboard = match added {
             Ok(keyboard) => keyboard,
             Err(err) => {

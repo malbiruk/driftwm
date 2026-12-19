@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use inotify::{Event, EventMask, Inotify, WatchMask, Watches};
-use smithay::input::keyboard::XkbConfig;
 
-use super::output::{current_auto_scale, log_auto_scale};
+use super::output::log_auto_scale;
 use super::{DriftWm, ErrorSource, output_state};
 
 impl DriftWm {
@@ -125,21 +124,10 @@ impl DriftWm {
             .is_some();
         self.clear_error(ErrorSource::Keyboard);
         if new_config.keyboard_layout != self.config.keyboard_layout {
-            let kb = &new_config.keyboard_layout;
-            let xkb = XkbConfig {
-                layout: &kb.layout,
-                variant: &kb.variant,
-                options: kb.options.clone(),
-                model: &kb.model,
-                ..Default::default()
-            };
             let keyboard = self.seat.get_keyboard().unwrap();
             let num_lock = keyboard.modifier_state().num_lock;
-            let applied = if kb.contains_nul() {
-                Err(smithay::input::keyboard::Error::BadKeymap)
-            } else {
-                keyboard.set_xkb_config(self, xkb)
-            };
+            let applied = super::init::xkb_config(&new_config.keyboard_layout)
+                .and_then(|xkb| keyboard.set_xkb_config(self, xkb));
             if let Err(err) = applied {
                 tracing::warn!("Config reload: error updating keyboard layout: {err:?}");
                 let message = if from_system {
@@ -454,13 +442,10 @@ impl DriftWm {
             // Missing field is automatic, for the mode in use. Written here,
             // not left to the mode landing, which skips a queued mode that is
             // already in use.
-            let configured = cfg.and_then(|c| c.scale);
-            let want_scale = configured.unwrap_or_else(|| current_auto_scale(&output));
+            let (want_scale, automatic) = self.wanted_scale(&output, output.current_mode());
             let cur_scale = output.current_scale().fractional_scale();
             let new_scale = if !backend_owned && (cur_scale - want_scale).abs() > f64::EPSILON {
-                if configured.is_none()
-                    && let Some(mode) = output.current_mode()
-                {
+                if automatic && let Some(mode) = output.current_mode() {
                     log_auto_scale(&output, mode, want_scale);
                 }
                 Some(smithay::output::Scale::Fractional(want_scale))

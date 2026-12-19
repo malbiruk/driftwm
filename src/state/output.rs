@@ -599,16 +599,25 @@ impl DriftWm {
     /// The scale `output`, just made in `mode`, connects at: its config
     /// entry's, else the one its physical size and `mode` call for.
     pub fn connect_scale(&self, output: &Output, mode: Mode) -> f64 {
-        if let Some(scale) = self
+        let (scale, automatic) = self.wanted_scale(output, Some(mode));
+        if automatic {
+            log_auto_scale(output, mode, scale);
+        }
+        scale
+    }
+
+    /// The scale `output` takes in `mode`: its config entry's, else the one its
+    /// physical size and `mode` call for (1 with no mode), with `true` for the
+    /// latter.
+    pub(super) fn wanted_scale(&self, output: &Output, mode: Option<Mode>) -> (f64, bool) {
+        match self
             .config
             .output_config(&output.name())
             .and_then(|c| c.scale)
         {
-            return scale;
+            Some(scale) => (scale, false),
+            None => (mode.map_or(1.0, |mode| auto_scale(output, mode)), true),
         }
-        let scale = auto_scale(output, mode);
-        log_auto_scale(output, mode, scale);
-        scale
     }
 
     /// `output`'s scale is automatic, so a new mode brings the scale for it:
@@ -977,7 +986,7 @@ fn auto_scale(output: &Output, mode: Mode) -> f64 {
 }
 
 /// [`auto_scale`] in `output`'s current mode, 1 with none.
-pub(super) fn current_auto_scale(output: &Output) -> f64 {
+fn current_auto_scale(output: &Output) -> f64 {
     output
         .current_mode()
         .map_or(1.0, |mode| auto_scale(output, mode))
