@@ -86,25 +86,27 @@ impl Config {
 /// The modifier pair a layout switch option puts the switch on. Exact names
 /// only: these are the options that take a key of a pair that bindings hold.
 fn switch_chord(option: &str) -> Option<Modifiers> {
-    let (ctrl, alt, shift) = match option {
+    let (ctrl, alt, shift, logo) = match option {
         "grp:alt_shift_toggle"
         | "grp:lalt_lshift_toggle"
         | "grp:ralt_rshift_toggle"
-        | "grp:alt_shift_toggle_bidir" => (false, true, true),
+        | "grp:alt_shift_toggle_bidir" => (false, true, true, false),
         "grp:ctrl_shift_toggle"
         | "grp:lctrl_lshift_toggle"
         | "grp:rctrl_rshift_toggle"
-        | "grp:ctrl_shift_toggle_bidir" => (true, false, true),
+        | "grp:ctrl_shift_toggle_bidir" => (true, false, true, false),
         "grp:ctrl_alt_toggle"
         | "grp:lctrl_lalt_toggle"
         | "grp:rctrl_ralt_toggle"
-        | "grp:ctrl_alt_toggle_bidir" => (true, true, false),
+        | "grp:ctrl_alt_toggle_bidir" => (true, true, false, false),
+        "grp:lctrl_lwin_toggle" => (true, false, false, true),
         _ => return None,
     };
     Some(Modifiers {
         ctrl,
         alt,
         shift,
+        logo,
         ..Modifiers::EMPTY
     })
 }
@@ -355,6 +357,30 @@ mod tests {
                 "{option}"
             );
         }
+    }
+
+    #[test]
+    fn a_ctrl_super_switch_becomes_a_tap_and_the_one_that_picks_a_layout_passes_through() {
+        let ctrl_super = Modifiers {
+            ctrl: true,
+            logo: true,
+            ..Modifiers::EMPTY
+        };
+        let mut config = config("");
+        let result = config.use_system_keyboard(&system("us,ru", "grp:lctrl_lwin_toggle"));
+        assert_eq!(config.tap_lookup(&ctrl_super), Some(&NEXT));
+        assert_eq!(config.keyboard_layout.options.as_deref(), Some(""));
+        assert_eq!(
+            result.unwrap().taps,
+            [("grp:lctrl_lwin_toggle".into(), "ctrl+super".into())]
+        );
+
+        let config = adopted("", &system("us,ru", "grp:lctrl_lwin_rctrl_menu"));
+        assert_eq!(config.iter_tap_bindings().count(), 0);
+        assert_eq!(
+            config.keyboard_layout.options.as_deref(),
+            Some("grp:lctrl_lwin_rctrl_menu")
+        );
     }
 
     #[test]

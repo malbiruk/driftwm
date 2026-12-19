@@ -98,10 +98,10 @@
 # # With any of the four set, only the config counts: `options = "caps:escape"`
 # # alone means a US layout.
 # #
-# # A layout switch on Alt+Shift, Ctrl+Shift or Ctrl+Alt from the system's
-# # settings works as a tap of those keys: it switches when the keys are let go
-# # and nothing else was pressed, left and right keys alike, also on the lock
-# # screen. A tap binding of the same keys in [keybindings], "none" included,
+# # A layout switch on Alt+Shift, Ctrl+Shift, Ctrl+Alt or Ctrl+Super from the
+# # system's settings works as a tap of those keys: it switches when the keys
+# # are let go and nothing else was pressed, left and right keys alike, also on
+# # the lock screen. A tap binding of the same keys in [keybindings], "none" included,
 # # takes its place. Set in the config, such an option (grp:alt_shift_toggle,
 # # grp:ctrl_shift_toggle) takes those keys from every binding that holds them,
 # # and a tap binding (see [keybindings]) switches the layout without that.
