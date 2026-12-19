@@ -347,6 +347,39 @@ pub fn parse_mouse_action(s: &str) -> Result<MouseAction, String> {
     }
 }
 
+/// Whether the pointer's dispatch of `trigger` runs `action`; the error says
+/// which triggers it needs. A button presses or drags, a wheel notch steps
+/// once, a scroll moves by how far it scrolled.
+pub fn mouse_action_fits(trigger: &MouseTrigger, action: &MouseAction) -> Result<(), String> {
+    let (button, notch, scroll) = match trigger {
+        MouseTrigger::Button(_) => (true, false, false),
+        MouseTrigger::WheelUp | MouseTrigger::WheelDown => (false, true, false),
+        MouseTrigger::TrackpadScroll | MouseTrigger::WheelScroll => (false, false, true),
+    };
+    let (fits, needs) = match action {
+        MouseAction::MoveWindow
+        | MouseAction::MoveSnappedWindows
+        | MouseAction::ResizeWindow
+        | MouseAction::ResizeWindowSnapped
+        | MouseAction::AdaptivePan(_) => (button, "a button"),
+        MouseAction::CenterNearest | MouseAction::FocusNearest => {
+            (button, "a button, or a direction after it")
+        }
+        MouseAction::PanViewport => (
+            button || scroll,
+            "a button, trackpad-scroll or wheel-scroll",
+        ),
+        MouseAction::Zoom => (scroll, "trackpad-scroll or wheel-scroll"),
+        MouseAction::Action(_) => (button || notch, "a button, wheel-up or wheel-down"),
+    };
+    if fits {
+        return Ok(());
+    }
+    let action = action.to_string();
+    let name = action.split_whitespace().next().unwrap_or_default();
+    Err(format!("{name} needs {needs}"))
+}
+
 /// `parse_direction` for the actions with no diagonal reading.
 fn parse_cardinal(action: &str, s: &str) -> Result<Direction, String> {
     match parse_direction(s)? {

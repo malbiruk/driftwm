@@ -1767,6 +1767,106 @@ fn mouse_none_leaves_the_same_key_in_other_contexts() {
     );
 }
 
+/// `trigger` = `action` in [mouse.anywhere]: the binding as loaded and the
+/// load's warnings.
+fn mouse_binding(trigger: &str, action: &str) -> (Option<MouseAction>, Vec<String>) {
+    let toml = format!("[mouse.anywhere]\n\"{trigger}\" = \"{action}\"\n");
+    let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
+    let bound = config.mouse.anywhere.get(&mouse_key(trigger)).cloned();
+    (bound, warnings)
+}
+
+#[test]
+fn a_mouse_binding_that_does_not_fit_its_trigger_is_refused_with_what_it_needs() {
+    for (trigger, action, needs) in [
+        ("ctrl+wheel-up", "move-window", "move-window needs a button"),
+        (
+            "ctrl+wheel-down",
+            "resize-window-snapped",
+            "resize-window-snapped needs a button",
+        ),
+        (
+            "ctrl+wheel-up",
+            "pan-viewport",
+            "pan-viewport needs a button, trackpad-scroll or wheel-scroll",
+        ),
+        (
+            "ctrl+wheel-down",
+            "zoom",
+            "zoom needs trackpad-scroll or wheel-scroll",
+        ),
+        (
+            "ctrl+wheel-up",
+            "center-nearest",
+            "center-nearest needs a button, or a direction after it",
+        ),
+        (
+            "ctrl+wheel-scroll",
+            "move-snapped-windows",
+            "move-snapped-windows needs a button",
+        ),
+        (
+            "ctrl+trackpad-scroll",
+            "focus-nearest",
+            "focus-nearest needs a button, or a direction after it",
+        ),
+        (
+            "ctrl+wheel-scroll",
+            "adaptive-pan focus 300",
+            "adaptive-pan needs a button",
+        ),
+        (
+            "ctrl+trackpad-scroll",
+            "zoom-in",
+            "zoom-in needs a button, wheel-up or wheel-down",
+        ),
+        (
+            "ctrl+wheel-scroll",
+            "exec foo --bar",
+            "exec needs a button, wheel-up or wheel-down",
+        ),
+        (
+            "ctrl+middle",
+            "zoom",
+            "zoom needs trackpad-scroll or wheel-scroll",
+        ),
+    ] {
+        let (bound, warnings) = mouse_binding(trigger, action);
+        assert_eq!(bound, None, "{trigger} = {action}");
+        assert_eq!(
+            warnings,
+            [format!(
+                "config: invalid mouse binding '{trigger}' = '{action}': {needs}"
+            )],
+            "{trigger} = {action}"
+        );
+    }
+}
+
+#[test]
+fn a_mouse_binding_that_fits_its_trigger_loads_with_no_warning() {
+    for (trigger, action) in [
+        ("ctrl+left", "move-window"),
+        ("ctrl+right", "resize-window"),
+        ("ctrl+back", "pan-viewport"),
+        ("ctrl+forward", "center-nearest"),
+        ("ctrl+middle", "adaptive-pan center 400"),
+        ("ctrl+middle", "close-window"),
+        ("ctrl+wheel-up", "zoom-in"),
+        ("ctrl+wheel-down", "center-nearest up"),
+        ("ctrl+wheel-scroll", "pan-viewport"),
+        ("ctrl+trackpad-scroll", "zoom"),
+    ] {
+        let (bound, warnings) = mouse_binding(trigger, action);
+        assert!(warnings.is_empty(), "{trigger} = {action}: {warnings:?}");
+        assert_eq!(
+            bound,
+            Some(parse_mouse_action(action).unwrap()),
+            "{trigger} = {action}"
+        );
+    }
+}
+
 #[test]
 fn key_unparsable_action_warns_with_exact_text() {
     let toml_str = r#"

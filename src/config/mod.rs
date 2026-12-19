@@ -8,9 +8,9 @@ mod toml;
 mod types;
 
 pub use parse::{
-    ACTION_NAMES, parse_action, parse_direction, parse_gesture_binding, parse_gesture_config_entry,
-    parse_gesture_trigger, parse_key_combo, parse_mouse_action, parse_mouse_binding,
-    parse_tap_combo, parse_touch_config_entry, parse_touch_trigger,
+    ACTION_NAMES, mouse_action_fits, parse_action, parse_direction, parse_gesture_binding,
+    parse_gesture_config_entry, parse_gesture_trigger, parse_key_combo, parse_mouse_action,
+    parse_mouse_binding, parse_tap_combo, parse_touch_config_entry, parse_touch_trigger,
 };
 pub use system_keyboard::{LOCALE1_PROPERTIES, SystemKeyboard, parse_locale1_json};
 pub use toml::{config_path, set_config_path};
@@ -822,14 +822,7 @@ impl Config {
             |binding, key, action| {
                 parse_mouse_action(action)
                     .and_then(|parsed| {
-                        if matches!(parsed, MouseAction::AdaptivePan(_))
-                            && !matches!(binding.trigger, MouseTrigger::Button(_))
-                        {
-                            return Err("adaptive-pan requires a button trigger \
-                                        (needs a drag to time)"
-                                .to_string());
-                        }
-                        Ok(parsed)
+                        mouse_action_fits(&binding.trigger, &parsed).map(|()| parsed)
                     })
                     .map_err(|e| format!("config: invalid mouse binding '{key}' = '{action}': {e}"))
             },

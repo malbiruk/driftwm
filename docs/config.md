@@ -1009,13 +1009,13 @@ Mouse actions:
 - `resize-window` — drag-resize the window
 - `resize-window-snapped` — drag-resize, carrying the snap cluster
 - `pan-viewport` — drag or scroll to pan the camera
-- `zoom` — drag or scroll to zoom
+- `zoom` — scroll to zoom
 - `center-nearest` — park the nearest window in the drag's pan sense (drag right looks left)
 - `focus-nearest` — focus-nearest in the drag's pan sense
 - `adaptive-pan center <ms>` — adaptive pan: center nearest if drag <ms, else pan
 - `adaptive-pan focus <ms>` — adaptive pan: focus nearest if drag <ms, else pan
 
-Button and wheel-up / wheel-down triggers also take any [keybindings] action. adaptive-pan takes a button trigger only.
+Button and wheel-up / wheel-down triggers also take any [keybindings] action, the only kind wheel-up / wheel-down take. A button takes every mouse action above but zoom; trackpad-scroll and wheel-scroll take only pan-viewport and zoom. A binding that does not fit its trigger is an error.
 
 ## `[mouse.on-window]`
 

@@ -434,7 +434,7 @@ fn adaptive_pan_takes_a_button_trigger_and_no_scroll_trigger() {
         let toml = format!("[mouse.anywhere]\n\"ctrl+{trigger}\" = \"adaptive-pan center 400\"\n");
         let (_, warnings) = Config::from_toml_collect(&toml).unwrap();
         assert!(
-            matches!(warnings.as_slice(), [w] if w.contains("adaptive-pan requires a button trigger")),
+            matches!(warnings.as_slice(), [w] if w.contains("adaptive-pan needs a button")),
             "{trigger}: {warnings:?}"
         );
     }
