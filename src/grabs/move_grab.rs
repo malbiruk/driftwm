@@ -501,40 +501,36 @@ impl MoveGrab {
             (os.camera, os.zoom)
         };
         let screen_pos = canvas_to_screen(CanvasPos(location), camera, zoom).0;
-        let output_size = Some(output_logical_size(&self.output));
+        let size = output_logical_size(&self.output);
 
-        if let Some(size) = output_size {
-            let cfg = &data.config;
-            let velocity = edge_pan_velocity(
+        let cfg = &data.config;
+        let velocity = edge_pan_velocity(
+            screen_pos,
+            Rectangle::from_size(size.to_f64()),
+            cfg.edge_zone,
+            cfg.edge_pan_min,
+            cfg.edge_pan_max,
+        );
+
+        let effective_velocity = if let Some(edge) = self.inhibited_edge {
+            if Self::should_clear_inhibition(
+                edge,
                 screen_pos,
-                Rectangle::from_size(size.to_f64()),
+                size.w as f64,
+                size.h as f64,
                 cfg.edge_zone,
-                cfg.edge_pan_min,
-                cfg.edge_pan_max,
-            );
-
-            let effective_velocity = if let Some(edge) = self.inhibited_edge {
-                if Self::should_clear_inhibition(
-                    edge,
-                    screen_pos,
-                    size.w as f64,
-                    size.h as f64,
-                    cfg.edge_zone,
-                ) {
-                    self.inhibited_edge = None;
-                    velocity
-                } else {
-                    Self::suppress_inhibited_edge(edge, velocity)
-                }
-            } else {
+            ) {
+                self.inhibited_edge = None;
                 velocity
-            };
-
-            data.update_edge_pan_request(&self.output, effective_velocity, screen_pos);
-            effective_velocity.is_some_and(|v| v.x != 0.0 || v.y != 0.0)
+            } else {
+                Self::suppress_inhibited_edge(edge, velocity)
+            }
         } else {
-            false
-        }
+            velocity
+        };
+
+        data.update_edge_pan_request(&self.output, effective_velocity, screen_pos);
+        effective_velocity.is_some_and(|v| v.x != 0.0 || v.y != 0.0)
     }
 }
 

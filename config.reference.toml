@@ -215,7 +215,7 @@
 # "4" = [-1750, -1750]
 
 [navigation.edge_pan]
-# # A window held in the zone follows the pointer and does not snap. It snaps
+# # A window dragged into the zone does not snap while the view pans. It snaps
 # # again once it is out of the zone.
 
 # zone = 100.0                # activation zone width (px from viewport edge)

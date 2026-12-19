@@ -418,7 +418,7 @@ Named canvas points (Y-up) for go-to-bookmark, set-bookmark, move-to-bookmark an
 
 ## `[navigation.edge_pan]`
 
-A window held in the zone follows the pointer and does not snap. It snaps again once it is out of the zone.
+A window dragged into the zone does not snap while the view pans. It snaps again once it is out of the zone.
 
 ### `zone`
 
