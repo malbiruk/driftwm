@@ -96,6 +96,17 @@ fn a_request_sending_back_the_scale_a_head_has_leaves_it_following_the_mode() {
 }
 
 #[test]
+fn a_request_sending_back_a_scale_that_is_no_multiple_of_1_256_leaves_it_as_configured() {
+    let mut f = Fixture::with_config(config("[[outputs]]\nname = \"HEADLESS-0\"\nscale = 1.33\n"));
+    let output = f.add_output_sized(0, NATIVE, PANEL_MM);
+
+    // 1.33 is no multiple of 1/256: the head told its tool 1.328125.
+    set_scale(&mut f, "HEADLESS-0", 1.328125);
+
+    assert_eq!(scale_of(&output), 1.33);
+}
+
+#[test]
 fn a_configured_scale_stays_through_a_new_mode_even_where_it_matches_the_automatic_one() {
     let mut f = Fixture::with_config(config("[[outputs]]\nname = \"HEADLESS-0\"\nscale = 1.75\n"));
     let output = f.add_output_sized(0, NATIVE, PANEL_MM);

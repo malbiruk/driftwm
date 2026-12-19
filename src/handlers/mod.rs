@@ -1272,10 +1272,13 @@ impl OutputManagementHandler for DriftWm {
             let new_transform = cfg.transform;
             // Tools send every head's scale back on every apply, so only a
             // different one is set: a head turned back on in another mode takes
-            // the automatic scale for that mode, which an echo would undo.
+            // the automatic scale for that mode, which an echo would undo. The
+            // echo is what `wl_fixed` made of the current scale, so that is
+            // what it is compared with.
+            let sent_scale = (output.current_scale().fractional_scale() * 256.0).trunc() / 256.0;
             let new_scale = cfg
                 .scale
-                .filter(|&scale| scale != output.current_scale().fractional_scale())
+                .filter(|&scale| scale != sent_scale)
                 .map(smithay::output::Scale::Fractional);
             let new_position = cfg.position.map(|(x, y)| (x, y).into());
 
