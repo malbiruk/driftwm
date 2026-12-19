@@ -68,10 +68,9 @@ fn assert_offset(actual: (f64, f64), expected: (f64, f64), when: &str) {
     );
 }
 
-/// Hold `held` in the right edge zone for ninety ticks, sending a real motion
-/// within the zone every few of them. `move_to` puts the pointer or finger at
-/// a screen x on [`ROW`]. Returns the offset the window keeps from the pointer
-/// and the pointer's last x.
+/// Hold `held` in the right edge zone for 90 ticks with periodic motions inside
+/// it. `move_to` puts the pointer or finger at a screen x on [`ROW`]. Returns
+/// the window's offset from the pointer and the pointer's last x.
 fn hold_in_the_zone(
     f: &mut Fixture,
     held: &StageWindow,
@@ -118,7 +117,7 @@ fn drag_stand_in(f: &mut Fixture, at: (i32, i32), output: Output) -> (SuspendedI
     (sid, stand_in)
 }
 
-/// A second stand-in for a drag to snap to.
+/// A stand-in for the drag to snap to.
 fn add_target(f: &mut Fixture, at: (i32, i32)) -> SuspendedId {
     f.state()
         .insert_suspended_for_test(2, at, Size::from((301, 301)), "t", "T")

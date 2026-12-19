@@ -451,10 +451,9 @@ impl MoveGrab {
         // its own cluster.
         let members = self.resolved_members(data);
         let snapped = if edge_panning {
-            // The pan slides other windows past the held one, so a snap would
-            // catch it on each in turn and tear it from under the pointer.
-            // Dropping the state lets the first motion out of the zone snap at
-            // once, with no stale hold or cooldown.
+            // Windows slide past the held one while the view pans; a snap would
+            // tear it from under the pointer. Reset so snapping resumes cleanly
+            // on leaving the zone.
             self.snap = SnapState::default();
             natural
         } else if data.config.snap_enabled {
