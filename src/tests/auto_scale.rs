@@ -107,6 +107,32 @@ fn a_request_sending_back_a_scale_that_is_no_multiple_of_1_256_leaves_it_as_conf
 }
 
 #[test]
+fn a_reload_that_adds_a_scale_ends_the_following_and_one_that_drops_it_starts_it_again() {
+    let mut f = Fixture::new();
+    let output = f.add_output_sized(0, NATIVE, PANEL_MM);
+    let reload = |f: &mut Fixture, toml: &str| {
+        f.state().reload_config_from_contents(toml);
+        f.state().pending_mode_changes.clear();
+    };
+
+    // The same value the rule gives, so only the config can hold it.
+    reload(&mut f, "[[outputs]]\nname = \"HEADLESS-0\"\nscale = 1.75\n");
+    f.state().mode_landed(&output, lower());
+    assert_eq!(scale_of(&output), 1.75);
+
+    reload(&mut f, "");
+    assert_eq!(scale_of(&output), 1.25, "the scale for the mode in use");
+    f.state().mode_landed(
+        &output,
+        Mode {
+            size: (i32::from(NATIVE.0), i32::from(NATIVE.1)).into(),
+            refresh: 60_000,
+        },
+    );
+    assert_eq!(scale_of(&output), 1.75);
+}
+
+#[test]
 fn a_configured_scale_stays_through_a_new_mode_even_where_it_matches_the_automatic_one() {
     let mut f = Fixture::with_config(config("[[outputs]]\nname = \"HEADLESS-0\"\nscale = 1.75\n"));
     let output = f.add_output_sized(0, NATIVE, PANEL_MM);
@@ -182,8 +208,14 @@ fn a_scale_in_the_config_is_no_gap_to_report_even_the_same_value() {
 #[test]
 fn a_gap_that_is_there_at_scale_1_too_is_not_reported() {
     let mut f = gap_fixture(&POSITIONS_FOR_1.replace("[1920, 0]", "[2100, 0]"));
-
     assert_eq!(gap_error(&mut f), None);
+
+    // The same outputs, touching at scale 1: the check does report there.
+    f.state().reload_config_from_contents(POSITIONS_FOR_1);
+    assert!(gap_error(&mut f).is_some());
+
+    // Only the udev render loop drains the queued mode pick.
+    f.state().pending_mode_changes.clear();
 }
 
 #[test]
@@ -237,6 +269,18 @@ fn turning_the_second_output_off_clears_the_message_and_on_brings_it_back() {
 
     set_enabled(&mut f, "HEADLESS-1", true);
     assert!(gap_error(&mut f).is_some());
+}
+
+#[test]
+fn unplugging_the_second_output_clears_the_message() {
+    let mut f = Fixture::with_config(config(POSITIONS_FOR_1));
+    f.add_output_sized(0, ONE_PANEL_1_25, PANEL_MM);
+    let right = f.add_output(1, (1920, 1080));
+    assert!(gap_error(&mut f).is_some());
+
+    f.remove_output(&right);
+
+    assert_eq!(gap_error(&mut f), None);
 }
 
 #[test]

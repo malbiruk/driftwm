@@ -3,6 +3,7 @@
 //! from the system becomes.
 
 use smithay::input::keyboard::xkb;
+use smithay::utils::SERIAL_COUNTER;
 
 use driftwm::config::KeyboardLayout;
 
@@ -10,7 +11,7 @@ use super::client::{ClientId, KeyboardEvent};
 use super::input_backend::{key_press, key_release};
 use super::session_lock::confirm_lock;
 use super::virtual_keyboard::compile_keymap;
-use super::{Fixture, config, map_window};
+use super::{Fixture, config, map_window, window_by_app_id};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
 use crate::state::{ErrorSource, capture_spawns, take_captured_spawns};
@@ -223,6 +224,108 @@ fn a_reload_that_adds_an_invalid_layout_keeps_the_systems_layout_and_its_tap() {
 
     assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
     assert_eq!(f.state().config.keyboard_layout.layout, "us,ru");
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+}
+
+/// What a client is sent for `layout` with `options`.
+fn keymap_text_with(layout: &str, options: &str) -> String {
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    xkb::Keymap::new_from_names(
+        &context,
+        "",
+        "",
+        layout,
+        "",
+        Some(options.to_owned()),
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )
+    .expect("compile a keymap")
+    .get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
+}
+
+fn focus(f: &mut Fixture, app_id: &str) {
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .raise_and_focus(&window, SERIAL_COUNTER.next_serial());
+}
+
+#[test]
+fn other_system_options_reach_the_keymap_and_a_pair_switch_does_not() {
+    let mut f = Fixture::with_system_keyboard(
+        config(""),
+        system((
+            "us,ru",
+            "grp:win_space_toggle,grp:alt_shift_toggle,caps:escape",
+        )),
+    );
+    let id = f.add_client();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        keymaps(&mut f, id),
+        [keymap_text_with(
+            "us,ru",
+            "grp:win_space_toggle,caps:escape"
+        )]
+    );
+}
+
+#[test]
+fn a_reload_that_names_the_systems_chord_takes_its_tap_away_and_one_that_drops_it_brings_it_back() {
+    for binding in [
+        "\"alt+shift\" = \"pan-viewport left\"",
+        "\"alt+shift\" = \"none\"",
+    ] {
+        let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
+
+        reload(&mut f, &format!("[keybindings]\n{binding}\n"));
+        tap_alt_shift(&mut f);
+        assert_eq!(active_layout(&mut f), 0, "{binding}");
+
+        reload(&mut f, "");
+        tap_alt_shift(&mut f);
+        assert_eq!(active_layout(&mut f), 1, "{binding}");
+    }
+}
+
+#[test]
+fn a_window_keeps_the_layout_a_tap_gave_it() {
+    let (mut f, id) = focused(
+        "[input.keyboard]\nremember_layout_per_window = true\n",
+        SWITCHES_ON_ALT_SHIFT,
+    );
+    map_window(&mut f, id, "other", (400, 300));
+    focus(&mut f, "term");
+
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+
+    focus(&mut f, "other");
+    assert_eq!(active_layout(&mut f), 0, "the other window never switched");
+
+    focus(&mut f, "term");
+    assert_eq!(active_layout(&mut f), 1);
+}
+
+#[test]
+fn a_chord_held_into_the_lock_does_not_switch_and_the_tap_works_again_after_the_unlock() {
+    let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
+    f.skip_baseline_check();
+    let output = f.state().space.outputs().next().unwrap().clone();
+    let locker = f.add_client();
+
+    key_press(&mut f, KEY_LEFTALT);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    confirm_lock(&mut f, locker, &output);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTALT);
+    assert_eq!(active_layout(&mut f), 0);
+
+    f.client(locker).unlock_session();
+    f.double_roundtrip(locker);
     tap_alt_shift(&mut f);
     assert_eq!(active_layout(&mut f), 1);
 }
