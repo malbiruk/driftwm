@@ -96,9 +96,7 @@ impl Config {
     }
 
     /// Takes the keyboard layout of `old`, for a reload whose layout xkb
-    /// rejected. The taps are this config's own, and those the system's layout
-    /// brought to `old` on a chord this config does not name: a tap from the
-    /// system belongs to the layout it came with.
+    /// rejected, with the system taps that came with it.
     pub fn keep_keyboard_of(&mut self, old: &Config) {
         self.keyboard_layout = old.keyboard_layout.clone();
         self.drop_system_taps();
