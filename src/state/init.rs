@@ -56,25 +56,22 @@ use super::{
     TapTracker, client_is_unrestricted,
 };
 
-/// The four properties in the order `parse_locale1_json` reads them.
-const LOCALE1_ARGS: &[&str] = &[
-    "--system",
-    "--json=short",
-    "get-property",
-    "org.freedesktop.locale1",
-    "/org/freedesktop/locale1",
-    "org.freedesktop.locale1",
-    "X11Layout",
-    "X11Model",
-    "X11Variant",
-    "X11Options",
-];
-
 /// Asks systemd-localed for the keyboard layout. Private to start-up: it blocks
 /// for up to two seconds, and must run before SIGCHLD is ignored, after which
 /// the child could not be waited on.
 fn ask_system() -> Option<driftwm::config::KeyboardLayout> {
-    super::system_keyboard::query("busctl", LOCALE1_ARGS, std::time::Duration::from_secs(2))
+    let args = [
+        "--system",
+        "--json=short",
+        "get-property",
+        "org.freedesktop.locale1",
+        "/org/freedesktop/locale1",
+        "org.freedesktop.locale1",
+    ]
+    .into_iter()
+    .chain(driftwm::config::LOCALE1_PROPERTIES)
+    .collect::<Vec<_>>();
+    super::system_keyboard::query("busctl", &args, std::time::Duration::from_secs(2))
 }
 
 impl DriftWm {

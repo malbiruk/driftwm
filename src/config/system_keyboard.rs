@@ -103,10 +103,13 @@ struct Property {
     data: String,
 }
 
+/// The systemd-localed properties `parse_locale1_json` reads, in the order of
+/// its input lines.
+pub const LOCALE1_PROPERTIES: [&str; 4] = ["X11Layout", "X11Model", "X11Variant", "X11Options"];
+
 /// The keyboard layout in `busctl --json=short get-property` output for
-/// systemd-localed's X11Layout, X11Model, X11Variant and X11Options, asked in
-/// that order: four lines of `{"type":"s","data":...}`. `None` for anything
-/// else, and for a NUL in a value, which no xkb name holds.
+/// [`LOCALE1_PROPERTIES`]: four lines of `{"type":"s","data":...}`. `None` for
+/// anything else, and for a NUL in a value, which no xkb name holds.
 pub fn parse_locale1_json(stdout: &str) -> Option<KeyboardLayout> {
     let values = stdout
         .lines()
