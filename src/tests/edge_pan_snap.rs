@@ -294,7 +294,6 @@ fn a_snap_is_let_go_by_the_motion_that_enters_the_edge_zone() {
 #[test]
 fn the_first_motion_out_of_the_edge_zone_snaps_at_once() {
     let mut f = Fixture::with_config(config(PINNED));
-    f.skip_baseline_check();
     let out = f.add_output(1, (1920, 1080));
     place_at_origin(&mut f);
     let (sid, held) = drag_stand_in(&mut f, (1000, 300), out);
@@ -357,9 +356,9 @@ fn a_snap_held_before_the_edge_zone_does_not_block_the_snap_after_it() {
 
 #[test]
 fn a_drag_with_the_edge_pan_turned_off_snaps_in_the_zone() {
-    let mut f = Fixture::with_config(config(
-        "[navigation.edge_pan]\nspeed_min = 0.0\nspeed_max = 0.0\n",
-    ));
+    let mut f = Fixture::with_config(config(&format!(
+        "{PINNED}speed_min = 0.0\nspeed_max = 0.0\n"
+    )));
     let out = f.add_output(1, (1920, 1080));
     place_at_origin(&mut f);
     let snapped_x = 1740.0;
