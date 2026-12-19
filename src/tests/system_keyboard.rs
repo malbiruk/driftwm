@@ -8,15 +8,17 @@ use driftwm::config::KeyboardLayout;
 
 use super::client::{ClientId, KeyboardEvent};
 use super::input_backend::{key_press, key_release};
+use super::session_lock::confirm_lock;
 use super::virtual_keyboard::compile_keymap;
 use super::{Fixture, config, map_window};
 use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
-use crate::state::ErrorSource;
+use crate::state::{ErrorSource, capture_spawns, take_captured_spawns};
 
 /// evdev codes, the space `key_press` reports in.
 const KEY_LEFTALT: u32 = 56;
 const KEY_LEFTSHIFT: u32 = 42;
+const KEY_LEFTCTRL: u32 = 29;
 const KEY_TAB: u32 = 15;
 
 const SWITCHES_ON_ALT_SHIFT: (&str, &str) = ("us,ru", "grp:alt_shift_toggle");
@@ -70,6 +72,19 @@ fn tap_alt_shift(f: &mut Fixture) {
     key_release(f, KEY_LEFTALT);
 }
 
+/// `focused`, then locked by a second client whose lock surface holds the
+/// keyboard.
+fn locked(toml: &str, layout: (&str, &str)) -> Fixture {
+    let (mut f, _) = focused(toml, layout);
+    f.skip_baseline_check();
+    let output = f.state().space.outputs().next().unwrap().clone();
+    let locker = f.add_client();
+    f.client(locker).lock_session();
+    f.roundtrip(locker);
+    confirm_lock(&mut f, locker, &output);
+    f
+}
+
 /// Reloads `toml`, then drops the mode change the reload queues for the
 /// headless output, which nothing here applies and the leak check counts.
 fn reload(f: &mut Fixture, toml: &str) {
@@ -113,6 +128,33 @@ fn a_tap_of_alt_shift_moves_one_layout_on_and_alt_shift_tab_still_cycles() {
         1,
         "the chord with tab switched nothing"
     );
+}
+
+#[test]
+fn a_tap_of_alt_shift_switches_the_layout_on_the_lock_screen() {
+    let mut f = locked("", SWITCHES_ON_ALT_SHIFT);
+
+    tap_alt_shift(&mut f);
+
+    assert_eq!(active_layout(&mut f), 1);
+}
+
+#[test]
+fn on_the_lock_screen_a_tap_bound_to_anything_else_does_nothing() {
+    let _capture = capture_spawns();
+    let mut f = locked(
+        "[keybindings]\n\"ctrl+shift\" = \"spawn-locked echo tap\"\n",
+        SWITCHES_ON_ALT_SHIFT,
+    );
+
+    key_press(&mut f, KEY_LEFTCTRL);
+    key_press(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTSHIFT);
+    key_release(&mut f, KEY_LEFTCTRL);
+    tap_alt_shift(&mut f);
+
+    assert_eq!(take_captured_spawns(), Vec::<String>::new());
+    assert_eq!(active_layout(&mut f), 1, "taps are seen while locked");
 }
 
 #[test]

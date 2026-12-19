@@ -1,4 +1,5 @@
-//! `spawn-locked` is the one binding that runs while the screen is locked; every
+//! `spawn-locked` is the one key binding that runs while the screen is locked
+//! (a tap bound to `switch-layout` runs too, see `system_keyboard`); every
 //! other key still belongs to the lock surface's password field.
 
 use std::time::Duration;

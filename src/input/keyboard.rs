@@ -64,8 +64,9 @@ impl DriftWm {
         let seat = self.seat.clone();
         driftwm::protocols::virtual_keyboard::restore_seat_keymap(self, &seat);
 
-        // While locked only the VT switch and `spawn-locked` bindings are acted
-        // on; every other key, bound or not, belongs to the lock surface.
+        // While locked only the VT switch, `spawn-locked` bindings and a tap
+        // bound to `switch-layout` are acted on; every other key, bound or not,
+        // belongs to the lock surface.
         if self.session_lock.is_locked() {
             let keyboard = self.seat.get_keyboard().unwrap();
             keyboard.input::<(), _>(
@@ -75,6 +76,18 @@ impl DriftWm {
                 serial,
                 time,
                 |state, modifiers, handle| {
+                    // A password may need another layout than the one the
+                    // lock found.
+                    let mods = Modifiers::from_state(modifiers);
+                    if let Some(peak) = state.tap.update(
+                        key_state,
+                        is_modifier_keysym(handle.modified_sym().raw()),
+                        &mods,
+                    ) && let Some(action @ Action::SwitchLayout(_)) =
+                        state.config.tap_lookup(&peak)
+                    {
+                        state.pending_tap_action = Some(action.clone());
+                    }
                     if key_state == KeyState::Released {
                         // The press was swallowed, so the lock surface must not
                         // see a release without it.
@@ -108,6 +121,10 @@ impl DriftWm {
                     FilterResult::Forward
                 },
             );
+            // Only a layout switch is ever queued above.
+            if let Some(tap_action) = self.pending_tap_action.take() {
+                self.execute_action(&tap_action);
+            }
             return;
         }
 
