@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::client::{ClientId, KeyboardEvent};
 use super::input_backend::{key_press, key_release};
+use super::lock_modifiers::{LOCK, last_modifiers};
 use super::session_lock::confirm_lock;
 use super::{Fixture, config, map_window};
 use crate::ipc::dispatch;
@@ -20,8 +21,6 @@ const KEY_LEFTALT: u32 = 56;
 const KEY_LEFTSHIFT: u32 = 42;
 const KEY_CAPSLOCK: u32 = 58;
 const KEY_RIGHTALT: u32 = 100;
-const LOCK: u32 = 1 << 1;
-const MOD2: u32 = 1 << 4;
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_MUTE: u32 = 113;
 const KEY_VOLUMEDOWN: u32 = 114;
@@ -350,20 +349,9 @@ fn a_switch_layout_binding_on_a_latin_key_runs_under_a_non_latin_layout_on_the_l
     assert_eq!(active_layout(&mut l.f), 1);
 }
 
-/// `(mods_depressed, mods_locked)` of the last modifiers event the client heard.
-fn last_modifiers(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
-    f.roundtrip(id);
-    f.client(id)
-        .keyboard_events()
-        .iter()
-        .rev()
-        .find_map(|e| match e {
-            KeyboardEvent::Modifiers {
-                mods_depressed,
-                mods_locked,
-            } => Some((*mods_depressed, *mods_locked)),
-            _ => None,
-        })
+/// The last modifiers the locker heard as `(depressed, locked & LOCK)`.
+fn depressed_and_lock(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
+    last_modifiers(f, id).map(|(depressed, locked)| (depressed, locked & LOCK))
 }
 
 #[test]
@@ -373,10 +361,37 @@ fn a_caps_lock_key_bound_to_switch_layout_keeps_the_lock_surface_on_the_lock_sta
     ));
 
     tap(&mut l.f, KEY_CAPSLOCK);
-    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, LOCK | MOD2)));
+    assert_eq!(active_layout(&mut l.f), 1);
+    assert_eq!(depressed_and_lock(&mut l.f, l.locker), Some((0, LOCK)));
 
     tap(&mut l.f, KEY_CAPSLOCK);
-    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, MOD2)));
+    assert_eq!(active_layout(&mut l.f), 0);
+    assert_eq!(depressed_and_lock(&mut l.f, l.locker), Some((0, 0)));
+    assert_eq!(keys(&mut l.f, l.locker), []);
+}
+
+#[test]
+fn a_switch_that_changes_nothing_still_tells_the_lock_surface_of_the_caps_toggle() {
+    let mut l = locked(&format!(
+        "{TWO_LAYOUTS}[keybindings]\n\"Caps_Lock\" = \"switch-layout 0\"\n"
+    ));
+
+    tap(&mut l.f, KEY_CAPSLOCK);
+
+    assert_eq!(active_layout(&mut l.f), 0);
+    assert_eq!(depressed_and_lock(&mut l.f, l.locker), Some((0, LOCK)));
+    assert_eq!(keys(&mut l.f, l.locker), []);
+}
+
+#[test]
+fn a_caps_lock_key_bound_to_spawn_locked_tells_the_lock_surface_of_the_toggle() {
+    let mut l = locked("[keybindings]\n\"Caps_Lock\" = \"spawn-locked echo caps\"\n");
+
+    tap(&mut l.f, KEY_CAPSLOCK);
+
+    assert_eq!(take_captured_spawns(), ["echo caps"]);
+    assert_eq!(depressed_and_lock(&mut l.f, l.locker), Some((0, LOCK)));
+    assert_eq!(keys(&mut l.f, l.locker), []);
 }
 
 #[test]
@@ -388,7 +403,7 @@ fn a_modifier_key_bound_to_switch_layout_leaves_nothing_held_on_the_lock_surface
     tap(&mut l.f, KEY_RIGHTALT);
 
     assert_eq!(active_layout(&mut l.f), 1);
-    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, MOD2)));
+    assert_eq!(depressed_and_lock(&mut l.f, l.locker), Some((0, 0)));
 }
 
 const TAP_AND_KEY: &str = "[input.keyboard]\nlayout = \"us,ru\"\n[keybindings]\n\"alt+shift\" = \"switch-layout next\"\n\"alt+shift+space\" = \"switch-layout next\"\n";

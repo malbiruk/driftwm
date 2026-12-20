@@ -17,7 +17,7 @@ const KEY_LEFTCTRL: u32 = 29;
 const KEY_LEFTSHIFT: u32 = 42;
 
 /// Bit positions in the standard pc keymap's modifier mask.
-const LOCK: u32 = 1 << 1;
+pub(super) const LOCK: u32 = 1 << 1;
 const MOD2: u32 = 1 << 4;
 const SHIFT: u32 = 1;
 
@@ -35,7 +35,7 @@ fn focused_client(toml: &str) -> (Fixture, ClientId) {
 }
 
 /// `(mods_depressed, mods_locked)` of the last modifiers event the client heard.
-fn last_modifiers(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
+pub(super) fn last_modifiers(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
     f.roundtrip(id);
     f.client(id)
         .keyboard_events()
