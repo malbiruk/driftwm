@@ -135,7 +135,7 @@ BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112, "back": 0x113, "forwa
 
 KEYS = {
     "esc": 1, "minus": 12, "equal": 13, "backspace": 14, "tab": 15, "enter": 28,
-    "dot": 52,
+    "dot": 52, "capslock": 58,
     "leftctrl": 29, "leftshift": 42, "rightshift": 54, "leftalt": 56, "space": 57,
     "f11": 87, "f12": 88, "rightctrl": 97, "rightalt": 100, "home": 102, "up": 103,
     "pageup": 104, "left": 105, "right": 106, "end": 107, "down": 108,
