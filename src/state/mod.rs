@@ -1287,7 +1287,8 @@ pub struct DriftWm {
 
     pub tap: TapTracker,
     /// Action queued by a completed tap chord, run after the closure forwards
-    /// the modifier events so the focused client still sees them.
+    /// the modifier events so the focused client still sees them. While the
+    /// screen is locked it also carries a `switch-layout` key binding's action.
     pub pending_tap_action: Option<driftwm::config::Action>,
 
     /// Keycodes whose press was intercepted by a binding. Their releases must

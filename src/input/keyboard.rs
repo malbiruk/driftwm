@@ -109,25 +109,24 @@ impl DriftWm {
                         }
                         return FilterResult::Forward;
                     }
-                    // The plain spawn path, with no repeat: a release missed at
-                    // the lock boundary would otherwise repeat the key until the
-                    // unlock.
-                    if let Some(Action::SpawnLocked(cmd)) = state.key_binding(modifiers, &handle) {
-                        let cmd = cmd.clone();
-                        tracing::info!("Spawning (locked): {cmd}");
-                        crate::state::spawn_command(&cmd, &state.config.child_env);
-                        state.suppressed_keys.insert(keycode_u32);
-                        return FilterResult::Intercept(());
-                    }
-                    // Run after the call, like the tap: the layout change takes
-                    // the keyboard's lock. No repeat, for the same reason as
-                    // `spawn-locked`.
-                    if let Some(action @ Action::SwitchLayout(_)) =
-                        state.key_binding(modifiers, &handle)
-                    {
-                        state.pending_tap_action = Some(action.clone());
-                        state.suppressed_keys.insert(keycode_u32);
-                        return FilterResult::Intercept(());
+                    match state.key_binding(modifiers, &handle) {
+                        // The plain spawn path, with no repeat: a release missed
+                        // at the lock boundary would otherwise repeat the key
+                        // until the unlock.
+                        Some(Action::SpawnLocked(cmd)) => {
+                            let cmd = cmd.clone();
+                            tracing::info!("Spawning (locked): {cmd}");
+                            crate::state::spawn_command(&cmd, &state.config.child_env);
+                            state.suppressed_keys.insert(keycode_u32);
+                            return FilterResult::Intercept(());
+                        }
+                        // Run after the call, like the tap.
+                        Some(action @ Action::SwitchLayout(_)) => {
+                            state.pending_tap_action = Some(action.clone());
+                            state.suppressed_keys.insert(keycode_u32);
+                            return FilterResult::Intercept(());
+                        }
+                        _ => {}
                     }
                     FilterResult::Forward
                 },
