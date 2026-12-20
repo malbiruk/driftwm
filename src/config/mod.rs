@@ -1095,8 +1095,8 @@ impl Config {
         };
 
         // A group-switch xkb option on a modifier pair (see `switch_chord`)
-        // rewrites the second key into a layout switch, so that exact chord
-        // never registers — a tap binding on it would silently never fire.
+        // rewrites the second key into a layout switch, so a chord that holds
+        // the pair never registers — a tap binding on it would silently never fire.
         // Flag it instead of letting the user debug the silence.
         for mods in tap_bindings.keys() {
             if let Some(opt) =
