@@ -265,11 +265,9 @@ impl DriftWm {
             init_errors.insert(ErrorSource::Config, msg);
         }
 
-        let adopted = system_keyboard.as_ref().and_then(|system| {
-            let adopted = config.use_system_keyboard(system)?;
-            super::system_keyboard::log_adopted(system, &adopted);
-            Some(adopted)
-        });
+        let adopted = system_keyboard
+            .as_ref()
+            .and_then(|system| config.use_system_keyboard(system));
         if adopted.as_ref().is_some_and(|adopted| adopted.unswitched) {
             init_errors.insert(
                 ErrorSource::Keyboard,
@@ -282,7 +280,13 @@ impl DriftWm {
         let added = xkb_config(kb)
             .and_then(|xkb| seat.add_keyboard(xkb, config.repeat_delay, config.repeat_rate));
         let keyboard = match added {
-            Ok(keyboard) => keyboard,
+            Ok(keyboard) => {
+                // Only once xkb took the layout: a rejected one drops its taps.
+                if let Some((system, adopted)) = system_keyboard.as_ref().zip(adopted.as_ref()) {
+                    super::system_keyboard::log_adopted(system, adopted);
+                }
+                keyboard
+            }
             Err(err) => {
                 tracing::error!(
                     "Invalid keyboard config (layout={:?} variant={:?} options={:?} model={:?}), \

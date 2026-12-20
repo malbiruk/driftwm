@@ -26,8 +26,8 @@ pub struct SystemKeyboard {
     pub taps: Vec<(String, String)>,
     /// Options dropped with no tap because `[keybindings]` names their chord.
     pub chords_in_keybindings: Vec<(String, String)>,
-    /// Several layouts and nothing to switch them got a tap of alt+shift.
-    pub added_switch: bool,
+    /// Several layouts and nothing to switch them got a tap of this chord.
+    pub added_switch: Option<String>,
     /// Several layouts and nothing to switch them, and `[keybindings]` names
     /// alt+shift, so nothing switches them.
     pub unswitched: bool,
@@ -124,7 +124,7 @@ impl Config {
             } else {
                 self.tap_bindings
                     .insert(FALLBACK_SWITCH, Action::SwitchLayout(LayoutSwitch::Next));
-                result.added_switch = true;
+                result.added_switch = Some(tap_combo_label(&FALLBACK_SWITCH));
             }
         }
         result
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(
             result,
             Some(SystemKeyboard {
-                added_switch: true,
+                added_switch: Some("alt+shift".into()),
                 ..SystemKeyboard::default()
             })
         );
