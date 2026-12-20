@@ -84,10 +84,12 @@ fn config_toml(shader_path: &str, radius: u32, strength: f64) -> String {
 /// [`gl::install`] plus the blur trio it leaves alone.
 pub(super) fn install_with_blur(f: &mut Fixture, mut renderer: GlesRenderer) {
     let (down, up, mask) = crate::render::compile_blur_shaders(&mut renderer);
+    let refract = crate::render::compile_refract_shader(&mut renderer);
     gl::install(f, renderer);
     f.state().render.blur_down_shader = down;
     f.state().render.blur_up_shader = up;
     f.state().render.blur_mask_shader = mask;
+    f.state().render.blur_refract_shader = refract;
     f.state().render.blur_wrap_mode = None;
 }
 
@@ -98,6 +100,7 @@ pub(super) fn uninstall_with_blur(f: &mut Fixture, output: &Output) {
     f.state().render.blur_down_shader = None;
     f.state().render.blur_up_shader = None;
     f.state().render.blur_mask_shader = None;
+    f.state().render.blur_refract_shader = None;
     f.state().render.blur_wrap_mode = None;
     gl::uninstall(f);
 }
@@ -1340,5 +1343,75 @@ fn vibrancy_deepens_the_colour_behind_the_frost() {
     assert!(
         saturation(vivid) >= 2 * saturation(neutral) - 6,
         "vibrancy 2 doubles the saturation: {vivid:?} against {neutral:?}"
+    );
+}
+
+/// One live frame of the frosted window over a backdrop that brightens from
+/// black to white across the 160 px ending 140 px into the window, with the
+/// given `blur_refraction`.
+fn frost_over_a_ramp(refraction: f64) -> Option<RgbaImage> {
+    let _gl = gl::lock();
+    let renderer = gl::surfaceless_renderer("blur refraction")?;
+    let temp = TempDir::new();
+    let shader = temp.path().join("ramp.glsl");
+    let left = (OUTPUT.0 as i32 - WINDOW_PHYSICAL.0) / 2;
+    std::fs::write(
+        &shader,
+        format!(
+            "precision highp float;\nvarying vec2 v_coords;\n\
+             void main() {{ float v = clamp((v_coords.x * {w}.0 - {start}.0) / 160.0, 0.0, 1.0); \
+             gl_FragColor = vec4(v, v, v, 1.0); }}\n",
+            w = OUTPUT.0,
+            start = left - 20,
+        ),
+    )
+    .unwrap();
+
+    let toml = config_toml(shader.to_str().unwrap(), 4, 1.5).replace(
+        "animate_blur_fps = 0\n",
+        &format!("animate_blur_fps = 0\nblur_refraction = {refraction:.1}\n"),
+    );
+    let mut f = Fixture::with_config(super::config(&toml));
+    let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), SCALE);
+    install_with_blur(&mut f, renderer);
+
+    let client = f.add_client();
+    let pixels =
+        super::render_pixels::solid_bgra(WINDOW_PHYSICAL.0, WINDOW_PHYSICAL.1, GHOST_BGRA, false);
+    super::map_window_shm(
+        &mut f,
+        client,
+        "frosted",
+        WINDOW_LOGICAL,
+        WINDOW_PHYSICAL,
+        &pixels,
+    );
+    super::tick_until_settled(&mut f);
+
+    let img = live_frame(&mut f, &output);
+    uninstall_with_blur(&mut f, &output);
+    Some(img)
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn refraction_bends_the_backdrop_inward_at_the_edge() {
+    let Some(flat) = frost_over_a_ramp(0.0) else {
+        return;
+    };
+    let bent = frost_over_a_ramp(10.0).expect("the renderer came up once");
+
+    let edge_x = (OUTPUT.0 - WINDOW_PHYSICAL.0 as u32) / 2 + 2;
+    let (cx, y) = (OUTPUT.0 / 2, OUTPUT.1 / 2);
+    let (flat_edge, bent_edge) = (luma(&flat, edge_x, y), luma(&bent, edge_x, y));
+
+    assert!(
+        bent_edge - flat_edge >= 8,
+        "the edge shows the brighter backdrop from further in: {bent_edge} against {flat_edge}"
+    );
+    assert_eq!(
+        luma(&bent, cx, y),
+        luma(&flat, cx, y),
+        "the middle of the frost is left as it is"
     );
 }

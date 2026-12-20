@@ -1259,6 +1259,9 @@ pub struct EffectsConfig {
     pub blur_strength: f64,
     /// Saturation of the frost: 1 is neutral, above 1 the colours behind glow through.
     pub blur_vibrancy: f64,
+    /// How far in from a frosted surface's edge the backdrop bends, in logical
+    /// pixels, like light through the rim of thick glass. 0 = flat frost.
+    pub blur_refraction: f64,
     /// Refresh rate of the shared animated-background blur; `0` disables the
     /// live refresh (the frost freezes over an animated wallpaper). Animated
     /// wallpapers evolve slowly; re-blurring at a fraction of the output
@@ -1278,6 +1281,7 @@ impl Default for EffectsConfig {
             blur_radius: 5,
             blur_strength: 1.5,
             blur_vibrancy: 1.0,
+            blur_refraction: 0.0,
             animate_blur_fps: 20,
             animation_speed: 0.5,
             animation_scale: 0.95,

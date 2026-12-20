@@ -373,7 +373,7 @@ fn non_finite_bookmark_seed_is_dropped_with_warning() {
 fn a_non_finite_number_warns_and_keeps_the_keys_default() {
     type Read = fn(&Config) -> f64;
     let defaults = Config::from_toml("").unwrap();
-    let keys: [(&str, &str, Read); 13] = [
+    let keys: [(&str, &str, Read); 14] = [
         ("navigation", "trackpad_speed", |c| c.trackpad_speed),
         ("navigation", "mouse_speed", |c| c.mouse_speed),
         ("navigation", "touch_speed", |c| c.touch_speed),
@@ -387,6 +387,7 @@ fn a_non_finite_number_warns_and_keeps_the_keys_default() {
         ("snap", "outer_gap", |c| c.snap_outer_gap),
         ("effects", "blur_strength", |c| c.effects.blur_strength),
         ("effects", "blur_vibrancy", |c| c.effects.blur_vibrancy),
+        ("effects", "blur_refraction", |c| c.effects.blur_refraction),
     ];
     for (section, key, read) in keys {
         for value in ["inf", "-inf", "nan"] {

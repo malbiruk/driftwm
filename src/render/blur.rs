@@ -232,6 +232,8 @@ pub struct BlurCache {
     /// Lazy: the shared path never needs them, and allocating them eagerly
     /// wastes ~10 MB per frosted window.
     pub pads: Option<(GlesTexture, GlesTexture)>,
+    /// Scratch for the refraction pass, at `alloc`. Lazy: only refraction uses it.
+    pub refract: Option<GlesTexture>,
     /// Extent of the pad pair. Exactly [`pad_extent`], never quantized — see
     /// there for why.
     pub pad_alloc: Size<i32, Physical>,
@@ -306,6 +308,7 @@ impl BlurCache {
             texture: t1,
             mask: t3,
             pads: None,
+            refract: None,
             pad_alloc: Size::default(),
             pads_idle_frames: 0,
             alloc,
@@ -379,6 +382,7 @@ impl BlurCache {
             zero_texture(renderer, &t3, alloc);
             self.texture = t1;
             self.mask = t3;
+            self.refract = None;
             self.alloc = alloc;
             self.mask_stamp = None;
             self.zeroed = true;
@@ -861,6 +865,20 @@ impl BlurScratchPool {
 }
 
 static BLUR_MASK_SRC: &str = include_str!("../shaders/blur_mask.glsl");
+static BLUR_REFRACT_SRC: &str = include_str!("../shaders/blur_refract.glsl");
+
+pub(crate) fn compile_refract_shader(renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {
+    let uniforms = &[
+        UniformName::new("u_texel", UniformType::_2f),
+        UniformName::new("u_live_min", UniformType::_2f),
+        UniformName::new("u_live_max", UniformType::_2f),
+        UniformName::new("u_depth", UniformType::_1f),
+    ];
+    renderer
+        .compile_custom_texture_shader(BLUR_REFRACT_SRC, uniforms)
+        .inspect_err(|e| tracing::error!("Failed to compile the refraction shader: {e:?}"))
+        .ok()
+}
 
 pub(crate) fn compile_blur_shaders(
     renderer: &mut GlesRenderer,
@@ -1021,6 +1039,79 @@ fn blur_pass(
         let _ = frame.finish()?;
     }
     Ok(())
+}
+
+/// Bend the masked frost inward near its edges, as thick glass does: render it
+/// through the refraction shader into the scratch, then back.
+fn refract_frost(
+    renderer: &mut GlesRenderer,
+    cache: &mut BlurCache,
+    win_size: Size<i32, Physical>,
+    shader: &GlesTexProgram,
+    depth: f32,
+    wrap: i32,
+) -> bool {
+    use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer};
+
+    if cache.refract.is_none() {
+        let buf = cache.alloc.to_logical(1).to_buffer(1, Transform::Normal);
+        let Ok(t) = Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Abgr8888, buf) else {
+            return false;
+        };
+        set_wrap_mode(renderer, &t, wrap);
+        cache.refract = Some(t);
+    }
+    let Some(mut scratch) = cache.refract.clone() else {
+        return false;
+    };
+
+    let (aw, ah) = (cache.alloc.w as f32, cache.alloc.h as f32);
+    let texel = [1.0 / aw, 1.0 / ah];
+    let live_min = [0.5 / aw, 0.5 / ah];
+    let live_max = [
+        (win_size.w as f32 - 0.5) / aw,
+        (win_size.h as f32 - 0.5) / ah,
+    ];
+    let live: Rectangle<f64, Buffer> =
+        Rectangle::from_size((win_size.w as f64, win_size.h as f64).into());
+    let dst = Rectangle::from_size(win_size);
+
+    let mut draw = |from: &GlesTexture, to: &mut GlesTexture, program: Option<&GlesTexProgram>| {
+        let uniforms = [
+            Uniform::new("u_texel", texel),
+            Uniform::new("u_live_min", live_min),
+            Uniform::new("u_live_max", live_max),
+            Uniform::new("u_depth", depth),
+        ];
+        let Ok(mut target) = renderer.bind(to) else {
+            return false;
+        };
+        let Ok(mut frame) = renderer.render(&mut target, win_size, Transform::Normal) else {
+            return false;
+        };
+        let cleared = frame.clear(Color32F::TRANSPARENT, &[dst]).is_ok();
+        let drawn = frame
+            .render_texture_from_to(
+                from,
+                live,
+                dst,
+                &[dst],
+                &[],
+                Transform::Normal,
+                1.0,
+                program,
+                if program.is_some() {
+                    &uniforms[..]
+                } else {
+                    &[]
+                },
+            )
+            .is_ok();
+        frame.finish().is_ok() && cleared && drawn
+    };
+
+    let frost = cache.texture.clone();
+    draw(&frost, &mut scratch, Some(shader)) && draw(&scratch, &mut cache.texture, None)
 }
 
 /// Which element group a blur request belongs to — determines its prefix offset.
@@ -1200,6 +1291,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
     // Shared by the taps and the pad, so the two cannot disagree on the scale.
     let blur_offset = state.config.effects.blur_strength as f32 * output_scale as f32;
     let blur_vibrancy = state.config.effects.blur_vibrancy as f32;
+    let blur_refraction = state.config.effects.blur_refraction as f32 * output_scale as f32;
     let context_id = renderer.as_gles_renderer().context_id();
     let output_name = output.name();
     let geom_gen = state.render.blur_geometry_generation;
@@ -1515,6 +1607,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
     }
 
     let mask_shader = state.render.blur_mask_shader.clone();
+    let refract_shader = state.render.blur_refract_shader.clone();
     let scratch_budget = SCRATCH_BUDGET_OUTPUTS * scratch_bytes(output_size);
 
     // Whether loop 1 actually rebuilt the texture. Its bail-outs are routine —
@@ -2044,6 +2137,23 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 );
                 continue;
             }
+        }
+
+        if blur_refraction > 0.0
+            && let Some(ref shader) = refract_shader
+            && !refract_frost(
+                renderer.as_gles_renderer(),
+                cache,
+                win_size,
+                shader,
+                blur_refraction,
+                wrap,
+            )
+        {
+            tracing::debug!(
+                surface = %req.surface_id,
+                "frost left unbent: the refraction pass failed"
+            );
         }
 
         // Blur texture content just changed — advance the damage snapshot so the
