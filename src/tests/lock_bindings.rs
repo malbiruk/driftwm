@@ -1,6 +1,6 @@
 //! `spawn-locked` is the one key binding that runs while the screen is locked
-//! (a tap bound to `switch-layout` runs too, see `system_keyboard`); every
-//! other key still belongs to the lock surface's password field.
+//! (a tap bound to `switch-layout` runs too, see `system_keyboard`, and so does
+//! a key binding to it); every other key still belongs to the lock surface's password field.
 
 use std::time::Duration;
 
@@ -14,6 +14,8 @@ use crate::state::{SpawnCapture, capture_spawns, take_captured_spawns};
 
 /// evdev codes, the space `key_press` reports in.
 const KEY_Z: u32 = 44;
+const KEY_L: u32 = 38;
+const KEY_SPACE: u32 = 57;
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_MUTE: u32 = 113;
 const KEY_VOLUMEDOWN: u32 = 114;
@@ -271,4 +273,85 @@ fn a_spawn_locked_binding_on_a_latin_key_runs_under_a_non_latin_layout() {
 
     assert_eq!(take_captured_spawns(), ["echo z"]);
     assert_eq!(keys(&mut l.f, l.locker), []);
+}
+
+const TWO_LAYOUTS: &str = "[input.keyboard]\nlayout = \"us,ru\"\n";
+
+fn active_layout(f: &mut Fixture) -> u32 {
+    let keyboard = f.state().seat.get_keyboard().unwrap();
+    keyboard.with_xkb_state(f.state(), |ctx| ctx.xkb().lock().unwrap().active_layout().0)
+}
+
+#[test]
+fn a_switch_layout_key_binding_switches_the_layout_on_the_lock_screen_unseen() {
+    let mut l = locked(&format!(
+        "{TWO_LAYOUTS}[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n"
+    ));
+    key_press(&mut l.f, KEY_LEFTCTRL);
+    keys(&mut l.f, l.locker);
+
+    tap(&mut l.f, KEY_SPACE);
+
+    assert_eq!(active_layout(&mut l.f), 1);
+    assert_eq!(keys(&mut l.f, l.locker), []);
+}
+
+#[test]
+fn a_switch_layout_key_binding_by_index_goes_back_on_the_lock_screen() {
+    let mut l = locked(&format!(
+        "{TWO_LAYOUTS}[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n\"ctrl+f1\" = \"switch-layout 0\"\n"
+    ));
+    key_press(&mut l.f, KEY_LEFTCTRL);
+    tap(&mut l.f, KEY_SPACE);
+    assert_eq!(active_layout(&mut l.f), 1);
+
+    tap(&mut l.f, KEY_F1);
+
+    assert_eq!(active_layout(&mut l.f), 0);
+}
+
+#[test]
+fn a_held_switch_layout_key_binding_runs_once_on_the_lock_screen() {
+    let mut l = locked(
+        "[input.keyboard]\nlayout = \"us,ru\"\nrepeat_delay = 0\nrepeat_rate = 100\n[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n",
+    );
+    key_press(&mut l.f, KEY_LEFTCTRL);
+
+    key_press(&mut l.f, KEY_SPACE);
+    for _ in 0..3 {
+        repeat_tick(&mut l.f);
+    }
+
+    assert_eq!(active_layout(&mut l.f), 1);
+}
+
+#[test]
+fn another_key_binding_stays_blocked_and_reaches_the_lock_surface_next_to_a_switch_layout_one() {
+    let mut l = locked(&format!(
+        "{TWO_LAYOUTS}[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n\"ctrl+z\" = \"pan-viewport left\"\n"
+    ));
+    let camera = l.f.state().camera();
+    key_press(&mut l.f, KEY_LEFTCTRL);
+    keys(&mut l.f, l.locker);
+
+    tap(&mut l.f, KEY_Z);
+
+    assert_eq!(l.f.state().camera(), camera);
+    assert_eq!(active_layout(&mut l.f), 0);
+    assert_eq!(
+        keys(&mut l.f, l.locker),
+        [(KEY_Z, PRESSED), (KEY_Z, RELEASED)]
+    );
+}
+
+#[test]
+fn a_switch_layout_binding_on_a_latin_key_runs_under_a_non_latin_layout_on_the_lock_screen() {
+    let mut l = locked(
+        "[input.keyboard]\nlayout = \"ru,us\"\nlayout_independent = true\n[keybindings]\n\"ctrl+l\" = \"switch-layout next\"\n",
+    );
+    key_press(&mut l.f, KEY_LEFTCTRL);
+
+    tap(&mut l.f, KEY_L);
+
+    assert_eq!(active_layout(&mut l.f), 1);
 }
