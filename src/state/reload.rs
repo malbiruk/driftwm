@@ -142,7 +142,7 @@ impl DriftWm {
                     "keyboard: invalid layout config — keeping previous".to_string()
                 };
                 self.set_error(ErrorSource::Keyboard, message);
-                new_config.keep_keyboard_of(&self.config);
+                new_config.keep_keyboard_of(&self.config, self.system_keyboard.as_ref());
             } else {
                 tracing::info!("Config reload: keyboard layout updated");
                 driftwm::protocols::virtual_keyboard::seat_keymap_changed(self, &keyboard);

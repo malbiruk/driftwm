@@ -362,6 +362,8 @@ pub struct Config {
     /// None of `[input.keyboard]` layout, variant, options and model is in the
     /// file, so the system's keyboard layout may stand in for them.
     pub keyboard_layout_unset: bool,
+    /// `keyboard_layout` is the system's, so the system's switch decides taps.
+    layout_from_system: bool,
     /// Restore each window's last-used keyboard layout when it regains focus.
     pub remember_layout_per_window: bool,
     pub autostart: Vec<String>,
@@ -1475,6 +1477,7 @@ impl Config {
             layout_independent: raw.input.keyboard.layout_independent.unwrap_or(true),
             keyboard_layout,
             keyboard_layout_unset,
+            layout_from_system: false,
             remember_layout_per_window: raw
                 .input
                 .keyboard

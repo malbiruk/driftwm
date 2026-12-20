@@ -380,6 +380,38 @@ fn a_reload_whose_layout_is_rejected_and_that_sets_the_systems_chord_to_none_dro
     assert_eq!(active_layout(&mut f), 0);
 }
 
+#[test]
+fn after_rejected_reloads_the_systems_tap_follows_the_last_config_alone() {
+    let (mut f, _) = focused("", SWITCHES_ON_ALT_SHIFT);
+    let alt_shift = [("alt+shift".to_owned(), "switch-layout next".to_owned())];
+
+    reload(&mut f, REJECTED_LAYOUT);
+    assert_eq!(listed_taps(&mut f), alt_shift);
+    reload(
+        &mut f,
+        &format!("{REJECTED_LAYOUT}[keybindings]\n\"alt+shift\" = \"none\"\n"),
+    );
+    assert_eq!(listed_taps(&mut f), []);
+    reload(&mut f, REJECTED_LAYOUT);
+
+    assert_eq!(listed_taps(&mut f), alt_shift);
+    tap_alt_shift(&mut f);
+    assert_eq!(active_layout(&mut f), 1);
+}
+
+#[test]
+fn with_us_in_place_of_a_rejected_system_layout_a_rejected_reload_gives_no_systems_tap() {
+    let mut f = Fixture::with_system_keyboard(
+        config(""),
+        system(("nosuchlayout,ru", "grp:alt_shift_toggle")),
+    );
+
+    reload(&mut f, REJECTED_LAYOUT);
+
+    assert_eq!(f.state().config.keyboard_layout.layout, "us");
+    assert_eq!(listed_taps(&mut f), []);
+}
+
 /// What a client is sent for `layout` with `options`.
 fn keymap_text_with(layout: &str, options: &str) -> String {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);

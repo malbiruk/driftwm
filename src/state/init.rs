@@ -301,14 +301,7 @@ impl DriftWm {
                 // Pin the stored config to the keymap we actually loaded, so
                 // index-by-group readers (`layout --short`) can't report a
                 // rejected code the keymap never compiled.
-                config.keyboard_layout = driftwm::config::KeyboardLayout {
-                    layout: "us".into(),
-                    variant: String::new(),
-                    options: None,
-                    model: String::new(),
-                };
-                // They would switch between layouts that `us` does not have.
-                config.drop_system_taps();
+                config.use_default_keyboard();
                 // Explicit "us" rather than XkbConfig::default(): an empty layout
                 // defers to XKB_DEFAULT_LAYOUT, which could be the same garbage we
                 // just rejected.

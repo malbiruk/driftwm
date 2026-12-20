@@ -48,21 +48,67 @@ impl Config {
         if !self.keyboard_layout_unset || system.layout.is_empty() {
             return None;
         }
+        let options = system.options.as_deref().unwrap_or_default();
+        let kept: Vec<&str> = options
+            .split(',')
+            .filter(|option| switch_chord(option.trim()).is_none())
+            .collect();
+        self.keyboard_layout = KeyboardLayout {
+            layout: system.layout.clone(),
+            variant: system.variant.clone(),
+            // Empty but set once a switch is dropped, so that
+            // XKB_DEFAULT_OPTIONS cannot put it back.
+            options: (!options.is_empty()).then(|| kept.join(",")),
+            model: system.model.clone(),
+        };
+        self.layout_from_system = true;
+        Some(self.add_system_taps(system))
+    }
+
+    /// Takes the keyboard layout of `old`, for a reload whose layout xkb
+    /// rejected. When that layout is the system's, the system's taps are the
+    /// ones this config's bindings give, as on any load.
+    pub fn keep_keyboard_of(&mut self, old: &Config, system: Option<&KeyboardLayout>) {
+        self.keyboard_layout = old.keyboard_layout.clone();
+        self.layout_from_system = old.layout_from_system;
+        self.drop_system_taps();
+        if self.layout_from_system
+            && let Some(system) = system
+        {
+            self.add_system_taps(system);
+        }
+    }
+
+    /// Takes xkb's default layout in place of one it rejected at start-up.
+    pub fn use_default_keyboard(&mut self) {
+        self.keyboard_layout = KeyboardLayout {
+            layout: "us".into(),
+            variant: String::new(),
+            options: None,
+            model: String::new(),
+        };
+        self.layout_from_system = false;
+        // They would switch between layouts that `us` does not have.
+        self.drop_system_taps();
+    }
+
+    /// Adds the taps `system`'s layout switch gives this config's bindings.
+    fn add_system_taps(&mut self, system: &KeyboardLayout) -> SystemKeyboard {
         let several_layouts = system
             .layout
             .split(',')
             .filter(|layout| !layout.trim().is_empty())
             .count()
             > 1;
-        let options = system.options.as_deref().unwrap_or_default();
-        let mut kept = Vec::new();
         let mut result = SystemKeyboard::default();
-        for option in options.split(',') {
-            let Some(chord) = switch_chord(option.trim()) else {
-                kept.push(option);
+        let mut grp_left = false;
+        for option in system.options.as_deref().unwrap_or_default().split(',') {
+            let option = option.trim();
+            let Some(chord) = switch_chord(option) else {
+                grp_left |= option.starts_with("grp:");
                 continue;
             };
-            let entry = (option.trim().to_owned(), tap_combo_label(&chord));
+            let entry = (option.to_owned(), tap_combo_label(&chord));
             if self.named_taps.contains(&chord) {
                 result.chords_in_keybindings.push(entry);
             } else if several_layouts {
@@ -72,10 +118,7 @@ impl Config {
             }
         }
         // A tap converted above counts as a switch-layout binding.
-        if several_layouts
-            && !kept.iter().any(|option| option.trim().starts_with("grp:"))
-            && !self.binds_switch_layout()
-        {
+        if several_layouts && !grp_left && !self.binds_switch_layout() {
             if self.named_taps.contains(&FALLBACK_SWITCH) {
                 result.unswitched = true;
             } else {
@@ -84,32 +127,12 @@ impl Config {
                 result.added_switch = true;
             }
         }
-        self.keyboard_layout = KeyboardLayout {
-            layout: system.layout.clone(),
-            variant: system.variant.clone(),
-            // Empty but set once a switch is dropped, so that
-            // XKB_DEFAULT_OPTIONS cannot put it back.
-            options: (!options.is_empty()).then(|| kept.join(",")),
-            model: system.model.clone(),
-        };
-        Some(result)
-    }
-
-    /// Takes the keyboard layout of `old`, for a reload whose layout xkb
-    /// rejected, with the system taps that came with it.
-    pub fn keep_keyboard_of(&mut self, old: &Config) {
-        self.keyboard_layout = old.keyboard_layout.clone();
-        self.drop_system_taps();
-        for (chord, action) in &old.tap_bindings {
-            if !old.named_taps.contains(chord) && !self.named_taps.contains(chord) {
-                self.tap_bindings.insert(chord.clone(), action.clone());
-            }
-        }
+        result
     }
 
     /// Drops the taps the system's layout switch options became, leaving those
     /// `[keybindings]` names.
-    pub fn drop_system_taps(&mut self) {
+    fn drop_system_taps(&mut self) {
         self.tap_bindings
             .retain(|chord, _| self.named_taps.contains(chord));
     }
@@ -604,12 +627,48 @@ mod tests {
 
     #[test]
     fn a_failed_layout_keeps_the_old_layout_and_its_taps() {
-        let old = adopted("", &system("us,ru", "grp:alt_shift_toggle"));
+        let system = system("us,ru", "grp:alt_shift_toggle");
+        let old = adopted("", &system);
         let mut new = config("[input.keyboard]\nlayout = \"nosuch\"\n");
 
-        new.keep_keyboard_of(&old);
+        new.keep_keyboard_of(&old, Some(&system));
 
         assert_eq!(new.keyboard_layout, old.keyboard_layout);
         assert_eq!(new.tap_lookup(&chord(false, true, true)), Some(&NEXT));
+    }
+
+    #[test]
+    fn a_failed_layout_takes_the_systems_taps_for_its_own_bindings_not_the_old_ones() {
+        const REJECTED: &str = "[input.keyboard]\nlayout = \"nosuch\"\n";
+        let system = system("us,ru", "grp:alt_shift_toggle");
+        let mut configs = vec![adopted("", &system)];
+        for toml in [
+            REJECTED.to_owned(),
+            format!("{REJECTED}[keybindings]\n\"alt+shift\" = \"none\"\n"),
+            REJECTED.to_owned(),
+        ] {
+            let mut new = config(&toml);
+            new.keep_keyboard_of(configs.last().unwrap(), Some(&system));
+            configs.push(new);
+        }
+
+        let alt_shift = chord(false, true, true);
+        let taps: Vec<_> = configs.iter().map(|c| c.tap_lookup(&alt_shift)).collect();
+        assert_eq!(taps, [Some(&NEXT), Some(&NEXT), None, Some(&NEXT)]);
+    }
+
+    #[test]
+    fn a_failed_layout_over_a_layout_not_from_the_system_takes_no_system_tap() {
+        let system = system("us,ru", "grp:alt_shift_toggle");
+        let own = config("[input.keyboard]\nlayout = \"de\"\n");
+        let mut fallback = adopted("", &system);
+        fallback.use_default_keyboard();
+
+        for old in [&own, &fallback] {
+            let mut new = config("[input.keyboard]\nlayout = \"nosuch\"\n");
+            new.keep_keyboard_of(old, Some(&system));
+            assert_eq!(new.keyboard_layout, old.keyboard_layout);
+            assert_eq!(new.iter_tap_bindings().count(), 0);
+        }
     }
 }
