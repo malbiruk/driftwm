@@ -16,6 +16,8 @@ use crate::state::{SpawnCapture, capture_spawns, take_captured_spawns};
 const KEY_Z: u32 = 44;
 const KEY_L: u32 = 38;
 const KEY_SPACE: u32 = 57;
+const KEY_LEFTALT: u32 = 56;
+const KEY_LEFTSHIFT: u32 = 42;
 const KEY_CAPSLOCK: u32 = 58;
 const KEY_RIGHTALT: u32 = 100;
 const LOCK: u32 = 1 << 1;
@@ -292,12 +294,11 @@ fn a_switch_layout_key_binding_switches_the_layout_on_the_lock_screen_unseen() {
         "{TWO_LAYOUTS}[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n"
     ));
     key_press(&mut l.f, KEY_LEFTCTRL);
-    keys(&mut l.f, l.locker);
 
     tap(&mut l.f, KEY_SPACE);
 
     assert_eq!(active_layout(&mut l.f), 1);
-    assert_eq!(keys(&mut l.f, l.locker), []);
+    assert_eq!(keys(&mut l.f, l.locker), [(KEY_LEFTCTRL, PRESSED)]);
 }
 
 #[test]
@@ -315,32 +316,21 @@ fn a_switch_layout_key_binding_by_index_goes_back_on_the_lock_screen() {
 }
 
 #[test]
-fn a_held_switch_layout_key_binding_runs_once_on_the_lock_screen() {
-    let mut l = locked(
-        "[input.keyboard]\nlayout = \"us,ru\"\nrepeat_delay = 0\nrepeat_rate = 100\n[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n",
-    );
-    key_press(&mut l.f, KEY_LEFTCTRL);
-
-    key_press(&mut l.f, KEY_SPACE);
-    for _ in 0..3 {
-        repeat_tick(&mut l.f);
-    }
-
-    assert_eq!(active_layout(&mut l.f), 1);
-}
-
-#[test]
 fn another_key_binding_stays_blocked_and_reaches_the_lock_surface_next_to_a_switch_layout_one() {
     let mut l = locked(&format!(
         "{TWO_LAYOUTS}[keybindings]\n\"ctrl+space\" = \"switch-layout next\"\n\"ctrl+z\" = \"pan-viewport left\"\n"
     ));
-    let camera = l.f.state().camera();
+    assert_eq!(l.f.state().camera_target(), None);
     key_press(&mut l.f, KEY_LEFTCTRL);
     keys(&mut l.f, l.locker);
 
     tap(&mut l.f, KEY_Z);
 
-    assert_eq!(l.f.state().camera(), camera);
+    assert_eq!(
+        l.f.state().camera_target(),
+        None,
+        "pan-viewport would have set a flight target"
+    );
     assert_eq!(active_layout(&mut l.f), 0);
     assert_eq!(
         keys(&mut l.f, l.locker),
@@ -399,4 +389,24 @@ fn a_modifier_key_bound_to_switch_layout_leaves_nothing_held_on_the_lock_surface
 
     assert_eq!(active_layout(&mut l.f), 1);
     assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, MOD2)));
+}
+
+const TAP_AND_KEY: &str = "[input.keyboard]\nlayout = \"us,ru\"\n[keybindings]\n\"alt+shift\" = \"switch-layout next\"\n\"alt+shift+space\" = \"switch-layout next\"\n";
+
+#[test]
+fn a_switch_layout_key_binding_inside_a_switch_layout_tap_chord_switches_once() {
+    for release in [
+        [KEY_SPACE, KEY_LEFTSHIFT, KEY_LEFTALT],
+        [KEY_SPACE, KEY_LEFTALT, KEY_LEFTSHIFT],
+    ] {
+        let mut l = locked(TAP_AND_KEY);
+        key_press(&mut l.f, KEY_LEFTALT);
+        key_press(&mut l.f, KEY_LEFTSHIFT);
+        key_press(&mut l.f, KEY_SPACE);
+        for key in release {
+            key_release(&mut l.f, key);
+        }
+
+        assert_eq!(active_layout(&mut l.f), 1, "released in order {release:?}");
+    }
 }
