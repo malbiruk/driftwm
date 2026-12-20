@@ -1,6 +1,9 @@
 """Keys under a real swaylock: a `spawn-locked` binding runs while the session
 is locked, a plain `spawn` and an action binding do not, and once swaylock
-unlocks on its password every key works as before with none stuck."""
+unlocks on its password every key works as before with none stuck; a
+`switch-layout` key binding runs under the lock and swaylock takes its password
+in the new layout, and a Caps Lock bound to it leaves swaylock's Caps Lock state
+in step with the compositor's."""
 
 import time
 
@@ -65,3 +68,46 @@ def test_only_spawn_locked_keys_run_under_swaylock_and_all_keys_work_after_unloc
     # wev saw nothing typed at swaylock, and the plain key arrives unshifted.
     assert typed == [("a", True), ("a", False)]
     assert zoomed < zoom0
+
+
+def lock_and_wait(rig):
+    rig.need("swaylock")
+    rig.run("sh", "--root", "echo drift:lazy | chpasswd")
+    mark = rig.log_mark()
+    rig.spawn(["swaylock", "-c", "000000"])
+    rig.wait_for(lambda: logged(rig, mark, "Session lock confirmed"), "the lock", timeout=15)
+    return mark
+
+
+def type_password_and_unlock(rig, mark, keys):
+    rig.inp(" , ".join([*(f"key {k}" for k in keys), "key enter"]))
+    rig.wait_for(lambda: logged(rig, mark, "Session unlocked"), "the unlock", timeout=15)
+
+
+LAYOUTS = {"input": {"keyboard": {"layout": "us,de"}}}
+
+
+@pytest.mark.config({**LAYOUTS, "keybindings": {"ctrl+space": "switch-layout next"}})
+def test_switch_layout_key_runs_under_swaylock_which_takes_the_password_in_the_new_layout(rig):
+    mark = lock_and_wait(rig)
+    assert rig.state()["layout_short"] == "us"
+
+    rig.inp("key-down leftctrl , key space , key-up leftctrl")
+    rig.wait_for(lambda: rig.state()["layout_short"] == "de", "the second layout")
+
+    # German swaps y and z: the keys are named by their US position. No Esc
+    # first, which would hide a space that reached swaylock.
+    type_password_and_unlock(rig, mark, ["l", "a", "y", "z"])
+
+
+@pytest.mark.config({**LAYOUTS, "keybindings": {"Caps_Lock": "switch-layout next"}})
+def test_caps_lock_bound_to_switch_layout_leaves_swaylock_with_caps_lock_off(rig):
+    mark = lock_and_wait(rig)
+
+    rig.inp("key capslock")
+    rig.wait_for(lambda: rig.state()["layout_short"] == "de", "the second layout")
+    rig.inp("key capslock")
+    rig.wait_for(lambda: rig.state()["layout_short"] == "us", "the first layout again")
+
+    # With Caps Lock on in swaylock this reads LAZY.
+    type_password_and_unlock(rig, mark, "lazy")
