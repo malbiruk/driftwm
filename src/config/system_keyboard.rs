@@ -163,7 +163,7 @@ impl Config {
 
 /// The modifier pair a layout switch option puts the switch on. Exact names
 /// only: these are the options that take a key of a pair that bindings hold.
-fn switch_chord(option: &str) -> Option<Modifiers> {
+pub(super) fn switch_chord(option: &str) -> Option<Modifiers> {
     let (ctrl, alt, shift, logo) = match option {
         "grp:alt_shift_toggle"
         | "grp:lalt_lshift_toggle"

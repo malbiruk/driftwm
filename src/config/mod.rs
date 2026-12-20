@@ -34,6 +34,7 @@ use parse_helpers::{
     parse_effects_config, parse_focus_placement, parse_output_outline, parse_output_rule,
     parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
 };
+use system_keyboard::switch_chord;
 use toml::{ConfigFile, PassListFile, expand_tilde};
 
 /// Env vars the compositor sets as toolkit fallbacks.
@@ -1669,16 +1670,13 @@ fn tap_combo_label(m: &Modifiers) -> String {
 /// If a tap chord would be made unreachable by an xkb group-switch option in
 /// `options` (comma-separated), return the offending option token. Only
 /// modifier-*pair* toggles conflict: they turn the second modifier into a group
-/// switch, so the pair never forms a held chord. Single-key toggles
+/// switch, so no chord that holds the pair forms. Single-key toggles
 /// (`grp:caps_toggle`, etc.) consume no modifier and so never conflict.
 fn tap_option_conflict<'a>(mods: &Modifiers, options: &'a str) -> Option<&'a str> {
-    options.split(',').map(str::trim).find(|opt| {
-        (mods.alt && mods.shift && opt.contains("alt") && opt.contains("shift"))
-            || (mods.ctrl
-                && mods.shift
-                && (opt.contains("ctrl") || opt.contains("control"))
-                && opt.contains("shift"))
-    })
+    options
+        .split(',')
+        .map(str::trim)
+        .find(|option| switch_chord(option).is_some_and(|pair| mods.union(&pair) == *mods))
 }
 
 fn resolve_background_kind(

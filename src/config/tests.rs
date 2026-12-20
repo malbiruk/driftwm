@@ -1287,6 +1287,45 @@ fn tap_binding_with_nonconflicting_xkb_option_does_not_warn() {
     );
 }
 
+/// The tap binding warnings `toml_str` gives.
+fn tap_option_warnings(toml_str: &str) -> Vec<String> {
+    let (_config, warnings) = Config::from_toml_collect(toml_str).unwrap();
+    warnings
+        .into_iter()
+        .filter(|w| w.contains("tap binding"))
+        .collect()
+}
+
+#[test]
+fn tap_binding_conflict_warns_for_a_ctrl_alt_toggle() {
+    let warnings = tap_option_warnings(
+        "[keybindings]\n\"ctrl+alt\" = \"switch-layout next\"\n\
+         [input.keyboard]\noptions = \"grp:ctrl_alt_toggle\"\n",
+    );
+    assert!(
+        matches!(warnings.as_slice(), [w] if w.contains("'ctrl+alt'") && w.contains("grp:ctrl_alt_toggle")),
+        "got: {warnings:?}"
+    );
+}
+
+#[test]
+fn a_tap_that_holds_the_switch_pair_and_more_still_conflicts() {
+    let warnings = tap_option_warnings(
+        "[keybindings]\n\"ctrl+alt+shift\" = \"switch-layout next\"\n\
+         [input.keyboard]\noptions = \"grp:alt_shift_toggle\"\n",
+    );
+    assert_eq!(warnings.len(), 1, "got: {warnings:?}");
+}
+
+#[test]
+fn a_ctrl_shift_tap_does_not_conflict_with_an_option_that_only_names_ctrl_and_shift() {
+    let warnings = tap_option_warnings(
+        "[keybindings]\n\"ctrl+shift\" = \"switch-layout next\"\n\
+         [input.keyboard]\noptions = \"caps:ctrl_shifted_capslock\"\n",
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
 #[test]
 fn touch_trigger_allows_one_finger() {
     assert_eq!(
