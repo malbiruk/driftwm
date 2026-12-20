@@ -296,7 +296,7 @@ fn with_alt_shift_named_and_no_switch_the_error_bar_says_so_until_a_reload_binds
             .map(String::as_str),
         Some(
             "keyboard: the system's layouts have no key to switch them; \
-             bind switch-layout in [keybindings]"
+             bind switch-layout in [keybindings] or set layout in [input.keyboard]"
         )
     );
     reload(&mut f, &format!("{UNBOUND}[navigation]\ndrift = 0.25\n"));
@@ -305,6 +305,14 @@ fn with_alt_shift_named_and_no_switch_the_error_bar_says_so_until_a_reload_binds
     reload(
         &mut f,
         &format!("{UNBOUND}\"ctrl+shift\" = \"switch-layout next\"\n"),
+    );
+    assert!(!f.state().errors.contains_key(&ErrorSource::Keyboard));
+
+    reload(&mut f, UNBOUND);
+    assert!(f.state().errors.contains_key(&ErrorSource::Keyboard));
+    reload(
+        &mut f,
+        &format!("{UNBOUND}[input.keyboard]\nlayout = \"us,ru\"\n"),
     );
     assert!(!f.state().errors.contains_key(&ErrorSource::Keyboard));
 }

@@ -27,7 +27,7 @@ pub fn system_layout_error(in_use: &str) -> String {
 /// The error bar's line when the system's layouts have nothing to switch them
 /// and `[keybindings]` names the chord a tap would take. No value from the
 /// system goes into it.
-pub const UNSWITCHED_LAYOUTS_ERROR: &str = "keyboard: the system's layouts have no key to switch them; bind switch-layout in [keybindings]";
+pub const UNSWITCHED_LAYOUTS_ERROR: &str = "keyboard: the system's layouts have no key to switch them; bind switch-layout in [keybindings] or set layout in [input.keyboard]";
 
 /// Source of a compositor-generated error shown in the on-screen error bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
