@@ -1,6 +1,8 @@
 //! Compositor state constructor. Wires every smithay protocol state,
 //! creates the seat, and initializes all runtime bookkeeping fields.
 
+mod system_keyboard;
+
 use crate::input::PointerDevices;
 use driftwm::protocols::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::{
@@ -72,7 +74,7 @@ fn ask_system(config: &driftwm::config::Config) -> Option<driftwm::config::Keybo
     .into_iter()
     .chain(driftwm::config::LOCALE1_PROPERTIES)
     .collect::<Vec<_>>();
-    super::system_keyboard::query(
+    system_keyboard::query(
         "busctl",
         &args,
         std::time::Duration::from_secs(2),
@@ -283,7 +285,7 @@ impl DriftWm {
             Ok(keyboard) => {
                 // Only once xkb took the layout: a rejected one drops its taps.
                 if let Some((system, adopted)) = system_keyboard.as_ref().zip(adopted.as_ref()) {
-                    super::system_keyboard::log_adopted(system, adopted);
+                    system_keyboard::log_adopted(system, adopted);
                 }
                 keyboard
             }

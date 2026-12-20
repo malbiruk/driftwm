@@ -14,9 +14,8 @@ const ANSWER_LIMIT: u64 = 64 * 1024;
 /// Runs `program` with `args` and reads its output as busctl's answer: the
 /// output up to its end, if that comes within `limit`. Returns by `limit`
 /// whatever the child does, and kills and reaps a child still there. Blocks
-/// for up to `limit`, so it must not run once the event loop has started. An
-/// answer that is late or does not parse is a warning with `warn`, else a
-/// debug line.
+/// for up to `limit`, which only start-up can afford. An answer that is late
+/// or does not parse is a warning with `warn`, else a debug line.
 pub(super) fn query(
     program: &str,
     args: &[&str],
@@ -32,7 +31,7 @@ pub(super) fn query(
         .stderr(Stdio::null());
     // SAFETY: `prepare_child` makes only async-signal-safe calls.
     unsafe {
-        command.pre_exec(super::prepare_child);
+        command.pre_exec(crate::state::prepare_child);
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
