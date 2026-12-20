@@ -12,10 +12,9 @@ use driftwm::config::{KeyboardLayout, SystemKeyboard, parse_locale1_json};
 const ANSWER_LIMIT: u64 = 64 * 1024;
 
 /// Runs `program` with `args` and reads its output as busctl's answer: the
-/// output up to its end, if that comes within `limit`. Returns by `limit`
-/// whatever the child does, and kills and reaps a child still there. Blocks
-/// for up to `limit`, which only start-up can afford. An answer that is late
-/// or does not parse is a warning with `warn`, else a debug line.
+/// output up to its end, if that comes within `limit`. Blocks for up to
+/// `limit` and kills and reaps a child still running. A late or unparsable
+/// answer is logged as a warning with `warn`, else at debug.
 pub(super) fn query(
     program: &str,
     args: &[&str],

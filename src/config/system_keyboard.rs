@@ -138,7 +138,7 @@ impl Config {
     }
 
     /// Whether a key, tap, mouse, gesture, touch or hot corner binding runs
-    /// `switch-layout`. The one place that walks every binding table.
+    /// `switch-layout`.
     fn binds_switch_layout(&self) -> bool {
         fn all<K: Eq + Hash, V>(bindings: &ContextBindings<K, V>) -> impl Iterator<Item = &V> {
             [&bindings.on_window, &bindings.on_canvas, &bindings.anywhere]

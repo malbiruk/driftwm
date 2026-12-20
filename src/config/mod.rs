@@ -1094,10 +1094,10 @@ impl Config {
             model: k.model.clone().unwrap_or_default(),
         };
 
-        // A group-switch xkb option bound to a modifier pair (alt+shift,
-        // ctrl+shift) rewrites the second key into a layout switch, so that
-        // exact chord never registers — a tap binding on it would silently
-        // never fire. Flag it instead of letting the user debug the silence.
+        // A group-switch xkb option on a modifier pair (see `switch_chord`)
+        // rewrites the second key into a layout switch, so that exact chord
+        // never registers — a tap binding on it would silently never fire.
+        // Flag it instead of letting the user debug the silence.
         for mods in tap_bindings.keys() {
             if let Some(opt) =
                 tap_option_conflict(mods, keyboard_layout.options.as_deref().unwrap_or_default())
