@@ -69,7 +69,8 @@ impl DriftWm {
         // other key, bound or not, belongs to the lock surface.
         if self.session_lock.is_locked() {
             let keyboard = self.seat.get_keyboard().unwrap();
-            keyboard.input::<(), _>(
+            let mods_before = keyboard.modifier_state();
+            let intercepted = keyboard.input::<(), _>(
                 self,
                 keycode,
                 key_state,
@@ -131,6 +132,11 @@ impl DriftWm {
                     FilterResult::Forward
                 },
             );
+            // As unlocked: an intercepted key that changed the modifiers (a
+            // lock key, AltGr) would leave the lock surface on the old state.
+            if intercepted.is_some() && keyboard.modifier_state() != mods_before {
+                keyboard.advertise_modifier_state(self);
+            }
             if let Some(tap_action @ Action::SwitchLayout(_)) = self.pending_tap_action.take() {
                 self.execute_action(&tap_action);
             }

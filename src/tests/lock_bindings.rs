@@ -16,6 +16,10 @@ use crate::state::{SpawnCapture, capture_spawns, take_captured_spawns};
 const KEY_Z: u32 = 44;
 const KEY_L: u32 = 38;
 const KEY_SPACE: u32 = 57;
+const KEY_CAPSLOCK: u32 = 58;
+const KEY_RIGHTALT: u32 = 100;
+const LOCK: u32 = 1 << 1;
+const MOD2: u32 = 1 << 4;
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_MUTE: u32 = 113;
 const KEY_VOLUMEDOWN: u32 = 114;
@@ -354,4 +358,45 @@ fn a_switch_layout_binding_on_a_latin_key_runs_under_a_non_latin_layout_on_the_l
     tap(&mut l.f, KEY_L);
 
     assert_eq!(active_layout(&mut l.f), 1);
+}
+
+/// `(mods_depressed, mods_locked)` of the last modifiers event the client heard.
+fn last_modifiers(f: &mut Fixture, id: ClientId) -> Option<(u32, u32)> {
+    f.roundtrip(id);
+    f.client(id)
+        .keyboard_events()
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            KeyboardEvent::Modifiers {
+                mods_depressed,
+                mods_locked,
+            } => Some((*mods_depressed, *mods_locked)),
+            _ => None,
+        })
+}
+
+#[test]
+fn a_caps_lock_key_bound_to_switch_layout_keeps_the_lock_surface_on_the_lock_state() {
+    let mut l = locked(&format!(
+        "{TWO_LAYOUTS}[keybindings]\n\"Caps_Lock\" = \"switch-layout next\"\n"
+    ));
+
+    tap(&mut l.f, KEY_CAPSLOCK);
+    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, LOCK | MOD2)));
+
+    tap(&mut l.f, KEY_CAPSLOCK);
+    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, MOD2)));
+}
+
+#[test]
+fn a_modifier_key_bound_to_switch_layout_leaves_nothing_held_on_the_lock_surface() {
+    let mut l = locked(
+        "[input.keyboard]\nlayout = \"de,us\"\n[keybindings]\n\"ISO_Level3_Shift\" = \"switch-layout next\"\n",
+    );
+
+    tap(&mut l.f, KEY_RIGHTALT);
+
+    assert_eq!(active_layout(&mut l.f), 1);
+    assert_eq!(last_modifiers(&mut l.f, l.locker), Some((0, MOD2)));
 }
