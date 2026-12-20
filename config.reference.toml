@@ -368,6 +368,7 @@
 [effects]
 # blur_radius = 5                # number of Kawase down+up passes
 # blur_strength = 1.5            # per-pass texel spread
+# blur_vibrancy = 1.0            # frost saturation; above 1 colours behind glow through
 # animate_blur_fps = 20          # cap (0-144) on re-sampling a background that
                                  # moves on its own (u_time shaders, wallpaper
                                  # daemons); 0 freezes it. Pans and zooms

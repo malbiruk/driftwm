@@ -733,6 +733,12 @@ Default: `1.5`
 
 per-pass texel spread
 
+### `blur_vibrancy`
+
+Default: `1.0`
+
+frost saturation; above 1 colours behind glow through
+
 ### `animate_blur_fps`
 
 Default: `20`

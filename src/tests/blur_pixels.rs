@@ -1279,3 +1279,66 @@ fn a_zoom_on_a_magnified_rounded_corner_recuts_its_frost() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+/// Centre of the frost over a flat dusty red, with the given `blur_vibrancy`.
+fn frost_over_dusty_red(vibrancy: f64) -> Option<[u8; 4]> {
+    let _gl = gl::lock();
+    let renderer = gl::surfaceless_renderer("blur vibrancy")?;
+    let temp = TempDir::new();
+    let shader = temp.path().join("dusty_red.glsl");
+    std::fs::write(
+        &shader,
+        "precision highp float;\nvarying vec2 v_coords;\n\
+         void main() { gl_FragColor = vec4(0.6, 0.4, 0.4, 1.0); }\n",
+    )
+    .unwrap();
+
+    let toml = config_toml(shader.to_str().unwrap(), 4, 1.5).replace(
+        "animate_blur_fps = 0\n",
+        &format!("animate_blur_fps = 0\nblur_vibrancy = {vibrancy:.1}\n"),
+    );
+    let mut f = Fixture::with_config(super::config(&toml));
+    let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), SCALE);
+    install_with_blur(&mut f, renderer);
+
+    let client = f.add_client();
+    let pixels =
+        super::render_pixels::solid_bgra(WINDOW_PHYSICAL.0, WINDOW_PHYSICAL.1, GHOST_BGRA, false);
+    super::map_window_shm(
+        &mut f,
+        client,
+        "frosted",
+        WINDOW_LOGICAL,
+        WINDOW_PHYSICAL,
+        &pixels,
+    );
+    super::tick_until_settled(&mut f);
+
+    let img = live_frame(&mut f, &output);
+    let centre = img.get_pixel(OUTPUT.0 / 2, OUTPUT.1 / 2).0;
+    uninstall_with_blur(&mut f, &output);
+    Some(centre)
+}
+
+fn saturation(p: [u8; 4]) -> i32 {
+    let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+    r.max(g).max(b) - r.min(g).min(b)
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn vibrancy_deepens_the_colour_behind_the_frost() {
+    let Some(neutral) = frost_over_dusty_red(1.0) else {
+        return;
+    };
+    let vivid = frost_over_dusty_red(2.0).expect("the renderer came up once");
+
+    assert!(
+        (48..=54).contains(&saturation(neutral)),
+        "vibrancy 1 leaves the colour as it is: {neutral:?}"
+    );
+    assert!(
+        saturation(vivid) >= 2 * saturation(neutral) - 6,
+        "vibrancy 2 doubles the saturation: {vivid:?} against {neutral:?}"
+    );
+}
