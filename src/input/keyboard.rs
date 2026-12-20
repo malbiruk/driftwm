@@ -64,9 +64,9 @@ impl DriftWm {
         let seat = self.seat.clone();
         driftwm::protocols::virtual_keyboard::restore_seat_keymap(self, &seat);
 
-        // While locked only the VT switch, `spawn-locked` bindings and a tap
-        // bound to `switch-layout` are acted on; every other key, bound or not,
-        // belongs to the lock surface.
+        // While locked only the VT switch, `spawn-locked` bindings and
+        // `switch-layout`, as a tap or as a key binding, are acted on; every
+        // other key, bound or not, belongs to the lock surface.
         if self.session_lock.is_locked() {
             let keyboard = self.seat.get_keyboard().unwrap();
             keyboard.input::<(), _>(
@@ -115,6 +115,16 @@ impl DriftWm {
                         let cmd = cmd.clone();
                         tracing::info!("Spawning (locked): {cmd}");
                         crate::state::spawn_command(&cmd, &state.config.child_env);
+                        state.suppressed_keys.insert(keycode_u32);
+                        return FilterResult::Intercept(());
+                    }
+                    // Run after the call, like the tap: the layout change takes
+                    // the keyboard's lock. No repeat, for the same reason as
+                    // `spawn-locked`.
+                    if let Some(action @ Action::SwitchLayout(_)) =
+                        state.key_binding(modifiers, &handle)
+                    {
+                        state.pending_tap_action = Some(action.clone());
                         state.suppressed_keys.insert(keycode_u32);
                         return FilterResult::Intercept(());
                     }
