@@ -362,9 +362,12 @@ pub fn mouse_action_fits(trigger: &MouseTrigger, action: &MouseAction) -> Result
         | MouseAction::ResizeWindow
         | MouseAction::ResizeWindowSnapped
         | MouseAction::AdaptivePan(_) => (button, "a button"),
-        MouseAction::CenterNearest | MouseAction::FocusNearest => {
+        // With a direction it is a plain action, which a notch runs and a
+        // scroll does not.
+        MouseAction::CenterNearest | MouseAction::FocusNearest if notch => {
             (button, "a button, or a direction after it")
         }
+        MouseAction::CenterNearest | MouseAction::FocusNearest => (button, "a button"),
         MouseAction::PanViewport => (
             button || scroll,
             "a button, trackpad-scroll or wheel-scroll",

@@ -1806,9 +1806,19 @@ fn a_mouse_binding_that_does_not_fit_its_trigger_is_refused_with_what_it_needs()
             "move-snapped-windows needs a button",
         ),
         (
-            "ctrl+trackpad-scroll",
+            "ctrl+wheel-down",
             "focus-nearest",
             "focus-nearest needs a button, or a direction after it",
+        ),
+        (
+            "ctrl+trackpad-scroll",
+            "focus-nearest",
+            "focus-nearest needs a button",
+        ),
+        (
+            "ctrl+wheel-scroll",
+            "center-nearest",
+            "center-nearest needs a button",
         ),
         (
             "ctrl+wheel-scroll",
