@@ -114,7 +114,8 @@ impl Config {
             .retain(|chord, _| self.named_taps.contains(chord));
     }
 
-    /// Whether a key, tap, mouse, gesture or touch binding runs `switch-layout`.
+    /// Whether a key, tap, mouse, gesture, touch or hot corner binding runs
+    /// `switch-layout`. The one place that walks every binding table.
     fn binds_switch_layout(&self) -> bool {
         fn all<K: Eq + Hash, V>(bindings: &ContextBindings<K, V>) -> impl Iterator<Item = &V> {
             [&bindings.on_window, &bindings.on_canvas, &bindings.anywhere]
@@ -129,6 +130,11 @@ impl Config {
                 .any(|entry| {
                     matches!(entry, GestureConfigEntry::Threshold(ThresholdAction::Fixed(a)) if switches(a))
                 })
+            || self
+                .output_configs
+                .iter()
+                .flat_map(|output| output.hot_corners.bindings.values())
+                .any(switches)
     }
 }
 
@@ -484,6 +490,21 @@ mod tests {
             assert_eq!(config.tap_lookup(&chord(false, true, true)), None, "{toml}");
             assert_eq!(result, Some(SystemKeyboard::default()), "{toml}");
         }
+    }
+
+    #[test]
+    fn a_hot_corner_that_switches_layouts_counts_as_a_switch() {
+        const CORNER: &str = "[[outputs]]\nname = \"eDP-1\"\n[outputs.hot_corners]\ntop_left = \"switch-layout next\"\n";
+        let with_corner = adopted(CORNER, &system("us,ru", ""));
+        assert_eq!(with_corner.iter_tap_bindings().count(), 0);
+
+        let mut alt_shift_named = config(&format!(
+            "[keybindings]\n\"alt+shift\" = \"none\"\n{CORNER}"
+        ));
+        assert_eq!(
+            alt_shift_named.use_system_keyboard(&system("us,ru", "")),
+            Some(SystemKeyboard::default())
+        );
     }
 
     #[test]
