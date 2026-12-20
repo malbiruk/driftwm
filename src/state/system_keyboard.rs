@@ -13,9 +13,10 @@ const ANSWER_LIMIT: u64 = 64 * 1024;
 
 /// Runs `program` with `args` and reads its output as busctl's answer: the
 /// output up to its end, if that comes within `limit`. Returns by `limit`
-/// whatever the child does, and kills and reaps it on every path. Blocks for up
-/// to `limit`, so it must not run once the event loop has started. An answer
-/// that is late or does not parse is a warning with `warn`, else a debug line.
+/// whatever the child does, and kills and reaps a child still there. Blocks
+/// for up to `limit`, so it must not run once the event loop has started. An
+/// answer that is late or does not parse is a warning with `warn`, else a
+/// debug line.
 pub(super) fn query(
     program: &str,
     args: &[&str],
@@ -54,8 +55,12 @@ pub(super) fn query(
     // A busctl that fails writes nothing: its status tells that from an answer
     // that does not parse.
     let status = fits.then(|| exit_status_by(&mut child, deadline)).flatten();
-    let _ = child.kill();
-    let _ = child.wait();
+    // `try_wait` fails once the kernel has reaped the child itself, as with
+    // SIGCHLD ignored, and its pid may then name another process.
+    if child.try_wait().is_ok() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     let answer = match answer {
         Ok(Ok(answer)) => answer,
