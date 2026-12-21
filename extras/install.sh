@@ -4,7 +4,7 @@ set -eu
 
 # The two EXTRAS_FLOTSAM_* variables override these, for a local clone in a test.
 repo=${EXTRAS_FLOTSAM_REPO:-https://github.com/malbiruk/flotsam}
-ref=${EXTRAS_FLOTSAM_REF:-v0.1.1}
+ref=${EXTRAS_FLOTSAM_REF:-v0.1.2}
 
 usage() {
     echo "Usage: $0 [--island | --no-island]"
