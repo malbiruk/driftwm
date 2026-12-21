@@ -26,6 +26,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use smithay::desktop::Window;
+use smithay::output::Output;
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
@@ -149,7 +150,8 @@ pub struct SessionStore {
     deadline: Option<Instant>,
     /// The stage id of every window the last completed write saved, and
     /// whether it was saved as a live client rather than a stand-in: what a
-    /// quit write is checked against.
+    /// quit write is checked against. Until this run writes, the stand-ins
+    /// loaded from the file.
     recorded: BTreeMap<ElementId, bool>,
 }
 
@@ -494,7 +496,7 @@ impl DriftWm {
             .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
-    /// Arm the debounced write when an output's camera or zoom has moved since
+    /// Arm the debounced write when an output's [`saved_view`] has moved since
     /// the motion that last armed it, on the longer [`CAMERA_WRITE_DEBOUNCE`].
     /// Driven once per event-loop iteration.
     ///
@@ -519,8 +521,8 @@ impl DriftWm {
             .space
             .outputs()
             .map(|output| {
-                let os = output_state(output);
-                (output.name(), os.camera, os.zoom)
+                let (camera, zoom) = saved_view(output);
+                (output.name(), camera, zoom)
             })
             .collect();
         // An output that went away drops its baseline instead of arming: a
@@ -564,21 +566,18 @@ impl DriftWm {
     }
 
     /// The Quit action's exit: run a pending write once, then stop the loop.
-    /// Ending in the stop keeps this from becoming a synchronous writer that
-    /// anything else could call.
+    /// Every caller stops the compositor.
     ///
-    /// Quit can share a batch with a logout tearing every client down, and a
-    /// close there can drop a saved window or turn it into a stand-in under the
-    /// same id. So the write runs only when every window the last write saved
-    /// is saved again, live if it was live, and is dropped otherwise. That
-    /// compares which windows are saved, not their geometry: a saved window
-    /// mid-teardown is written as it reports itself then, and windows never
-    /// saved (opened in the last second, widgets, dialogs, splash screens) can
-    /// close unnoticed, their closing reaching the file as a focus flag, a fit
-    /// push undone, a camera on its way elsewhere or one more stand-in. No
-    /// saved window is lost. Building the envelope also retires
-    /// `restore_focus` before the check decides, harmless only because the
-    /// stop follows.
+    /// Quit can share a batch with a logout tearing every client down, so the
+    /// write runs only when, since the last write, no saved window has gone,
+    /// no window has turned into a stand-in (a close under `suspend_on_close`
+    /// converts saved and unsaved windows alike), and no client owes an answer
+    /// to a size it was sent: until it commits one, a window that left
+    /// fullscreen, fit or fill, or was just adopted, reports its old size. A
+    /// window never saved can still close unnoticed, its side effects (a
+    /// focus flag, a fit push undone) reaching the file. Building the envelope
+    /// retires `restore_focus` before the check decides, harmless only because
+    /// the stop follows.
     pub(crate) fn quit_saving_session(&mut self) {
         // A pan in this same iteration has not reached the watcher yet.
         self.session_store_watch_cameras();
@@ -586,18 +585,26 @@ impl DriftWm {
         if self.session_store.path.is_some() && self.session_store.dirty {
             let (envelope, recorded) = self.build_session_envelope(true);
             let last = &self.session_store.recorded;
-            let gone = last.keys().filter(|id| !recorded.contains_key(id)).count();
-            let not_live = last
+            let held_back = if last.keys().any(|id| !recorded.contains_key(id)) {
+                Some("a saved window has gone since the last write")
+            } else if recorded
                 .iter()
-                .filter(|&(id, &live)| live && recorded.get(id) == Some(&false))
-                .count();
-            if gone + not_live == 0 {
-                self.write_session(&envelope, recorded);
+                .any(|(id, &live)| !live && last.get(id) != Some(&false))
+            {
+                Some("a window has turned into a stand-in since the last write")
+            } else if !self.pending_recenter.is_empty() || !self.pending_adopt_settle.is_empty() {
+                Some("a client has not answered the size it was sent")
             } else {
-                tracing::info!(
-                    "quit: pending session write dropped, {gone} saved windows gone and \
-                     {not_live} no longer live since the last write"
-                );
+                None
+            };
+            match held_back {
+                None => {
+                    self.session_store.dirty = false;
+                    self.write_session(&envelope, recorded);
+                }
+                Some(reason) => {
+                    tracing::info!("quit: pending session write dropped, {reason}");
+                }
             }
         }
         self.loop_signal.stop();
@@ -870,7 +877,8 @@ impl DriftWm {
 
     /// The canvas rect a live window restores to. Fullscreen and pinned windows
     /// live in screen space, so use the geometry the stand-in would land at: the
-    /// pre-fullscreen saved rect, or the unpin-to-canvas landing.
+    /// pre-fullscreen saved rect, or where the pin shows at its output's
+    /// [`saved_view`].
     fn live_window_rect(&self, window: &Window) -> (CanvasLoc, Size<i32, Logical>) {
         if let Some(output) = window
             .wl_surface()
@@ -882,10 +890,7 @@ impl DriftWm {
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(output) = self.output_by_name(&site.output)
         {
-            let (camera, zoom) = {
-                let os = output_state(&output);
-                (os.camera, os.zoom)
-            };
+            let (camera, zoom) = saved_view(&output);
             let canvas = CanvasLoc::rounded(
                 screen_to_canvas(ScreenPos(site.screen_pos.to_f64()), camera, zoom).0,
             );
@@ -895,20 +900,20 @@ impl DriftWm {
         (loc, window.geometry().size)
     }
 
-    /// Current per-output cameras, plus the durable entry of every output not
-    /// mapped now: the view held for its reconnect (see
+    /// The [`saved_view`] of every mapped output, plus the durable entry of
+    /// every output not mapped now: the view held for its reconnect (see
     /// `DriftWm::unplugged_cameras`), or the one the file held at startup for
     /// an output not seen since. The runtime state file drops an unmapped
     /// output; this one keeps it for the next login.
     fn per_output_cameras(&self) -> BTreeMap<String, SessionOutput> {
         let mut outputs = BTreeMap::new();
         for output in self.space.outputs() {
-            let os = output_state(output);
+            let (camera, zoom) = saved_view(output);
             outputs.insert(
                 output.name(),
                 SessionOutput {
-                    camera: [os.camera.x, os.camera.y],
-                    zoom: os.zoom,
+                    camera: [camera.x, camera.y],
+                    zoom,
                 },
             );
         }
@@ -920,6 +925,16 @@ impl DriftWm {
         }
         outputs
     }
+}
+
+/// The view `output` is saved at: under a fullscreen, the one from before it,
+/// which its exit returns to and around which the windows are saved at their
+/// windowed rects.
+fn saved_view(output: &Output) -> (Point<f64, Logical>, f64) {
+    let os = output_state(output);
+    os.fullscreen_return
+        .as_ref()
+        .map_or((os.camera, os.zoom), |ret| (ret.camera, ret.zoom))
 }
 
 /// A durable entry for a suspended window at canvas position `loc`, recorded as
