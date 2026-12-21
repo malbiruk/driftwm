@@ -154,7 +154,8 @@ pub struct SessionStore {
 }
 
 /// Each window a write saves, by stage id, with the stand-in it was saved as,
-/// or `None` for a live client.
+/// or `None` for a live client. Which stand-in matters because a slot can be
+/// adopted and turned into another stand-in under the same stage id.
 type SavedWindows = BTreeMap<ElementId, Option<SuspendedId>>;
 
 impl DriftWm {
