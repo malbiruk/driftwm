@@ -873,9 +873,14 @@ pub(crate) fn compile_blur_shaders(
         UniformName::new("u_halfpixel", UniformType::_2f),
         UniformName::new("u_offset", UniformType::_1f),
     ];
+    let up_uniforms = &[
+        UniformName::new("u_halfpixel", UniformType::_2f),
+        UniformName::new("u_offset", UniformType::_1f),
+        UniformName::new("u_vibrancy", UniformType::_1f),
+    ];
     match (
         renderer.compile_custom_texture_shader(BLUR_DOWN_SRC, uniforms),
-        renderer.compile_custom_texture_shader(BLUR_UP_SRC, uniforms),
+        renderer.compile_custom_texture_shader(BLUR_UP_SRC, up_uniforms),
         renderer.compile_custom_texture_shader(BLUR_MASK_SRC, &[]),
     ) {
         (Ok(d), Ok(u), Ok(m)) => (Some(d), Some(u), Some(m)),
@@ -894,6 +899,7 @@ pub(crate) fn compile_blur_shaders(
 /// instead leaves the remainder as `create_buffer` handed it over — undefined —
 /// and the taps at the sub-rect's edge read straight into it, because the
 /// mirror wrap reflects about the allocation edge and not the sub-rect's.
+#[allow(clippy::too_many_arguments)]
 fn render_blur(
     renderer: &mut GlesRenderer,
     down_shader: &GlesTexProgram,
@@ -902,6 +908,7 @@ fn render_blur(
     tex_b: &mut GlesTexture,
     offset: f32,
     passes: usize,
+    vibrancy: f32,
 ) -> Result<(), GlesError> {
     use smithay::backend::renderer::Texture;
 
@@ -918,13 +925,25 @@ fn render_blur(
             i,
             passes,
             true,
+            1.0,
         )?;
         std::mem::swap(tex_a, tex_b);
     }
 
     for i in 0..passes {
+        // Vibrancy only on the last pass, so the boost does not compound.
+        let pass_vibrancy = if i + 1 == passes { vibrancy } else { 1.0 };
         blur_pass(
-            renderer, up_shader, tex_a, tex_b, alloc, offset, i, passes, false,
+            renderer,
+            up_shader,
+            tex_a,
+            tex_b,
+            alloc,
+            offset,
+            i,
+            passes,
+            false,
+            pass_vibrancy,
         )?;
         std::mem::swap(tex_a, tex_b);
     }
@@ -945,6 +964,7 @@ fn blur_pass(
     i: usize,
     passes: usize,
     downscale: bool,
+    vibrancy: f32,
 ) -> Result<(), GlesError> {
     use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 
@@ -972,6 +992,12 @@ fn blur_pass(
     let src_buf: Rectangle<f64, smithay::utils::Buffer> =
         Rectangle::from_size((src_w as f64, src_h as f64).into());
 
+    let uniforms = [
+        Uniform::new("u_halfpixel", half_pixel),
+        Uniform::new("u_offset", pass_offset),
+        Uniform::new("u_vibrancy", vibrancy),
+    ];
+
     let src = tex_a.clone();
     {
         let mut target = renderer.bind(tex_b)?;
@@ -986,10 +1012,11 @@ fn blur_pass(
             Transform::Normal,
             1.0,
             Some(shader),
-            &[
-                Uniform::new("u_halfpixel", half_pixel),
-                Uniform::new("u_offset", pass_offset),
-            ],
+            if downscale {
+                &uniforms[..2]
+            } else {
+                &uniforms[..]
+            },
         )?;
         let _ = frame.finish()?;
     }
@@ -1172,6 +1199,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
     let blur_passes = state.config.effects.blur_radius as usize;
     // Shared by the taps and the pad, so the two cannot disagree on the scale.
     let blur_offset = state.config.effects.blur_strength as f32 * output_scale as f32;
+    let blur_vibrancy = state.config.effects.blur_vibrancy as f32;
     let context_id = renderer.as_gles_renderer().context_id();
     let output_name = output.name();
     let geom_gen = state.render.blur_geometry_generation;
@@ -1370,6 +1398,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                             tex_b,
                             blur_offset,
                             blur_passes,
+                            blur_vibrancy,
                         )
                         .is_ok();
                     if blurred {
@@ -1774,6 +1803,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             pad_b,
             blur_offset,
             blur_passes,
+            blur_vibrancy,
         )
         .is_err()
         {

@@ -1257,6 +1257,8 @@ pub struct BackendConfig {
 pub struct EffectsConfig {
     pub blur_radius: u32,
     pub blur_strength: f64,
+    /// Saturation of the frost: 1 is neutral, above 1 the colours behind glow through.
+    pub blur_vibrancy: f64,
     /// Refresh rate of the shared animated-background blur; `0` disables the
     /// live refresh (the frost freezes over an animated wallpaper). Animated
     /// wallpapers evolve slowly; re-blurring at a fraction of the output
@@ -1275,6 +1277,7 @@ impl Default for EffectsConfig {
         Self {
             blur_radius: 5,
             blur_strength: 1.5,
+            blur_vibrancy: 1.0,
             animate_blur_fps: 20,
             animation_speed: 0.5,
             animation_scale: 0.95,

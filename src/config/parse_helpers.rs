@@ -696,6 +696,7 @@ pub(super) fn parse_effects_config(raw: EffectsFileConfig, errors: &mut Warnings
     EffectsConfig {
         blur_radius: raw.blur_radius.unwrap_or(5),
         blur_strength: finite_non_negative(raw.blur_strength, "effects.blur_strength", 1.5, errors),
+        blur_vibrancy: finite_non_negative(raw.blur_vibrancy, "effects.blur_vibrancy", 1.0, errors),
         // 0 = off (frost freezes, stops re-sampling the animated wallpaper).
         animate_blur_fps: raw.animate_blur_fps.unwrap_or(20).min(144),
         animation_speed: unit_range_or_default(
