@@ -11,7 +11,7 @@
 
   <text x="36" y="58" class="title">driftwm</text>
 
-  <text x="36" y="100" class="head">OPEN</text>
+  <text x="36" y="100" class="head">BASICS</text>
   <text x="36" y="124"><tspan class="key">Super+Return</tspan><tspan x="196" class="what">terminal</tspan></text>
   <text x="36" y="144"><tspan class="key">Super+D</tspan><tspan x="196" class="what">find windows and apps</tspan></text>
   <text x="36" y="164"><tspan class="key">Super+Q</tspan><tspan x="196" class="what">close the window</tspan></text>
