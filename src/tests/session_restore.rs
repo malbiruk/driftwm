@@ -2746,6 +2746,62 @@ fn a_relaunched_window_killed_before_the_first_write_keeps_its_record() {
     assert_eq!(session::read(&path).entries, before.entries);
 }
 
+/// Under `suspend_on_close`, a relaunched window that closes before this run
+/// writes leaves a new stand-in in the slot of the one it adopted. Quit keeps
+/// the record from the file, which relaunches at the next start, rather than
+/// saving the new stand-in, which waits for the user.
+#[test]
+fn a_restored_stand_in_replaced_by_another_before_the_first_write_keeps_its_record() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    {
+        let mut f = Fixture::with_config(config_restore(true));
+        f.add_output(1, (1920, 1080));
+        inject_cache(&mut f, &cache, &["alpha"]);
+        f.state().session_store.path = Some(path.clone());
+        let a = f.add_client();
+        map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+        f.state().session_store_write_now();
+    }
+    let before = session::read(&path);
+
+    let config = config("[session]\nrestore_windows = \"relaunch\"\nsuspend_on_close = true\n");
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+    let restored = suspended_in_order(&mut f)[0].0.id;
+    assert!(f.state().relaunch_suspended(restored));
+    let token = f.state().pending_relaunch_token_for_test(restored).unwrap();
+
+    let a = f.add_client();
+    let surface = begin_window(&mut f, a, "alpha");
+    present_token(&mut f, a, &surface, token);
+    finish_window(&mut f, a, &surface, (400, 300));
+    // An untouched adopter that closes hands its slot back to the stand-in.
+    f.touch_all_windows();
+    f.kill_client(a);
+    f.pump(10);
+    let standins = suspended_in_order(&mut f);
+    assert!(
+        standins.len() == 1 && standins[0].0.id != restored && f.state().session_store_dirty(),
+        "precondition: a new stand-in took the slot, a write pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(
+        session::read(&path).entries,
+        before.entries,
+        "the file keeps the relaunching record"
+    );
+
+    // A stand-in left on the stage fails the teardown's leak check.
+    f.state().dismiss_suspended(standins[0].0.id);
+}
+
 /// With nothing changed since the last write, Quit has nothing to save and
 /// leaves the file alone.
 #[test]
@@ -2851,6 +2907,38 @@ fn quit_right_after_leaving_fullscreen_keeps_the_file() {
     );
 }
 
+/// A client that leaves fullscreen and settles at a size of its own instead of
+/// the one it had before: that size is a change to save, and Quit saves it.
+#[test]
+fn a_size_settled_after_leaving_fullscreen_is_saved_by_quit() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+    let a = f.add_client();
+    let surface = map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    f.client(a).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(a);
+    adopt_last_configure(&mut f, a, &surface);
+    f.state().session_store_write_now();
+    assert_eq!(
+        session::read(&path).entries[0].size,
+        [400, 300],
+        "precondition: saved at the windowed size"
+    );
+
+    f.client(a).window(&surface).unset_fullscreen();
+    ack_with_size(&mut f, a, &surface, (500, 350));
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(session::read(&path).entries[0].size, [500, 350]);
+}
+
 /// A relaunched window whose client takes a size of its own instead of the one
 /// the adopt sent never settles its adopt. Quit still saves, at the size the
 /// window draws.
@@ -2933,10 +3021,9 @@ fn closes_that_leave_stand_ins_behind_keep_the_file() {
     f.kill_client(a);
     f.kill_client(b);
     f.pump(10);
-    assert_eq!(
-        suspended_in_order(&mut f).len(),
-        2,
-        "precondition: both converted to stand-ins"
+    assert!(
+        suspended_in_order(&mut f).len() == 2 && f.state().session_store_dirty(),
+        "precondition: both converted to stand-ins, a write pending"
     );
 
     f.state().execute_action(&driftwm::config::Action::Quit);
@@ -3019,25 +3106,74 @@ fn quit_from_fullscreen_opens_the_next_start_on_the_view_from_before_it() {
         f.double_roundtrip(a);
         adopt_last_configure(&mut f, a, &surface);
         assert!(
-            f.state().session_store_dirty() && view_of(&out) != VIEW_B,
-            "precondition: the pan is pending and the fullscreen parked the view"
+            view_of(&out) != VIEW_B,
+            "precondition: the fullscreen parked the view"
         );
 
-        f.state().execute_action(&driftwm::config::Action::Quit);
-        assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B), "Quit");
-
-        std::fs::remove_file(&path).unwrap();
         f.state().session_store_write_now();
         assert_eq!(
             saved_view(&path, "HEADLESS-1"),
             Some(VIEW_B),
             "the debounced write"
         );
+
+        std::fs::remove_file(&path).unwrap();
+        let reply = crate::ipc::dispatch(
+            crate::ipc::protocol::Request::Bookmark {
+                name: Some("desk".into()),
+                to: Some((12.0, -34.0)),
+                delete: false,
+            },
+            f.state(),
+        );
+        assert!(
+            reply.is_ok() && f.state().session_store_dirty(),
+            "precondition: a bookmark set from a script left a write pending"
+        );
+        f.state().execute_action(&driftwm::config::Action::Quit);
+        assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B), "Quit");
     }
 
     let mut f = camera_restoring(&path);
     let back = f.hotplug_output(1, (1920, 1080));
     assert_eq!(view_of(&back), VIEW_B);
+}
+
+/// Each output is saved at its own view: a pan on one is saved while the other
+/// is fullscreen, and the fullscreen one keeps the view from before it.
+#[test]
+fn a_pan_beside_a_fullscreen_output_is_saved_with_both_views() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out1 = f.add_output(1, (1920, 1080));
+    let out2 = f.add_output(2, (1920, 1080));
+    let a = f.add_client();
+    let surface = map_window(&mut f, a, "alpha", (400, 300));
+    park(&out1, VIEW_B);
+    f.pump(1);
+    f.state().session_store_write_now();
+    let target = f.client(a).output("HEADLESS-1");
+    f.client(a).window(&surface).set_fullscreen(Some(&target));
+    f.double_roundtrip(a);
+    adopt_last_configure(&mut f, a, &surface);
+
+    park(&out2, VIEW_A);
+    f.pump(1);
+    assert!(
+        view_of(&out1) != VIEW_B && f.state().session_store_dirty(),
+        "precondition: HEADLESS-1 is parked by the fullscreen, the pan is pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(
+        (
+            saved_view(&path, "HEADLESS-1"),
+            saved_view(&path, "HEADLESS-2")
+        ),
+        (Some(VIEW_B), Some(VIEW_A))
+    );
 }
 
 /// The view a fullscreen parks is not one the session saves, so entering it
