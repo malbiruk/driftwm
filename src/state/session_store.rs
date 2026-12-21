@@ -572,8 +572,9 @@ impl DriftWm {
     /// write runs only when, since the last write, no saved window has gone,
     /// no window has turned into a stand-in (a close under `suspend_on_close`
     /// converts saved and unsaved windows alike), and no client owes an answer
-    /// to a size it was sent: until it commits one, a window that left
-    /// fullscreen, fit or fill, or was just adopted, reports its old size. A
+    /// to the size a fullscreen, fit or fill exit sent it: until it commits
+    /// one, it reports its old size. An adopted window's size is not waited
+    /// for, since its settle can stay owed for as long as the window lives. A
     /// window never saved can still close unnoticed, its side effects (a
     /// focus flag, a fit push undone) reaching the file. Building the envelope
     /// retires `restore_focus` before the check decides, harmless only because
@@ -592,8 +593,8 @@ impl DriftWm {
                 .any(|(id, &live)| !live && last.get(id) != Some(&false))
             {
                 Some("a window has turned into a stand-in since the last write")
-            } else if !self.pending_recenter.is_empty() || !self.pending_adopt_settle.is_empty() {
-                Some("a client has not answered the size it was sent")
+            } else if !self.pending_recenter.is_empty() {
+                Some("a client has not answered the size a fullscreen, fit or fill exit sent")
             } else {
                 None
             };

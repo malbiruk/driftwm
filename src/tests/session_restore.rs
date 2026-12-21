@@ -3,9 +3,9 @@
 //! seeding, and what arms the debounce. The debounced flush is the steady
 //! writer, and at shutdown only the Quit action runs a pending one, unless
 //! since the last write a saved window has gone or a window has turned into a
-//! stand-in, or while a client has not answered a size it was sent. A write
-//! records live windows as well as stand-ins, so a crash or a logout that kills
-//! the clients leaves the canvas as of the last flush in the file.
+//! stand-in, or while a client has not answered a fullscreen, fit or fill exit.
+//! A write records live windows as well as stand-ins, so a crash or a logout
+//! that kills the clients leaves the canvas as of the last flush in the file.
 //!
 //! That flush is a real calloop timer with no injectable clock, so scenarios
 //! drive `session_store_write_now` where production would wait the debounce
@@ -32,8 +32,8 @@ use crate::state::{
 use super::real::TempDir;
 use super::relaunch::{begin_window, finish_window, present_token};
 use super::{
-    Fixture, PositionOfI32, TICK, adopt_last_configure, config, map_window, server_surface,
-    window_by_app_id,
+    Fixture, PositionOfI32, TICK, ack_with_size, adopt_last_configure, config, map_window,
+    server_surface, window_by_app_id,
 };
 
 /// The default config with `[session].restore_windows` set as asked.
@@ -2851,11 +2851,11 @@ fn quit_right_after_leaving_fullscreen_keeps_the_file() {
     );
 }
 
-/// A relaunched window that took a stand-in's place still reports the size
-/// it mapped at until it commits the one the adopt sent. Quit in that gap
-/// keeps the file.
+/// A relaunched window whose client takes a size of its own instead of the one
+/// the adopt sent never settles its adopt. Quit still saves, at the size the
+/// window draws.
 #[test]
-fn quit_before_a_relaunched_window_took_its_size_keeps_the_file() {
+fn an_adopted_window_that_never_settled_does_not_stop_the_save() {
     let cache = TempDir::new();
     let tmp = TempDir::new();
     let path = tmp.path().join("session.json");
@@ -2868,7 +2868,6 @@ fn quit_before_a_relaunched_window_took_its_size_keeps_the_file() {
         map_at(&mut f, a, "alpha", (400, 300), (500, 500));
         f.state().session_store_write_now();
     }
-    let before = session::read(&path);
 
     let mut f = Fixture::with_config(config_restore(true));
     f.add_output(1, (1920, 1080));
@@ -2883,16 +2882,25 @@ fn quit_before_a_relaunched_window_took_its_size_keeps_the_file() {
     let surface = begin_window(&mut f, a, "alpha");
     present_token(&mut f, a, &surface, token);
     finish_window(&mut f, a, &surface, (700, 500));
-    let alpha = window_by_app_id(&mut f, "alpha");
+    ack_with_size(&mut f, a, &surface, (800, 600));
     assert!(
-        alpha.is_some_and(|w| w.geometry().size == Size::from((700, 500)))
-            && suspended_in_order(&mut f).is_empty(),
-        "precondition: adopted, and still at the size it mapped at"
+        suspended_in_order(&mut f).is_empty()
+            && !f.state().pending_adopt_settle.is_empty()
+            && f.state().session_store_dirty(),
+        "precondition: adopted, its settle still owed, a write pending"
     );
 
     f.state().execute_action(&driftwm::config::Action::Quit);
 
-    assert_eq!(session::read(&path).entries, before.entries);
+    let saved = session::read(&path).entries;
+    assert_eq!(
+        saved
+            .iter()
+            .map(|e| (e.app_id.as_str(), e.size))
+            .collect::<Vec<_>>(),
+        [("alpha", [800, 600])],
+        "Quit saved the window at the size it draws"
+    );
     // An untouched adopter closing at teardown would hand its slot back to a
     // stand-in that fails the leak check.
     f.touch_all_windows();
