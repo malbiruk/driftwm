@@ -165,7 +165,7 @@ driftwm msg resize [OPTIONS] [WIDTH] [HEIGHT]
 
 Get a window's size, or resize it to `<width> <height>`.
 
-Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. On a canvas with a fixed size each edge stops at the border. Refused for pinned, fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
+Dimensions are the visible frame, including any compositor-drawn title bar and border. A request is clamped to the client's declared limits — which describe the content inside that frame — and the reply echoes what was configured, not what the client went on to commit. On a canvas with a fixed size each edge stops at the border. A pinned window keeps its top-left corner on screen. Refused for fullscreen and `widget = true` windows (`widget = "movable"` takes it), and while the window is under an interactive move or resize.
 
 `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
 

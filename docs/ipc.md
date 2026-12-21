@@ -44,7 +44,8 @@ Window and camera positions use the same convention as
 point, with **Y pointing up**. `move 0 0` centers the focused window on the
 origin, `camera 0 0` centers the viewport there, and positive `y` is above.
 Pinned and fullscreen windows live in screen space, not on the canvas, so `move`
-refuses to reposition them and `resize` refuses to resize them. Reading either
+refuses to reposition them. `resize` refuses a fullscreen window and resizes a
+pinned one from its top-left corner, which stays put on screen. Reading either
 still works.
 
 On a canvas with a fixed [`[canvas] size`](config.md#canvas), `move` keeps the
