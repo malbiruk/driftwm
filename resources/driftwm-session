@@ -9,7 +9,8 @@
 if [ -z "$_DRIFTWM_WRAPPER" ]; then
     export _DRIFTWM_WRAPPER=1
     # Some shells stay as the parent of a -c command; exec keeps them out of the
-    # chain, so signals sent to the session reach driftwm.
+    # chain, so signals sent to the session reach this script, and with it
+    # systemctl or driftwm, directly.
     exec "$SHELL" -l -c "exec $0 $*"
 fi
 
@@ -50,18 +51,21 @@ else
     fi
     # Without a session bus (nothing imported one via PAM) start a private one, so
     # D-Bus-activated services (xdg-desktop-portal, PipeWire, ...) keep working.
-    # driftwm still replaces this shell, so signals reach it directly, and a
+    # driftwm replaces this shell, so signals reach it directly, and a
     # watcher stops the bus once driftwm is gone. The watcher ignores TERM and
-    # HUP so a signal to the whole session cannot end it before the bus.
+    # HUP so a signal to the whole session cannot end it before the bus. If the
+    # daemon does not print exactly an address and a pid, no bus is exported.
     if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && hash dbus-daemon >/dev/null 2>&1; then
         # shellcheck disable=SC2046 # the address and the pid, one word each
         set -- $(dbus-daemon --session --fork --print-address=1 --print-pid=1)
-        export DBUS_SESSION_BUS_ADDRESS="$1"
-        (
-            trap '' TERM HUP
-            while kill -0 $$ && kill -0 "$2"; do sleep 1; done
-            kill "$2"
-        ) >/dev/null 2>&1 &
+        if [ $# -eq 2 ]; then
+            export DBUS_SESSION_BUS_ADDRESS="$1"
+            (
+                trap '' TERM HUP
+                while kill -0 $$ && kill -0 "$2"; do sleep 1; done
+                kill "$2"
+            ) >/dev/null 2>&1 &
+        fi
     fi
     exec driftwm --backend udev
 fi
