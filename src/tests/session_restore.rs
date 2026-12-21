@@ -29,8 +29,11 @@ use crate::state::{
 };
 
 use super::real::TempDir;
-use super::relaunch::{begin_window, finish_window};
-use super::{Fixture, PositionOfI32, TICK, config, map_window, server_surface, window_by_app_id};
+use super::relaunch::{begin_window, finish_window, present_token};
+use super::{
+    Fixture, PositionOfI32, TICK, adopt_last_configure, config, map_window, server_surface,
+    window_by_app_id,
+};
 
 /// The default config with `[session].restore_windows` set as asked.
 fn config_restore(on: bool) -> Config {
@@ -2585,6 +2588,221 @@ fn quit_after_recorded_windows_died_keeps_the_file() {
         before.entries,
         "the two killed windows are still in the file"
     );
+}
+
+/// A window nudged within the last second is still on the short debounce; Quit
+/// runs that write, so the file holds the window where it was left.
+#[test]
+fn a_window_moved_just_before_quit_is_restored_where_it_was_left() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+
+    let a = f.add_client();
+    map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    f.state().session_store_write_now();
+    let before = session::read(&path).entries[0].position;
+    let alpha = window_by_app_id(&mut f, "alpha").unwrap();
+    let x_before = f.state().stage.position_of_i32(&alpha).unwrap().x;
+
+    let serial = SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&alpha, serial);
+    f.state()
+        .execute_action(&driftwm::config::Action::NudgeWindow(
+            driftwm::config::Direction::Right,
+        ));
+    let moved = f.state().stage.position_of_i32(&alpha).unwrap().x - x_before;
+    assert!(
+        moved > 0 && f.state().session_store_dirty(),
+        "precondition: the nudge moved the window and left a write pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    let saved = session::read(&path).entries;
+    assert_eq!(saved[0].position, [before[0] + i64::from(moved), before[1]]);
+}
+
+/// A pan that lands in the same loop iteration as Quit has not reached the
+/// camera watcher, so Quit has to look at the view itself.
+#[test]
+fn a_pan_in_the_same_iteration_as_quit_is_saved() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    f.pump(1);
+    f.state().session_store_write_now();
+
+    park(&out, VIEW_B);
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+}
+
+/// A close under `suspend_on_close` turns a saved live window into a stand-in
+/// that keeps its stage id, so the window is still there but no longer a live
+/// one. Quit keeps the file rather than saving a stage that is being torn down.
+#[test]
+fn quit_after_a_suspend_on_close_conversion_keeps_the_file() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let config = config_restore_with_rule(
+        true,
+        "[[window_rules]]\napp_id = \"beta\"\nsuspend_on_close = true\n",
+    );
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha", "beta"]);
+    f.state().session_store.path = Some(path.clone());
+
+    let a = f.add_client();
+    map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    let b = f.add_client();
+    map_at(&mut f, b, "beta", (200, 200), (-300, 100));
+    // A young window that closes is removed, not converted.
+    f.touch_all_windows();
+    f.state().session_store_write_now();
+    let before = session::read(&path);
+    assert_eq!(before.entries.len(), 2, "precondition: both are saved");
+
+    f.kill_client(b);
+    f.pump(10);
+    assert_eq!(
+        suspended_in_order(&mut f).len(),
+        1,
+        "precondition: beta converted to a stand-in"
+    );
+    assert!(
+        f.state().session_store_dirty(),
+        "precondition: the conversion left a write pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(session::read(&path).entries, before.entries);
+
+    let sid = suspended_in_order(&mut f)[0].0.id;
+    f.state().dismiss_suspended(sid);
+    f.state().session_store_write_now();
+}
+
+/// A window relaunched from the file is the file's only record of itself until
+/// this run writes. If its client dies first, Quit still keeps that record.
+#[test]
+fn a_relaunched_window_killed_before_the_first_write_keeps_its_record() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    {
+        let mut f = Fixture::with_config(config_restore(true));
+        f.add_output(1, (1920, 1080));
+        inject_cache(&mut f, &cache, &["alpha"]);
+        f.state().session_store.path = Some(path.clone());
+        let a = f.add_client();
+        map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+        f.state().session_store_write_now();
+    }
+    let before = session::read(&path);
+    assert_eq!(before.entries.len(), 1, "precondition: alpha is saved");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+    let sid = suspended_in_order(&mut f)[0].0.id;
+    assert!(f.state().relaunch_suspended(sid));
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+
+    let a = f.add_client();
+    let surface = begin_window(&mut f, a, "alpha");
+    present_token(&mut f, a, &surface, token);
+    finish_window(&mut f, a, &surface, (400, 300));
+    assert!(
+        window_by_app_id(&mut f, "alpha").is_some(),
+        "precondition: the relaunched window adopted the stand-in's slot"
+    );
+    // An untouched adopter that closes hands its slot back to the stand-in.
+    f.touch_all_windows();
+
+    f.kill_client(a);
+    f.pump(10);
+    assert!(
+        f.state().session_store_dirty(),
+        "precondition: the close left a write pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(session::read(&path).entries, before.entries);
+}
+
+/// With nothing changed since the last write, Quit has nothing to save and
+/// leaves the file alone.
+#[test]
+fn quit_with_nothing_pending_writes_nothing() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+    let a = f.add_client();
+    map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    f.state().session_store_write_now();
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        !f.state().session_store_dirty(),
+        "precondition: nothing is pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert!(!path.exists());
+}
+
+/// Quit does not leave fullscreen first: the write sees the fullscreen record
+/// and saves the rect the window had before it, not the screen-sized one the
+/// client still reports.
+#[test]
+fn quit_from_fullscreen_saves_the_windowed_rect() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha"]);
+    f.state().session_store.path = Some(path.clone());
+    let a = f.add_client();
+    let surface = map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    let alpha = window_by_app_id(&mut f, "alpha").unwrap();
+    f.state().session_store_write_now();
+    let before = session::read(&path).entries[0].clone();
+
+    f.client(a).window(&surface).set_fullscreen(None);
+    f.double_roundtrip(a);
+    adopt_last_configure(&mut f, a, &surface);
+    assert!(
+        f.state().is_window_fullscreen(&alpha),
+        "precondition: the window is fullscreen"
+    );
+    f.state().session_store_mark_dirty();
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    let saved = session::read(&path).entries[0].clone();
+    assert_eq!((saved.position, saved.size), (before.position, before.size));
 }
 
 /// The IPC `resize` verb (and the grow/shrink steps behind it) settles on the
