@@ -408,6 +408,7 @@ impl CompositorHandler for DriftWm {
                             .set_position(&StageWindow::Client(window.clone()), new_loc);
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());
+                        self.session_store_mark_dirty();
                     }
                 }
 

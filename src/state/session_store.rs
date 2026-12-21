@@ -148,12 +148,14 @@ pub struct SessionStore {
     /// behind after the token is gone would answer for a timer that no longer
     /// exists.
     deadline: Option<Instant>,
-    /// The stage id of every window the last completed write saved, and
-    /// whether it was saved as a live client rather than a stand-in: what a
-    /// quit write is checked against. Seeded from the file's stand-ins until
-    /// this run writes.
-    recorded: BTreeMap<ElementId, bool>,
+    /// What the last completed write saved: what a quit write is checked
+    /// against. Seeded from the file's stand-ins until this run writes.
+    last_saved: SavedWindows,
 }
+
+/// Each window a write saves, by stage id, with the stand-in it was saved as,
+/// or `None` for a live client.
+type SavedWindows = BTreeMap<ElementId, Option<SuspendedId>>;
 
 impl DriftWm {
     /// Read the durable session at startup: stash per-output cameras for
@@ -221,7 +223,7 @@ impl DriftWm {
                 .find_suspended(sid)
                 .and_then(|s| self.stage.id_of(&StageWindow::Suspended(s)))
             {
-                self.session_store.recorded.insert(id, false);
+                self.session_store.last_saved.insert(id, Some(sid));
             }
             if relaunch {
                 self.session_store.startup_relaunches.push(sid);
@@ -560,8 +562,8 @@ impl DriftWm {
     fn session_store_flush(&mut self) {
         self.session_store.dirty = false;
         if self.session_store.path.is_some() {
-            let (envelope, recorded) = self.build_session_envelope(true);
-            self.write_session(&envelope, recorded);
+            let (envelope, saving) = self.build_session_envelope(true);
+            self.write_session(&envelope, saving);
         }
     }
 
@@ -569,25 +571,27 @@ impl DriftWm {
     ///
     /// Quit can share a batch with a logout tearing every client down, so the
     /// write is dropped when, since the last write, a saved window has gone, a
-    /// window has turned into a stand-in, or a client has not answered the size
-    /// a fullscreen, fit or fill exit sent it (it would be saved at the old
-    /// size). An adopted window's settle is not waited for: it can stay owed as
-    /// long as the window lives. Building the envelope retires `restore_focus`
-    /// before the check decides, harmless only because the stop follows.
+    /// window has turned into a new stand-in, or a client has not answered the
+    /// size a fullscreen, fit or fill exit sent it (it would be saved at the
+    /// old size). An adopted window's settle is not waited for: it can stay
+    /// owed as long as the window lives. A window never saved can close
+    /// unnoticed, its closing reaching the file as a focus flag or a fit push
+    /// undone. Building the envelope retires `restore_focus` before the check
+    /// decides, harmless only because the stop follows.
     pub(crate) fn quit_saving_session(&mut self) {
         // A pan in this same iteration has not reached the watcher yet.
         self.session_store_watch_cameras();
         self.session_store_cancel_debounce();
         if self.session_store.path.is_some() && self.session_store.dirty {
-            let (envelope, recorded) = self.build_session_envelope(true);
-            let last = &self.session_store.recorded;
-            let held_back = if last.keys().any(|id| !recorded.contains_key(id)) {
+            let (envelope, saving) = self.build_session_envelope(true);
+            let last_saved = &self.session_store.last_saved;
+            let held_back = if last_saved.keys().any(|id| !saving.contains_key(id)) {
                 Some("a saved window has gone since the last write")
-            } else if recorded
+            } else if saving
                 .iter()
-                .any(|(id, &live)| !live && last.get(id) != Some(&false))
+                .any(|(id, standin)| standin.is_some() && last_saved.get(id) != Some(standin))
             {
-                Some("a window has turned into a stand-in since the last write")
+                Some("a window has turned into a new stand-in since the last write")
             } else if !self.pending_recenter.is_empty() {
                 Some("a client has not answered the size a fullscreen, fit or fill exit sent")
             } else {
@@ -596,7 +600,7 @@ impl DriftWm {
             match held_back {
                 None => {
                     self.session_store.dirty = false;
-                    self.write_session(&envelope, recorded);
+                    self.write_session(&envelope, saving);
                 }
                 Some(reason) => {
                     tracing::info!("quit: pending session write dropped, {reason}");
@@ -606,29 +610,26 @@ impl DriftWm {
         self.loop_signal.stop();
     }
 
-    /// Write `envelope`, keeping `recorded` only when the write lands: it has
-    /// to describe what the file holds.
-    fn write_session(&mut self, envelope: &SessionEnvelope, recorded: BTreeMap<ElementId, bool>) {
+    /// Write `envelope`, keeping `saving` only when the write lands: it has to
+    /// describe what the file holds.
+    fn write_session(&mut self, envelope: &SessionEnvelope, saving: SavedWindows) {
         let Some(path) = self.session_store.path.clone() else {
             return;
         };
         // Never fsync'd: it would block the main loop once a second through a
         // drag or a pan, and buys nothing against the crashes this file is for.
         match session::write(&path, envelope, false) {
-            Ok(()) => self.session_store.recorded = recorded,
+            Ok(()) => self.session_store.last_saved = saving,
             Err(err) => tracing::warn!("failed to write durable session store: {err}"),
         }
     }
 
-    /// Serialize the current durable state, with the stage id of each window
-    /// entry and whether it was written from a live client. Suspended windows
-    /// carry their own origin; live windows are appended as `Quit` records when
-    /// `include_live` and their resolved `restore_windows` allows it.
-    /// Carried-forward entries lead so freshly-active windows restore on top.
-    fn build_session_envelope(
-        &mut self,
-        include_live: bool,
-    ) -> (SessionEnvelope, BTreeMap<ElementId, bool>) {
+    /// Serialize the current durable state, with the windows it saves.
+    /// Suspended windows carry their own origin; live windows are appended as
+    /// `Quit` records when `include_live` and their resolved `restore_windows`
+    /// allows it. Carried-forward entries lead so freshly-active windows
+    /// restore on top.
+    fn build_session_envelope(&mut self, include_live: bool) -> (SessionEnvelope, SavedWindows) {
         // The record id is informational (materialization assigns fresh
         // in-process ids); numbering live windows past the suspended ids just
         // keeps them distinct within this write.
@@ -695,7 +696,7 @@ impl DriftWm {
         // against the apps that actually came back.
         let mut tail: Vec<SessionEntry> = Vec::new();
         let mut live_counts: HashMap<String, usize> = HashMap::new();
-        let mut recorded = BTreeMap::new();
+        let mut saving = SavedWindows::new();
         for (window, saved) in windows.iter().zip(saved_live) {
             let has_focus = focused.as_ref() == Some(window);
             let id = self.stage.id_of(window);
@@ -716,7 +717,7 @@ impl DriftWm {
                 // the two sources can never flag two entries.
                 entry.focused = has_focus || pending_focus == Some(s.id);
                 tail.push(entry);
-                recorded.extend(id.map(|id| (id, false)));
+                saving.extend(id.map(|id| (id, Some(s.id))));
             } else if let Some((client, identity)) = saved {
                 let mut entry = self.live_window_entry(
                     &client,
@@ -728,7 +729,7 @@ impl DriftWm {
                 entry.focused = has_focus;
                 *live_counts.entry(entry.app_id.clone()).or_default() += 1;
                 tail.push(entry);
-                recorded.extend(id.map(|id| (id, true)));
+                saving.extend(id.map(|id| (id, None)));
             }
         }
 
@@ -767,7 +768,7 @@ impl DriftWm {
                 self.session_store.durable_bookmarks.clone()
             },
         };
-        (envelope, recorded)
+        (envelope, saving)
     }
 
     /// The effective `restore_windows` for `(app_id, title)`: a matching window
