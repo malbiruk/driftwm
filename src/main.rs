@@ -367,8 +367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Deliberately no durable session write here: by this point the batch that
     // stopped the loop has already dispatched whatever client disconnects came
     // with it, so a rebuild would serialize a drained stage over a good file
-    // (see `DriftWm::session_store_mark_dirty`). A Quit action ran its guarded
-    // write before it stopped the loop.
+    // (see `DriftWm::session_store_mark_dirty`).
     data.remove_state_file();
 
     run_result?;
