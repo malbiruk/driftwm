@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 720 500">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1040" viewBox="0 0 720 520">
   <style>
     text { font-family: sans-serif; font-size: 13px; fill: #ffffff; }
     .title { font-size: 26px; font-weight: 600; }
@@ -7,7 +7,7 @@
     .what { fill: #b4b4b4; }
     .note { font-size: 12px; fill: #8a8a8a; }
   </style>
-  <rect width="720" height="500" rx="20" fill="#000000"/>
+  <rect width="720" height="520" rx="20" fill="#000000"/>
 
   <text x="36" y="58" class="title">driftwm</text>
 
@@ -38,14 +38,18 @@
   <text x="684" y="264" class="key" text-anchor="end">pinch in</text>
   <text x="372" y="284"><tspan class="key">Super+A</tspan><tspan x="520" class="what">home / back</tspan></text>
   <text x="684" y="284" class="key" text-anchor="end">pinch out</text>
-  <text x="372" y="304"><tspan class="key">Alt+Tab</tspan><tspan x="520" class="what">next window</tspan></text>
-  <text x="372" y="324"><tspan class="key">Super+C</tspan><tspan x="520" class="what">center the window</tspan></text>
-  <text x="372" y="344"><tspan class="key">Super+1 to 4</tspan><tspan x="520" class="what">bookmark</tspan></text>
-  <text x="372" y="364"><tspan class="key">Super+Shift+1 to 4</tspan><tspan x="520" class="what">save a bookmark</tspan></text>
+  <text x="372" y="304"><tspan class="key">Super+C</tspan><tspan x="520" class="what">center the window</tspan></text>
+  <text x="684" y="304" class="key" text-anchor="end">hold</text>
+  <text x="372" y="324"><tspan class="key">Alt+Tab</tspan><tspan x="520" class="what">next window</tspan></text>
+  <text x="372" y="344"><tspan class="key">Super+1-4</tspan><tspan x="520" class="what">bookmark</tspan></text>
+  <text x="372" y="364"><tspan class="key">Super+Shift+1-4</tspan><tspan x="520" class="what">save a bookmark</tspan></text>
 
   <text x="36" y="400" class="head">WITH FLOTSAM</text>
-  <text x="36" y="424"><tspan class="key">Super+E, or click the island</tspan><tspan dx="10" class="what">control center</tspan><tspan dx="24" class="key">Super+N</tspan><tspan dx="10" class="what">notifications</tspan><tspan dx="24" class="key">Super+V</tspan><tspan dx="10" class="what">clipboard</tspan></text>
+  <text x="36" y="424"><tspan class="key">Super+E</tspan><tspan x="196" class="what">control center</tspan></text>
+  <text x="36" y="444"><tspan class="key">Super+N</tspan><tspan x="196" class="what">notifications</tspan></text>
+  <text x="372" y="424"><tspan class="key">Super+V</tspan><tspan x="520" class="what">clipboard</tspan></text>
+  <text x="372" y="444"><tspan class="key">Click the island</tspan><tspan x="520" class="what">control center</tspan></text>
 
-  <text x="36" y="456" class="note">For the rest, run driftwm msg bindings in a terminal.</text>
-  <text x="36" y="474" class="note">To remove this sheet, delete the driftwm-shortcuts line from autostart in ~/.config/driftwm/config.toml</text>
+  <text x="36" y="476" class="note">For the rest, run driftwm msg bindings in a terminal.</text>
+  <text x="36" y="494" class="note">To remove this sheet, delete the driftwm-shortcuts line from autostart in ~/.config/driftwm/config.toml</text>
 </svg>

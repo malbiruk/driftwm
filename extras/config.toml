@@ -50,7 +50,7 @@ title = "driftwm-shortcuts"
 widget = true
 decoration = "none"
 position = [0, 0]
-size = [720, 500]
+size = [720, 520]
 
 # Apps that live at home (mod+a), left and right of the sheet. If they are open
 # when you log out, they start again at the next login. `driftwm msg state`
