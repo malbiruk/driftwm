@@ -1416,6 +1416,7 @@ Supported fields:
 - `size` — [width, height] of the visual frame (content plus driftwm's title bar and border) at open; you and the app can resize it later (widget = true blocks resizing by hand).
 - `fullscreen` — true: open the window fullscreen.
 - `focus_on_open` — false: map the window without focusing it or moving the camera to it (default: true). A dialog takes focus only when its parent has it.
+- `snap` — false: take no part in snapping: the window does not snap to its neighbours while dragged or resized, and they do not snap to it (default: true). For free-form widgets such as stickers.
 - `widget` — a widget sits below normal windows, skipped by navigation and Alt-Tab:
   - widget = true — can't be moved or resized by hand (`msg move` still works)
   - widget = "movable" — drags, gestures, nudges and `msg resize` reach it too, and it snaps to other widgets

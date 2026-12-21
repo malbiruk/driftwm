@@ -12,7 +12,7 @@ Most rule effects are resolved once, when a window maps — see
 in config order and merged together:
 
 - **Scalar fields** (`decoration`, `opacity`, `position`, `size`,
-  `fullscreen`, `focus_on_open`, `border_width`, `border_color`,
+  `fullscreen`, `focus_on_open`, `snap`, `border_width`, `border_color`,
   `border_color_focused`, `corner_radius`, `shadow`, `output`, `layer_order`,
   `suspend_on_close`, `restore_windows`): last-wins — a later rule overrides an
   earlier one.
