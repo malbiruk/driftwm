@@ -3,12 +3,14 @@
 # Re-execs through a login shell to pick up /etc/profile, ~/.profile and PAM
 # env vars, then runs driftwm. When systemd user manager is available it starts
 # driftwm as a user service for cgroup isolation and journald logging; otherwise
-# it falls back to running driftwm directly (e.g. on runit-based distros), under
-# dbus-run-session when no session bus is already present.
+# it falls back to running driftwm directly (e.g. on runit-based distros), with
+# a private session bus when none is already present.
 
 if [ -z "$_DRIFTWM_WRAPPER" ]; then
     export _DRIFTWM_WRAPPER=1
-    exec "$SHELL" -l -c "$0 $@"
+    # Some shells stay as the parent of a -c command; exec keeps them out of the
+    # chain, so signals sent to the session reach driftwm.
+    exec "$SHELL" -l -c "exec $0 $*"
 fi
 
 has_systemd=0
@@ -42,11 +44,24 @@ if [ "$has_systemd" -eq 1 ]; then
     systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 else
     # No systemd user manager (runit, OpenRC, etc.) — run compositor directly.
-    # Environment is already set up via the login-shell re-exec above. Without
-    # a session bus (nothing imported one via PAM) start a private one, so
+    # Environment is already set up via the login-shell re-exec above.
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    fi
+    # Without a session bus (nothing imported one via PAM) start a private one, so
     # D-Bus-activated services (xdg-desktop-portal, PipeWire, ...) keep working.
-    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && hash dbus-run-session >/dev/null 2>&1; then
-        exec dbus-run-session -- driftwm --backend udev
+    # driftwm still replaces this shell, so signals reach it directly, and a
+    # watcher stops the bus once driftwm is gone. The watcher ignores TERM and
+    # HUP so a signal to the whole session cannot end it before the bus.
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && hash dbus-daemon >/dev/null 2>&1; then
+        # shellcheck disable=SC2046 # the address and the pid, one word each
+        set -- $(dbus-daemon --session --fork --print-address=1 --print-pid=1)
+        export DBUS_SESSION_BUS_ADDRESS="$1"
+        (
+            trap '' TERM HUP
+            while kill -0 $$ && kill -0 "$2"; do sleep 1; done
+            kill "$2"
+        ) >/dev/null 2>&1 &
     fi
     exec driftwm --backend udev
 fi
