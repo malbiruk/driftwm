@@ -150,8 +150,8 @@ pub struct SessionStore {
     deadline: Option<Instant>,
     /// The stage id of every window the last completed write saved, and
     /// whether it was saved as a live client rather than a stand-in: what a
-    /// quit write is checked against. Until this run writes, the stand-ins
-    /// loaded from the file.
+    /// quit write is checked against. Seeded from the file's stand-ins until
+    /// this run writes.
     recorded: BTreeMap<ElementId, bool>,
 }
 
@@ -566,19 +566,14 @@ impl DriftWm {
     }
 
     /// The Quit action's exit: run a pending write once, then stop the loop.
-    /// Every caller stops the compositor.
     ///
     /// Quit can share a batch with a logout tearing every client down, so the
-    /// write runs only when, since the last write, no saved window has gone,
-    /// no window has turned into a stand-in (a close under `suspend_on_close`
-    /// converts saved and unsaved windows alike), and no client owes an answer
-    /// to the size a fullscreen, fit or fill exit sent it: until it commits
-    /// one, it reports its old size. An adopted window's size is not waited
-    /// for, since its settle can stay owed for as long as the window lives. A
-    /// window never saved can still close unnoticed, its side effects (a
-    /// focus flag, a fit push undone) reaching the file. Building the envelope
-    /// retires `restore_focus` before the check decides, harmless only because
-    /// the stop follows.
+    /// write is dropped when, since the last write, a saved window has gone, a
+    /// window has turned into a stand-in, or a client has not answered the size
+    /// a fullscreen, fit or fill exit sent it (it would be saved at the old
+    /// size). An adopted window's settle is not waited for: it can stay owed as
+    /// long as the window lives. Building the envelope retires `restore_focus`
+    /// before the check decides, harmless only because the stop follows.
     pub(crate) fn quit_saving_session(&mut self) {
         // A pan in this same iteration has not reached the watcher yet.
         self.session_store_watch_cameras();
