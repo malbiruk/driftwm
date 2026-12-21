@@ -42,6 +42,7 @@ pub struct RenderCache {
     pub blur_down_shader: Option<GlesTexProgram>,
     pub blur_up_shader: Option<GlesTexProgram>,
     pub blur_mask_shader: Option<GlesTexProgram>,
+    pub blur_refract_shader: Option<GlesTexProgram>,
     /// Keyed by `(output name, surface id)`: a window visible on two outputs needs
     /// an independent blur per output (different scale, size, behind-scene). Keying
     /// by output also lets each output's per-frame prune touch only its own entries.
@@ -121,6 +122,7 @@ impl RenderCache {
             blur_down_shader: None,
             blur_up_shader: None,
             blur_mask_shader: None,
+            blur_refract_shader: None,
             blur_cache: HashMap::new(),
             frame_is_cross_gpu: false,
             blur_geometry_generation: 0,
@@ -157,6 +159,7 @@ impl RenderCache {
         self.blur_down_shader = blur_down;
         self.blur_up_shader = blur_up;
         self.blur_mask_shader = blur_mask;
+        self.blur_refract_shader = crate::render::compile_refract_shader(renderer);
         // The blur's wrap mode is a property of the GL context, and this is a
         // new one.
         self.blur_wrap_mode = None;

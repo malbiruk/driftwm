@@ -733,6 +733,18 @@ Default: `1.5`
 
 per-pass texel spread
 
+### `blur_vibrancy`
+
+Default: `1.0`
+
+frost saturation; above 1 colours behind glow through
+
+### `blur_refraction`
+
+Default: `0.0`
+
+px from a frosted edge the backdrop bends in, like thick glass
+
 ### `animate_blur_fps`
 
 Default: `20`

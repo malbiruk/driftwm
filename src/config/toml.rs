@@ -59,6 +59,8 @@ pub(super) struct BackendFileConfig {
 pub(super) struct EffectsFileConfig {
     pub blur_radius: Option<u32>,
     pub blur_strength: Option<f64>,
+    pub blur_vibrancy: Option<f64>,
+    pub blur_refraction: Option<f64>,
     pub animate_blur: Option<bool>,
     pub animate_blur_fps: Option<u32>,
     pub animation_speed: Option<f64>,
