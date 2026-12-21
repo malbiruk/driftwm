@@ -4,14 +4,16 @@
 //!
 //! Cadence: every durable change — a create, dismiss, adopt, settled
 //! move/resize, viewport motion, focus change — arms a debounce timer, and that
-//! timer's flush is the only writer. Nothing writes at shutdown, deliberately:
-//! a logout SIGTERMs the compositor and its clients together, so client
-//! teardown dispatches in the same event-loop batch that stops the loop and any
-//! rebuild from there serializes a stage that is already draining (see
-//! [`DriftWm::session_store_mark_dirty`]). The costs are a tail of up to
-//! [`WRITE_DEBOUNCE`] ([`CAMERA_WRITE_DEBOUNCE`] when only the viewport moved),
-//! and no fsync — a power cut can lose the last write, while a crash or SIGKILL
-//! cannot, since the page cache outlives the process.
+//! timer's flush is the steady writer. At shutdown only the Quit action writes,
+//! running a pending flush once, guarded (see [`DriftWm::quit_saving_session`]).
+//! A signal writes nothing, deliberately: a logout SIGTERMs the compositor and
+//! its clients together, so client teardown dispatches in the same event-loop
+//! batch that stops the loop and any rebuild from there serializes a stage that
+//! is already draining (see [`DriftWm::session_store_mark_dirty`]). The costs
+//! are a tail of up to [`WRITE_DEBOUNCE`] ([`CAMERA_WRITE_DEBOUNCE`] when only
+//! the viewport moved) on any exit but a Quit that could write, and no fsync —
+//! a power cut can lose the last write, while a crash or SIGKILL cannot, since
+//! the page cache outlives the process.
 //! Suspended windows are saved regardless of `restore_windows`; a live window
 //! is saved as a `Quit` record when that flag resolves on for it (global
 //! default or a per-app rule). `path == None` disables everything (a
@@ -35,6 +37,7 @@ use driftwm::canvas::{
 use driftwm::config::RestoreWindows;
 use driftwm::desktop_entry::AppIdentity;
 use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope, SessionOutput};
+use driftwm::stage::ElementId;
 use driftwm::window_ext::WindowExt;
 
 use super::persistence::viewport_moved;
@@ -144,6 +147,10 @@ pub struct SessionStore {
     /// behind after the token is gone would answer for a timer that no longer
     /// exists.
     deadline: Option<Instant>,
+    /// The stage id of every window the last completed write saved, and
+    /// whether it was saved as a live client rather than a stand-in: what a
+    /// quit write is checked against.
+    recorded: BTreeMap<ElementId, bool>,
 }
 
 impl DriftWm {
@@ -206,6 +213,14 @@ impl DriftWm {
                 && self.resolve_restore_windows_for_record(&entry.app_id)
                     == RestoreWindows::Relaunch;
             let sid = self.materialize_entry(entry);
+            // Until this run writes, the file is the last write: a relaunched
+            // window that dies before then holds a quit write back too.
+            if let Some(id) = self
+                .find_suspended(sid)
+                .and_then(|s| self.stage.id_of(&StageWindow::Suspended(s)))
+            {
+                self.session_store.recorded.insert(id, false);
+            }
             if relaunch {
                 self.session_store.startup_relaunches.push(sid);
             }
@@ -377,9 +392,9 @@ impl DriftWm {
 
     /// Cancel a pending debounce and flush now. Test-only on purpose: a
     /// synchronous rebuild is exactly what [`DriftWm::session_store_mark_dirty`]
-    /// exists to avoid, so gating this keeps production unable to name a
-    /// synchronous writer at all. The fixture needs one because the debounce is
-    /// a real calloop timer with no injectable clock.
+    /// exists to avoid, so production has only the guarded one that stops the
+    /// loop, [`DriftWm::quit_saving_session`]. The fixture needs one because the
+    /// debounce is a real calloop timer with no injectable clock.
     #[cfg(test)]
     pub fn session_store_write_now(&mut self) {
         if self.session_store.path.is_none() {
@@ -424,7 +439,8 @@ impl DriftWm {
     /// signal, which cancels the debounce before stopping the loop. One residual
     /// stays: a timer armed in an *earlier* batch still comes due mid-drain (see
     /// [`crate::signals::listen`]) — the same window as a change armed moments
-    /// before the logout.
+    /// before the logout. The Quit action is the one exception: it writes only
+    /// what passes the check in [`Self::quit_saving_session`].
     pub fn session_store_mark_dirty(&mut self) {
         self.session_store_mark_dirty_after(WRITE_DEBOUNCE);
     }
@@ -541,26 +557,75 @@ impl DriftWm {
     /// on. Clears the dirty flag.
     fn session_store_flush(&mut self) {
         self.session_store.dirty = false;
-        self.write_session(true);
-    }
-
-    fn write_session(&mut self, include_live: bool) {
-        let Some(path) = self.session_store.path.clone() else {
-            return;
-        };
-        let envelope = self.build_session_envelope(include_live);
-        // Never fsync'd: it would block the main loop once a second through a
-        // drag or a pan, and buys nothing against the crashes this file is for.
-        if let Err(err) = session::write(&path, &envelope, false) {
-            tracing::warn!("failed to write durable session store: {err}");
+        if self.session_store.path.is_some() {
+            let (envelope, recorded) = self.build_session_envelope(true);
+            self.write_session(&envelope, recorded);
         }
     }
 
-    /// Serialize the current durable state. Suspended windows carry their own
-    /// origin; live windows are appended as `Quit` records when `include_live`
-    /// and their resolved `restore_windows` allows it.
+    /// The Quit action's exit: run a pending write once, then stop the loop.
+    /// Ending in the stop keeps this from becoming a synchronous writer that
+    /// anything else could call.
+    ///
+    /// Quit can share a batch with a logout tearing every client down, and a
+    /// close there can drop a saved window or turn it into a stand-in under the
+    /// same id. So the write runs only when every window the last write saved
+    /// is saved again, live if it was live, and is dropped otherwise. That
+    /// compares which windows are saved, not their geometry: a saved window
+    /// mid-teardown is written as it reports itself then, and windows never
+    /// saved (opened in the last second, widgets, dialogs, splash screens) can
+    /// close unnoticed, their closing reaching the file as a focus flag, a fit
+    /// push undone, a camera on its way elsewhere or one more stand-in. No
+    /// saved window is lost. Building the envelope also retires
+    /// `restore_focus` before the check decides, harmless only because the
+    /// stop follows.
+    pub(crate) fn quit_saving_session(&mut self) {
+        // A pan in this same iteration has not reached the watcher yet.
+        self.session_store_watch_cameras();
+        self.session_store_cancel_debounce();
+        if self.session_store.path.is_some() && self.session_store.dirty {
+            let (envelope, recorded) = self.build_session_envelope(true);
+            let last = &self.session_store.recorded;
+            let gone = last.keys().filter(|id| !recorded.contains_key(id)).count();
+            let not_live = last
+                .iter()
+                .filter(|&(id, &live)| live && recorded.get(id) == Some(&false))
+                .count();
+            if gone + not_live == 0 {
+                self.write_session(&envelope, recorded);
+            } else {
+                tracing::info!(
+                    "quit: pending session write dropped, {gone} saved windows gone and \
+                     {not_live} no longer live since the last write"
+                );
+            }
+        }
+        self.loop_signal.stop();
+    }
+
+    /// Write `envelope`, keeping `recorded` only when the write lands: it has
+    /// to describe what the file holds.
+    fn write_session(&mut self, envelope: &SessionEnvelope, recorded: BTreeMap<ElementId, bool>) {
+        let Some(path) = self.session_store.path.clone() else {
+            return;
+        };
+        // Never fsync'd: it would block the main loop once a second through a
+        // drag or a pan, and buys nothing against the crashes this file is for.
+        match session::write(&path, envelope, false) {
+            Ok(()) => self.session_store.recorded = recorded,
+            Err(err) => tracing::warn!("failed to write durable session store: {err}"),
+        }
+    }
+
+    /// Serialize the current durable state, with the stage id of each window
+    /// entry and whether it was written from a live client. Suspended windows
+    /// carry their own origin; live windows are appended as `Quit` records when
+    /// `include_live` and their resolved `restore_windows` allows it.
     /// Carried-forward entries lead so freshly-active windows restore on top.
-    fn build_session_envelope(&mut self, include_live: bool) -> SessionEnvelope {
+    fn build_session_envelope(
+        &mut self,
+        include_live: bool,
+    ) -> (SessionEnvelope, BTreeMap<ElementId, bool>) {
         // The record id is informational (materialization assigns fresh
         // in-process ids); numbering live windows past the suspended ids just
         // keeps them distinct within this write.
@@ -627,8 +692,10 @@ impl DriftWm {
         // against the apps that actually came back.
         let mut tail: Vec<SessionEntry> = Vec::new();
         let mut live_counts: HashMap<String, usize> = HashMap::new();
+        let mut recorded = BTreeMap::new();
         for (window, saved) in windows.iter().zip(saved_live) {
             let has_focus = focused.as_ref() == Some(window);
+            let id = self.stage.id_of(window);
             if let Some(s) = window.suspended() {
                 let loc = self.stage.position_of(window).unwrap_or_default() + offset(window);
                 let mut entry = suspended_entry(s, loc, self.suspended_chrome());
@@ -646,6 +713,7 @@ impl DriftWm {
                 // the two sources can never flag two entries.
                 entry.focused = has_focus || pending_focus == Some(s.id);
                 tail.push(entry);
+                recorded.extend(id.map(|id| (id, false)));
             } else if let Some((client, identity)) = saved {
                 let mut entry = self.live_window_entry(
                     &client,
@@ -657,6 +725,7 @@ impl DriftWm {
                 entry.focused = has_focus;
                 *live_counts.entry(entry.app_id.clone()).or_default() += 1;
                 tail.push(entry);
+                recorded.extend(id.map(|id| (id, true)));
             }
         }
 
@@ -681,7 +750,7 @@ impl DriftWm {
         }
         entries.extend(tail);
 
-        SessionEnvelope {
+        let envelope = SessionEnvelope {
             version: session::VERSION,
             saved_at: now_unix(),
             entries,
@@ -694,7 +763,8 @@ impl DriftWm {
             } else {
                 self.session_store.durable_bookmarks.clone()
             },
-        }
+        };
+        (envelope, recorded)
     }
 
     /// The effective `restore_windows` for `(app_id, title)`: a matching window

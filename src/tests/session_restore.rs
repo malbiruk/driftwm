@@ -1,9 +1,10 @@
 //! Durable session store + restore: the save/restore round-trip, origin
 //! filtering with carry-forward when `restore_windows` is off, fresh-boot camera
-//! seeding, and what arms the debounce. The debounced flush is the only writer
-//! — nothing writes at shutdown — and it records live windows as well as
-//! stand-ins, so a crash or a logout that kills the clients leaves the canvas
-//! as of the last flush in the file.
+//! seeding, and what arms the debounce. The debounced flush is the steady
+//! writer, and at shutdown only the Quit action runs a pending one, unless a
+//! window the last write saved has gone since. A write records live windows as
+//! well as stand-ins, so a crash or a logout that kills the clients leaves the
+//! canvas as of the last flush in the file.
 //!
 //! That flush is a real calloop timer with no injectable clock, so scenarios
 //! drive `session_store_write_now` where production would wait the debounce
@@ -2250,10 +2251,10 @@ fn create_and_dismiss_arm_the_debounce() {
 }
 
 /// A steady-state flush records live windows, not just suspended stand-ins:
-/// the crash-recovery contract, and — since nothing writes at shutdown — the
-/// only thing a logout leaves behind. A SIGKILL lands with the canvas as of the
-/// last flush in the file instead of an empty rewrite that erases the prior
-/// session.
+/// the crash-recovery contract, and — since a signal writes nothing at
+/// shutdown — the only thing a logout leaves behind. A SIGKILL lands with the
+/// canvas as of the last flush in the file instead of an empty rewrite that
+/// erases the prior session.
 #[test]
 fn steady_state_flush_writes_live_windows() {
     let cache = TempDir::new();
@@ -2337,10 +2338,10 @@ fn closing_a_live_window_drops_it_from_the_steady_state_file() {
 /// exactly as the last flush wrote it, killed windows included.
 ///
 /// The dirty flag is the load-bearing half. The content on its own proves
-/// nothing — the fixture cannot re-run a write at process exit, which is the
-/// thing being deleted — but any synchronous rebuild reached from the teardown
-/// would both clear the flag and write the drained stage, so the pair says the
-/// file is still the earlier write and the teardown only armed the debounce.
+/// nothing — the fixture cannot drive the signal that ends a logout — but any
+/// synchronous rebuild reached from the teardown would both clear the flag and
+/// write the drained stage, so the pair says the file is still the earlier
+/// write and the teardown only armed the debounce.
 #[test]
 fn a_teardown_that_kills_clients_leaves_the_saved_session_intact() {
     let cache = TempDir::new();
@@ -2516,6 +2517,74 @@ fn a_debounce_armed_before_a_kill_flushes_without_the_killed_window() {
     );
     assert_eq!(saved.entries[0].app_id, "alpha");
     assert_eq!(saved.entries[0].position, [700, -650]);
+}
+
+/// A view moved seconds before the Quit action is still on the camera
+/// debounce; Quit runs that write, so the next start opens where it was left.
+#[test]
+fn a_view_moved_just_before_quit_comes_back_at_the_next_start() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    {
+        let mut f = camera_restoring(&path);
+        let out = f.add_output(1, (1920, 1080));
+        f.pump(1);
+        f.state().session_store_write_now();
+        park(&out, VIEW_B);
+        f.pump(1);
+        assert!(
+            f.state().session_store_dirty(),
+            "precondition: the move left a write pending"
+        );
+
+        f.state().execute_action(&driftwm::config::Action::Quit);
+    }
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(VIEW_B));
+
+    let mut f = camera_restoring(&path);
+    let back = f.hotplug_output(1, (1920, 1080));
+    assert_eq!(view_of(&back), VIEW_B);
+}
+
+/// A Quit that shares its batch with a logout's client teardown finds saved
+/// windows gone from the stage, and drops the pending write rather than
+/// saving the drained stage over the file.
+#[test]
+fn quit_after_recorded_windows_died_keeps_the_file() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+
+    let mut f = Fixture::with_config(config_restore(true));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &["alpha", "beta", "gamma"]);
+    f.state().session_store.path = Some(path.clone());
+
+    let a = f.add_client();
+    map_at(&mut f, a, "alpha", (400, 300), (500, 500));
+    let b = f.add_client();
+    map_at(&mut f, b, "beta", (200, 200), (-300, 100));
+    let c = f.add_client();
+    map_at(&mut f, c, "gamma", (300, 300), (900, -400));
+    f.state().session_store_write_now();
+    let before = session::read(&path);
+    assert_eq!(before.entries.len(), 3, "precondition: all three are saved");
+
+    f.kill_client(a);
+    f.kill_client(b);
+    f.pump(10);
+    assert!(
+        f.state().session_store_dirty(),
+        "precondition: the teardown left a write pending"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(
+        session::read(&path).entries,
+        before.entries,
+        "the two killed windows are still in the file"
+    );
 }
 
 /// The IPC `resize` verb (and the grow/shrink steps behind it) settles on the

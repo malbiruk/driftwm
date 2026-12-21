@@ -148,6 +148,9 @@ impl Action {
                 | Action::SetTrackpad(_)
                 | Action::SendToOutput(_)
                 | Action::ToggleDecoration(_)
+                // Its session write saves the windowed rect from the fullscreen
+                // record, which an exit would drop before the client resizes.
+                | Action::Quit
         )
     }
 
