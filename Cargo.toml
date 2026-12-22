@@ -22,8 +22,8 @@ smithay = { git = "https://github.com/Smithay/smithay.git", rev = "0eee9828df7e0
     "wayland_frontend",
     "desktop",
 ] }
-smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "0eee9828df7e036d9235caf445ff68b286b3fb6a" }
-libdisplay-info = "0.3.0"
+smithay-drm-extras = { git = "https://github.com/Smithay/smithay.git", rev = "0eee9828df7e036d9235caf445ff68b286b3fb6a", default-features = false }
+libdisplay-info = "0.4.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 png = "0.18"
 tiff = "0.11"

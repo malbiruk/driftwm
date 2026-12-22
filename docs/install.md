@@ -93,7 +93,7 @@ Then [build and install](#building-and-installing).
 ## Other distros
 
 The build needs Rust 1.88 or newer, a C compiler, `pkg-config`, `make`, `git`, and the
-development files of libseat, libdisplay-info (0.1 to 0.3), libinput, libudev,
+development files of libseat, libdisplay-info (0.1 to 0.4), libinput, libudev,
 libgbm (Mesa), libxkbcommon and libwayland. Then
 [build and install](#building-and-installing).
 

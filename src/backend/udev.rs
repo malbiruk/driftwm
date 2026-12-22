@@ -2617,7 +2617,7 @@ fn create_surface(
     };
 
     let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
-    let edid = smithay_drm_extras::display_info::for_connector(drm, connector.handle());
+    let edid = connector_display_info(drm, connector.handle());
     let make = edid
         .as_ref()
         .and_then(|i| i.make())
@@ -2697,6 +2697,20 @@ fn create_surface(
     // this one until a gamma client sets its own.
     reset_gamma(&mut surface, drm, crtc);
     Some(surface)
+}
+
+fn connector_display_info(
+    drm: &impl control::Device,
+    connector: connector::Handle,
+) -> Option<libdisplay_info::info::Info> {
+    let props = drm.get_properties(connector).ok()?;
+    let (info, value) = props
+        .into_iter()
+        .filter_map(|(handle, value)| Some((drm.get_property(handle).ok()?, value)))
+        .find(|(info, _)| info.name().to_str() == Ok("EDID"))?;
+    let blob = info.value_type().convert_value(value).as_blob()?;
+    let edid = drm.get_property_blob(blob).ok()?;
+    libdisplay_info::info::Info::parse_edid(&edid).ok()
 }
 
 /// Put `surface`'s CRTC back on the identity ramp. A CRTC with no LUT has

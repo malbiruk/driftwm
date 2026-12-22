@@ -5,9 +5,6 @@
 , wayland-protocols
 , seatd
 , libdisplay-info
-  # libdisplay-info-sys caps the native library below 0.4; older channels that
-  # ship 0.3 as `libdisplay-info` have no `_0_3` attr.
-, libdisplay-info_0_3 ? libdisplay-info
 , libinput
 , libgbm
 , libxkbcommon
@@ -25,7 +22,7 @@ let
   runtimeLibs = [
     wayland
     seatd # libseat
-    libdisplay-info_0_3
+    libdisplay-info
     libinput
     libgbm
     libxkbcommon
