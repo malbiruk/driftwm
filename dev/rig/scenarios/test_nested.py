@@ -13,7 +13,7 @@ pytestmark = pytest.mark.vm_only("the nested script is the guest's copy of dev/s
 NESTED = "NESTED_BIN=/usr/local/bin/driftwm /mnt/scripts/nested"
 STATE = '"$XDG_RUNTIME_DIR/driftwm/state"'
 # The view the nest parks at, which no step gives the session.
-NEST_VIEW = (300, -200, 0.5)
+NEST_VIEW = (300, -200, 1)
 NEST_PID = '"$XDG_RUNTIME_DIR/driftwm-nested/pid"'
 # The host's own title bar on a window, in logical px.
 TITLE_BAR = 25
@@ -25,7 +25,7 @@ RECORDER_LOG = "/tmp/rig-nest-recorder.log"
 RECORDER_PID = "/tmp/rig-nest-recorder.pid"
 # Where the nest's camera goes: far enough to shift its dot grid by a few
 # grid spacings plus a remainder.
-NEST_VIEW_MOVED = (-150, 90, 0.5)
+NEST_VIEW_MOVED = (-150, 90, 1)
 LATENCY_SCRIPT = "/tmp/rig-nest-latency.py"
 # Runs in the guest: one IPC connection moves the nest's camera so it keeps
 # drawing; another times `State` round trips. Prints [[seconds, camera x], ...].
