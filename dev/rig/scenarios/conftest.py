@@ -692,7 +692,9 @@ class Rig:
                 Path(shot.stdout.strip().splitlines()[-1]).rename(where / "failure.png")
             return
         for file, args in (("state.json", ["msg", "--json", "state"]),
-                           ("journal.txt", ["logs", "-n", "300"])):
+                           ("journal.txt", ["logs", "-n", "300"]),
+                           ("system-journal.txt", ["sh", "--root", "journalctl -b --no-pager "
+                                                   "-o short-precise --since -5min"])):
             out = self.run(*args, check=False)
             (where / file).write_text(out.stdout + out.stderr)
         for log in self.sh(f"ls {HOMES}/*/*.log", check=False).split():

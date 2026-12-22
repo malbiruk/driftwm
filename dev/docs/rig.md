@@ -73,7 +73,8 @@ dev/rig/rig down
 `rig help` lists every flag and its sizing and timeout variables. Screenshots and videos
 land in `$RIG_ARTIFACTS` (`target/rig/manual/`), test runs in
 `target/rig/<run>/`: pytest's log and junit file, the journal, and per
-failure the state, journal tail and a screenshot.
+failure the state, driftwm's journal tail, the guest's journal of the last five
+minutes and a screenshot.
 
 - `rig sh` runs one command line as the session user, with its Wayland and
   D-Bus environment. Start long-lived programs with `setsid -f` and redirect
