@@ -49,7 +49,8 @@ soak`).
 
 `.github/workflows/nix.yml` separately builds the Nix flake and runs its NixOS
 VM test. Nothing local runs it, so a crate that links a new native library also
-needs that library in `nix/package.nix`.
+needs that library in `nix/package.nix`. `.github/workflows/arch.yml` builds on a
+fresh Arch once a week, so a new library or compiler there fails that run first.
 
 Bare cargo commands drift from CI in two ways:
 

@@ -1,0 +1,28 @@
+name: Arch
+
+# Arch ships new libraries and compilers first, so a build that breaks there
+# shows up here before a user reports it.
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build on Arch
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git base-devel rust libdisplay-info libinput seatd mesa libxkbcommon
+
+      - uses: actions/checkout@v5
+
+      - run: cargo build --locked
+
+      - run: target/debug/driftwm --version
+
+      - run: target/debug/driftwm --config config.reference.toml --check-config
