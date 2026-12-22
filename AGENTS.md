@@ -82,6 +82,7 @@ Passing tests are not enough for a change in behaviour. Before you call it done 
 - For a bug fix, show that the same check fails without the change.
 - Find out what else uses the same path (mouse, trackpad, touch, pen, pinned windows, suspended windows, a second output) and say which of them you tried.
 - Say what you could not check, such as hardware you don't have.
+- Update the pages in `docs/` that describe what you changed, in the same change, and say which pages you read. Tests catch a stale key, setting, command or IPC field (`dev/docs/testing.md`), but not a sentence that describes behaviour.
 - A test that fails at random is a bug: find the cause, don't rerun it until it passes.
 
 ## Architecture

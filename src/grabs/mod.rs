@@ -151,6 +151,8 @@ pub use move_grab::MoveGrab;
 pub use navigate_grab::NavigateGrab;
 pub use pan_grab::PanGrab;
 pub(crate) use pan_grab::PanGrabState;
+#[cfg(test)]
+pub(crate) use resize_grab::MIN_SUSPENDED_SIZE;
 pub use resize_grab::{
     ResizeGrab, ResizeState, SizeConstraints, has_bottom, has_left, has_right, has_top,
     locked_ratio_for,

@@ -23,7 +23,7 @@ use crate::surface_tree::focus_belongs_to_toplevel;
 
 /// How long an untouched window stays young: a splash loading a project can
 /// outlast several seconds, and a long grace costs little.
-const YOUNG_GRACE: Duration = Duration::from_secs(30);
+pub(crate) const YOUNG_GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct YoungWindow {

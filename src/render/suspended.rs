@@ -37,6 +37,11 @@ const LABEL_SIDE_PAD: i32 = 24;
 const RELAUNCH_LINE_SIZE: f32 = 0.75;
 const RELAUNCH_LINE_ALPHA: f32 = 0.6;
 
+/// The name of a stand-in whose app is starting.
+pub(crate) fn launching_label(name: &str) -> String {
+    format!("{name} launching…")
+}
+
 /// What the relaunch line under the name says: the command's label, else its
 /// words. `None` when a click relaunches the bare `.desktop` entry.
 fn relaunch_line_text(s: &SuspendedWindow) -> Option<String> {
@@ -127,7 +132,7 @@ pub(crate) fn ensure_label(
     }
 
     let text = if launching {
-        format!("{} launching…", s.identity.display_name)
+        launching_label(&s.identity.display_name)
     } else {
         s.identity.display_name.clone()
     };

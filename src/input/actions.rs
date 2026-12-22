@@ -999,6 +999,29 @@ fn on_path(cmd: &str, path: &OsStr) -> bool {
         })
 }
 
+/// The terminals `exec-terminal` tries in order when `$TERMINAL` is unset.
+pub(crate) const TERMINAL_FALLBACKS: [&str; 7] = [
+    "foot",
+    "alacritty",
+    "ptyxis",
+    "kitty",
+    "wezterm",
+    "gnome-terminal",
+    "konsole",
+];
+
+/// The launchers `exec-launcher` tries in order when `$LAUNCHER` is unset, with
+/// the flags that make a bare menu open apps.
+pub(crate) const LAUNCHER_FALLBACKS: [&str; 7] = [
+    "fuzzel",
+    "wofi --show drun",
+    "rofi -show drun",
+    "bemenu-run",
+    "wmenu-run",
+    "tofi-drun",
+    "mew-run",
+];
+
 /// `$TERMINAL`, else the first installed of a preference list, else `foot`.
 pub(crate) fn detect_terminal(env: &HashMap<String, String>) -> String {
     if let Some(term) = child_var(env, "TERMINAL").and_then(|t| t.into_string().ok())
@@ -1007,15 +1030,7 @@ pub(crate) fn detect_terminal(env: &HashMap<String, String>) -> String {
         return term;
     }
     let path = child_var(env, "PATH").unwrap_or_default();
-    for cmd in [
-        "foot",
-        "alacritty",
-        "ptyxis",
-        "kitty",
-        "wezterm",
-        "gnome-terminal",
-        "konsole",
-    ] {
+    for cmd in TERMINAL_FALLBACKS {
         if on_path(cmd, &path) {
             return cmd.to_string();
         }
@@ -1033,15 +1048,7 @@ pub(crate) fn detect_launcher(env: &HashMap<String, String>) -> String {
         return launcher;
     }
     let path = child_var(env, "PATH").unwrap_or_default();
-    for cmd in [
-        "fuzzel",
-        "wofi --show drun",
-        "rofi -show drun",
-        "bemenu-run",
-        "wmenu-run",
-        "tofi-drun",
-        "mew-run",
-    ] {
+    for cmd in LAUNCHER_FALLBACKS {
         let bin = cmd.split_whitespace().next().unwrap();
         if on_path(bin, &path) {
             return cmd.to_string();

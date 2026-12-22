@@ -1,181 +1,165 @@
 # # driftwm configuration
 
 # # Every built-in default, documented. A "# key = value" line is a default:
-# # uncomment it (drop the leading "# ") to change it. Lines starting "# #" are
-# # descriptions and examples, never active config.
+# # uncomment it to change it. Lines starting "# #" are descriptions and
+# # examples, never active config.
 # #
-# # Copy this file to ~/.config/driftwm/config.toml and keep only the lines you
+# # Copy this file to `~/.config/driftwm/config.toml` and keep only the lines you
 # # change; anything missing uses the default. For bindings, `= "none"` removes
 # # a default. Validate with: driftwm --check-config
 
 # ## General
-# # Window manager modifier: "super", "alt", or "mod3" (remap a key onto mod3
-# # in your keymap first). Unset, it is Super, or Alt in a nested window, where
-# # the host desktop keeps most Super combos. When it is Alt, a binding that
-# # names both mod and alt is skipped.
+# # The key that "mod" stands for in bindings: "super", "alt" or "mod3" (which some
+# # key has to be in the keymap first). Without this line it is Super, or Alt when
+# # driftwm runs in a window on another desktop, because that desktop keeps most Super
+# # keys for itself. When it is Alt, a binding that names both "mod" and "alt" is skipped.
 # mod_key = "super"
 
-# # Keyboard focus follows the pointer onto windows, also when a pan or zoom
-# # slides a window under a resting cursor; navigation actions keep the focus
-# # they set. Empty canvas keeps focus; click it to unfocus.
+# # The window under the pointer takes the focus without a click, also when the view
+# # moves a window under a pointer at rest. An action that goes to a window keeps the
+# # focus there. The empty canvas doesn't take the focus away, but a click on it does.
 # focus_follows_mouse = false
 
-# # Where navigation parks a window within the usable area (the screen minus
-# # panels): "center", "top", "bottom", "left", "right", "top-left",
-# # "top-right", "bottom-left" or "bottom-right". An edge or corner keeps the
-# # window snap.outer_gap in from that edge; a window too big for an axis
-# # centers on that axis.
+# # Where on the screen the view puts a window that it goes to: "center", "top",
+# # "bottom", "left", "right", "top-left", "top-right", "bottom-left" or "bottom-right".
+# # Panels are left out of the screen here. At an edge the window keeps the distance
+# # `[snap] outer_gap`, and a window that is too wide or too tall is centered that way.
 # #
-# # center-window, focus-center and center-nearest always park the window here
-# # (a filled window returns to the view it was filled in instead). Alt-Tab,
-# # activation, `msg focus` and the focus that follows a close park it only
-# # when it isn't fully on screen. focus-nearest, for a window not fully on
-# # screen, scrolls just far enough to show it when it is in the focused
-# # window's snap cluster or overlaps it, and parks it otherwise; a click under
-# # auto_navigate_on_click only scrolls it into view.
-# # Overridable per monitor (see Outputs).
+# # `center-window`, `focus-center` and `center-nearest` always put the window there. The
+# # first two return a filled window to the view it was filled in. `Alt+Tab`, an app that
+# # asks for the focus, `msg focus` and the focus that moves on after a close do it
+# # only when the window isn't fully on the screen. So does `focus-nearest`, but for a
+# # window that belongs to the focused window's cluster, or overlaps it, the view moves
+# # just far enough to show it. An `[[outputs]]` entry can set another place for one
+# # monitor.
 # focus_placement = "center"
 
-# # Where a new window opens when no window rule positions it:
-# #   "auto"   — docked beside the focused window, or the nearest one in view;
-# #              falls back to "center" when nothing fits or after you clear
-# #              focus by clicking empty canvas
-# #   "center" — at the focus_placement point; the camera follows it
-# #   "cursor" — centered on the cursor, kept inside the usable area; the
-# #              camera stays put unless zoom.reset_on_new_window zooms it
+# # Where a new window opens if no window rule gives it a place:
+# #   "auto"   — beside the focused window, or beside the nearest one in view. If there is no
+# #              room, or after a click on the empty canvas, the same as "center"
+# #   "center" — at the place that `focus_placement` names. The view follows it
+# #   "cursor" — at the pointer, inside the part of the screen without panels. The view
+# #              stays
 # window_placement = "auto"
 
-# # Commands run at startup, each through sh -c.
+# # Commands that run when driftwm starts, each through `sh -c`. With systemd, a session
+# # started from the login screen or with `driftwm-session` also starts the programs in
+# # `/etc/xdg/autostart` and `~/.config/autostart`, except those with `Hidden=true`.
 # autostart = []
-# #
-# # A systemd session (driftwm-session or a display manager) also starts XDG
-# # autostart entries. To skip one, copy its .desktop file into
-# # ~/.config/autostart and add Hidden=true. To skip them all (needs root, and
-# # applies to every user and desktop on the machine):
-# #   sudo mkdir -p /etc/systemd/user-generators
-# #   sudo ln -s /dev/null /etc/systemd/user-generators/systemd-xdg-autostart-generator
-# #   systemctl --user daemon-reload
 # # Example:
 # # autostart = ["waybar", "swaync"]
 
 [session]
-# # Your canvas, saved to ~/.local/state/driftwm/session.json. Suspended windows
-# # are always saved; these flags cover the rest. See docs/session.md.
+# # What comes back at the next start. Windows suspended by hand or by `suspend_on_close`
+# # always do. The session is saved in `~/.local/state/driftwm/session.json`.
 
-# # Suspend instead of close when the app closes a window (title bar ×, in-app
-# # quit). close-window, `msg close` and taskbar closes still close. Per window:
-# # the `suspend_on_close` rule.
+# # Suspend a window when the app closes it, with the × in its title bar or from inside
+# # the app. The action `close-window`, `msg close` and the close button of a taskbar still
+# # close it. The window rule `suspend_on_close` sets this for one app.
 # suspend_on_close = false
 
-# # Bring windows still open at logout back on the next launch (they need a
-# # .desktop entry or a relaunch command). Per window: the `restore_windows`
-# # rule.
-# #   true       — as suspended windows you relaunch when you want them
-# #   "relaunch" — as suspended windows that relaunch at session start
-# #   false      — not at all
+# # What happens at the next start with the windows that were open. They need a .desktop
+# # entry or a relaunch command. The window rule `restore_windows` sets this for one app.
+# #   true       — they come back as stand-ins, and each app starts on a click
+# #   "relaunch" — they come back, and the apps start by themselves
+# #   false      — they don't come back
 # restore_windows = true
 
-# # Restore each output's camera and zoom on the next launch.
+# # Bring back the view of each monitor, its position and zoom.
 # restore_camera = true
 
-# # Keep bookmarks changed at runtime (set-bookmark, `msg bookmark`) across
-# # restarts.
+# # Keep bookmarks that `set-bookmark` or `msg bookmark` changed.
 # restore_bookmarks = true
 
 [env]
-# # Environment variables set before any client starts; autostart and exec
-# # inherit them. They override driftwm's own toolkit defaults
-# # (MOZ_ENABLE_WAYLAND, QT_QPA_PLATFORM, SDL_VIDEODRIVER, GDK_BACKEND,
-# # ELECTRON_OZONE_PLATFORM_HINT).
+# # Environment variables for every program that driftwm starts. They win over the ones
+# # driftwm sets itself: `MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `SDL_VIDEODRIVER`,
+# # `GDK_BACKEND` and `ELECTRON_OZONE_PLATFORM_HINT`.
 # # Example:
 # # QT_WAYLAND_DISABLE_WINDOWDECORATION = "1"
 # # MOZ_ENABLE_WAYLAND = "1"
 
 [input.keyboard]
-# # The XKB layout, variant, options and model. With none of the four set,
-# # driftwm uses the system's keyboard settings (`localectl status` shows them,
-# # `localectl set-x11-keymap` sets them), or a US layout if there are none.
-# # They are read once, when driftwm starts, so a change made with `localectl`
-# # shows after driftwm is started again. With any of the four set, only the
-# # config counts: `options = "caps:escape"` alone means a US layout.
+# # With none of `layout`, `variant`, `options` and `model` set, driftwm uses the keyboard
+# # settings of the system, the ones `localectl status` shows, and a US layout if there are
+# # none. They are read once, when driftwm starts. With any of the four set, only the config
+# # counts: `options = "caps:escape"` alone means a US layout.
 # #
-# # A layout switch on Alt+Shift, Ctrl+Shift, Ctrl+Alt or Ctrl+Super from the
-# # system's settings works as a tap of those keys: it switches when the keys
-# # are let go and nothing else was pressed, left and right keys alike, also on
-# # the lock screen. Several layouts from the system with no switch at all get
-# # such a tap of Alt+Shift, unless the config binds switch-layout itself. A
-# # tap binding of the same keys in [keybindings], "none" included, takes its
-# # place. Set in the config, such an option (grp:alt_shift_toggle,
-# # grp:ctrl_shift_toggle) takes those keys from every binding that holds them,
-# # and a tap binding (see [keybindings]) switches the layout without that.
+# # A layout switch on Alt+Shift, Ctrl+Shift, Ctrl+Alt or Ctrl+Super that comes from the
+# # system works as a tap of those keys: it switches when the keys are let go and nothing
+# # else was pressed, also on the lock screen. Several layouts from the system with no switch
+# # get such a tap of Alt+Shift, unless the config binds `switch-layout` itself. A tap binding
+# # of the same keys in `[keybindings]`, "none" included, takes its place.
 # #
-# # A list with no Latin layout leaves letter bindings such as mod+q without
-# # effect; adding one in the config brings them back. With a layout in the
-# # config, the switch from the system's settings does not apply, so the config
-# # needs its own, for example `layout = "il,us"` with
-# # `"alt+shift" = "switch-layout next"` in [keybindings].
+# # A layout in the config brings no switch along, so the config needs its own: a `grp:`
+# # option, or a binding to `switch-layout`.
+# #
+# # Supported fields:
+# #   layout  — keyboard layout, or several with commas: "us,de"
+# #   variant — variant of the layout, e.g. "dvorak". With several layouts, one for each: ",dvorak"
+# #   options — XKB options with commas, e.g. "grp:win_space_toggle,caps:escape".
+# #             `grp:alt_shift_toggle` and `grp:ctrl_shift_toggle` stop the bindings with those
+# #             keys; bind `alt+shift` to `switch-layout next` instead
+# #   model   — keyboard model, e.g. "pc105"
+# #
 # # Example:
 # # layout = "us,ru"
-# # variant = ","
 # # options = "grp:win_space_toggle"
-# # model = "pc105"
 
-# remember_layout_per_window = false  # for multi-layout setups
-# repeat_rate = 25           # keys/sec
-# repeat_delay = 200         # ms before repeat starts
-# layout_independent = true  # match bindings by physical key across layouts
-# num_lock = true            # num lock state on startup
-# caps_lock = false          # caps lock state on startup
+# remember_layout_per_window = false  # every window keeps the layout last used in it
+# repeat_rate = 25           # how often a held key repeats, per second
+# repeat_delay = 200         # how long to hold a key before it repeats, in ms
+# layout_independent = true  # bindings such as `mod+w` also work in a layout with
+                             # other letters, such as Russian, if `layout` has a
+                             # Latin one too
+# num_lock = true            # Num Lock is on at the start
+# caps_lock = false          # Caps Lock is on at the start
 
 [input.trackpad]
-# tap_to_click = true         # enable tap-to-click
-# natural_scroll = true       # content follows the fingers
-# tap_and_drag = true         # double-tap-hold to drag
-# accel_speed = 0.0           # pointer acceleration (-1.0 to 1.0)
-# accel_profile = "adaptive"  # "flat" or "adaptive"
-# click_method = "none"       # "none" (device default), "clickfinger" (finger
-                              # count picks the button) or "button_areas"
-                              # (where you press picks the button)
-# disable_while_typing = true  # palm rejection
-# scroll_liftoff_damping = false  # damp the delta burst a trackpad emits as contact
-                              # breaks. Lifting fingers shifts the contact centroid, and
-                              # some pads report a run of accelerating deltas; a client
-                              # reads those as a fast flick and keeps scrolling after the
-                              # gesture ended, and the canvas flings the same way. Each
-                              # finger delta is capped against the sliding average of the
-                              # deltas before it, and the lift parts with a fraction of
-                              # that average ahead of the stop. Wheels are never capped.
-# enable = true               # false turns the trackpad off; set-trackpad
-                              # overrides it until a restart or a config edit
-                              # that changes it
-# disable_on_external_mouse = false  # off while an external mouse is connected
+# tap_to_click = true         # a tap clicks: one finger left, two right, three middle
+# natural_scroll = true       # the content follows the fingers
+# tap_and_drag = true         # tap, touch again and move to drag
+# accel_speed = 0.0           # pointer speed, from -1.0 to 1.0
+# accel_profile = "adaptive"  # with "adaptive", a fast movement goes further than a
+                              # slow one. With "flat", it doesn't
+# click_method = "none"       # how a press picks its button. "clickfinger": one
+                              # finger left, two right, three middle.
+                              # "button_areas": by where on the trackpad the press is. "none": the
+                              # trackpad's own default
+# disable_while_typing = true  # ignore the trackpad while typing
+# scroll_liftoff_damping = false  # stop a page or the canvas from flying on after
+                              # a slow scroll, on trackpads that send a jump when the
+                              # fingers are lifted
+# enable = true               # whether the trackpad is on. The action `set-trackpad`
+                              # overrides this until a restart or a change here
+# disable_on_external_mouse = false  # turn the trackpad off while a mouse is connected
 
 [input.mouse]
-# accel_speed = 0.0           # pointer acceleration (-1.0 to 1.0)
-# accel_profile = "flat"      # "flat" or "adaptive"
-# natural_scroll = false      # reverse scroll direction
-# left_handed = false         # swap left/right buttons
+# accel_speed = 0.0           # pointer speed, from -1.0 to 1.0
+# accel_profile = "flat"      # with "adaptive", a fast movement goes further than a
+                              # slow one. With "flat", it doesn't
+# natural_scroll = false      # scroll the other way
+# left_handed = false         # swap the left and right buttons
 
 [input.touch]
-# # Touchscreen hardware. Gesture thresholds and bindings live in [touch].
-# enable = true               # enable touchscreen support
-# map_to_output = "none"      # connector name; "none" auto-detects. Applied to
-                              # every touchscreen; [[input.touch.devices]]
-                              # entries below override it per device.
+# # The touchscreen itself. What its gestures do is in `[touch]`.
+
+# enable = true               # whether the touchscreen is on
+# map_to_output = "none"      # the monitor a touch goes to, by connector name. With
+                              # "none", or if it isn't connected, driftwm picks one.
+                              # An entry in `[[input.touch.devices]]` wins over this
 # # Example:
 # # map_to_output = "DP-2"
 
 # ## Touchscreen device overrides
-# # Route specific touchscreens to specific outputs by their input device
-# # name (what `libinput list-devices` prints). The pattern syntax is
-# # window-rule glob (`*` wildcards) or /regex/, case-sensitive. First
-# # matching entry wins; a matched device never consults the scalar
-# # map_to_output above, so an entry with map_to_output = "none" pins that
-# # device to auto-detection while everything else keeps the global value.
+# # Give each touchscreen its own monitor. The first entry that matches a touchscreen
+# # applies. `map_to_output` in `[input.touch]` applies to those without an entry.
 # #
 # # Supported fields:
-# #   name — device-name pattern: a glob or /regex/, as in [[window_rules]]
-# #   map_to_output — connector name for this device; "none" auto-detects
+# #   name — name of the device, as `libinput list-devices` prints it. `*` stands for
+# #          any text, `/regex/` is a regular expression, upper and lower case matter
+# #   map_to_output — connector name of its monitor. With "none", driftwm picks one,
+# #          whatever `[input.touch]` says
 # #
 # # Example: two touchscreens, two outputs
 # # [[input.touch.devices]]
@@ -187,801 +171,798 @@
 # # map_to_output = "HDMI-A-1"
 
 [input.tablet]
-# # Output this tablet maps to; "none" auto-detects (libinput tags, physical
-# # size, else the internal panel).
+# # The monitor that drawing tablets go to, by connector name. With "none", or if it
+# # isn't connected, driftwm picks one: the monitor libinput names for the tablet, one
+# # of the same size, or the built-in screen.
 # map_to_output = "none"
 
 [cursor]
-# theme = "none"             # XCURSOR_THEME; "none" = inherit from environment (e.g. "Adwaita")
-# size = 0                    # XCURSOR_SIZE; 0 = inherit from environment (e.g. 24)
-# inactive_opacity = 0.5      # cursor opacity on non-active outputs (0.0–1.0)
+# theme = "none"             # pointer theme, e.g. "Adwaita". With "none", driftwm uses
+                             # the theme named "default" and apps use `XCURSOR_THEME`
+# size = 0                   # pointer size, e.g. 32. With 0, driftwm uses 24 and apps
+                             # use `XCURSOR_SIZE`
+# inactive_opacity = 0.5     # the pointer also shows on other monitors that look at the
+                             # same part of the canvas. How visible it is there, from
+                             # 0.0 to 1.0. It is hidden there while a window is
+                             # fullscreen
 
 [navigation]
-# trackpad_speed = 1.5        # trackpad pan multiplier (1.0 = direct, 0 = off)
-# mouse_speed = 1.0           # mouse drag pan multiplier (1.0 = direct, 0 = off)
-# touch_speed = 1.0           # touchscreen pan multiplier (1.0 = direct, 0 = off)
-# drift = 0.5                 # momentum coast: 0 = off, 1 = floatiest
-# camera_speed = 0.3          # camera lerp factor, 0-1 (1 = instant)
-# auto_navigate_on_close = true  # on close, pan to the newly focused window if
-                              # it's off screen (false = focus only a visible one)
-# auto_navigate_on_click = false  # a click on a partly off-screen window scrolls
-                              # it just into view
-# nudge_step = 20             # screen px per nudge-window step at any zoom
-                              # (also move-to-snap's when there is no stop
-                              # that way)
-# resize_step = 20            # screen px per grow-window / shrink-window step
-                              # at any zoom (also resize-to-snap's shrink when
-                              # no stop is inside)
-# pan_step = 100.0            # screen px per pan-viewport step
-# # The canvas point (Y-up) home-toggle goes to. A monitor with no saved view
-# # starts centered on it, or on the nearest point inside a sized canvas that
-# # leaves home out. A home outside a fixed [canvas] size is reported as a
-# # config warning.
+# trackpad_speed = 1.5        # how fast a trackpad moves the view. 1.0 is the plain
+                              # speed of the trackpad, 0 is off
+# mouse_speed = 1.0           # how fast a mouse drag moves the view. With 1.0 the canvas
+                              # stays under the pointer, 0 is off
+# touch_speed = 1.0           # how fast a touchscreen moves the view. With 1.0 the canvas
+                              # stays under the finger, 0 is off
+# drift = 0.5                 # how far the view goes on after a flick, up to 1. 0 is off
+# camera_speed = 0.3          # how fast the view flies to its target, above 0 and up to 1,
+                              # which jumps there at once
+# auto_navigate_on_close = true  # after a window closes, go to its parent window, or to the
+                              # last used one of its cluster or one it overlapped, if that one
+                              # is out of view. With `false`, only a window in view gets the
+                              # focus
+# auto_navigate_on_click = false  # a click on a window that is partly off the screen
+                              # moves it just into view
+# nudge_step = 20             # how far `nudge-window` moves a window, in screen pixels. Also
+                              # for `move-to-snap` when there is no stop that way
+# resize_step = 20            # how far `grow-window` and `shrink-window` move an edge, in
+                              # screen pixels. Also for `resize-to-snap` when it shrinks a
+                              # window and there is no stop
+# pan_step = 100.0            # how far `pan-viewport` moves the view, in screen pixels
+# # Home, the point that `home-toggle` goes to, in canvas pixels with y up. A monitor
+# # without a saved view starts there, or at the nearest point on a canvas with a size.
+# # A home outside a fixed `[canvas] size` gives a warning.
 # home = [0, 0]
-# # Canvas points (Y-up) that focus-nearest and center-nearest can land on with
-# # no window there, and that zoom-to-fit frames. A [canvas] size = "windows"
-# # box holds them.
+# # Points where `focus-nearest` and `center-nearest` also stop without a window, in canvas
+# # pixels with y up. `zoom-to-fit` shows them too, and a canvas with the size "windows"
+# # includes them.
 # anchors = []
-# # Example: origin + 4 corners
+# # Example: the middle and four corners
 # # anchors = [[0, 0], [-1750, 1750], [1750, 1750], [1750, -1750], [-1750, -1750]]
 
 # [navigation.bookmarks]
-# # Named canvas points (Y-up) for go-to-bookmark, set-bookmark,
-# # move-to-bookmark and `msg bookmark`. These seed the registry at startup; an
-# # empty table drops the default seeds. A bookmark stores a position, not a
-# # zoom.
+# # Named points on the canvas, in canvas pixels with y up, for `go-to-bookmark`,
+# # `set-bookmark`, `move-to-bookmark` and `msg bookmark`. A table in the config replaces
+# # these four, and an empty one leaves none. A bookmark is a point, without a zoom.
 # "1" = [-1750, 1750]
 # "2" = [1750, 1750]
 # "3" = [1750, -1750]
 # "4" = [-1750, -1750]
 
 [navigation.edge_pan]
-# # A window dragged into the zone does not snap while the view pans. It snaps
-# # again once it is out of the zone.
+# # The view moves when the pointer or a finger drags a window to the edge of the screen,
+# # and with `cursor_pan` when the pointer alone goes there. A window dragged into the zone
+# # does not snap while the view pans.
 
-# zone = 100.0                # activation zone width (px from viewport edge)
-# speed_min = 4.0             # 1 = 180 screen px/s: raises the speed inside the
-                              # zone; the pan starts from 0 at its inner boundary
-# speed_max = 10.0            # 1 = 180 screen px/s at the viewport edge (the
-                              # usable area's edge, for the bare cursor)
-# cursor_pan = false          # also pan when the bare cursor touches an edge
-# cursor_zone = 20.0          # bare-cursor zone (px), with a window drag's
-                              # ramp; beside a bar the whole zone pans at
-                              # speed_max
-# latency_ms = 120            # delay before panning at an edge shared with
-                              # another monitor (0 = none)
+# zone = 100.0               # how close to the edge it starts, in screen pixels
+# speed_min = 4.0             # raises the speed inside the zone. 1 is 180 screen pixels per
+                              # second. At the inner border of the zone the view still
+                              # starts from 0
+# speed_max = 10.0            # speed at the edge, in the same unit
+# cursor_pan = false          # the pointer alone moves the view too
+# cursor_zone = 20.0          # the zone for the pointer alone, in screen pixels. Beside a
+                              # panel all of it has the speed `speed_max`
+# latency_ms = 120            # wait this long at an edge that leads to another monitor,
+                              # in ms. 0 doesn't wait
 
 [canvas]
-# # How far the canvas reaches. With a size, pans, their momentum, edge-pan,
-# # the pan keys, wheel zoom and pinches keep the view's center on the canvas.
-# # Navigation (bookmarks, home-toggle, jumping to a window, zoom-to-fit,
-# # `msg camera`) can land outside; from there the view pans inward freely and
-# # never farther out.
+# # With a size, the canvas has a border. Panning and zooming keep the middle of the view
+# # inside it. An action that goes somewhere, such as `go-to-bookmark`, `home-toggle`,
+# # `focus-nearest`, `zoom-to-fit` or `msg camera`, can land outside. From there the view
+# # moves back in freely, but not farther out.
 
-# # The canvas's size:
 # #   "infinite"      — no border
-# #   [width, height] — canvas px, centered on the origin. A window's frame,
-# #                     title bar and border included, stays inside through
-# #                     drags, keyboard moves, resizes, maximize-window,
-# #                     fill-window, move-to-bookmark, send-to-output,
-# #                     `msg move`, `msg resize` and new windows. A window
-# #                     rule's position is used as written, and an app may
-# #                     grow its own window past the border. A window already
-# #                     outside is not pulled in: it moves and resizes inward
-# #                     freely and never farther out. A frame larger than the
-# #                     canvas keeps its top-left corner inside.
-# #   "windows"       — the box round the windows on the canvas (widgets
-# #                     aside), each grown by [snap] gap, and every
-# #                     [navigation] anchor, and round home too while there
-# #                     is no window, never smaller than the largest
-# #                     monitor's usable area. It holds no window back: it
-# #                     follows them. A view the box shrinks away from flies
-# #                     back onto it once no drag or pinch holds it; a view
-# #                     navigation took outside stays.
+# #   [width, height] — canvas pixels, with (0, 0) in the middle. A window stays inside
+# #                     with its title bar and border when it is dragged, moved, resized,
+# #                     maximized or filled, sent to a bookmark or into the view of a
+# #                     monitor, or opens. The position in a window rule is used as it is,
+# #                     and an app can make its window reach over the border. A window that
+# #                     is outside isn't pulled in: it moves and grows inward, not farther
+# #                     out. One larger than the canvas keeps its top left corner inside
+# #   "windows"       — the box around all windows, without the widgets. Each window counts
+# #                     with `[snap] gap` around it, the points in `[navigation] anchors`
+# #                     count too, and so does home while there is no window. The box is
+# #                     never smaller than the screen of the largest monitor without its
+# #                     panels. It holds no window back, it grows with them. If it shrinks
+# #                     away from the view, the view flies back after the drag or pinch
+# #                     ends. A view that an action took outside stays there
 # size = "infinite"
 
-# void = true                 # black beyond the border; false = the
-                              # background continues
+# void = true                 # everything outside the border is black. With `false`, the
+                              # background goes on there
 
 [canvas.outline]
-# # The line just outside the canvas's border, drawn once a size is set.
+# # The line around a canvas that has a size, just outside its border.
 
 # color = "#77767b"
-# thickness = 1               # screen pixels at every zoom; 0 = no line
-# opacity = 1.0               # 0.0–1.0
+# thickness = 1               # in screen pixels at every zoom. 0 is no line
+# opacity = 1.0               # from 0.0 to 1.0
 
 [zoom]
-# min = "fit"                 # how far out the view zooms. "fit": half the
-                              # zoom that shows every window. A number is a
-                              # fixed floor instead (0.25 = 25%, at most 1);
-                              # zoom-to-fit stops there too, so it may not
-                              # show every window. 0 = the lowest zoom driftwm
-                              # allows, 0.1%.
-# max = 1.0                   # how far in. 1.0 = windows at their own size, no
-                              # magnification; 4.0 = 400% (at most 8). Zooming
-                              # stops at 1.0 on the way through: one pinch,
-                              # wheel spin or held key ends there, the next one
-                              # goes on.
-                              # Above 1.0, apps that support fractional scaling
-                              # are asked to draw denser once the view comes to
-                              # rest, and the picture is fitted to the zoom:
-                              # text stays sharp up to 2.0, a terminal
-                              # may re-wrap its lines, and a window takes about
-                              # two to six times the memory. Past that, and in
-                              # apps that do not redraw (X11 apps among them),
-                              # the picture is stretched.
-# step = 1.1                  # multiplier per keypress (1.1 = 10% per press)
-# trackpad_speed = 1.0        # trackpad pinch-zoom multiplier (1.0 = direct, 0 = off)
-# mouse_speed = 1.0           # mouse-wheel zoom multiplier (1.0 = direct, 0 = off)
-# touch_speed = 1.0           # touchscreen zoom multiplier (1.0 = direct, 0 = off)
-# fit_padding = 80.0          # screen px kept around zoom-to-fit
-# reset_on_new_window = false # zoom to 1.0 when a new window opens
-# reset_on_activation = true  # zoom to 1.0 when an off-screen window asks
-                              # for focus
-# interact_min = 0.5          # zoom below which canvas windows take no
-                              # pointer input: a left click navigates to the
-                              # window, a left drag moves it, or resizes it
-                              # from an edge, a middle click closes it. 0
-                              # disables. A value at or below the zoom floor is
-                              # never reached; with min = "fit" that floor is
-                              # half of zoom-to-fit.
+# min = "fit"                 # how far out the view zooms. "fit" stops at half the zoom
+                              # that shows every window. A number is a fixed limit, up to
+                              # 1: 0.25 is 25%. `zoom-to-fit` stops there too, so it may
+                              # not show every window. 0 is the lowest there is, 0.1%
+# max = 1.0                   # how far in, from 1 to 8. 1.0 is 100%, windows at their own
+                              # size. Above that, zooming still stops at 100% on the way:
+                              # one pinch, turn of the wheel or held key ends there, and
+                              # the next one goes on
+# step = 1.1                  # zoom of one key press. 1.1 is 10%
+# trackpad_speed = 1.0        # how fast a pinch on the trackpad zooms. 1.0 is the plain
+                              # speed of the pinch, 0 is off
+# mouse_speed = 1.0           # how fast the wheel zooms. 2.0 is twice as fast, 0 is off
+# touch_speed = 1.0           # how fast a pinch on the touchscreen zooms. With 1.0 the
+                              # canvas stays under the fingers, 0 is off
+# fit_padding = 80.0          # space that `zoom-to-fit` leaves around the windows, in screen
+                              # pixels
+# reset_on_new_window = false # a new window sets the zoom to 100%
+# reset_on_activation = true  # a window that asks for the focus and isn't fully on the
+                              # screen sets the zoom to 100%
+# interact_min = 0.5          # below this zoom the mouse acts on a window as a whole. A left
+                              # click goes to it, a left drag moves it, or resizes it at an
+                              # edge, and a middle click closes it. 0 turns this off. With
+                              # few windows and min = "fit", the view may never zoom out
+                              # this far
 
 [snap]
-# enabled = true               # snap windows together while dragging
-# gap = 12.0                   # canvas px between windows: snapping, auto
-                               # placement, fill-window, which windows form a
-                               # snap cluster, and how far past its windows a
-                               # [canvas] size = "windows" box reaches
-# outer_gap = 12.0             # canvas px from the usable area's edge, for
-                               # fill-window, focus_placement, focus-nearest and
-                               # resize-to-snap (maximize-window is edge to edge).
-                               # Overridable per monitor (see Outputs).
-# distance = 24.0              # screen px from an edge where snapping starts
-# break_force = 32.0           # screen px past a snap to break free
-# corners = true               # also line up parallel edges (e.g. top to top)
-# centers = false              # also line up midpoints
+# enabled = true               # windows snap together while they are dragged or resized
+# gap = 12.0                   # space between snapped windows, in canvas pixels. Windows with
+                               # this space between them are a cluster. New windows,
+                               # `fill-window` and a canvas with the size "windows" use it too
+# outer_gap = 12.0             # space to the edge of the screen or to a panel, in canvas
+                               # pixels, for `fill-window`, `focus_placement`, `focus-nearest` and
+                               # `resize-to-snap`. `maximize-window` leaves none. An `[[outputs]]`
+                               # entry can set another one for one monitor
+# distance = 24.0              # how close an edge has to come to snap, in screen pixels
+# break_force = 32.0           # how far to drag a snapped window until it comes loose, in
+                               # screen pixels
+# corners = true               # parallel edges line up too, such as top and top
+# centers = false              # the middles line up too
 
 [decorations]
-# bg_color = "#ffffff"           # title bar background
-# fg_color = "#333333"           # title text + close button × color
-# corner_radius = 10             # rounded corners; off while the window covers
-                                 # the usable area
-# shadow = true                  # drop shadow; off while the window covers the
-                                 # usable area
+# bg_color = "#ffffff"           # background of driftwm's own title bar
+# fg_color = "#333333"           # its title and its ×
+# corner_radius = 10             # how round the corners are, in pixels. They are square while
+                                 # the window covers the whole screen beside the panels
+# shadow = true                  # windows have a shadow, except while one covers the whole
+                                 # screen beside the panels
 
-# # driftwm's own title bars (server decorations). The font comes from
-# # fontconfig; install `adwaita-fonts` for the default look.
-# title_bar_height = 25          # title bar height in px
-# font = "Adwaita Sans"          # title text font family
-# font_size = 11                 # title text size in points
-# font_weight = "medium"         # thin/extralight/light/regular/medium/
-                                 # semibold/bold/extrabold/black
-# title_align = "center"         # "left" or "center" (long titles left-align)
+# title_bar_height = 25          # height of driftwm's own title bar, in pixels
+# font = "Adwaita Sans"          # font of its title, any that is installed. The default is in the
+                                 # package adwaita-fonts
+# font_size = 11                 # in points
+# font_weight = "medium"         # one of thin, extralight, light, regular, medium,
+                                 # semibold, bold, extrabold, black
+# title_align = "center"         # "center" or "left". A title that is too long always
+                                 # starts at the left
 
-# # Decoration mode for windows without a rule:
-# #   "client"  — the app draws its own title bar (CSD)
-# #   "minimal" — no title bar; driftwm's shadow, corners and border
-# #   "none"    — no chrome at all, per-window chrome rules included
-# # "server" (driftwm's title bar) is per window only, via [[window_rules]]:
-# # many toolkits draw their own anyway, which would double the title bar.
+# # Who draws the title bar of a window without a rule:
+# #   "client"  — the app. One that asks driftwm for a title bar, such as Alacritty, gets
+# #               driftwm's own
+# #   "minimal" — nobody. driftwm draws the shadow, the round corners and the border
+# #   "none"    — nobody, and there is no shadow, corner or border either, also if a rule
+# #               sets them
+# # "server", driftwm's own title bar, is for single windows, with a window rule. Many apps
+# # draw their own anyway, and the window would have two.
 # #
-# # GTK apps without a header bar hide their own title bar under "minimal" and
-# # "none". driftwm tells GTK the mode when the app starts, so a reload reaches
-# # only apps started after it; window rules can't change what GTK draws.
+# # A GTK app without a header bar hides its title bar with "minimal" and "none". It gets
+# # the mode when it starts, so a change counts for apps that start after it, and a window
+# # rule doesn't change it.
 # default_mode = "client"
 
-# # Borders apply in every mode but "none".
-# border_width = 0               # px; 0 = no border
-# border_color = "#333333"       # unfocused border
-# border_color_focused = "#333333"  # focused border; set it apart from
-                                    # border_color for a focus indicator
+# border_width = 0               # width of the border, in pixels. 0 is no border, and the
+                                 # mode "none" has none either
+# border_color = "#333333"       # border of windows without the focus
+# border_color_focused = "#333333"  # border of the focused window. A color of its own shows
+                                    # where the focus is
 
-# # Focus-dependent opacity for windows with no `opacity` rule or `msg opacity`
-# # of their own. Fullscreen windows and widgets stay opaque. Under an animated
-# # [background], each translucent window costs a full recomposite per frame.
-# opacity = 1.0                  # unfocused windows
-# opacity_focused = 1.0          # focused windows
+# # How opaque windows without the focus are, from 0.0 to 1.0. The window rule `opacity` and
+# # `driftwm msg opacity` win over it. Fullscreen windows and widgets stay opaque. With an
+# # animated background, every transparent window costs the GPU more.
+# opacity = 1.0
+# opacity_focused = 1.0          # the same for the focused window
 
-# # Frost the backdrop of every window, as the `blur` rule does for one.
-# # Fullscreen windows and layer surfaces are left alone.
+# # Blur what is behind a transparent window, for all windows. The `blur` rule does it for
+# # one. Fullscreen windows and layer surfaces, such as panels, are left out.
 # blur = false
-# # Example: dim + frost
+# # Example: transparent and blurred
 # # opacity = 0.85
 # # blur = true
 
 [effects]
-# blur_radius = 5                # number of Kawase down+up passes
-# blur_strength = 1.5            # per-pass texel spread
-# animate_blur_fps = 20          # cap (0-144) on re-sampling a background that
-                                 # moves on its own (u_time shaders, wallpaper
-                                 # daemons); 0 freezes it. Pans and zooms
-                                 # always refresh.
-# animation_speed = 0.5          # window animation lerp factor (1 = instant)
-# animation_scale = 0.95         # open/close grow/shrink amplitude (1 = fade only)
+# blur_radius = 5                # how many times the blur is applied. More is softer
+# blur_strength = 1.5            # how far it spreads each time
+# animate_blur_fps = 20          # how many times per second the blur follows a background
+                                 # that moves by itself, such as an animated shader or a live
+                                 # wallpaper, up to 144. 0 doesn't follow it. A pan or a zoom
+                                 # always does
+# animation_speed = 0.5          # how fast the animations of windows are, above 0 and up to 1,
+                                 # which is at once
+# animation_scale = 0.95         # the size from which a window grows when it opens, and to
+                                 # which it shrinks when it closes. 1 only fades
 
 [background]
-# # "default" (the dot grid), "shader", "tile", "wallpaper" or "none". For
-# # shader, tile and wallpaper, `path` is the source.
+# #   "default"   — the dot grid
+# #   "shader"    — a small program for the GPU draws it. It moves with the canvas
+# #   "tile"      — an image, repeated over the canvas
+# #   "wallpaper" — an image that covers the screen and doesn't move
+# #   "none"      — nothing, so that a wallpaper program such as swaybg, swww or mpvpaper
+# #                 can draw it
 # type = "default"
-# # Example:
-# # type = "shader"  # procedural GLSL (scrolls with canvas)
-# # path = "/usr/local/share/driftwm/wallpapers/animated/fast_smoke.glsl"
-# #
-# # type = "tile"  # image tiled across the canvas
-# # path = "~/Pictures/Wallpapers/tile.png"
-# #
-# # type = "wallpaper"  # single image fixed to viewport (does not scroll/zoom)
-# # path = "~/Pictures/Wallpapers/wallpaper.jpg"
-# #
-# # type = "none"  # render no built-in background (path ignored), so a
-# #                # wlr-layer-shell wallpaper daemon (swaybg, swww, mpvpaper for live video)
-# #                # is the wallpaper. Launch it yourself; see docs/shaders.md.
 
-# # A shader can also sample an image through `texture`. See docs/shaders.md.
-# # Example: shader sampling an image
-# # type = "shader"
-# # path = "/usr/local/share/driftwm/wallpapers/textured/ripple.glsl"
-# # texture = "~/Pictures/Wallpapers/photo.jpg"
+# # Supported fields:
+# #   path    — the file for "shader", "tile" and "wallpaper": a .glsl shader, or a PNG or
+# #             JPG image. For "tile" also a tiled TIFF
+# #   texture — an image for a shader that reads one
 
-# # Tile mode: mirror the image in a 2×2 reflected block, so an image that
-# # isn't seamless tiles without seams. Gigapixel TIFFs aren't mirrored.
+# # With "tile", mirror every second image, so that an image that isn't made to repeat
+# # shows no seams. A tiled TIFF isn't mirrored.
 # mirror_tile = false
 
-# # Render a static shader once and pan the result. Animated (u_time),
-# # zoom-dependent (u_zoom), motion-dependent (u_camera_velocity,
-# # u_zoom_velocity) and canvas-dependent (u_canvas_rect) shaders always
-# # render live.
+# # Draw a shader that doesn't change once, and then only move the picture. That saves
+# # work for the GPU. It is right for a shader that moves exactly with the canvas. One that
+# # uses the time, the zoom, the speed of the view, the size of the canvas or an image, or
+# # that doesn't use the position of the view, is always drawn live.
 # cache_shader = false
-# # Honor a shader's alpha, so transparent pixels show a layer-shell wallpaper
-# # underneath. Turns cache_shader off. See docs/shaders.md.
+# # Use the transparency of a shader, so that a wallpaper program shows through. It turns
+# # `cache_shader` off.
 # transparent_shader = false
-# # Memory (MB) shared by cache_shader and gigapixel TIFF wallpapers. Lower it
-# # on a low-memory machine; too low only makes the background blurrier.
+# # Memory per monitor in MB, for `cache_shader` and for tiled TIFF images. Too little only
+# # makes the background blurry.
 # cache_budget_mb = 128
 
-# # Frame-rate cap (0-1000) for animated (u_time) shaders; 0 = every frame.
-# # Lowering it cuts the background's GPU cost.
+# # How many times per second an animated shader is drawn, up to 1000. 0 is every frame.
+# # A lower number saves work for the GPU.
 # animate_fps = 0
 
+# # Example: an animated shader
+# # type = "shader"
+# # path = "/usr/local/share/driftwm/wallpapers/animated/fast_smoke.glsl"
+# #
+# # Example: a shader with an image
+# # type = "shader"
+# # path = "/usr/local/share/driftwm/wallpapers/textured/ripple.glsl"
+# # texture = "~/Pictures/photo.jpg"
+# #
+# # Example: an image, repeated or over the whole screen
+# # type = "tile"
+# # path = "~/Pictures/tile.png"
+# #
+# # type = "wallpaper"
+# # path = "~/Pictures/wallpaper.jpg"
+
 [bindings]
-# # Drop a whole category of built-in bindings ("keys", "mouse", "gestures",
-# # "touch") and keep only your own entries for it. To drop one binding, set it
-# # to "none" instead.
+# # Remove all default bindings of a kind: "keys", "mouse", "gestures" or "touch". Only the
+# # ones set in the config are left then. To remove a single one, set it to "none" in the table
+# # that has it: "none" in `[mouse.on-window]` doesn't remove a binding in `[mouse.anywhere]`.
 # disable_defaults = []
-# # Example: bring your own keyboard scheme, keep mouse + gesture + touch defaults
+# # Example: own keys, with the default mouse buttons and gestures
 # # disable_defaults = ["keys"]
 
 [keybindings]
-# # Keyboard bindings: "Modifier+...+Keysym" = "action [arg]", merged with the
-# # defaults; "none" unbinds one. "mod" is mod_key; literal modifiers: alt,
-# # super (logo), ctrl (control), shift, mod3. Keysyms are XKB names, any case.
-# # A bare modifier chord ("alt+shift") is a tap binding, fired on release.
+# # A binding is "modifier+key" = "action". The ones here are added to the defaults, and
+# # "none" removes one. Modifiers: mod (see `mod_key`), alt, super, ctrl, shift and mod3. Keys
+# # have their XKB names, in upper or lower case. Modifiers alone, such as "alt+shift", run
+# # their action when they are released.
 # #
-# # Actions:
-# #   exec <cmd>              — launch an app (loading cursor; exits fullscreen)
-# #   exec-terminal           — launch $TERMINAL, else the first terminal found
-# #   exec-launcher           — launch $LAUNCHER, else the first launcher found
-# #   spawn <cmd>             — run a command (no loading cursor; keeps fullscreen)
-# #   spawn-locked <cmd>      — like spawn; as a key binding it also runs while the screen is locked. Whatever is bound this way runs for anyone at the keyboard of a locked session, so use it for commands with no window: a window opens behind the lock
+# # Program actions:
+# #   exec <cmd>              — start an app. The pointer shows that it loads, and fullscreen ends
+# #   exec-terminal           — open `$TERMINAL`, or the first of foot, alacritty, ptyxis, kitty, wezterm,
+# #                             gnome-terminal and konsole that is installed
+# #   exec-launcher           — open `$LAUNCHER`, or the first of fuzzel, wofi, rofi, bemenu-run, wmenu-run,
+# #                             tofi-drun and mew-run that is installed
+# #   spawn <cmd>             — run a command that opens no window. Fullscreen stays
+# #   spawn-locked <cmd>      — like spawn, and as a key it also works while the screen is locked. Anyone at the
+# #                             keyboard can use it then, so keep it to commands such as volume. A window would
+# #                             open behind the lock
+# #
+# # Window actions:
 # #   close-window            — close the focused window
-# #   suspend-window          — close the focused window, leaving a suspended stand-in (needs a .desktop entry or a relaunch command); on a stand-in, dismiss it
-# #   nudge-window <dir>      — move the focused window by nudge_step screen px
-# #   move-to-snap <dir>      — move the focused window to the next snap stop that way, else by nudge_step screen px; never onto another window
-# #   grow-window <dir>       — push the focused window's `<dir>` edge out by resize_step screen px
-# #   shrink-window <dir>     — pull the focused window's `<dir>` edge in by resize_step screen px
-# #   resize-to-snap <dir>    — right/down grow the right/bottom edge to the next snap stop, never over a window; left/up pull it back to the previous stop, else by resize_step screen px. Next to a longer window it also stops half a gap before that window's middle, so two windows can share its length evenly
-# #   pan-viewport <dir>      — pan by pan_step screen px
-# #   center-window           — park the focused window at focus_placement, zoom reset (a filled window returns to its fill view)
-# #   focus-center            — focus the window under the pointer and park it; a pin is focused in place; with none there, center-window
-# #   center-nearest <dir>    — park the nearest window that way at focus_placement
-# #   focus-nearest <dir>     — focus the nearest window that way (see focus_placement)
-# #   cycle-windows forward   — Alt-Tab style window cycling
-# #   cycle-windows backward  — reverse cycle
-# #   home-toggle             — jump to home ([navigation] home) and back
-# #   zoom-in                 — step zoom in
-# #   zoom-out                — step zoom out
-# #   zoom-reset              — zoom to 1.0
-# #   go-to-bookmark <name>   — jump to a bookmark
-# #   set-bookmark <name>     — save the view's center as a bookmark
+# #   suspend-window          — close it and leave a stand-in that starts the app again. The app needs a .desktop
+# #                             entry or a relaunch command. On a stand-in, remove the stand-in
+# #   toggle-fullscreen       — fullscreen on or off
+# #   maximize-window         — maximize the focused window, again to restore it
+# #   maximize-window-snapped — the same, and its cluster moves along
+# #   fill-window             — grow the focused window into the free space around it, again to restore it
+# #   toggle-pin-to-screen    — pin the focused window to the screen, so that it stays while the canvas moves, or unpin it
+# #   toggle-decoration <mode> — switch the focused window to server, minimal or none, the modes of the decoration
+# #                             rule. Again to go back to the mode it opened with. Windows in the mode client,
+# #                             and windows that are maximized, filled, fullscreen, pinned or widgets, stay as they are
+# #   move-to-snap <dir>      — move the focused window to the next place where it snaps, or by `nudge_step` if there is
+# #                             none. Never onto another window
+# #   nudge-window <dir>      — move the focused window by `nudge_step`
+# #   resize-to-snap <dir>    — right and down grow the right and bottom edge to the next snap stop, never over a
+# #                             window. Left and up pull it back to the stop before, or by `resize_step` if there is
+# #                             none. Beside a longer window it also stops half a gap before the middle of that one,
+# #                             so two windows can share its length
+# #   grow-window <dir>       — push that edge of the focused window out by `resize_step`
+# #   shrink-window <dir>     — pull that edge of the focused window in by `resize_step`
 # #   move-to-bookmark <name> — move the focused window to a bookmark
-# #   zoom-to-fit             — zoom out to show every window
-# #   zoom-to-fit-snapped     — zoom to the focused window's snap cluster
-# #   toggle-fullscreen       — toggle the focused window fullscreen
-# #   maximize-window         — maximize the focused window edge to edge; again to restore
-# #   maximize-window-snapped — maximize-window, moving its snap cluster along
-# #   fill-window             — grow the focused window into the free space around it; again to restore
-# #   toggle-pin-to-screen    — pin the focused window to the screen, ignoring pan and zoom
-# #   toggle-decoration <mode> — switch the focused window to server, minimal or none (the decoration rule's
-# #                             modes); again to return to the mode it opened with. Windows in client mode, and
-# #                             maximized, filled, fullscreen, pinned or widget windows, are left alone
-# #   reload-config           — hot-reload the config file
-# #   toggle-cursor-pan       — toggle bare-cursor edge-pan (see [navigation.edge_pan])
-# #   set-trackpad on|off|toggle — turn every trackpad on or off for this session
-# #   quit                    — exit the compositor
-# #   send-to-output <dir>    — move the focused window to the adjacent output
-# #   send-cursor-to-output <dir>  — move the cursor to the adjacent output
-# #   switch-layout <target>  — keyboard layout: next, prev, or a 0-based index
-# #   none                    — unbind this key combo
+# #   send-to-output <dir>    — move the focused window into the view of the monitor in that direction
 # #
-# # Directions: up, down, left, right, up-left, up-right, down-left, down-right
+# # View actions:
+# #   focus-nearest <dir>     — focus the nearest window in that direction
+# #   center-nearest <dir>    — the same, and always move the view so that the window is at `focus_placement`
+# #   cycle-windows forward   — go through the windows, the last used first
+# #   cycle-windows backward  — the other way
+# #   center-window           — go to the focused window, at 100% zoom. With none, to the one nearest to the middle
+# #                             of the screen
+# #   focus-center            — focus the window under the pointer and go to it. A pinned window only takes the focus.
+# #                             With no window there it is `center-window`
+# #   home-toggle             — go home, and back
+# #   go-to-bookmark <name>   — go to a bookmark
+# #   set-bookmark <name>     — save the middle of the view as a bookmark
+# #   zoom-to-fit             — zoom out until every window is in view, and back
+# #   zoom-to-fit-snapped     — show the cluster of the focused window, and back
+# #   zoom-in                 — zoom in by one step
+# #   zoom-out                — zoom out by one step
+# #   zoom-reset              — zoom to 100%
+# #   pan-viewport <dir>      — move the view by `pan_step`
 # #
-# # The old names fit-window and fit-window-snapped still work.
-# "mod+return" = "exec-terminal"   # $TERMINAL, else first of: foot, alacritty, ptyxis, kitty, wezterm, gnome-terminal, konsole
-# "mod+d" = "exec-launcher"        # $LAUNCHER, else first of: fuzzel, wofi, rofi, bemenu-run, wmenu-run, tofi-drun, mew-run
-# "mod+q" = "close-window"
-# "mod+shift+q" = "suspend-window"
-# "mod+f" = "toggle-fullscreen"
-# "mod+m" = "maximize-window-snapped"
-# "mod+shift+m" = "maximize-window"
-# "mod+t" = "toggle-pin-to-screen"
-# "mod+c" = "center-window"
-# "mod+x" = "focus-center"
-# "mod+a" = "home-toggle"
-# "mod+up" = "focus-nearest up"
-# "mod+down" = "focus-nearest down"
-# "mod+left" = "focus-nearest left"
-# "mod+right" = "focus-nearest right"
-# "mod+shift+up" = "move-to-snap up"
+# # Other actions:
+# #   send-cursor-to-output <dir> — move the pointer to the monitor in that direction
+# #   toggle-cursor-pan       — turn the edge pan of the pointer on or off, see `[navigation.edge_pan]`
+# #   set-trackpad on|off|toggle — turn every trackpad on or off, until driftwm quits
+# #   switch-layout <target>  — change the keyboard layout: next, prev, or its number, where 0 is the first. As a key
+# #                             or a tap it also works while the screen is locked
+# #   reload-config           — read the config file again
+# #   quit                    — quit driftwm
+# #   none                    — remove this binding
+# #
+# # Directions: up, down, left, right, up-left, up-right, down-left, down-right.
+# # `move-to-snap` and `resize-to-snap` take only the first four.
+# #
+# # `fit-window` and `fit-window-snapped` are other names for `maximize-window` and
+# # `maximize-window-snapped`.
+
+# # Programs and session:
+# "mod+return" = "exec-terminal"   # open a terminal
+# "mod+d" = "exec-launcher"        # open the launcher
+# "mod+l" = "spawn swaylock -f -c 000000 -kl"  # lock the screen
+# "Print" = "spawn grim - | wl-copy"  # copy the screen to the clipboard
+# "shift+Print" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"  # copy a region to the clipboard
+# "ctrl+Print" = "spawn driftwm msg screenshot window -o - | wl-copy"  # copy the focused window with its shadow, without what is behind it
+# "mod+ctrl+shift+q" = "quit"      # quit driftwm
+# # Windows:
+# "mod+q" = "close-window"         # close the focused window
+# "mod+shift+q" = "suspend-window" # suspend it: the app closes and leaves a stand-in
+# "mod+m" = "maximize-window-snapped"  # maximize or restore, its cluster moves along
+# "mod+shift+m" = "maximize-window"  # maximize or restore the window alone
+# "mod+f" = "toggle-fullscreen"    # fullscreen on or off
+# "mod+t" = "toggle-pin-to-screen" # pin to the screen, or unpin
+# "mod+shift+up" = "move-to-snap up"  # move to the next place where it snaps
 # "mod+shift+down" = "move-to-snap down"
 # "mod+shift+left" = "move-to-snap left"
 # "mod+shift+right" = "move-to-snap right"
-# "mod+ctrl+up" = "resize-to-snap up"
+# "mod+ctrl+up" = "resize-to-snap up"  # resize to the next snap stop: right and down grow, left and up shrink
 # "mod+ctrl+down" = "resize-to-snap down"
 # "mod+ctrl+left" = "resize-to-snap left"
 # "mod+ctrl+right" = "resize-to-snap right"
-# "mod+ctrl+shift+up" = "pan-viewport up"
-# "mod+ctrl+shift+down" = "pan-viewport down"
-# "mod+ctrl+shift+left" = "pan-viewport left"
-# "mod+ctrl+shift+right" = "pan-viewport right"
-# "alt+tab" = "cycle-windows forward"
-# "alt+shift+tab" = "cycle-windows backward"
-# "mod+equal" = "zoom-in"
-# "mod+minus" = "zoom-out"
-# "mod+0" = "zoom-reset"
-# "mod+w" = "zoom-to-fit"
-# "mod+shift+w" = "zoom-to-fit-snapped"
-# "mod+1" = "go-to-bookmark 1"     # jump to bookmark 1 (top-left corner by default)
-# "mod+2" = "go-to-bookmark 2"     # jump to bookmark 2 (top-right corner)
-# "mod+3" = "go-to-bookmark 3"     # jump to bookmark 3 (bottom-right corner)
-# "mod+4" = "go-to-bookmark 4"     # jump to bookmark 4 (bottom-left corner)
-# "mod+shift+1" = "set-bookmark 1"  # overwrite bookmark 1 at the current view
-# "mod+shift+2" = "set-bookmark 2"
-# "mod+shift+3" = "set-bookmark 3"
-# "mod+shift+4" = "set-bookmark 4"
-# "mod+alt+up" = "send-to-output up"        # move window to output above
+# "mod+alt+up" = "send-to-output up"  # send into the view of the monitor in that direction
 # "mod+alt+down" = "send-to-output down"
 # "mod+alt+left" = "send-to-output left"
 # "mod+alt+right" = "send-to-output right"
-# "mod+l" = "spawn swaylock -f -c 000000 -kl"
-# "mod+ctrl+shift+q" = "quit"
-# "XF86AudioRaiseVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
-# "XF86AudioLowerVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
-# "XF86AudioMute" = "spawn-locked wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
-# "XF86MonBrightnessUp" = "spawn-locked brightnessctl set +5%"
-# "XF86MonBrightnessDown" = "spawn-locked brightnessctl set 5%-"
-# "XF86AudioPlay" = "spawn-locked playerctl play-pause"
-# "XF86AudioPause" = "spawn-locked playerctl play-pause"
-# "XF86AudioNext" = "spawn-locked playerctl next"
-# "XF86AudioPrev" = "spawn-locked playerctl previous"
-# "XF86AudioStop" = "spawn-locked playerctl stop"
-# "Print" = "spawn grim - | wl-copy"
-# "shift+Print" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"
-# "ctrl+Print" = "spawn driftwm msg screenshot window -o - | wl-copy"
-# # Example: center-nearest, which parks the target even when it's on screen
+# # View:
+# "mod+up" = "focus-nearest up"    # go to the nearest window in that direction
+# "mod+down" = "focus-nearest down"
+# "mod+left" = "focus-nearest left"
+# "mod+right" = "focus-nearest right"
+# "alt+tab" = "cycle-windows forward"  # go through the windows, the last used first
+# "alt+shift+tab" = "cycle-windows backward"  # go through the windows the other way
+# "mod+c" = "center-window"        # go to the focused window
+# "mod+x" = "focus-center"         # focus the window under the pointer and go to it
+# "mod+a" = "home-toggle"          # go home, the middle of the canvas, and back
+# "mod+w" = "zoom-to-fit"          # show all windows, and back
+# "mod+shift+w" = "zoom-to-fit-snapped"  # show the cluster of the focused window, and back
+# "mod+1" = "go-to-bookmark 1"     # go to bookmark 1 to 4
+# "mod+2" = "go-to-bookmark 2"
+# "mod+3" = "go-to-bookmark 3"
+# "mod+4" = "go-to-bookmark 4"
+# "mod+shift+1" = "set-bookmark 1"  # save the view as bookmark 1 to 4
+# "mod+shift+2" = "set-bookmark 2"
+# "mod+shift+3" = "set-bookmark 3"
+# "mod+shift+4" = "set-bookmark 4"
+# "mod+equal" = "zoom-in"          # zoom in
+# "mod+minus" = "zoom-out"         # zoom out
+# "mod+0" = "zoom-reset"           # zoom to 100%
+# "mod+ctrl+shift+up" = "pan-viewport up"  # move the view
+# "mod+ctrl+shift+down" = "pan-viewport down"
+# "mod+ctrl+shift+left" = "pan-viewport left"
+# "mod+ctrl+shift+right" = "pan-viewport right"
+# # Volume, brightness and media keys. They also work while the screen is locked:
+# "XF86AudioRaiseVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"  # louder
+# "XF86AudioLowerVolume" = "spawn-locked wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"  # quieter
+# "XF86AudioMute" = "spawn-locked wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"  # sound off or on
+# "XF86MonBrightnessUp" = "spawn-locked brightnessctl set +5%"  # brighter
+# "XF86MonBrightnessDown" = "spawn-locked brightnessctl set 5%-"  # darker
+# "XF86AudioPlay" = "spawn-locked playerctl play-pause"  # play or pause
+# "XF86AudioPause" = "spawn-locked playerctl play-pause"  # play or pause
+# "XF86AudioNext" = "spawn-locked playerctl next"  # next track
+# "XF86AudioPrev" = "spawn-locked playerctl previous"  # previous track
+# "XF86AudioStop" = "spawn-locked playerctl stop"  # stop
+
+# # Example: go to the nearest window, also if it is on the screen already
 # # "mod+alt+shift+up" = "center-nearest up"
-# # Example: tap binding, a bare modifier chord fired on release
+# # Example: modifiers alone
 # # "alt+shift" = "switch-layout next"
-# # Example: fill-window on a key (mod+middle runs it by default, unless mod is alt)
+# # Example: fill the free space, by default on mod+middle click unless Mod is Alt
 # # "mod+g" = "fill-window"
-# # Example: set-trackpad (unbound by default)
-# # "mod+f10" = "set-trackpad toggle"   # flip the trackpad between on and off
-# # "mod+shift+f10" = "set-trackpad off"   # turn it off whatever the current state
-# # Example: grow and shrink the right edge by resize_step screen px (unbound by default)
+# # Example: the trackpad on and off with one key, or always off
+# # "mod+f10" = "set-trackpad toggle"
+# # "mod+shift+f10" = "set-trackpad off"
+# # Example: resize and move by a fixed step
 # # "mod+ctrl+alt+right" = "grow-window right"
 # # "mod+ctrl+alt+left" = "shrink-window right"
-# # Example: nudge-window by nudge_step screen px (unbound by default)
 # # "mod+alt+shift+right" = "nudge-window right"
 
 [mouse]
-# # Drag a window's edge or corner to resize it. false leaves resizing to
-# # bindings and removes the invisible margin round a window: a press or
-# # drag beside it reaches whatever is drawn there. A drawn border is
-# # its window's either way.
+# # Resize a window by its edge or corner. The place to grab reaches a bit past the edge.
+# # With `false`, it is gone, and a click there goes to what is drawn there. A border that
+# # driftwm draws belongs to its window either way.
 # resize_on_border = true
 
-# # A border drag carries the window's snap cluster along, as
-# # resize-window-snapped does. Bindings follow their own action
-# # (resize-window or resize-window-snapped).
+# # A drag of an edge moves the neighbors in the cluster along with it, as
+# # `resize-window-snapped` does. Bindings do what their own action says.
 # decoration_resize_snapped = true
 
-# # A maximize from the window (its maximize button or a title-bar
-# # double-click), the app or a taskbar carries the window's snap cluster
-# # along, as maximize-window-snapped does. Bindings follow their own action
-# # (maximize-window or maximize-window-snapped). The old name
-# # decoration_fit_snapped still works; the new one counts if both are there.
+# # The maximize button, a double click on the title bar, a taskbar and the app itself
+# # move the cluster along, as `maximize-window-snapped` does. Bindings do what their own action
+# # says. `decoration_fit_snapped` is another name for it.
 # decoration_maximize_snapped = true
 
-# # Mouse bindings: "Modifier+...+Trigger" = "action", merged with the
-# # defaults; "none" unbinds one. Contexts: on-window, on-canvas, and anywhere
-# # as the fallback. Triggers: left, right, middle, back, forward,
-# # trackpad-scroll, wheel-scroll, and wheel-up / wheel-down (once per notch).
+# # A binding is "modifier+button" = "action". The ones here are added to the defaults,
+# # and "none" removes one. They go into `[mouse.on-window]`, `[mouse.on-canvas]` for the empty
+# # canvas, or `[mouse.anywhere]`, which counts where the other two have none.
+# # Triggers: left, right, middle, back, forward, trackpad-scroll, wheel-scroll, and wheel-up and wheel-down for one notch.
 # #
-# # A drag action on a button with no modifier, over a window or a layer
-# # surface, starts once the pointer moves a few pixels; a click without a drag
-# # does what the button does unbound, so a click on a window reaches the app,
-# # and "back" = "pan-viewport" pans on a Back drag and leaves the Back click
-# # alone.
+# # A drag without a modifier, over a window or a panel, starts after a few pixels. A
+# # click without a drag still does what it does without the binding: on a window it goes
+# # to the app. So "back" = "pan-viewport" moves the view with a drag of the Back
+# # button, and a click of it still goes back.
 # #
 # # Mouse actions:
-# #   move-window             — drag the window
-# #   move-snapped-windows    — drag the window and its snap cluster
-# #   resize-window           — drag-resize the window
-# #   resize-window-snapped   — drag-resize, carrying the snap cluster
-# #   pan-viewport            — drag or scroll to pan the camera
-# #   zoom                    — scroll to zoom
-# #   center-nearest          — park the nearest window in the drag's pan sense (drag right looks left)
-# #   focus-nearest           — focus-nearest in the drag's pan sense
-# #   adaptive-pan center <ms> — adaptive pan: center nearest if drag <ms, else pan
-# #   adaptive-pan focus <ms>  — adaptive pan: focus nearest if drag <ms, else pan
+# #   move-window             — move the window
+# #   move-snapped-windows    — move the window and its cluster
+# #   resize-window           — resize the window
+# #   resize-window-snapped   — resize the window, its cluster gives way
+# #   pan-viewport            — move the view, with a drag or by scrolling
+# #   zoom                    — zoom, by scrolling
+# #   focus-nearest           — focus the nearest window. It goes the way the canvas would move: drag to the
+# #                             left, focus to the right
+# #   center-nearest          — the same, and always go to the window
+# #   adaptive-pan focus <ms> — a drag shorter than this time is `focus-nearest`, a longer one moves the view
+# #   adaptive-pan center <ms> — a drag shorter than this time is `center-nearest`, a longer one moves the view
 # #
-# # Button and wheel-up / wheel-down triggers also take any [keybindings] action,
-# # the only kind wheel-up / wheel-down take. A button takes every mouse action
-# # above but zoom; trackpad-scroll and wheel-scroll take only pan-viewport and
-# # zoom. A binding that does not fit its trigger is an error.
+# # Buttons take every mouse action above but `zoom`, and every action of `[keybindings]`.
+# # wheel-up and wheel-down take only actions of `[keybindings]`, and trackpad-scroll and
+# # wheel-scroll take only `pan-viewport` and `zoom`. A binding that doesn't fit its trigger
+# # is an error.
 
 [mouse.on-window]
-# "alt+left" = "move-window"
-# "alt+shift+left" = "move-snapped-windows"
-# "alt+right" = "resize-window-snapped"
-# "alt+shift+right" = "resize-window"
-# "alt+middle" = "maximize-window-snapped"
-# "alt+shift+middle" = "maximize-window"
-# "mod+middle" = "fill-window"       # unless mod is alt
+# "alt+left" = "move-window"                 # move the window
+# "alt+shift+left" = "move-snapped-windows"  # move the window and its cluster
+# "alt+right" = "resize-window-snapped"      # resize the window, its cluster gives way
+# "alt+shift+right" = "resize-window"        # resize the window alone
+# "alt+middle" = "maximize-window-snapped"   # maximize or restore, its cluster moves along
+# "alt+shift+middle" = "maximize-window"     # maximize or restore the window alone
+# "mod+middle" = "fill-window"               # fill the free space around the window, and back. Not when Mod is Alt
 
 [mouse.on-canvas]
-# "left" = "pan-viewport"            # unmodified left-click on empty canvas → pan
-# "trackpad-scroll" = "pan-viewport" # trackpad scroll on empty canvas → pan
-# "wheel-scroll" = "zoom"            # mouse wheel on empty canvas → zoom
+# "left" = "pan-viewport"             # move the view
+# "trackpad-scroll" = "pan-viewport"  # move the view
+# "wheel-scroll" = "zoom"             # zoom
 
 [mouse.anywhere]
-# "mod+left" = "pan-viewport"
-# "mod+ctrl+left" = "focus-nearest"  # direction from the drag, pan sense
-# "mod+trackpad-scroll" = "pan-viewport"
-# "mod+wheel-scroll" = "zoom"
-# # Example: adaptive pan on a mouse drag
-# # "mod+right" = "adaptive-pan center 400"  # <400ms drag: center nearest, >=400ms: pan
+# "mod+left" = "pan-viewport"             # move the view
+# "mod+ctrl+left" = "focus-nearest"       # go to the nearest window, to the right for a drag to the left
+# "mod+trackpad-scroll" = "pan-viewport"  # move the view
+# "mod+wheel-scroll" = "zoom"             # zoom
+
+# # Example: a short drag goes to the next window, a long one moves the view
+# # "mod+right" = "adaptive-pan center 400"
 
 [gestures]
-# # Trackpad gesture thresholds. [touch] has keys of the same names, but its
-# # swipe_threshold is in millimetres.
-# swipe_threshold = 12.0        # px before a directional swipe fires
-# pinch_in_threshold = 0.85     # scale below which pinch-in fires (1.0 = no pinch)
-# pinch_out_threshold = 1.15    # scale above which pinch-out fires (1.0 = no pinch)
+# swipe_threshold = 12.0        # how far the fingers go before a swipe in a direction counts, in
+                                # pixels
+# pinch_in_threshold = 0.85     # how close the fingers come before a pinch in counts. 0.85 is 85%
+                                # of the distance at the start
+# pinch_out_threshold = 1.15    # how far they spread before a pinch out counts. 1.15 is 115%
 
-# # Gesture bindings: `"Modifier+N-finger-<type>" = "action"`; "none" unbinds,
-# # and unbound gestures go to the app. Contexts as for the mouse.
+# # A binding is "modifier+gesture" = "action". The ones here are added to the defaults,
+# # and "none" removes one. The tables are the same as for the mouse: on-window, on-canvas
+# # and anywhere. A gesture without a binding goes to the app.
 # #
-# # Gesture types (2–5 fingers):
-# #   N-finger-swipe            — continuous or threshold, by action
-# #   N-finger-swipe-up/down/left/right — threshold, physical finger direction
-# #   3-finger-doubletap-swipe  — continuous (tap, then swipe)
-# #   N-finger-pinch            — continuous (pinch-in/out for one-shot)
-# #   N-finger-pinch-in/out     — threshold
-# #   N-finger-hold             — threshold, fires on release
+# # Gesture types (2 to 5 fingers):
+# #   N-finger-swipe          — a swipe. It follows the fingers, or runs its action once
+# #   N-finger-swipe-up       — a swipe up, or with -down, -left or -right at the end in that direction. Runs its action once
+# #   3-finger-doubletap-swipe — a tap with 3 fingers, then a swipe with 3. It follows the fingers
+# #   N-finger-pinch          — a pinch. It follows the fingers
+# #   N-finger-pinch-in       — a pinch in, or with -out at the end a pinch out. Runs its action once
+# #   N-finger-hold           — fingers that rest on the trackpad. Runs its action when they are lifted
 # #
-# # Continuous actions, locked to their triggers:
-# #   pan-viewport            — swipe
-# #   zoom                    — pinch
-# #   adaptive-pan center <ms> — adaptive pan: center nearest window if gesture <ms, else pan
-# #   adaptive-pan focus <ms>  — adaptive pan: focus nearest window if gesture <ms, else pan
-# #   move-window             — swipe or doubletap-swipe
-# #   move-snapped-windows    — swipe or doubletap-swipe
-# #   resize-window           — swipe or doubletap-swipe
-# #   resize-window-snapped   — swipe or doubletap-swipe
+# # Continuous actions:
+# #   pan-viewport            — move the view, with a plain swipe
+# #   zoom                    — zoom, with a pinch
+# #   move-window             — move the window, with a swipe, also one that begins with a tap or a hold
+# #   move-snapped-windows    — move the window and its cluster, with the same swipes
+# #   resize-window           — resize the window, with the same swipes
+# #   resize-window-snapped   — resize the window, its cluster gives way, with the same swipes
+# #   adaptive-pan focus <ms> — a swipe shorter than this time is `focus-nearest`, a longer one moves the view
+# #   adaptive-pan center <ms> — a swipe shorter than this time is `center-nearest`, a longer one moves the view
 # #
-# # Threshold actions: any [keybindings] action. Bare center-nearest and
-# # focus-nearest take the swipe's direction in the pan sense (fingers left look
-# # right).
+# # A gesture that runs once takes every action of `[keybindings]`. `focus-nearest` and
+# # `center-nearest` without a direction are for a swipe, and go the way the canvas would
+# # move: fingers to the left, focus to the right.
+# #
+# # A direction does nothing while the gesture without one follows the fingers. For
+# # "3-finger-swipe-up", set "3-finger-swipe" to "none" first, and for "3-finger-pinch-in",
+# # "3-finger-pinch".
 
 [gestures.on-window]
-# "alt+3-finger-swipe" = "resize-window-snapped"
-# "alt+shift+3-finger-swipe" = "resize-window"
-# "3-finger-doubletap-swipe" = "move-window"
-# # Example: maximize and fullscreen on a pinch (unbound by default)
+# "3-finger-doubletap-swipe" = "move-window"       # move the window: tap with 3 fingers, then swipe with 3
+# "alt+3-finger-swipe" = "resize-window-snapped"   # resize the window, its cluster gives way
+# "alt+shift+3-finger-swipe" = "resize-window"     # resize the window alone
+
+# # Example: maximize and fullscreen with a pinch
 # # "alt+2-finger-pinch-out" = "maximize-window-snapped"
 # # "alt+3-finger-pinch-out" = "toggle-fullscreen"
 
 [gestures.on-canvas]
-# "2-finger-pinch" = "zoom"
+# "2-finger-pinch" = "zoom"   # zoom
 
 [gestures.anywhere]
-# # The mod+3-finger lines repeat the 4-finger ones for small trackpads.
-# "3-finger-swipe" = "pan-viewport"         # continuous (per-frame dx/dy)
-# "4-finger-swipe" = "focus-nearest"        # threshold, direction from the swipe
-# "mod+3-finger-swipe" = "focus-nearest"
-# # Example: adaptive pan with modifier gestures
-# # "mod+shift+3-finger-swipe" = "adaptive-pan center 500"  # <500ms: center nearest, >=500ms: pan
-# # "mod+4-finger-swipe" = "adaptive-pan focus 300"   # <300ms: focus nearest, >=300ms: pan
-# # Example: per-direction overrides (threshold only)
+# "3-finger-swipe" = "pan-viewport"         # move the view
+# "3-finger-pinch" = "zoom"                 # zoom
+# "mod+2-finger-pinch" = "zoom"             # zoom
+# "4-finger-swipe" = "focus-nearest"        # go to the nearest window, to the right for a swipe to the left
+# "4-finger-pinch-in" = "zoom-to-fit"       # show all windows, and back
+# "4-finger-pinch-out" = "home-toggle"      # go home, the middle of the canvas, and back
+# "4-finger-hold" = "focus-center"          # focus the window under the pointer and go to it
+# "mod+4-finger-pinch-in" = "zoom-to-fit-snapped"  # show the cluster of the focused window, and back
+# # For a small trackpad, Mod and 3 fingers do the same as 4 fingers:
+# "mod+3-finger-swipe" = "focus-nearest"    # go to the nearest window
+# "mod+3-finger-pinch-in" = "zoom-to-fit"   # show all windows, and back
+# "mod+3-finger-pinch-out" = "home-toggle"  # go home, and back
+# "mod+3-finger-hold" = "focus-center"      # focus the window under the pointer and go to it
+
+# # Example: a short swipe goes to the next window, a long one moves the view
+# # "mod+shift+3-finger-swipe" = "adaptive-pan center 500"
+# # "mod+4-finger-swipe" = "adaptive-pan focus 300"
+# # Example: an action for each direction
 # # "4-finger-swipe-up" = "exec brightnessctl set +5%"
 # # "4-finger-swipe-down" = "exec brightnessctl set 5%-"
 # # "4-finger-swipe-right" = "cycle-windows forward"
 # # "4-finger-swipe-left" = "cycle-windows backward"
-# "mod+2-finger-pinch" = "zoom"             # mod overrides app forwarding
-# "3-finger-pinch" = "zoom"                 # continuous
-# "4-finger-pinch-in" = "zoom-to-fit"       # threshold
-# "mod+4-finger-pinch-in" = "zoom-to-fit-snapped"
-# "4-finger-pinch-out" = "home-toggle"      # threshold
-# "mod+3-finger-pinch-in" = "zoom-to-fit"
-# "mod+3-finger-pinch-out" = "home-toggle"
-# "4-finger-hold" = "focus-center"          # fires on release
-# "mod+3-finger-hold" = "focus-center"
 
 [touch]
-# # Touchscreen gesture thresholds; the hardware is set up under [input.touch].
-# # swipe_threshold is in millimetres here (px under [gestures]); 0 or less
-# # falls back to the default.
-# swipe_threshold = 15.0        # mm before a directional swipe fires
-# pinch_in_threshold = 0.85     # scale below which pinch-in fires (1.0 = no pinch)
-# pinch_out_threshold = 1.15    # scale above which pinch-out fires (1.0 = no pinch)
+# swipe_threshold = 15.0        # how far the fingers go before a swipe in a direction counts, in
+                                # mm. 0 or less is the default
+# pinch_in_threshold = 0.85     # how close the fingers come before a pinch in counts. 0.85 is 85%
+                                # of the distance at the start
+# pinch_out_threshold = 1.15    # how far they spread before a pinch out counts. 1.15 is 115%
+# tap_time = 250                # how long a tap may last, in ms
+# double_tap_time = 300         # how soon the second tap has to follow, in ms. A tap that runs
+                                # `center-window`, as 3 fingers do by default, waits this long
+# hold_time = 350               # how long the fingers rest before a drag counts as hold and
+                                # swipe, in ms
+# tap_travel = 2.0              # how far a finger may slip during a tap, in mm
 
-# # Tap and hold timings: raise them for a deliberate touch, lower them for a
-# # snappier one. A tap bound to center-window (the default 3-finger tap) waits
-# # out double_tap_time before it fires.
-# tap_time = 250                # ms a tap may last
-# double_tap_time = 300         # ms for a second tap to make a double-tap
-# hold_time = 350               # ms of dwell before a drag becomes a hold
-                                # gesture (hold-swipe, doubletap-hold-swipe)
-# tap_travel = 2.0              # mm a tap may drift before it becomes a drag
-
-# # Bindings: `"N-finger-<type>" = "action"` (touch has no modifiers). Contexts
-# # and actions as under [gestures]; unbound gestures go to the app.
+# # A binding is "gesture" = "action", without modifiers. The tables and the actions are the
+# # same as for the trackpad. A gesture without a binding goes to the app. A swipe that
+# # begins with a tap needs a binding for a tap or a double tap with as many fingers. A
+# # swipe in a direction works only if every swipe with as many fingers that follows them is
+# # "none". A pinch in or out also needs "N-finger-pinch" to be "none".
 # #
-# # Touch gesture types (1–5 fingers):
-# #   N-finger-swipe            — continuous or threshold, by action
-# #   N-finger-swipe-up/down/left/right — threshold, physical finger direction
-# #   N-finger-pinch            — continuous (pinch-in/out for one-shot)
-# #   N-finger-pinch-in/out     — threshold
-# #   N-finger-tap              — threshold (quick touch, no movement)
-# #   N-finger-doubletap        — threshold (two quick taps)
-# #   N-finger-doubletap-swipe  — continuous (tap, then drag)
-# #   N-finger-doubletap-hold-swipe  — continuous (tap, hold, then drag)
-# #   N-finger-hold-swipe       — continuous (dwell, then drag)
+# # Gesture types (1 to 5 fingers):
+# #   N-finger-swipe          — a swipe. It follows the fingers, or runs its action once
+# #   N-finger-swipe-up       — a swipe up, or with -down, -left or -right at the end in that direction. Runs its action once
+# #   N-finger-pinch          — a pinch. It follows the fingers
+# #   N-finger-pinch-in       — a pinch in, or with -out at the end a pinch out. Runs its action once
+# #   N-finger-tap            — a short touch without movement. Runs its action once
+# #   N-finger-doubletap      — two short taps. Runs its action once
+# #   N-finger-doubletap-swipe — a tap, then a drag. It follows the fingers
+# #   N-finger-doubletap-hold-swipe — a tap, then a hold, then a drag. It follows the fingers
+# #   N-finger-hold-swipe     — a hold, then a drag. It follows the fingers
 
 [touch.on-window]
-# # These act on the window under the fingers; 1–2 fingers on a window go to
-# # the app.
-# "3-finger-doubletap" = "maximize-window-snapped"
-# "3-finger-doubletap-swipe" = "move-window"  # continuous
-# "3-finger-hold-swipe" = "resize-window-snapped"  # continuous (dwell, then drag)
-# "3-finger-doubletap-hold-swipe" = "move-snapped-windows"  # continuous (tap, hold, then drag)
+# "3-finger-doubletap" = "maximize-window-snapped"  # maximize or restore, its cluster moves along
+# "3-finger-doubletap-swipe" = "move-window"        # move the window: tap with 3 fingers, then swipe with 3
+# "3-finger-doubletap-hold-swipe" = "move-snapped-windows"  # move the window and its cluster: tap, then hold and swipe
+# "3-finger-hold-swipe" = "resize-window-snapped"   # resize the window, its cluster gives way: hold, then swipe
 
 [touch.on-canvas]
-# "1-finger-swipe" = "pan-viewport"
-# "2-finger-swipe" = "pan-viewport"
-# "2-finger-pinch" = "zoom"
+# "1-finger-swipe" = "pan-viewport"  # move the view
+# "2-finger-swipe" = "pan-viewport"  # move the view
+# "2-finger-pinch" = "zoom"          # zoom
 
 [touch.anywhere]
-# "3-finger-swipe" = "pan-viewport"           # continuous
-# "3-finger-pinch" = "zoom"                    # continuous
-# "4-finger-swipe" = "focus-nearest"          # threshold, direction from the drag
-# "4-finger-pinch-in" = "zoom-to-fit"         # threshold
-# "4-finger-pinch-out" = "home-toggle"        # threshold
-# "5-finger-swipe" = "focus-nearest"          # threshold, direction from the drag
-# "5-finger-pinch-in" = "zoom-to-fit"         # threshold
-# "5-finger-pinch-out" = "home-toggle"        # threshold
-# "3-finger-tap" = "center-window"
-# # Example: adaptive pan for one-finger swipes that start over a window
+# "3-finger-swipe" = "pan-viewport"     # move the view
+# "3-finger-pinch" = "zoom"             # zoom
+# "3-finger-tap" = "center-window"      # go to the window under the fingers
+# "4-finger-swipe" = "focus-nearest"    # go to the nearest window, to the right for a swipe to the left
+# "4-finger-pinch-in" = "zoom-to-fit"   # show all windows, and back
+# "4-finger-pinch-out" = "home-toggle"  # go home, the middle of the canvas, and back
+# "5-finger-swipe" = "focus-nearest"    # the same as with 4 fingers
+# "5-finger-pinch-in" = "zoom-to-fit"   # the same as with 4 fingers
+# "5-finger-pinch-out" = "home-toggle"  # the same as with 4 fingers
+
+# # Example: one finger anywhere. Apps and panels get no touch of one finger then, not even a tap
 # # "1-finger-swipe" = "adaptive-pan center 800"
 
 [xwayland]
-# # X11 apps run through xwayland-satellite, started at launch with DISPLAY
-# # exported. Without the binary, X11 support is off (with a warning).
-# enabled = true                  # spawn xwayland-satellite at startup
-# path    = "xwayland-satellite"  # path to xwayland-satellite binary ($PATH lookup works)
+# # X11 apps run through the program `xwayland-satellite`, which driftwm starts. Without it
+# # they don't run, and the log says so.
+# enabled = true
+# path    = "xwayland-satellite"  # the program, as a name on `$PATH` or a full path
 
 [backend]
-# # Hardware workarounds, all off by default. Try them on flicker, crashes or
-# # rendering glitches, especially with NVIDIA's driver.
-# # NVIDIA users can also export these before starting driftwm:
-# #   export SMITHAY_USE_LEGACY=1          # legacy DRM API instead of atomic modesetting
-# #   export __GL_GSYNC_ALLOWED=0
-# #   export __GL_VRR_ALLOWED=0
-# #   export __GL_MaxFramesAllowed=1
-# #   export NVD_BACKEND=direct
-# # Multi-GPU (hybrid laptops: integrated + discrete). Restart required.
-# # Frames are composited on ONE GPU only (render_gpu); monitors wired to any
-# # other GPU show a copy of that frame. Another GPU gets a rendering context only
-# # while one of its monitors is plugged in; with gpus = "all" it is still opened,
-# # and its connectors read, at start-up and on display events.
-# render_gpu = "auto"                # Which GPU composites: "auto" (the first GPU with a
-                                     # monitor connected, boot GPU first), "integrated",
-                                     # "discrete", or an absolute node path like
-                                     # "/dev/dri/card1". An unavailable choice falls back
-                                     # to auto with a log line.
-# gpus = "all"                       # "all": drive monitors on every GPU (external monitor
-                                     # on the discrete GPU's HDMI works). "render": drive
-                                     # only the render GPU's monitors and keep no other GPU
-                                     # open — use for integrated-only or discrete-only.
-# wait_for_frame_completion = false  # GPU fence wait before every page flip
-                                     # (already automatic where the driver
-                                     # needs it)
-# disable_direct_scanout = false     # always composite with EGL
-# disable_hardware_cursor = false    # draw the cursor into the frame (direct
-                                     # scan-out stays on); fixes a stuttering
-                                     # cursor on NVIDIA
-# max_capture_fps = 0                # FPS cap for screen recording and casting
-                                     # (0 = none; 30 or 60 trims the cost while
-                                     # gaming and streaming); screenshots are
-                                     # never capped
+# # With two graphics cards, one draws everything, and the monitors on the other card show
+# # a copy. Changes of these two count at the next start.
+
+# render_gpu = "auto"                # the graphics card that draws: "auto", "integrated",
+                                     # "discrete", or a path such as "/dev/dri/card1". "auto" is
+                                     # the first one with a monitor, starting with the card the
+                                     # computer starts on. If the choice isn't there, it is "auto"
+                                     # too, and the log says so
+# gpus = "all"                       # which graphics cards have working monitors. "all": every
+                                     # one, so a monitor on the HDMI port of the other card works.
+                                     # "render": only the one that draws, and the others aren't
+                                     # used
+
+# wait_for_frame_completion = false  # show a frame only when the GPU has finished it. Try it when
+                                     # the picture flickers or looks broken. Where the driver
+                                     # needs it, driftwm does it anyway
+# disable_direct_scanout = false     # never hand the picture of a fullscreen app straight to the
+                                     # monitor. Try it when fullscreen apps flicker or driftwm
+                                     # crashes
+# disable_hardware_cursor = false    # draw the pointer into the frame. Helps when the pointer
+                                     # stutters on NVIDIA
+# max_capture_fps = 0                # frames per second for screen sharing and recording. 0 is no
+                                     # limit, and 30 or 60 save work during a game. Screenshots
+                                     # have no limit
 
 [output.outline]
-# color = "#77767b"           # outline color for other monitors' viewports
-# thickness = 1               # pixels (0 to disable)
-# opacity = 1.0               # 0.0–1.0
+# # The outline on the canvas around what another monitor shows.
+
+# color = "#77767b"
+# thickness = 1               # in pixels. 0 is no line
+# opacity = 1.0               # from 0.0 to 1.0
 
 # ## Outputs
-# # Per-monitor settings, matched by connector name (see `wlr-randr` or the
-# # startup log). An output with no `scale` gets one from its size and
-# # resolution. On the winit backend only `position`, `focus_placement` and
-# # `outer_gap` apply.
-# #
-# # `name = "*"` matches every output without its own entry; its `position` is
-# # ignored (always "auto"). An exact entry replaces it wholesale: fields don't
-# # merge.
-# #
-# # `mode`: "preferred" (the default, and the safe choice), "max" (highest
-# # resolution, then refresh), "WxH" (an advertised mode, else preferred) or
-# # "WxH@Hz" (forced, with a generated modeline if the monitor doesn't
-# # advertise it; some panels reject it).
+# # One entry for each monitor. A monitor with no `scale` gets one from its size and
+# # resolution, in steps of 0.25. When driftwm runs in a window, only `position`,
+# # `focus_placement`, `outer_gap` and the hot corners count.
 # #
 # # Supported fields:
-# #   name            — connector name, or "*" for the fallback entry; required.
-# #   scale           — fractional scale factor (default: from the monitor's
-# #                     size and resolution).
-# #   transform       — normal, 90, 180, 270, flipped, flipped-90, flipped-180,
-# #                     or flipped-270 (default: normal).
-# #   position        — "auto" (left to right) or [x, y] in layout coords.
-# #   mode            — see above (default: preferred).
-# #   focus_placement — overrides the top-level focus_placement on this monitor.
-# #   outer_gap       — overrides [snap] outer_gap on this monitor.
-# #   hot_corners     — corner actions for this monitor (see below).
+# #   name            — name of the connector, such as "DP-1". `driftwm msg state` lists them. "*" is for
+# #                     every monitor without an entry of its own. The two are not added together
+# #   scale           — size of everything on the monitor. 1.5 is 150% (default: from the size and resolution of the monitor)
+# #   mode            — resolution and refresh rate (default: "preferred")
+# #                       "preferred" — what the monitor asks for. The safe choice
+# #                       "max" — the highest resolution, then the highest refresh rate
+# #                       "1920x1080" — a resolution that the monitor lists. driftwm starts with "preferred"
+# #                       if it isn't listed
+# #                       "2560x1440@144" — also one that the monitor doesn't list. Some monitors stay black with it
+# #   position        — "auto", from left to right, or [x, y], where the monitor is in the layout of all monitors.
+# #                     Always "auto" in the entry "*" (default: "auto")
+# #   transform       — rotate or mirror the picture: normal, 90, 180, 270, flipped, flipped-90, flipped-180 or
+# #                     flipped-270 (default: "normal")
+# #   focus_placement — `focus_placement` for this monitor
+# #   outer_gap       — `outer_gap` of `[snap]` for this monitor
+# #   hot_corners     — actions for the corners of the screen, in a table of its own: `[outputs.hot_corners]`
 # #
-# # Hot corners run any [keybindings] action when the cursor enters a corner of
-# # this output, and re-arm once it leaves. "none" leaves a corner unbound.
-# #
-# # Example:
+# # Example: a laptop and a monitor
 # # [[outputs]]
-# # name = "eDP-1"           # connector name, or "*" for a fallback entry (required)
-# # scale = 1.5              # fractional scale (default: from the monitor's size and resolution)
-# # transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
-# # position = "auto"        # "auto" (left-to-right) or [x, y] in layout coords
-# # mode = "preferred"       # "preferred", "max", "1920x1080", or "2560x1440@144"
-# # outer_gap = 6.0          # a tighter margin on the small laptop screen
+# # name = "eDP-1"
+# # scale = 1.5
+# # outer_gap = 6.0
 # #
 # # [[outputs]]
 # # name = "HDMI-A-1"
-# # scale = 1.0
 # # mode = "1920x1080@60"
-# # focus_placement = "right"   # park the active window against this ultrawide's right edge
+# # position = "auto"
+# # focus_placement = "right"
 # #
 # # [outputs.hot_corners]
-# # threshold = 4         # corner zone size in logical px (default: 4)
 # # top_left = "zoom-to-fit"
-# # top_right = "none"
-# # bottom_left = "spawn grim - | wl-copy"
 # # bottom_right = "exec-launcher"
-# # disable_when_fullscreen = true   # suppress hot-corners while a fullscreen window is on this output (default: true)
-# # disable_while_dragging  = true   # suppress hot-corners while any mouse button is held, or a pointer grab (move/resize/pan) is active (default: true)
 
-# ## Window rules
-# # Match windows and override settings per window. Every matching rule
-# # applies, in config order: later rules win for values, and true flags stick.
-# # Recipes and matching details: docs/window-rules.md.
+# ## Hot corners
+# # An action for a corner of one monitor. It runs when the pointer enters the corner, and again only
+# # after the pointer has left it. The table comes right after the `[[outputs]]` entry of its monitor.
 # #
 # # Supported fields:
-# #   app_id     — match: Wayland app_id (X11 apps: their WM_CLASS instance,
-# #                usually lowercase). Needs app_id or title; every criterion
-# #                given must match.
-# #   title      — match: window title.
-# #   position   — [x, y] of the visual frame's center, Y-up: canvas coords, or
-# #                output-relative (origin at the output center) when
-# #                pinned_to_screen.
-# #   size       — [width, height] of the visual frame (content plus driftwm's
-# #                title bar and border) at open; you and the app can resize
-# #                it later (widget = true blocks resizing by hand).
-# #   fullscreen — true: open the window fullscreen.
-# #   focus_on_open — false: map the window without focusing it or moving the
-# #                camera to it (default: true). A dialog takes focus only
-# #                when its parent has it.
-# #   widget     — a widget sits below normal windows, skipped by navigation
-# #                and Alt-Tab:
-# #                  widget = true — can't be moved or resized by hand
-# #                    (`msg move` still works)
-# #                  widget = "movable" — drags, gestures, nudges and
-# #                    `msg resize` reach it too, and it snaps to other widgets
-# #                  widget = false / omit — a normal window (default)
-# #   pinned_to_screen — true: lock the window to the screen, ignoring pan and
-# #                zoom; `position` becomes output-relative. Toggle with
-# #                toggle-pin-to-screen (Mod+T). (default: false)
-# #   suspend_on_close — override [session].suspend_on_close for matched windows
-# #                (default: inherit).
-# #   restore_windows — override [session].restore_windows for matched windows
-# #                (default: inherit). Match on app_id: a title-only rule
-# #                governs saving only.
-# #                  restore_windows = true — back as suspended windows
-# #                  restore_windows = "relaunch" — back, and relaunched at
-# #                    session start
-# #                  restore_windows = false — left out of the save
-# #   preserve_aspect_ratio — true: keep the aspect ratio while resizing by hand
-# #                (default: false).
-# #   decoration — overrides [decorations] default_mode (toggle-decoration
-# #                switches a live window between server, minimal and none):
-# #                "client"  — the app's own title bar
-# #                "server"  — driftwm's title bar
-# #                "minimal" — no title bar; shadow, corners and border apply
-# #                "none"    — no chrome, per-window chrome rules included
-# #   blur       — true: frost the backdrop behind the window (default: false).
-# #                Costs GPU time, less when zoomed out.
-# #   opacity    — 0.0–1.0 (default: [decorations] opacity / opacity_focused).
-# #                A translucent fullscreen window shows
-# #                [background] behind it (not a wallpaper daemon) and costs
-# #                that output direct scan-out, so leave games opaque.
-# #   border_width         — border width in px; 0 removes it. Ignored for
-# #                          decoration = "none".
-# #   border_color         — unfocused border color, "#rrggbb" or "#rrggbbaa".
-# #   border_color_focused — focused border color, "#rrggbb" or "#rrggbbaa".
-# #   corner_radius        — corner radius in px. Ignored for decoration = "none".
-# #   shadow               — shadow on or off. Ignored for decoration = "none".
-# #   output     — output name (e.g. "DP-1") for the window's fullscreen and its
-# #                first screen pin; dragging or send-to-output moves it later.
-# #                Names are under `outputs.*` in `driftwm msg state`.
-# #                (default: unset)
-# #   pass_keys  — compositor keybindings to forward to the app:
-# #                  pass_keys = true — forward ALL keys (game-friendly)
-# #                  pass_keys = ["mod+q", "ctrl+q"] — forward ONLY these combos
-# #                  pass_keys = false / omit — compositor handles everything (default)
-# #                  VT switching (Ctrl+Alt+F1–F12) — always stays with the compositor
-# #   pass_mouse — compositor mouse bindings ([mouse.*]) to forward to the app:
-# #                  pass_mouse = true — forward ALL mouse bindings over this window
-# #                  pass_mouse = ["alt+left", "alt+right"] — forward ONLY these combos
-# #                  pass_mouse = false / omit — compositor handles everything (default)
-# #                  SSD title bar, resize borders and close button — always stay with the compositor
-# #   layer_order — stacking among layer surfaces on the same layer (higher on
-# #                 top; ties stack newest on top). Ignored for regular windows.
+# #   top_left                — any action of `[keybindings]`. "none", the default, is no action
+# #   top_right               — the same for this corner
+# #   bottom_left             — the same for this corner
+# #   bottom_right            — the same for this corner
+# #   threshold               — size of the corner, in pixels (default: 4)
+# #   disable_when_fullscreen — no action while a window is fullscreen on this monitor (default: true)
+# #   disable_while_dragging  — no action while a mouse button is held or something is dragged (default: true)
 # #
-# # Pattern syntax (applies to all match fields):
-# #   Plain string `"kitty"`        — exact match
-# #   Glob `"steam_app_*"`          — `*` wildcard
-# #   Regex `"/^steam_app_\\d+$/"`  — wrap in `/…/`
+# # Example:
+# # [outputs.hot_corners]
+# # top_left = "zoom-to-fit"
+# # bottom_left = "spawn grim - | wl-copy"
+# # threshold = 8
+
+# ## Window rules
+# # Settings for single windows. A rule needs `app_id` or `title`, and with both, both have to match. Every rule
+# # that matches counts, in the order of the file: a later value wins, but `pinned_to_screen`, `widget`, `blur` and
+# # `preserve_aspect_ratio` stay on, and `pass_keys` and `pass_mouse` are added together.
+# # docs/window-rules.md has the details, and docs/rules-examples.md has more examples.
 # #
-# # To find a window's identifiers, run while the window is open:
-# #   `driftwm msg state`
+# # `driftwm msg state` lists the `app_id` and the title of every open window. Layer surfaces, such as panels and
+# # notifications, match by their namespace, written as `app_id`.
 # #
-# # Layer surfaces (bars, notifications) match their namespace against
-# # `app_id`. `decoration` doesn't apply, and chrome (border_width,
-# # corner_radius, shadow) is opt-in per rule, never inherited from
-# # [decorations].
+# # Supported fields:
+# #   app_id                — app id of the window. For X11 apps the `WM_CLASS` instance, usually in lower case
+# #   title                 — title of the window when it opens
+# #   position              — [x, y], the middle of the window in canvas pixels, with y up. For a window pinned to
+# #                           the screen, from the middle of the monitor
+# #   size                  — [width, height] when it opens, with driftwm's title bar and border
+# #   fullscreen            — `true` opens the window fullscreen
+# #   focus_on_open         — `false` opens it without the focus, and the view stays. A dialog takes the focus
+# #                           only when its parent window has it (default: true)
+# #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name
+# #   pinned_to_screen      — `true` pins the window to the screen. `toggle-pin-to-screen` unpins it
+# #   widget                — a window below all others that `Alt+Tab` and the navigation leave out
+# #                             true — can't be moved or resized by hand. `driftwm msg move` still moves it
+# #                             "movable" — can be moved and resized, and snaps to other widgets
+# #                             false — an ordinary window, the default
+# #   preserve_aspect_ratio — `true` keeps the proportions when it is resized by hand
+# #   layer_order           — order of layer surfaces on the same layer. A higher number is above. Windows
+# #                           ignore it
+# #   decoration            — who draws the title bar (default: `default_mode` of `[decorations]`)
+# #                             "client" — the app
+# #                             "server" — driftwm
+# #                             "minimal" — nobody. Shadow, corners and border stay
+# #                             "none" — nobody, and no shadow, corners or border, also if a rule sets them
+# #   opacity               — from 0.0 to 1.0. It stays the same with and without the focus (default:
+# #                           `opacity` and `opacity_focused` of `[decorations]`)
+# #   blur                  — `true` blurs what is behind the window. It costs GPU time, less when zoomed out.
+# #                           `false` doesn't undo `blur` of `[decorations]`
+# #   border_width          — in pixels. 0 is no border. Not with the decoration "none"
+# #   border_color          — "#rrggbb" or "#rrggbbaa", without the focus
+# #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus
+# #   corner_radius         — in pixels. Not with the decoration "none"
+# #   shadow                — `true` or `false`. Not with the decoration "none"
+# #   pass_keys             — key bindings that go to the app instead of driftwm
+# #                             true — all of them
+# #                             ["mod+return", "mod+f"] — only these
+# #                             false — none, the default
+# #   pass_mouse            — mouse bindings that go to the app instead of driftwm
+# #                             true — all of them, over this window
+# #                             ["alt+left", "alt+right"] — only these
+# #                             false — none, the default
+# #   suspend_on_close      — `suspend_on_close` of `[session]` for these windows
+# #   restore_windows       — `restore_windows` of `[session]` for these windows. Only `app_id` counts for the
+# #                           restore, because saved windows have no title
+# #                             true — they come back as stand-ins
+# #                             "relaunch" — they come back, and the apps start by themselves
+# #                             false — they are not saved
 # #
-# # A few representative rules follow; docs/window-rules.md collects the rest.
+# # Patterns:
+# #   "kitty"                — exactly this
+# #   "steam_app_*"          — any text in place of the *
+# #   "/^steam_app_\\d+$/"   — a regular expression between two slashes
 # #
-# # Example: Picture-in-Picture, pinned to the screen, stays put while you pan/zoom
+# # Example: a video that stays on the screen
 # # [[window_rules]]
 # # title            = "Picture-in-Picture"
 # # pinned_to_screen = true
-# # position         = [0, -300]   # output-relative: 300px below center; movable, drop to center on the output
+# # position         = [0, -300]
 # #
-# # Example: Game, only let ctrl+q through, keep everything else (mod+q still closes)
+# # Example: a game that gets mod+f
 # # [[window_rules]]
 # # app_id    = "factorio"
-# # pass_keys = ["ctrl+q"]
+# # pass_keys = ["mod+f"]
 # #
-# # Example: Blender, let alt+drag reach the app (orbit / three-button emulation), keep all keys
+# # Example: Blender with its own Alt + drag
 # # [[window_rules]]
 # # app_id     = "blender"
 # # pass_mouse = ["alt+left", "alt+middle", "alt+right"]
 # #
-# # Example: Compose rules, blur from first rule, opacity from second (both apply)
+# # Example: two rules for one window, both count
 # # [[window_rules]]
 # # app_id = "Alacritty"
 # # blur   = true

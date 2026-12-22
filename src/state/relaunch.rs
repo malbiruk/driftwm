@@ -18,11 +18,11 @@ use crate::state::{DriftWm, SuspendedId};
 /// window to a pending relaunch. Kept tight — token-ignoring clients map
 /// quickly, and a short window shrinks the same-app capture hazard. Start-up
 /// relaunches may outlast it, see [`DriftWm::relaunch_at_startup`].
-const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
+pub(crate) const FALLBACK_WINDOW: Duration = Duration::from_secs(5);
 
 /// How long a pending relaunch lives before it is garbage-collected: the token
 /// is deregistered and the "launching…" label reverts to the app name.
-const RELAUNCH_TTL: Duration = Duration::from_secs(30);
+pub(crate) const RELAUNCH_TTL: Duration = Duration::from_secs(30);
 
 /// Stamped into a compositor-minted activation token's `user_data` so the
 /// relaunched window can be matched back to the suspended window it came from

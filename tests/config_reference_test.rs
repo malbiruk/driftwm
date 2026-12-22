@@ -6,10 +6,18 @@
 //! `dev/docs/reference-config-format.md`) must yield TOML that parses to exactly
 //! `Config::from_toml("")`.
 
-use driftwm::config::{ACTION_NAMES, Config};
+use driftwm::config::{
+    ACTION_NAMES, AdaptivePanAction, AdaptivePanType, Config, ContinuousAction, GestureTrigger,
+    MouseAction,
+};
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 
-const REFERENCE: &str = include_str!("../config.reference.toml");
+mod docs_common;
+use docs_common::{REFERENCE, documented_fields, entries, marker_blocks, reference_section};
+
+/// Leaves only the bindings that a config sets itself.
+const NO_DEFAULTS: &str = r#"disable_defaults = ["keys", "mouse", "gestures", "touch"]"#;
 
 /// Rebuild a plain TOML config from the reference by uncommenting every
 /// documented default and keeping the uncommented `[section]` headers.
@@ -71,11 +79,18 @@ fn reference_reconstruction_parses_without_warnings() {
     );
 }
 
+/// A config is merged over the built-in bindings, so without `NO_DEFAULTS` one that
+/// the reference lacks would be there anyway.
 #[test]
 fn reference_defaults_match_code_defaults() {
     let reconstructed = reconstruct(REFERENCE);
+    let alone = reconstructed.replace("disable_defaults = []", NO_DEFAULTS);
+    assert_ne!(
+        alone, reconstructed,
+        "config.reference.toml has no `disable_defaults = []`"
+    );
     let from_reference =
-        Config::from_toml(&reconstructed).expect("reconstructed config.reference.toml must parse");
+        Config::from_toml(&alone).expect("reconstructed config.reference.toml must parse");
     let from_code = Config::from_toml("").expect("empty config must parse");
     assert!(
         from_reference == from_code,
@@ -130,127 +145,6 @@ fn reference_documented_bindings_parse() {
             "documented bindings under {sec} produced warnings:\n{warnings:#?}\n\n{toml}"
         );
     }
-}
-
-/// The TOML body of each `# # Example[: label]` block: `# #`-prefixed lines
-/// running until the next marker, a real blank line, an active default, or a
-/// section header.
-fn example_blocks(reference: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    let mut current: Option<String> = None;
-    for line in reference.lines() {
-        let is_comment = line.starts_with("# #");
-        let is_marker = is_comment && line.trim_start_matches(['#', ' ']).starts_with("Example");
-        if is_marker {
-            blocks.extend(current.take());
-            current = Some(String::new());
-        } else if is_comment {
-            if let Some(b) = current.as_mut() {
-                let toml = line.strip_prefix("# #").unwrap();
-                b.push_str(toml.strip_prefix(' ').unwrap_or(toml));
-                b.push('\n');
-            }
-        } else {
-            blocks.extend(current.take());
-        }
-    }
-    blocks.extend(current.take());
-    blocks
-}
-
-/// Every `# # Example:` block that is a complete config fragment (declares
-/// `[[window_rules]]` or `[[outputs]]`) must parse without warnings, so the
-/// gnarliest snippets (globs, regex, pass_keys, output modes) can't silently
-/// drift into invalid config.
-#[test]
-fn reference_example_blocks_parse() {
-    for block in example_blocks(REFERENCE) {
-        if !block.contains("[[window_rules]]") && !block.contains("[[outputs]]") {
-            continue;
-        }
-        let (_, warnings) = Config::from_toml_collect(&block)
-            .unwrap_or_else(|e| panic!("example block failed to parse: {e}\n\n{block}"));
-        assert!(
-            warnings.is_empty(),
-            "example block produced warnings:\n{warnings:#?}\n\n{block}"
-        );
-    }
-}
-
-/// The reference text from a `# ## <heading>` doc heading up to the next
-/// same-level heading (or EOF). The heading is matched only at the start of a
-/// line, so a heading string can't accidentally hit a substring inside prose.
-fn reference_section(heading: &str) -> &'static str {
-    let start = REFERENCE
-        .match_indices(heading)
-        .map(|(i, _)| i)
-        .find(|&i| i == 0 || REFERENCE.as_bytes()[i - 1] == b'\n')
-        .unwrap_or_else(|| panic!("config.reference.toml is missing heading {heading:?}"));
-    let body = &REFERENCE[start..];
-    let end = body[heading.len()..]
-        .find("\n# ## ")
-        .map_or(body.len(), |i| heading.len() + i);
-    &body[..end]
-}
-
-/// The `# #` comment lines (prefix stripped) directly under each `# # <marker>`
-/// line in `section`, one inner `Vec` per marker occurrence. A block runs from
-/// its marker to the next blank comment (`# #`), nested `#`, or non-comment
-/// line — the shared walk behind `documented_fields` and `documented_actions`.
-fn marker_blocks<'a>(section: &'a str, marker: &str) -> Vec<Vec<&'a str>> {
-    let lines: Vec<&str> = section.lines().collect();
-    let mut blocks = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let is_marker = lines[i]
-            .strip_prefix("# #")
-            .is_some_and(|rest| rest.trim() == marker);
-        if !is_marker {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let mut block: Vec<&str> = Vec::new();
-        while i < lines.len() {
-            let Some(body) = lines[i].strip_prefix("# #") else {
-                break;
-            };
-            if body.trim().is_empty() || body.starts_with('#') {
-                break;
-            }
-            block.push(body);
-            i += 1;
-        }
-        blocks.push(block);
-    }
-    blocks
-}
-
-/// The field names documented under every `# # Supported fields:` block in
-/// `section`. At the block's shallowest indent, a line reading `name — …`
-/// contributes `name`; deeper continuation lines and sub-bullets are skipped.
-/// Multiple markers in a section are unioned.
-fn documented_fields(section: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    for block in marker_blocks(section, "Supported fields:") {
-        let base = block
-            .iter()
-            .map(|b| b.len() - b.trim_start().len())
-            .min()
-            .unwrap_or(0);
-        for body in block {
-            if body.len() - body.trim_start().len() != base {
-                continue;
-            }
-            if let Some((name, _)) = body.trim_start().split_once('\u{2014}') {
-                let name = name.trim();
-                if !name.is_empty() && !name.contains(char::is_whitespace) {
-                    names.insert(name.to_string());
-                }
-            }
-        }
-    }
-    names
 }
 
 /// The field names serde lists after "expected one of" in a `deny_unknown_fields`
@@ -308,40 +202,46 @@ fn output_fields_are_all_documented() {
     );
 }
 
-/// The action names documented under the unique `# # Actions:` block in the
-/// reference (same block walk as `marker_blocks`). At the block's shallowest
-/// indent, the pre-em-dash text's first whitespace-separated token is the
-/// action name; rows sharing a name collapse via the set.
-fn documented_actions() -> BTreeSet<String> {
-    let blocks = marker_blocks(REFERENCE, "Actions:");
-    assert_eq!(
-        blocks.len(),
-        1,
-        "expected exactly one `# # Actions:` marker in config.reference.toml, found {}",
-        blocks.len()
+#[test]
+fn hot_corner_fields_are_all_documented() {
+    assert_fields_match(
+        "[[outputs]]\nname = \"eDP-1\"\n[outputs.hot_corners]\nbogus_field_zz = 1\n",
+        "# ## Hot corners",
     );
-    let block = blocks.into_iter().next().unwrap();
-    let base = block
-        .iter()
-        .map(|b| b.len() - b.trim_start().len())
-        .min()
-        .unwrap_or(0);
+}
 
+/// The reference text from a `[table]` header up to the next one.
+fn reference_table(table: &str) -> &'static str {
+    let (_, after) = REFERENCE
+        .split_once(&format!("\n[{table}]\n"))
+        .unwrap_or_else(|| panic!("config.reference.toml is missing [{table}]"));
+    after.split("\n[").next().unwrap()
+}
+
+/// The action names documented in the lists of `[keybindings]` titled `Actions:`,
+/// `Window actions:` and so on. The first word of an entry is the action name; rows
+/// of one list that share a name collapse via the set.
+fn documented_actions() -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for body in block {
-        if body.len() - body.trim_start().len() != base {
-            continue;
-        }
-        if let Some((pre, _)) = body.trim_start().split_once('\u{2014}')
-            && let Some(name) = pre.split_whitespace().next()
-        {
-            names.insert(name.to_string());
-        }
+    for block in marker_blocks(reference_table("keybindings"), |line| {
+        line == "Actions:" || line.ends_with(" actions:")
+    }) {
+        let list: BTreeSet<String> = entries(&block)
+            .iter()
+            .filter_map(|(name, _)| name.split_whitespace().next())
+            .map(str::to_string)
+            .collect();
+        let twice: Vec<&String> = names.intersection(&list).collect();
+        assert!(
+            twice.is_empty(),
+            "actions are in two lists of [keybindings] in config.reference.toml: {twice:?}"
+        );
+        names.extend(list);
     }
     names
 }
 
-/// Keeps `ACTION_NAMES` and the documented `Actions:` catalog in lockstep: every
+/// Keeps `ACTION_NAMES` and the documented lists of actions in lockstep: every
 /// listed action must be a real, parseable binding, and the two name sets must
 /// match exactly.
 #[test]
@@ -370,14 +270,170 @@ fn keybinding_actions_are_all_documented() {
     let missing: Vec<&str> = code.difference(&documented).map(String::as_str).collect();
     assert!(
         missing.is_empty(),
-        "actions exist in code but have no entry under `Actions:` in \
+        "actions exist in code but are in no list of actions of [keybindings] in \
          config.reference.toml: {missing:?}"
     );
     let extra: Vec<&str> = documented.difference(&code).map(String::as_str).collect();
     assert!(
         extra.is_empty(),
-        "entries are documented under `Actions:` in config.reference.toml but \
-         do not exist in code: {extra:?}"
+        "entries are in a list of actions of [keybindings] in config.reference.toml \
+         but do not exist in code: {extra:?}"
+    );
+}
+
+/// The names that the variants of an enum have in the reference. It doesn't compile
+/// while a variant has none; one after the semicolon is documented elsewhere.
+macro_rules! names {
+    ($($variant:pat => $name:literal,)* $(; $elsewhere:pat)?) => {{
+        let _ = |value| match value { $($variant => {})* $($elsewhere => {})? };
+        BTreeSet::from([$($name),*])
+    }};
+}
+
+fn continuous_actions() -> BTreeSet<&'static str> {
+    use AdaptivePanType::*;
+    names!(
+        ContinuousAction::PanViewport => "pan-viewport",
+        ContinuousAction::Zoom => "zoom",
+        ContinuousAction::MoveWindow => "move-window",
+        ContinuousAction::MoveSnappedWindows => "move-snapped-windows",
+        ContinuousAction::ResizeWindow => "resize-window",
+        ContinuousAction::ResizeWindowSnapped => "resize-window-snapped",
+        ContinuousAction::AdaptivePan(AdaptivePanAction { pan_type: Focus, .. }) => "adaptive-pan focus <ms>",
+        ContinuousAction::AdaptivePan(AdaptivePanAction { pan_type: Center, .. }) => "adaptive-pan center <ms>",
+    )
+}
+
+/// Whether a binding without the default ones gives no warning. A `<ms>` in the
+/// action stands for a time.
+fn accepted(table: &str, trigger: &str, action: &str) -> bool {
+    let action = action.replace("<ms>", "400");
+    let toml = format!("[bindings]\n{NO_DEFAULTS}\n[{table}]\n\"{trigger}\" = \"{action}\"\n");
+    let (_, warnings) = Config::from_toml_collect(&toml)
+        .unwrap_or_else(|e| panic!("{action} on {trigger} in [{table}] failed to parse: {e}"));
+    warnings.is_empty()
+}
+
+/// Asserts that the list `title` in `[table]` of the reference has exactly the actions
+/// in `code`, and that each can be bound to one of the `triggers`.
+fn assert_actions_match(table: &str, title: &str, code: BTreeSet<&str>, triggers: [&str; 2]) {
+    let blocks = marker_blocks(reference_table(table), |line| line == title);
+    let documented: Vec<(String, String)> = blocks.iter().flat_map(|b| entries(b)).collect();
+    let documented: BTreeSet<&str> = documented.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        documented, code,
+        "`{title}` in [{table}] of config.reference.toml against the code"
+    );
+    for action in code {
+        assert!(
+            triggers
+                .iter()
+                .any(|trigger| accepted(&format!("{table}.anywhere"), trigger, action)),
+            "`{action}`, listed in [{table}], works with none of {triggers:?}"
+        );
+    }
+}
+
+#[test]
+fn mouse_actions_are_all_documented() {
+    use AdaptivePanType::*;
+    let code = names!(
+        MouseAction::MoveWindow => "move-window",
+        MouseAction::MoveSnappedWindows => "move-snapped-windows",
+        MouseAction::ResizeWindow => "resize-window",
+        MouseAction::ResizeWindowSnapped => "resize-window-snapped",
+        MouseAction::PanViewport => "pan-viewport",
+        MouseAction::Zoom => "zoom",
+        MouseAction::CenterNearest => "center-nearest",
+        MouseAction::FocusNearest => "focus-nearest",
+        MouseAction::AdaptivePan(AdaptivePanAction { pan_type: Focus, .. }) => "adaptive-pan focus <ms>",
+        MouseAction::AdaptivePan(AdaptivePanAction { pan_type: Center, .. }) => "adaptive-pan center <ms>",
+        ; MouseAction::Action(_)
+    );
+    assert_actions_match("mouse", "Mouse actions:", code, ["left", "wheel-scroll"]);
+}
+
+#[test]
+fn continuous_actions_are_all_documented() {
+    assert_actions_match(
+        "gestures",
+        "Continuous actions:",
+        continuous_actions(),
+        ["3-finger-swipe", "3-finger-pinch"],
+    );
+}
+
+/// The list in `[gestures]` has the types that a trackpad binding takes, the one in
+/// `[touch]` those of a touch binding, and the titles say with how many fingers.
+#[test]
+fn gesture_types_are_all_documented() {
+    let types = names!(
+        GestureTrigger::Swipe { .. } => "swipe",
+        GestureTrigger::SwipeUp { .. } => "swipe-up",
+        GestureTrigger::SwipeDown { .. } => "swipe-down",
+        GestureTrigger::SwipeLeft { .. } => "swipe-left",
+        GestureTrigger::SwipeRight { .. } => "swipe-right",
+        GestureTrigger::DoubletapSwipe { .. } => "doubletap-swipe",
+        GestureTrigger::Pinch { .. } => "pinch",
+        GestureTrigger::PinchIn { .. } => "pinch-in",
+        GestureTrigger::PinchOut { .. } => "pinch-out",
+        GestureTrigger::Hold { .. } => "hold",
+        GestureTrigger::Tap { .. } => "tap",
+        GestureTrigger::Doubletap { .. } => "doubletap",
+        GestureTrigger::HoldSwipe { .. } => "hold-swipe",
+        GestureTrigger::DoubletapHoldSwipe { .. } => "doubletap-hold-swipe",
+    );
+    let title = Regex::new(r"Gesture types \((\d) to (\d) fingers\):").unwrap();
+    // "`N-finger-swipe-up`: a swipe up, or with -down, -left or -right at the end".
+    let other_ending = Regex::new(r" -([a-z]+)").unwrap();
+    let mut in_a_list = BTreeSet::new();
+    for table in ["gestures", "touch"] {
+        let works = |fingers: u32, kind: &str| {
+            let trigger = format!("{fingers}-finger-{kind}");
+            ["zoom", "move-window", "center-window"]
+                .iter()
+                .any(|action| accepted(&format!("{table}.anywhere"), &trigger, action))
+        };
+        let code: BTreeSet<String> = types
+            .iter()
+            .filter(|kind| works(3, kind))
+            .map(|kind| kind.to_string())
+            .collect();
+
+        let mut documented = BTreeSet::new();
+        for block in marker_blocks(reference_table(table), |line| title.is_match(line)) {
+            for (name, description) in entries(&block) {
+                let (_, kind) = name
+                    .split_once("-finger-")
+                    .unwrap_or_else(|| panic!("`{name}` in [{table}] is no gesture type"));
+                let stem = kind.rsplit_once('-').map_or(kind, |(stem, _)| stem);
+                documented.extend(
+                    other_ending
+                        .captures_iter(&description)
+                        .map(|c| format!("{stem}-{}", &c[1])),
+                );
+                documented.insert(kind.to_string());
+            }
+        }
+        assert_eq!(
+            documented, code,
+            "`Gesture types` in [{table}] of config.reference.toml against the code"
+        );
+
+        let range = title.captures(reference_table(table)).unwrap();
+        let range = range[1].parse().unwrap()..=range[2].parse().unwrap();
+        for fingers in 0..=9 {
+            assert_eq!(
+                works(fingers, "swipe"),
+                range.contains(&fingers),
+                "a gesture with {fingers} fingers in [{table}], listed for {range:?}"
+            );
+        }
+        in_a_list.extend(code);
+    }
+    assert!(
+        types.iter().all(|kind| in_a_list.contains(*kind)),
+        "a gesture type is accepted neither in [gestures] nor in [touch]: {types:?}"
     );
 }
 
@@ -432,30 +488,14 @@ fn threshold_gestures_accept_every_action() {
 /// exceptions.
 #[test]
 fn gesture_and_touch_rules_match() {
-    const CONTINUOUS: &[&str] = &[
-        "pan-viewport",
-        "zoom",
-        "move-window",
-        "move-snapped-windows",
-        "resize-window",
-        "resize-window-snapped",
-    ];
     const KINDS: &[&str] = &["swipe", "swipe-up", "pinch", "pinch-in", "doubletap-swipe"];
 
     let candidates: Vec<String> = ACTION_NAMES
         .iter()
         .map(|(_, sample)| sample.to_string())
-        .chain(CONTINUOUS.iter().map(|s| s.to_string()))
+        .chain(continuous_actions().into_iter().map(str::to_string))
         .chain(std::iter::once("center-nearest".to_string()))
         .collect();
-
-    let accepted = |section: &str, trigger: &str, action: &str| -> bool {
-        let toml = format!("[{section}]\n\"{trigger}\" = \"{action}\"\n");
-        let (_, warnings) = Config::from_toml_collect(&toml).unwrap_or_else(|e| {
-            panic!("{action} on {trigger} in [{section}] failed to parse: {e}")
-        });
-        warnings.is_empty()
-    };
 
     for candidate in &candidates {
         for kind in KINDS {
@@ -470,47 +510,28 @@ fn gesture_and_touch_rules_match() {
     }
 }
 
-/// The body of every ```` ```toml ```` fence in a markdown document.
-fn toml_fences(md: &str) -> Vec<String> {
-    let mut fences = Vec::new();
-    let mut current: Option<String> = None;
-    for line in md.lines() {
-        match &mut current {
-            Some(buf) if line.trim_start().starts_with("```") => {
-                fences.push(std::mem::take(buf));
-                current = None;
-            }
-            Some(buf) => {
-                buf.push_str(line);
-                buf.push('\n');
-            }
-            None if line.trim() == "```toml" => current = Some(String::new()),
-            None => {}
-        }
-    }
-    fences
-}
-
-/// Every window-rule recipe in `docs/window-rules.md` must be valid, warning-free
-/// config, so a hand-written recipe can't drift into broken TOML unnoticed.
+/// Every ```` ```toml ```` example in the README and in `docs/` must be valid,
+/// warning-free config, so a hand-written one can't drift into broken TOML
+/// unnoticed. The generated blocks are skipped: their examples come from the
+/// reference, where `tests/config_docs_test.rs` checks them, and some are fragments
+/// with no section header of their own.
 #[test]
-fn window_rules_doc_snippets_parse() {
-    const DOC: &str = include_str!("../docs/window-rules.md");
+fn doc_config_examples_parse() {
+    let mut pages = vec![docs_common::repo().join("README.md")];
+    pages.extend(docs_common::docs_pages());
     let mut checked = 0;
-    for fence in toml_fences(DOC) {
-        if !fence.contains("[[window_rules]]") {
-            continue;
+    for page in pages {
+        let name = page.display();
+        let text = docs_common::without_generated(&docs_common::read(&page));
+        for fence in docs_common::toml_fences(&text) {
+            let (_, warnings) = Config::from_toml_collect(&fence)
+                .unwrap_or_else(|e| panic!("example in {name} failed to parse: {e}\n\n{fence}"));
+            assert!(
+                warnings.is_empty(),
+                "example in {name} produced warnings:\n{warnings:#?}\n\n{fence}"
+            );
+            checked += 1;
         }
-        let (_, warnings) = Config::from_toml_collect(&fence)
-            .unwrap_or_else(|e| panic!("window-rules.md snippet failed to parse: {e}\n\n{fence}"));
-        assert!(
-            warnings.is_empty(),
-            "window-rules.md snippet produced warnings:\n{warnings:#?}\n\n{fence}"
-        );
-        checked += 1;
     }
-    assert!(
-        checked > 0,
-        "found no [[window_rules]] snippets in docs/window-rules.md"
-    );
+    assert!(checked > 0, "found no config examples");
 }

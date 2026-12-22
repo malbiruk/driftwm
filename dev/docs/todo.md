@@ -71,7 +71,8 @@ doing only if that port is far off.
   toolkits, but wrong; record the target `wl_keyboard` per forwarded key, or
   clear `forwarded` on focus change.
 - **No idle activity from virtual keys.** `notify_activity` runs only on the
-  physical path, so remote or scripted typing never resets the idle timer.
+  physical path and at unlock, so remote or scripted typing never resets the
+  idle timer.
 - **`virtual_key_binding` lacks the `layout_independent` fallback** the physical
   filter applies (`src/input/keyboard.rs`); an on-screen keyboard on a
   non-Latin layout misses Latin-named bindings.
@@ -82,23 +83,23 @@ doing only if that port is far off.
   the handler-based version does.
 - **Serials go backwards within one batch.** The key's serial is minted before
   `restore_seat_keymap` mints its own for the `modifiers` resync, so the client
-  sees `modifiers(N+k)` then `key(N)`. Nothing requires monotonicity; free to
-  fix by minting after the restore.
+  sees `modifiers(N+k)` then `key(N)`, against the serial rule in `caveats.md`.
+  Fix by minting after the restore.
 - **`held_keymap_count` filters dead weaks**, so the leak counter is blind to
   the one thing that accumulates — stale records for destroyed `wl_keyboard`s.
   Bounded in practice by the `retain` in `send_keymap`, but the diagnostic does
   not prove it.
 - **Upstream: `Keymap::new_from_fd` mmaps `size` bytes with no fstat or cap**, so
   a client-supplied `size` past the backing file SIGBUSes the compositor on the
-  first read. driftwm reads instead of mapping; worth an upstream issue since it
-  survives the rework.
+  first read. driftwm reads instead of mapping. Smithay/smithay#2262 (open) adds
+  a size check; its review says a client can still shrink the file afterwards.
 
 ## Touch and tablet
 
 - **A touch drag the compositor takes over never ends the app's touch point.**
   The xdg move request arrives after the hardware frame that settled the
   finger's `down`, and smithay's `cancel` skips settled slots, so
-  `cancel_unframed_touch` at the move-request sites has nothing to revoke: the
+  `cancel_unframed_touch` at the move-request site has nothing to revoke: the
   app keeps a live touch point until its slot is reused by a later `down`.
   Ending it properly means a synthetic `up` (or `cancel`) on that slot alone
   before the grab installs; smithay has no per-slot cancel, so the `up` is the
@@ -145,8 +146,8 @@ doing only if that port is far off.
 - **Upstream: a client binding tablet-v2 while the pen is already in proximity
   gets `proximity_in` and `frame` but no position** — smithay's late-bind path
   carries a literal TODO for axis, motion and button. The client knows it is in
-  proximity but not where until the next pen event. Relevant to issue 280 if
-  the app binds lazily on first contact.
+  proximity but not where until the next pen event. Matters for an app that
+  binds tablet-v2 lazily on first contact.
 
 ## Smithay workarounds that duplicate upstream
 

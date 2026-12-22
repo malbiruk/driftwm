@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Build driftwm's three sites: the landing page, the docs and the old address.
+
+    dev/scripts/build-site                             # build to target/site/{website,docs,old-address}
+    python3 -m http.server -d target/site/website 8000 # look at the landing page
+    python3 -m http.server -d target/site/docs 8001    # look at the docs
+
+website/ is served at the root of driftwm.dev, the book of dev/scripts/build-docs-site at
+the root of docs.driftwm.dev. The book has its own 404.html. Each of the two gets a
+sitemap.xml, named in its robots.txt, for search engines.
+
+The docs used to be on GitHub Pages, at https://malbiruk.github.io/driftwm/. That copy
+stays online, so old-address/ has a page for each page it had, which sends the visitor to
+the new place. dev/site/redirects.json lists the pages of the book with the new place of
+each old heading. The settings and commands on config.html and cli.html are listed only
+when they moved: a heading that isn't there goes to the page of the same name. The other
+pages of the old site (OLD_ONLY) go to the page of the same name in the docs if there is
+one, else to the start of the docs. The build fails when one of these targets, or a link
+of the landing page into the docs, does not exist.
+"""
+
+import argparse
+import html
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BOOK = REPO_ROOT / "target" / "docs-site" / "book"
+SITE = REPO_ROOT / "target" / "site"
+WEBSITE_OUT = SITE / "website"
+DOCS_OUT = SITE / "docs"
+OLD_OUT = SITE / "old-address"
+REDIRECTS = REPO_ROOT / "dev" / "site" / "redirects.json"
+NOT_SERVED = ("CREDITS.md", "logo-plain.svg")
+# Not in the repo: attached to a GitHub release.
+FILM = ("video/driftwm.webm", "video/driftwm.mp4")
+# Written here, so the website's folder must not have them.
+OWN_FILES = ("robots.txt", "sitemap.xml")
+SITE_URL = "https://driftwm.dev/"
+DOCS_URL = "https://docs.driftwm.dev/"
+NOINDEX = '<meta name="robots" content="noindex">'
+# Pages of the old site that redirects.json doesn't list, and the one of its book that is
+# no page of the docs.
+OLD_ONLY = ("print.html", "toc.html")
+NOT_A_DOCS_PAGE = ("toc.html",)
+
+REDIRECT_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>driftwm has moved</title>
+<link rel="canonical" href="{target}">
+<meta name="robots" content="noindex">
+<script>
+const moved = {moved};
+const heading = location.hash.slice(1);
+location.replace(Object.hasOwn(moved, heading) ? moved[heading] : "{target}" + location.hash);
+</script>
+<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>
+<p>This page is at <a href="{target}">{target}</a>.</p>
+</html>
+"""
+
+
+def write_old_address() -> list[str]:
+    """Writes a page of the old site for each page it had, and returns every target in
+    the docs, named from the root of the docs. The links are absolute, so the pages work
+    under any path, such as /driftwm/."""
+    OLD_OUT.mkdir(parents=True)
+    pages: dict[str, tuple[str, dict[str, str]]] = {
+        "index.html": (SITE_URL, {}),
+        "404.html": (DOCS_URL, {}),
+    }
+    targets = []
+    for name, moved in json.loads(REDIRECTS.read_text()).items():
+        pages[name] = (DOCS_URL + name, {h: DOCS_URL + t for h, t in moved.items()})
+        targets += [name, *moved.values()]
+    for name in OLD_ONLY:
+        same_name = (DOCS_OUT / name).is_file() and name not in NOT_A_DOCS_PAGE
+        pages[name] = (DOCS_URL + name if same_name else DOCS_URL, {})
+    for name, (target, moved) in pages.items():
+        (OLD_OUT / name).write_text(
+            REDIRECT_PAGE.format(target=target, moved=json.dumps(moved, indent=2))
+        )
+    return targets
+
+
+def write_sitemap(folder: Path, url: str) -> None:
+    """Lists the pages of a site, without the pages that search engines should leave out."""
+    pages = []
+    for file in sorted(folder.glob("*.html")):
+        text = file.read_text()
+        if NOINDEX not in text:
+            pages.append(url + file.name.removesuffix("index.html"))
+    urls = "\n".join(f"  <url><loc>{page}</loc></url>" for page in pages)
+    (folder / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}\n</urlset>\n'
+    )
+    (folder / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {url}sitemap.xml\n")
+
+
+def dead(targets: list[str]) -> list[str]:
+    ids: dict[Path, set[str]] = {}
+    missing = []
+    for target in targets:
+        path, _, heading = target.partition("#")
+        page = DOCS_OUT / path
+        if page.is_dir():
+            page /= "index.html"
+        if page not in ids:
+            text = page.read_text() if page.is_file() else ""
+            ids[page] = {html.unescape(i) for i in re.findall(r'\bid="([^"]+)"', text)}
+        if not page.is_file() or (heading and heading not in ids[page]):
+            missing.append(target)
+    return missing
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--website",
+        type=Path,
+        default=REPO_ROOT / "website",
+        help="the landing page's folder (default: website/)",
+    )
+    args = parser.parse_args()
+
+    build = [REPO_ROOT / "dev/scripts/build-docs-site", "--website", args.website]
+    if code := subprocess.call(build):
+        return code
+    if not all((args.website / name).is_file() for name in FILM):
+        print("No film, so the player will be empty: get driftwm.webm and .mp4 from a GitHub release")
+
+    if SITE.exists():
+        shutil.rmtree(SITE)
+    shutil.copytree(args.website, WEBSITE_OUT, ignore=shutil.ignore_patterns(*NOT_SERVED))
+    shutil.copytree(BOOK, DOCS_OUT)
+    if own := [name for name in OWN_FILES if (WEBSITE_OUT / name).exists()]:
+        sys.exit(f"{args.website} has {', '.join(own)}, which this script writes")
+
+    targets = write_old_address()
+    write_sitemap(WEBSITE_OUT, SITE_URL)
+    write_sitemap(DOCS_OUT, DOCS_URL)
+    link = re.compile(r"""["']""" + re.escape(DOCS_URL) + r"""([^"'\s]*)["']""")
+    for script in (WEBSITE_OUT / "index.html", *WEBSITE_OUT.glob("*.js")):
+        targets += link.findall(script.read_text())
+    if missing := dead(targets):
+        sys.exit("links into the docs that lead nowhere:\n  " + "\n  ".join(missing))
+    print(f"Websites at {SITE}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

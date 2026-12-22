@@ -56,7 +56,7 @@ pub(crate) const WRITE_DEBOUNCE: Duration = Duration::from_secs(1);
 /// so it keeps the short interval. Panning being the primary
 /// interaction on this canvas, sharing that interval would rewrite the file once
 /// a second for the length of every gesture.
-const CAMERA_WRITE_DEBOUNCE: Duration = Duration::from_secs(5);
+pub(crate) const CAMERA_WRITE_DEBOUNCE: Duration = Duration::from_secs(5);
 
 /// A per-output viewport seed waiting for its output to connect. The two
 /// sources speak different conventions, so the variant carries which one this

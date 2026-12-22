@@ -723,7 +723,7 @@ fn assert_on_viewport(f: &mut Fixture, screen: Point<f64, Logical>) {
 /// directly ([`touch_down_screen_at`]). This is also the inverse of the mapping
 /// under test, so it can only aim a scenario, never confirm the mapping —
 /// `input_dispatch` has a scenario that checks that from hand-computed numbers.
-fn screen_of(f: &mut Fixture, canvas: Point<f64, Logical>) -> Point<f64, Logical> {
+pub fn screen_of(f: &mut Fixture, canvas: Point<f64, Logical>) -> Point<f64, Logical> {
     let camera = f.state().camera();
     let zoom = f.state().zoom();
     let screen = canvas_to_screen(CanvasPos(canvas), camera, zoom).0;
@@ -798,6 +798,42 @@ pub fn key_press(f: &mut Fixture, keycode: u32) {
 
 pub fn key_release(f: &mut Fixture, keycode: u32) {
     key(f, keycode, KeyState::Released);
+}
+
+/// evdev codes, the space [`key_press`] reports in.
+pub const KEY_1: u32 = 2;
+pub const KEY_2: u32 = 3;
+pub const KEY_3: u32 = 4;
+pub const KEY_4: u32 = 5;
+pub const KEY_MINUS: u32 = 12;
+pub const KEY_EQUAL: u32 = 13;
+pub const KEY_TAB: u32 = 15;
+pub const KEY_Q: u32 = 16;
+pub const KEY_W: u32 = 17;
+pub const KEY_ENTER: u32 = 28;
+pub const KEY_LEFTCTRL: u32 = 29;
+pub const KEY_A: u32 = 30;
+pub const KEY_D: u32 = 32;
+pub const KEY_L: u32 = 38;
+pub const KEY_LEFTSHIFT: u32 = 42;
+pub const KEY_X: u32 = 45;
+pub const KEY_C: u32 = 46;
+pub const KEY_M: u32 = 50;
+pub const KEY_LEFTALT: u32 = 56;
+pub const KEY_UP: u32 = 103;
+pub const KEY_LEFT: u32 = 105;
+pub const KEY_RIGHT: u32 = 106;
+pub const KEY_DOWN: u32 = 108;
+pub const KEY_LEFTMETA: u32 = 125;
+
+/// Press `keys` in order and release them in reverse, as a hand plays a combo.
+pub fn combo(f: &mut Fixture, keys: &[u32]) {
+    for &key in keys {
+        key_press(f, key);
+    }
+    for &key in keys.iter().rev() {
+        key_release(f, key);
+    }
 }
 
 /// The event a button change arrives as, for scenarios that classify an event

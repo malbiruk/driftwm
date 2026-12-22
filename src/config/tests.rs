@@ -10,9 +10,10 @@ use super::*;
 /// matched under its section, so a field documented under the wrong section
 /// is still caught.
 ///
-/// Not covered: the inner fields of `[[window_rules]]` / `[[outputs]]` —
-/// those are documented in prose (`field — description`), not `key =` lines,
-/// so there is nothing to match a dotted path against.
+/// Not covered: the inner fields of `[[window_rules]]`, `[[outputs]]` and
+/// `[[input.touch.devices]]`. They default to no entries, so the defaulted
+/// config has no leaf for them; `tests/config_reference_test.rs` checks the
+/// first two against their `Supported fields:` blocks.
 #[test]
 fn every_config_field_is_documented() {
     use std::collections::BTreeSet;
@@ -29,11 +30,30 @@ fn every_config_field_is_documented() {
     ];
 
     // Each `[a.b]` header is itself a documented path and sets the section
-    // for the `key = …` lines under it (→ `a.b.key`).
+    // for the `key = …` lines under it (→ `a.b.key`) and for the entries of a
+    // `Supported fields:` block in it. A `# ## ` doc heading leaves `section`
+    // naming the table above it, so the entries under it would land there.
     fn documented_paths(reference: &str) -> BTreeSet<String> {
         let mut paths = BTreeSet::new();
         let mut section = String::new();
+        let mut under_doc_heading = false;
+        let mut in_fields = false;
         for raw in reference.lines() {
+            if raw.starts_with('[') || raw.starts_with("# [") {
+                under_doc_heading = false;
+            } else if raw.starts_with("# ## ") {
+                under_doc_heading = true;
+            }
+            // An entry is `# #   name — …`; deeper lines continue it.
+            if in_fields && let Some(entry) = raw.strip_prefix("# #   ") {
+                if !entry.starts_with(' ')
+                    && let Some((name, _)) = entry.split_once(" — ")
+                {
+                    paths.insert(format!("{section}.{}", name.trim()));
+                }
+                continue;
+            }
+            in_fields = !under_doc_heading && raw == "# # Supported fields:";
             let line = raw.trim_start();
             let line = line.strip_prefix("# ").unwrap_or(line);
             let line = line.strip_prefix("# ").unwrap_or(line).trim();
@@ -2397,4 +2417,15 @@ fn the_default_volume_brightness_and_media_keys_run_while_locked() {
             "{name} should be bound to spawn-locked"
         );
     }
+}
+
+#[test]
+fn config_path_uses_xdg_config_home_only_when_it_is_absolute() {
+    let from_home = std::path::PathBuf::from("/home/u/.config/driftwm/config.toml");
+    assert_eq!(config_path_in(Some(""), Some("/home/u")), from_home);
+    assert_eq!(config_path_in(Some("rel/dir"), Some("/home/u")), from_home);
+    assert_eq!(
+        config_path_in(Some("/x"), Some("/home/u")),
+        std::path::PathBuf::from("/x/driftwm/config.toml")
+    );
 }

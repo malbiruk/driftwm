@@ -117,7 +117,7 @@ fn screen_of(f: &mut Fixture, p: (f64, f64)) -> (f64, f64) {
 
 /// Press the left button at screen `from` with `keys` held, move through
 /// `path`, and let go.
-fn drag(f: &mut Fixture, keys: &[u32], from: (f64, f64), path: &[(f64, f64)]) {
+pub(super) fn drag(f: &mut Fixture, keys: &[u32], from: (f64, f64), path: &[(f64, f64)]) {
     let mouse = FakeDevice::mouse();
     for &key in keys {
         key_press(f, key);

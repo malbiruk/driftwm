@@ -1,5 +1,5 @@
 [book]
-title = "driftwm"
+title = "driftwm docs"
 description = "A trackpad-first infinite canvas Wayland compositor."
 authors = ["malbiruk"]
 language = "en"
@@ -10,3 +10,9 @@ default-theme = "light"
 preferred-dark-theme = "coal"
 additional-css = ["custom.css"]
 git-repository-url = "https://github.com/malbiruk/driftwm"
+site-url = "/"
+no-section-label = true
+smart-punctuation = false
+
+[output.html.print]
+enable = false

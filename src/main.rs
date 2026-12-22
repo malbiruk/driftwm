@@ -19,9 +19,9 @@ use state::DriftWm;
 
 /// A trackpad-first infinite canvas Wayland compositor.
 ///
-/// With no subcommand, starts the compositor, auto-detecting the backend (udev
-/// on a TTY, winit when nested). The `msg` subcommand instead talks to an
-/// already-running instance over its IPC socket.
+/// Without a subcommand it starts the compositor, with the udev backend on a TTY
+/// and the winit one in a window on another desktop. `msg` controls a running
+/// driftwm over its IPC socket.
 #[derive(Parser)]
 #[command(
     name = "driftwm",
@@ -29,17 +29,19 @@ use state::DriftWm;
     after_help = concat!("Documentation & source: ", env!("CARGO_PKG_REPOSITORY"))
 )]
 struct Cli {
-    /// Backend to use (default: udev on a TTY, winit if nested)
+    /// Backend to use (default: udev on a TTY, winit in a window on another
+    /// desktop)
     #[arg(long, value_name = "udev|winit")]
     backend: Option<String>,
-    /// Use an alternate config file
+    /// Use this config file instead of the default one
     #[arg(long, value_name = "PATH")]
     config: Option<std::path::PathBuf>,
-    /// Validate the config and exit
+    /// Check the config and exit
     #[arg(long)]
     check_config: bool,
-    /// Durable session file path. Overrides the default; lets a nested winit
-    /// dev session opt into session restore (it skips it otherwise).
+    /// Use this session file instead of the default one. With it, driftwm in a
+    /// window on another desktop saves and restores the session too, which it
+    /// skips otherwise
     #[arg(long, value_name = "PATH")]
     session_file: Option<std::path::PathBuf>,
     #[command(subcommand)]
@@ -48,23 +50,22 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Sub {
-    /// Send a command to the running compositor over its IPC socket.
+    /// Send a command to the running driftwm over its IPC socket.
     ///
-    /// Auto-targets the instance named by `WAYLAND_DISPLAY` (override with
-    /// `DRIFTWM_SOCKET`).
+    /// Reaches the driftwm of the session it runs in (`WAYLAND_DISPLAY`).
+    /// `DRIFTWM_SOCKET` names another socket and wins.
     ///
-    /// Most window commands select their target by `app_id` substring
-    /// (case-insensitive) or by `--id <n>`, the stable id `state` prints;
-    /// `move`, `resize`, `opacity` and `pin` take `--id` only. With neither,
-    /// a command acts on the focused window, except `relaunch-command`.
-    /// Widgets match no `app_id` search — reach one by `--id`.
+    /// Most window commands find their window by part of its `app_id` (upper
+    /// and lower case are the same) or by `--id <n>`, the number `state`
+    /// prints. `move`, `resize`, `opacity` and `pin` take `--id` only. With
+    /// neither, a command acts on the focused window, except
+    /// `relaunch-command`. An `app_id` never finds a widget: use `--id`.
     ///
-    /// Add `--json` for the JSON reply, pretty-printed. A command that fails
-    /// prints an error and exits non-zero, so scripts can branch on it. Without
-    /// `--json` the error goes to stderr; with `--json` the `{"Err":...}` reply
-    /// goes to stdout.
+    /// `--json` prints the JSON reply. A command that fails prints an error and
+    /// exits with a code other than 0. Without `--json` the error goes to
+    /// stderr, with `--json` the `{"Err":...}` reply goes to stdout.
     Msg {
-        /// Print the JSON reply (pretty-printed)
+        /// Print the JSON reply
         #[arg(long, global = true)]
         json: bool,
         #[command(subcommand)]

@@ -16,7 +16,7 @@ Every `delegate_<protocol>!` macro is gone. Protocol dispatch is implemented on 
 ### `PointerGrab<D>` trait
 Source: `src/input/pointer/grab.rs`
 
-13-method trait for intercepting pointer events during a grab:
+15-method trait (13 events, `start_data`, `unset`) for intercepting pointer events during a grab:
 ```rust
 trait PointerGrab<D: SeatHandler>: Send + Downcast {
     fn motion(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>,
@@ -193,7 +193,7 @@ tool.proximity_out(self, &tool::ProximityOutEvent { serial, time });
 - `TabletToolHandle::client_tools(&client) -> impl Iterator<Item = ZwpTabletToolV2>` (`wayland/tablet_manager/tablet_tool.rs`) lists the live `zwp_tablet_tool_v2` instances a client holds for that tool, so non-empty means the client has the tool bound; the mute in `PointerTarget for FocusTarget` (`src/state/focus.rs`) gates `wl_pointer` delivery on it. The `Client` comes from `WlSurface::client()`. The iterator holds the instance list's mutex while it lives, so consume it in place. That mutex is neither of the tool's own two (grab, state), so calling `client_tools` from inside a `TabletToolTarget` callback is safe.
 - Tool grabs mirror the pointer's (`input/tablet/tool/{mod,grab}.rs`): `TabletToolHandle::{has_grab(serial), is_grabbed(), grab_start_data(), with_grab(..), set_grab(data, grab, time, serial, focus), unset_grab(data, serial, time)}`. `tool::GrabStartData { focus: Option<(ToolFocus, Point)>, trigger: GrabTrigger::{Proximity, Tip, Button(u32)}, location }`. A tip down installs the implicit `DownGrab`, keyed on the `DownEvent`'s serial (the one the client reads in `zwp_tablet_tool_v2.down`) with the tool's focus as start focus; it ends on up or proximity-out and pins tool focus to that surface meanwhile.
 - **No client request validates against a tool.** smithay's `wl_data_device.start_drag` handler (`wayland/selection/data_device/device.rs`) checks `pointer.has_grab(serial)`, then `touch.has_grab(serial)`, and denies otherwise, before `dnd_requested` ever runs, so a drag citing a tablet serial passes only if the pointer grab carries that same serial, and then replaces whatever grab that is. xdg move/resize validation is driftwm's own (`check_grab` in `src/handlers/xdg_shell.rs`), as is the popup-grab serial check. driftwm lends the tip's serial only to a press forwarded to a client (`forward_serial` in `on_pointer_button`), so all three accept a tablet client while a binding's grab stays out of reach.
-- `DnDGrab<D, S, F>` (`input/dnd/grab.rs`) is generic over its source: `S` is `WlDataSource`, or `WlSurface` for a drag with no source. Those are the only `dnd::Source` impls. Its pointer `motion` hands `wl_pointer` its `ptr_focus()`, which is `None` without smithay's `xwayland` feature (driftwm builds without it), so the drag's first motion sends the origin client a `wl_pointer.leave`; the `focus` argument goes to `wl_data_device` as the drop target. The release unsets it with `restore_focus`, which re-sends a motion to `pending_focus`, the `focus` last handed to `PointerHandle::motion`, so the drop target gets a `wl_pointer` enter.
+- `DnDGrab<D, S, F>` (`input/dnd/grab.rs`) is generic over its source: `S` is `WlDataSource`, or `WlSurface` for a drag with no source. Those are the only `dnd::Source` impls without the `xwayland` feature. Its pointer `motion` hands `wl_pointer` its `ptr_focus()`, which is `None` without smithay's `xwayland` feature (driftwm builds without it), so the drag's first motion sends the origin client a `wl_pointer.leave`; the `focus` argument goes to `wl_data_device` as the drop target. The release unsets it with `restore_focus`, which re-sends a motion to `pending_focus`, the `focus` last handed to `PointerHandle::motion`, so the drop target gets a `wl_pointer` enter.
 
 ### Touch (`FrameMarker`, rev `0eee9828`)
 
@@ -293,7 +293,7 @@ Source: `src/wayland/shell/xdg/mod.rs`
 ```rust
 impl PopupSurface {
     pub fn send_configure(&self) -> Result<Serial, PopupConfigureError>;
-    pub fn send_repositioned(&self, token: u32);
+    pub fn send_repositioned(&self, token: u32) -> Serial;
     pub fn with_pending_state<F, T>(&self, f: F) -> T
     where F: FnOnce(&mut PopupState) -> T;
 }
@@ -306,7 +306,7 @@ Source: `src/desktop/wayland/popup/manager.rs`
 ```rust
 impl PopupManager {
     pub fn track_popup(&mut self, kind: PopupKind) -> Result<(), ...>;
-    pub fn commit(surface: &WlSurface);       // call in CompositorHandler::commit()
+    pub fn commit(&mut self, surface: &WlSurface);  // call in CompositorHandler::commit()
     pub fn cleanup(&mut self);                 // call each frame
     // Static — used internally by Window::render_elements()
     pub fn popups_for_surface(surface: &WlSurface)
@@ -316,7 +316,8 @@ impl PopupManager {
 
 ### Popup Rendering Flow
 `render_output()` → `Window::render_elements()` → `PopupManager::popups_for_surface()` →
-`render_elements_from_surface_tree()` per popup. Fully automatic — no compositor render code needed.
+`render_elements_from_surface_tree()` per popup. Automatic there, but driftwm doesn't call it: it renders popups itself in
+`src/render/{window,layers,capture}.rs`, from `popups_for_surface()`.
 
 ### The positioner's constraint arithmetic is plain i32
 `PositionerState::get_unconstrained_geometry(target)` and its `compute_offsets` (`src/wayland/shell/xdg/mod.rs`)
@@ -648,7 +649,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 
 - **Must call `on_commit_buffer_handler::<DriftWm>(surface)`** in `CompositorHandler::commit()` — NOT done by the dispatch delegation. Without it, `RendererSurfaceState` is never populated, `surface_view` stays None, `bbox_from_surface_tree()` returns 0x0, windows invisible.
 - **Must call `output.create_global::<DriftWm>(&display_handle)`** — `space.map_output()` is internal only; clients need a `wl_output` global to see monitors.
-- **`ToplevelSurface::send_configure()`** must be called in `new_toplevel` — clients won't render until they receive an initial configure.
+- **`ToplevelSurface::send_configure()`** must be called once before the client can render — clients won't attach a buffer until they receive an initial configure. driftwm sends it on the first commit (`src/handlers/compositor.rs`), not in `new_toplevel`.
 - **`PopupSurface::send_configure()`** must be called in `new_popup` — same as toplevels. Also set geometry from positioner: `surface.with_pending_state(|s| s.geometry = positioner.get_geometry())`.
 - **Cross-app clipboard requires `set_data_device_focus` + `set_primary_focus`** in `SeatHandler::focus_changed()`. Without this, newly focused clients don't receive `wl_data_device.selection` events and can't paste from other apps. Extract client via `dh.get_client(surface.id()).ok()`.
 
@@ -663,7 +664,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **Winit backend needs `Transform::Flipped180`** on the output — EGL Y-axis is inverted relative to Wayland coordinates. Input must not treat it as a rotation, which is what `OutputState::render_only_transform` gates.
 - **`Transform::Normal` for udev** — DRM handles orientation natively.
 - **WAYLAND_DISPLAY must NOT be set before `winit::init()`** — winit connects to the parent compositor; setting our socket first causes a deadlock.
-- **Backend on state** — winit backend stored as `Option<WinitGraphicsBackend<GlesRenderer>>` on DriftWm. Timer closure uses take/put pattern to split borrows. Required for DmabufHandler to access renderer.
+- **Backend on state** — the backend is stored as `backend: Option<Backend>` on DriftWm, with `Backend::Winit(Box<WinitGraphicsBackend<GlesRenderer>>)`. Timer closure uses take/put pattern to split borrows. Required for DmabufHandler to access renderer.
 - **DMA-BUF v3 (`create_global`)** names no device, so Mesa and NVIDIA clients that get neither v4 feedback nor `wl_drm` render in software. Both backends create the global with feedback (`create_global_with_default_feedback`, built from the render node's `dev_id()`); winit falls back to v3 when the host's EGL display names no render node. `ImportDma::dmabuf_formats()` on GlesRenderer gets formats from EGL.
 - Benign `EGL BAD_SURFACE` error on first frame is from `buffer_age()` before the surface is ready; `unwrap_or(0)` handles it.
 
@@ -686,11 +687,11 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 
 ### Focus / Grabs
 
-- **Popup grabs require `FocusTarget` wrapper** — `PopupGrab` needs `KeyboardFocus: From<PopupKind>`. Can't impl `From<PopupKind> for WlSurface` (orphan rule), so use a `FocusTarget(WlSurface)` newtype that impls `From<PopupKind>`, `WaylandFocus`, `KeyboardTarget`, `PointerTarget`, `TouchTarget`.
+- **Popup grabs need `KeyboardFocus: WaylandFocus + From<PopupKind>`** — `WlSurface` satisfies both by itself (`desktop/wayland/popup/mod.rs`). driftwm's focus type is the `FocusTarget(WlSurface)` newtype, whose own target impls add the pen mute and the frame bookkeeping, so it impls `From<PopupKind>`, `WaylandFocus`, `KeyboardTarget`, `PointerTarget`, `TouchTarget` and `TabletToolTarget` itself.
 - **PopupKeyboardGrab/PopupPointerGrab** at `smithay::desktop::{PopupKeyboardGrab, PopupPointerGrab}`.
 - **PopupUngrabStrategy** at `smithay::desktop::PopupUngrabStrategy`, NOT `smithay::wayland::shell::xdg`.
 - **The pointer handle has two mutexes that matter for grabs: a grab mutex and a state mutex (focus, location, pressed buttons).** `PointerHandle::run_grab_with_inner_handle` holds the grab mutex for a whole grab callback, which covers every event method (`motion`, `relative_motion`, `button`, `axis`, `frame`, the gestures) and `unset`. `set_grab`, `unset_grab`, `has_grab`, `is_grabbed`, `grab_start_data` and `with_grab` take that same mutex, so none of them may be called from inside a grab callback or from `unset()`, nor may an event call on the handle (`motion`, `button`, ...). `current_location()`, `current_focus()` and `current_pressed()` take only the state mutex and are safe there. `Seat::get_pointer()` locks only the seat's own mutex, so it is safe inside `unset()` too. The `PointerTarget` callbacks the default grab drives (`enter`, `motion`, `leave`, `button`, ...) run under the state mutex, so `current_*` and event calls hang there. Do the side-effects in `button()` before `handle.unset_grab()`.
-- **`unset()` is the one hook every end of a pointer grab passes through.** `PointerHandle::set_grab` calls the installed grab's `unset` before storing the new one (`PointerInternal::set_grab`, `input/pointer/mod.rs`), and so do `PointerHandle::unset_grab` and both `PointerInnerHandle::{set_grab, unset_grab}`; `run_grab_with_inner_handle` also calls it when it drops a grab whose start focus died. So a grab replaced by another, or torn down from outside (output unplug, session lock), never sees a release — state it set at start has to be undone in `unset`. Ordering trap: a grab constructor that writes shared state *before* `set_grab` has that write seen (and possibly undone) by the outgoing grab's `unset`; write it after the install.
+- **`unset()` is the one hook every end of a pointer grab passes through.** `PointerHandle::set_grab` calls the installed grab's `unset` before storing the new one (`input/pointer/mod.rs`), and so do `PointerHandle::unset_grab` and both `PointerInnerHandle::{set_grab, unset_grab}`; `run_grab_with_inner_handle` also calls it when it drops a grab whose start focus died. So a grab replaced by another, or torn down from outside (output unplug, session lock), never sees a release — state it set at start has to be undone in `unset`. Ordering trap: a grab constructor that writes shared state *before* `set_grab` has that write seen (and possibly undone) by the outgoing grab's `unset`; write it after the install.
 - **The per-surface user-data mutex is not re-entrant either, and far more code takes it than the name suggests.** `compositor::with_states` locks it for the whole closure, and so do the many APIs built on it — `with_pointer_constraint` (via `with_constraint_data`), `Window::geometry`, `get_parent`, `send_configure`, `with_pending_state`. Re-entering it from another closure on the same surface hangs the compositor: no panic, no log, 0% CPU, every thread in `__futex_wait`. Smithay's own `pointer_constraints::commit_hook` hits the same trap — its comment records the bug biting upstream. See `caveats.md` for the fix.
 - **`with_pointer_constraint(surface, pointer, |c: Option<PointerConstraintRef<'_, D>>| ...) -> T`** hands the closure `None` both when the surface carries no constraint data at all and when it has data but no entry for this pointer. `PointerConstraintRef<'_, D>` derefs to `PointerConstraint`, an `enum { Confined(ConfinedPointer), Locked(LockedPointer) }` with `is_active(&self) -> bool` and `region(&self) -> Option<&RegionAttributes>`. `activate(&self)` and `deactivate(self)` are both idempotent — an `AtomicBool::swap` sends `locked`/`confined` or `unlocked`/`unconfined` only on the edge, and a real deactivation additionally does `remove_entry` when the constraint's lifetime is `Oneshot`. `RegionAttributes { pub rects: Vec<(RectangleKind, Rectangle<i32, Logical>)> }` is `Clone + Debug + Default` but not `PartialEq`, and offers `contains(point)`. driftwm reaches all of it through `src/input/constraint.rs`.
 - **`LayerMap` guard (MutexGuard) must be dropped before calling `keyboard.set_focus()`** — `set_focus` triggers `SeatHandler::focus_changed()` which may need `&mut self`.

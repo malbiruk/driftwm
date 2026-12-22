@@ -50,7 +50,7 @@ pub struct UnmapSnapshot {
 /// How long a suspend / real-close mark stays live. A client that refuses to
 /// close (unsaved-changes dialog) within this window is treated as a normal
 /// survivor: the mark lapses and a later close behaves per `suspend_on_close`.
-const MARK_TTL: Duration = Duration::from_secs(10);
+pub(crate) const MARK_TTL: Duration = Duration::from_secs(10);
 
 impl DriftWm {
     /// The pre-fullscreen restore rect (saved location + size) of the focused

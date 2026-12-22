@@ -17,6 +17,9 @@ const SMALL_PANEL_INCHES: f64 = 20.0;
 const SMALL_PANEL_DPI: f64 = 135.0;
 const LARGE_PANEL_DPI: f64 = 110.0;
 
+/// The automatic scale is a multiple of this.
+pub const SCALE_STEP: f64 = 0.25;
+
 /// The fewest logical pixels a scale may leave an output with.
 const MIN_LOGICAL_AREA: f64 = 800.0 * 480.0;
 
@@ -44,7 +47,7 @@ pub fn guess_scale(size_mm: (i32, i32), resolution: (i32, i32)) -> f64 {
     // Nearest as a scale, not as the density it gives, which would lean to the
     // larger scale near a step. `min_by` keeps the first of a tie, the smaller.
     (4..=16)
-        .map(|quarters| f64::from(quarters) / 4.0)
+        .map(|quarters| f64::from(quarters) * SCALE_STEP)
         .filter(|scale| (w_px / scale).round() * (h_px / scale).round() >= MIN_LOGICAL_AREA)
         .min_by(|a, b| (a - perfect).abs().total_cmp(&(b - perfect).abs()))
         .unwrap_or(1.0)

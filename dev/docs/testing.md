@@ -1,7 +1,8 @@
 # Testing
 
 The test-suite map and the few rules that keep it trustworthy. Everything runs
-under plain `cargo test` — no display, GPU, or root — and CI runs exactly that.
+under `cargo test` — no display, GPU, or root — and CI adds `--include-ignored`
+(see the rules below).
 
 ## The map
 
@@ -39,6 +40,146 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
   and in captures). Every scenario is also leak-checked at teardown: the
   fixture's `Drop` tears down all clients and asserts `debug-counters` return to
   the construction-time baseline (opt out with `skip_baseline_check`).
+- **Doc command lines** — `commands_in_the_docs_parse` in `src/tests/cli_docs.rs`:
+  every `driftwm ...` command in a shell fence, an inline code span or a binding
+  string of `README.md`, `docs/*.md` (not the generated `cli.md`),
+  `extras/config.toml` and `extras/scripts/*.sh` parses against the clap tree,
+  and the words after `msg action` give an action in `parse_action`. A
+  `<placeholder>` must be in the one table in the test. A toml block that
+  does not parse fails. Each source (fences, spans, `extras/config.toml`,
+  `extras/scripts`) must give a minimum number of commands, which catches a
+  broken extractor. The extractors are shared from `tests/docs_common/mod.rs`.
+- **The IPC pages** — `src/tests/ipc_docs.rs` checks the JSON on
+  `docs/ipc-protocol.md`, `docs/ipc.md` and the `--json` replies of `cli.md`
+  against `src/ipc/protocol.rs`. Both ways, the request table shows every
+  request and screenshot target, the replies every response, and the Events
+  section every event. Every example deserializes as its type and has no key
+  the type lacks, as serde skips unknown keys. On `cli.md` and in the Responses
+  block an example is a reply, `{"Ok":...}` or `{"Err":...}`; in the
+  `subscribe` section and the Events block it is an event. A quoted name such
+  as `"Fill"` is a variant the code has. `[..]` stands for an empty list, and an
+  example with `{..}` is checked for its keys only. Every value an
+  `echo ... | socat` sends is a request. A request the page calls wrong is in
+  `WRONG_REQUESTS` and must fail. A field table lists every field of its type,
+  and a row whose field holds a type names exactly that type's fields and
+  variants. A fixture scenario takes every branch of the state-file writer, and
+  the keys it writes equal the state-file table. Every `.name` in a `jq`
+  program that reads `driftwm msg` output, and every key the Python scripts in
+  `extras/scripts` look up, is a protocol name. The names come from the types
+  (a serde deserializer walks them from `ROOTS`), so a new field or type needs
+  no list updated. A type the deserializer cannot see into fails, unless it is
+  an untagged enum listed in `UNTAGGED`. Each count's minimum is about three
+  quarters of what the pages had when it was set.
+- **Numbers in sentences** — `src/tests/docs_numbers.rs` pins a phrase of a
+  page (`"up to 1024 connections"`) to the constant it quotes. A row holds the
+  page, the phrase, its count, the code value and the value the phrase was
+  written for. When the code changes, update the phrase, then the row; when the
+  phrase is gone, put the number back or update the row. A second test finds
+  every time whose number is in digits or a word (`30 seconds`, `five seconds`,
+  `half a second`, `10 times per second`) outside fences and generated blocks on
+  `README.md` and `docs/`, and requires a row or an `UNSOURCED` entry. A time
+  with no number (`a second`) counts only where a row names it. A literal a page
+  quotes is a named constant first.
+- **Shaders** — `src/tests/shader_docs.rs` reads the `glsl` fences of
+  `docs/shaders.md` and every `.glsl` under `extras/wallpapers`. Each declares
+  only uniforms the renderer provides for its kind of shader (`BG_UNIFORMS` or
+  `BG_TEX_UNIFORMS`, plus smithay's own), with the type the page's tables give,
+  and every uniform the renderer provides is in those tables, each kind of shader
+  checked on its own. The wallpaper table of `docs/background.md` lists the
+  files. An ignored GL scenario compiles and draws each whole shader and fails on
+  a background error-bar message; a broken source shows the text the page quotes.
+- **Keys in sentences** — `tests/docs_keys_test.rs` finds the combos in the prose
+  of `README.md` and `docs/`, outside fences and generated blocks: modifiers in a
+  span, then ` + ` and a trigger (`` `Mod+Ctrl` + drag ``, `` `Mod` + 3-finger
+  swipe ``, `` `Mod+Shift` + arrow ``), a whole combo in one span (`Mod+F`), or a
+  range (`` `Mod+1` to `Mod+4` ``). Each is read into the bindings it names, so
+  the spelling is free: a mention needs a row of the one table that holds every
+  binding it names, and a row needs a mention. A row holds the context, the Mod key and
+  the action the default bindings must give. Pins hold a phrase of a page
+  instead, for what the walk does not read: bare keys, a gesture or a drag in
+  other words, a sentence about `Alt` as Mod (the defaults of driftwm in a
+  window) and "no key is set for X". A pin whose phrase is gone is pinned to the
+  new words.
+
+  The walk reads gestures told in words too: swipe, pinch, pinch in, pinch out,
+  hold or scroll with N fingers, rest N fingers, tap with N fingers then swipe
+  with N, and N-finger swipe and the like; "or with N" or "or N" after one goes
+  on with it. The words become the trigger as the config spells it (pinch in
+  with 4 fingers is `4-finger-pinch-in`), and the config's parsers read it. A
+  gesture's device and context come from its own words right after it ("on the
+  touchscreen", "over the empty canvas"), else from the words before it in its
+  sentence or table cell (the nearest device words; a place right before it or
+  at the start of the sentence, after a device or not), else from the words
+  after an "or" item right after it. A device not said that way comes from the
+  table column, else the section, else is the trackpad. "On the trackpad or a
+  touchscreen" names both; the places are "anywhere", "over the empty canvas"
+  and "over a window". A row of Anywhere covers all three contexts but those
+  where another row names the same binding, and a mention without a context
+  needs the only row of its binding. Every count of fingers outside code and
+  links is in such a gesture, in a combo, in a pin, or in `NOT_BINDINGS` with
+  the reason the test does not read it. An entry that no page has any more
+  fails. The checks take the pages as an argument, so unit tests run them on
+  made-up pages.
+
+  The same file checks the sheet of shortcuts, `extras/shortcuts.svg`, against
+  the bindings `extras/config.toml` gives over the defaults. Each row's key cell
+  is read like a combo of the pages, with `Super` as the key itself and not as
+  `Mod`, and a cell under FOUR FINGERS as a gesture with that many fingers, in
+  all three contexts. `SHEET_WORDS` says what the words of a row mean, by
+  column. The rows that tell bindings in words are pins; "Click the island" is
+  a pin with no binding. An element other than `<style>`, `<rect>`, `<text>`
+  and `<tspan>` in the `<svg>`, a `<text>` of another shape, a comment, a `dx`
+  or `dy`, or a sheet size other than the size of the `driftwm-shortcuts`
+  window rule fails. `SHEET_EDITS` runs the check on edits of today's sheet and
+  config.
+- **Listed values** — `tests/docs_values_test.rs` reads the values the reference
+  and the pages list against the enums behind them, through `names!` of
+  `tests/docs_common`, a `match` that does not compile until a new variant is
+  named. Each placeholder of the action list (`<dir>`, `<mode>`, `on|off|toggle`)
+  has a row of the placeholder table, and every name it stands for parses for the
+  actions that take it; which actions take four directions is read from the text.
+  Each key with listed values has a row: every variant is in the key's text and
+  loads with no warning, and an item of a definition list is a variant. A limit the
+  text states ("up to 1000") is the one the loader clamps to. A `key = value` span
+  in the prose loads in a table that has the key, and the actions
+  `docs/actions.md` says keep fullscreen are those whose `ends_fullscreen()` is
+  false. Aliases are not checked. A key whose text has a list of values or states a limit
+  needs a row, or an entry with its reason in a skip list of the test.
+- **Rule field classes** — `tests/docs_rule_classes_test.rs` finds the three
+  classes of `docs/window-rules.md` by their lead words ("A later rule wins for",
+  "stay on", "added together") and reads the field names from that sentence. The
+  three together are the fields of the reference's `Supported fields:` under
+  `Window rules`, minus the match keys it names. Each field has a row of two
+  sample values, and two rules that match one window must resolve the way its
+  class says. A field with no row, or a row for a field no longer listed, fails.
+  The table of fields that count on a layer surface is not checked.
+- **Set-up pages** — `tests/docs_setup_test.rs` reads the pages against the repo:
+  the Rust version against `Cargo.toml`, the nixpkgs release of `nixos.md` against
+  `nix.yml`, the Debian line of `install.md` against `DEPS_APT` of `ci.yml` (two
+  named lists give the difference), the options of `nixos.md` against `nix/*.nix`
+  and the outputs of `flake.nix`, the units, folders and installed paths against
+  `resources/`, the tree and the `Makefile`'s install lines, the variable names in
+  backticks against the `src/` code (comments stripped) and `resources/`, the
+  reference's `[env]` text against `TOOLKIT_DEFAULTS`, the programs of the default
+  `spawn` and `exec` keys against the table of `install.md`, and the image formats
+  against the `image` crate. A name that is none of these needs an entry with its
+  reason in the list at the top of its test. The Fedora and Arch lines and the TIFF
+  claims are not checked.
+- **Paths and fall-back order** — `src/tests/docs_paths.rs` gives the pure variants
+  (`config_path_in`, `default_session_path_in`, `socket_path_in`,
+  `state_file_dir_for`) the strings the pages write (`~`, `$XDG_RUNTIME_DIR`, ...)
+  and requires the result on the page; no test sets an environment variable. The
+  terminal and launcher fall-back lists (`TERMINAL_FALLBACKS`,
+  `LAUNCHER_FALLBACKS`) must stand in the same order on `install.md`, `actions.md`
+  and in the reference.
+- **Getting started, walked** — `src/tests/getting_started.rs` walks the
+  numbered sections of `docs/getting-started.md` on the default config: the
+  keyboard column of the table, the three `Alt` drags (snap, resize, move a
+  cluster) and one 4-finger pinch. It does not read the page: each failure
+  quotes the sentence it stands for, and either the behaviour goes back or the
+  sentence changes with it. Not walked: the trackpad column, the rest of the
+  mouse column, the small-trackpad sentence, edge-pan, "the apps end too", and the click that
+  relaunches a stand-in. Other pages' prose is not checked.
 - **The nested driver** — `dev/scripts/nested` (guide: [nested.md](nested.md);
   by hand, outside `cargo test`): a winit instance inside your own Wayland
   session, driven over IPC; the quick visual and behavioural check before the
@@ -53,14 +194,34 @@ under plain `cargo test` — no display, GPU, or root — and CI runs exactly th
 
 ## Rules
 
-**Config options end in the reference, and the generated doc is committed.**
+**Config options end in the reference, and the settings in the docs are generated.**
 `config.reference.toml` is the single source of truth for every option
 (grammar: [reference-config-format.md](reference-config-format.md)). Adding or
-changing an option means documenting it there, regenerating with
-`UPDATE_CONFIG_DOCS=1 cargo test docs_config_md_is_up_to_date`, and committing
-both files. Never hand-edit `docs/config.md`. Tests gate the loop: reference
-examples must parse warning-free, reference defaults must equal code defaults,
-and the generated doc must be current.
+changing an option means documenting it there, putting it on a page of `docs/`,
+regenerating with `UPDATE_CONFIG_DOCS=1 cargo test --test config_docs_test`, and
+committing the reference and the pages. A page shows the settings of one section between
+`<!-- settings: input.trackpad -->` and `<!-- /settings -->`, each marker alone on its
+line with no space after it; the names are the section, `<section>.<key>` or a part of
+the section's text, such as `<section>.text`. `docs/config.md` lists every setting in a
+block `<!-- settings: all -->`.
+Never hand-edit between markers. Tests gate the loop: reference examples must
+parse warning-free, reference defaults must equal code defaults, every setting,
+field and section text must be on exactly one page (the failure names what is on
+no page or on two, and any misspelled or unbalanced marker), and the blocks must
+be current (the failure lists the stale pages and the command). A page can tell a
+section text in its own words instead: it is then in `RETOLD` with a checksum, and a
+change of the text fails until someone has read that page again and entered the new
+number. Names in backticks on the pages must exist in the reference, in these forms:
+`[section]`, `section.key`, `[section] key` (also with ` = value`), `key = value`,
+names with an underscore and names with a hyphen (an action, a mouse action, a
+trigger or a program); one-word names such as `gap` are not checked
+(`names_in_backticks_exist`). The same goes for the hand-written pages:
+every `toml` example in the README and `docs/` outside the blocks must parse
+warning-free, every relative link and anchor must lead somewhere, also from the old
+addresses in `dev/site/redirects.json` and from `website/` (`tests/docs_links_test.rs`),
+`dev/site/src/SUMMARY.md` must list every page, `## All pages` in `docs/README.md` must be
+the same list, and each page starts with its heading and
+a `<!-- description: One sentence. -->` line for search engines.
 
 **Never touch `Space` window APIs — go through the stage.** `clippy.toml`
 rejects every `Space` element read and write via `disallowed-methods`; the
@@ -81,17 +242,18 @@ pinning the bug forever.
 `cargo test` lane stays hermetic and deterministic; anything that steps
 outside it carries `#[ignore = "reason"]` and runs via
 `cargo test -- --include-ignored` (or `-- --ignored` for just those). CI runs
-the full include-ignored lane. Three exist today: the soak/leak scenario
+the full include-ignored lane. Three kinds exist today: the soak/leak scenario
 (`src/tests/soak.rs`) churns hundreds of windows and asserts counters, file
 descriptors, and RSS all plateau — the fd/RSS assertions are process-wide, so
 prefer running it alone (`cargo test --bin driftwm soak -- --ignored`) when
 debugging a failure; the real-client scenario
 (`src/tests/real_clients.rs`) spawns an actual `foot`/`weston-terminal`
 against a private wayland + IPC socket and drives it over the wire,
-self-skipping when neither is on `PATH`; and the pixel scenarios
-(`src/tests/render_pixels.rs`) give the fixture a real GLES renderer on Mesa's
-surfaceless EGL platform (`src/tests/gl.rs`) and assert on the bytes the chrome
-shaders produce, self-skipping where there is no EGL/GLES. smithay keeps
+self-skipping when neither is on `PATH`; and the GL scenarios
+(`src/tests/render_pixels.rs`, the other `*_pixels.rs`, and more) give the
+fixture a real GLES renderer on Mesa's surfaceless EGL platform
+(`src/tests/gl.rs`) and assert on what it draws, self-skipping where there is
+no EGL/GLES. A fourth ignored test, `pull_cost_bench`, only prints timings. smithay keeps
 surfaceless displays in a process-global set and terminates one when its last
 handle drops, so those scenarios take `gl::lock()` as their first statement and
 run one at a time whatever the harness's thread count — a new GL scenario must

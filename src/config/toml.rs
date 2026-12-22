@@ -549,10 +549,19 @@ pub fn config_path() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("DRIFTWM_CONFIG") {
         return expand_config_path(p);
     }
-    let config_dir = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        format!("{home}/.config")
-    });
+    config_path_in(
+        std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+    )
+}
+
+/// [`config_path`] without the overrides, from the values of `XDG_CONFIG_HOME` and `HOME`.
+/// An `XDG_CONFIG_HOME` that is not an absolute path (empty included) counts as unset.
+pub fn config_path_in(xdg_config_home: Option<&str>, home: Option<&str>) -> std::path::PathBuf {
+    let config_dir = match xdg_config_home.filter(|dir| std::path::Path::new(dir).is_absolute()) {
+        Some(dir) => dir.to_string(),
+        None => format!("{}/.config", home.unwrap_or(".")),
+    };
     std::path::PathBuf::from(config_dir).join("driftwm/config.toml")
 }
 

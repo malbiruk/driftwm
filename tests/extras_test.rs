@@ -1,6 +1,7 @@
 //! `extras/config.toml` and `extras/install.sh`, run the way a user runs them.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -21,11 +22,21 @@ fn scratch(name: &str) -> PathBuf {
 /// Runs `install.sh` from `extras` with `home` as HOME and every XDG folder
 /// inside it, stdin closed. Returns whether it succeeded, and what it printed.
 fn install(extras: &Path, home: &Path, flag: &str) -> (bool, String) {
+    install_with_config_home(extras, home, flag, home.join(".config").as_os_str())
+}
+
+/// Like `install`, with `XDG_CONFIG_HOME` set to `config_home` as given.
+fn install_with_config_home(
+    extras: &Path,
+    home: &Path,
+    flag: &str,
+    config_home: &OsStr,
+) -> (bool, String) {
     let out = Command::new("sh")
         .arg(extras.join("install.sh"))
         .arg(flag)
         .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CONFIG_HOME", config_home)
         .env("XDG_STATE_HOME", home.join(".local/state"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_DATA_HOME", home.join(".local/share"))
@@ -200,6 +211,27 @@ fn a_new_version_updates_untouched_files_and_leaves_edited_ones() {
         !driftwm.join("config.toml.new").exists(),
         "the .new came back:\n{log}"
     );
+}
+
+/// The script runs from a copy of `extras`, so a relative folder that was
+/// wrongly honoured lands in the scratch folder and never in the repo.
+#[test]
+fn a_relative_config_home_is_ignored() {
+    let root = scratch("relative config home");
+    let extras = root.join("extras copy");
+    let home = root.join("home");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(EXTRAS)
+        .arg(&extras)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+
+    let (ok, log) = install_with_config_home(&extras, &home, "--no-island", OsStr::new("rel"));
+    assert!(ok, "{log}");
+    let installed = home.join(".config/driftwm/config.toml");
+    assert!(installed.is_file(), "no {}:\n{log}", installed.display());
 }
 
 #[test]

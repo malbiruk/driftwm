@@ -107,13 +107,13 @@ fn launch(f: &mut Fixture) -> Launch {
     }
 }
 
-fn frame(f: &mut Fixture, window: &Window) -> SnapRect {
+pub(super) fn frame(f: &mut Fixture, window: &Window) -> SnapRect {
     f.state()
         .visual_frame_rect(&StageWindow::Client(window.clone()))
         .expect("on the canvas")
 }
 
-fn center(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
+pub(super) fn center(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
     let r = frame(f, window);
     Point::from(((r.x_low + r.x_high) / 2.0, (r.y_low + r.y_high) / 2.0))
 }

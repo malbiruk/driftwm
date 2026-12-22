@@ -71,7 +71,7 @@ fn unlocked(toml: &str) -> Locked {
 }
 
 /// The `(key, state)` pairs the client received since the last call.
-fn keys(f: &mut Fixture, id: ClientId) -> Vec<(u32, u32)> {
+pub(super) fn keys(f: &mut Fixture, id: ClientId) -> Vec<(u32, u32)> {
     f.roundtrip(id);
     f.client(id)
         .drain_keyboard_events()

@@ -57,11 +57,13 @@ external monitor keeps the asynchronous pipeline.
 
 - `DriftWm::udev_devices: HashMap<DrmNode, UdevDevice>` — one entry per KMS
   (primary) node. `UdevDevice` is an `Rc<RefCell<DeviceData>>` so the render
-  loop, VBlank handlers, and the gamma/DPMS protocol handlers can each hold a
-  handle.
-- `DeviceData` owns the `DrmDevice`, `GbmDevice`, connector scanner, and the
-  per-CRTC `SurfaceData` map. It records both its `kms_node` and its
-  `render_node` — distinct on split-DRM systems, where a display-only KMS
+  loop, VBlank handlers, and the gamma, screencopy and output-management
+  protocol handlers can each hold a handle.
+- `DeviceData` owns the `DrmDevice`, connector scanner, and the per-CRTC
+  `SurfaceData` map, and records its `kms_node`. The `GbmDevice` and the
+  `render_node` are in its `gfx: Option<DeviceGfx>`, always there on the
+  primary GPU and on a secondary only while an output is attached. The two
+  nodes are distinct on split-DRM systems, where a display-only KMS
   device routes rendering through another GPU's render node. Several KMS
   devices may share one render node; the GPU manager entry is only released
   with the last of them.

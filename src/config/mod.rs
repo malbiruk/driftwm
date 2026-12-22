@@ -13,7 +13,7 @@ pub use parse::{
     parse_mouse_binding, parse_tap_combo, parse_touch_config_entry, parse_touch_trigger,
 };
 pub use system_keyboard::{LOCALE1_PROPERTIES, SystemKeyboard, parse_locale1_json};
-pub use toml::{config_path, set_config_path};
+pub use toml::{config_path, config_path_in, set_config_path};
 pub use types::*;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -39,7 +39,7 @@ use toml::{ConfigFile, PassListFile, expand_tilde};
 
 /// Env vars the compositor sets as toolkit fallbacks.
 /// `[env]` config entries take precedence over these.
-const TOOLKIT_DEFAULTS: &[(&str, &str)] = &[
+pub const TOOLKIT_DEFAULTS: &[(&str, &str)] = &[
     ("MOZ_ENABLE_WAYLAND", "1"),
     ("QT_QPA_PLATFORM", "wayland;xcb"),
     ("SDL_VIDEODRIVER", "wayland,x11"),

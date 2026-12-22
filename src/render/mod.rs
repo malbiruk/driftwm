@@ -26,6 +26,8 @@ mod window;
 pub use background::{
     BackgroundElement, init_background, prepare_background_frame, update_background_element,
 };
+#[cfg(test)]
+pub(crate) use background::{SHADER_COMPILE_ERROR, references_uniform};
 pub(crate) use blur::compile_blur_shaders;
 pub use blur::{BlurCache, BlurScratchPool, SharedBlur};
 pub(crate) use bridge::CROSS_GPU_FRAME;
@@ -52,13 +54,19 @@ pub use lifecycle::{
 pub use renderer::{AsGlesRenderer, DriftRenderer};
 pub use screenshot::capture_region_to_png;
 #[cfg(test)]
-pub(crate) use screenshot::{PngStream, render_bands, render_region};
+pub(crate) use screenshot::{MAX_DIM, MAX_TILE, PngStream, render_bands, render_region};
 pub use shader_chunks::ShaderChunkCache;
+#[cfg(test)]
+pub(crate) use shaders::{BG_TEX_UNIFORMS, BG_UNIFORMS};
 pub use shaders::{
     BorderPhysKey, FillCacheEntry, ShadowPhysKey, compile_border_shader,
     compile_corner_clip_shader, compile_fill_shader, compile_shadow_shader,
 };
+#[cfg(test)]
+pub(crate) use suspended::launching_label;
 pub use tile_chunks::BgChunkCache;
+#[cfg(test)]
+pub(crate) use tile_chunks_tiff::MAX_WHOLE_LOD_DIM;
 
 #[cfg(test)]
 pub(crate) use capture::render_elements_to_rgba;

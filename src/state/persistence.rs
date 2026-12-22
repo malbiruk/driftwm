@@ -29,7 +29,7 @@ use serde::Serialize;
 use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use driftwm::window_ext::WindowExt;
 
@@ -38,6 +38,12 @@ use crate::ipc::protocol::{
 };
 
 use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state};
+
+/// The file the state is written to, in the state folder.
+pub(crate) const STATE_FILE_NAME: &str = "state";
+
+/// The write is a temporary file and a rename, the costly part of a frame.
+pub(crate) const STATE_FILE_WRITE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Change-detection baseline for the state file, and when the throttle last
 /// let a write through.
@@ -432,12 +438,11 @@ impl DriftWm {
     pub fn write_state_file_if_dirty(&mut self) {
         // Subscribers get an event per rendered frame while something changes —
         // a client animating from snapshots (a minimap) can't work from the
-        // file's ~10 Hz. Only the file write itself stays on the 100ms
-        // throttle: the tmp-write + rename is the expensive part here. With no
-        // subscribers, keep the old cheap sub-throttle early-out before the
-        // allocating window_inventory() + with_states locks.
-        let throttle_elapsed =
-            self.state_file.last_write.elapsed() >= std::time::Duration::from_millis(100);
+        // file's rate. Only the file write stays on the
+        // `STATE_FILE_WRITE_INTERVAL` throttle. With no subscribers, keep the
+        // cheap early-out before the allocating window_inventory() +
+        // with_states locks.
+        let throttle_elapsed = self.state_file.last_write.elapsed() >= STATE_FILE_WRITE_INTERVAL;
         if !throttle_elapsed && self.ipc_subscribers.is_empty() {
             return;
         }
@@ -664,7 +669,7 @@ impl DriftWm {
                 std::fs::create_dir_all(dir).is_ok()
                     && driftwm::session::write_private(
                         &state_tmp_path(dir),
-                        &dir.join("state"),
+                        &dir.join(STATE_FILE_NAME),
                         content.as_bytes(),
                         false,
                     )
@@ -740,7 +745,7 @@ pub fn state_file_dir_for(
 /// Per process, so two sessions of one user never rename each other's
 /// half-written file into place.
 fn state_tmp_path(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join(format!("state.{}.tmp", std::process::id()))
+    dir.join(format!("{STATE_FILE_NAME}.{}.tmp", std::process::id()))
 }
 
 fn state_file_dir() -> Option<std::path::PathBuf> {
@@ -753,7 +758,7 @@ impl DriftWm {
     /// Remove the state file on compositor exit.
     pub fn remove_state_file(&self) {
         if let Some(dir) = &self.state_file.dir {
-            let _ = std::fs::remove_file(dir.join("state"));
+            let _ = std::fs::remove_file(dir.join(STATE_FILE_NAME));
             let _ = std::fs::remove_file(state_tmp_path(dir));
         }
     }
@@ -766,7 +771,7 @@ pub fn read_all_per_output_state() -> HashMap<String, (CameraSeed, f64)> {
     let Some(dir) = state_file_dir() else {
         return HashMap::new();
     };
-    let Ok(content) = std::fs::read_to_string(dir.join("state")) else {
+    let Ok(content) = std::fs::read_to_string(dir.join(STATE_FILE_NAME)) else {
         return HashMap::new();
     };
     parse_per_output_state(&content)

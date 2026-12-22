@@ -24,7 +24,7 @@ use super::renderer::DriftRenderer;
 /// zeros where nothing moves or nothing reads the rect: GL keeps uniform values
 /// per program, and every output's element and the canvas capture share one, so
 /// an element without them would draw whatever another pushed last.
-pub(super) const BG_UNIFORMS: &[UniformName<'static>] = &[
+pub(crate) const BG_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_camera"),
         type_: UniformType::_2f,
@@ -858,7 +858,7 @@ pub(super) fn compile_wallpaper_bg_shader(renderer: &mut GlesRenderer) -> Option
 /// texture shaders get neither smithay's built-in `size` nor `textureSize()`
 /// (GLSL ES 1.0), so a shader needs both passed in to map `v_coords` → canvas
 /// → texel UV. `tex`/`alpha` are provided by the texture-shader path itself.
-pub(super) const BG_TEX_UNIFORMS: &[UniformName<'static>] = &[
+pub(crate) const BG_TEX_UNIFORMS: &[UniformName<'static>] = &[
     UniformName {
         name: Cow::Borrowed("u_camera"),
         type_: UniformType::_2f,

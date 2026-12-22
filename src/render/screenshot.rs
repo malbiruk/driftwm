@@ -25,11 +25,11 @@ use super::{OutputRenderElements, compose_capture_elements};
 /// Largest single offscreen tile dimension. Every real GPU supports ≥4096;
 /// staying at/under it avoids querying `GL_MAX_TEXTURE_SIZE` while still tiling
 /// arbitrarily large captures.
-const MAX_TILE: i32 = 4096;
+pub(crate) const MAX_TILE: i32 = 4096;
 
 /// Hard ceiling per side on a capture, whose render holds the event loop until
 /// it is done.
-const MAX_DIM: i32 = 16384;
+pub(crate) const MAX_DIM: i32 = 16384;
 
 /// Most bytes of finished rows in one band, so a capture's memory stays flat
 /// whatever its size: 1024 rows at [`MAX_DIM`] wide.

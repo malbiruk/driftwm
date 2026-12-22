@@ -6,26 +6,37 @@ One-command local build / preview:
     dev/scripts/build-docs-site            # build to target/docs-site/book
     dev/scripts/build-docs-site --serve    # build + live preview at http://localhost:3000
 
-The site is assembled from the repo's user-facing docs — README.md becomes the
-landing page and every page under docs/ is carried over. dev/docs/ (internal
-notes) is deliberately excluded. docs/config.md and docs/cli.md are generated and
-CI-gated elsewhere; the site just consumes them.
+The site is every page under docs/, with docs/README.md as its first page.
+dev/docs/ (internal notes) is deliberately excluded. The settings in the pages and
+docs/cli.md are generated and CI-gated elsewhere; the site just consumes them.
 
-Only book.toml and src/SUMMARY.md (under dev/site/) are tracked. This script
-stages a full mdBook source tree under target/docs-site/ — never tracked — and
-runs `mdbook build` against it.
+dev/site/ holds the menu (src/SUMMARY.md), the styles and the header; the fonts, the
+logo and the icon are the website's (website/). This script stages a full mdBook source tree
+under target/docs-site/ (never tracked) and runs `mdbook build` against it. The book is
+served at the root of DOCS_URL; its header links to the website.
 
 Transforms applied while staging (mdBook passes inline HTML through):
 
-  - README bare github user-attachments video URLs (one per line) become
+  - Every setting in a generated block gets a box of its own for the styles.
+  - Every page ends with links to the page before and after it in the menu.
+  - The list of all pages in docs/README.md is for GitHub, which has no menu, and is
+    left out.
+  - Bare github user-attachments video URLs (one per line) become
     <video controls src="…"> so they play in the browser instead of linking out.
-  - Markdown links into docs/… collapse to same-directory site links.
+  - A link to a video of the website, alone on its line, becomes a player with the .webm,
+    the .mp4 and the -poster.webp of that name. GitHub shows the link: it empties a
+    <video> tag whose files are elsewhere.
   - Repo-relative links with no site page (config.reference.toml, CONTRIBUTING.md,
     extras/…, dev/…, LICENSE, …) become absolute GitHub blob URLs.
   - <img src="assets/…"> images referenced by the pages are copied alongside them.
+  - The title for search engines is the heading of the page, which says more than its
+    name in the menu. Its description is the `<!-- description: … -->` line below the
+    heading; mdBook knows only one for the whole book, so it is put in after the build,
+    with the address of the page on the website.
 """
 
 import argparse
+import html
 import re
 import shutil
 import subprocess
@@ -35,30 +46,34 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE_DIR = REPO_ROOT / "dev" / "site"
 DOCS_DIR = REPO_ROOT / "docs"
-README = REPO_ROOT / "README.md"
+SUMMARY = SITE_DIR / "src" / "SUMMARY.md"
 STAGE = REPO_ROOT / "target" / "docs-site"
 
 BLOB_BASE = "https://github.com/malbiruk/driftwm/blob/main/"
+DOCS_URL = "https://docs.driftwm.dev/"
 
 # Pages that exist as their own site page: links to these stay same-directory.
-SITE_PAGES = {
-    "index.md",
-    "config.md",
-    "window-rules.md",
-    "session.md",
-    "ipc.md",
-    "cli.md",
-    "shaders.md",
-    "gigapixel-wallpapers.md",
-}
+SITE_PAGES = {page.name for page in DOCS_DIR.glob("*.md")} - {"README.md"}
 
 MD_LINK = re.compile(r"\]\(([^)]+)\)")
 VIDEO_LINE = re.compile(
     r"^https://github\.com/user-attachments/assets/[0-9a-fA-F-]+$"
 )
+WEBSITE_VIDEO_LINE = re.compile(
+    r"^\[([^\]]+)\]\((https://driftwm\.dev/video/[\w-]+)\.webm\)$"
+)
 # Local asset references only — src="assets/…" or ](assets/…), never the
 # assets/<uuid> tail of a github user-attachments URL.
 ASSET_REF = re.compile(r"""(?:src=["']|\]\()(assets/[^\s"')]+)""")
+
+# The generated blocks (see dev/docs/reference-config-format.md): one exact form,
+# alone on its line, from column 0.
+SETTINGS_BLOCK = re.compile(
+    r"^<!-- settings: [^\n]*[^\n ] -->\n(.*?)^<!-- /settings -->$",
+    re.MULTILINE | re.DOTALL,
+)
+PAGE_HEAD = re.compile(r"# (.+)\n\n<!-- description: (.+) -->\n")
+MENU_ENTRY = re.compile(r"^\s*[-*] \[([^\]]+)\]\(([^)]*)\)$")
 
 
 def rewrite_target(target: str) -> str:
@@ -76,11 +91,8 @@ def rewrite_target(target: str) -> str:
     else:
         path, anchor = url, ""
 
-    if path.startswith("docs/"):
-        rel = path[len("docs/") :]
-        if rel in SITE_PAGES:
-            return f"{rel}{anchor}{title}"
-        return f"{BLOB_BASE}{path}{anchor}{title}"
+    if path == "README.md":
+        return f"index.md{anchor}{title}"
 
     if path.startswith("../"):
         while path.startswith("../"):
@@ -97,30 +109,145 @@ def rewrite_links(text: str) -> str:
     return MD_LINK.sub(lambda m: f"]({rewrite_target(m.group(1))})", text)
 
 
-def transform_readme(text: str) -> str:
-    """README → landing page: turn bare video URLs into <video>, rewrite links."""
+def box_settings(block: re.Match) -> str:
+    """Each setting or field of a block in a box: name and default in one part,
+    the description in the other. The text of the section stays above the boxes."""
+    head, *settings = re.split(r"^(?=### `)", block[1], flags=re.MULTILINE)
+    if not settings:
+        return head
+    boxes = []
+    for setting in settings:
+        heading, rest = setting.split("\n", 1)
+        default, text = "", rest.strip()
+        if text.startswith("Default: "):
+            default, _, text = text.partition("\n")
+        boxes.append(
+            f'<div class="setting">\n\n{heading}\n\n{default}\n\n<div>\n\n{text.strip()}\n\n</div>\n</div>\n'
+        )
+    return f'{head}\n<div class="settings">\n\n{"".join(boxes)}\n</div>'
+
+
+def read_menu() -> list[tuple[str, str]]:
+    """The titles and files of the menu; a `[Title]()` draft names no page."""
+    menu = []
+    for number, line in enumerate(SUMMARY.read_text().splitlines(), 1):
+        if not line.lstrip().startswith(("- ", "* ")):
+            continue
+        entry = MENU_ENTRY.match(line)
+        if entry is None:
+            sys.exit(f"{SUMMARY}:{number}: cannot read {line!r}")
+        if entry[2]:
+            menu.append((entry[1], entry[2]))
+    return menu
+
+
+def pager(page: str, menu: list[tuple[str, str]]) -> str:
+    here = next((i for i, (_, file) in enumerate(menu) if file == page), None)
+    if here is None:
+        sys.exit(f"{page} is not in {SUMMARY}")
+    links = []
+    for label, i in (("Previous", here - 1), ("Next", here + 1)):
+        if 0 <= i < len(menu):
+            title, file = menu[i]
+            href = file.removesuffix(".md") + ".html"
+            links.append(f'<a href="{href}"><small>{label}</small>{title}</a>')
+        elif label == "Previous":
+            links.append("<span></span>")
+    return f'\n<nav class="pager" aria-label="Next page">{"".join(links)}</nav>\n'
+
+
+def transform_page(text: str) -> str:
+    """Repo markdown → site page: turn video lines into <video>, rewrite links."""
     out = []
     for line in text.splitlines():
         if VIDEO_LINE.match(line.strip()):
             url = line.strip()
             out.append(f'<video controls src="{url}"></video>')
+        elif video := WEBSITE_VIDEO_LINE.match(line.strip()):
+            label, url = video.groups()
+            out.append(
+                f'<video controls playsinline preload="none" poster="{url}-poster.webp" aria-label="{label}">'
+                f'<source src="{url}.webm" type="video/webm"><source src="{url}.mp4" type="video/mp4"></video>'
+            )
         else:
             out.append(line)
-    return rewrite_links("\n".join(out) + "\n")
+    return rewrite_links(SETTINGS_BLOCK.sub(box_settings, "\n".join(out) + "\n"))
+
+
+def read_descriptions() -> dict[str, str]:
+    """The description of every page by the name of its HTML file."""
+    descriptions: dict[str, str] = {}
+    for page in sorted(DOCS_DIR.glob("*.md")):
+        head = PAGE_HEAD.match(page.read_text())
+        if head is None:
+            sys.exit(f"{page} has no `<!-- description: … -->` line below its heading")
+        if head[2] in descriptions.values():
+            sys.exit(f"{page} has the description of another page")
+        descriptions[site_name(page).replace(".md", ".html")] = head[2]
+    return descriptions
+
+
+def describe_pages(descriptions: dict[str, str]) -> None:
+    """Puts what search engines read into the built pages."""
+    book_description = re.compile(r'<meta name="description" content="[^"]*">')
+    for name, description in descriptions.items():
+        address = DOCS_URL + name.removeprefix("index.html")
+        replace_once(
+            STAGE / "book" / name,
+            book_description,
+            f'<meta name="description" content="{html.escape(description)}">\n'
+            f'        <link rel="canonical" href="{address}">',
+        )
+    replace_once(
+        STAGE / "book" / "404.html", book_description, '<meta name="robots" content="noindex">'
+    )
+
+
+def replace_once(page: Path, pattern: re.Pattern, new: str) -> None:
+    text, count = pattern.subn(lambda _: new, page.read_text())
+    if count != 1:
+        sys.exit(f"{page}: {count} matches of {pattern.pattern}, expected one")
+    page.write_text(text)
+
+
+def without_page_list(text: str) -> str:
+    start, heading, pages = text.partition("\n## All pages\n")
+    if not heading or "\n#" in pages:
+        sys.exit("docs/README.md must end with the section `## All pages`")
+    return start
+
+
+def site_name(page: Path) -> str:
+    return "index.md" if page.name == "README.md" else page.name
 
 
 def copy_referenced_assets(pages_text: str, src_dir: Path) -> None:
-    for ref in sorted({m.group(1) for m in ASSET_REF.finditer(pages_text)}):
-        source = REPO_ROOT / ref
-        if not source.is_file():
-            print(f"  warning: referenced asset missing: {ref}", file=sys.stderr)
-            continue
+    refs = sorted({m.group(1) for m in ASSET_REF.finditer(pages_text)})
+    if missing := [ref for ref in refs if not (REPO_ROOT / ref).is_file()]:
+        sys.exit("images in docs/ that don't exist:\n  " + "\n  ".join(missing))
+    for ref in refs:
         dest = src_dir / ref
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
+        shutil.copy2(REPO_ROOT / ref, dest)
 
 
-def stage() -> Path:
+def copy_website_files(website: Path, src_dir: Path) -> None:
+    to_pages = src_dir / "website"
+    for pattern, to in (
+        ("fonts/*.woff2", to_pages),
+        ("logo.svg", to_pages),
+        ("favicon.png", STAGE / "theme"),
+    ):
+        files = sorted(website.glob(pattern))
+        if not files:
+            sys.exit(f"{website / pattern} not found; --website says where the website is")
+        for source in files:
+            dest = to / source.relative_to(website)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+
+
+def stage(website: Path) -> Path:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     src_dir = STAGE / "src"
@@ -128,17 +255,24 @@ def stage() -> Path:
 
     shutil.copy2(SITE_DIR / "book.toml", STAGE / "book.toml")
     shutil.copy2(SITE_DIR / "custom.css", STAGE / "custom.css")
-    shutil.copy2(SITE_DIR / "src" / "SUMMARY.md", src_dir / "SUMMARY.md")
+    shutil.copytree(SITE_DIR / "theme", STAGE / "theme")
+    shutil.copy2(SUMMARY, src_dir / "SUMMARY.md")
+    copy_website_files(website, src_dir)
 
+    menu = read_menu()
     all_text = []
 
-    index = transform_readme(README.read_text())
-    (src_dir / "index.md").write_text(index)
-    all_text.append(index)
-
     for page in sorted(DOCS_DIR.glob("*.md")):
-        content = rewrite_links(page.read_text())
-        (src_dir / page.name).write_text(content)
+        name = site_name(page)
+        text = page.read_text()
+        if name == "index.md":
+            text = without_page_list(text)
+        title = text.partition("\n")[0].removeprefix("# ")
+        content = f"{{{{#title {title} - driftwm docs}}}}\n\n{transform_page(text)}"
+        content += pager(name, menu)
+        if name == "index.md":
+            content = f'<img class="logo" src="website/logo.svg" width="429" height="182" alt="driftwm">\n\n{content}'
+        (src_dir / name).write_text(content)
         all_text.append(content)
 
     copy_referenced_assets("\n".join(all_text), src_dir)
@@ -151,6 +285,12 @@ def main() -> int:
         "--serve",
         action="store_true",
         help="serve with live preview instead of a one-shot build",
+    )
+    parser.add_argument(
+        "--website",
+        type=Path,
+        default=REPO_ROOT / "website",
+        help="the website's folder, for its fonts, logo and icon (default: website/)",
     )
     args = parser.parse_args()
 
@@ -165,11 +305,15 @@ def main() -> int:
         )
         return 1
 
-    root = stage()
+    descriptions = read_descriptions()
+    root = stage(args.website)
     cmd = [mdbook, "serve" if args.serve else "build", str(root)]
     print(f"Staged site at {root}")
     print(f"Running: {' '.join(cmd)}")
-    return subprocess.call(cmd)
+    code = subprocess.call(cmd)
+    if code == 0 and not args.serve:
+        describe_pages(descriptions)
+    return code
 
 
 if __name__ == "__main__":

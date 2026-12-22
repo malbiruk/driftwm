@@ -114,10 +114,24 @@ impl SessionEnvelope {
 /// `$XDG_STATE_HOME/driftwm/session.json`, falling back to
 /// `$HOME/.local/state/driftwm/session.json`. `None` when neither is set.
 pub fn default_session_path() -> Option<PathBuf> {
-    let state_home = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
+    default_session_path_in(
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .as_deref(),
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    )
+}
+
+/// [`default_session_path`] from the values of `XDG_STATE_HOME` and `HOME`. A
+/// relative `XDG_STATE_HOME` is ignored.
+pub fn default_session_path_in(
+    xdg_state_home: Option<&std::path::Path>,
+    home: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    let state_home = xdg_state_home
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".local/state")))?;
     Some(state_home.join("driftwm").join("session.json"))
 }
 

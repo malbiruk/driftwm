@@ -28,7 +28,10 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-config=${XDG_CONFIG_HOME:-$HOME/.config}
+case ${XDG_CONFIG_HOME:-} in
+    /*) config=$XDG_CONFIG_HOME ;;
+    *) config=$HOME/.config ;;
+esac
 state=${XDG_STATE_HOME:-$HOME/.local/state}/driftwm-extras
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/driftwm-extras
 stamp=$(date +%Y%m%d-%H%M%S)

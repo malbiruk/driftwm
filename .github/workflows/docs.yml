@@ -1,4 +1,4 @@
-name: Deploy docs site
+name: Deploy website
 
 on:
   release:
@@ -7,22 +7,17 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: cloudflare-pages
   cancel-in-progress: false
 
 env:
   MDBOOK_VERSION: v0.5.4
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
 
@@ -37,15 +32,97 @@ jobs:
             cargo install --locked --version "${MDBOOK_VERSION#v}" mdbook
           fi
 
-      - name: Build docs site
-        run: dev/scripts/build-docs-site
+      # The film is too large for the repo, so it is attached to a release.
+      - name: Fetch the film
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select((.draft | not) and any(.assets[]; .name == "driftwm.webm")) | "\(.published_at) \(.tag_name)"' \
+            | sort | tail -n 1 | cut -d ' ' -f 2)
+          if [ -n "$tag" ]; then
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -D website/video -p driftwm.webm -p driftwm.mp4
+          fi
+          if [ ! -s website/video/driftwm.webm ] || [ ! -s website/video/driftwm.mp4 ]; then
+            echo "No film: attach driftwm.webm and driftwm.mp4 to a published release" >&2
+            exit 1
+          fi
+
+      - name: Build the sites
+        run: dev/scripts/build-site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: target/site
+
+  cloudflare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+
+      # A release runs on a tag, where git has no branch name, and wrangler would send a
+      # preview. A deployment is production when its branch is the project's production branch.
+      - name: Read the production branches
+        id: branch
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          read_branch() {
+            curl -sSf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$1" \
+              | jq -er .result.production_branch
+          }
+          website=$(read_branch driftwm)
+          docs=$(read_branch driftwm-docs)
+          if [ -z "$website" ] || [ -z "$docs" ]; then
+            echo "A project has no production branch" >&2
+            exit 1
+          fi
+          echo "website=$website" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy website
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site/website --project-name=driftwm --branch=${{ steps.branch.outputs.website }}
+
+      - name: Deploy docs
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site/docs --project-name=driftwm-docs --branch=${{ steps.branch.outputs.docs }}
+
+  # After Cloudflare, so the old address sends nobody to a site that is not up.
+  old-address:
+    needs: [build, cloudflare]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: target/docs-site/book
-          # mdBook emits a .nojekyll; the action drops dotfiles by default.
-          include-hidden-files: true
+          path: site/old-address
 
       - name: Deploy to GitHub Pages
         id: deploy

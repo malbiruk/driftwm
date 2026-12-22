@@ -18,7 +18,7 @@ const SHARP_HELD_DELAY: Duration = Duration::from_secs(1);
 /// The zoom up to which a rest makes apps draw denser. Past it the picture is
 /// stretched, or not yet where the scale rounds up to a whole number (a 1.25
 /// output at 2.0 is told 3, sharp up to 2.4).
-const SHARP_ZOOM_CAP: f64 = 2.0;
+pub const SHARP_ZOOM_CAP: f64 = 2.0;
 
 /// The texture side assumed until a backend reports its GPU's.
 pub const DEFAULT_TEXTURE_LIMIT: i32 = 8192;

@@ -10,6 +10,9 @@ use crate::layout::snap::SnapRect;
 
 /// Hard floor for zoom — prevents division by zero / absurd values.
 pub const MIN_ZOOM_FLOOR: f64 = 0.001;
+
+/// Factor on the fit zoom that sets the zoom-out floor, for breathing room.
+pub const ZOOM_OUT_BEYOND_FIT: f64 = 0.5;
 /// One canvas px is one logical screen px (100%).
 pub const NATIVE_ZOOM: f64 = 1.0;
 /// The largest `[zoom] max` accepted: a magnifier's range. Rendering stays
@@ -796,9 +799,8 @@ pub fn dynamic_min_zoom(
 ) -> f64 {
     let bbox = all_windows_bbox(windows)
         .unwrap_or_else(|| Rectangle::new((-2.0, -2.0).into(), (5.0, 5.0).into()));
-    // Allow zooming out to 50% beyond the fit zoom for breathing room
     let fit = zoom_to_fit(bbox, viewport_size, padding);
-    (fit * 0.5).max(MIN_ZOOM_FLOOR)
+    (fit * ZOOM_OUT_BEYOND_FIT).max(MIN_ZOOM_FLOOR)
 }
 
 /// Camera position that keeps `anchor_canvas` at `anchor_screen` after a zoom change.
@@ -1213,7 +1215,7 @@ fn speed_dependent_drift(drift: f64, speed: f64) -> f64 {
 /// between two events, so a pan doesn't read as stopping between them. Fixed
 /// rather than a number of refreshes because the reading lags a changing speed
 /// by about half the window, and one flight should read the same on every panel.
-const VIEW_VELOCITY_WINDOW: Duration = Duration::from_millis(50);
+pub const VIEW_VELOCITY_WINDOW: Duration = Duration::from_millis(50);
 
 /// How fast an output's view moves, from that output's composed frames: camera
 /// in canvas px/s, zoom in zoom units/s. Averaged over [`VIEW_VELOCITY_WINDOW`]

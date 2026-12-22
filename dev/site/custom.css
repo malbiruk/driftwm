@@ -1,88 +1,423 @@
-/* Monochrome overrides for the two auto-selected themes: `light` (default)
- * and `coal` (dark preference). Only theme variables change — highlight.js
- * palettes are untouched, so code blocks keep full syntax colors. Loaded
- * after variables.css, so equal-specificity overrides win by order. */
+/* The look of the website (website/style.css), light and dark. mdBook's page
+ * stays as it is: only its variables, its header and its tables are restyled,
+ * so an mdBook update has no copied template to fall behind. */
+
+@font-face {
+    font-family: "Courier Prime";
+    src: url("website/fonts/courier-prime-regular.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Courier Prime";
+    src: url("website/fonts/courier-prime-bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+
+:root {
+    --menu-bar-height: 56px;
+    --sidebar-target-width: 280px;
+    --content-max-width: 780px;
+    --page-padding: 24px;
+    --title-font: "Courier Prime", "Courier New", monospace;
+    --radius: 10px;
+    --radius-small: 6px;
+}
 
 .light,
 html:not(.js) {
+    --bg: #fff;
+    --fg: #1d1420;
+    --muted: #5d5163;
+    --line: #e4dde1;
+    --tint: #f6f2f3;
+    --accent: #9c1f55;
+    --active-item: #f3dfe4;
+
     --sidebar-bg: #fff;
-    --sidebar-active: #000;
-    --links: #000;
-    --inline-code-color: #000;
-    --quote-bg: hsl(0, 0%, 96%);
-    --quote-border: hsl(0, 0%, 88%);
-    --warning-border: #888;
-    --searchresults-li-bg: #eee;
-    --search-mark-bg: #ccc;
-    --sidebar-header-border-color: transparent;
-    --footnote-highlight: #ccc;
+    --sidebar-non-existant: #8b7f90;
+    --scrollbar: #cfc4ca;
+    --search-mark-bg: #f3dfe4;
+    --copy-button-filter: invert(32%) sepia(9%) saturate(900%) hue-rotate(240deg);
     --copy-button-filter-hover: invert(0%);
+    --blockquote-warning-color: #8a5c00;
 }
 
 .coal {
-    --bg: #000;
-    --fg: #f2f2f2;
+    --bg: #1c1c1c;
+    --fg: #efedee;
+    --muted: #a8a4a6;
+    --line: #383637;
+    --tint: #272626;
+    --accent: #f29bbd;
+    --active-item: #4b2e3b;
 
-    --sidebar-bg: #0a0a0a;
-    --sidebar-fg: #f2f2f2;
-    --sidebar-non-existant: #666;
-    --sidebar-active: #fff;
-    --sidebar-spacer: #222;
-
+    --sidebar-bg: #1c1c1c;
+    --sidebar-non-existant: #858183;
     --scrollbar: #555;
-
-    --icons: #888;
-    --icons-hover: #fff;
-
-    --links: #fff;
-
-    --inline-code-color: #f2f2f2;
-
-    --theme-popup-bg: #111;
-    --theme-popup-border: #444;
-    --theme-hover: #1a1a1a;
-
-    --quote-bg: hsl(0, 0%, 8%);
-    --quote-border: hsl(0, 0%, 20%);
-
-    --warning-border: #888;
-
-    --table-border-color: hsl(0, 0%, 15%);
-    --table-header-bg: hsl(0, 0%, 20%);
-    --table-alternate-bg: hsl(0, 0%, 6%);
-
-    --searchbar-border-color: #555;
-    --searchbar-bg: #111;
-    --searchbar-fg: #fff;
-    --searchbar-shadow-color: #333;
-    --searchresults-header-fg: #999;
-    --searchresults-border-color: #555;
-    --searchresults-li-bg: #1a1a1a;
-    --search-mark-bg: #555;
-
-    --color-scheme: dark;
-
-    --copy-button-filter: invert(60%);
+    --search-mark-bg: #6b3d52;
+    --copy-button-filter: invert(68%);
     --copy-button-filter-hover: invert(100%);
-    --sidebar-header-border-color: transparent;
-    --footnote-highlight: #444;
 }
 
-/* mdBook 0.5.4: toc.js builds the themed sidebar inline but never hides the
- * no-JS fallback iframe, whose document is hardcoded class="light" and overlays
- * it (absolute, full-size) — so the sidebar ignores the page theme. Hide the
- * fallback when JS runs; no-JS visitors still get the iframe. */
+.light,
+.coal,
+html:not(.js) {
+    --sidebar-fg: var(--fg);
+    --sidebar-active: var(--fg);
+    --sidebar-spacer: var(--line);
+    --sidebar-header-border-color: var(--line);
+    --icons: var(--muted);
+    --icons-hover: var(--accent);
+    --links: var(--fg);
+    --inline-code-color: var(--fg);
+    --theme-popup-bg: var(--bg);
+    --theme-popup-border: var(--line);
+    --theme-hover: var(--tint);
+    --quote-bg: var(--tint);
+    --quote-border: var(--line);
+    --table-border-color: var(--line);
+    --searchbar-border-color: var(--line);
+    --searchbar-bg: var(--bg);
+    --searchbar-fg: var(--fg);
+    --searchbar-shadow-color: var(--accent);
+    --searchresults-header-fg: var(--muted);
+    --searchresults-border-color: var(--line);
+    --searchresults-li-bg: var(--tint);
+    --footnote-highlight: var(--accent);
+}
+
+/* Header: one bar over the menu and the page. */
+
+.page {
+    margin-block-start: 0;
+}
+#mdbook-menu-bar {
+    position: fixed !important;
+    inset: 0 0 auto 0;
+    height: var(--menu-bar-height);
+    margin: 0;
+    padding: 0 16px;
+    flex-wrap: nowrap;
+    align-items: center;
+    border-block-end-color: var(--line);
+}
+#mdbook-menu-bar .left-buttons {
+    display: contents;
+}
+.menu-title {
+    order: 1;
+    visibility: hidden;
+}
+#mdbook-search-toggle {
+    order: 2;
+}
+#mdbook-theme-toggle {
+    order: 3;
+}
+#mdbook-menu-bar .right-buttons {
+    order: 4;
+    margin: 0;
+}
+.brand {
+    position: fixed;
+    top: 0;
+    left: 58px;
+    z-index: 102;
+    font: 700 1.8rem/57px var(--title-font);
+}
+.brand a {
+    color: var(--fg);
+    text-decoration: none;
+}
+.brand a:hover {
+    color: var(--accent);
+}
+.brand a + a {
+    font-weight: 400;
+    color: var(--muted);
+}
+.sidebar {
+    top: var(--menu-bar-height);
+    border-inline-end: 1px solid var(--line);
+}
+
+/* Of mdBook's five themes only the two styled here are offered. */
+.theme-popup {
+    inset: calc(var(--menu-bar-height) - 6px) 16px auto auto;
+    border-radius: var(--radius-small);
+    font-size: 1.5rem;
+}
+#mdbook-theme-rust,
+#mdbook-theme-navy,
+#mdbook-theme-ayu {
+    display: none;
+}
+#mdbook-theme-coal {
+    font-size: 0;
+}
+#mdbook-theme-coal::after {
+    content: "Dark";
+    font-size: 1.5rem;
+}
+
+.sidebar {
+    font: 1.5rem/1.5 var(--title-font);
+}
+.sidebar .sidebar-scrollbox {
+    padding: 8px 14px 40px;
+}
+.sidebar-resize-indicator {
+    opacity: 0;
+}
+.sidebar-resize-handle:hover .sidebar-resize-indicator {
+    opacity: 1;
+}
+.chapter li.part-title {
+    margin: 24px 0 6px;
+    padding: 0 8px;
+    font-size: 1.6rem;
+    font-weight: 700;
+}
+.chapter li.chapter-item {
+    margin-block-start: 1px;
+}
+.chapter li.chapter-item .chapter-link-wrapper > * {
+    flex: 1;
+    padding: 3px 8px;
+    border-radius: var(--radius-small);
+}
+.chapter li a:hover {
+    color: var(--accent);
+}
+.chapter li a.active {
+    background: var(--active-item);
+}
+/* toc.js draws the menu. Without scripts mdBook shows it in a frame, which it
+ * leaves in place under the drawn one, always in light colors. */
 html.js .sidebar-iframe-outer {
     display: none;
 }
 
-/* Monochrome links need a non-color affordance: bold + underline. `:not(.header)`
- * keeps heading self-anchors looking like headings, not links. */
-.content a:not(.header) {
-    text-decoration: underline;
-    font-weight: bold;
+/* The headings of the open page, below its entry: the first level only. */
+.on-this-page {
+    margin: 4px 0 8px 12px;
+    border-inline-start: 1px solid var(--line);
+    padding-inline-start: 4px;
 }
-.chapter li a.active {
-    text-decoration: underline;
-    font-weight: bold;
+.on-this-page li.header-item ol {
+    display: none;
+}
+.chapter li.header-item {
+    margin-block-end: 0;
+    font-size: 1.4rem;
+}
+.chapter li.header-item .chapter-link-wrapper > a {
+    padding: 2px 8px;
+    color: var(--muted);
+}
+.chapter li.header-item .chapter-link-wrapper > a:hover {
+    color: var(--accent);
+}
+.chapter li.header-item > span > a.current-header,
+.chapter li.header-item:has(ol .current-header) > span > a {
+    color: var(--fg);
+    font-weight: 700;
+}
+
+.content {
+    padding-block: 12px 64px;
+}
+.content main {
+    line-height: 1.6;
+}
+.content :is(p, ol, ul) {
+    line-height: 1.6;
+}
+.content :is(h1, h2, h3, h4) {
+    font-family: var(--title-font);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+}
+.content h1 {
+    font-size: 3.4rem;
+    margin-block: 28px 20px;
+}
+.content h2 {
+    font-size: 2.4rem;
+    margin-block: 52px 14px;
+}
+.content h3 {
+    font-size: 1.9rem;
+    margin-block: 34px 10px;
+}
+.content :target::before {
+    display: none;
+}
+.content a:not(.header) {
+    text-decoration: underline 1px;
+    text-underline-offset: 4px;
+}
+.content a:not(.header):hover {
+    color: var(--accent);
+}
+.logo {
+    display: block;
+    width: 429px;
+    max-width: 100%;
+    height: auto;
+    margin: 48px auto 36px;
+    transform: rotate(-4deg);
+}
+.content :is(video, img:not(.logo)) {
+    border-radius: var(--radius);
+}
+
+:not(pre) > code.hljs {
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    background: var(--tint);
+}
+.content pre > code.hljs {
+    padding: 14px 18px;
+    border-radius: var(--radius);
+    background: var(--tint);
+    line-height: 1.55;
+}
+.hljs-comment {
+    color: var(--muted);
+}
+/* The theme's red is too dark on the code boxes. */
+.coal :is(.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-tag, .hljs-regexp) {
+    color: #d98080;
+}
+
+table {
+    width: 100%;
+    margin: 0;
+    font-size: 1.5rem;
+}
+table thead,
+table tbody tr:nth-child(2n) {
+    background: none;
+}
+table thead tr,
+table td {
+    border: 0;
+}
+table :is(td, thead th) {
+    padding: 8px 18px 8px 0;
+    text-align: start;
+    vertical-align: top;
+    border-block-end: 1px solid var(--line);
+}
+table thead th {
+    font-family: var(--title-font);
+}
+/* The list of all settings: the same columns in every section. */
+table:has(a[id]) th:first-child {
+    width: 60%;
+}
+
+.blockquote-tag {
+    padding: 12px 18px;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--tint);
+}
+
+/* Settings from config.reference.toml: name and default on the left, what it
+ * does on the right. */
+
+p:has(+ .settings) {
+    color: var(--muted);
+}
+.setting {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 24px;
+    padding-block: 12px;
+    border-block-start: 1px solid var(--line);
+}
+.setting h3 {
+    margin: 0;
+    font: 600 1.5rem/1.7 var(--mono-font);
+    letter-spacing: 0;
+}
+.setting h3 code.hljs {
+    padding: 0;
+    background: none;
+}
+.setting > p {
+    grid-column: 1;
+    margin: 0;
+    font-size: 1.4rem;
+    color: var(--muted);
+}
+.setting > div {
+    grid-area: 1 / 2 / span 2;
+}
+.setting > div > :first-child {
+    margin-block-start: 0;
+}
+.setting > div > :last-child {
+    margin-block-end: 0;
+}
+.setting:has(:target) {
+    background: linear-gradient(var(--active-item), var(--active-item)) left / 3px 100% no-repeat;
+}
+@media (max-width: 760px) {
+    .setting {
+        display: block;
+    }
+    .setting > p {
+        margin-block-end: 6px;
+    }
+}
+
+/* Next page: links with titles in place of mdBook's bare arrows. */
+
+.nav-wrapper,
+.nav-wide-wrapper {
+    display: none !important;
+}
+.pager {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-block-start: 72px;
+}
+.content .pager a {
+    padding: 14px 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font: 700 1.7rem/1.4 var(--title-font);
+    text-decoration: none;
+}
+.pager a:hover {
+    border-color: var(--accent);
+}
+.pager a:last-child {
+    grid-column: 2;
+    text-align: end;
+}
+.pager small {
+    display: block;
+    font-size: 1.4rem;
+    font-weight: 400;
+    color: var(--muted);
+}
+
+/* On a phone the menu lies over the page instead of pushing it aside. */
+@media (max-width: 619px) {
+    #mdbook-sidebar-toggle-anchor:checked ~ .page-wrapper {
+        transform: none;
+    }
+    .sidebar {
+        z-index: 100;
+        box-shadow: 0 12px 30px rgb(29 20 32 / 0.25);
+    }
 }

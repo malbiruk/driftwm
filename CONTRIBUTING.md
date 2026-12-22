@@ -16,7 +16,9 @@ Thanks for your interest! driftwm is experimental and primarily an AI-assisted l
 
 When changes bundle multiple concerns, merging becomes all-or-nothing — if I like parts but not others, we lose a round trip asking you to split. Split up front and each piece lands (or doesn't) independently.
 
-**CI must pass** — `cargo fmt --check`, `cargo clippy`, `cargo build`, and `cargo test` run automatically on PRs.
+**CI must pass** — `cargo fmt --check`, `cargo check --locked`, `cargo clippy --all-targets -- -D warnings`, and `cargo test -- --include-ignored` (the soak test on its own, in one thread) run automatically on PRs. `dev/scripts/ci-local` runs the same.
+
+**Update the docs in the same PR.** If a change alters what a user sees or does, find the pages in [`docs/`](docs/) that describe it and update them. Tests catch a stale key, setting or command. They can't catch a sentence that describes behaviour.
 
 **Only state belongs in `src/state/mod.rs`** — the `DriftWm` fields, the types they're made of, and the routines that must enumerate every field. A new `impl DriftWm` method goes in the module for the subsystem it serves: a sibling under `src/state/`, or the `input/` or `handlers/` file that owns that subsystem.
 

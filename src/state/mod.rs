@@ -85,10 +85,18 @@ pub(crate) use window_frame::{
     answered_configured_size, configured_window_size, frame_loc_for_center, visual_frame_center,
 };
 
-// Kept out of the group above so fixture scenarios can name the interval a
-// window mutation debounces on without widening it for production.
+// Kept out of the group above so tests can name these limits without widening
+// them for production.
 #[cfg(test)]
-pub(crate) use session_store::WRITE_DEBOUNCE;
+pub(crate) use relaunch::{FALLBACK_WINDOW, RELAUNCH_TTL};
+#[cfg(test)]
+pub(crate) use session_store::{
+    CAMERA_WRITE_DEBOUNCE, MAX_BOOKMARK_NAME, MAX_BOOKMARKS, WRITE_DEBOUNCE,
+};
+#[cfg(test)]
+pub(crate) use suspend_conversion::MARK_TTL;
+#[cfg(test)]
+pub(crate) use young_windows::YOUNG_GRACE;
 
 use smithay::{
     desktop::{PopupGrab, PopupManager, Space, Window},
@@ -169,7 +177,7 @@ use driftwm::sharp_zoom::ZoomRest;
 /// the fallback picker considers. Lower than the navigation/activation thresholds:
 /// even a small sliver of the cluster on-screen is a stronger signal than the
 /// alternative (dropping the new window in the middle of an unrelated region).
-const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
+pub(crate) const AUTO_PLACE_CLUSTER_THRESHOLD: f64 = 0.33;
 
 /// Capture state per output and protocol, or per captured toplevel. The damage
 /// tracker and texture back the SHM path's persistent texture; a wlr dmabuf

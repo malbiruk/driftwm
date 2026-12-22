@@ -29,21 +29,24 @@ use self::protocol::{
 
 /// Reject a command line longer than this (without a newline) — bounds the
 /// per-connection buffer against a client that never terminates a command.
-const MAX_COMMAND_SIZE: usize = 1 << 20;
+pub(crate) const MAX_COMMAND_SIZE: usize = 1 << 20;
 
 /// Connections served at once. One past it is accepted and closed straight
 /// away, which also takes it off the level-triggered listener.
-const MAX_CONNECTIONS: usize = 1024;
+pub(crate) const MAX_CONNECTIONS: usize = 1024;
 
 /// Cap how long the writes of one reply may block in all, so a stuck or
 /// trickling reader can't hang the loop. It starts once the reply is ready, so
 /// a slow command (a large screenshot) doesn't eat into it.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The largest size a request may ask for: a looser outer gate than the
 /// stand-in size cap, which clamps a suspended window afterward. Coordinates
 /// share session restore's [`crate::state::POSITION_LIMIT`].
-const SIZE_LIMIT: i32 = 32767;
+pub(crate) const SIZE_LIMIT: i32 = 32767;
+
+/// The range of the screen coordinates of a `Region` with `from_screen`.
+pub(crate) const SCREEN_COORD_LIMIT: i64 = i32::MAX as i64;
 
 fn check_point(x: i64, y: i64) -> Result<(), String> {
     let limit = crate::state::POSITION_LIMIT;
@@ -1364,9 +1367,11 @@ fn screenshot_target_rect(
                 // slurp coords live in the output *layout* space (`current_location()`,
                 // what wl_output/xdg-output advertise), NOT the output's position in the
                 // canvas Space (which tracks the camera). Map through the output hit.
-                let layout_range = -i64::from(i32::MAX)..=i64::from(i32::MAX);
+                let layout_range = -SCREEN_COORD_LIMIT..=SCREEN_COORD_LIMIT;
                 if !layout_range.contains(&x) || !layout_range.contains(&y) {
-                    return Err(format!("screen coordinates must be within ±{}", i32::MAX));
+                    return Err(format!(
+                        "screen coordinates must be within ±{SCREEN_COORD_LIMIT}"
+                    ));
                 }
                 let point = Point::<i32, Logical>::from((x as i32, y as i32));
                 let output = state

@@ -18,6 +18,11 @@ use super::shaders::{
     compile_wallpaper_bg_shader,
 };
 
+/// The start of the error bar's message when the plain live path (no `texture`,
+/// no `cache_shader`) can't compile a shader; the compiler's message follows.
+/// The textured and cached paths word theirs differently.
+pub(crate) const SHADER_COMPILE_ERROR: &str = "background shader: compile error: ";
+
 /// The per-output canvas background, one variant per background mode. Owns its
 /// opaque-region policy (via [`bg_opaque_regions`]) so construction and the
 /// per-frame [`BackgroundElement::update`] derive opacity the same way — a
@@ -969,7 +974,7 @@ fn init_shader_bg(
                 Ok(s) => (s, shader_source.as_str()),
                 Err(e) => {
                     tracing::error!("Failed to compile shader: {e}, using default");
-                    err.get_or_insert_with(|| format!("background shader: compile error: {e}"));
+                    err.get_or_insert_with(|| format!("{SHADER_COMPILE_ERROR}{e}"));
                     let fallback = renderer
                         .compile_custom_pixel_shader(driftwm::config::DEFAULT_SHADER, BG_UNIFORMS)
                         .expect("Default shader must compile");
@@ -1124,7 +1129,7 @@ fn references_velocity(src: &str) -> bool {
 /// ignores the camera eligible for chunk baking, where it scrolls with the
 /// canvas, and a commented-out `sampler2D tex` refuses a shader that has no
 /// `texture` set.
-fn references_uniform(src: &str, type_: &str, name: &str) -> bool {
+pub(crate) fn references_uniform(src: &str, type_: &str, name: &str) -> bool {
     src.match_indices("uniform").any(|(at, word)| {
         let rest = &src[at + word.len()..];
         !src[..at].ends_with(is_glsl_ident)

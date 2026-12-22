@@ -1,15 +1,15 @@
-# Writing background shaders
+# Writing shaders
 
-driftwm renders the canvas background using a GLSL fragment shader. You can
-write your own to replace the default dot grid.
+<!-- description: Write a GLSL shader for the background of driftwm: inputs, output, examples and pitfalls. -->
 
-> [!TIP]
-> Looking for ready-made shaders, or want to share your own? Browse the [Gallery](https://github.com/malbiruk/driftwm/discussions/143).
+A shader is a small program that runs on the GPU and returns a color for every pixel of the
+screen. This page is about writing one for the background.
+[Background](background.md#a-shader) has the ones that come with driftwm, and the
+[gallery](https://github.com/malbiruk/driftwm/discussions/143) has more.
 
-## Your first shader
+## The smallest shader
 
-A background shader returns a color for every pixel of the output. The smallest
-one paints a flat color:
+It paints one color:
 
 ```glsl
 precision mediump float;
@@ -21,7 +21,7 @@ void main() {
 }
 ```
 
-Save it as `~/shaders/my_bg.glsl` and point the config at it:
+Save it as `~/shaders/my_bg.glsl` and set it in the config:
 
 ```toml
 [background]
@@ -29,98 +29,107 @@ type = "shader"
 path = "~/shaders/my_bg.glsl"
 ```
 
-driftwm watches the config file, so saving it applies the background. The shader
-is re-read from disk on every config reload, so after editing the `.glsl` itself,
-trigger one:
+The language is GLSL ES 1.0. driftwm adds the `#version` line itself, so leave it out. Start
+with `precision mediump float;`, or `highp` for noise.
+
+## Reloading after an edit
+
+driftwm reads the shader again each time it reloads the config. Saving the config does that,
+and so does a key:
+
+```toml
+[keybindings]
+"mod+shift+c" = "reload-config"
+```
+
+Or, after an edit of the `.glsl` file only:
 
 ```bash
 touch ~/.config/driftwm/config.toml
 ```
 
-> [!NOTE]
-> Shaders are GLSL ES 1.0 — smithay prepends `#version 100`, so don't add a
-> version directive of your own. Open with `precision mediump float;`, or
-> `highp` for noise.
-
-## How it works
-
-The shader runs once per pixel every frame the viewport changes. It receives
-the pixel's position and the viewport's camera offset, and outputs a color.
-The result covers the entire output behind all windows.
+If the shader has a mistake or its image can't be loaded, the dot grid shows instead, and the
+message at the bottom of the screen gives the reason, such as
+`background shader: compile error: …`.
 
 ## Inputs
 
-### Built-in (provided by smithay)
+Declare only the ones that the shader uses.
 
-| Name       | Type   | Description                                       |
-| ---------- | ------ | ------------------------------------------------- |
-| `v_coords` | `vec2` | Normalized position within the output, 0.0–1.0    |
-| `size`     | `vec2` | Output dimensions in pixels (e.g. 1920.0, 1080.0) |
+| Name | Type | What it is |
+| --- | --- | --- |
+| `v_coords` | `varying vec2` | place on the screen, from 0.0 to 1.0 |
+| `size` | `uniform vec2` | size of the view in canvas pixels: the screen divided by the zoom |
+| `u_camera` | `uniform vec2` | top left corner of the view, in canvas pixels with y down |
+| `u_zoom` | `uniform float` | zoom. 1.0 is 100% |
+| `u_time` | `uniform float` | seconds since driftwm started |
+| `u_camera_velocity` | `uniform vec2` | how fast `u_camera` moves, in canvas pixels per second |
+| `u_zoom_velocity` | `uniform float` | how fast `u_zoom` changes, per second |
+| `u_canvas_rect` | `uniform vec4` | the [canvas with a size](canvas.md#a-canvas-with-a-border): left, top, width, height |
 
-### Custom (provided by driftwm)
+### Moving with the canvas
 
-| Name                | Type    | Description                                                       |
-| ------------------- | ------- | ----------------------------------------------------------------- |
-| `u_camera`          | `vec2`  | Canvas→screen offset in canvas pixels (viewport's top-left)       |
-| `u_zoom`            | `float` | Canvas→screen scale (1.0 = unzoomed, >1 zoomed in, <1 zoomed out) |
-| `u_time`            | `float` | Seconds since compositor start                                    |
-| `u_camera_velocity` | `vec2`  | How fast `u_camera` moves, in canvas pixels per second            |
-| `u_zoom_velocity`   | `float` | How fast `u_zoom` changes, per second                             |
-| `u_canvas_rect`     | `vec4`  | The `[canvas]` rect: left, top, width, height in canvas pixels    |
+`v_coords * size + u_camera` is the point of the canvas below the pixel. A shader that uses it
+moves and zooms with the windows. Without `u_camera` it stands still on the screen. To keep
+something the same size on the screen at every zoom, divide its size by `u_zoom`.
 
-All are optional — declare only the ones your shader uses.
+### Speed of the view
 
-`v_coords * size` gives screen-local pixel coordinates (top-left = 0,0).
-Adding `u_camera` converts to canvas coordinates — this is how the background
-scrolls with the viewport. Without `u_camera`, the shader is fixed to the
-screen and doesn't scroll. By default features defined in canvas pixels
-grow/shrink with zoom, same as windows; `u_zoom` lets you change that
-relationship if you want (e.g. divide a feature's size by `u_zoom` to keep
-it screen-sized regardless of zoom level).
+The two velocities are the average over the last 50 ms, measured on each monitor. So they are the
+same at every refresh rate. They start with the first frame of a move, and they fall to exactly
+zero within 50 ms after it ends. A jump, such as a bookmark with `camera_speed = 1`, is a short
+burst.
 
-The two velocities are the view's average speed over the last 50 ms, measured
-on each output from the frames it draws, so a move reads the same at any
-refresh rate, and a steady one whatever rate the input device sends its events
-at. They read from the first frame of a move; when the view stops they ease
-down to exactly zero over those 50 ms and stay zero until it moves again. A
-view that jumps in one frame, such as a bookmark jump with `camera_speed = 1`,
-reads as a short burst of speed. `u_camera` is the viewport's top-left, so a
-zoom anchored anywhere else moves it too: `u_camera_velocity` is non-zero
-during a zoom, not only during a pan.
+`u_camera_velocity.x` is positive when the view goes to the right, `.y` when it goes down, and
+`u_zoom_velocity` when it zooms in. `u_camera` is the corner of the view, so it moves during a
+zoom too.
 
-Both are signed, in the sense of `u_camera` and `u_zoom`: `u_camera_velocity.x`
-is positive while the view travels right across the canvas and `.y` while it
-travels down, and `u_zoom_velocity` is positive while zooming in. A shader can
-react to the direction of a move, not only to its speed.
+### Canvas with a size
 
-`u_canvas_rect` is the canvas a `[canvas] size` sets, in the same canvas pixels
-as `u_camera` (y grows downward): `.xy` is its top-left corner and `.zw` its
-width and height. `(u_camera + size * 0.5 - u_canvas_rect.xy) /
-u_canvas_rect.zw` runs from 0 with the view's center on the canvas's left and
-top edges to 1 on its right and bottom ones. It takes the view's center
-because panning and zooming keep that center on the canvas, so at rest against
-an edge half the view hangs outside it. Here `size` is the viewport in
-canvas pixels at any zoom, as in `v_coords * size + u_camera`; a texture shader
-has it as `u_output_size`. On an infinite canvas all four are zero. Under
-`size = "windows"` it is the box round the windows and the anchors, so it
-moves and changes size as windows move, even while the view is still. A shader
-that reads it is never baked by `cache_shader`.
+`u_canvas_rect` has the same pixels as `u_camera`, with y down: `.xy` is the top left corner and
+`.zw` the size. This goes from 0 at the left and top border to 1 at the right and bottom one:
+
+`(u_camera + size * 0.5 - u_canvas_rect.xy) / u_canvas_rect.zw`
+
+It uses the middle of the view, because that is what stays on the canvas. At the border, half of
+the view is outside. Beside a panel, the middle of the rest of the screen stays on the canvas,
+so the value goes a little over 0 or 1 on the side of the panel and stops a little before it on
+the other.
+
+On an endless canvas all four values are zero. With `size = "windows"` it is the box around the
+windows, so it changes when they move, also while the view stands still.
 
 ## Output
 
-Set `gl_FragColor` to an RGBA `vec4`:
+Set `gl_FragColor` to a color with an alpha of 1.0:
 
 ```glsl
 gl_FragColor = vec4(color, 1.0);
 ```
 
-The alpha component (the `1.0` above) is ignored by default — backgrounds are
-composited opaque. To make a shader output its own transparency, set
-`transparent_shader = true` (see [Transparent backgrounds](#transparent-backgrounds)).
+### Transparency
+
+Lower values of alpha count only with `transparent_shader = true`. Then a wallpaper program such
+as `swaybg` shows through:
+
+```toml
+[background]
+type = "shader"
+path = "~/shaders/dot_grid.glsl"
+transparent_shader = true
+```
+
+```glsl
+const vec4 BG_COLOR  = vec4(0.0, 0.0, 0.0, 0.0);  // transparent
+const vec4 DOT_COLOR = vec4(1.0, 1.0, 1.0, 1.0);  // solid
+```
+
+The alpha is premultiplied: write `vec4(rgb * a, a)`. With a plain `vec4(rgb, 0.5)` the color is
+too bright. Transparency costs the GPU more, so leave it off when nothing is below.
 
 ## Example: hue shift across the canvas
 
-Uses `u_camera` so the gradient scrolls with the viewport:
+The colors move with the windows, because it uses `u_camera`:
 
 ```glsl
 precision mediump float;
@@ -142,8 +151,7 @@ void main() {
 
 ## Example: a glow while the view moves
 
-Reads only the velocities, so it brightens the screen edges during a pan or a
-zoom and costs nothing at rest:
+The edges of the screen light up during a pan or a zoom. At rest it costs nothing:
 
 ```glsl
 precision mediump float;
@@ -163,62 +171,9 @@ void main() {
 }
 ```
 
-## Tips
+## A shader with an image
 
-- **Canvas coords**: The standard pattern is
-  `vec2 canvas = (v_coords * size + u_camera) * scale;` where `scale`
-  controls the feature size (smaller = larger features).
-- **Float precision**: `u_camera` can be large (thousands of pixels from
-  origin). If your shader uses `mod()` or `fract()` on canvas coords,
-  reduce first: `mod(u_camera, period)` instead of `mod(canvas, period)`.
-  See `extras/wallpapers/dot_grid.glsl` for an example. Noise-based shaders
-  using `floor()`/`fract()` internally are naturally resilient since the hash
-  functions wrap.
-- **Far from the origin**: `u_camera` is a 32-bit float, which holds every
-  whole canvas pixel only up to 16,777,216 px from the origin. Past that it
-  moves in coarser and coarser steps (65,536 px at a trillion pixels out), so
-  a custom shader's pattern jumps in those steps instead of scrolling with the
-  windows, live or under `cache_shader`. The built-in dot grid, any
-  copy of it that differs only in `BG_COLOR` and `DOT_COLOR` (such as
-  `extras/wallpapers/dot_grid.glsl`), and `tile` images stay in step with the
-  windows at any distance: driftwm knows how often they repeat and sends
-  `u_camera` reduced by that repeat.
-- **Animated shaders**: `u_time` gives seconds since compositor start, enabling
-  time-driven animations. driftwm re-renders every frame when a shader uses
-  `u_time`, unless `animate_fps` caps the rate.
-- **Motion-driven shaders**: a shader that reads `u_camera_velocity` or
-  `u_zoom_velocity` but not `u_time` re-renders only while the view moves and
-  for a moment after it stops, while the velocities ease back to zero.
-- **Velocities under `mediump`**: a quick pan reaches thousands of pixels per
-  second, and some GPUs compute `mediump` in 16 bits, where the square inside
-  `length()` or `dot()` overflows above about 250. Scale a velocity down
-  first: `length(u_camera_velocity / 3000.0)`, not
-  `length(u_camera_velocity) / 3000.0`.
-- **Zoom-aware shaders**: declare `uniform float u_zoom;` to react to viewport
-  zoom. Common pattern: divide canvas-pixel sizes by `u_zoom` to keep features
-  the same screen size at any zoom level (e.g. `DOT_RADIUS / u_zoom`).
-- **Colors as constants**: Define colors, spacing, and other tunables as
-  GLSL `const` values at the top of your shader. This keeps everything in
-  one file — no config round-trip needed.
-- **Screenshots**: `driftwm msg screenshot` draws the background for the
-  region it captures, not for the view on screen, and renders a capture over
-  4096 px on a side in tiles, each as a view of its own. A shader that depends
-  only on the canvas position captures seamlessly; one that depends on where
-  the view is (a parallax) differs from the screen and shows seams between
-  tiles.
-- **Shipped examples**: `extras/wallpapers/` holds `dot_grid.glsl`, the
-  black version of the built-in grid (white dots on black; set it with
-  `type = "shader"` and its `path`), alongside `static/` (`blue_drift`,
-  `compass_grid`, `dark_sea`, `pink_cloud`),
-  `animated/` (`acid_lava`, `dense_clouds`, `fast_smoke`), and `textured/`
-  (`mirrored_parallax`, `parallax`, `ripple`). `make install` copies them to
-  `$(PREFIX)/share/driftwm/wallpapers/` — `/usr/local/share/driftwm/wallpapers/`
-  by default, `/usr/share/driftwm/wallpapers/` from a distro package.
-
-## Sampling an image (textured shaders)
-
-A `type = "shader"` background can sample a single image by adding a `texture`
-path. driftwm loads the image and binds it to the shader's `tex` sampler:
+With `texture` in the config, the shader can read one image through `tex`:
 
 ```toml
 [background]
@@ -227,31 +182,16 @@ path = "~/shaders/scroll_image.glsl"
 texture = "~/Pictures/tile.png"
 ```
 
-Adding a `texture` compiles the shader as a _texture_ shader, whose input set is:
+The inputs are the same, with these differences:
 
-| Name                | Type        | Provided by | Description                                            |
-| ------------------- | ----------- | ----------- | ------------------------------------------------------ |
-| `tex`               | `sampler2D` | smithay     | The configured image. Sample with `texture2D`          |
-| `v_coords`          | `vec2`      | smithay     | Normalized position within the output, 0.0–1.0         |
-| `u_texture_size`    | `vec2`      | driftwm     | Image dimensions in pixels                             |
-| `u_output_size`     | `vec2`      | driftwm     | Viewport dimensions in pixels (= output / zoom)        |
-| `u_camera`          | `vec2`      | driftwm     | Canvas→screen offset in canvas pixels                  |
-| `u_zoom`            | `float`     | driftwm     | Canvas→screen scale                                    |
-| `u_time`            | `float`     | driftwm     | Seconds since compositor start                         |
-| `u_camera_velocity` | `vec2`      | driftwm     | How fast `u_camera` moves, in canvas pixels per second |
-| `u_zoom_velocity`   | `float`     | driftwm     | How fast `u_zoom` changes, per second                  |
-| `u_canvas_rect`     | `vec4`      | driftwm     | The `[canvas]` rect: left, top, width, height          |
+| Name | Type | What it is |
+| --- | --- | --- |
+| `tex` | `uniform sampler2D` | the image, read with `texture2D` |
+| `u_texture_size` | `uniform vec2` | size of the image in pixels. GLSL ES 1.0 has no `textureSize()` |
+| `u_output_size` | `uniform vec2` | what `size` is in other shaders. `size` isn't there |
+| `alpha` | `uniform float` | always 1.0 for a background |
 
-Notes on the texture path:
-
-| Name            | Note                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `size`          | Not provided — use `u_output_size`, which carries the same value (viewport pixels).                                       |
-| `textureSize()` | Not in GLSL ES 1.0 — the image's resolution arrives as `u_texture_size`. You need it to turn canvas pixels into texel UVs. |
-| `alpha`         | Always `1.0` for backgrounds. Transparency comes from the shader's own output alpha plus `transparent_shader = true`.      |
-| `cache_shader`  | No effect — the shader-bake cache can't sample a runtime texture, so textured shaders always render live.                  |
-
-Tile the image at the canvas position so it scrolls with the viewport:
+This one repeats the image over the canvas:
 
 ```glsl
 precision highp float;
@@ -268,160 +208,48 @@ void main() {
 }
 ```
 
-See `extras/wallpapers/textured/ripple.glsl`, which animates a watery
-distortion over the tiled image.
+`extras/wallpapers/textured/ripple.glsl` does the same with water on top. A shader that declares
+`tex` without a `texture` in the config is refused.
 
-## Configuring the background
+## When it is drawn
 
-`[background]` accepts a `type` and, for the source-bearing types, a `path`.
-Five types are supported:
+- With `u_time` it is drawn in every frame, or as often as `animate_fps` says. The declaration
+  `uniform float u_time;` is enough, even in a comment.
+- With `u_camera_velocity` or `u_zoom_velocity` and no `u_time` it is drawn while the view moves
+  and for a moment after.
+- Any other shader is drawn when the view changes, and one with `u_canvas_rect` also when the
+  canvas does.
 
-```toml
-# Built-in dot grid — the default when [background] is absent (no path).
-[background]
-type = "default"
+### Drawing only once
 
-# Procedural GLSL shader — scrolls with the canvas
-[background]
-type = "shader"
-path = "~/shaders/my_bg.glsl"
-# Optional: bind an image the shader can sample via `tex`
-# (see "Sampling an image" above)
-# texture = "~/Pictures/tile.png"
-
-# Image tiled across the canvas (scrolls with the camera)
-[background]
-type = "tile"
-path = "~/Pictures/tile.png"
-
-# Single image fixed to the viewport (does not scroll or zoom).
-# Cheapest mode: zero per-frame uniform updates.
-[background]
-type = "wallpaper"
-path = "~/Pictures/wallpaper.png"
-
-# No built-in background (no path).
-[background]
-type = "none"
-```
-
-The `wallpaper` mode scales the image to cover the output while preserving its
-aspect ratio, centering and cropping any overflow.
-
-Other `[background]` keys, also listed in the
-[config reference](config.md#background):
-
-| Key                  | Effect                                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `mirror_tile`        | `tile` mode: mirror-fold the image so a non-seamless edge always meets a reflection.                            |
-| `cache_shader`       | Bake a static camera-only shader to textures and pan those. No effect with `transparent_shader` or a `texture`. |
-| `transparent_shader` | Honor a shader's output alpha (see below).                                                                     |
-| `cache_budget_mb`    | Memory ceiling (MB) for the bake and gigapixel-TIFF chunk caches. Default 128.                                  |
-| `animate_fps`        | Frame-rate cap for `u_time` shaders. Default 0 = every output frame.                                            |
-
-### When `cache_shader` is safe
-
-Baking renders the shader once into a texture and pans that texture, so a heavy
-static shader ends up costing about what an image costs. It is only correct for
-a shader that slides rigidly with the camera — `u_camera` used once, at full
-scale, as the only camera term:
+With `cache_shader = true` driftwm draws the shader once into a picture and then only moves the
+picture. A heavy shader costs about as much as an image then. This is right only for a shader
+that moves exactly with the canvas and uses `u_camera` once, without a factor:
 
 ```glsl
-vec2 canvas = v_coords * size + u_camera;   // pan shifts the image 1:1
+vec2 canvas = v_coords * size + u_camera;
 ```
 
-Parallax (`u_camera * factor`) bakes wrong: the texture pans 1:1 no matter what
-factor the shader applied. Shaders reading `u_time`, `u_zoom`,
-`u_camera_velocity`, `u_zoom_velocity` or `u_canvas_rect` are never baked and
-always render live, so the flag costs nothing there.
+A parallax, `u_camera * 0.5`, comes out wrong. Shaders that declare `u_time`, `u_zoom`, a
+velocity or `u_canvas_rect`, that don't declare `u_camera`, or that read an image are always
+drawn live. driftwm looks only at the declarations, also those in comments.
 
-## Transparent backgrounds
+## Pitfalls
 
-By default driftwm composites the background as fully opaque, a fast path that
-skips blending and skips redrawing anything beneath it. The background sits
-_above_ any `wlr-layer-shell` **Background**-layer surface, so making it
-see-through lets an external wallpaper engine (a QuickShell or `swaybg` setup,
-say) show through while the built-in background stays on top — to drop the
-built-in background entirely instead, use `type = "none"` (below).
+- **Large numbers:** `u_camera` can be thousands of pixels from the middle. Shorten it before
+  `mod()` or `fract()`: `mod(u_camera, period)`, not `mod(canvas, period)`, as in
+  `extras/wallpapers/dot_grid.glsl`. Noise that uses `floor()` and `fract()` inside is fine.
+- **Very far out:** `u_camera` is a 32-bit float, exact up to 16,777,216 pixels from the middle.
+  Beyond that it goes in larger and larger steps, and the pattern jumps against the windows. The
+  built-in dot grid, copies of it with other values for `BG_COLOR` and `DOT_COLOR`, and `tile`
+  images stay right at any distance, because driftwm knows how often they repeat.
+- **Velocities with `mediump`:** some GPUs use 16 bits for it, and the square inside `length()`
+  or `dot()` is too large from about 250. Divide first: `length(u_camera_velocity / 3000.0)`,
+  not `length(u_camera_velocity) / 3000.0`.
+- **Screenshots:** `driftwm msg screenshot` draws the background for the region it takes, with
+  `u_zoom` 1.0 and velocities 0. Over 4096 pixels it does so in tiles. A shader that depends only
+  on the place on the canvas has no seams, but one that depends on the view, such as a parallax,
+  has.
+- **Colors and sizes** are easiest to change as `const` values at the top.
 
-Two ways to opt in, depending on background type:
-
-**Images (`tile` / `wallpaper`)** — automatic. If the PNG carries an alpha
-channel with any transparent pixels, driftwm honors it: transparent areas blend
-to whatever's below. A fully opaque image keeps the fast path. No config needed.
-
-```toml
-# Dots-with-transparent-gaps PNG tiled as a spatial reference over a live
-# wallpaper engine running on the Background layer — gaps show the engine.
-[background]
-type = "tile"
-path = "~/Pictures/dots.png"
-```
-
-**Shaders (`type = "shader"`)** — not autodetected; opt in with
-`transparent_shader = true` to honor the shader's output alpha:
-
-```toml
-[background]
-type = "shader"
-path = "~/shaders/dot_grid.glsl"
-transparent_shader = true
-```
-
-Then output a low (or zero) alpha where you want the layer below to show:
-
-```glsl
-// Opaque dots over a transparent field — the gaps reveal what's underneath.
-const vec4 BG_COLOR  = vec4(0.0, 0.0, 0.0, 0.0);  // transparent
-const vec4 DOT_COLOR = vec4(1.0, 1.0, 1.0, 1.0);  // opaque
-```
-
-Notes:
-
-- **Premultiplied alpha** — compositing is premultiplied, so output
-  `vec4(rgb * a, a)`. Mixing two valid premultiplied colors (as `dot_grid` does)
-  stays valid; a raw `vec4(rgb, 0.5)` would fringe too bright.
-- **Cost** — transparency costs a blend every frame plus a repaint of whatever
-  sits below, so turn it on only when something is actually behind.
-
-## External wallpaper engines (`type = "none"`)
-
-`type = "none"` renders no built-in background at all, so whatever sits on the
-`wlr-layer-shell` **Background** layer becomes the wallpaper — letting you use a
-standard Wayland wallpaper daemon instead of driftwm's shader/image modes:
-
-- `swaybg` — static images
-- `swww` / `wpaperd` — animated wallpapers and transitions
-- `mpvpaper` — **live video** wallpapers (mpv on a layer surface)
-
-Launch the daemon yourself (e.g. from `autostart`); driftwm just gets out of the
-way. With nothing on the Background layer, you'll see the clear color (black).
-
-Notes:
-
-- **`path` is ignored** for this type.
-- A live video wallpaper damages the whole screen every frame, so it repaints
-  continuously (the same cost profile as an animated shader).
-
-## Reloading after edits
-
-driftwm reloads the config automatically when the file changes, and re-reads the
-shader from disk on every reload. Bind the reload action to pick up shader edits
-without editing the config:
-
-```toml
-[keybindings]
-"mod+shift+c" = "reload-config"
-```
-
-Without a keybinding, touching the config file has the same effect:
-
-```bash
-touch ~/.config/driftwm/config.toml
-```
-
-If the shader can't be read or fails to compile, driftwm falls back to the
-built-in dot grid and reports the reason on the error bar
-(`background shader: compile error: …`). A dot grid after an edit means the
-shader was rejected, not that the config was ignored. The error clears on the
-next reload that succeeds.
+The shaders in [`extras/wallpapers/`](../extras/wallpapers/) are good to start from.
