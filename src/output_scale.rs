@@ -1,7 +1,5 @@
 //! The scale an output takes when its config gives none, from the panel's
 //! physical size and the pixel size of the mode it shows.
-//!
-//! Adapted from niri's `src/utils/scale.rs`, after Mutter's `src/backends/meta-monitor.c` (GPL).
 
 /// Sizes some panels report in place of their size: their aspect ratio.
 const ASPECT_RATIO_SIZES: [(i32, i32); 6] = [
