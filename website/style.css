@@ -1,0 +1,572 @@
+@font-face {
+  font-family: "Courier Prime";
+  src: url("fonts/courier-prime-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Courier Prime";
+  src: url("fonts/courier-prime-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Courier Prime";
+  src: url("fonts/courier-prime-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  --cloud: #dcaab5;
+  --ground-ink: #1d1420;
+  --ground-muted: #33263a;
+  --ink: #1d1420;
+  --muted: #5d5163;
+  --line: #e4dde1;
+  --tint: #f6f2f3;
+  --win: #fff;
+  --dash: #cfc4ca;
+  --dots: #b5a9af;
+  --press: #3a2a40;
+  --radius: 10px;
+  --radius-small: 6px;
+  --win-shadow: 0 1px 1px rgba(45, 20, 35, 0.08), 0 6px 18px rgba(45, 20, 35, 0.12);
+  --win-shadow-up: 0 2px 2px rgba(45, 20, 35, 0.1), 0 12px 30px rgba(45, 20, 35, 0.18);
+  --bar-h: 46px;
+  --bar-pad: 24px;
+  --accent: #9c1f55;
+  --font: "Courier Prime", "Courier New", monospace;
+  --pad: 24px;
+  --outline: rgb(255 255 255 / 0.5);
+  /* The size of the pink cloud picture in canvas px. */
+  --still-w: 4000px;
+  --still-h: 2400px;
+  color-scheme: light dark;
+}
+
+/* Dark windows, top bar and zoom bar where the system is dark. The wallpaper stays, so the text of home on it keeps
+   its colours, except where it has a sheet of paper under it: the sheet is dark like a window. */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --ink: #efedee;
+    --muted: #a8a4a6;
+    --line: #383637;
+    --tint: #272626;
+    --win: #1c1c1c;
+    --dash: #4b484a;
+    --dots: #6f6a6d;
+    --press: #fff;
+    --accent: #f29bbd;
+    /* A hairline first: a dark shadow gives a dark window no edge on another one. */
+    --win-shadow: 0 0 0 1px var(--line), 0 1px 1px rgba(20, 8, 15, 0.2), 0 6px 18px rgba(20, 8, 15, 0.28);
+    --win-shadow-up: 0 0 0 1px var(--line), 0 2px 2px rgba(20, 8, 15, 0.22), 0 12px 30px rgba(20, 8, 15, 0.36);
+  }
+  html:not([data-ground="paper"]) .hero { --ink: #1d1420; --win: #fff; --press: #3a2a40; --accent: #9c1f55; }
+  [data-ground="paper"] { --ground-ink: var(--ink); --ground-muted: var(--muted); }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+/* The root's colour shows only where a phone pulls the page past its ends: pink, or dark or light like the wallpaper.
+   The body has none: a background on both would paint over the ground canvas. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background-color: var(--cloud);
+}
+html[data-ground] { --cloud: #1c2026; }
+html[data-ground="light"] { --cloud: #ebebed; }
+
+body {
+  margin: 0;
+  font: 400 16px/1.55 var(--font);
+  color: var(--ink);
+}
+
+h1, h2 { margin: 0; }
+h1 { margin-bottom: 16px; font-size: 52px; font-weight: 400; line-height: 1.12; letter-spacing: -0.02em; }
+h2 { font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+h3 { margin: 0 0 8px; font-size: 16px; }
+p, ul, table { margin: 0 0 14px; }
+.body > :last-child, .panel > :last-child { margin-bottom: 0; }
+html:not(.canvas) .body > :has(+ .canvas-only:last-child) { margin-bottom: 0; }
+
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+a:hover { color: var(--accent); }
+
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.win:focus, .hero:focus { outline: none; }
+
+button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
+
+code, pre { font-family: var(--font); font-size: 15px; }
+
+/* Which parts each mode shows. The base is the page without JavaScript. */
+html:not(.js) .js-only,
+html:not(.canvas) .canvas-only,
+html.canvas .page-only,
+html.webgl .without-gl,
+html:not(.webgl) .with-gl { display: none !important; }
+/* Hints name the main input: a touchscreen, or a mouse and keys. */
+@media (pointer: coarse) { .mouse-only { display: none !important; } }
+@media not all and (pointer: coarse) { .touch-only { display: none !important; } }
+/* Phones start in the page: wantsCanvas() in index.html reads --phone. */
+@media (max-width: 599px), (max-height: 479px) { :root { --phone: 1; } }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  height: 46px;
+  padding: 0 22px;
+  border-radius: var(--radius);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.btn.primary { background: var(--ink); color: var(--win); }
+.btn.primary:hover { background: var(--press); color: var(--win); }
+.btn:not(.primary) { height: auto; padding: 0; text-decoration: underline; text-underline-offset: 5px; font-weight: 400; }
+/* Courier Prime has no arrows, so the links point with a typed one. */
+.btn:not(.primary)::after { content: "\a0->" / ""; }
+.textbtn { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.textbtn:hover { color: var(--accent); }
+.hero a:not(.primary):hover { color: inherit; text-decoration-thickness: 2px; }
+
+/* Pink cloud over the middle of the canvas, shown until WebGL draws over it, or without WebGL. */
+#ground {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  background: var(--cloud) url("data:image/webp;base64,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") center / var(--still-w) var(--still-h) no-repeat;
+}
+html.canvas #ground {
+  background-size: calc(var(--still-w) * var(--z, 1)) calc(var(--still-h) * var(--z, 1));
+  background-position: calc(var(--tx, 50vw) - var(--still-w) / 2 * var(--z, 1)) calc(var(--ty, 50vh) - var(--still-h) / 2 * var(--z, 1));
+}
+
+/* Once drawn, page view has a wallpaper two windows high that scrolls with the page. site.js moves it along and draws
+   it again before it runs out; until then the browser holds its end at the edge of the window. */
+html.drawn:not(.canvas) .ground { position: absolute; inset: -50vh 0 0; z-index: -1; overflow: hidden; overflow: clip; }
+/* Else Chrome keeps the scroll position relative to the wallpaper, over a reload too. */
+.ground { overflow-anchor: none; }
+html.drawn:not(.canvas) #ground { position: sticky; inset: -100vh auto; display: block; height: 200vh; margin-top: var(--from); }
+
+/* Jumps to a window land below the top bar. */
+html:not(.canvas) { scroll-padding-top: 80px; }
+html:not(.canvas) body { position: relative; padding-top: 56px; }
+
+/* Fixed, not sticky: a phone pulls a sticky bar down with the page, and the wallpaper shows above it. */
+.topbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  padding: 0 max(24px, calc((100% - 1200px) / 2));
+  background: var(--win);
+  box-shadow: 0 1px 0 var(--line);
+}
+@media print { .topbar { position: absolute; } }
+.skip { position: fixed; left: 8px; top: 8px; z-index: 20; padding: 8px 14px; border-radius: var(--radius); background: var(--win); }
+.skip:not(:focus) { transform: translateY(-200%); }
+.brand { font-size: 18px; font-weight: 700; text-decoration: none; }
+.topnav { display: flex; align-self: stretch; gap: 22px; font-size: 15px; white-space: nowrap; }
+.topnav a { text-decoration: none; }
+/* As high as the bar, for a finger. */
+.topbar a, .topnav button { display: flex; align-items: center; align-self: stretch; }
+
+main { display: block; max-width: 1248px; margin: 0 auto; padding: 0 24px 88px; }
+html:not(.canvas) #world > * + * { margin-top: 88px; }
+html:not(.canvas) #world > .demo { margin-top: 8px; }
+html:not(.canvas) .cluster > * { margin: 0; }
+
+.hero { position: relative; padding: 56px 0; color: var(--ground-ink); }
+.hero-text { position: relative; z-index: 0; }
+.logo { display: block; width: 429px; max-width: 100%; height: auto; margin: 0 auto 44px; transform: rotate(-4deg); }
+.lede { margin-bottom: 16px; font-size: 17px; line-height: 1.45; text-wrap: pretty; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px; margin-bottom: 12px; }
+.hero .hint { margin: 0; color: var(--ground-muted); font-size: 15px; text-wrap: balance; }
+
+/* Low windows: the buttons of home show without scrolling. */
+@media (min-width: 700px) and (max-height: 699px) {
+  html:not(.canvas) .hero { padding: 32px 0; }
+  html:not(.canvas) .logo { width: 340px; margin-bottom: 32px; }
+}
+
+.cluster { display: grid; gap: 12px; align-items: start; }
+@media (min-width: 900px) {
+  .cluster { grid-template-columns: var(--cols); }
+  /* The second row is the flexible one, so two windows keep their 12 px gap beside a taller one. */
+  .stack { grid-template-rows: auto 1fr; }
+  #keys, #rules { grid-area: 1 / 2 / span 2; }
+}
+/* About's column is 608 px, which leaves too little beside it below 1120 px. */
+@media (max-width: 1119px) { #why, #about { grid-column: 1 / -1; } }
+
+.win {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--win);
+  border-radius: var(--radius);
+  box-shadow: var(--win-shadow);
+}
+.win:focus-within { box-shadow: var(--win-shadow-up); }
+
+.bar {
+  position: relative;
+  flex: none;
+  min-height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  padding: 8px calc(var(--bar-h) + 6px) 8px var(--bar-pad);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: calc(var(--bar-h) + 6px);
+  height: var(--bar-h);
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--radius) 0 0;
+  background: none;
+}
+.close::before, .close::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 5.5px);
+  top: calc(50% - 0.6px);
+  width: 10px;
+  height: 1px;
+  background: var(--ink);
+  transform: rotate(45deg);
+}
+.close::after { transform: rotate(-45deg); }
+.close:hover::before, .close:hover::after { background: var(--accent); }
+@media (forced-colors: active) {
+  .close::before, .close::after, .close:hover::before, .close:hover::after { background: CanvasText; }
+}
+.close:focus-visible { outline-offset: -4px; }
+/* The bars lie on the wallpaper: a band in their own colour keeps the focus ring visible on any of them. */
+html.canvas .topbar :focus-visible, .zoombar :focus-visible, .skip:focus-visible { box-shadow: 0 0 0 6px var(--win); }
+html.canvas .brand:focus-visible { box-shadow: 0 0 0 6px var(--win), var(--win-shadow); }
+
+.body { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 6px var(--pad) var(--pad); }
+
+.note { color: var(--muted); font-size: 15px; font-style: italic; }
+#move tbody > tr > * { padding-top: 11px; padding-bottom: 11px; }
+#windows p, #about p, #screens p { text-wrap: balance; }
+#why p { text-wrap: pretty; }
+#about .links { column-gap: 16px; }
+.more a::after, .links a::after { content: " ->" / ""; }
+/* Wrapped lines hang, so each fact still reads as one. */
+.facts { list-style: none; padding: 0; }
+.facts li { padding-left: 20px; text-indent: -20px; }
+.facts :is(a, span) { white-space: nowrap; }
+.links { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { padding: 9px 14px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px dashed var(--dash); }
+th:last-child, td:last-child { padding-right: 0; }
+tbody th { font-weight: 700; }
+thead th { font-weight: 400; font-size: 15px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; padding-top: 0; }
+thead td { padding-top: 0; }
+tbody tr:last-child > * { border-bottom: 0; }
+
+.code { position: relative; margin: 0 0 14px; }
+.code pre {
+  margin: 0;
+  padding: 12px 16px;
+  line-height: 1.5;
+  background: var(--tint);
+  border-radius: var(--radius);
+  font-size: 14.5px;
+  /* Wrapped, never scrolled: a scrolled line would slide under the Copy button. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code:has(.copy) pre::before { content: ""; float: right; width: 72px; height: 24px; }
+.copy {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 14px;
+  background: var(--win);
+  border: 1px solid var(--dash);
+  border-radius: var(--radius-small);
+}
+.copy:hover { border-color: var(--ink); }
+p code { padding: 0 3px; border-radius: 4px; font-size: inherit; background: var(--tint); }
+/* An option or a package name stays whole: a line may not end in its hyphen. */
+.code .nb { white-space: nowrap; }
+.code .h { color: var(--accent); }
+.code .o, .code .v { color: var(--muted); }
+.code .c { color: var(--muted); font-style: italic; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px; width: max-content; max-width: 100%; }
+.tabs button { height: 32px; padding: 0; border: 0; background: none; font-size: 15px; color: var(--muted); }
+.tabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.panel { margin-bottom: 18px; }
+html.js .panel { margin-bottom: 0; }
+html.js .panel:not(.shown), html.js .panel h3 { display: none; }
+
+.keylist, .projects, .names, .cmds { list-style: none; padding: 0; }
+.keylist li { display: flex; align-items: baseline; padding: 4px 0; font-size: 15px; color: var(--muted); }
+.keylist li::before { content: ""; flex: 1 1 16px; margin: 0 8px; border-bottom: 2px dotted var(--dots); }
+.keylist li:first-child { padding-top: 0; }
+.keys { order: -1; color: var(--ink); font-weight: 700; }
+
+.projects li { display: flex; flex-direction: column; padding: 9px 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+.projects li:first-child { padding-top: 0; }
+.projects li:last-child { border-bottom: 0; padding-bottom: 0; }
+.projects a { color: var(--ink); font-weight: 600; }
+
+.names { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.names li { padding: 2px 10px; border-radius: var(--radius-small); background: var(--tint); }
+
+.swatches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 0 0 16px; }
+@media (min-width: 700px) { .swatches { grid-template-columns: repeat(4, 1fr); } }
+html.canvas .swatches { grid-template-columns: repeat(4, 1fr); }
+.swatch { position: relative; display: block; cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.swatch canvas { display: block; width: 100%; height: auto; aspect-ratio: 260 / 120; border-radius: var(--radius); background: var(--tint); }
+.swatch span { display: block; margin-top: 6px; font-size: 15px; font-weight: 600; }
+.swatch small { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
+.swatch input:checked + canvas { outline: 2px solid var(--ink); outline-offset: 2px; }
+.swatch input:focus-visible + canvas { outline: 2px solid var(--ink); outline-offset: 5px; }
+
+#video .body { position: relative; padding: 0; overflow: hidden; border-radius: 0 0 var(--radius) var(--radius); }
+#video img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+html.canvas #video img { height: 100%; }
+/* The video lies on its still picture, which is its poster as well. With scripts it waits for the first play under
+   one button as large as the picture; without them it shows the browser's controls from the start. */
+#video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+html.js #video video:not(.on) { visibility: hidden; }
+.play { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.play::before, .play::after { content: ""; position: absolute; left: 50%; top: 50%; }
+.play::before { width: 72px; height: 72px; margin: -36px; border-radius: 50%; background: var(--win); box-shadow: 0 2px 12px rgba(30, 10, 25, 0.35); }
+.play::after { width: 24px; height: 28px; margin: -14px -9px; background: var(--ink); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.play:hover::after { background: var(--accent); }
+.play:focus-visible { outline-offset: -6px; }
+@media (forced-colors: active) {
+  .play::before { border: 1px solid ButtonText; }
+  .play::after, .play:hover::after { background: ButtonText; }
+}
+.on ~ .play { display: none; }
+/* Zoomed out, a window's content takes no clicks; the fullscreen video still must. */
+#video video:fullscreen { pointer-events: auto; cursor: auto; }
+.tag { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 4px 12px; border-radius: var(--radius-small); background: var(--win); color: var(--ink); box-shadow: 0 1px 4px rgba(30, 10, 25, 0.25); font-size: 14px; line-height: 1.4; }
+
+.cmds { margin: 0 0 14px; padding: 6px; border-radius: var(--radius); background: var(--tint); }
+.cmds button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  font-size: 14.5px;
+  text-align: left;
+}
+.cmds button span { color: var(--muted); }
+.cmds button:hover { background: var(--line); }
+.cmds button:focus-visible { outline-offset: 0; }
+
+/* From 1000 px the hero and the video sit side by side, as on the canvas. */
+@media (min-width: 1000px) {
+  html:not(.canvas) #world { display: grid; grid-template-columns: 516fr 660fr; column-gap: 24px; }
+  html:not(.canvas) #world > * { grid-column: 1 / -1; }
+  html:not(.canvas) #world > .hero { grid-column: 1; container-type: inline-size; padding-bottom: 0; }
+  html:not(.canvas) #world > .demo { grid-column: 2; grid-row: 1; align-self: center; margin-top: 30px; }
+  html:not(.canvas) h1 { font-size: 9.3cqi; }
+}
+@media (max-width: 999px) {
+  html:not(.canvas) h1 { font-size: clamp(26px, 8.6vw, 52px); }
+}
+
+/* On a dark wallpaper the text on the ground turns light. */
+[data-ground="light"] { --outline: #77767b; }
+[data-ground="dark"] { --ground-ink: #fff7fa; --ground-muted: #fff7fa; }
+[data-ground="dark"] .hero-text { text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 0, 0, 0.7); }
+[data-ground="dark"] .btn.primary { background: #fff; color: var(--ink); text-shadow: none; }
+[data-ground="dark"] .btn.primary:hover { background: #ffe3ec; }
+[data-ground="dark"] .hero :focus-visible { outline-color: #fff; }
+/* Where a wallpaper is too light or too mixed for light text, the text gets a sheet of paper. */
+[data-ground="paper"] .hero-text::before {
+  content: "";
+  position: absolute;
+  inset: -22px -24px -24px;
+  z-index: -1;
+  border-radius: var(--radius);
+  background: var(--win);
+  box-shadow: var(--win-shadow);
+}
+[data-ground="paper"]:not(.canvas) .hero-text::before { inset: -22px -12px -24px; }
+
+html:not(.canvas) .outline { max-width: 554px; margin-left: auto; margin-right: auto; padding: 56px; border: 1px solid var(--outline); }
+/* Only in the page: a canvas window keeps its width and its height from places.css on any screen. */
+@media (max-width: 599px) {
+  html:not(.canvas) #move table { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; }
+  html:not(.canvas) #move :is(thead, tbody, tr) { display: contents; }
+  html:not(.canvas) #move :is(th, td) { padding-right: 0; }
+  /* Still there for screen readers, which otherwise pair every cell with the wrong column. */
+  html:not(.canvas) #move thead td { display: block; position: absolute; padding: 0; border: 0; }
+  html:not(.canvas) #move tbody th { grid-column: 1 / -1; padding-bottom: 0; border: 0; }
+  html:not(.canvas) #move tbody td { padding-top: 4px; }
+}
+
+@media (max-width: 699px) {
+  html:not(.canvas) .topbar { padding: 0 16px; }
+  html:not(.canvas) main { padding-left: 16px; padding-right: 16px; }
+  html:not(.canvas) #world > * + * { margin-top: 56px; }
+  html:not(.canvas) .hero { padding: 32px 0 24px; }
+  html:not(.canvas) .logo { width: 88%; margin-bottom: 30px; }
+  [data-ground="paper"]:not(.canvas) .hero-text::before { inset: -16px -8px -18px; }
+  html:not(.canvas) .win { --pad: 20px; --bar-pad: 20px; }
+  html:not(.canvas) .outline { padding: 24px; }
+  html:not(.canvas) .tabs { gap: 2px; margin-left: -8px; }
+  html:not(.canvas) .tabs button { padding: 0 8px; }
+}
+
+html.canvas, html.canvas body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.canvas { touch-action: none; }
+/* A page the browser has zoomed keeps the browser's own gestures, the only way back out. */
+html.canvas.magnified { touch-action: auto; }
+
+html.canvas main {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: clip;
+}
+html.canvas #world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transform: translate3d(var(--tx, 50vw), var(--ty, 50vh), 0) scale(var(--z, 1));
+}
+html.canvas.zooming #world { will-change: transform; }
+html.canvas.placing #world { visibility: hidden; }
+html.canvas .cluster { display: contents; }
+html.canvas .win, html.canvas .decal {
+  position: absolute;
+  left: calc(var(--x) * 1px);
+  top: calc(var(--y) * 1px);
+  width: calc(var(--w) * 1px);
+}
+html.canvas .win { height: calc(var(--h) * 1px); contain: layout; }
+html.canvas .body { overflow: hidden; }
+html.canvas .bar { cursor: grab; }
+/* Zoomed out a window is one target: a click flies to it, a drag moves it, nothing inside reacts.
+   A finger still needs the title bar. */
+html.canvas.far .win, html.canvas.far .bar { cursor: pointer; }
+html.canvas.far .win > :not(.bar) { pointer-events: none; }
+html.canvas.dragging * { cursor: grabbing !important; }
+html.canvas .decal { user-select: none; -webkit-user-select: none; }
+html.canvas .hero { padding: 190px 0 0; }
+/* A wider fallback font would wrap the headline while the font loads. */
+html.canvas h1 { white-space: nowrap; }
+/* A sticker over the headline, at home in the middle between the top bar and the headline, full size from 240 px of
+   space. */
+html.canvas .logo {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: calc((190px - var(--sky, 110px)) / 2);
+  width: min(429px, calc((190px + var(--sky, 110px)) * 1.79));
+  margin: 0;
+  transform: translate(-50%, -50%) rotate(-4deg);
+}
+
+.monitor { height: calc(var(--h) * 1px); pointer-events: none; }
+/* One px at any zoom: a scaled CSS border thins out and Firefox drops sides of it. */
+.monitor svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.monitor rect { fill: none; stroke: var(--outline); stroke-width: calc(1px / var(--z, 1)); }
+
+html.canvas .win.suspended .body, html.canvas .win.suspended .bar > *, html.canvas .win.suspended > .close { visibility: hidden; }
+.restore {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+html.canvas .topbar {
+  inset: 12px 12px auto 12px;
+  height: 40px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+html.canvas .brand, html.canvas .topnav, .zoombar {
+  background: var(--win);
+  border-radius: var(--radius);
+  box-shadow: var(--win-shadow);
+  pointer-events: auto;
+}
+html.canvas .brand { height: 40px; padding: 0 16px; }
+html.canvas .topnav { height: 40px; padding: 0 16px; gap: 20px; }
+/* The top bar fits a phone, down to 320 px. */
+@media (max-width: 599px) {
+  .topnav, html.canvas .topnav { gap: 14px; }
+  html.canvas .brand, html.canvas .topnav { padding: 0 12px; }
+}
+@media (max-width: 359px) {
+  .brand { font-size: 16px; }
+  .topnav, html.canvas .topnav { gap: 10px; font-size: 14px; }
+  html.canvas .topbar { inset: 8px 8px auto; }
+  html.canvas .brand, html.canvas .topnav { padding: 0 10px; }
+}
+
+.zoombar {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 4px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.zoombar button { height: 40px; min-width: 32px; padding: 0 9px; border: 0; border-radius: var(--radius-small); background: none; }
+.zoombar button:hover { background: var(--tint); }
+.zoombar .zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
+.where {
+  min-width: 128px;
+  padding: 0 10px 0 8px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  text-align: right;
+}
+
+@media (max-width: 1039px) { .where { display: none; } }

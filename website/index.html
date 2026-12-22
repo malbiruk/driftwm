@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>driftwm: a trackpad-first infinite canvas Wayland compositor</title>
+<meta name="description" content="A trackpad-first infinite canvas Wayland compositor for Linux. The screen is a camera: pan to the next window, zoom out to see them all.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://driftwm.dev/">
+<link rel="icon" href="favicon.png" type="image/png" sizes="96x96">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="driftwm">
+<meta property="og:url" content="https://driftwm.dev/">
+<meta property="og:title" content="driftwm: a trackpad-first infinite canvas Wayland compositor">
+<meta property="og:description" content="A trackpad-first infinite canvas Wayland compositor for Linux. The screen is a camera: pan to the next window, zoom out to see them all.">
+<meta property="og:image" content="https://driftwm.dev/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The driftwm logo on a pink cloud">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "driftwm",
+  "description": "A trackpad-first infinite canvas Wayland compositor for Linux. The screen is a camera: pan to the next window, zoom out to see them all.",
+  "url": "https://driftwm.dev/",
+  "image": "https://driftwm.dev/preview.jpg",
+  "applicationCategory": "DesktopEnhancementApplication",
+  "operatingSystem": "Linux",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
+  "downloadUrl": "https://github.com/malbiruk/driftwm/releases",
+  "softwareHelp": { "@type": "CreativeWork", "url": "https://docs.driftwm.dev/" },
+  "sameAs": "https://github.com/malbiruk/driftwm"
+}
+</script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="places.css">
+<script>
+// The README used to be this page. Links to its headings go on to the page that has the topic.
+(function () {
+  var moved = {
+    '#features': 'https://docs.driftwm.dev/',
+    '#pan--zoom': 'https://docs.driftwm.dev/navigation.html#pan',
+    '#window-navigation': 'https://docs.driftwm.dev/navigation.html#going-to-a-window',
+    '#touchscreen': 'https://docs.driftwm.dev/navigation.html#touchscreen',
+    '#infinite-background': 'https://docs.driftwm.dev/background.html',
+    '#window-rules': 'https://docs.driftwm.dev/window-rules.html',
+    '#multi-monitor': 'https://docs.driftwm.dev/several-monitors.html',
+    '#panels-docks--taskbars': 'https://docs.driftwm.dev/desktop.html',
+    '#window-suspend--session-restore': 'https://docs.driftwm.dev/suspend.html',
+    '#everything-else': 'https://docs.driftwm.dev/',
+    '#arch-linux-aur': 'https://docs.driftwm.dev/install.html#arch-linux',
+    '#nixos--nix': 'https://docs.driftwm.dev/nixos.html',
+    '#nixos-module': 'https://docs.driftwm.dev/nixos.html#nixos-module',
+    '#home-manager-module': 'https://docs.driftwm.dev/nixos.html#home-manager-module',
+    '#build-from-source': 'https://docs.driftwm.dev/install.html#building-and-installing',
+    '#offline-build': 'https://docs.driftwm.dev/install.html#offline-build',
+    '#running': 'https://docs.driftwm.dev/getting-started.html#1-starting',
+    '#optional-runtime-dependencies': 'https://docs.driftwm.dev/install.html#programs-for-the-default-keys',
+    '#configuration': 'https://docs.driftwm.dev/config-file.html',
+    '#example-setup': 'https://docs.driftwm.dev/desktop.html#the-setup-in-extras',
+    '#contributing': 'https://github.com/malbiruk/driftwm/blob/main/CONTRIBUTING.md',
+    '#merch': 'https://github.com/malbiruk/driftwm#merch',
+    '#license': 'https://github.com/malbiruk/driftwm/blob/main/LICENSE'
+  }[location.hash];
+  if (moved) location.replace(moved);
+})();
+</script>
+<script>
+(function () {
+  var root = document.documentElement, choice, arrived;
+  try { choice = localStorage.getItem('driftwm-view'); arrived = sessionStorage.getItem('driftwm-arrived'); } catch (e) {}
+  var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Phones start in the page both ways up: style.css says what a phone is.
+  window.wantsCanvas = function () {
+    return !getComputedStyle(root).getPropertyValue('--phone') && (choice ? choice === 'canvas' : !still);
+  };
+  // The choice holds for the visit also where storage is refused.
+  window.chooseView = function (view) {
+    choice = view;
+    try { localStorage.setItem('driftwm-view', view); } catch (e) {}
+  };
+  // Home is the hero and the video, 1248 x 576 canvas px around 0 0: at 100% where that fits, in the middle of the
+  // screen, but nearer the left and the top where the next group, 80 px away, would look in by less than 64 px.
+  // Narrower than 1408 nothing looks in from the side; narrower than 1024 it shows the hero, as wide as leaves its
+  // sheet of paper, 24 px around it, 4 px inside the screen and 20 px of the video looking in. There the hero ends
+  // above the zoom bar, or lower where the sheet stays 8 px clear of the bar beside it, 246 px with its gap.
+  // sky is the canvas px between the top bar and the hero, at most 110.
+  window.homeView = function () {
+    var narrow = innerWidth < 1024;
+    var beside = Math.min((innerHeight - 68) / 600, (innerWidth - 302) / 568);
+    var z = narrow ? Math.min(1, (innerWidth - 24) / 612, Math.max((innerHeight - 116) / 576, beside)) : Math.min(1, (innerWidth - 32) / 1248, (innerHeight - 76) / 576);
+    var side = Math.max(24 * z + 4, Math.min(48, innerWidth - 652 * z));
+    var freeX = innerWidth - 1248 * z, freeY = innerHeight - 576 * z;
+    var left = narrow ? side : freeX < 160 * z ? freeX / 2 : Math.max(48, Math.min(freeX / 2, freeX - 80 * z - 64));
+    var top = Math.max(64, Math.min(freeY / 2, freeY - 80 * z - 64));
+    return { x: (innerWidth / 2 - left) / z - 624, y: (innerHeight / 2 - top) / z - 288, w: 1 / z, sky: Math.min(110, (top - 52) / z) };
+  };
+  var home = homeView(), z = 1 / home.w, canvas = wantsCanvas();
+  root.className = (canvas ? 'js canvas' : 'js') + ('WebGLRenderingContext' in window ? ' webgl' : '');
+  root.style.setProperty('--sky', home.sky + 'px');
+  if (!canvas) return;
+  if (location.hash) root.classList.add('placing');
+  else if (!arrived && !still) { z /= 2; root.setAttribute('data-arrive', ''); }
+  root.style.setProperty('--tx', innerWidth / 2 - home.x * z + 'px');
+  root.style.setProperty('--ty', innerHeight / 2 - home.y * z + 'px');
+  root.style.setProperty('--z', z);
+})();
+</script>
+<script src="wallpapers.js" defer></script>
+<script src="site.js" defer onerror="document.documentElement.classList.remove('js', 'canvas', 'webgl')"></script>
+</head>
+<body>
+<div class="ground"><canvas id="ground" aria-hidden="true"></canvas></div>
+
+<a class="skip" href="#install">Skip to Install</a>
+<header class="topbar">
+  <a class="brand" href="#home">driftwm</a>
+  <nav class="topnav" aria-label="Main">
+    <a href="https://docs.driftwm.dev/">Docs</a>
+    <a href="https://github.com/malbiruk/driftwm">GitHub</a>
+    <button class="textbtn switch js-only" type="button"><span class="canvas-only">Page view</span><span class="page-only">Canvas view</span></button>
+  </nav>
+</header>
+
+<main id="viewport">
+<div id="world">
+
+<section class="decal hero" id="home" tabindex="-1" aria-labelledby="home-h">
+  <img class="logo" src="logo.svg" width="429" height="182" alt="driftwm">
+  <div class="hero-text">
+    <h1 id="home-h">A trackpad-first<br> infinite canvas<br> Wayland compositor</h1>
+    <p class="lede">The screen is a camera: pan to the next window, zoom out to see them all, press Super + A to get back to the start.</p>
+    <p class="actions"><a class="btn primary" href="#install">Install</a> <a class="btn try" href="#move">Try it here</a></p>
+    <p class="hint canvas-only">This page works the same way. <span class="mouse-only">Drag the background to move, or press W to see all "windows".</span><span class="touch-only">Drag to move, pinch to zoom, or tap All windows.</span></p>
+  </div>
+</section>
+
+<div class="cluster demo">
+  <section class="win" id="video" tabindex="-1" aria-labelledby="video-h">
+    <div class="bar"><h2 id="video-h">Video</h2></div>
+    <div class="body">
+      <img src="video/driftwm-poster.webp" width="1600" height="900" alt="A real driftwm screen: a sheet of keys and gestures on a photo of the coast, and in the corner a dark panel that shows the fingers on the trackpad.">
+      <video poster="video/driftwm-poster.webp" controls playsinline preload="none" tabindex="0" aria-labelledby="video-h">
+        <source src="video/driftwm.webm" type="video/webm">
+        <source src="video/driftwm.mp4" type="video/mp4">
+      </video>
+      <button class="play js-only" type="button" aria-label="Play the video"></button>
+      <div class="failed" role="status"><p class="tag" hidden>The video could not be loaded.</p></div>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Video and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster stack" style="--cols:690fr 370fr">
+  <section class="win" id="install" tabindex="-1" aria-labelledby="install-h">
+    <div class="bar"><h2 id="install-h">Install</h2></div>
+    <div class="body">
+      <div class="tabs js-only" role="tablist" aria-label="Distribution">
+        <button type="button" role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">Arch</button>
+        <button type="button" role="tab" id="tab-nixos" aria-controls="panel-nixos" aria-selected="false" tabindex="-1">NixOS</button>
+        <button type="button" role="tab" id="tab-fedora" aria-controls="panel-fedora" aria-selected="false" tabindex="-1">Fedora</button>
+        <button type="button" role="tab" id="tab-debian" aria-controls="panel-debian" aria-selected="false" tabindex="-1">Debian, Ubuntu</button>
+        <button type="button" role="tab" id="tab-other" aria-controls="panel-other" aria-selected="false" tabindex="-1">Other</button>
+      </div>
+      <div class="panel shown" id="panel-arch" role="tabpanel" aria-labelledby="tab-arch">
+        <h3>Arch</h3>
+        <p>From the AUR.</p>
+        <div class="code"><pre><code>yay -S driftwm</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>Add a terminal and an app launcher, for example:</p>
+        <div class="code"><pre><code>sudo pacman -S foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#arch-linux" aria-label="More about installing on Arch">More about installing</a></p>
+      </div>
+      <div class="panel" id="panel-nixos" role="tabpanel" aria-labelledby="tab-nixos">
+        <h3>NixOS</h3>
+        <div class="code"><pre><code># flake.nix
+inputs.driftwm.url = "github:malbiruk/driftwm";
+inputs.driftwm.inputs.nixpkgs.follows = "nixpkgs";
+
+# add driftwm to the arguments of outputs, then in nixosSystem:
+modules = [
+  driftwm.nixosModules.default
+  ({ pkgs, ... }: {
+    programs.driftwm.enable = true;
+    environment.systemPackages = [ pkgs.foot pkgs.fuzzel ];
+  })
+];</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>There is a <a href="https://docs.driftwm.dev/nixos.html#home-manager-module">Home Manager module</a> too.</p>
+        <p class="more"><a href="https://docs.driftwm.dev/nixos.html" aria-label="More about installing on NixOS">More about installing</a></p>
+      </div>
+      <div class="panel" id="panel-fedora" role="tabpanel" aria-labelledby="tab-fedora">
+        <h3>Fedora</h3>
+        <p>From the Terra repository.</p>
+        <div class="code"><pre><code>sudo dnf install <span class="nb">--nogpgcheck</span> <span class="nb">--repofrompath</span> 'terra,https://repos.fyralabs.com/terra$releasever' <span class="nb">terra-release</span> <span class="nb">terra-gpg-keys</span></code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <div class="code"><pre><code>sudo dnf install driftwm</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>Add a terminal and an app launcher, for example:</p>
+        <div class="code"><pre><code>sudo dnf install foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#fedora" aria-label="More about installing on Fedora">More about installing</a></p>
+      </div>
+      <div class="panel" id="panel-debian" role="tabpanel" aria-labelledby="tab-debian">
+        <h3>Debian, Ubuntu</h3>
+        <p>There is no package, so build it. Get Rust from <a href="https://rustup.rs/">rustup</a> first.</p>
+        <div class="code"><pre><code>sudo apt install git make gcc pkg-config libseat-dev libdisplay-info-dev libinput-dev libudev-dev libgbm-dev libxkbcommon-dev libwayland-dev
+git clone https://github.com/malbiruk/driftwm.git
+cd driftwm
+make build
+sudo make install</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>Add a terminal and an app launcher, for example:</p>
+        <div class="code"><pre><code>sudo apt install foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#debian-and-ubuntu" aria-label="More about installing on Debian and Ubuntu">More about installing</a></p>
+      </div>
+      <div class="panel" id="panel-other" role="tabpanel" aria-labelledby="tab-other">
+        <h3>Other distros</h3>
+        <p>Build it from source. The build needs Rust 1.88 or newer, a C compiler, git, make, pkg-config, and the development files of libseat, libdisplay-info (0.1 to 0.3), libinput, libudev, libgbm, libxkbcommon and libwayland.</p>
+        <div class="code"><pre><code>git clone https://github.com/malbiruk/driftwm.git
+cd driftwm
+make build
+sudo make install</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>Then add a terminal and an app launcher, for example foot and fuzzel.</p>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#other-distros" aria-label="More about installing on other distributions">More about installing</a></p>
+      </div>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Install and keep its place"></button>
+  </section>
+  <section class="win" id="keys" tabindex="-1" aria-labelledby="keys-h">
+    <div class="bar"><h2 id="keys-h">First start</h2></div>
+    <div class="body">
+      <p>Pick driftwm on the login screen. To try it first, run <code>driftwm</code> in a terminal: it opens in a window.</p>
+      <p>The canvas starts empty, without a panel or a menu.</p>
+      <ul class="keylist">
+        <li><span class="keys">Super + Return</span> terminal</li>
+        <li><span class="keys">Super + D</span> app launcher</li>
+        <li><span class="keys">Super + Q</span> close the window</li>
+        <li><span class="keys">Super + Ctrl + Shift + Q</span> quit</li>
+      </ul>
+      <p>Super is usually the Windows key. When driftwm runs in a window, use Alt instead.</p>
+      <p>For a panel, add waybar, or use a full shell.</p>
+      <p class="links"><a href="https://docs.driftwm.dev/keys.html">All keys</a> <a href="https://github.com/malbiruk/driftwm/tree/main/extras">A ready setup</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close First start and keep its place"></button>
+  </section>
+  <section class="win" id="move" data-name="Moving around" tabindex="-1" aria-labelledby="move-h">
+    <div class="bar"><h2 id="move-h">Move the view</h2></div>
+    <div class="body">
+      <table>
+        <thead><tr><td></td><th scope="col">Trackpad or touchscreen</th><th scope="col">Mouse or keyboard</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Pan</th><td>3-finger swipe</td><td>Drag the canvas</td></tr>
+          <tr><th scope="row">Zoom</th><td>3-finger pinch</td><td>Super + wheel</td></tr>
+          <tr><th scope="row">Next window</th><td>4-finger swipe</td><td>Super + arrows</td></tr>
+          <tr><th scope="row">All windows</th><td>4-finger pinch in</td><td>Super + W</td></tr>
+          <tr><th scope="row">Home and back</th><td>4-finger pinch out</td><td>Super + A</td></tr>
+        </tbody>
+      </table>
+      <p>Zoomed out, click a window to go to it.</p>
+      <p class="note canvas-only"><span class="mouse-only">On this page these keys work without Super.</span><span class="touch-only">On this page, drag with one finger and pinch to zoom.</span></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Moving around and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster stack" style="--cols:560fr 500fr">
+  <section class="win" id="windows" data-name="Moving windows" tabindex="-1" aria-labelledby="windows-h">
+    <div class="bar" id="snapping"><h2 id="windows-h">Move and resize windows</h2></div>
+    <div class="body">
+      <p>Put two windows close together and they snap into a group.</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">Move a window</th><td>Alt + left drag</td></tr>
+          <tr><th scope="row">Move the group</th><td>Alt + Shift + left drag</td></tr>
+          <tr><th scope="row">Resize, neighbours follow</th><td>Alt + right drag</td></tr>
+          <tr><th scope="row">Maximize</th><td>Super + M</td></tr>
+        </tbody>
+      </table>
+      <p class="note canvas-only">Try it here: drag this window by its title bar. At the edge of the screen the view moves along.<span class="mouse-only"> Hold Shift to move the whole group.</span></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Moving windows and keep its place"></button>
+  </section>
+  <section class="win" id="suspend" data-name="Suspend" tabindex="-1" aria-labelledby="suspend-h">
+    <div class="bar"><h2 id="suspend-h">Close an app, keep its place</h2></div>
+    <div class="body">
+      <p>Super + Shift + Q leaves only the name of the app there. Click the name to open the app again. Your windows come back the same way after a restart.</p>
+      <p class="note canvas-only">Try it here with any ×.</p>
+      <p class="more"><a href="https://docs.driftwm.dev/suspend.html">Suspend and restore</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Suspend and keep its place"></button>
+  </section>
+  <section class="win" id="rules" tabindex="-1" aria-labelledby="rules-h">
+    <div class="bar"><h2 id="rules-h">Window rules</h2></div>
+    <div class="body">
+      <p>Match windows by app id or title: the exact name, a * wildcard or a regex.</p>
+      <div class="code"><pre><code><span class="c"># config.toml</span>
+
+<span class="c"># Every Steam game gets all keys, Super too</span>
+<span class="h">[[window_rules]]</span>
+app_id <span class="o">=</span> <span class="v">"steam_app_*"</span>
+pass_keys <span class="o">=</span> <span class="v">true</span>
+
+<span class="c"># A clock on the canvas, under the windows</span>
+<span class="h">[[window_rules]]</span>
+app_id <span class="o">=</span> <span class="v">"my-clock"</span>
+position <span class="o">=</span> <span class="v">[0, 400]</span>
+widget <span class="o">=</span> <span class="v">true</span>
+decoration <span class="o">=</span> <span class="v">"none"</span></code></pre></div>
+      <p class="more"><a href="https://docs.driftwm.dev/window-rules.html">All rules</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Window rules and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster">
+  <section class="win" id="wallpapers" data-name="Wallpapers" tabindex="-1" aria-labelledby="wallpapers-h">
+    <div class="bar"><h2 id="wallpapers-h">Wallpapers move with the canvas</h2></div>
+    <div class="body">
+      <p class="with-gl">These are included. Pick one to try it here.</p>
+      <div class="swatches with-gl" role="radiogroup" aria-labelledby="wallpapers-h">
+        <label class="swatch"><input type="radio" name="wallpaper" value="dot_grid" data-view="40 40 1 0" data-ground="light"><canvas width="260" height="120"></canvas><span>Dot grid <small>driftwm's default</small></span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="compass_grid" data-view="-1400 -1300 0.8 0" data-ground="dark"><canvas width="260" height="120"></canvas><span>Compass grid</span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="pink_cloud" data-view="900 500 0.16 0" data-scale="0.5" checked><canvas width="260" height="120"></canvas><span>Pink cloud</span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="blue_drift" data-view="200 100 0.6 0" data-ground="paper" data-scale="0.5"><canvas width="260" height="120"></canvas><span>Blue drift</span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="dark_sea" data-view="300 300 0.6 0" data-ground="dark" data-scale="0.5"><canvas width="260" height="120"></canvas><span>Dark sea</span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="dense_clouds" data-view="0 0 0.2 20" data-ground="dark" data-scale="0.5" data-moves><canvas width="260" height="120"></canvas><span>Dense clouds <small>animated</small></span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="acid_lava" data-view="100 200 0.6 10" data-ground="paper" data-scale="0.5" data-moves><canvas width="260" height="120"></canvas><span>Acid lava <small>animated</small></span></label>
+        <label class="swatch"><input type="radio" name="wallpaper" value="fast_smoke" data-view="0 0 0.6 6" data-ground="dark" data-scale="0.5" data-moves><canvas width="260" height="120"></canvas><span>Fast smoke <small>animated</small></span></label>
+      </div>
+      <p class="without-gl">These are included:</p>
+      <ul class="without-gl names">
+        <li>Dot grid</li><li>Compass grid</li><li>Pink cloud</li><li>Blue drift</li><li>Dark sea</li><li>Dense clouds</li><li>Acid lava</li><li>Fast smoke</li>
+      </ul>
+      <p class="links"><a href="https://docs.driftwm.dev/shaders.html">Write your own</a> <a href="https://github.com/malbiruk/driftwm/discussions/143">Gallery</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Wallpapers and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster outline">
+  <section class="win" id="screens" data-name="Monitors" tabindex="-1" aria-labelledby="screens-h">
+    <div class="bar"><h2 id="screens-h">Several monitors</h2></div>
+    <div class="body">
+      <p>Each one has its own place and zoom. A thin outline shows where the others are looking.</p>
+      <p class="note">The outline around this window is an example.</p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Monitors and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster" style="--cols:500fr 560fr">
+  <section class="win" id="script" data-name="Scripts" tabindex="-1" aria-labelledby="script-h">
+    <div class="bar"><h2 id="script-h">Control it from scripts</h2></div>
+    <div class="body">
+      <p>driftwm msg sends commands to driftwm.<span class="canvas-only"> <span class="mouse-only">Click</span><span class="touch-only">Tap</span> a line to run it on this page.</span></p>
+      <div class="code page-only"><pre><code>$ driftwm msg action zoom-to-fit
+$ driftwm msg zoom 0.5
+$ driftwm msg action home-toggle</code></pre></div>
+      <ul class="cmds canvas-only">
+        <li><button type="button" data-act="all"><span aria-hidden="true">$ </span>driftwm msg action zoom-to-fit</button></li>
+        <li><button type="button" data-act="half"><span aria-hidden="true">$ </span>driftwm msg zoom 0.5</button></li>
+        <li><button type="button" data-act="home-toggle"><span aria-hidden="true">$ </span>driftwm msg action home-toggle</button></li>
+      </ul>
+      <p class="more"><a href="https://docs.driftwm.dev/ipc.html">IPC</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Scripts and keep its place"></button>
+  </section>
+  <section class="win" id="community" tabindex="-1" aria-labelledby="community-h">
+    <div class="bar"><h2 id="community-h">Community projects</h2></div>
+    <div class="body">
+      <ul class="projects">
+        <li><a href="https://github.com/rywby-dot/driftwm-minimap">Driftmap</a> a minimap on top of the screen</li>
+        <li><a href="https://github.com/C10udburst/driftwm-desktop">driftwm-desktop</a> your Desktop folder as icons on the canvas</li>
+        <li><a href="https://github.com/wwmaxik/driftwm-settings">driftwm-settings</a> a window to edit the config</li>
+        <li><a href="https://github.com/ORFLEM/just_enough_shell">Just Enough Shell</a> a small desktop shell</li>
+      </ul>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Community projects and keep its place"></button>
+  </section>
+</div>
+
+<div class="cluster" style="--cols:1fr 608px">
+  <section class="win" id="why" tabindex="-1" aria-labelledby="why-h">
+    <div class="bar" id="leaves-out"><h2 id="why-h">Why driftwm</h2></div>
+    <div class="body">
+      <p>Traditional window managers fit windows to the screen. Stacking ones pile them on top of each other. Tiling ones squeeze them in and spread the rest over workspaces.</p>
+      <p>driftwm does neither: windows lie on an endless canvas, and the screen is a camera over it. Windows keep their own size and stay where you put them. When two come close, they snap together into a group that can be moved, resized and viewed as one.</p>
+      <p>It is built around trackpad gestures, but every gesture also has a mouse or keyboard version, and touchscreens have their own. So it works the same on a laptop and at a desk.</p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close Why driftwm and keep its place"></button>
+  </section>
+  <section class="win" id="about" tabindex="-1" aria-labelledby="about-h">
+    <div class="bar"><h2 id="about-h">About</h2></div>
+    <div class="body">
+      <p>This is experimental software, primarily built with AI.</p>
+      <p>The name comes from panning: when you lift your fingers, the view drifts a little before it stops.</p>
+      <ul class="facts">
+        <li>Written in Rust, <span>GPL-3.0-or-later</span>.</li>
+        <li>Built on <a href="https://github.com/Smithay/smithay">smithay</a>.</li>
+        <li>Inspired by <a href="https://codeberg.org/wh1tepearl/vxwm">vxwm</a>.</li>
+        <li>Implementation details from <a href="https://github.com/niri-wm/niri">niri</a> and <a href="https://github.com/pop-os/cosmic-comp">cosmic-comp</a>.</li>
+        <li>Mirrored on <a href="https://radicle.network/nodes/oak.radicle.garden/rad%3Az3thbkTvNKX7KHVperByrPk3tcKBz">Radicle</a>.</li>
+      </ul>
+      <p class="links"><a href="https://github.com/malbiruk/driftwm/releases">Releases</a> <a href="https://github.com/malbiruk/driftwm/issues">Report a bug</a> <a href="https://github.com/malbiruk/driftwm/discussions">Discussions</a> <a href="https://github.com/malbiruk/driftwm/blob/main/website/CREDITS.md">Credits</a></p>
+    </div>
+    <button class="close canvas-only" type="button" aria-label="Close About and keep its place"></button>
+  </section>
+</div>
+
+<div class="decal monitor canvas-only" aria-hidden="true"><svg><rect x="0.5" y="0.5" width="100%" height="100%"/></svg></div>
+
+</div>
+</main>
+
+<div class="zoombar canvas-only" role="toolbar" aria-label="Camera">
+  <button type="button" data-act="all" title="All windows (W)">All windows</button>
+  <button type="button" data-act="out" aria-label="Zoom out" title="Zoom out (-)">−</button>
+  <button type="button" data-act="reset" class="zoom" aria-label="100%, zoom to 100%" title="Zoom to 100% (0)">100%</button>
+  <button type="button" data-act="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+  <span class="where">x 0  y 0</span>
+</div>
+</body>
+</html>

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+# Bundle website/ into one self-contained HTML file, for previews and attachments.
+#
+#     dev/scripts/bundle-website out.html
+#
+# A second argument is where the links into the docs lead instead:
+#
+#     dev/scripts/bundle-website out.html https://example.org/docs/
+
+import base64
+import pathlib
+import re
+import sys
+
+SITE = pathlib.Path(__file__).resolve().parents[2] / "website"
+DOCS = "https://docs.driftwm.dev/"
+MIME = {".woff2": "font/woff2", ".webp": "image/webp", ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4"}
+STYLE = r'<link rel="stylesheet" href="([^"]+)">'
+SCRIPT = r'<script src="([^"]+)" defer[^>]*></script>\n'
+
+
+def data_uri(path):
+    return f"data:{MIME[path.suffix]};base64," + base64.b64encode(path.read_bytes()).decode()
+
+
+def embed(match):
+    path = SITE / match[2]
+    # The clip may be missing: its link stays, and the player says that it could not load.
+    if path.suffix in (".webm", ".mp4") and not path.exists():
+        return match[0]
+    return f'{match[1]}="{data_uri(path)}"'
+
+
+def inline_css(name):
+    css = (SITE / name).read_text()
+    folder = (SITE / name).parent
+    return re.sub(r'url\("(?!data:)([^"]+)"\)', lambda m: f'url("{data_uri(folder / m[1])}")', css)
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: dev/scripts/bundle-website <out.html> [docs address]")
+    page = (SITE / "index.html").read_text()
+    page = re.sub(STYLE, lambda m: f"<style>\n{inline_css(m[1])}</style>", page)
+    # Inline scripts cannot be deferred, so they move to the end of the body, in the same order.
+    js = "\n".join((SITE / name).read_text() for name in re.findall(SCRIPT, page)).replace("</script", "<\\/script")
+    page = re.sub(SCRIPT, "", page)
+    page = re.sub(r'\b(src|poster)="(?!data:)([^"]+)"', embed, page)
+    # A preview is not the site: it must not claim its address, and search engines should leave it alone.
+    page = re.sub(r'<link rel="(?:canonical|icon|apple-touch-icon)".*\n|<meta (?:property="og:|name="twitter:).*\n', "", page)
+    page = re.sub(r'<script type="application/ld\+json">.*?</script>\n', "", page, flags=re.S)
+    page = page.replace("<title>", '<meta name="robots" content="noindex">\n<title>')
+    if len(sys.argv) == 3:
+        page = page.replace(f'href="{DOCS}', f'href="{sys.argv[2]}')
+    page = page.replace("</body>", f"<script>\n{js}</script>\n</body>")
+    pathlib.Path(sys.argv[1]).write_text(page)
+
+
+main()

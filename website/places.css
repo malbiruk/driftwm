@@ -1,0 +1,22 @@
+/* Window frames in canvas px: top left x and y, width, height. 0 0 is the middle of home, the hero and the video.
+   Each window is as wide as its text reads well and as high as its text, rounded up; Install's is its Arch tab's.
+   Windows 12 px apart are snapped, most of them with an edge in line. Groups don't line up with each other.
+   All windows shows the box around everything, and the middle of that box is near the middle of home.
+   The order of the sections in page view and for Tab is their order in index.html. */
+#home        { --x: -624;  --y: -288;  --w: 544;  --h: 576; }
+#video       { --x: -36;   --y: -241;  --w: 660;  --h: 418; }
+#install     { --x: 704;   --y: -288;  --w: 540;  --h: 346; }
+#keys        { --x: 1256;  --y: -288;  --w: 420;  --h: 540; }
+#move        { --x: -576;  --y: 340;   --w: 584;  --h: 416; }
+#windows     { --x: 20;    --y: 340;   --w: 560;  --h: 392; }
+#suspend     { --x: -576;  --y: 768;   --w: 500;  --h: 252; }
+#rules       { --x: 660;   --y: 390;   --w: 480;  --h: 499; }
+#wallpapers  { --x: 250;   --y: -960;  --w: 860;  --h: 449; }
+#screens     { --x: 1276;  --y: 593;   --w: 416;  --h: 211; }
+#script      { --x: -1450; --y: -723;  --w: 440;  --h: 306; }
+#community   { --x: -1704; --y: -288;  --w: 468;  --h: 332; }
+#why         { --x: -1224; --y: -288;  --w: 520;  --h: 452; }
+#about       { --x: -1300; --y: 340;   --w: 612;  --h: 343; }
+.monitor     { --x: 1220;  --y: 550;   --w: 528;  --h: 297; }
+@media (pointer: coarse) { #windows { --h: 369; } }
+html:not(.webgl) #wallpapers { --h: 217; }
