@@ -7,7 +7,7 @@
 </p>
 <p align="center"><sub>Primary repository: <a href="https://github.com/malbiruk/driftwm">GitHub</a> · Mirrors: <a href="https://radicle.network/nodes/oak.radicle.garden/rad%3Az3thbkTvNKX7KHVperByrPk3tcKBz">Radicle</a>, <a href="https://codeberg.org/malbiruk/driftwm">Codeberg</a></sub></p>
 
-https://github.com/user-attachments/assets/155511a6-0a6e-4681-9061-21be1e93e02a
+https://github.com/user-attachments/assets/6063bcb1-1ba6-4092-b2fd-bcb3f59ad9da
 
 Traditional window managers fit windows to the screen. Stacking ones pile them on top of each other. Tiling ones squeeze them in and spread the rest over workspaces.
 
