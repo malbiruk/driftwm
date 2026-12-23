@@ -1,20 +1,27 @@
 //! The IPC socket under clients that misbehave: one streaming requests is
-//! served a read at a time so the loop keeps turning, and a connection past
-//! the cap is told so and closed as soon as it is accepted.
+//! served a read at a time so the loop keeps turning, one that leaves its
+//! replies unread waits on its own and is closed after a while, and a
+//! connection past the cap is told so and closed as soon as it is accepted.
 
 use std::io::{ErrorKind, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::Fixture;
 use super::real::TempDir;
-use crate::ipc::protocol::Request;
+use crate::ipc::WRITE_TIMEOUT;
+use crate::ipc::protocol::{Reply, Request, Response, WindowSelector};
 
-fn request_line() -> Vec<u8> {
-    let mut line = serde_json::to_vec(&Request::Layout { short: false }).unwrap();
+fn line(request: &Request) -> Vec<u8> {
+    let mut line = serde_json::to_vec(request).unwrap();
     line.push(b'\n');
     line
+}
+
+fn request_line() -> Vec<u8> {
+    line(&Request::Layout { short: false })
 }
 
 /// Reply lines readable on `stream` right now, without waiting for more.
@@ -142,4 +149,248 @@ fn connections_past_the_cap_are_dropped_and_a_freed_slot_is_reused() {
         answered(&mut f, &mut next),
         "a freed slot takes a new connection"
     );
+}
+
+/// Enough [`Client::ask`] pairs that their replies fill a socket several times.
+const PAIRS: u64 = 200;
+
+/// A connection and what it has read so far.
+struct Client {
+    stream: UnixStream,
+    got: Vec<u8>,
+}
+
+impl Client {
+    fn new(ipc: &Path) -> Self {
+        let stream = connect(ipc);
+        stream.set_nonblocking(true).unwrap();
+        let got = Vec::new();
+        Self { stream, got }
+    }
+
+    /// Send [`PAIRS`] times a request with a long reply and one whose reply
+    /// names its place in the order, reading nothing. Returns the longest turn
+    /// of the loop while the replies come.
+    fn ask(&mut self, f: &mut Fixture) -> Duration {
+        let requests: Vec<u8> = (0..PAIRS)
+            .flat_map(|n| {
+                let numbered = Request::Resize {
+                    window: Some(WindowSelector::Id(1_000_000 + n)),
+                    to: None,
+                };
+                [line(&Request::Bindings), line(&numbered)].concat()
+            })
+            .collect();
+        self.stream.write_all(&requests).unwrap();
+        (0..50)
+            .map(|_| {
+                let start = Instant::now();
+                f.pump(1);
+                start.elapsed()
+            })
+            .max()
+            .unwrap()
+    }
+
+    /// Read up to `max` bytes of what has arrived. `false` once the server has
+    /// closed the connection.
+    fn read(&mut self, max: usize) -> bool {
+        let mut buf = vec![0u8; max];
+        match self.stream.read(&mut buf) {
+            Ok(0) => false,
+            Ok(n) => {
+                self.got.extend_from_slice(&buf[..n]);
+                true
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => true,
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => false,
+            Err(e) => panic!("ipc read error: {e}"),
+        }
+    }
+
+    /// Read every reply to [`Self::ask`] and check that each is whole and in
+    /// its place.
+    fn read_all_in_order(&mut self, f: &mut Fixture) {
+        let expected = 2 * PAIRS as usize;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut open = true;
+        while self.got.iter().filter(|&&b| b == b'\n').count() < expected {
+            let bytes = self.got.len();
+            assert!(open, "closed after {bytes} bytes of the replies");
+            assert!(Instant::now() < deadline, "stuck after {bytes} bytes");
+            f.pump(1);
+            open = self.read(65536);
+        }
+        let replies: Vec<Reply> = self
+            .got
+            .split_inclusive(|&b| b == b'\n')
+            .map(|line| serde_json::from_slice(line).expect("a whole reply line"))
+            .collect();
+        assert_eq!(replies.len(), expected);
+        for (n, pair) in replies.chunks(2).enumerate() {
+            assert!(matches!(pair[0], Ok(Response::Bindings(_))), "pair {n}");
+            let numbered = format!("no window with id {}", 1_000_000 + n);
+            assert_eq!(pair[1], Err(numbered), "pair {n}");
+        }
+    }
+}
+
+/// Whether a new connection is served rather than refused.
+fn slot_is_free(f: &mut Fixture, ipc: &Path) -> bool {
+    let mut probe = Client::new(ipc);
+    probe.stream.write_all(&request_line()).unwrap();
+    for _ in 0..50 {
+        f.pump(1);
+        probe.read(256);
+        if !probe.got.is_empty() {
+            return probe.got.starts_with(b"{\"Ok\"");
+        }
+    }
+    false
+}
+
+#[test]
+fn a_client_that_leaves_its_replies_unread_holds_up_neither_the_loop_nor_another_client() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let mut unread = Client::new(&ipc);
+    let mut other = connect(&ipc);
+
+    let longest = unread.ask(&mut f);
+
+    assert!(
+        longest < Duration::from_millis(500),
+        "one turn of the loop took {longest:?}"
+    );
+    assert!(answered(&mut f, &mut other));
+}
+
+#[test]
+fn a_client_that_reads_late_gets_every_reply_whole_and_in_order() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let mut client = Client::new(&ipc);
+
+    client.ask(&mut f);
+
+    client.read_all_in_order(&mut f);
+    assert!(
+        answered(&mut f, &mut client.stream),
+        "and its next request is served"
+    );
+}
+
+#[test]
+fn a_client_that_reads_one_reply_slowly_is_kept_past_the_time_limit() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let long = "x".repeat(1_000_000);
+    f.state().active_layout = long.clone();
+    let mut client = Client::new(&ipc);
+    client.stream.write_all(&request_line()).unwrap();
+    f.pump(2);
+
+    // So slowly that the socket isn't polled as writable, which takes it to be
+    // three quarters empty, within the limit.
+    let bytes_per_second = 80_000.0;
+    let start = Instant::now();
+    while start.elapsed() < WRITE_TIMEOUT * 5 / 2 {
+        let due = (bytes_per_second * start.elapsed().as_secs_f64()) as usize;
+        if due > client.got.len() {
+            let open = client.read(due - client.got.len());
+            assert!(open, "closed after {:?}", start.elapsed());
+        }
+        f.pump(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client.got.ends_with(b"\n") {
+        assert!(Instant::now() < deadline, "the rest doesn't come");
+        assert!(client.read(65536), "closed before the end of the reply");
+        f.pump(1);
+    }
+    let reply: Reply = serde_json::from_slice(&client.got).expect("a whole reply line");
+    assert_eq!(reply, Ok(Response::Layout(long)));
+}
+
+#[test]
+fn a_client_that_reads_nothing_is_closed_after_the_time_limit_and_its_slot_is_free() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc_with_cap(temp.path(), 1);
+    let mut unread = Client::new(&ipc);
+
+    let start = Instant::now();
+    unread.ask(&mut f);
+    while !slot_is_free(&mut f, &ipc) {
+        assert!(
+            start.elapsed() < WRITE_TIMEOUT * 5,
+            "the slot is still taken"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let held = start.elapsed();
+    assert!(held >= WRITE_TIMEOUT, "closed after only {held:?}");
+}
+
+#[test]
+fn a_client_that_dies_with_replies_unread_frees_its_slot_at_once() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc_with_cap(temp.path(), 1);
+    let mut unread = Client::new(&ipc);
+    unread.ask(&mut f);
+    assert!(!slot_is_free(&mut f, &ipc), "precondition: still connected");
+
+    drop(unread);
+    f.pump(1);
+
+    assert!(slot_is_free(&mut f, &ipc));
+}
+
+#[test]
+fn a_client_that_shuts_its_write_side_gets_every_reply_before_the_end() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let mut client = Client::new(&ipc);
+
+    client.ask(&mut f);
+    client.stream.shutdown(Shutdown::Write).unwrap();
+
+    client.read_all_in_order(&mut f);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while client.read(256) {
+        assert!(Instant::now() < deadline, "the connection stays open");
+        f.pump(1);
+    }
+}
+
+#[test]
+fn quit_is_answered_in_the_turn_that_ends_the_loop() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let mut client = Client::new(&ipc);
+    f.pump(1);
+
+    let quit = line(&Request::Action("quit".into()));
+    client.stream.write_all(&quit).unwrap();
+    f.pump(1);
+
+    client.read(256);
+    let reply: Reply = serde_json::from_slice(&client.got).expect("a reply");
+    assert_eq!(reply, Ok(Response::Ok));
 }

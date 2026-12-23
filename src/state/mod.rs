@@ -1020,7 +1020,7 @@ pub struct DriftWm {
     pub ipc_server: Option<crate::ipc::IpcServer>,
     /// Subscribed IPC connections receiving pushed state events. Pruned when a
     /// push write finds the connection gone, and on connection teardown.
-    pub ipc_subscribers: Vec<crate::ipc::Subscriber>,
+    pub ipc_subscribers: Vec<std::rc::Rc<std::cell::RefCell<crate::ipc::Outbox>>>,
     /// The state every subscriber holds or has queued, and the one the state
     /// file is written from: a pass that builds an equal one sends nothing.
     pub ipc_last_event: Option<crate::ipc::protocol::Event>,

@@ -68,8 +68,8 @@ Limits, beyond which the reply is an `Err`:
 - Bookmarks: 256, with names of up to 256 bytes.
 - `Layout`: needs `short`, so `{"Layout":{}}` is wrong.
 
-driftwm closes a connection that sends a line of over 1 MiB, or that doesn't read a reply within a
-second. It takes up to 1024 connections.
+driftwm closes a connection that sends a line of over 1 MiB, or that reads nothing of a waiting
+reply within a second. It takes up to 1024 connections.
 
 ## Responses
 

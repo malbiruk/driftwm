@@ -9,7 +9,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -91,6 +90,19 @@ impl Rig {
         subscriber
     }
 
+    /// A subscriber to a state that has just grown past what a socket holds.
+    fn subscribe_with_huge_state(&mut self) -> Subscriber {
+        self.map("w");
+        let subscriber = self.subscribe();
+        let toplevel = self.window("w").toplevel().unwrap().clone();
+        let huge_title = "x".repeat(300_000);
+        with_states(toplevel.wl_surface(), |states| {
+            let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap();
+            data.lock().unwrap().title = Some(huge_title);
+        });
+        subscriber
+    }
+
     fn state_reply(&mut self) -> Value {
         let reply = dispatch(Request::State, self.f.state());
         serde_json::to_value(&reply).unwrap()["Ok"]["State"].clone()
@@ -167,9 +179,7 @@ struct Subscriber {
 impl Subscriber {
     /// Send `Subscribe`; the acknowledgement and the snapshot come back.
     fn subscribe(&mut self, f: &mut Fixture) {
-        let mut request = serde_json::to_vec(&Request::Subscribe).unwrap();
-        request.push(b'\n');
-        self.stream.write_all(&request).unwrap();
+        self.send(&Request::Subscribe);
         let mut lines = Vec::new();
         for _ in 0..50 {
             f.pump(1);
@@ -182,6 +192,26 @@ impl Subscriber {
         assert!(lines[0].get("Ok").is_some(), "acknowledged: {}", lines[0]);
         self.snapshot = lines[1]["State"].clone();
         assert!(self.snapshot.is_object(), "snapshot: {}", lines[1]);
+    }
+
+    fn send(&mut self, request: &Request) {
+        let mut line = serde_json::to_vec(request).unwrap();
+        line.push(b'\n');
+        self.stream.write_all(&line).unwrap();
+    }
+
+    /// The next `count` lines, turning the loop and rendering nothing.
+    fn wait_for_lines(&mut self, f: &mut Fixture, count: usize) -> Vec<Value> {
+        let mut lines = self.lines();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lines.len() < count {
+            let come = lines.len();
+            assert!(Instant::now() < deadline, "only {come} of {count} lines");
+            f.pump(1);
+            lines.extend(self.lines());
+        }
+        assert_eq!(lines.len(), count);
+        lines
     }
 
     /// Every line that has arrived, whole: a torn line fails the parse.
@@ -517,14 +547,7 @@ fn a_second_subscribe_on_one_connection_is_acknowledged_and_gets_one_event_per_c
 #[test]
 fn with_the_socket_full_every_line_is_whole_across_a_repeated_subscribe() {
     let mut rig = Rig::new();
-    rig.map("w");
-    let mut subscriber = rig.subscribe();
-    let toplevel = rig.window("w").toplevel().unwrap().clone();
-    let huge_title = "x".repeat(300_000);
-    with_states(toplevel.wl_surface(), |states| {
-        let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap();
-        data.lock().unwrap().title = Some(huge_title);
-    });
+    let mut subscriber = rig.subscribe_with_huge_state();
     // Nobody reads: this event cannot fit the socket and stays pending, the next
     // one queues behind it, and the last change is one no pass has seen.
     rig.pass();
@@ -532,47 +555,75 @@ fn with_the_socket_full_every_line_is_whole_across_a_repeated_subscribe() {
     rig.pass();
     rig.move_camera((900.0, 100.0));
 
-    let reader = subscriber.stream.try_clone().unwrap();
-    let done = std::sync::Arc::new(AtomicBool::new(false));
-    let drain = std::thread::spawn({
-        let done = done.clone();
-        move || {
-            let mut reader = reader;
-            let mut bytes = Vec::new();
-            let mut buf = vec![0u8; 65536];
-            loop {
-                let finished = done.load(Ordering::SeqCst);
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => bytes.extend_from_slice(&buf[..n]),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                        if finished {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    Err(e) => panic!("ipc read error: {e}"),
-                }
-            }
-            bytes
-        }
-    });
-    let mut request = serde_json::to_vec(&Request::Subscribe).unwrap();
-    request.push(b'\n');
-    subscriber.stream.write_all(&request).unwrap();
-    rig.f.pump(3);
-    done.store(true, Ordering::SeqCst);
-    let bytes = drain.join().unwrap();
+    subscriber.send(&Request::Subscribe);
+    let lines = subscriber.wait_for_lines(&mut rig.f, 4);
 
-    let lines: Vec<Value> = bytes
-        .split(|&b| b == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice(line).expect("a whole JSON line"))
-        .collect();
     let acknowledgements = lines.iter().filter(|line| line.get("Ok").is_some()).count();
     assert_eq!(acknowledgements, 1);
     let reply = rig.state_reply();
     assert_eq!(lines.last().unwrap()["State"]["camera"], reply["camera"]);
+}
+
+#[test]
+fn a_request_on_a_full_socket_is_answered_between_whole_events_in_the_order_things_happened() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    let (home, _) = rig.view();
+    rig.pass();
+    rig.move_camera((700.0, 400.0));
+    rig.pass();
+    let (before, _) = rig.view();
+
+    subscriber.send(&Request::Layout { short: false });
+    rig.f.pump(1);
+    rig.move_camera((900.0, 100.0));
+    rig.pass();
+    let (after, _) = rig.view();
+
+    let lines = subscriber.wait_for_lines(&mut rig.f, 4);
+    assert_eq!(lines[0]["State"]["camera"], home);
+    assert_eq!(lines[1]["State"]["camera"], before);
+    assert!(lines[2]["Ok"].get("Layout").is_some(), "{}", lines[2]);
+    assert_eq!(lines[3]["State"]["camera"], after);
+
+    subscriber.send(&Request::Layout { short: false });
+    let next = subscriber.wait_for_lines(&mut rig.f, 1);
+    assert!(next[0]["Ok"].get("Layout").is_some(), "still served");
+}
+
+#[test]
+fn an_event_queued_behind_a_reply_arrives_with_no_further_frame() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    subscriber.send(&Request::State);
+    rig.f.pump(1);
+    rig.move_camera((700.0, 400.0));
+    rig.pass();
+    let (moved, _) = rig.view();
+
+    let lines = subscriber.wait_for_lines(&mut rig.f, 2);
+
+    assert!(lines[0]["Ok"].get("State").is_some());
+    assert_eq!(lines[1]["State"]["camera"], moved);
+}
+
+#[test]
+fn a_frame_while_a_reply_waits_leaves_the_request_behind_it_to_be_answered() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    subscriber.send(&Request::State);
+    subscriber.send(&Request::Layout { short: false });
+    rig.f.pump(1);
+    let begun = subscriber.lines();
+    assert!(begun.is_empty(), "precondition: the reply is cut off");
+    rig.move_camera((700.0, 400.0));
+    rig.pass();
+
+    let lines = subscriber.wait_for_lines(&mut rig.f, 3);
+
+    assert!(lines[0]["Ok"].get("State").is_some());
+    assert!(lines[1].get("State").is_some());
+    assert!(lines[2]["Ok"].get("Layout").is_some());
 }
 
 #[test]

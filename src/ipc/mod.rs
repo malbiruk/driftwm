@@ -1,15 +1,21 @@
+use std::cell::RefCell;
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::hash::Hash;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::AsRawFd;
+use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{
+    self, EventSource, Interest, LoopHandle, Mode, Poll, PostAction, Readiness, Token, TokenFactory,
+};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
@@ -35,9 +41,9 @@ pub(crate) const MAX_COMMAND_SIZE: usize = 1 << 20;
 /// away, which also takes it off the level-triggered listener.
 pub(crate) const MAX_CONNECTIONS: usize = 1024;
 
-/// Cap how long the writes of one reply may block in all, so a stuck or
-/// trickling reader can't hang the loop. It starts once the reply is ready, so
-/// a slow command (a large screenshot) doesn't eat into it.
+/// Close a connection once its client has taken nothing of a waiting reply for
+/// this long. It starts once the reply is ready, so a slow command (a large
+/// screenshot) doesn't eat into it.
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The largest size a request may ask for: a looser outer gate than the
@@ -149,9 +155,49 @@ fn refuse_connection(stream: UnixStream, max_connections: usize) {
     let reply: Reply = Err(format!(
         "{max_connections} IPC connections are already open"
     ));
-    if let Ok(mut line) = serde_json::to_vec(&reply) {
-        line.push(b'\n');
+    if let Ok(line) = json_line(&reply) {
         let _ = (&stream).write_all(&line);
+    }
+}
+
+/// A connection's socket, polled for what its callback asks for next: the
+/// callback of a plain `Generic` can't reach the interest of its own source.
+struct ConnectionSource(Generic<Rc<UnixStream>>);
+
+impl EventSource for ConnectionSource {
+    type Event = ();
+    type Metadata = ();
+    /// `None` ends the connection.
+    type Ret = Option<Interest>;
+    /// An error would end the compositor's loop, so a client can't cause one.
+    type Error = Infallible;
+
+    fn process_events<F>(
+        &mut self,
+        _: Readiness,
+        _: Token,
+        mut callback: F,
+    ) -> Result<PostAction, Self::Error>
+    where
+        F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
+    {
+        let Some(interest) = callback((), &mut ()) else {
+            return Ok(PostAction::Remove);
+        };
+        self.0.interest = interest;
+        Ok(PostAction::Reregister)
+    }
+
+    fn register(&mut self, poll: &mut Poll, tokens: &mut TokenFactory) -> calloop::Result<()> {
+        self.0.register(poll, tokens)
+    }
+
+    fn reregister(&mut self, poll: &mut Poll, tokens: &mut TokenFactory) -> calloop::Result<()> {
+        self.0.reregister(poll, tokens)
+    }
+
+    fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
+        self.0.unregister(poll)
     }
 }
 
@@ -163,101 +209,115 @@ fn accept_client(state: &mut DriftWm, stream: UnixStream, slot: Rc<()>) {
         tracing::warn!("IPC: failed to set client nonblocking: {e}");
         return;
     }
+    let stream = Rc::new(stream);
+    let outbox = Rc::new(RefCell::new(Outbox::new(stream.clone())));
     let mut buffer: Vec<u8> = Vec::with_capacity(256);
-    let source = Generic::new(stream, Interest::READ, Mode::Level);
-    // The callback hands a `&mut NoIoDrop<UnixStream>` which derefs to
-    // `&UnixStream`; its Read/Write impls take `&self`, so a shared ref suffices.
+    let source = ConnectionSource(Generic::new(stream, Interest::READ, Mode::Level));
     let registered = state
         .loop_handle
-        .insert_source(source, move |_, stream, state| {
+        .insert_source(source, move |(), (), state| {
             let _slot = &slot;
-            Ok(serve_connection(stream, &mut buffer, state))
+            let interest = serve_connection(&outbox, &mut buffer, state);
+            if interest.is_none() {
+                unsubscribe(&outbox, state);
+            }
+            interest
         });
     if let Err(e) = registered {
         tracing::warn!("IPC: failed to register client connection: {e}");
     }
 }
 
-/// Read once, answering each complete `\n`-terminated command the buffer then
-/// holds. The source is level-triggered, so anything still unread brings the
-/// callback back on the next turn of the loop, and a client streaming requests
-/// can't keep the loop here.
+/// Send what waits, then read once, answering each complete `\n`-terminated
+/// command the buffer then holds. The source is level-triggered, so anything
+/// still unread brings the callback back on the next turn of the loop, and a
+/// client streaming requests can't keep the loop here. While a reply waits for
+/// the socket, the commands behind it wait too, read or not. Returns what to
+/// poll the socket for next, `None` once the connection is over.
 fn serve_connection(
-    mut stream: &UnixStream,
+    outbox: &Rc<RefCell<Outbox>>,
     buffer: &mut Vec<u8>,
     state: &mut DriftWm,
-) -> PostAction {
-    let mut chunk = [0u8; 1024];
-    let n = match stream.read(&mut chunk) {
-        Ok(0) => return disconnect(stream, state), // EOF
-        Ok(n) => n,
-        Err(e) if e.kind() == ErrorKind::WouldBlock => return PostAction::Continue,
-        Err(e) => {
-            tracing::warn!("IPC read error: {e}");
-            return disconnect(stream, state);
-        }
-    };
-    buffer.extend_from_slice(&chunk[..n]);
-    if buffer.len() > MAX_COMMAND_SIZE {
-        tracing::warn!("IPC command too large, disconnecting");
-        return disconnect(stream, state);
-    }
-    // Only the bytes just read can complete a command: rescanning a long
-    // partial one on every read would stall the loop.
-    if !chunk[..n].contains(&b'\n') {
-        return PostAction::Continue;
-    }
-    while let Some(nl) = buffer.iter().position(|&b| b == b'\n') {
-        let line: Vec<u8> = buffer.drain(..=nl).collect();
-        // A half-written pushed event must be flushed before any
-        // reply, or the reply lands mid-line and corrupts framing.
-        if flush_pending_events(stream, state).is_err() {
-            return disconnect(stream, state);
-        }
-        let written = match serde_json::from_slice::<Request>(&line[..nl]) {
-            // Needs the raw stream to register a push channel, so it's
-            // handled here rather than through the stream-less dispatch.
-            Ok(Request::Subscribe) => subscribe(stream, state),
-            Ok(request) => write_reply(stream, &dispatch(request, state)),
-            Err(e) => write_reply(stream, &Err(format!("invalid request: {e}"))),
+) -> Option<Interest> {
+    let reply_waited = outbox.borrow().reply_pending;
+    outbox.borrow_mut().flush().ok()?;
+    if !reply_waited {
+        let mut chunk = [0u8; 1024];
+        let read = (&*outbox.borrow().stream).read(&mut chunk);
+        let n = match read {
+            Ok(0) => return None, // EOF
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Some(outbox.borrow().interest()),
+            Err(e) => {
+                tracing::warn!("IPC read error: {e}");
+                return None;
+            }
         };
-        if written.is_err() {
-            return disconnect(stream, state);
+        buffer.extend_from_slice(&chunk[..n]);
+        if buffer.len() > MAX_COMMAND_SIZE {
+            tracing::warn!("IPC command too large, disconnecting");
+            return None;
         }
+        // Only the bytes just read can complete a command: rescanning a long
+        // partial one on every read would stall the loop.
+        if !chunk[..n].contains(&b'\n') {
+            return Some(outbox.borrow().interest());
+        }
+    }
+    while !outbox.borrow().reply_pending
+        && let Some(nl) = buffer.iter().position(|&b| b == b'\n')
+    {
+        let line: Vec<u8> = buffer.drain(..=nl).collect();
+        let reply = match serde_json::from_slice::<Request>(&line[..nl]) {
+            // Needs the outbox to register for the events, so it's handled here
+            // rather than through `dispatch`.
+            Ok(Request::Subscribe) => subscribe(outbox, state),
+            Ok(request) => json_line(&dispatch(request, state)),
+            Err(e) => json_line(&Reply::Err(format!("invalid request: {e}"))),
+        };
+        outbox.borrow_mut().send_reply(&reply.ok()?).ok()?;
     }
     // A long command leaves its capacity behind on a connection that may live
     // on as a subscriber.
     buffer.shrink_to(4096);
-    PostAction::Continue
+    if outbox.borrow().reply_pending {
+        close_if_stalled(outbox, state);
+    }
+    Some(outbox.borrow().interest())
 }
 
-/// Tear down a connection, forgetting its subscription. Must run while the
-/// serving fd is still open: once calloop closes it, the fd number can be
-/// reused by a new connection, which would be sent the events a stale registry
-/// entry keyed on it still holds.
-fn disconnect(stream: &UnixStream, state: &mut DriftWm) -> PostAction {
-    let fd = stream.as_raw_fd();
-    state.ipc_subscribers.retain(|s| s.fd != fd);
-    PostAction::Remove
-}
-
-/// Blocking-flush any pushed-event bytes still pending on this connection's
-/// subscription (the client is mid-request, so it's reading).
-fn flush_pending_events(stream: &UnixStream, state: &mut DriftWm) -> std::io::Result<()> {
-    let fd = stream.as_raw_fd();
-    let Some(sub) = state.ipc_subscribers.iter_mut().find(|s| s.fd == fd) else {
-        return Ok(());
-    };
-    let partial = std::mem::take(&mut sub.partial);
-    let queued = sub.queued.take();
-    let deadline = Instant::now() + WRITE_TIMEOUT;
-    if !partial.is_empty() {
-        write_line(stream, &partial, deadline)?;
+/// Watch a waiting reply, closing the connection once the socket has taken
+/// nothing of it for [`WRITE_TIMEOUT`].
+fn close_if_stalled(outbox: &Rc<RefCell<Outbox>>, state: &DriftWm) {
+    if outbox.borrow().watched {
+        return;
     }
-    if let Some(event) = queued {
-        write_line(stream, &event, deadline)?;
-    }
-    Ok(())
+    let deadline = outbox.borrow().last_progress + WRITE_TIMEOUT;
+    let connection = Rc::downgrade(outbox);
+    let timer = state
+        .loop_handle
+        .insert_source(Timer::from_deadline(deadline), move |_, (), _| {
+            let Some(outbox) = connection.upgrade() else {
+                return TimeoutAction::Drop;
+            };
+            let mut outbox = outbox.borrow_mut();
+            // A socket is polled as writable only once it is mostly empty, which
+            // a slow reader may not get it to in time.
+            let _ = outbox.write_out();
+            if !outbox.reply_pending || outbox.writing.is_empty() {
+                outbox.watched = false;
+                return TimeoutAction::Drop;
+            }
+            let deadline = outbox.last_progress + WRITE_TIMEOUT;
+            if Instant::now() < deadline {
+                return TimeoutAction::ToInstant(deadline);
+            }
+            tracing::debug!("IPC: a client doesn't read its reply, disconnecting");
+            // Wakes the connection's own source, whose write then fails.
+            let _ = outbox.stream.shutdown(Shutdown::Both);
+            TimeoutAction::Drop
+        });
+    outbox.borrow_mut().watched = timer.is_ok();
 }
 
 pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
@@ -276,7 +336,7 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
         Request::State => Ok(cmd_state(state)),
         Request::Bindings => Ok(Response::Bindings(bindings_info(&state.config))),
         Request::DebugCounters => Ok(Response::DebugCounters(state.debug_counters())),
-        // Handled in serve_connection, which has the raw stream Subscribe needs.
+        // Handled in serve_connection, which has the outbox Subscribe needs.
         Request::Subscribe => unreachable!("Subscribe is handled before dispatch"),
         Request::Focus(arg) => cmd_focus(arg, state),
         Request::Move { window, to } => cmd_move(window, to, state),
@@ -1482,106 +1542,128 @@ fn union_rect(a: Rectangle<f64, Logical>, b: Rectangle<f64, Logical>) -> Rectang
     Rectangle::new((x0, y0).into(), (x1 - x0, y1 - y0).into())
 }
 
-/// Serialize and send a reply over `stream`, within [`WRITE_TIMEOUT`].
-fn write_reply(stream: &UnixStream, reply: &Reply) -> std::io::Result<()> {
-    let mut bytes = serde_json::to_vec(reply)?;
-    bytes.push(b'\n');
-    write_line(stream, &bytes, Instant::now() + WRITE_TIMEOUT)
+fn json_line(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    Ok(line)
 }
 
-/// Send a pre-serialized line on the request/reply path, waiting out a full
-/// socket so a large payload isn't truncated, but only until `deadline`. The
-/// stream stays nonblocking: a blocking write's `SO_SNDTIMEO` bounds each wait
-/// for buffer space, so a reader draining a little at a time could hold one
-/// write for as long as it liked.
-fn write_line(mut stream: &UnixStream, mut bytes: &[u8], deadline: Instant) -> std::io::Result<()> {
-    while !bytes.is_empty() {
-        match stream.write(bytes) {
-            Ok(0) => return Err(ErrorKind::WriteZero.into()),
-            Ok(n) => bytes = &bytes[n..],
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) if e.kind() == ErrorKind::WouldBlock => wait_writable(stream, deadline)?,
-            Err(e) => return Err(e),
+/// What a connection has still to be sent. Nothing here blocks: what the socket
+/// doesn't take stays for later.
+pub struct Outbox {
+    stream: Rc<UnixStream>,
+    /// On its way out: events, then at most one reply.
+    writing: Vec<u8>,
+    /// The newest event behind `writing`. It supersedes an older one, since each
+    /// is a full snapshot.
+    event: Option<Vec<u8>>,
+    /// `writing` ends with a reply, or did until the timer sent the rest. Only
+    /// the connection's source clears it, since it has to answer the commands
+    /// held back behind the reply. Until then events only queue.
+    reply_pending: bool,
+    /// When the reply was ready, or when the socket last took anything since.
+    last_progress: Instant,
+    /// A timer watches `last_progress`.
+    watched: bool,
+}
+
+impl Outbox {
+    fn new(stream: Rc<UnixStream>) -> Self {
+        Self {
+            stream,
+            writing: Vec::new(),
+            event: None,
+            reply_pending: false,
+            last_progress: Instant::now(),
+            watched: false,
         }
     }
-    Ok(())
-}
 
-/// Wait until `stream` takes more bytes, failing once `deadline` passes.
-fn wait_writable(stream: &UnixStream, deadline: Instant) -> std::io::Result<()> {
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return Err(ErrorKind::TimedOut.into());
-    }
-    let mut pollfd = libc::pollfd {
-        fd: stream.as_raw_fd(),
-        events: libc::POLLOUT,
-        revents: 0,
-    };
-    let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
-    // SAFETY: one valid pollfd, alive for the whole call.
-    match unsafe { libc::poll(&mut pollfd, 1, ms) } {
-        0 => Err(ErrorKind::TimedOut.into()),
-        -1 => match std::io::Error::last_os_error() {
-            e if e.kind() == ErrorKind::Interrupted => Ok(()),
-            e => Err(e),
-        },
-        _ => Ok(()),
-    }
-}
-
-/// A subscribed IPC connection: the serving stream's fd (what a repeated
-/// `Subscribe` and a disconnect find it by), a cloned write handle, and at
-/// most two buffered events — the unwritten tail of the one in flight, plus the
-/// newest queued one (older queued events are superseded, since each is a full
-/// snapshot).
-/// Writes never block, so a subscriber that stops reading just accumulates a
-/// queued event and converges once its socket drains.
-pub struct Subscriber {
-    fd: std::os::fd::RawFd,
-    stream: UnixStream,
-    partial: Vec<u8>,
-    queued: Option<Vec<u8>>,
-}
-
-/// Ack a `Subscribe`, push the last event as the snapshot, and register the
-/// connection for future pushes. A repeat on an already-subscribed connection
-/// re-sends the snapshot and replaces its entry. A failed `try_clone` replies
-/// `Err` and changes nothing.
-fn subscribe(stream: &UnixStream, state: &mut DriftWm) -> std::io::Result<()> {
-    // Clone the write half before acking, so a clone failure surfaces as an
-    // error reply rather than a silently half-registered subscriber.
-    let clone = match stream.try_clone() {
-        Ok(c) => c,
-        Err(e) => {
-            return write_reply(stream, &Err(format!("cannot subscribe: {e}")));
+    /// Send `reply` behind the events that came before it.
+    fn send_reply(&mut self, reply: &[u8]) -> std::io::Result<()> {
+        if let Some(event) = self.event.take() {
+            self.writing.extend_from_slice(&event);
         }
-    };
-    // Off the list while the others get the state brought up to date, or half
-    // an event could land in front of the ack. `serve_connection` has just
-    // flushed what this connection had pending.
-    let fd = stream.as_raw_fd();
-    state.ipc_subscribers.retain(|s| s.fd != fd);
+        self.writing.extend_from_slice(reply);
+        self.reply_pending = true;
+        self.last_progress = Instant::now();
+        self.flush()
+    }
+
+    /// Queue `event`, if there is a new one, and send what waits unless a reply
+    /// is among it. `false` means the connection is gone.
+    fn send_event(&mut self, event: Option<Vec<u8>>) -> bool {
+        if event.is_some() {
+            self.event = event;
+        }
+        self.reply_pending || self.flush().is_ok()
+    }
+
+    /// Send what waits, as far as the socket takes it.
+    fn flush(&mut self) -> std::io::Result<()> {
+        loop {
+            self.write_out()?;
+            if !self.writing.is_empty() {
+                return Ok(());
+            }
+            self.reply_pending = false;
+            let Some(event) = self.event.take() else {
+                return Ok(());
+            };
+            self.writing = event;
+        }
+    }
+
+    fn write_out(&mut self) -> std::io::Result<()> {
+        while !self.writing.is_empty() {
+            match (&*self.stream).write(&self.writing) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.writing.drain(..n);
+                    self.last_progress = Instant::now();
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// What the connection's source has to poll the socket for.
+    fn interest(&self) -> Interest {
+        if self.reply_pending {
+            Interest::WRITE
+        } else if self.writing.is_empty() {
+            Interest::READ
+        } else {
+            Interest::BOTH
+        }
+    }
+}
+
+/// Register the connection for the state events. Returns the reply: the
+/// acknowledgement, then the last event as the snapshot. A repeat on an
+/// already-subscribed connection gets the same.
+fn subscribe(outbox: &Rc<RefCell<Outbox>>, state: &mut DriftWm) -> serde_json::Result<Vec<u8>> {
+    // Off the list while the others get the state brought up to date, or this
+    // one would get an event ahead of the acknowledgement.
+    unsubscribe(outbox, state);
     broadcast_state_event(state);
-    write_reply(stream, &Ok(Response::Ok))?;
     // The snapshot is the last event, so every subscriber holds that event or
-    // has it queued, and the next change reaches this one too. It may block
-    // (bounded): the client just asked for it, so it's reading — same
-    // guarantee a `state` reply gets.
+    // has it queued, and the next change reaches this one too.
     let event = state
         .ipc_last_event
         .as_ref()
         .expect("broadcast_state_event records the event");
-    let mut bytes = serde_json::to_vec(event)?;
-    bytes.push(b'\n');
-    write_line(stream, &bytes, Instant::now() + WRITE_TIMEOUT)?;
-    state.ipc_subscribers.push(Subscriber {
-        fd,
-        stream: clone,
-        partial: Vec::new(),
-        queued: None,
-    });
-    Ok(())
+    let mut reply = json_line(&Reply::Ok(Response::Ok))?;
+    reply.extend(json_line(event)?);
+    state.ipc_subscribers.push(outbox.clone());
+    Ok(reply)
+}
+
+fn unsubscribe(outbox: &Rc<RefCell<Outbox>>, state: &mut DriftWm) {
+    state.ipc_subscribers.retain(|s| !Rc::ptr_eq(s, outbox));
 }
 
 /// Send every subscriber the state if it differs from the last event, and
@@ -1595,19 +1677,11 @@ pub(crate) fn broadcast_state_event(state: &mut DriftWm) {
         return;
     }
     if !state.ipc_subscribers.is_empty()
-        && let Ok(mut bytes) = serde_json::to_vec(&event)
+        && let Ok(line) = json_line(&event)
     {
-        bytes.push(b'\n');
-        let mut subs = std::mem::take(&mut state.ipc_subscribers);
-        subs.retain_mut(|sub| {
-            if sub.partial.is_empty() {
-                sub.partial = bytes.clone();
-            } else {
-                sub.queued = Some(bytes.clone());
-            }
-            drain_subscriber(sub)
-        });
-        state.ipc_subscribers = subs;
+        state
+            .ipc_subscribers
+            .retain(|outbox| outbox.borrow_mut().send_event(Some(line.clone())));
     }
     state.ipc_last_event = Some(event);
     state.state_file.stale = true;
@@ -1617,51 +1691,9 @@ pub(crate) fn broadcast_state_event(state: &mut DriftWm) {
 /// stalled-then-recovered subscriber converges even when no new change fires a
 /// broadcast. Called per rendered frame while any subscriber exists.
 pub(crate) fn flush_subscriber_outboxes(state: &mut DriftWm) {
-    if state
+    state
         .ipc_subscribers
-        .iter()
-        .all(|s| s.partial.is_empty() && s.queued.is_none())
-    {
-        return;
-    }
-    state.ipc_subscribers.retain_mut(drain_subscriber);
-}
-
-/// Write as much buffered event data as the socket accepts without blocking.
-/// `false` means the connection is gone.
-fn drain_subscriber(sub: &mut Subscriber) -> bool {
-    loop {
-        if sub.partial.is_empty() {
-            match sub.queued.take() {
-                Some(next) => sub.partial = next,
-                None => return true,
-            }
-        }
-        if !try_drain(&sub.stream, &mut sub.partial) {
-            return false;
-        }
-        if !sub.partial.is_empty() {
-            // Socket full — keep the tail for the next attempt.
-            return true;
-        }
-    }
-}
-
-/// Write as much of `pending` as the socket accepts without blocking, keeping
-/// the rest. `false` means the connection is gone.
-fn try_drain(mut stream: &UnixStream, pending: &mut Vec<u8>) -> bool {
-    while !pending.is_empty() {
-        match stream.write(pending) {
-            Ok(0) => return false,
-            Ok(n) => {
-                pending.drain(..n);
-            }
-            Err(e) if e.kind() == ErrorKind::WouldBlock => return true,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(_) => return false,
-        }
-    }
-    true
+        .retain(|outbox| outbox.borrow_mut().send_event(None));
 }
 
 /// The viewport center, Y-up — same representation as the state file, so `camera`,
@@ -1672,35 +1704,7 @@ fn camera_center(state: &DriftWm) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{layout_code, write_line};
-    use std::io::Read;
-    use std::os::unix::net::UnixStream;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_reply_to_a_trickling_reader_gives_up_at_its_deadline_in_total() {
-        let (server, mut peer) = UnixStream::pair().unwrap();
-        server.set_nonblocking(true).unwrap();
-        // Draining a little at a time keeps every single write making progress,
-        // so only a bound across all of them can end it.
-        let reader = std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while matches!(peer.read(&mut buf), Ok(n) if n > 0) {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        });
-        let start = Instant::now();
-        let reply = vec![b'x'; 32 << 20];
-        let deadline = start + Duration::from_millis(300);
-        assert!(write_line(&server, &reply, deadline).is_err());
-        assert!(
-            start.elapsed() < Duration::from_millis(1500),
-            "gave up after {:?}",
-            start.elapsed()
-        );
-        drop(server);
-        reader.join().unwrap();
-    }
+    use super::layout_code;
 
     #[test]
     fn layout_code_indexes_the_list() {
