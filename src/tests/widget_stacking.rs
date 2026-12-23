@@ -88,7 +88,6 @@ widget = true
 position = [400, -300]
 "#;
 
-/// The first commit of a window that has no `app_id` yet.
 fn open_unnamed(f: &mut Fixture, id: ClientId) -> ClientSurface {
     let window = f.client(id).create_window();
     let surface = window.surface.clone();
@@ -97,7 +96,6 @@ fn open_unnamed(f: &mut Fixture, id: ClientId) -> ClientSurface {
     surface
 }
 
-/// The window names itself a widget with its first buffer.
 fn name_and_finish(f: &mut Fixture, id: ClientId, surface: &ClientSurface) -> Window {
     let window = f.client(id).window(surface);
     window.set_app_id("widget");

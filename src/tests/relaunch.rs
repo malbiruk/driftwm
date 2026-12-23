@@ -5060,8 +5060,7 @@ fn a_widget_adopted_from_a_focused_stand_in_stacks_below_every_window() {
 }
 
 /// The adopt runs in the pass that makes the window a widget, another rule
-/// having matched it at its first commit. It keeps the keyboard it inherits, as
-/// one that was a widget from its first commit does.
+/// having matched it at its first commit.
 #[test]
 fn a_window_that_becomes_a_widget_as_it_is_adopted_keeps_the_stand_ins_keyboard() {
     let tmp = TempDir::new();

@@ -1448,9 +1448,6 @@ impl RenderElement<GlesRenderer> for RoundedCornerElement<GlesRenderer> {
     }
 }
 
-// Multi-GPU path: the corner-clip shader override lives on the underlying
-// GlesFrame; the surface itself draws through the MultiFrame (which renders on
-// the primary GPU and PRIME-copies to scanout).
 impl<'render> RenderElement<MultiGpuRenderer<'render>>
     for RoundedCornerElement<MultiGpuRenderer<'render>>
 {

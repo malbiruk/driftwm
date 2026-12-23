@@ -304,7 +304,7 @@ impl DriftWm {
             // hand on only if something focused it before this rule matched.
             // Otherwise it stays put: the history's head is the last normal
             // window, not the pinned window, modal dialog or on-demand layer
-            // that may hold the keyboard now. An adopt has just given it the
+            // that may hold the keyboard now. An adopted window keeps the
             // keyboard its stand-in held.
             let held_focus = !matches!(placement, Placement::Adopted)
                 && self
