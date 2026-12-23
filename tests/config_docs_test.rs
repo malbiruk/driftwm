@@ -1121,7 +1121,7 @@ const RETOLD: &[(&str, &str, u32)] = &[
     ("touch.text", "bindings.md", 0x0c3416c3),
     ("touch.anywhere.text", "bindings.md", 0xf4edbb33),
     ("outputs.text", "monitors.md", 0xe67b8a4f),
-    ("window_rules.text", "window-rules.md", 0x81bad9b6),
+    ("window_rules.text", "window-rules.md", 0x8d744f86),
     ("layer_rules.text", "layer-rules.md", 0x4b9d28c3),
 ];
 

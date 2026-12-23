@@ -1006,7 +1006,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
         warnings,
         [
             "config: window rule layer_order moved to [[layer_rules]]",
-            "config: unknown decoration mode 'fancy', falling through to default_mode",
+            "config: unknown decoration mode 'fancy', ignoring it",
             "config: unknown widget 'moveable', ignoring it",
             "config: unknown restore_windows 'launch' in a window rule, ignoring it",
             "config: pass_keys invalid key combo 'mod+nokey': unknown keysym: nokey",

@@ -546,9 +546,7 @@ pub(super) fn parse_window_rule(
         Some(other) => {
             collect_warn(
                 errors,
-                format!(
-                    "config: unknown decoration mode '{other}', falling through to default_mode"
-                ),
+                format!("config: unknown decoration mode '{other}', ignoring it"),
             );
             None
         }
