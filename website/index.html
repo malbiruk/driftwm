@@ -166,7 +166,7 @@
         <button type="button" role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">Arch</button>
         <button type="button" role="tab" id="tab-nixos" aria-controls="panel-nixos" aria-selected="false" tabindex="-1">NixOS</button>
         <button type="button" role="tab" id="tab-fedora" aria-controls="panel-fedora" aria-selected="false" tabindex="-1">Fedora</button>
-        <button type="button" role="tab" id="tab-debian" aria-controls="panel-debian" aria-selected="false" tabindex="-1">Debian, Ubuntu</button>
+        <button type="button" role="tab" id="tab-ubuntu" aria-controls="panel-ubuntu" aria-selected="false" tabindex="-1">Ubuntu, Debian</button>
         <button type="button" role="tab" id="tab-other" aria-controls="panel-other" aria-selected="false" tabindex="-1">Other</button>
       </div>
       <div class="panel shown" id="panel-arch" role="tabpanel" aria-labelledby="tab-arch">
@@ -203,17 +203,14 @@ modules = [
         <div class="code"><pre><code>sudo dnf install foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
         <p class="more"><a href="https://docs.driftwm.dev/install.html#fedora" aria-label="More about installing on Fedora">More about installing</a></p>
       </div>
-      <div class="panel" id="panel-debian" role="tabpanel" aria-labelledby="tab-debian">
-        <h3>Debian, Ubuntu</h3>
-        <p>There is no package, so build it. Get Rust from <a href="https://rustup.rs/">rustup</a> first.</p>
-        <div class="code"><pre><code>sudo apt install git make gcc pkg-config libseat-dev libdisplay-info-dev libinput-dev libudev-dev libgbm-dev libxkbcommon-dev libwayland-dev
-git clone https://github.com/malbiruk/driftwm.git
-cd driftwm
-make build
-sudo make install</code></pre><button class="copy js-only" type="button">Copy</button></div>
-        <p>Add a terminal and an app launcher, for example:</p>
-        <div class="code"><pre><code>sudo apt install foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
-        <p class="more"><a href="https://docs.driftwm.dev/install.html#debian-and-ubuntu" aria-label="More about installing on Debian and Ubuntu">More about installing</a></p>
+      <div class="panel" id="panel-ubuntu" role="tabpanel" aria-labelledby="tab-ubuntu">
+        <h3>Ubuntu, Debian</h3>
+        <p>From the PPA, for Ubuntu 24.04, 26.04 and 26.10.</p>
+        <div class="code"><pre><code>sudo add-apt-repository ppa:driftwm/driftwm
+sudo apt install driftwm</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>This also installs a terminal, foot, and an app launcher, fuzzel.</p>
+        <p>On Debian, <a href="https://github.com/malbiruk/driftwm-packaging#build-the-packages-on-debian">build a package</a>.</p>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#ubuntu" aria-label="More about installing on Ubuntu and Debian">More about installing</a></p>
       </div>
       <div class="panel" id="panel-other" role="tabpanel" aria-labelledby="tab-other">
         <h3>Other distros</h3>

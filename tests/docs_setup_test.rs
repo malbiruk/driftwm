@@ -170,12 +170,12 @@ fn the_debian_line_is_the_ci_packages_without_the_runtime_ones_and_with_the_tool
     let install = page("docs/install.md");
     let section = headings(&install)
         .into_iter()
-        .find(|h| h.text == "Debian and Ubuntu")
-        .expect("a heading \"Debian and Ubuntu\" in docs/install.md");
+        .find(|h| h.text == "Building on Debian and Ubuntu")
+        .expect("a heading \"Building on Debian and Ubuntu\" in docs/install.md");
     let fence = fences(&install)
         .into_iter()
         .find(|f| f.line > section.line && f.body.contains("apt install"))
-        .expect("an apt install line under \"Debian and Ubuntu\" in docs/install.md");
+        .expect("an apt install line under \"Building on Debian and Ubuntu\" in docs/install.md");
     let line: BTreeSet<&str> = fence
         .body
         .split_once("apt install")

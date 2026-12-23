@@ -1,6 +1,6 @@
 # Install
 
-<!-- description: Install driftwm on Arch Linux, Fedora or NixOS, or build it from source on Debian, Ubuntu and others. -->
+<!-- description: Install driftwm on Arch Linux, NixOS, Fedora, Ubuntu or Debian, or build it from source. -->
 
 driftwm draws the windows and takes the input. The terminal, the app launcher, the lock
 screen and the panel are separate programs. So there are two steps: install driftwm, then the
@@ -11,7 +11,8 @@ screen and the panel are separate programs. So there are two steps: install drif
 | Arch Linux       | [one command, from the AUR](#arch-linux)         |
 | NixOS            | [a module, from the flake](nixos.md)               |
 | Fedora           | [from the Terra repository](#fedora)             |
-| Debian, Ubuntu   | [build from source](#debian-and-ubuntu)          |
+| Ubuntu           | [from the PPA](#ubuntu)                          |
+| Debian           | [build a package](#debian)                       |
 | Any other distro | [build from source](#other-distros)              |
 
 ## Arch Linux
@@ -63,9 +64,33 @@ sudo dnf install git make gcc cargo libseat-devel libdisplay-info-devel libinput
 
 Fedora's Rust is new enough.
 
-## Debian and Ubuntu
+## Ubuntu
 
-For Debian 13, Ubuntu 24.04, and newer:
+For Ubuntu 24.04, 26.04 and 26.10 on a 64-bit Intel or AMD processor:
+
+```bash
+sudo add-apt-repository ppa:driftwm/driftwm
+sudo apt install driftwm
+```
+
+This also installs the [programs for the default keys](#programs-for-the-default-keys) and
+`xwayland-satellite` for X11 apps. New releases come with the other system updates.
+
+On another processor, or for the latest commit, [build from source](#building-on-debian-and-ubuntu).
+
+## Debian
+
+The Ubuntu packages don't work on Debian. For Debian 13 and testing,
+[driftwm-packaging](https://github.com/malbiruk/driftwm-packaging#build-the-packages-on-debian)
+has the commands that build a package of driftwm and one of `xwayland-satellite`. Installing
+them also installs the [programs for the default keys](#programs-for-the-default-keys).
+
+On Debian 13, use the package and not a build from source: a bug in Debian 13's GTK makes GTK 4
+apps crash on start in driftwm, and the package works around it.
+
+## Building on Debian and Ubuntu
+
+For Ubuntu 24.04, Debian 13, and newer:
 
 ```bash
 sudo apt install git make gcc pkg-config curl libseat-dev libdisplay-info-dev libinput-dev libudev-dev libgbm-dev libxkbcommon-dev libwayland-dev
@@ -162,7 +187,8 @@ sudo dnf install foot fuzzel swaylock xwayland-satellite grim slurp wl-clipboard
 sudo apt install foot fuzzel swaylock grim slurp wl-clipboard brightnessctl playerctl xdg-desktop-portal-wlr xdg-desktop-portal-gtk
 ```
 
-Debian and Ubuntu don't package `xwayland-satellite`. For X11 apps there, build it:
+On Ubuntu and Debian, driftwm's package installs `xwayland-satellite` too. After a build from
+source there, X11 apps need it built:
 
 ```bash
 sudo apt install gcc pkg-config libxcb-cursor-dev libclang-dev xwayland
