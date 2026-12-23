@@ -413,9 +413,6 @@ impl DriftWm {
             return;
         }
 
-        // Retry any event bytes a stalled subscriber couldn't take, so it
-        // converges after draining even if nothing else changes.
-        crate::ipc::flush_subscriber_outboxes(self);
         crate::ipc::broadcast_state_event(self);
         if may_write && self.state_file.stale {
             self.write_state_file();

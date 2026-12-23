@@ -307,7 +307,7 @@ fn socket_capacity() -> usize {
 
 /// Whether the compositor's loop would go round at once instead of waiting for
 /// something to happen.
-fn loop_is_busy(f: &Fixture) -> bool {
+pub(super) fn loop_is_busy(f: &Fixture) -> bool {
     let fd = f
         .state
         .server

@@ -21,6 +21,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use super::client::ClientId;
+use super::ipc_socket::loop_is_busy;
 use super::real::TempDir;
 use super::{
     Fixture, MAX_TICKS, TICK, adopt_last_configure, map_top_layer, map_window, park_view,
@@ -605,6 +606,38 @@ fn an_event_queued_behind_a_reply_arrives_with_no_further_frame() {
 
     assert!(lines[0]["Ok"].get("State").is_some());
     assert_eq!(lines[1]["State"]["camera"], moved);
+}
+
+#[test]
+fn a_subscriber_that_reads_late_gets_the_last_state_with_no_further_frame() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    rig.pass();
+    rig.move_camera((700.0, 400.0));
+    rig.pass();
+    rig.move_camera((900.0, 100.0));
+    rig.pass();
+    let (last, _) = rig.view();
+
+    let lines = subscriber.wait_for_lines(&mut rig.f, 2);
+
+    assert_eq!(lines[1]["State"]["camera"], last);
+}
+
+#[test]
+fn a_subscriber_that_reads_nothing_stays_connected_and_lets_the_loop_sleep() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    rig.pass();
+    rig.f.pump(2);
+    assert!(!loop_is_busy(&rig.f), "an event that waits for its reader");
+
+    std::thread::sleep(WRITE_TIMEOUT);
+    rig.f.pump(2);
+
+    subscriber.wait_for_lines(&mut rig.f, 1);
+    rig.f.pump(2);
+    assert!(!loop_is_busy(&rig.f), "an event that is out");
 }
 
 #[test]

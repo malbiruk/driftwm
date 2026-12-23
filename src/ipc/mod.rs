@@ -14,7 +14,8 @@ use serde::Serialize;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{
-    self, EventSource, Interest, LoopHandle, Mode, Poll, PostAction, Readiness, Token, TokenFactory,
+    self, EventSource, Interest, LoopHandle, Mode, Poll, PostAction, Readiness, RegistrationToken,
+    Token, TokenFactory,
 };
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
@@ -160,15 +161,18 @@ fn refuse_connection(stream: UnixStream, max_connections: usize) {
     }
 }
 
-/// A connection's socket, polled for what its callback asks for next: the
-/// callback of a plain `Generic` can't reach the interest of its own source.
-struct ConnectionSource(Generic<Rc<UnixStream>>);
+/// A connection's socket, polled for what its outbox needs next: a plain
+/// `Generic` keeps the interest it was made with.
+struct ConnectionSource {
+    socket: Generic<Rc<UnixStream>>,
+    outbox: Rc<RefCell<Outbox>>,
+}
 
 impl EventSource for ConnectionSource {
     type Event = ();
     type Metadata = ();
-    /// `None` ends the connection.
-    type Ret = Option<Interest>;
+    /// `false` ends the connection.
+    type Ret = bool;
     /// An error would end the compositor's loop, so a client can't cause one.
     type Error = Infallible;
 
@@ -181,23 +185,24 @@ impl EventSource for ConnectionSource {
     where
         F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
-        let Some(interest) = callback((), &mut ()) else {
-            return Ok(PostAction::Remove);
-        };
-        self.0.interest = interest;
-        Ok(PostAction::Reregister)
+        Ok(if callback((), &mut ()) {
+            PostAction::Reregister
+        } else {
+            PostAction::Remove
+        })
     }
 
     fn register(&mut self, poll: &mut Poll, tokens: &mut TokenFactory) -> calloop::Result<()> {
-        self.0.register(poll, tokens)
+        self.socket.register(poll, tokens)
     }
 
     fn reregister(&mut self, poll: &mut Poll, tokens: &mut TokenFactory) -> calloop::Result<()> {
-        self.0.reregister(poll, tokens)
+        self.socket.interest = self.outbox.borrow().interest();
+        self.socket.reregister(poll, tokens)
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
-        self.0.unregister(poll)
+        self.socket.unregister(poll)
     }
 }
 
@@ -212,19 +217,24 @@ fn accept_client(state: &mut DriftWm, stream: UnixStream, slot: Rc<()>) {
     let stream = Rc::new(stream);
     let outbox = Rc::new(RefCell::new(Outbox::new(stream.clone())));
     let mut buffer: Vec<u8> = Vec::with_capacity(256);
-    let source = ConnectionSource(Generic::new(stream, Interest::READ, Mode::Level));
+    let source = ConnectionSource {
+        socket: Generic::new(stream, Interest::READ, Mode::Level),
+        outbox: outbox.clone(),
+    };
+    let served = outbox.clone();
     let registered = state
         .loop_handle
         .insert_source(source, move |(), (), state| {
             let _slot = &slot;
-            let interest = serve_connection(&outbox, &mut buffer, state);
-            if interest.is_none() {
-                unsubscribe(&outbox, state);
+            let open = serve_connection(&served, &mut buffer, state).is_some();
+            if !open {
+                unsubscribe(&served, state);
             }
-            interest
+            open
         });
-    if let Err(e) = registered {
-        tracing::warn!("IPC: failed to register client connection: {e}");
+    match registered {
+        Ok(token) => outbox.borrow_mut().source = Some(token),
+        Err(e) => tracing::warn!("IPC: failed to register client connection: {e}"),
     }
 }
 
@@ -232,13 +242,13 @@ fn accept_client(state: &mut DriftWm, stream: UnixStream, slot: Rc<()>) {
 /// command the buffer then holds. The source is level-triggered, so anything
 /// still unread brings the callback back on the next turn of the loop, and a
 /// client streaming requests can't keep the loop here. While a reply waits for
-/// the socket, the commands behind it wait too, read or not. Returns what to
-/// poll the socket for next, `None` once the connection is over.
+/// the socket, the commands behind it wait too, read or not. Returns `None`
+/// once the connection is over.
 fn serve_connection(
     outbox: &Rc<RefCell<Outbox>>,
     buffer: &mut Vec<u8>,
     state: &mut DriftWm,
-) -> Option<Interest> {
+) -> Option<()> {
     let reply_waited = outbox.borrow().reply_pending;
     outbox.borrow_mut().flush().ok()?;
     if !reply_waited {
@@ -247,7 +257,7 @@ fn serve_connection(
         let n = match read {
             Ok(0) => return None, // EOF
             Ok(n) => n,
-            Err(e) if e.kind() == ErrorKind::WouldBlock => return Some(outbox.borrow().interest()),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Some(()),
             Err(e) => {
                 tracing::warn!("IPC read error: {e}");
                 return None;
@@ -261,7 +271,7 @@ fn serve_connection(
         // Only the bytes just read can complete a command: rescanning a long
         // partial one on every read would stall the loop.
         if !chunk[..n].contains(&b'\n') {
-            return Some(outbox.borrow().interest());
+            return Some(());
         }
     }
     while !outbox.borrow().reply_pending
@@ -282,7 +292,7 @@ fn serve_connection(
     if outbox.borrow().reply_pending {
         close_if_stalled(outbox, state);
     }
-    Some(outbox.borrow().interest())
+    Some(())
 }
 
 /// Watch a waiting reply, closing the connection once the socket has taken
@@ -1559,6 +1569,8 @@ fn json_line(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
 /// doesn't take stays for later.
 pub struct Outbox {
     stream: Rc<UnixStream>,
+    /// The connection's source in the event loop.
+    source: Option<RegistrationToken>,
     /// On its way out: events, then at most one reply.
     writing: Vec<u8>,
     /// The newest event behind `writing`. It supersedes an older one, since each
@@ -1578,6 +1590,7 @@ impl Outbox {
     fn new(stream: Rc<UnixStream>) -> Self {
         Self {
             stream,
+            source: None,
             writing: Vec::new(),
             event: None,
             reply_pending: false,
@@ -1598,12 +1611,10 @@ impl Outbox {
         self.flush()
     }
 
-    /// Queue `event`, if there is a new one, and send what waits unless a reply
-    /// is among it. `false` means the connection is gone.
-    fn send_event(&mut self, event: Option<Vec<u8>>) -> bool {
-        if event.is_some() {
-            self.event = event;
-        }
+    /// Queue `event` and send what waits unless a reply is among it. `false`
+    /// means the connection is gone.
+    fn send_event(&mut self, event: Vec<u8>) -> bool {
+        self.event = Some(event);
         self.reply_pending || self.flush().is_ok()
     }
 
@@ -1688,21 +1699,21 @@ pub(crate) fn broadcast_state_event(state: &mut DriftWm) {
     if !state.ipc_subscribers.is_empty()
         && let Ok(line) = json_line(&event)
     {
-        state
-            .ipc_subscribers
-            .retain(|outbox| outbox.borrow_mut().send_event(Some(line.clone())));
+        let loop_handle = &state.loop_handle;
+        state.ipc_subscribers.retain(|outbox| {
+            let connected = outbox.borrow_mut().send_event(line.clone());
+            // The source's interest is from its last callback, before this event.
+            let waiting = outbox.borrow();
+            if waiting.interest().writable
+                && let Some(source) = waiting.source
+            {
+                let _ = loop_handle.update(&source);
+            }
+            connected
+        });
     }
     state.ipc_last_event = Some(event);
     state.state_file.stale = true;
-}
-
-/// Retry buffered event writes for subscribers whose socket was full, so a
-/// stalled-then-recovered subscriber converges even when no new change fires a
-/// broadcast. Called per rendered frame while any subscriber exists.
-pub(crate) fn flush_subscriber_outboxes(state: &mut DriftWm) {
-    state
-        .ipc_subscribers
-        .retain(|outbox| outbox.borrow_mut().send_event(None));
 }
 
 /// The viewport center, Y-up — same representation as the state file, so `camera`,
