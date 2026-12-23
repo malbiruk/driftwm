@@ -6,6 +6,8 @@ use smithay::backend::input::AxisSource;
 use smithay::input::keyboard::{Keysym, ModifiersState};
 use smithay::utils::Transform;
 
+use crate::canvas::PinEdge;
+
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
 pub const BTN_MIDDLE: u32 = 0x112;
@@ -991,6 +993,18 @@ impl PassList<MouseBinding> {
     }
 }
 
+/// Whether and where a `pinned_to_screen` window rule pins a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PinnedToScreen {
+    #[default]
+    Off,
+    /// `true`: `position` counts from the middle of the monitor.
+    Middle,
+    /// `"bottom-right"` and the like: `position` counts inwards from there, and
+    /// the window keeps that distance.
+    Edge(PinEdge),
+}
+
 /// What a `widget` window rule makes of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetKind {
@@ -1079,9 +1093,10 @@ pub struct WindowRule {
     /// kind says whether it also takes hand moves and resizes.
     pub widget: Option<WidgetKind>,
     /// Pin the window to one output's screen space (ignores pan/zoom, renders
-    /// above normal windows). When on, `position` is output-relative
-    /// (center, Y-up). Combine with `widget = true` to make it immovable.
-    pub pinned_to_screen: Option<bool>,
+    /// above normal windows). When on, `position` is output-relative, from the
+    /// middle (Y-up) or inwards from an edge. Combine with `widget = true` to
+    /// make it immovable.
+    pub pinned_to_screen: Option<PinnedToScreen>,
     /// Override the global `suspend_on_close` for matched windows. `None`
     /// inherits the global setting.
     pub suspend_on_close: Option<bool>,
@@ -1147,7 +1162,7 @@ pub struct AppliedWindowRule {
     pub snap: Option<bool>,
     pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetKind>,
-    pub pinned_to_screen: bool,
+    pub pinned_to_screen: PinnedToScreen,
     pub suspend_on_close: Option<bool>,
     pub restore_windows: Option<RestoreWindows>,
     pub preserve_aspect_ratio: bool,

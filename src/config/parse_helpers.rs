@@ -11,14 +11,14 @@ use smithay::utils::Transform;
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
     BackendFileConfig, CanvasSizeFile, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
-    LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile,
-    WidgetFile, WindowRuleFile, ZoomMinFile,
+    LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile, PinnedToScreenFile,
+    RestoreWindowsFile, WidgetFile, WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
     AppliedLayerRule, BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig,
     FocusPlacement, FontWeight, GpuScope, HotCorners, LayerRule, ModKey, OutputConfig, OutputMode,
-    OutputOutlineSettings, OutputPosition, PassList, Pattern, RenderGpu, RestoreWindows,
-    TitleAlign, WidgetKind, WindowRule, ZoomMin,
+    OutputOutlineSettings, OutputPosition, PassList, Pattern, PinnedToScreen, RenderGpu,
+    RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
 use crate::canvas::{CanvasBounds, POSITION_LIMIT};
 
@@ -561,6 +561,21 @@ pub(super) fn parse_window_rule(
                 collect_warn(
                     errors,
                     format!("config: unknown widget '{other}', ignoring it"),
+                );
+                None
+            }
+        },
+    };
+    let pinned_to_screen = match pinned_to_screen {
+        None => None,
+        Some(PinnedToScreenFile::Bool(false)) => Some(PinnedToScreen::Off),
+        Some(PinnedToScreenFile::Bool(true)) => Some(PinnedToScreen::Middle),
+        Some(PinnedToScreenFile::Name(name)) => match name.parse() {
+            Ok(edge) => Some(PinnedToScreen::Edge(edge)),
+            Err(_) => {
+                collect_warn(
+                    errors,
+                    format!("config: unknown pinned_to_screen '{name}', ignoring it"),
                 );
                 None
             }

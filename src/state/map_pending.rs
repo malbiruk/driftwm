@@ -16,7 +16,7 @@ use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
 use driftwm::canvas::Chrome;
-use driftwm::config::{AppliedWindowRule, DecorationMode, WindowPlacement};
+use driftwm::config::{AppliedWindowRule, DecorationMode, PinnedToScreen, WindowPlacement};
 use driftwm::window_ext::{
     WindowExt, decoration_mode_to_wire, set_tiled_states, unset_tiled_states,
 };
@@ -228,7 +228,9 @@ impl DriftWm {
                 Placement::Unmoved
             }
         } else if !hidden_for_adopt
-            && applied.as_ref().is_some_and(|a| a.pinned_to_screen)
+            && applied
+                .as_ref()
+                .is_some_and(|a| a.pinned_to_screen != PinnedToScreen::Off)
             && has_size
             && !is_fullscreen
             && let Some(output) = applied

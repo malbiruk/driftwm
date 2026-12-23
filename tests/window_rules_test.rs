@@ -1,7 +1,8 @@
+use driftwm::canvas::PinEdge;
 use driftwm::config::{
     AppliedWindowRule, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, DecorationConfig, DecorationMode,
-    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, RestoreWindows,
-    WidgetKind, WindowRule, effective_blur, effective_opacity, glob_matches,
+    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, PinnedToScreen,
+    RestoreWindows, WidgetKind, WindowRule, effective_blur, effective_opacity, glob_matches,
 };
 
 fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
@@ -535,51 +536,51 @@ fn only_a_fixed_widget_is_immovable() {
 fn applied_rule_pinned_to_screen_defaults_to_false() {
     let rule = bare_rule(Some("foot"), None);
     let applied = AppliedWindowRule::from(&rule);
-    assert!(!applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Off);
 }
 
 #[test]
 fn from_window_rule_copies_pinned_to_screen_true() {
     let rule = WindowRule {
-        pinned_to_screen: Some(true),
+        pinned_to_screen: Some(PinnedToScreen::Middle),
         ..bare_rule(Some("foot"), None)
     };
     let applied = AppliedWindowRule::from(&rule);
-    assert!(applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Middle);
 }
 
 #[test]
 fn pinned_to_screen_true_then_false_flips_off() {
     let rule_pinned = WindowRule {
-        pinned_to_screen: Some(true),
+        pinned_to_screen: Some(PinnedToScreen::Middle),
         ..bare_rule(Some("x"), None)
     };
     let rule_not_pinned = WindowRule {
-        pinned_to_screen: Some(false),
+        pinned_to_screen: Some(PinnedToScreen::Off),
         ..bare_rule(Some("x"), None)
     };
 
     let mut applied = AppliedWindowRule::from(&rule_pinned);
-    assert!(applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Middle);
     applied.merge_from(&rule_not_pinned);
-    assert!(!applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Off);
 }
 
 #[test]
 fn pinned_to_screen_false_then_true_flips_on() {
     let rule_not_pinned = WindowRule {
-        pinned_to_screen: Some(false),
+        pinned_to_screen: Some(PinnedToScreen::Off),
         ..bare_rule(Some("x"), None)
     };
     let rule_pinned = WindowRule {
-        pinned_to_screen: Some(true),
+        pinned_to_screen: Some(PinnedToScreen::Middle),
         ..bare_rule(Some("x"), None)
     };
 
     let mut applied = AppliedWindowRule::from(&rule_not_pinned);
-    assert!(!applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Off);
     applied.merge_from(&rule_pinned);
-    assert!(applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Middle);
 }
 
 #[test]
@@ -591,7 +592,7 @@ fn pinned_to_screen_parses_from_toml() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     let applied = config.resolve_window_rules("myapp", "title").unwrap();
-    assert!(applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Middle);
 }
 
 #[test]
@@ -603,7 +604,7 @@ fn pinned_to_screen_omitted_in_toml_defaults_false() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     let applied = config.resolve_window_rules("myapp", "title").unwrap();
-    assert!(!applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Off);
 }
 
 #[test]
@@ -619,7 +620,71 @@ fn pinned_to_screen_survives_a_later_rule_that_leaves_it_out() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     let applied = config.resolve_window_rules("myapp", "title").unwrap();
-    assert!(applied.pinned_to_screen);
+    assert_eq!(applied.pinned_to_screen, PinnedToScreen::Middle);
+}
+
+#[test]
+fn pinned_to_screen_takes_every_edge_and_corner_by_name() {
+    for (name, edge) in [
+        ("top-left", PinEdge::TopLeft),
+        ("top", PinEdge::Top),
+        ("top-right", PinEdge::TopRight),
+        ("left", PinEdge::Left),
+        ("right", PinEdge::Right),
+        ("bottom-left", PinEdge::BottomLeft),
+        ("bottom", PinEdge::Bottom),
+        ("bottom-right", PinEdge::BottomRight),
+    ] {
+        let toml = format!("[[window_rules]]\napp_id = \"app\"\npinned_to_screen = \"{name}\"\n");
+        let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
+        assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        assert_eq!(
+            config
+                .resolve_window_rules("app", "")
+                .unwrap()
+                .pinned_to_screen,
+            PinnedToScreen::Edge(edge),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_pinned_to_screen_name_warns_and_does_not_set_the_key() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "app"
+        pinned_to_screen = "top"
+
+        [[window_rules]]
+        app_id = "app"
+        pinned_to_screen = "botom"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert_eq!(
+        warnings,
+        ["config: unknown pinned_to_screen 'botom', ignoring it"]
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules("app", "")
+            .unwrap()
+            .pinned_to_screen,
+        PinnedToScreen::Edge(PinEdge::Top)
+    );
+}
+
+#[test]
+fn the_last_rule_that_sets_pinned_to_screen_leaves_nothing_of_an_earlier_edge() {
+    for (later, expected) in [
+        ("false", PinnedToScreen::Off),
+        ("true", PinnedToScreen::Middle),
+        ("\"left\"", PinnedToScreen::Edge(PinEdge::Left)),
+    ] {
+        let later = format!("pinned_to_screen = {later}");
+        let applied = resolved(&["pinned_to_screen = \"bottom-right\"", &later], false);
+        assert_eq!(applied.pinned_to_screen, expected, "{later}");
+    }
 }
 
 // ── preserve_aspect_ratio ─────────────────────────────────────────────────────
@@ -1200,7 +1265,9 @@ fn resolved(lines: &[&str], nested: bool) -> AppliedWindowRule {
 fn a_later_false_turns_a_key_off_and_a_later_true_turns_it_on() {
     type Read = fn(&AppliedWindowRule) -> bool;
     let keys: [(&str, Read); 8] = [
-        ("pinned_to_screen", |r| r.pinned_to_screen),
+        ("pinned_to_screen", |r| {
+            r.pinned_to_screen == PinnedToScreen::Middle
+        }),
         ("preserve_aspect_ratio", |r| r.preserve_aspect_ratio),
         ("blur", |r| r.blur == Some(true)),
         ("widget", |r| r.is_widget()),

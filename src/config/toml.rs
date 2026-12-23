@@ -365,6 +365,20 @@ pub(super) enum WidgetFile {
     Name(String),
 }
 
+/// A window rule's `pinned_to_screen` value: a bool, or the name of an edge or
+/// corner of the monitor.
+///
+/// ```toml
+/// pinned_to_screen = true             # `position` from the middle
+/// pinned_to_screen = "bottom-right"   # `position` inwards from that corner
+/// ```
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum PinnedToScreenFile {
+    Bool(bool),
+    Name(String),
+}
+
 /// A `restore_windows` value, in `[session]` or a window rule: a bool, or the
 /// name of a restore mode.
 ///
@@ -398,9 +412,9 @@ pub(super) struct WindowRuleFile {
     pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetFile>,
     /// Pin the window to one output's screen space: it ignores pan/zoom and
-    /// renders above normal windows. `position` is then output-relative
-    /// (center, Y-up), not a canvas coordinate.
-    pub pinned_to_screen: Option<bool>,
+    /// renders above normal windows. `position` is then output-relative, from
+    /// the middle (Y-up) or inwards from the named edge, not a canvas coordinate.
+    pub pinned_to_screen: Option<PinnedToScreenFile>,
     /// Override the global `suspend_on_close` for matched windows. Escape hatch
     /// for terminals / scratchpads that should always really close (or always
     /// suspend). `None` inherits the global setting.
