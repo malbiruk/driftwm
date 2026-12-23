@@ -66,6 +66,7 @@ const FIELDS: &[&str] = &[
     "position",
     "size",
     "snap",
+    "resize_on_border",
     "widget",
     "decoration",
     "blur",

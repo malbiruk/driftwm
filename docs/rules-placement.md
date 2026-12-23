@@ -173,13 +173,17 @@ A window below all others that `Alt+Tab` and the navigation leave out.
 
 ## Snapping and edges
 
-<!-- settings: window_rules.snap -->
+<!-- settings: window_rules.snap, window_rules.resize_on_border -->
 
 In each `[[window_rules]]` entry:
 
 ### `snap`
 
 `false` keeps it out of snapping: it snaps to nothing while it is dragged or resized, and nothing snaps to it (default: true).
+
+### `resize_on_border`
+
+`resize_on_border` of `[mouse]` for these windows. A binding such as `resize-window` works either way.
 
 <!-- /settings -->
 

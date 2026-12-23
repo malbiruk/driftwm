@@ -1071,6 +1071,10 @@ pub struct WindowRule {
     /// `Some(false)` takes the window out of snapping: it does not snap to its
     /// neighbours while dragged or resized, and they do not snap to it.
     pub snap: Option<bool>,
+    /// `Some(false)` takes away the window's invisible resize margin, so its
+    /// edges show no resize cursor, whatever `[mouse] resize_on_border` says. A
+    /// mouse binding such as `resize-window` still resizes it.
+    pub resize_on_border: Option<bool>,
     /// A widget is excluded from navigation/alt-tab, always stacked below normal
     /// windows, and repositioned by `driftwm msg move` whatever its kind. The
     /// kind says whether it also takes hand moves and resizes.
@@ -1142,6 +1146,7 @@ pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
     pub focus_on_open: Option<bool>,
     pub snap: Option<bool>,
+    pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetKind>,
     pub pinned_to_screen: bool,
     pub suspend_on_close: Option<bool>,
@@ -1191,6 +1196,7 @@ impl AppliedWindowRule {
             fullscreen,
             focus_on_open,
             snap,
+            resize_on_border,
             widget,
             pinned_to_screen,
             suspend_on_close,
@@ -1228,6 +1234,9 @@ impl AppliedWindowRule {
         }
         if let Some(s) = snap {
             self.snap = Some(*s);
+        }
+        if let Some(r) = resize_on_border {
+            self.resize_on_border = Some(*r);
         }
         if let Some(b) = blur {
             self.blur = Some(*b);

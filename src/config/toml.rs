@@ -393,6 +393,10 @@ pub(super) struct WindowRuleFile {
     /// `false` — take no part in snapping: the window does not snap to its
     /// neighbours while dragged or resized, and they do not snap to it.
     pub snap: Option<bool>,
+    /// `false` — this window has no invisible resize margin (and so no edge
+    /// cursors), whatever `[mouse] resize_on_border` says. A mouse binding such as
+    /// `resize-window` still resizes it.
+    pub resize_on_border: Option<bool>,
     pub widget: Option<WidgetFile>,
     /// Pin the window to one output's screen space: it ignores pan/zoom and
     /// renders above normal windows. `position` is then output-relative

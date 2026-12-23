@@ -912,6 +912,8 @@
 # #                           only when its parent window has it (default: true)
 # #   snap                  — `false` keeps it out of snapping: it snaps to nothing while it is dragged or
 # #                           resized, and nothing snaps to it (default: true)
+# #   resize_on_border      — `resize_on_border` of `[mouse]` for these windows. A binding such as `resize-window`
+# #                           works either way
 # #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name
 # #   pinned_to_screen      — `true` pins the window to the screen. `toggle-pin-to-screen` unpins it
 # #   widget                — a window below all others that `Alt+Tab` and the navigation leave out
