@@ -160,7 +160,7 @@ impl DriftWm {
             self.pending_fit.remove(root);
         }
 
-        let (applied, already_applied) = self.resolve_and_store_rule(window, root);
+        let (applied, already_widget) = self.resolve_and_store_rule(window, root);
         let forced_size = applied
             .as_ref()
             .and_then(|a| a.size)
@@ -292,9 +292,10 @@ impl DriftWm {
             self.pending_ssd.insert(root.id());
         }
 
-        // Widget side-effects fire only on first apply.
+        // Once, on the pass that makes the window a widget: another rule may
+        // have been stored by an earlier one.
         if let Some(ref applied) = applied
-            && !already_applied
+            && !already_widget
             && applied.is_widget()
         {
             self.enforce_below_windows();
@@ -303,10 +304,12 @@ impl DriftWm {
             // hand on only if something focused it before this rule matched.
             // Otherwise it stays put: the history's head is the last normal
             // window, not the pinned window, modal dialog or on-demand layer
-            // that may hold the keyboard now.
-            let held_focus = self
-                .window_focus_surface()
-                .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
+            // that may hold the keyboard now. An adopt has just given it the
+            // keyboard its stand-in held.
+            let held_focus = !matches!(placement, Placement::Adopted)
+                && self
+                    .window_focus_surface()
+                    .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
             if held_focus && let Some(prev) = self.stage.focus_history().first().cloned() {
                 let serial = SERIAL_COUNTER.next_serial();
                 let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
@@ -455,16 +458,18 @@ impl DriftWm {
     }
 
     /// Resolve `window`'s rules and store a match on its `root` surface. Also
-    /// reports whether the surface already carried a stored rule from an
-    /// earlier pass.
+    /// reports whether an earlier pass stored a rule that made it a widget.
     fn resolve_and_store_rule(
         &self,
         window: &Window,
         root: &WlSurface,
     ) -> (Option<AppliedWindowRule>, bool) {
         let applied = self.live_rule_for(window);
-        let already_applied = with_states(root, |states| {
-            states.data_map.get::<Mutex<AppliedWindowRule>>().is_some()
+        let already_widget = with_states(root, |states| {
+            states
+                .data_map
+                .get::<Mutex<AppliedWindowRule>>()
+                .is_some_and(|rule| rule.lock().unwrap().is_widget())
         });
 
         if let Some(ref a) = applied {
@@ -481,7 +486,7 @@ impl DriftWm {
                     .unwrap() = stored;
             });
         }
-        (applied, already_applied)
+        (applied, already_widget)
     }
 
     /// Map `window` pinned to `output`'s screen space, its frame centered on

@@ -5059,6 +5059,51 @@ fn a_widget_adopted_from_a_focused_stand_in_stacks_below_every_window() {
     assert_the_adopted_widget_stacks_below_every_window(FocusAtRelaunch::StandIn);
 }
 
+/// The adopt runs in the pass that makes the window a widget, another rule
+/// having matched it at its first commit. It keeps the keyboard it inherits, as
+/// one that was a widget from its first commit does.
+#[test]
+fn a_window_that_becomes_a_widget_as_it_is_adopted_keeps_the_stand_ins_keyboard() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "*"
+opacity = 0.9
+
+[[window_rules]]
+title = "panel"
+widget = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["x"]);
+    let below_id = f.add_client();
+    map_window(&mut f, below_id, "below", (400, 300));
+    let sid = insert_suspended(&mut f, 1, "x", (300, 200), (400, 300));
+    f.state().focus_and_raise_suspended(sid);
+
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid = f.add_client();
+    let surface = begin_window(&mut f, cid, "x");
+    present_token(&mut f, cid, &surface, token);
+    f.client(cid).window(&surface).set_title("panel");
+    finish_window(&mut f, cid, &surface, (300, 200));
+
+    let adopted = mapped_client(&mut f, "x").expect("the relaunched window mapped");
+    assert!(
+        adopted.is_widget() && !suspended_present(&mut f),
+        "setup: the window was adopted as a widget"
+    );
+    assert_eq!(keyboard_app(&mut f), Some("x".to_string()));
+    assert!(
+        !mru_client_order(&mut f).contains(&adopted),
+        "a widget is not in the focus history"
+    );
+    assert_every_widget_stacks_below_every_window(&mut f);
+}
+
 /// Without a widget rule the relaunched window is the stand-in come back, and
 /// keeps exactly the stand-in's place in the stage.
 fn assert_the_adopted_window_keeps_the_stand_ins_place(

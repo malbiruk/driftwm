@@ -4,14 +4,18 @@
 //! leaves it below the window it overlaps.
 
 use driftwm::config::BTN_RIGHT;
-use smithay::utils::{Logical, Point, Size};
+use driftwm::window_ext::WindowExt;
+use smithay::desktop::Window;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
 use crate::state::StageWindow;
 
+use super::client::ClientId;
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::{
-    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, config, map_window,
-    window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, config, keyboard_focus,
+    map_window, server_surface, window_by_app_id,
 };
 
 /// The evdev code `key_press` reports Alt as; `alt+right` is the default
@@ -69,6 +73,92 @@ position = [400, -300]
     let widget = window_by_app_id(&mut f, "widget").unwrap();
 
     assert_widget_below(&mut f, &widget, &normal, "after the open");
+}
+
+/// The wildcard matches every window from its first commit on, the widget rule
+/// only one that has named itself.
+const LATE_WIDGET_RULES: &str = r#"
+[[window_rules]]
+app_id = "*"
+opacity = 0.9
+
+[[window_rules]]
+app_id = "widget"
+widget = true
+position = [400, -300]
+"#;
+
+/// The first commit of a window that has no `app_id` yet.
+fn open_unnamed(f: &mut Fixture, id: ClientId) -> ClientSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    surface
+}
+
+/// The window names itself a widget with its first buffer.
+fn name_and_finish(f: &mut Fixture, id: ClientId, surface: &ClientSurface) -> Window {
+    let window = f.client(id).window(surface);
+    window.set_app_id("widget");
+    window.set_size(400, 300);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    let widget = window_by_app_id(f, "widget").unwrap();
+    assert!(widget.is_widget(), "test setup bug: the rule must match");
+    widget
+}
+
+#[test]
+fn a_widget_named_after_another_rule_matched_opens_beneath_the_window_it_overlaps() {
+    let mut f = Fixture::with_config(config(LATE_WIDGET_RULES));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(normal.clone()), (0, 0), false);
+
+    let surface = open_unnamed(&mut f, id);
+    let widget = name_and_finish(&mut f, id, &surface);
+
+    assert_widget_below(&mut f, &widget, &normal, "after the open");
+}
+
+/// An activation can focus the window before it is known to be a widget.
+#[test]
+fn a_window_focused_before_it_became_a_widget_hands_the_keyboard_back() {
+    let mut f = Fixture::with_config(config(LATE_WIDGET_RULES));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, "normal", (400, 300));
+    let normal = window_by_app_id(&mut f, "normal").unwrap();
+
+    let surface = open_unnamed(&mut f, id);
+    let unnamed = f
+        .state()
+        .stage
+        .windows()
+        .filter_map(|w| w.client())
+        .find(|w| **w != normal)
+        .cloned()
+        .expect("staged");
+    f.state()
+        .raise_and_focus(&unnamed, SERIAL_COUNTER.next_serial());
+    assert_eq!(
+        keyboard_focus(&mut f),
+        Some(server_surface(&unnamed)),
+        "test setup bug: the window must hold the keyboard"
+    );
+
+    let widget = name_and_finish(&mut f, id, &surface);
+
+    assert!(
+        !f.state().stage.focus_history().iter().any(|w| *w == widget),
+        "a widget is not in the focus history"
+    );
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&normal)));
 }
 
 /// The settle re-maps the window once the client commits the new size.
