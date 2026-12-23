@@ -1373,3 +1373,29 @@ fn only_a_blur_false_rule_takes_a_window_out_of_the_global_blur() {
 
     uninstall_with_blur(&mut f, &output);
 }
+
+/// `blur = false` is about the blur driftwm adds: a window whose app asks for one
+/// itself keeps that.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_blur_false_rule_leaves_the_blur_an_app_asks_for() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_under(
+        "client blur under a rule",
+        "\n[[window_rules]]\napp_id = \"frosted\"\nblur = false\n",
+    ) else {
+        return;
+    };
+    let (client, surface) = map_frosted(&mut f);
+    let (_, frost) = live_frame_and_frost(&mut f, &output);
+    assert_eq!(frost, vec![], "the rule takes the blur away");
+
+    f.client(client)
+        .set_blur_region(&surface, &[(0, 0, 100, 100)]);
+    f.client(client).window(&surface).commit();
+    f.double_roundtrip(client);
+    let (_, frost) = live_frame_and_frost(&mut f, &output);
+    assert_eq!(frost.len(), 1, "the app's own region is frosted");
+
+    uninstall_with_blur(&mut f, &output);
+}
