@@ -304,6 +304,23 @@ pointer alone keeps it there.
 `RIG_SOURCES` names a checkout's root for the scenarios that read `extras/`
 and `docs/`, so `--hw test` can run from a copied tree.
 
+### Buffers given back too early
+
+`dev/rig/early_release.py` is a client with explicit sync that counts the buffers
+it gets back while a GPU job that reads them still runs. Its docstring says what
+the numbers mean. The VM has no GPU for it.
+
+```sh
+tar -C dev/rig -c early_release.py screencopy.py | dev/rig/rig --hw sh \
+    'mkdir -p /tmp/early && tar -xC /tmp/early && python3 /tmp/early/early_release.py --size 3840x2160'
+```
+
+`"early"` has to be 0. To prove that it measures anything on this machine, run it
+against a build with the hold taken out, where `read_fences` in
+`src/state/held_buffers.rs` returns `Vec::new()`: that one has to give more than 0.
+If it gives 0 as well, the 0 of the real build says nothing. The client exits with
+3 where driftwm offers no explicit sync, and driftwm's log says why.
+
 ### The screen, and the ways back
 
 | Event | The run | The screen |
