@@ -226,7 +226,6 @@ fn a_window_rule_for_a_panel_is_named_as_it_is_written() {
     }
 }
 
-/// However it is spelled, a pattern for everything is not meant for a panel.
 #[test]
 fn a_window_rule_for_everything_is_not_taken_for_a_panels() {
     for app_id in ["*", "**", "/.*/", r"/\w+/", "/^[a-z]/"] {

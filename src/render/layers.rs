@@ -47,11 +47,8 @@ fn push_layer_chrome<R: DriftRenderer>(
     zoom: f64,
     mut push_plain: impl FnMut(&mut Vec<OutputRenderElements<R>>, Vec<WaylandSurfaceRenderElement<R>>),
 ) -> (usize, usize) {
-    // Layer-shell surfaces don't have a decoration mode (no titlebar, no
-    // SSD/CSD distinction); chrome is opt-in field-by-field. `[decorations]`
-    // values are NOT inherited for layers — set border_width / corner_radius /
-    // shadow explicitly per rule. border_color falls back to the global setting
-    // only as a color default when a border width has been set.
+    // Layers have no decoration mode: chrome is opt-in field by field, and only
+    // border_color falls back to `[decorations]`.
     let border_width = applied.border_width.unwrap_or(0);
     let corner_radius = applied.corner_radius.unwrap_or(0);
     let shadow_enabled = applied.shadow.unwrap_or(false);
@@ -240,9 +237,7 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
 }
 
 /// Build render elements for all layer surfaces on the given layer.
-/// Layer surfaces are screen-fixed (not zoomed). Layer rules can opt into
-/// compositor chrome (corner clip, border, shadow) via `border_width` /
-/// `corner_radius` / `shadow`, as for canvas layers.
+/// Layer surfaces are screen-fixed (not zoomed).
 ///
 /// When `blur_layer_tag` is `Some`, layer surfaces whose `namespace()` matches
 /// a layer rule with `blur = true` (or that have a client-provided blur

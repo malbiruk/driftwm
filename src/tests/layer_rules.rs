@@ -170,7 +170,6 @@ fn surfaces_with_one_layer_order_stay_as_they_opened() {
     assert_eq!(Pair::new(same).clicked(), "newer");
 }
 
-/// Of two that want the keyboard for themselves, the one on top has it.
 #[test]
 fn the_keyboard_goes_to_the_surface_the_layer_order_puts_on_top() {
     let typed_into = |rules: &str| {
@@ -250,7 +249,6 @@ const RULE_FOR_WAYBAR: &str = "[[window_rules]]\napp_id = \"waybar\"\nshadow = t
 const WAYBAR_MESSAGE: &str = "the rule for app_id \"waybar\" doesn't count for panels: write it \
                               as [[layer_rules]] with namespace = \"waybar\"";
 
-/// What the bar at the bottom of the screen says about window rules for panels.
 fn panel_message(f: &mut Fixture) -> Option<String> {
     f.state().errors.get(&ErrorSource::PanelRules).cloned()
 }

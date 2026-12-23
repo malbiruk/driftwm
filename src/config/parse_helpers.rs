@@ -466,7 +466,6 @@ fn parse_pass_list<C>(
     }
 }
 
-/// `field` names the rule and the key in the warning ("window rule position").
 fn parse_rule_position([x, y]: [i64; 2], field: &str, errors: &mut Warnings) -> Option<(i64, i64)> {
     let range = -POSITION_LIMIT..=POSITION_LIMIT;
     if range.contains(&x) && range.contains(&y) {
@@ -480,7 +479,6 @@ fn parse_rule_position([x, y]: [i64; 2], field: &str, errors: &mut Warnings) -> 
     }
 }
 
-/// `field` names the rule and the key in the warning ("window rule border_color").
 fn parse_rule_color(color: &str, field: &str, errors: &mut Warnings) -> Option<[u8; 4]> {
     let parsed = parse_color(color);
     if parsed.is_none() {

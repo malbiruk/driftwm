@@ -124,8 +124,6 @@ impl WlrLayerShellHandler for DriftWm {
 
         self.note_layer_namespace(&namespace);
 
-        // The Nth canvas layer of a namespace takes the Nth position the layer
-        // rules have for it.
         let existing_count = self
             .canvas_layers
             .iter()
@@ -201,8 +199,6 @@ impl WlrLayerShellHandler for DriftWm {
             self.redraws_needed.insert(output);
         }
 
-        // Drop the border and shadow that rules gave this layer. One without them
-        // has no entry.
         let surface_id = crate::decorations::DecorationKey::Surface(surface.wl_surface().id());
         self.render.border_cache.remove(&surface_id);
         self.render.shadow_cache.remove(&surface_id);
