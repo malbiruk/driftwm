@@ -1556,16 +1556,6 @@ impl Config {
         (config, errors)
     }
 
-    /// Find the first matching window rule for `app_id` and `title`.
-    /// Kept for backward-compat callers that need a `&WindowRule` reference
-    /// (layer shell position, render blur check).
-    /// For building `AppliedWindowRule` use `resolve_window_rules` instead.
-    pub fn match_window_rule(&self, app_id: &str, title: &str) -> Option<&WindowRule> {
-        self.window_rules
-            .iter()
-            .find(|rule| rule.matches(app_id, title))
-    }
-
     /// Find the Nth matching window rule (with position) for the given `app_id` and `title`.
     /// Used by layer shell to assign different rules to successive surfaces with
     /// the same namespace (e.g. two waybar instances at different positions).

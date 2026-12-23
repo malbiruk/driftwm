@@ -258,15 +258,6 @@ impl ModKey {
             },
         }
     }
-
-    /// Check if this mod key is pressed in the given modifier state.
-    pub fn is_pressed(self, state: &ModifiersState) -> bool {
-        match self {
-            ModKey::Alt => state.alt,
-            ModKey::Super => state.logo,
-            ModKey::Mod3 => state.iso_level5_shift,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -79,30 +79,6 @@ impl ScreencopyManagerState {
         self.cleanup_queues();
     }
 
-    /// Iterate all queues, draining pending screencopies for the given output.
-    pub fn take_pending_for_output(&mut self, output: &Output) -> Vec<Screencopy> {
-        let mut result = Vec::new();
-        for queue in self.queues.values_mut() {
-            let mut i = 0;
-            while i < queue.screencopies.len() {
-                if queue.screencopies[i].output() == output {
-                    result.push(queue.screencopies.remove(i));
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        self.cleanup_queues();
-        result
-    }
-
-    /// Returns true if any queue has pending screencopies for the given output.
-    pub fn has_pending(&self, output: &Output) -> bool {
-        self.queues
-            .values()
-            .any(|q| q.screencopies.iter().any(|sc| sc.output() == output))
-    }
-
     fn cleanup_queues(&mut self) {
         self.queues
             .retain(|manager, queue| manager.is_alive() || !queue.is_empty());

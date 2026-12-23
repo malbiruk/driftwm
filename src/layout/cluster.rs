@@ -19,18 +19,6 @@ pub enum Side {
     Bottom,
 }
 
-impl Side {
-    #[allow(dead_code)]
-    pub fn opposite(self) -> Side {
-        match self {
-            Side::Left => Side::Right,
-            Side::Right => Side::Left,
-            Side::Top => Side::Bottom,
-            Side::Bottom => Side::Top,
-        }
-    }
-}
-
 /// Which side of `a` is edge-adjacent to `b`? Edges are flush-with-`gap` on
 /// one axis and strictly overlap on the perpendicular — rejecting corner
 /// touches and diagonal snaps. `EPS=1.0` absorbs whole-pixel drift from
