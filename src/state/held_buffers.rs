@@ -23,29 +23,59 @@ use smithay::wayland::drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState};
 
 use super::DriftWm;
 
-/// Signals its point when it drops.
-struct ReleasePoint(DrmSyncPoint);
+struct Held {
+    buffer: Rc<Buffer>,
+    points: ReleasePoints,
+}
 
-impl Drop for ReleasePoint {
-    fn drop(&mut self) {
-        if let Err(err) = self.0.signal() {
-            tracing::warn!("failed to signal a buffer's release point: {err}");
+#[derive(Default)]
+struct ReleasePoints {
+    /// The one smithay's `Buffer` took, and signals when its last clone drops:
+    /// the DRM compositor may keep one past our fence, up to the flip. None if the
+    /// buffer was first committed without explicit sync.
+    first: Option<DrmSyncPoint>,
+    /// Those of later commits of the same buffer, which smithay leaves to us: the
+    /// highest one of each timeline, since it covers the others.
+    later: Vec<DrmSyncPoint>,
+}
+
+impl ReleasePoints {
+    fn add_later(&mut self, point: DrmSyncPoint) {
+        let kept = self
+            .later
+            .iter_mut()
+            .find(|kept| kept.timeline() == point.timeline());
+        match kept {
+            Some(kept) if kept.point() >= point.point() => {}
+            Some(kept) => *kept = point,
+            None => self.later.push(point),
         }
+    }
+
+    /// Whether the last `Buffer` clone is gone. Also when the timeline can't be
+    /// asked: its GPU is gone then, and so is every wait on it.
+    fn first_signalled(&self) -> bool {
+        self.first.as_ref().is_none_or(|first| {
+            first
+                .timeline()
+                .query_signalled_point()
+                .map_or(true, |reached| reached >= first.point())
+        })
     }
 }
 
-struct Held {
-    // Declared, and so dropped, before `recommit`: that is the later point.
-    buffer: Rc<Buffer>,
-    /// The release point of the last commit that attached the buffer again:
-    /// smithay's `Buffer` only takes the first one.
-    recommit: Option<ReleasePoint>,
+fn signal(point: &DrmSyncPoint) {
+    if let Err(err) = point.signal() {
+        tracing::warn!("failed to signal a buffer's release point: {err}");
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct HeldBuffers {
     shown: HashMap<ObjectId, Held>,
     replaced: Vec<Held>,
+    /// Points of buffers that went back, with later ones left to signal.
+    recommitted: Vec<ReleasePoints>,
     /// Stands in for the GPU's fences.
     #[cfg(test)]
     pub test_fences: Option<Vec<OwnedFd>>,
@@ -53,7 +83,7 @@ pub(crate) struct HeldBuffers {
 
 impl HeldBuffers {
     pub fn len(&self) -> usize {
-        self.shown.len() + self.replaced.len()
+        self.shown.len() + self.replaced.len() + self.recommitted.len()
     }
 
     pub fn shows(&self, surface: &WlSurface) -> bool {
@@ -67,15 +97,14 @@ impl HeldBuffers {
     }
 
     /// Follow a commit that changed `surface`'s buffer, after smithay took it.
-    /// `explicit` says whether the commit brought a release point.
-    pub fn committed(&mut self, surface: &WlSurface, explicit: bool) {
+    /// `release` is the point the commit brought.
+    pub fn committed(&mut self, surface: &WlSurface, release: Option<DrmSyncPoint>) {
         // Left in place, the next commit would signal it, whatever the GPU still
         // reads.
-        let recommit = with_states(surface, |states| {
+        let left_to_us = with_states(surface, |states| {
             let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
-            std::mem::take(points.current()).release_point
-        })
-        .map(ReleasePoint);
+            std::mem::take(points.current()).release_point.is_some()
+        });
         let current =
             with_renderer_surface_state(surface, |state| state.buffer().cloned()).flatten();
 
@@ -88,14 +117,21 @@ impl HeldBuffers {
         if !kept {
             self.replaced.extend(self.shown.remove(&id));
         }
-        if explicit && let Some(buffer) = current {
-            let held = self.shown.entry(id).or_insert_with(|| Held {
-                buffer: Rc::new(buffer),
-                recommit: None,
-            });
-            if recommit.is_some() {
-                held.recommit = recommit;
-            }
+        let Some(release) = release else {
+            return;
+        };
+        let Some(buffer) = current else {
+            signal(&release);
+            return;
+        };
+        let held = self.shown.entry(id).or_insert_with(|| Held {
+            buffer: Rc::new(buffer),
+            points: ReleasePoints::default(),
+        });
+        if left_to_us {
+            held.points.add_later(release);
+        } else {
+            held.points.first = Some(release);
         }
     }
 
@@ -109,6 +145,23 @@ impl HeldBuffers {
             .extract_if(.., |held| Rc::strong_count(&held.buffer) == 1)
             .collect()
     }
+
+    /// Give up one hold on `buffers`. The last one gives them back.
+    fn let_go(&mut self, buffers: Rc<Vec<Held>>) {
+        for Held { buffer, points } in Rc::into_inner(buffers).into_iter().flatten() {
+            drop(buffer);
+            if !points.later.is_empty() {
+                self.recommitted.push(points);
+            }
+        }
+    }
+
+    fn signal_later_points(&mut self) {
+        self.recommitted
+            .extract_if(.., |points| points.first_signalled())
+            .flat_map(|points| points.later)
+            .for_each(|point| signal(&point));
+    }
 }
 
 impl DriftWm {
@@ -116,25 +169,29 @@ impl DriftWm {
     /// far, or at once where no fence can tell.
     pub(crate) fn release_replaced_buffers(&mut self) {
         let buffers = self.held_buffers.take_replaced();
-        if buffers.is_empty() {
-            return;
-        }
-        let fences = self.read_fences(&buffers);
-        let buffers = Rc::new(buffers);
-        for fence in fences {
-            // The last fence to fire drops the last clone.
-            let mut buffers = Some(buffers.clone());
-            let inserted = self.loop_handle.insert_source(
-                Generic::new(fence, Interest::READ, Mode::OneShot),
-                move |_, _, _: &mut DriftWm| {
-                    buffers.take();
-                    Ok(PostAction::Remove)
-                },
-            );
-            if let Err(err) = inserted {
-                tracing::warn!("failed to wait for the GPU before a buffer release: {err}");
+        if !buffers.is_empty() {
+            let fences = self.read_fences(&buffers);
+            let buffers = Rc::new(buffers);
+            for fence in fences {
+                let mut buffers = Some(buffers.clone());
+                let inserted = self.loop_handle.insert_source(
+                    Generic::new(fence, Interest::READ, Mode::OneShot),
+                    move |_, _, data: &mut DriftWm| {
+                        if let Some(buffers) = buffers.take() {
+                            data.held_buffers.let_go(buffers);
+                        }
+                        Ok(PostAction::Remove)
+                    },
+                );
+                if let Err(err) = inserted {
+                    tracing::warn!("failed to wait for the GPU before a buffer release: {err}");
+                }
             }
+            self.held_buffers.let_go(buffers);
         }
+        // Whatever drops smithay's last clone runs in a loop turn, and this runs
+        // after it in the same one.
+        self.held_buffers.signal_later_points();
     }
 
     fn read_fences(&mut self, buffers: &[Held]) -> Vec<OwnedFd> {

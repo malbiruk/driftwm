@@ -11,7 +11,9 @@ use std::os::unix::net::UnixStream;
 use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
+use smithay::backend::renderer::utils::{Buffer, with_renderer_surface_state};
 use smithay::utils::{Point, Size};
+use smithay::wayland::seat::WaylandFocus;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::linux_drm_syncobj::v1::client::wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1;
 
@@ -48,7 +50,7 @@ struct Scene {
     sync: Syncobj,
     id: ClientId,
     window: WlSurface,
-    /// Point 1 is signalled: the client has always drawn.
+    /// Point 1 is signalled: what the client commits with it is drawn.
     acquire: Timeline,
     release: Timeline,
     _gl: MutexGuard<'static, ()>,
@@ -108,13 +110,27 @@ impl Scene {
         self.explicit(&self.window.clone())
     }
 
-    /// Commit `buffer` to go back at `point`.
-    fn show(&mut self, on: &Explicit, buffer: &DmaBuffer, point: u32) {
-        on.points.set_acquire_point(&self.acquire.proxy, 0, 1);
-        on.points.set_release_point(&self.release.proxy, 0, point);
+    /// Commit `buffer`, drawn at `acquire`, to go back at `release`.
+    fn commit(&mut self, on: &Explicit, buffer: &DmaBuffer, acquire: u32, release: u32) {
+        on.points.set_acquire_point(&self.acquire.proxy, 0, acquire);
+        on.points.set_release_point(&self.release.proxy, 0, release);
         on.surface.attach(Some(&buffer.proxy), 0, 0);
         on.surface.commit();
+    }
+
+    /// Commit `buffer` to go back at `point`.
+    fn show(&mut self, on: &Explicit, buffer: &DmaBuffer, point: u32) {
+        self.commit(on, buffer, 1, point);
         self.settle();
+    }
+
+    /// The window's buffer as the compositor has it.
+    fn shown(&mut self) -> Buffer {
+        let window = window_by_app_id(&mut self.f, "app").unwrap();
+        let surface = window.wl_surface().unwrap();
+        with_renderer_surface_state(&surface, |state| state.buffer().cloned())
+            .flatten()
+            .unwrap()
     }
 
     fn hide(&mut self, surface: &WlSurface) {
@@ -244,25 +260,112 @@ fn a_destroyed_surface_gives_its_buffer_back_when_the_gpu_has_read_it() {
 }
 
 /// smithay keeps the first commit's release point with the buffer and leaves
-/// the second's behind, for the next commit to signal.
+/// each later one behind, for the next commit to signal.
 #[test]
 #[ignore = "needs a DRM render node that can wait on a syncobj, and Mesa surfaceless EGL"]
-fn a_buffer_committed_twice_goes_back_once() {
-    let Some(mut s) = Scene::new("a_buffer_committed_twice_goes_back_once") else {
+fn a_buffer_committed_three_times_goes_back_once() {
+    let Some(mut s) = Scene::new("a_buffer_committed_three_times_goes_back_once") else {
         return;
     };
     let fence = s.fence();
     let window = s.explicit_window();
     let (a, b) = (s.buffer(), s.buffer());
 
-    s.show(&window, &a, 1);
-    s.show(&window, &a, 2);
-    s.show(&window, &b, 3);
+    for point in 1..=3 {
+        s.show(&window, &a, point);
+        assert_eq!(s.released(), 0, "commit {point} shows it");
+    }
+    s.show(&window, &b, 4);
     assert_eq!(s.released(), 0, "a frame may read it");
 
     fence.fire();
     s.settle();
-    assert_eq!((s.released(), a.releases()), (2, 1));
+    assert_eq!((s.released(), a.releases()), (3, 1));
+}
+
+/// The DRM compositor keeps a buffer it scans out until the flip to the next
+/// one, past any fence.
+#[test]
+#[ignore = "needs a DRM render node that can wait on a syncobj, and Mesa surfaceless EGL"]
+fn no_point_of_a_scanned_out_buffer_is_signalled_before_the_flip() {
+    for killed in [false, true] {
+        let Some(mut s) =
+            Scene::new("no_point_of_a_scanned_out_buffer_is_signalled_before_the_flip")
+        else {
+            return;
+        };
+        s.fences(Vec::new());
+        let window = s.explicit_window();
+        let (a, b) = (s.buffer(), s.buffer());
+        s.show(&window, &a, 1);
+        s.show(&window, &a, 2);
+        let scanned_out = s.shown();
+
+        if killed {
+            s.f.kill_client(s.id);
+        } else {
+            s.show(&window, &b, 3);
+        }
+        s.f.pump(5);
+        assert_eq!(s.released(), 0, "killed: {killed}: it is on the screen");
+
+        drop(scanned_out);
+        s.f.pump(1);
+        assert_eq!(s.released(), 2, "killed: {killed}");
+    }
+}
+
+/// An app that stops using explicit sync.
+#[test]
+#[ignore = "needs a DRM render node that can wait on a syncobj, and Mesa surfaceless EGL"]
+fn a_buffer_replaced_by_one_without_points_goes_back_when_the_gpu_has_read_it() {
+    let Some(mut s) =
+        Scene::new("a_buffer_replaced_by_one_without_points_goes_back_when_the_gpu_has_read_it")
+    else {
+        return;
+    };
+    let fence = s.fence();
+    let window = s.explicit_window();
+    let (a, b, c) = (s.buffer(), s.buffer(), s.buffer());
+    s.show(&window, &a, 1);
+
+    window.points.destroy();
+    for buffer in [&b, &c] {
+        window.surface.attach(Some(&buffer.proxy), 0, 0);
+        window.surface.commit();
+        s.settle();
+    }
+    assert_eq!(s.released(), 0, "a frame may read it");
+    assert_eq!(b.releases(), 1, "this one came without a point");
+
+    fence.fire();
+    s.settle();
+    assert_eq!((s.released(), a.releases()), (1, 1));
+}
+
+/// The shown buffer stays while the next picture isn't drawn yet.
+#[test]
+#[ignore = "needs a DRM render node that can wait on a syncobj, and Mesa surfaceless EGL"]
+fn a_commit_still_being_drawn_replaces_no_buffer() {
+    let Some(mut s) = Scene::new("a_commit_still_being_drawn_replaces_no_buffer") else {
+        return;
+    };
+    s.fences(Vec::new());
+    let window = s.explicit_window();
+    let (a, b) = (s.buffer(), s.buffer());
+    s.show(&window, &a, 1);
+    s.commit(&window, &b, 2, 2);
+    s.settle();
+    assert_eq!(s.released(), 0, "it is still shown");
+
+    let fence = s.fence();
+    s.sync.signal(&s.acquire, 2);
+    s.settle();
+    assert_eq!(s.released(), 0, "a frame may read it");
+
+    fence.fire();
+    s.settle();
+    assert_eq!(s.released(), 1);
 }
 
 /// The old picture of a resize samples the client's buffer until the window
@@ -465,12 +568,23 @@ fn the_gpus_own_fence_gives_a_buffer_back() {
         eprintln!("skipping the_gpus_own_fence_gives_a_buffer_back: no GPU");
         return;
     }
-    assert_eq!(backend.queued_work_fences(&[]).len(), 1);
 
     let window = s.explicit_window();
     let (a, b) = (s.buffer(), s.buffer());
     s.show(&window, &a, 1);
-    s.show(&window, &b, 2);
+    let old = (*s.shown()).clone();
+    s.commit(&window, &b, 1, 2);
+    s.f.client(s.id).flush();
+    for _ in 0..100 {
+        s.f.pump(1);
+        if s.shown() != old {
+            break;
+        }
+    }
+    // The turn that replaced it has looked for fired fences already, so even one
+    // that fires at once gives it back in the next.
+    assert_eq!(s.released(), 0, "it waits for a fence");
+
     let deadline = Instant::now() + Duration::from_secs(2);
     while s.released() == 0 && Instant::now() < deadline {
         s.f.pump(1);

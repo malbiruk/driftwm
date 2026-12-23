@@ -294,8 +294,8 @@ impl CompositorHandler for DriftWm {
         // the identical set: a sync subsurface is rebuilt only on its parent's
         // commit, whose walk already reaches it.
         //
-        // The handler also takes the sync points, so which commits brought one
-        // is read here.
+        // The handler also takes the sync points, so the release points are read
+        // here.
         let explicit_sync = self.syncobj_state.is_some();
         let mut held_commits = Vec::new();
         if !is_sync_subsurface(surface) {
@@ -315,9 +315,9 @@ impl CompositorHandler for DriftWm {
                     }
                     if explicit_sync && attrs.buffer.is_some() {
                         let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
-                        let explicit = points.current().release_point.is_some();
-                        if explicit || self.held_buffers.shows(surface) {
-                            held_commits.push((surface.clone(), explicit));
+                        let release = points.current().release_point.clone();
+                        if release.is_some() || self.held_buffers.shows(surface) {
+                            held_commits.push((surface.clone(), release));
                         }
                     }
                 },
@@ -327,8 +327,8 @@ impl CompositorHandler for DriftWm {
 
         // Without this, bbox_from_surface_tree returns 0x0.
         smithay::backend::renderer::utils::on_commit_buffer_handler::<DriftWm>(surface);
-        for (surface, explicit) in held_commits {
-            self.held_buffers.committed(&surface, explicit);
+        for (surface, release) in held_commits {
+            self.held_buffers.committed(&surface, release);
         }
 
         // Accumulate `wl_surface.attach` offset onto the DnD icon so it
