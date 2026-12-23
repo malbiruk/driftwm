@@ -54,9 +54,9 @@ impl EventSource for WakeMark {
 pub struct LoopWatch {
     woke: Rc<Cell<Option<Instant>>>,
     last_report: Option<Instant>,
-    /// The longest slow turn not reported yet: its callbacks, and what ran
-    /// after them.
-    longest: Option<(Duration, Duration)>,
+    /// The longest slow turn not reported yet: when it ended, its callbacks, and
+    /// what ran after them.
+    longest: Option<(Instant, Duration, Duration)>,
 }
 
 impl LoopWatch {
@@ -85,8 +85,8 @@ impl LoopWatch {
         after_callbacks: Duration,
     ) -> Option<String> {
         let held = callbacks + after_callbacks;
-        if held >= SLOW_TURN && self.longest.is_none_or(|(c, a)| held > c + a) {
-            self.longest = Some((callbacks, after_callbacks));
+        if held >= SLOW_TURN && self.longest.is_none_or(|(_, c, a)| held > c + a) {
+            self.longest = Some((now, callbacks, after_callbacks));
         }
         if self
             .last_report
@@ -94,10 +94,14 @@ impl LoopWatch {
         {
             return None;
         }
-        let (callbacks, after_callbacks) = self.longest.take()?;
+        let (ended, callbacks, after_callbacks) = self.longest.take()?;
         self.last_report = Some(now);
+        let ago = match now.duration_since(ended).as_secs() {
+            0 => String::new(),
+            secs => format!(" {secs} s ago"),
+        };
         Some(format!(
-            "event loop held for {} ms (callbacks {} ms, after callbacks {} ms): \
+            "event loop held for {} ms{ago} (callbacks {} ms, after callbacks {} ms): \
              input and windows were frozen",
             (callbacks + after_callbacks).as_millis(),
             callbacks.as_millis(),
@@ -140,7 +144,10 @@ mod tests {
         assert_eq!(at(4_000, 900), None);
         assert_eq!(at(9_999, 500), None);
         let next = at(10_000, 1).expect("the interval is over");
-        assert!(next.starts_with("event loop held for 900 ms"), "{next}");
+        assert!(
+            next.starts_with("event loop held for 900 ms 6 s ago "),
+            "{next}"
+        );
         assert_eq!(at(30_000, 1), None, "each slow turn is told once");
     }
 
