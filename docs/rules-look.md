@@ -44,7 +44,7 @@ From 0.0 to 1.0. It stays the same with and without the focus (default: `opacity
 
 ### `blur`
 
-`true` blurs what is behind the window. It costs GPU time, less when zoomed out. `false` doesn't undo `blur` of `[decorations]`.
+`true` blurs what is behind the window. It costs GPU time, less when zoomed out. `false` leaves the window out of `blur` of `[decorations]`. An app that asks for blur itself still gets it.
 
 <!-- /settings -->
 

@@ -926,12 +926,12 @@ pub type PassKeys = PassList<KeyCombo>;
 pub type PassMouse = PassList<MouseBinding>;
 
 impl<C: Clone + PartialEq> PassList<C> {
-    /// Merge `other` into `self`.
-    /// `All` is sticky-on; `Only` lists are unioned; `None` is a no-op.
+    /// Merge the list `other` of a later rule into `self`: lists are unioned, and
+    /// `None`, written as `false`, empties what is there.
     pub fn merge_from(&mut self, other: &PassList<C>) {
         match (&*self, other) {
-            (_, PassList::None) => {} // other adds nothing
-            (PassList::All, _) => {}  // already maximally permissive
+            (_, PassList::None) => *self = PassList::None,
+            (PassList::All, _) => {} // already maximally permissive
             (_, PassList::All) => *self = PassList::All,
             (PassList::None, PassList::Only(v)) => *self = PassList::Only(v.clone()),
             (PassList::Only(existing), PassList::Only(extra)) => {
@@ -983,10 +983,11 @@ impl PassList<MouseBinding> {
     }
 }
 
-/// What a `widget` window rule makes of a window. Ordered so that merging rules
-/// keeps the greater: `Movable` beats `Fixed`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// What a `widget` window rule makes of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetKind {
+    /// `widget = false`: an ordinary window.
+    Off,
     /// `widget = true`: no drag, gesture, resize border or nudge reaches it.
     Fixed,
     /// `widget = "movable"`: takes hand moves and resizes like a normal window.
@@ -1041,7 +1042,9 @@ pub enum CanvasSize {
     Windows,
 }
 
-/// Parsed window rule from config.
+/// Parsed window rule from config. A field is `None` when the rule doesn't set
+/// the key; a value that turns the key off is `Some`, so that it can undo an
+/// earlier rule.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRule {
     // ── Match criteria (all that are Some must match) ─────────────────
@@ -1057,15 +1060,14 @@ pub struct WindowRule {
     /// `Some(false)` maps the window without focusing it or moving the camera
     /// to it. `None` keeps the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
-    /// `Some` makes the window a widget: excluded from navigation/alt-tab,
-    /// always stacked below normal windows, and repositioned by
-    /// `driftwm msg move` whatever its kind. The kind says whether it also
-    /// takes hand moves and resizes.
+    /// A widget is excluded from navigation/alt-tab, always stacked below normal
+    /// windows, and repositioned by `driftwm msg move` whatever its kind. The
+    /// kind says whether it also takes hand moves and resizes.
     pub widget: Option<WidgetKind>,
     /// Pin the window to one output's screen space (ignores pan/zoom, renders
-    /// above normal windows). When set, `position` is output-relative
+    /// above normal windows). When on, `position` is output-relative
     /// (center, Y-up). Combine with `widget = true` to make it immovable.
-    pub pinned_to_screen: bool,
+    pub pinned_to_screen: Option<bool>,
     /// Override the global `suspend_on_close` for matched windows. `None`
     /// inherits the global setting.
     pub suspend_on_close: Option<bool>,
@@ -1076,17 +1078,18 @@ pub struct WindowRule {
     pub restore_windows: Option<RestoreWindows>,
     /// Preserve the window's aspect ratio during interactive resizes. The
     /// locked ratio is snapshotted from the window's size at each resize start.
-    pub preserve_aspect_ratio: bool,
+    pub preserve_aspect_ratio: Option<bool>,
     /// `None` means "inherit `[decorations] default_mode`". Explicit
     /// `decoration = "client"` resolves to `Some(Client)` and overrides default.
     pub decoration: Option<DecorationMode>,
-    pub blur: bool,
+    /// `None` means inherit `[decorations] blur`.
+    pub blur: Option<bool>,
     pub opacity: Option<f64>,
-    pub pass_keys: PassKeys,
+    pub pass_keys: Option<PassKeys>,
     /// Which compositor `[mouse.*]` bindings are forwarded to the app instead
     /// of being handled by the compositor. Resolved against the window under
     /// the pointer, not the focused one.
-    pub pass_mouse: PassMouse,
+    pub pass_mouse: Option<PassMouse>,
     /// Per-window border overrides. Ignored for `decoration = "none"` —
     /// use `minimal` mode for a titlebar-less window that still wants a
     /// border. `None` means inherit the global value.
@@ -1127,8 +1130,7 @@ impl WindowRule {
 
 /// Runtime rule state stored in a surface's data_map after matching.
 /// Built by merging ALL matching `WindowRule`s in config order
-/// (later rules override earlier ones for scalar fields; boolean flags
-/// are sticky-on).
+/// ([`AppliedWindowRule::merge_from`]).
 #[derive(Clone, Debug, Default)]
 pub struct AppliedWindowRule {
     pub fullscreen: Option<bool>,
@@ -1139,7 +1141,9 @@ pub struct AppliedWindowRule {
     pub restore_windows: Option<RestoreWindows>,
     pub preserve_aspect_ratio: bool,
     pub decoration: Option<DecorationMode>,
-    pub blur: bool,
+    /// `None` leaves it to `[decorations] blur`, also in the default rule that
+    /// `msg opacity` and `toggle-decoration` store on a window without one.
+    pub blur: Option<bool>,
     pub opacity: Option<f64>,
     pub pass_keys: PassKeys,
     pub pass_mouse: PassMouse,
@@ -1170,12 +1174,8 @@ pub struct OpenedDecoration {
 }
 
 impl AppliedWindowRule {
-    /// Overlay `rule`'s effects on top of `self`.
-    /// Boolean flags (widget, blur) are sticky-on; a movable widget beats a
-    /// fixed one whatever the rule order.
-    /// `pass_keys` / `pass_mouse`: `All` is sticky-on; `Only` lists are unioned
-    /// (see `PassList::merge_from`).
-    /// Scalar fields (decoration, opacity, position, size) use last-wins.
+    /// Overlay `rule`'s effects on top of `self`: every key it sets wins, but the
+    /// lists of `pass_keys` / `pass_mouse` are added (see `PassList::merge_from`).
     pub fn merge_from(&mut self, rule: &WindowRule) {
         let WindowRule {
             app_id: _,
@@ -1202,9 +1202,11 @@ impl AppliedWindowRule {
             output,
             layer_order,
         } = rule;
-        self.widget = self.widget.max(*widget);
-        if *pinned_to_screen {
-            self.pinned_to_screen = true;
+        if let Some(w) = widget {
+            self.widget = Some(*w);
+        }
+        if let Some(pin) = pinned_to_screen {
+            self.pinned_to_screen = *pin;
         }
         if let Some(soc) = suspend_on_close {
             self.suspend_on_close = Some(*soc);
@@ -1212,17 +1214,21 @@ impl AppliedWindowRule {
         if let Some(rw) = restore_windows {
             self.restore_windows = Some(*rw);
         }
-        if *preserve_aspect_ratio {
-            self.preserve_aspect_ratio = true;
+        if let Some(par) = preserve_aspect_ratio {
+            self.preserve_aspect_ratio = *par;
         }
         if let Some(f) = focus_on_open {
             self.focus_on_open = Some(*f);
         }
-        if *blur {
-            self.blur = true;
+        if let Some(b) = blur {
+            self.blur = Some(*b);
         }
-        self.pass_keys.merge_from(pass_keys);
-        self.pass_mouse.merge_from(pass_mouse);
+        if let Some(pk) = pass_keys {
+            self.pass_keys.merge_from(pk);
+        }
+        if let Some(pm) = pass_mouse {
+            self.pass_mouse.merge_from(pm);
+        }
         if decoration.is_some() {
             self.decoration = decoration.clone();
         }
@@ -1262,7 +1268,7 @@ impl AppliedWindowRule {
     }
 
     pub fn is_widget(&self) -> bool {
-        self.widget.is_some()
+        matches!(self.widget, Some(WidgetKind::Fixed | WidgetKind::Movable))
     }
 
     /// True for a widget the user may not reposition or resize by hand — drags,
@@ -1487,7 +1493,7 @@ pub fn effective_opacity(
     }
 }
 
-/// Whether a window's backdrop is frosted: its rules' sticky `blur`, else the
+/// Whether a window's backdrop is frosted: its rules' `blur`, else the
 /// `[decorations]` default — which never reaches a fullscreen window, where the
 /// frost would cost the output its direct scan-out for a blur of the clear color.
 pub fn effective_blur(
@@ -1495,7 +1501,9 @@ pub fn effective_blur(
     decorations: &DecorationConfig,
     is_fullscreen: bool,
 ) -> bool {
-    applied.is_some_and(|r| r.blur) || (decorations.blur && !is_fullscreen)
+    applied
+        .and_then(|r| r.blur)
+        .unwrap_or(decorations.blur && !is_fullscreen)
 }
 
 /// Effective corner radius for a window. `decoration = "none"` hard-vetoes

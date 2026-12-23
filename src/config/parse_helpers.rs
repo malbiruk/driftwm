@@ -433,21 +433,21 @@ pub(super) fn parse_pattern(s: String, errors: &mut Warnings) -> Pattern {
     Pattern::Glob(s)
 }
 
-/// Parse a `pass_keys` / `pass_mouse` value: `true` is `All`, a list keeps the
-/// combos `parse` accepts and warns about the rest, and a list left with none
-/// usable is `None`. `field` names the key in the warning, `kind` the combo it
-/// wanted ("key", "mouse").
+/// Parse a `pass_keys` / `pass_mouse` value: a list keeps the combos `parse`
+/// accepts, and one left with none is not set, as only `false` empties what
+/// earlier rules listed. `field` names the key in the warning, `kind` the combo
+/// it wanted ("key", "mouse").
 fn parse_pass_list<C>(
     value: Option<PassListFile>,
     field: &str,
     kind: &str,
     errors: &mut Warnings,
     parse: impl Fn(&str) -> Result<C, String>,
-) -> PassList<C> {
-    match value {
-        None | Some(PassListFile::Bool(false)) => PassList::None,
-        Some(PassListFile::Bool(true)) => PassList::All,
-        Some(PassListFile::List(strs)) => {
+) -> Option<PassList<C>> {
+    match value? {
+        PassListFile::Bool(false) => Some(PassList::None),
+        PassListFile::Bool(true) => Some(PassList::All),
+        PassListFile::List(strs) => {
             let combos: Vec<C> = strs
                 .iter()
                 .filter_map(|s| match parse(s) {
@@ -461,11 +461,7 @@ fn parse_pass_list<C>(
                     }
                 })
                 .collect();
-            if combos.is_empty() {
-                PassList::None
-            } else {
-                PassList::Only(combos)
-            }
+            (!combos.is_empty()).then_some(PassList::Only(combos))
         }
     }
 }
@@ -552,14 +548,15 @@ pub(super) fn parse_window_rule(
         }
     };
     let widget = match widget {
-        None | Some(WidgetFile::Bool(false)) => None,
+        None => None,
+        Some(WidgetFile::Bool(false)) => Some(WidgetKind::Off),
         Some(WidgetFile::Bool(true)) => Some(WidgetKind::Fixed),
         Some(WidgetFile::Name(name)) => match name.as_str() {
             "movable" => Some(WidgetKind::Movable),
             other => {
                 collect_warn(
                     errors,
-                    format!("config: unknown widget '{other}', using false"),
+                    format!("config: unknown widget '{other}', ignoring it"),
                 );
                 None
             }
@@ -620,7 +617,7 @@ pub(super) fn parse_window_rule(
         restore_windows,
         preserve_aspect_ratio,
         decoration,
-        blur: blur.unwrap_or(false),
+        blur,
         opacity,
         pass_keys,
         pass_mouse,

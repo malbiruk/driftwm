@@ -21,6 +21,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use super::client::{ClientId, LayerConfigureProps};
 use super::real::TempDir;
 use super::{Fixture, gl};
+use crate::ipc::protocol::{Request, WindowSelector};
 
 /// The output every scenario runs on, in physical pixels, and its scale. At 2x,
 /// anything sized from the unscaled strength is short by half.
@@ -1276,6 +1277,62 @@ fn a_zoom_on_a_magnified_rounded_corner_recuts_its_frost() {
         differing, 0,
         "the zoomed frame is the one drawn from scratch"
     );
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// `[decorations] blur` reaches every window but the one whose rule says
+/// `false`. `msg opacity` stores a rule without a `blur` on the window it dims.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn only_a_blur_false_rule_takes_a_window_out_of_the_global_blur() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_under(
+        "global blur and rules",
+        "\n[[window_rules]]\napp_id = \"sharp\"\nblur = false\n\
+         \n[[window_rules]]\napp_id = \"dimmed-by-rule\"\nopacity = 0.9\n",
+    ) else {
+        return;
+    };
+    f.state().config.decorations.blur = true;
+
+    let client = f.add_client();
+    let pixels =
+        super::render_pixels::solid_bgra(WINDOW_PHYSICAL.0, WINDOW_PHYSICAL.1, GHOST_BGRA, false);
+    let places = [
+        ("sharp", (0, 0)),
+        ("dimmed-by-rule", (400, 0)),
+        ("dimmed-by-msg", (0, 300)),
+    ];
+    for (app_id, at) in places {
+        super::map_window_shm(
+            &mut f,
+            client,
+            app_id,
+            WINDOW_LOGICAL,
+            WINDOW_PHYSICAL,
+            &pixels,
+        );
+        let window = super::window_by_app_id(&mut f, app_id).unwrap();
+        f.state().map_window(window, at, false);
+    }
+    view(&mut f, (0.0, 0.0), 1.0);
+    super::tick_until_settled(&mut f);
+    let window = super::window_by_app_id(&mut f, "dimmed-by-msg").unwrap();
+    let id = f.state().stage.id_of(&window).unwrap().0;
+    crate::ipc::dispatch(
+        Request::Opacity {
+            window: Some(WindowSelector::Id(id)),
+            value: Some(0.9),
+        },
+        f.state(),
+    )
+    .unwrap();
+
+    let (_, frost) = live_frame_and_frost(&mut f, &output);
+    let mut frosted_at: Vec<_> = frost.iter().map(|r| (r.loc.x, r.loc.y)).collect();
+    frosted_at.sort();
+    assert_eq!(frosted_at, [(0, 600), (800, 0)]);
 
     uninstall_with_blur(&mut f, &output);
 }

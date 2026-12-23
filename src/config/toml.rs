@@ -393,8 +393,7 @@ pub(super) struct WindowRuleFile {
     /// Pin the window to one output's screen space: it ignores pan/zoom and
     /// renders above normal windows. `position` is then output-relative
     /// (center, Y-up), not a canvas coordinate.
-    #[serde(default)]
-    pub pinned_to_screen: bool,
+    pub pinned_to_screen: Option<bool>,
     /// Override the global `suspend_on_close` for matched windows. Escape hatch
     /// for terminals / scratchpads that should always really close (or always
     /// suspend). `None` inherits the global setting.
@@ -406,18 +405,17 @@ pub(super) struct WindowRuleFile {
     pub restore_windows: Option<RestoreWindowsFile>,
     /// Keep the window's aspect ratio during interactive resizes; the ratio is
     /// taken at the start of each resize.
-    #[serde(default)]
-    pub preserve_aspect_ratio: bool,
+    pub preserve_aspect_ratio: Option<bool>,
     pub decoration: Option<String>,
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
     /// `true` — forward all keys to the app (game-friendly).
     /// `["mod+q", "ctrl+q"]` — forward only those combos; all others stay active.
-    /// Omit or `false` — compositor handles everything normally (default).
+    /// `false` — compositor handles everything normally (default).
     pub pass_keys: Option<PassListFile>,
     /// `true` — forward all `[mouse.*]` bindings over this window to the app.
     /// `["alt+left"]` — forward only those combos; all others stay active.
-    /// Omit or `false` — compositor handles everything normally (default).
+    /// `false` — compositor handles everything normally (default).
     pub pass_mouse: Option<PassListFile>,
     pub border_width: Option<i32>,
     pub border_color: Option<String>,

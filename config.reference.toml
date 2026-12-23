@@ -361,8 +361,8 @@
 # opacity = 1.0
 # opacity_focused = 1.0          # the same for the focused window
 
-# # Blur what is behind a transparent window, for all windows. The `blur` rule does it for
-# # one. Fullscreen windows and layer surfaces, such as panels, are left out.
+# # Blur what is behind a transparent window, for all windows. The `blur` rule turns it on or
+# # off for one. Fullscreen windows and layer surfaces, such as panels, are left out.
 # blur = false
 # # Example: transparent and blurred
 # # opacity = 0.85
@@ -894,8 +894,8 @@
 
 # ## Window rules
 # # Settings for single windows. A rule needs `app_id` or `title`, and with both, both have to match. Every rule
-# # that matches counts, in the order of the file: a later value wins, but `pinned_to_screen`, `widget`, `blur` and
-# # `preserve_aspect_ratio` stay on, and `pass_keys` and `pass_mouse` are added together.
+# # that matches counts, in the order of the file: a later value wins, and `false` turns a key off, but the lists of
+# # `pass_keys` and `pass_mouse` are added together.
 # # docs/window-rules.md has the details, and docs/rules-examples.md has more examples.
 # #
 # # `driftwm msg state` lists the `app_id` and the title of every open window. Layer surfaces, such as panels and
@@ -927,7 +927,8 @@
 # #   opacity               — from 0.0 to 1.0. It stays the same with and without the focus (default:
 # #                           `opacity` and `opacity_focused` of `[decorations]`)
 # #   blur                  — `true` blurs what is behind the window. It costs GPU time, less when zoomed out.
-# #                           `false` doesn't undo `blur` of `[decorations]`
+# #                           `false` leaves the window out of `blur` of `[decorations]`. An app that asks for
+# #                           blur itself still gets it
 # #   border_width          — in pixels. 0 is no border. Not with the decoration "none"
 # #   border_color          — "#rrggbb" or "#rrggbbaa", without the focus
 # #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus

@@ -321,7 +321,7 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
             && let Some(layer_tag) = blur_layer_tag
             && surface_has_buffer
         {
-            let rule_blur = applied.as_ref().is_some_and(|r| r.blur);
+            let rule_blur = applied.as_ref().and_then(|r| r.blur) == Some(true);
             let client_blur_rects = with_states(surface.wl_surface(), |s| {
                 crate::handlers::background_effect::get_cached_blur_region(s)
             });

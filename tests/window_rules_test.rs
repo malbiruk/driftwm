@@ -13,15 +13,15 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         fullscreen: None,
         focus_on_open: None,
         widget: None,
-        pinned_to_screen: false,
+        pinned_to_screen: None,
         suspend_on_close: None,
         restore_windows: None,
-        preserve_aspect_ratio: false,
+        preserve_aspect_ratio: None,
         decoration: None,
-        blur: false,
+        blur: None,
         opacity: None,
-        pass_keys: PassKeys::None,
-        pass_mouse: PassMouse::None,
+        pass_keys: None,
+        pass_mouse: None,
         border_width: None,
         border_color: None,
         border_color_focused: None,
@@ -161,10 +161,10 @@ fn pass_keys_none_plus_all_becomes_all() {
 }
 
 #[test]
-fn pass_keys_all_is_sticky_against_none() {
+fn pass_keys_none_empties_all() {
     let mut base = PassKeys::All;
     base.merge_from(&PassKeys::None);
-    assert!(matches!(base, PassKeys::All));
+    assert!(matches!(base, PassKeys::None));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn pass_keys_only_union_deduplicates() {
 }
 
 #[test]
-fn pass_keys_only_plus_none_unchanged() {
+fn pass_keys_none_empties_a_list() {
     let combo = smithay::input::keyboard::Keysym::from(smithay::input::keyboard::keysyms::KEY_q);
     let c = driftwm::config::KeyCombo {
         modifiers: driftwm::config::Modifiers::EMPTY,
@@ -219,7 +219,7 @@ fn pass_keys_only_plus_none_unchanged() {
     };
     let mut base = PassKeys::Only(vec![c]);
     base.merge_from(&PassKeys::None);
-    assert!(matches!(base, PassKeys::Only(ref v) if v.len() == 1));
+    assert!(matches!(base, PassKeys::None));
 }
 
 #[test]
@@ -241,21 +241,20 @@ fn applied_from_toml_rule(r: &WindowRule) -> AppliedWindowRule {
 }
 
 #[test]
-fn applied_rule_bool_flags_are_sticky_on() {
+fn applied_rule_later_blur_false_wins() {
     let rule_blur = WindowRule {
-        blur: true,
+        blur: Some(true),
         ..bare_rule(Some("x"), None)
     };
     let rule_no_blur = WindowRule {
-        blur: false,
+        blur: Some(false),
         ..bare_rule(Some("x"), None)
     };
 
     let mut applied = applied_from_toml_rule(&rule_blur);
-    assert!(applied.blur);
+    assert_eq!(applied.blur, Some(true));
     applied.merge_from(&rule_no_blur);
-    // sticky-on: blur stays true even when second rule sets it false
-    assert!(applied.blur);
+    assert_eq!(applied.blur, Some(false));
 }
 
 #[test]
@@ -313,17 +312,17 @@ fn applied_rule_position_last_wins() {
 fn from_window_rule_copies_all_scalar_fields() {
     let rule = WindowRule {
         widget: Some(WidgetKind::Fixed),
-        blur: true,
+        blur: Some(true),
         opacity: Some(0.5),
         position: Some((1, 2)),
         size: Some((800, 600)),
         decoration: Some(DecorationMode::Minimal),
-        pass_keys: PassKeys::All,
+        pass_keys: Some(PassKeys::All),
         ..bare_rule(Some("x"), None)
     };
     let applied = AppliedWindowRule::from(&rule);
     assert_eq!(applied.widget, Some(WidgetKind::Fixed));
-    assert!(applied.blur);
+    assert_eq!(applied.blur, Some(true));
     assert_eq!(applied.opacity, Some(0.5));
     assert_eq!(applied.position, Some((1, 2)));
     assert_eq!(applied.size, Some((800, 600)));
@@ -348,7 +347,7 @@ fn resolve_window_rules_single_matching_rule_returns_applied() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     let applied = config.resolve_window_rules("foot", "shell").unwrap();
-    assert!(applied.blur);
+    assert_eq!(applied.blur, Some(true));
 }
 
 #[test]
@@ -410,7 +409,7 @@ fn resolve_window_rules_layer_order_defaults_to_none() {
 #[test]
 fn resolve_window_rules_two_matching_rules_merge_in_order() {
     // Rule 1 (wildcard): sets blur=true, opacity=0.5
-    // Rule 2 (specific):  sets opacity=0.8 (last-wins), widget stays false
+    // Rule 2 (specific):  sets opacity=0.8 (last-wins), leaves blur out
     let toml = r#"
         [[window_rules]]
         app_id = "*"
@@ -423,8 +422,7 @@ fn resolve_window_rules_two_matching_rules_merge_in_order() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     let applied = config.resolve_window_rules("foot", "shell").unwrap();
-    // blur from first rule is sticky-on
-    assert!(applied.blur);
+    assert_eq!(applied.blur, Some(true));
     // opacity from second rule wins
     assert!((applied.opacity.unwrap() - 0.8).abs() < f64::EPSILON);
 }
@@ -498,7 +496,7 @@ fn widget_false_or_omitted_is_not_a_widget() {
         app_id = "app"
         blur = true
     "#;
-    assert_eq!(widget_of(off), None);
+    assert_eq!(widget_of(off), Some(WidgetKind::Off));
     assert_eq!(widget_of(omitted), None);
 }
 
@@ -520,27 +518,32 @@ fn widget_with_an_unknown_name_warns_and_is_not_a_widget() {
 }
 
 #[test]
-fn a_movable_widget_beats_a_fixed_one_in_either_rule_order() {
+fn the_later_kind_of_widget_wins() {
     assert_eq!(
         widget_of_two_rules("true", r#""movable""#),
         Some(WidgetKind::Movable)
     );
     assert_eq!(
         widget_of_two_rules(r#""movable""#, "true"),
-        Some(WidgetKind::Movable)
+        Some(WidgetKind::Fixed)
     );
 }
 
 #[test]
-fn widget_is_sticky_on_against_a_later_false() {
+fn a_misspelled_widget_leaves_the_earlier_rule_alone() {
     assert_eq!(
-        widget_of_two_rules(r#""movable""#, "false"),
-        Some(WidgetKind::Movable)
-    );
-    assert_eq!(
-        widget_of_two_rules("true", "false"),
+        widget_of_two_rules("true", r#""moveable""#),
         Some(WidgetKind::Fixed)
     );
+}
+
+#[test]
+fn a_later_false_undoes_either_kind_of_widget() {
+    assert_eq!(
+        widget_of_two_rules(r#""movable""#, "false"),
+        Some(WidgetKind::Off)
+    );
+    assert_eq!(widget_of_two_rules("true", "false"), Some(WidgetKind::Off));
 }
 
 #[test]
@@ -555,6 +558,10 @@ fn only_a_fixed_widget_is_immovable() {
         widget = true
 
         [[window_rules]]
+        app_id = "foot"
+        widget = false
+
+        [[window_rules]]
         app_id = "firefox"
         blur = true
     "#;
@@ -562,16 +569,11 @@ fn only_a_fixed_widget_is_immovable() {
     let rule = |app_id| config.resolve_window_rules(app_id, "").unwrap();
     assert!(rule("clock").is_widget() && !rule("clock").widget_is_immovable());
     assert!(rule("waybar").is_widget() && rule("waybar").widget_is_immovable());
+    assert!(!rule("foot").is_widget() && !rule("foot").widget_is_immovable());
     assert!(!rule("firefox").is_widget() && !rule("firefox").widget_is_immovable());
 }
 
 // ── pinned_to_screen ─────────────────────────────────────────────────────────
-
-#[test]
-fn pinned_to_screen_defaults_to_false() {
-    let rule = bare_rule(Some("foot"), None);
-    assert!(!rule.pinned_to_screen);
-}
 
 #[test]
 fn applied_rule_pinned_to_screen_defaults_to_false() {
@@ -583,7 +585,7 @@ fn applied_rule_pinned_to_screen_defaults_to_false() {
 #[test]
 fn from_window_rule_copies_pinned_to_screen_true() {
     let rule = WindowRule {
-        pinned_to_screen: true,
+        pinned_to_screen: Some(true),
         ..bare_rule(Some("foot"), None)
     };
     let applied = AppliedWindowRule::from(&rule);
@@ -591,33 +593,30 @@ fn from_window_rule_copies_pinned_to_screen_true() {
 }
 
 #[test]
-fn pinned_to_screen_is_sticky_on_in_merge_from() {
+fn pinned_to_screen_true_then_false_flips_off() {
     let rule_pinned = WindowRule {
-        pinned_to_screen: true,
+        pinned_to_screen: Some(true),
         ..bare_rule(Some("x"), None)
     };
     let rule_not_pinned = WindowRule {
-        pinned_to_screen: false,
+        pinned_to_screen: Some(false),
         ..bare_rule(Some("x"), None)
     };
 
     let mut applied = AppliedWindowRule::from(&rule_pinned);
     assert!(applied.pinned_to_screen);
     applied.merge_from(&rule_not_pinned);
-    assert!(
-        applied.pinned_to_screen,
-        "sticky-on: false rule must not clear pinned_to_screen"
-    );
+    assert!(!applied.pinned_to_screen);
 }
 
 #[test]
 fn pinned_to_screen_false_then_true_flips_on() {
     let rule_not_pinned = WindowRule {
-        pinned_to_screen: false,
+        pinned_to_screen: Some(false),
         ..bare_rule(Some("x"), None)
     };
     let rule_pinned = WindowRule {
-        pinned_to_screen: true,
+        pinned_to_screen: Some(true),
         ..bare_rule(Some("x"), None)
     };
 
@@ -652,8 +651,7 @@ fn pinned_to_screen_omitted_in_toml_defaults_false() {
 }
 
 #[test]
-fn pinned_to_screen_sticky_across_two_toml_rules() {
-    // First rule (wildcard) pins; second rule (specific) does not — should stay pinned.
+fn pinned_to_screen_survives_a_later_rule_that_leaves_it_out() {
     let toml = r#"
         [[window_rules]]
         app_id = "*"
@@ -673,7 +671,6 @@ fn pinned_to_screen_sticky_across_two_toml_rules() {
 #[test]
 fn preserve_aspect_ratio_defaults_to_false() {
     let rule = bare_rule(Some("foot"), None);
-    assert!(!rule.preserve_aspect_ratio);
     assert!(!AppliedWindowRule::from(&rule).preserve_aspect_ratio);
 }
 
@@ -690,18 +687,18 @@ fn preserve_aspect_ratio_parses_from_toml() {
 }
 
 #[test]
-fn preserve_aspect_ratio_is_sticky_on_in_merge_from() {
+fn preserve_aspect_ratio_true_then_false_flips_off() {
     let rule_on = WindowRule {
-        preserve_aspect_ratio: true,
+        preserve_aspect_ratio: Some(true),
         ..bare_rule(Some("x"), None)
     };
     let rule_off = WindowRule {
-        preserve_aspect_ratio: false,
+        preserve_aspect_ratio: Some(false),
         ..bare_rule(Some("x"), None)
     };
     let mut applied = AppliedWindowRule::from(&rule_on);
     applied.merge_from(&rule_off);
-    assert!(applied.preserve_aspect_ratio);
+    assert!(!applied.preserve_aspect_ratio);
 }
 
 // ── focus_on_open ─────────────────────────────────────────────────────────────
@@ -790,7 +787,7 @@ fn restore_windows_defaults_to_none() {
 
 /// The `restore_windows` a rule with `value` (a TOML value) resolves to, its
 /// `blur` (set beside it), and the warnings the load raised.
-fn restore_windows_rule(value: &str) -> (Option<RestoreWindows>, bool, Vec<String>) {
+fn restore_windows_rule(value: &str) -> (Option<RestoreWindows>, Option<bool>, Vec<String>) {
     let toml =
         format!("[[window_rules]]\napp_id = \"app\"\nrestore_windows = {value}\nblur = true\n");
     let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
@@ -803,11 +800,11 @@ fn restore_windows_rule(value: &str) -> (Option<RestoreWindows>, bool, Vec<Strin
 fn restore_windows_rule_bools_parse_warning_free() {
     assert_eq!(
         restore_windows_rule("true"),
-        (Some(RestoreWindows::StandIn), true, vec![])
+        (Some(RestoreWindows::StandIn), Some(true), vec![])
     );
     assert_eq!(
         restore_windows_rule("false"),
-        (Some(RestoreWindows::Off), true, vec![])
+        (Some(RestoreWindows::Off), Some(true), vec![])
     );
 }
 
@@ -816,7 +813,7 @@ fn restore_windows_rule_bools_parse_warning_free() {
 fn restore_windows_rule_named_relaunch_parses_to_relaunch() {
     assert_eq!(
         restore_windows_rule(r#""relaunch""#),
-        (Some(RestoreWindows::Relaunch), true, vec![])
+        (Some(RestoreWindows::Relaunch), Some(true), vec![])
     );
 }
 
@@ -826,7 +823,7 @@ fn restore_windows_rule_named_relaunch_parses_to_relaunch() {
 fn restore_windows_rule_with_an_unknown_name_warns_and_inherits() {
     let (mode, blur, warnings) = restore_windows_rule(r#""launch""#);
     assert_eq!(mode, None);
-    assert!(blur, "the rest of the rule still loads");
+    assert_eq!(blur, Some(true), "the rest of the rule still loads");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains("restore_windows") && warnings[0].contains("launch"),
@@ -966,12 +963,22 @@ fn effective_opacity_pin_beats_the_widget_exemption() {
 #[test]
 fn effective_blur_rule_blur_frosts_even_a_fullscreen_window() {
     let applied = applied_from_toml_rule(&WindowRule {
-        blur: true,
+        blur: Some(true),
         ..bare_rule(Some("x"), None)
     });
     let dec = decorations(1.0, 1.0, false);
     assert!(effective_blur(Some(&applied), &dec, false));
     assert!(effective_blur(Some(&applied), &dec, true));
+}
+
+#[test]
+fn effective_blur_rule_false_takes_a_window_out_of_the_global_default() {
+    let applied = applied_from_toml_rule(&WindowRule {
+        blur: Some(false),
+        ..bare_rule(Some("x"), None)
+    });
+    let dec = decorations(1.0, 1.0, true);
+    assert!(!effective_blur(Some(&applied), &dec, false));
 }
 
 #[test]
@@ -1044,7 +1051,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
         warnings,
         [
             "config: unknown decoration mode 'fancy', falling through to default_mode",
-            "config: unknown widget 'moveable', using false",
+            "config: unknown widget 'moveable', ignoring it",
             "config: unknown restore_windows 'launch' in a window rule, ignoring it",
             "config: pass_keys invalid key combo 'mod+nokey': unknown keysym: nokey",
             "config: pass_mouse invalid mouse combo 'alt+nobutton': unknown mouse trigger: \
@@ -1217,6 +1224,73 @@ fn pass_mouse_resolves_through_a_title_match() {
         pass_mouse = true
     "#;
     assert_eq!(pass_mouse_of(toml), PassMouse::All);
+}
+
+/// What the window `app` gets from one rule per entry of `lines`, in order.
+/// `nested` makes Alt the mod key.
+fn resolved(lines: &[&str], nested: bool) -> AppliedWindowRule {
+    let toml: String = lines
+        .iter()
+        .map(|line| format!("[[window_rules]]\napp_id = \"app\"\n{line}\n"))
+        .collect();
+    let (config, _) = Config::from_toml_collect_for(&toml, nested).unwrap();
+    config.resolve_window_rules("app", "").unwrap()
+}
+
+/// With a rule in between that doesn't set the key.
+#[test]
+fn a_later_false_turns_a_key_off_and_a_later_true_turns_it_on() {
+    type Read = fn(&AppliedWindowRule) -> bool;
+    let keys: [(&str, Read); 6] = [
+        ("pinned_to_screen", |r| r.pinned_to_screen),
+        ("preserve_aspect_ratio", |r| r.preserve_aspect_ratio),
+        ("blur", |r| r.blur == Some(true)),
+        ("widget", |r| r.is_widget()),
+        ("pass_keys", |r| r.pass_keys == PassKeys::All),
+        ("pass_mouse", |r| r.pass_mouse == PassMouse::All),
+    ];
+    for (key, is_on) in keys {
+        let (on, off) = (format!("{key} = true"), format!("{key} = false"));
+        let silent = "opacity = 0.5";
+        let after = |lines: &[&str]| is_on(&resolved(lines, false));
+        assert!(after(&[&on, silent]), "{key}: a silent rule turns it off");
+        assert!(!after(&[&on, silent, &off]), "{key}: false leaves it on");
+        assert!(after(&[&off, silent, &on]), "{key}: true leaves it off");
+    }
+}
+
+#[test]
+fn a_pass_list_without_a_usable_combo_leaves_the_earlier_list_alone() {
+    for (key, combo, bad) in [
+        ("pass_keys", "mod+q", "mod+nokey"),
+        ("pass_mouse", "mod+left", "mod+nobutton"),
+    ] {
+        let pass = |r: AppliedWindowRule| (r.pass_keys, r.pass_mouse);
+        let list = format!("{key} = [\"{combo}\"]");
+        let earlier = pass(resolved(&[&list], true));
+        assert_ne!(earlier, (PassKeys::None, PassMouse::None));
+        for unusable in [
+            format!("{key} = []"),
+            format!("{key} = [\"{bad}\"]"),
+            // Alt is the mod key here, so a combo that names both is dropped.
+            format!("{key} = [\"alt+{combo}\"]"),
+        ] {
+            assert_eq!(
+                pass(resolved(&[&list, &unusable], true)),
+                earlier,
+                "{unusable}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pass_list_after_false_starts_anew_and_after_true_changes_nothing() {
+    let left = "pass_mouse = [\"alt+left\"]";
+    let right = "pass_mouse = [\"alt+right\"]";
+    let pass = |lines: &[&str]| resolved(lines, false).pass_mouse;
+    assert_eq!(pass(&[left, "pass_mouse = false", right]), pass(&[right]));
+    assert_eq!(pass(&["pass_mouse = true", right]), PassMouse::All);
 }
 
 #[test]

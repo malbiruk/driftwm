@@ -1746,7 +1746,7 @@ fn not_nested_a_binding_naming_mod_and_alt_binds_super_and_alt() {
 
 #[test]
 fn nested_a_combo_naming_mod_and_alt_changes_no_table() {
-    use driftwm::config::{BTN_MIDDLE, PassList};
+    use driftwm::config::BTN_MIDDLE;
     let toml = r#"
         [keybindings]
         "mod+alt+q" = "none"
@@ -1783,8 +1783,8 @@ fn nested_a_combo_naming_mod_and_alt_changes_no_table() {
             None,
             Some(&MouseAction::Action(Action::FitWindowSnapped)),
             Some(&GestureConfigEntry::Continuous(ContinuousAction::Zoom)),
-            &PassList::None,
-            &PassList::None,
+            &None,
+            &None,
         )
     );
     assert!(warnings.is_empty(), "{warnings:?}");

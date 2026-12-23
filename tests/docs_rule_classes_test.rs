@@ -2,7 +2,7 @@
 //! against the rule merging: two rules that match one window, and what
 //! `resolve_window_rules` makes of them.
 //!
-//! The three classes are found by their lead words (`LEADS`), the only frozen
+//! The two classes are found by their lead words (`LEADS`), the only frozen
 //! wording. Their field names are the code spans of the sentence that holds the
 //! lead words, so a re-wrap or a reordering passes. Together the classes hold
 //! every field of the reference's `Supported fields:` list under `Window rules`
@@ -28,21 +28,18 @@ const RULES_HEADING: &str = "# ## Window rules";
 enum Class {
     /// Of two rules the later value is the result.
     LaterWins,
-    /// Turned on by one rule, it stays on whatever another rule says.
-    StaysOn,
-    /// The lists of the rules are one list.
+    /// The lists of the rules are one list, and `false` empties it.
     Added,
 }
 
-const LEADS: [(Class, &str); 3] = [
+const LEADS: [(Class, &str); 2] = [
     (Class::LaterWins, "A later rule wins for"),
-    (Class::StaysOn, "stay on"),
     (Class::Added, "added together"),
 ];
 
 /// One row per documented rule field, except the match keys: two TOML values
-/// and a reader of the resolved field. The values are a later-wins pair, an on
-/// value and an off value, or two lists with nothing in common, by class.
+/// and a reader of the resolved field. The values are a later-wins pair or two
+/// lists with nothing in common, by class.
 struct Row {
     field: &'static str,
     first: &'static str,
@@ -187,40 +184,22 @@ fn page_classes(
         .collect()
 }
 
-/// The fields the reference's sentence on several rules puts in "stay on" and
-/// in "added together", in either order of the two clauses.
-fn reference_classes(
-    fields: &BTreeSet<String>,
-    keys: &BTreeSet<String>,
-) -> (BTreeSet<String>, BTreeSet<String>) {
+/// The fields the reference's sentence on several rules puts in "added together".
+fn reference_added(fields: &BTreeSet<String>, keys: &BTreeSet<String>) -> BTreeSet<String> {
     let source = "config.reference.toml";
     let text = collapsed(&reference_section(RULES_HEADING).replace("# #", ""));
-    let find = |lead: &str| {
-        text.find(lead).unwrap_or_else(|| {
-            panic!(
-                "{source}, {RULES_HEADING}: the sentence with \"stay on\" and \"added \
-                 together\" is gone ({lead:?} not found); the test reads the two classes there"
-            )
-        })
-    };
-    let (stay, added) = (find("stay on"), find("added together"));
-    let clause = |at: usize, other_end: usize| {
-        let before = &text[..at];
-        let mut start = [". ", ": "]
-            .iter()
-            .filter_map(|m| before.rfind(m).map(|i| i + m.len()))
-            .chain(before.rfind(", but ").map(|i| i + 6))
-            .max()
-            .unwrap_or(0);
-        if other_end <= at {
-            start = start.max(other_end);
-        }
-        class_fields(&text[start..at], source, fields, keys)
-    };
-    (
-        clause(stay, added + "added together".len()),
-        clause(added, stay + "stay on".len()),
-    )
+    let at = text.find("added together").unwrap_or_else(|| {
+        panic!(
+            "{source}, {RULES_HEADING}: the sentence with \"added together\" is gone; the test \
+             reads the class there"
+        )
+    });
+    let start = [". ", ": ", ", but "]
+        .iter()
+        .filter_map(|m| text[..at].rfind(m).map(|i| i + m.len()))
+        .max()
+        .unwrap_or(0);
+    class_fields(&text[start..at], source, fields, keys)
 }
 
 /// The fields a rule matches on, as the reference names them.
@@ -269,26 +248,24 @@ fn probe(row: &Row, class: Class) -> Result<(), String> {
             "a rule that leaves `{f}` out changes {only_a:?} to {silent:?}"
         ));
     }
-    if class == Class::StaysOn {
-        for (value, only) in [(a, &only_a), (b, &only_b)] {
-            let off = [
-                get(&[(f, value), (f, "false")]),
-                get(&[(f, "false"), (f, value)]),
-            ];
-            if off.iter().any(|r| r != only) {
-                return Err(format!("`false` changes {only:?} to {off:?}"));
-            }
-        }
-    }
     if class == Class::Added {
         let all = [get(&[(f, "true"), (f, a)]), get(&[(f, a), (f, "true")])];
         if all.iter().any(|r| *r != ["all"]) {
             return Err(format!("`true` and {only_a:?} give {all:?}, not all"));
         }
+        for value in [a, "true"] {
+            let emptied = get(&[(f, value), (f, "false")]);
+            if !emptied.is_empty() {
+                return Err(format!("`false` after `{value}` gives {emptied:?}"));
+            }
+        }
+        let anew = get(&[(f, "false"), (f, a)]);
+        if anew != only_a {
+            return Err(format!("{only_a:?} after `false` gives {anew:?}"));
+        }
     }
     match class {
         Class::LaterWins if a_then_b == only_b && b_then_a == only_a => Ok(()),
-        Class::StaysOn if a_then_b == only_a && b_then_a == only_a => Ok(()),
         Class::Added => {
             let all: BTreeSet<&String> = only_a.iter().chain(&only_b).collect();
             let merged = |r: &[String]| r.iter().collect::<BTreeSet<_>>() == all;
@@ -308,7 +285,7 @@ fn probe(row: &Row, class: Class) -> Result<(), String> {
     }
 }
 
-/// The three classes of the page cover the documented fields minus the match
+/// The two classes of the page cover the documented fields minus the match
 /// keys, and every field behaves in the class the page gives it.
 #[test]
 fn window_rule_classes_on_the_page_match_the_rule_merging() {
@@ -317,7 +294,7 @@ fn window_rule_classes_on_the_page_match_the_rule_merging() {
     assert!(!keys.is_empty());
     let fields: BTreeSet<String> = documented.difference(&keys).cloned().collect();
     let classes = page_classes(PAGE, &fields, &keys);
-    for ((class, names), minimum) in classes.iter().zip([10, 3, 2]) {
+    for ((class, names), minimum) in classes.iter().zip([13, 2]) {
         assert!(
             names.len() >= minimum,
             "{PAGE}: only {} fields found for {class:?}, at least {minimum} expected: {names:?}",
@@ -333,19 +310,18 @@ fn window_rule_classes_on_the_page_match_the_rule_merging() {
             );
         }
     }
-    let (stay, added) = reference_classes(&fields, &keys);
     assert_eq!(
-        (&stay, &added),
-        (&classes[1].1, &classes[2].1),
-        "config.reference.toml, {RULES_HEADING}: the fields that \"stay on\" and the ones \
-         \"added together\" differ from the lists in {PAGE}: make them the same"
+        reference_added(&fields, &keys),
+        classes[1].1,
+        "config.reference.toml, {RULES_HEADING}: the fields that are \"added together\" differ \
+         from the ones in {PAGE}: make them the same"
     );
     let page: BTreeSet<&String> = seen.clone();
     let unsorted: Vec<&String> = fields.iter().filter(|f| !page.contains(f)).collect();
     assert!(
         unsorted.is_empty(),
         "{PAGE}: the fields {unsorted:?} are in the reference's `Supported fields:` of \
-         {RULES_HEADING:?} but in none of the three classes: add them to the sentence that fits"
+         {RULES_HEADING:?} but in neither class: add them to the sentence that fits"
     );
 
     let rows = rows();

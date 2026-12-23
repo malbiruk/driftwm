@@ -653,7 +653,10 @@ fn a_nul_in_pass_keys_drops_that_combo_with_a_warning() {
     let (config, warnings) = Config::from_toml_collect(toml_str).unwrap();
     let mut kept = parse_key_combo("mod+q", ModKey::Super).unwrap();
     kept.normalize();
-    assert_eq!(config.window_rules[0].pass_keys, PassList::Only(vec![kept]));
+    assert_eq!(
+        config.window_rules[0].pass_keys,
+        Some(PassList::Only(vec![kept]))
+    );
     assert!(
         warnings
             .iter()

@@ -148,10 +148,10 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   `docs/actions.md` says keep fullscreen are those whose `ends_fullscreen()` is
   false. Aliases are not checked. A key whose text has a list of values or states a limit
   needs a row, or an entry with its reason in a skip list of the test.
-- **Rule field classes** — `tests/docs_rule_classes_test.rs` finds the three
+- **Rule field classes** — `tests/docs_rule_classes_test.rs` finds the two
   classes of `docs/window-rules.md` by their lead words ("A later rule wins for",
-  "stay on", "added together") and reads the field names from that sentence. The
-  three together are the fields of the reference's `Supported fields:` under
+  "added together") and reads the field names from that sentence. The two
+  together are the fields of the reference's `Supported fields:` under
   `Window rules`, minus the match keys it names. Each field has a row of two
   sample values, and two rules that match one window must resolve the way its
   class says. A field with no row, or a row for a field no longer listed, fails.

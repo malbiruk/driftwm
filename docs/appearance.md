@@ -159,7 +159,7 @@ The same for the focused window.
 
 Default: `false`
 
-Blur what is behind a transparent window, for all windows. The `blur` rule does it for one. Fullscreen windows and layer surfaces, such as panels, are left out.
+Blur what is behind a transparent window, for all windows. The `blur` rule turns it on or off for one. Fullscreen windows and layer surfaces, such as panels, are left out.
 
 **Example: transparent and blurred**
 

@@ -1121,7 +1121,7 @@ const RETOLD: &[(&str, &str, u32)] = &[
     ("touch.text", "bindings.md", 0x0c3416c3),
     ("touch.anywhere.text", "bindings.md", 0xf4edbb33),
     ("outputs.text", "monitors.md", 0xe67b8a4f),
-    ("window_rules.text", "window-rules.md", 0xb1b87f30),
+    ("window_rules.text", "window-rules.md", 0xed9589b3),
 ];
 
 /// 32-bit FNV-1a: std promises no stable hash.

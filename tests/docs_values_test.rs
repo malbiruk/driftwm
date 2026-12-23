@@ -283,8 +283,6 @@ struct Row<T: 'static> {
     names: (Vec<&'static str>, fn(&T) -> &'static str),
     literal: fn(&str) -> String,
     body: fn(&str, &str, &str) -> String,
-    /// Listed values that are no variant, such as `false` for a widget.
-    extras: &'static [&'static str],
     /// Variants the text says the key does not take: they warn instead.
     refused: &'static [&'static str],
     read: fn(&Config) -> Option<T>,
@@ -302,7 +300,6 @@ fn row<T: 'static>(
         names,
         literal: quoted,
         body: plain,
-        extras: &[],
         refused: &[],
         read,
     }
@@ -361,17 +358,7 @@ fn check_row<T: 'static>(row: &Row<T>, problems: &mut Vec<String>) {
             },
         }
     }
-    for extra in row.extras {
-        let toml = toml_for(&block, row.form, &(row.body)(row.key, extra, extra));
-        if let Err(e) = load(&toml) {
-            problems.push(format!("`{} = {extra}` {e} ({at}); {fix}", row.key));
-        }
-    }
-    let known: BTreeSet<String> = list
-        .iter()
-        .chain(row.extras)
-        .map(|name| bare(name))
-        .collect();
+    let known: BTreeSet<String> = list.iter().map(|name| bare(name)).collect();
     for label in &block.labels {
         if !known.contains(label) {
             problems.push(format!(
@@ -576,13 +563,13 @@ fn listed_values_are_the_variants_and_load() {
     ));
     check!(Row {
         literal: raw,
-        extras: &["false"],
         ..row(
             "widget",
             RULES,
             names!(WidgetKind {
                 WidgetKind::Fixed => "true",
                 WidgetKind::Movable => "\"movable\"",
+                WidgetKind::Off => "false",
             }),
             |c| c.window_rules.first().and_then(|r| r.widget),
         )
@@ -621,7 +608,7 @@ fn listed_values_are_the_variants_and_load() {
                 PassList::Only(_) => "[\"mod+return\", \"mod+f\"]",
                 PassList::None => "false",
             }),
-            |c| c.window_rules.first().map(|r| r.pass_keys.clone()),
+            |c| c.window_rules.first().and_then(|r| r.pass_keys.clone()),
         )
     });
     check!(Row {
@@ -634,7 +621,7 @@ fn listed_values_are_the_variants_and_load() {
                 PassList::Only(_) => "[\"alt+left\", \"alt+right\"]",
                 PassList::None => "false",
             }),
-            |c| c.window_rules.first().map(|r| r.pass_mouse.clone()),
+            |c| c.window_rules.first().and_then(|r| r.pass_mouse.clone()),
         )
     });
     check!(Row {

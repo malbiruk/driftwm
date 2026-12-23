@@ -72,13 +72,13 @@ pattern with `*`, so in practice it matches no window.
 
 Every rule that matches counts, not only the first. They are read from top to bottom:
 
-- A later rule wins for `decoration`, `opacity`, `position`, `size`, `fullscreen`,
-  `focus_on_open`, `output`, `border_width`, `border_color`, `border_color_focused`,
-  `corner_radius`, `shadow`, `layer_order`, `suspend_on_close` and `restore_windows`.
-- `pinned_to_screen`, `widget`, `blur` and `preserve_aspect_ratio` stay on when one rule has
-  turned them on. `false` in another rule doesn't turn them off. For `widget`, `"movable"`
-  wins over `true`.
+- A later rule wins for `decoration`, `opacity`, `blur`, `position`, `size`, `fullscreen`,
+  `focus_on_open`, `output`, `pinned_to_screen`, `widget`, `preserve_aspect_ratio`,
+  `border_width`, `border_color`, `border_color_focused`, `corner_radius`, `shadow`,
+  `layer_order`, `suspend_on_close` and `restore_windows`. `false` turns off what a rule above
+  turned on.
 - The lists of `pass_keys` and `pass_mouse` are added together, and `true` wins over a list.
+  `false` empties what the rules above gave. An empty list changes nothing.
 
 ```toml
 [[window_rules]]
@@ -97,6 +97,19 @@ opacity = 1.0        # no transparency for this one
 
 The last rule fits a window opened with `kitty --title nvim nvim`. It doesn't count when
 nvim starts later in an open kitty, because the title is read when the window opens.
+
+With `false`, a rule makes an exception from the ones above it. All Steam games but one get
+every key here:
+
+```toml
+[[window_rules]]
+app_id    = "steam_app_*"
+pass_keys = true
+
+[[window_rules]]
+app_id    = "steam_app_413150"
+pass_keys = false
+```
 
 ## When a rule counts
 
