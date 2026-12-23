@@ -17,9 +17,10 @@ use crate::backend::Backend;
 use crate::state::{CrtcKey, DriftWm};
 
 use super::frame::{render_frame, shares_staging_buffer};
+use super::gpu::{GfxProbeResult, is_primary_device, probe_gfx};
 use super::modes::collect_all_head_states;
 use super::surface::{create_surface, teardown_output};
-use super::{DeviceData, DeviceGfx, GfxProbeResult, UdevDevice, is_primary_device, probe_gfx};
+use super::{DeviceData, DeviceGfx, UdevDevice};
 
 /// Rescan a device's connectors, creating surfaces for newly connected ones
 /// and tearing down disconnected ones. Shared between initial attach and

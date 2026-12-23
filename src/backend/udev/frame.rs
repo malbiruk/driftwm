@@ -14,9 +14,10 @@ use crate::backend::Backend;
 use crate::state::{CrtcKey, DriftWm};
 
 use super::fence::wait_for_fence;
+use super::gpu::is_primary_device;
 use super::modes::{apply_pending_mode_changes, collect_all_head_states};
 use super::recovery::{flip_rejected, on_frame_failure, rebuild_surface_compositor};
-use super::{DeviceData, DeviceGfx, SurfaceData, UdevDevice, is_primary_device};
+use super::{DeviceData, DeviceGfx, SurfaceData, UdevDevice};
 
 /// Tick animations once for all outputs, mark dirty CRTCs, then render.
 ///
