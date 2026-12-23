@@ -94,8 +94,7 @@ pub trait WindowExt {
     fn takes_part_in_snapping(&self) -> bool {
         true
     }
-    /// The `resize_on_border` window rule, if one matched: `Some(false)` takes
-    /// away the window's invisible resize margin.
+    /// The `resize_on_border` window rule, if one matched.
     fn resize_on_border_rule(&self) -> Option<bool> {
         None
     }

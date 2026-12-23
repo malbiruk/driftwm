@@ -245,8 +245,8 @@ fn a_drag_in_the_gap_between_snapped_windows_pans_only_without_resize_on_border(
 
 /// Whether a plain left drag from 4 px left of a pin pans, with nothing drawn
 /// behind the pin there.
-fn drag_beside_pin_pans(on: bool) -> bool {
-    let mut f = fixture(ring_config(on, PIN));
+fn drag_beside_pin_pans(on: bool, toml: &str) -> bool {
+    let mut f = fixture(ring_config(on, toml));
     let pin = map_pin(&mut f, "pin");
     origin_view(&mut f);
     let site = pin_site(&mut f, &pin);
@@ -260,7 +260,10 @@ fn drag_beside_pin_pans(on: bool) -> bool {
 #[test]
 fn a_drag_beside_a_pin_pans_only_without_resize_on_border() {
     assert_eq!(
-        (drag_beside_pin_pans(false), drag_beside_pin_pans(true)),
+        (
+            drag_beside_pin_pans(false, PIN),
+            drag_beside_pin_pans(true, PIN)
+        ),
         (true, false)
     );
 }
@@ -1908,5 +1911,99 @@ fn a_three_finger_tap_centred_on_a_border_focuses_the_borders_window() {
             (true, false),
             "resize_on_border = {on}"
         );
+    }
+}
+
+fn target_rule(resize_on_border: bool) -> String {
+    format!("[[window_rules]]\napp_id = \"target\"\nresize_on_border = {resize_on_border}\n")
+}
+
+/// 4 px out, past no border: the rule against `[mouse]`, which still counts for
+/// the window without one. No hand resizes a widget that can't be moved.
+#[test]
+fn a_rule_decides_for_its_window_whether_the_edge_resizes() {
+    for (kind, by_hand) in [
+        ("", true),
+        ("widget = \"movable\"\n", true),
+        ("widget = true\n", false),
+    ] {
+        for rule in [true, false] {
+            let toml = format!("{}{kind}", target_rule(rule));
+            let (mut f, _, target, other) = target_beside_other(ring_config(!rule, &toml));
+            let resizes = rule && by_hand;
+            assert_eq!(
+                (
+                    resize_cursor_at(&mut f, left_of_target(4.0)),
+                    press_resizes(&mut f, &target, left_of_target(4.0)),
+                    press_resizes(&mut f, &other, pt(1096.0, 550.0)),
+                ),
+                (
+                    resizes.then_some(CursorIcon::WResize),
+                    resizes.then_some(ResizeEdge::Left),
+                    (!rule).then_some(ResizeEdge::Left),
+                ),
+                "resize_on_border = {rule}, {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rule_against_the_edge_drag_leaves_a_border_to_its_window() {
+    let toml = format!("{BORDER_4}{}", target_rule(false));
+    let (mut f, _, target, _) = target_beside_other(ring_config(true, &toml));
+    assert_eq!(
+        [2.0, 6.0].map(|out| ring_part(&mut f, left_of_target(out))),
+        ["border", "nothing"]
+    );
+    assert_eq!(resize_cursor_at(&mut f, left_of_target(2.0)), None);
+    assert_eq!(press_resizes(&mut f, &target, left_of_target(2.0)), None);
+    assert!(is_activated(&target), "the press focused it");
+}
+
+#[test]
+fn a_rule_decides_for_a_pin_whether_its_edge_resizes() {
+    let pans = |on, rule| drag_beside_pin_pans(on, &format!("{PIN}resize_on_border = {rule}\n"));
+    assert_eq!((pans(true, false), pans(false, true)), (true, false));
+}
+
+/// Two windows a snap gap apart, `left` ending at x = 500 and `right` starting
+/// at 512, and one of them with a band. It keeps all 8 px of it, also the part
+/// that is nearer to the other.
+#[test]
+fn beside_a_window_without_a_band_a_band_keeps_its_whole_width() {
+    for on in [false, true] {
+        for (banded, bandless, band) in [
+            ("left", "right", 500.0..508.0),
+            ("right", "left", 504.0..512.0),
+        ] {
+            let ruled = if on { bandless } else { banded };
+            let toml = format!(
+                "[[window_rules]]\napp_id = \"{ruled}\"\nresize_on_border = {}\n",
+                !on
+            );
+            for on_top in [banded, bandless] {
+                let mut f = fixture(ring_config(on, &toml));
+                window_at(&mut f, "left", (100, 100));
+                window_at(&mut f, "right", (512, 100));
+                let owner = window_by_app_id(&mut f, banded).unwrap();
+                let top = window_by_app_id(&mut f, on_top).unwrap();
+                f.state().raise_window(&top, false);
+                origin_view(&mut f);
+                for step in 0..24 {
+                    let x = 500.25 + f64::from(step) * 0.5;
+                    let owners = f.state().ring_owners_at(pt(x, 250.0));
+                    let expected: Vec<_> = band
+                        .contains(&x)
+                        .then(|| StageWindow::Client(owner.clone()))
+                        .into_iter()
+                        .collect();
+                    assert_eq!(
+                        owners, expected,
+                        "{banded} has the band, {on_top} on top, [mouse] {on}, x = {x}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -1670,6 +1670,28 @@ fn in_pick_mode_a_small_thumbnails_band_is_capped_at_a_fifth_of_it() {
     );
 }
 
+/// What the pointer shows 5 px inside the edge, with the rule against `[mouse]`.
+#[test]
+fn in_pick_mode_a_rule_decides_whether_a_window_has_the_band() {
+    for (rule, shown) in [(true, CursorIcon::EResize), (false, CursorIcon::Pointer)] {
+        let mut f = Fixture::with_config(config(&format!(
+            "[zoom]\ninteract_min = 0.5\n[mouse]\nresize_on_border = {}\n\
+             [[window_rules]]\napp_id = \"w\"\nresize_on_border = {rule}\n",
+            !rule
+        )));
+        f.add_output(1, (1920, 1080));
+        map_client_at(&mut f, "w", (400, 300), (500, 400));
+        f.state().set_zoom(0.3);
+        clear_targets(&mut f);
+
+        assert_eq!(
+            cursor_at(&mut f, pt(895.0, 550.0)),
+            named(shown),
+            "resize_on_border = {rule}"
+        );
+    }
+}
+
 #[test]
 fn in_pick_mode_without_resize_on_border_the_edge_picks() {
     let mut f = Fixture::with_config(config(

@@ -743,7 +743,7 @@ impl DriftWm {
         pos: Point<f64, Logical>,
         zoom: f64,
     ) -> Option<HitKind> {
-        if !(self.resize_on_border_for(element) && self.pick_mode_at(zoom)) || element.is_widget() {
+        if !self.pick_mode_at(zoom) || element.is_widget() {
             return None;
         }
         self.resize_band_at(element, loc, pos, zoom)
@@ -778,22 +778,19 @@ impl DriftWm {
         // The geometry leads, against a reach no element's ring exceeds, so the
         // rule lookups and the scans run only for a point that may be in one:
         // the walks that call this visit every element on every pointer motion.
-        let reach = self.ring_width(
-            self.config.resize_on_border,
-            band,
-            f64::from(self.widest_border),
-        );
+        let reach = band.max(f64::from(self.widest_border));
         if let Some(edge) = crate::decorations::resize_edge_at(pos, loc, size, bar, reach) {
             if pick && !element.is_widget() {
                 return None;
             }
             let border = self.drawn_border(element);
-            let ring = self.ring_width(self.resize_on_border_for(element), band, border);
+            let resizes = self.resize_on_border_for(element);
+            let ring = self.ring_width(resizes, band, border);
             crate::decorations::resize_edge_at(pos, loc, size, bar, ring)?;
             let on_border =
                 crate::decorations::resize_edge_at(pos, loc, size, bar, border).is_some();
             let hit = if on_border {
-                DecorationHit::Border(self.resize_on_border_for(element).then_some(edge))
+                DecorationHit::Border(resizes.then_some(edge))
             } else {
                 DecorationHit::ResizeBorder(edge)
             };
@@ -801,17 +798,20 @@ impl DriftWm {
                 && !self.neighbour_takes(element, loc, pos, pick, band, on_border))
             .then_some(hit);
         }
-        let edge = (pick && self.resize_on_border_for(element))
+        let edge = pick
             .then(|| crate::decorations::inner_resize_edge_at(pos, loc, size, bar, band))
             .flatten()?;
-        (!element.is_widget() && self.has_resize_band(element, size))
-            .then_some(DecorationHit::ResizeBorder(edge))
+        (self.resize_on_border_for(element)
+            && !element.is_widget()
+            && self.has_resize_band(element, size))
+        .then_some(DecorationHit::ResizeBorder(edge))
     }
 
-    /// Whether `element` has the invisible resize margin: `[mouse] resize_on_border`,
-    /// unless the element's own `resize_on_border = false` rule takes it away.
+    /// `resize_on_border` for `element`: its window rule, or else `[mouse]`.
     fn resize_on_border_for(&self, element: &StageWindow) -> bool {
-        self.config.resize_on_border && element.resize_on_border_rule() != Some(false)
+        element
+            .resize_on_border_rule()
+            .unwrap_or(self.config.resize_on_border)
     }
 
     /// How far beyond its frame a ring with a `border`-wide drawn border

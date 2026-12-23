@@ -1071,9 +1071,8 @@ pub struct WindowRule {
     /// `Some(false)` takes the window out of snapping: it does not snap to its
     /// neighbours while dragged or resized, and they do not snap to it.
     pub snap: Option<bool>,
-    /// `Some(false)` takes away the window's invisible resize margin, so its
-    /// edges show no resize cursor, whatever `[mouse] resize_on_border` says. A
-    /// mouse binding such as `resize-window` still resizes it.
+    /// Whether the window's edges resize it, whatever `[mouse] resize_on_border`
+    /// says. A mouse binding such as `resize-window` resizes it either way.
     pub resize_on_border: Option<bool>,
     /// A widget is excluded from navigation/alt-tab, always stacked below normal
     /// windows, and repositioned by `driftwm msg move` whatever its kind. The
