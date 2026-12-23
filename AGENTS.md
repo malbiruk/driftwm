@@ -9,6 +9,7 @@ Actively developed and released — a public, multi-contributor project, so matc
 - `CONTRIBUTING.md` — PR/issue conventions.
 - `dev/docs/caveats.md` — architectural rules and pitfalls (the big one: never touch `Space` window APIs — go through the stage; a clippy lint enforces it).
 - `dev/docs/testing.md` — the test-suite map and testing rules (config-reference workflow, proptest conventions).
+- `dev/docs/feature-map.md` — what users can do, the commands that try each thing in the VM rig, the result that proves it, and what no test checks.
 - `dev/docs/` also holds profiling setup, the `config.reference.toml` grammar, accumulated smithay API notes, and container build recipes.
 
 ## Conventions
@@ -23,7 +24,7 @@ Actively developed and released — a public, multi-contributor project, so matc
 - Comments explain *why*, not *what*. Don't restate what the code does.
 - Brief doc comments (`///`) on public functions are fine when the signature isn't self-explanatory.
 - Inline comments for non-obvious logic (smithay quirks, coordinate space tricks) are good.
-- Formatting is automated: run `cargo fmt` (rustfmt stable defaults, no `rustfmt.toml`). CI gates on `cargo fmt --check`.
+- Formatting is `cargo fmt`; CI checks it.
 - Rust edition **2024** — be aware of edition-specific language features and defaults.
 
 ## Build & Run
@@ -77,9 +78,9 @@ Udev backend build deps (Fedora): `libseat-devel libdisplay-info-devel libinput-
 
 ### Show that it works
 
-Passing tests are not enough for a change in behaviour. Before you call it done or open a pull request:
+A change is done when `dev/scripts/ci-local` passes and, if it changes behaviour, you have seen it work. Before you call it done or open a pull request:
 
-- Run the change the way a user would, with the tools above, and say what you ran and what you saw: a number, a screenshot, a video.
+- Run the change the way a user would, and say what you ran and what you saw: a number, a screenshot, a video. The entry of the feature in `dev/docs/feature-map.md` has the commands. Bring the entry up to date in the same change, and give a new feature one.
 - For a bug fix, show that the same check fails without the change.
 - Find out what else uses the same path (mouse, trackpad, touch, pen, pinned windows, suspended windows, a second output) and say which of them you tried.
 - Say what you could not check, such as hardware you don't have.
