@@ -1555,8 +1555,6 @@ fn the_first_wlr_copy_with_damage_of_an_idle_output_is_delivered_at_once() {
     teardown(f, &output);
 }
 
-/// A change `max_capture_fps` holds back from a waiting copy is delivered once
-/// the copy comes due, though nothing changes again.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_wlr_copy_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
@@ -1595,7 +1593,6 @@ fn a_wlr_copy_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
     teardown(f, &output);
 }
 
-/// Each client waits for a change since its own last copy.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn two_wlr_recorders_on_one_output_wait_for_changes_apart() {
@@ -1638,7 +1635,6 @@ fn two_wlr_recorders_on_one_output_wait_for_changes_apart() {
     teardown(f, &output);
 }
 
-/// A client that records two regions at once is owed a change for each.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_copy_of_one_region_leaves_the_change_owed_to_the_other() {
@@ -1672,7 +1668,6 @@ fn a_copy_of_one_region_leaves_the_change_owed_to_the_other() {
     teardown(f, &output);
 }
 
-/// A copy the client gave up on doesn't count as one it has.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_change_a_cancelled_wlr_copy_waited_for_reaches_the_next_one() {
@@ -1705,7 +1700,6 @@ fn a_change_a_cancelled_wlr_copy_waited_for_reaches_the_next_one() {
     teardown(f, &output);
 }
 
-/// A change on one output is news only to the recorder of that output.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn a_change_on_one_output_leaves_a_wlr_copy_of_the_other_waiting() {

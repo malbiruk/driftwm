@@ -252,9 +252,8 @@ pub fn render_screencopy<R: DriftRenderer>(
     let min_interval = capture_min_interval(state.config.backend.max_capture_fps);
     let capture_key = format!("sc:{}", output.name());
 
-    // Only copy_with_damage captures are rate-limited by max_capture_fps; a
-    // too-soon frame stays queued. Plain one-shot copy (e.g. grim) is never
-    // throttled.
+    // max_capture_fps limits only copy_with_damage: a one-shot copy (e.g. grim)
+    // is never throttled.
     let last_submit = state
         .render
         .capture_state

@@ -1569,7 +1569,6 @@ fn json_line(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
 /// doesn't take stays for later.
 pub struct Outbox {
     stream: Rc<UnixStream>,
-    /// The connection's source in the event loop.
     source: Option<RegistrationToken>,
     /// On its way out: events, then at most one reply.
     writing: Vec<u8>,
