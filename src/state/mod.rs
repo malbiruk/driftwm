@@ -1372,8 +1372,6 @@ pub struct DriftWm {
     /// `config.child_env` rather than the process environment, so a config
     /// reload re-applies them.
     pub session_env: HashMap<String, String>,
-    /// Active XKB layout name (e.g. "English (US)"), updated on key events.
-    pub active_layout: String,
 
     pub autostart: Vec<String>,
 

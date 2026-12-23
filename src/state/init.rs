@@ -459,7 +459,6 @@ impl DriftWm {
             trackpad_send_events: None,
             state_file: StateFile::new(),
             session_env: HashMap::new(),
-            active_layout: String::new(),
             autostart,
             active_outputs: HashSet::new(),
             redraws_needed: HashSet::new(),

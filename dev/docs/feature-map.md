@@ -778,8 +778,7 @@ keys leftmeta minus; view
 ```
 
 - **Proof:** `English (US)`, `Russian`, and `Mod+-` still zooms to 0.909.
-- **Fails:** the first line is empty until a key is pressed.
-- **Checked by:** `system_keyboard.rs`, `lock_bindings.rs`, `test_lock_bindings.py`, `config/tests.rs`. The full name before the first key: by hand only.
+- **Checked by:** `system_keyboard.rs`, `lock_bindings.rs`, `test_lock_bindings.py`, `config/tests.rs`.
 
 ### Key repeat, Num Lock and Caps Lock
 

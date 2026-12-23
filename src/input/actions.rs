@@ -753,25 +753,20 @@ impl DriftWm {
                 // with_xkb_state broadcasts the layout/modifier change to the
                 // focused client on exit, so the app sees the new layout too.
                 let keyboard = self.seat.get_keyboard().unwrap();
-                let name = keyboard.with_xkb_state(self, |mut ctx| {
-                    match target {
-                        LayoutSwitch::Next => ctx.cycle_next_layout(),
-                        LayoutSwitch::Prev => ctx.cycle_prev_layout(),
-                        LayoutSwitch::Index(i) => {
-                            let count = ctx.xkb().lock().unwrap().layouts().count();
-                            if *i < count {
-                                ctx.set_layout(Layout(*i as u32));
-                            } else {
-                                tracing::warn!(
-                                    "switch-layout: index {i} out of range ({count} layouts)"
-                                );
-                            }
+                keyboard.with_xkb_state(self, |mut ctx| match target {
+                    LayoutSwitch::Next => ctx.cycle_next_layout(),
+                    LayoutSwitch::Prev => ctx.cycle_prev_layout(),
+                    LayoutSwitch::Index(i) => {
+                        let count = ctx.xkb().lock().unwrap().layouts().count();
+                        if *i < count {
+                            ctx.set_layout(Layout(*i as u32));
+                        } else {
+                            tracing::warn!(
+                                "switch-layout: index {i} out of range ({count} layouts)"
+                            );
                         }
                     }
-                    let xkb = ctx.xkb().lock().unwrap();
-                    xkb.layout_name(xkb.active_layout()).to_owned()
                 });
-                self.active_layout = name;
             }
             Action::TogglePinToScreen => {
                 self.toggle_pin_to_screen();

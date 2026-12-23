@@ -514,12 +514,7 @@ impl DriftWm {
         }
 
         keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
-        let name = keyboard.with_xkb_state(self, |mut ctx| {
-            ctx.set_layout(saved);
-            let xkb = ctx.xkb().lock().unwrap();
-            xkb.layout_name(xkb.active_layout()).to_owned()
-        });
-        self.active_layout = name;
+        keyboard.with_xkb_state(self, |mut ctx| ctx.set_layout(saved));
     }
 
     /// Keyboard-focused window, matched on the toplevel's own surface — see

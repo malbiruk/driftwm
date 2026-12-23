@@ -25,7 +25,7 @@ position = [300, -200]
 const STATE_FILE: &str = r#"x=20
 y=-1494
 zoom=0.765
-layout=
+layout=English (US)
 layout_short=us
 caps_lock=off
 num_lock=on
@@ -56,7 +56,7 @@ const STATE_REPLY: &str = r#"{
       "canvas": {
         "mode": "Infinite"
       },
-      "layout": "",
+      "layout": "English (US)",
       "layout_short": "us",
       "caps_lock": false,
       "num_lock": true,

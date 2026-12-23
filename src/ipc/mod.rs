@@ -496,10 +496,20 @@ fn cmd_cursor(state: &mut DriftWm) -> Reply {
 }
 
 fn cmd_layout(short: bool, state: &mut DriftWm) -> Reply {
-    if !short {
-        return Ok(Response::Layout(state.active_layout.clone()));
-    }
-    Ok(Response::Layout(active_layout_short(state)))
+    Ok(Response::Layout(if short {
+        active_layout_short(state)
+    } else {
+        active_layout_name(state)
+    }))
+}
+
+/// The active layout's full name in the seat's keymap (e.g. `English (US)`).
+fn active_layout_name(state: &mut DriftWm) -> String {
+    let keyboard = state.seat.get_keyboard().unwrap();
+    keyboard.with_xkb_state(state, |ctx| {
+        let xkb = ctx.xkb().lock().unwrap();
+        xkb.layout_name(xkb.active_layout()).to_owned()
+    })
 }
 
 /// The `input.keyboard.layout` token at the active XKB group index (e.g. `ru`),
@@ -509,13 +519,11 @@ fn cmd_layout(short: bool, state: &mut DriftWm) -> Reply {
 /// invalid-config fallback, reload swaps both together), so the index resolves;
 /// the display-name fallback only guards a malformed token (e.g. a trailing comma).
 pub(crate) fn active_layout_short(state: &mut DriftWm) -> String {
-    let Some(keyboard) = state.seat.get_keyboard() else {
-        return state.active_layout.clone();
-    };
+    let keyboard = state.seat.get_keyboard().unwrap();
     let index =
         keyboard.with_xkb_state(state, |ctx| ctx.xkb().lock().unwrap().active_layout().0) as usize;
     layout_code(&state.config.keyboard_layout.layout, index)
-        .unwrap_or_else(|| state.active_layout.clone())
+        .unwrap_or_else(|| active_layout_name(state))
 }
 
 /// The `index`-th code in a comma-separated layout list, trimmed; `None` if the
@@ -592,7 +600,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     let windows = state.window_inventory();
     let (fullscreen, pinned) = state.screen_space_inventory();
     let (layers, canvas_layers) = state.layer_inventory();
-    let layout = state.active_layout.clone();
+    let layout = active_layout_name(state);
     let layout_short = active_layout_short(state);
     let (caps_lock, num_lock) = state.lock_state();
     let camera = camera_center(state);

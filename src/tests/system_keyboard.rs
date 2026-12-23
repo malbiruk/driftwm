@@ -66,6 +66,14 @@ fn active_layout(f: &mut Fixture) -> u32 {
     keyboard.with_xkb_state(f.state(), |ctx| ctx.xkb().lock().unwrap().active_layout().0)
 }
 
+/// What `msg layout` prints.
+fn layout_name(f: &mut Fixture) -> String {
+    match dispatch(Request::Layout { short: false }, f.state()) {
+        Ok(Response::Layout(name)) => name,
+        other => panic!("expected a Layout reply, got {other:?}"),
+    }
+}
+
 fn tap_alt_shift(f: &mut Fixture) {
     key_press(f, KEY_LEFTALT);
     key_press(f, KEY_LEFTSHIFT);
@@ -103,6 +111,33 @@ fn a_client_gets_the_systems_layout_when_the_config_names_none() {
 
     assert_eq!(keymaps(&mut f, id), [keymap_text("de")]);
     assert_eq!(crate::ipc::active_layout_short(f.state()), "de");
+}
+
+#[test]
+fn the_layouts_name_is_reported_before_the_first_key() {
+    for (toml, layout, name) in [
+        ("", "us", "English (US)"),
+        ("", "de", "German"),
+        ("[input.keyboard]\nlayout = \"ru,us\"\n", "de", "Russian"),
+        ("", "nosuchlayout", "English (US)"),
+    ] {
+        let mut f = Fixture::with_system_keyboard(config(toml), system((layout, "")));
+        assert_eq!(layout_name(&mut f), name, "{toml:?} over {layout}");
+    }
+}
+
+#[test]
+fn the_reported_name_follows_a_reload_with_no_key_pressed() {
+    let (mut f, _) = focused("", ("de", ""));
+
+    for (toml, name) in [
+        ("[input.keyboard]\nlayout = \"fr\"\n", "French"),
+        ("[input.keyboard]\nlayout = \"nosuchlayout\"\n", "French"),
+        ("", "German"),
+    ] {
+        reload(&mut f, toml);
+        assert_eq!(layout_name(&mut f), name, "{toml:?}");
+    }
 }
 
 #[test]

@@ -98,6 +98,22 @@ fn a_virtual_key_reaches_the_focused_window_with_the_virtual_keyboards_keymap_fi
 }
 
 #[test]
+fn a_virtual_keyboards_keymap_is_not_the_reported_layout() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let a = f.add_client();
+    let b = f.add_client();
+
+    press_a_through_virtual_keyboard(&mut f, a, b);
+
+    let state = crate::ipc::state_info(f.state());
+    assert_eq!(
+        (state.layout.as_str(), state.layout_short.as_str()),
+        ("English (US)", "us")
+    );
+}
+
+#[test]
 fn an_on_screen_keyboard_uploading_the_seats_own_layout_costs_the_client_nothing() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));

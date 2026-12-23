@@ -28,6 +28,17 @@ fn request_line() -> Vec<u8> {
     line(&Request::Layout { short: false })
 }
 
+/// A request whose reply is `len` bytes long, give or take its frame, and what
+/// it answers.
+fn long_request(f: &mut Fixture, len: usize) -> (Vec<u8>, Reply) {
+    let long = "x".repeat(len);
+    f.state().config.keyboard_layout.layout = long.clone();
+    (
+        line(&Request::Layout { short: true }),
+        Ok(Response::Layout(long)),
+    )
+}
+
 /// Reply lines readable on `stream` right now, without waiting for more.
 fn replies_ready(stream: &mut UnixStream) -> usize {
     stream.set_nonblocking(true).unwrap();
@@ -361,10 +372,9 @@ fn a_client_that_reads_one_reply_slowly_is_kept_past_the_time_limit() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let ipc = f.start_ipc(temp.path());
-    let long = "x".repeat(1_000_000);
-    f.state().active_layout = long.clone();
+    let (request, answer) = long_request(&mut f, 1_000_000);
     let mut client = Client::new(&ipc);
-    client.stream.write_all(&request_line()).unwrap();
+    client.stream.write_all(&request).unwrap();
     f.pump(2);
 
     // So slowly that the socket isn't polled as writable, which takes it to be
@@ -383,7 +393,7 @@ fn a_client_that_reads_one_reply_slowly_is_kept_past_the_time_limit() {
 
     client.wait_for_lines(&mut f, 1);
     let reply: Reply = serde_json::from_slice(&client.got).expect("a whole reply line");
-    assert_eq!(reply, Ok(Response::Layout(long)));
+    assert_eq!(reply, answer);
 }
 
 #[test]
@@ -408,14 +418,14 @@ fn a_client_that_stops_reading_a_second_time_is_closed_too() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let ipc = f.start_ipc_with_cap(temp.path(), 1);
-    f.state().active_layout = "x".repeat(1_000_000);
+    let (request, _) = long_request(&mut f, 1_000_000);
     let mut client = Client::new(&ipc);
-    client.stream.write_all(&request_line()).unwrap();
+    client.stream.write_all(&request).unwrap();
     f.pump(2);
     client.wait_for_lines(&mut f, 1);
     pump_past_the_time_limit(&mut f);
 
-    client.stream.write_all(&request_line()).unwrap();
+    client.stream.write_all(&request).unwrap();
     f.pump(1);
     assert!(!slot_is_free(&mut f, &ipc), "precondition: still connected");
 
@@ -431,9 +441,9 @@ fn a_request_behind_a_reply_that_is_finished_at_the_time_limit_is_answered() {
     f.add_output(1, (1920, 1080));
     let ipc = f.start_ipc(temp.path());
     let capacity = socket_capacity();
-    f.state().active_layout = "x".repeat(capacity + 10_000);
+    let (request, _) = long_request(&mut f, capacity + 10_000);
     let mut client = Client::new(&ipc);
-    let both = [request_line(), line(&Request::Layout { short: true })].concat();
+    let both = [request, request_line()].concat();
     client.stream.write_all(&both).unwrap();
     f.pump(2);
     client.read(capacity / 2);
@@ -450,12 +460,12 @@ fn a_connection_at_rest_lets_the_loop_sleep() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let ipc = f.start_ipc(temp.path());
-    f.state().active_layout = "x".repeat(1_000_000);
+    let (request, _) = long_request(&mut f, 1_000_000);
     let mut client = Client::new(&ipc);
     f.pump(2);
     assert!(!loop_is_busy(&f), "a connection that has asked nothing");
 
-    client.stream.write_all(&request_line()).unwrap();
+    client.stream.write_all(&request).unwrap();
     assert!(loop_is_busy(&f), "precondition: a request wakes the loop");
     f.pump(1);
     assert!(!loop_is_busy(&f), "a reply that waits for its reader");
