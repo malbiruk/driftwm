@@ -154,7 +154,6 @@ fn connections_past_the_cap_are_dropped_and_a_freed_slot_is_reused() {
 /// Enough [`Client::ask`] pairs that their replies fill a socket several times.
 const PAIRS: u64 = 200;
 
-/// A connection and what it has read so far.
 struct Client {
     stream: UnixStream,
     got: Vec<u8>,
@@ -208,8 +207,6 @@ impl Client {
         }
     }
 
-    /// Read every reply to [`Self::ask`] and check that each is whole and in
-    /// its place.
     fn read_all_in_order(&mut self, f: &mut Fixture) {
         let expected = 2 * PAIRS as usize;
         let deadline = Instant::now() + Duration::from_secs(10);

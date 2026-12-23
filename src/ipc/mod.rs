@@ -269,8 +269,7 @@ fn serve_connection(
     {
         let line: Vec<u8> = buffer.drain(..=nl).collect();
         let reply = match serde_json::from_slice::<Request>(&line[..nl]) {
-            // Needs the outbox to register for the events, so it's handled here
-            // rather than through `dispatch`.
+            // Needs the outbox, which `dispatch` doesn't get.
             Ok(Request::Subscribe) => subscribe(outbox, state),
             Ok(request) => json_line(&dispatch(request, state)),
             Err(e) => json_line(&Reply::Err(format!("invalid request: {e}"))),
@@ -1581,6 +1580,7 @@ impl Outbox {
 
     /// Send `reply` behind the events that came before it.
     fn send_reply(&mut self, reply: &[u8]) -> std::io::Result<()> {
+        debug_assert!(!self.reply_pending, "a reply already waits");
         if let Some(event) = self.event.take() {
             self.writing.extend_from_slice(&event);
         }
@@ -1599,7 +1599,6 @@ impl Outbox {
         self.reply_pending || self.flush().is_ok()
     }
 
-    /// Send what waits, as far as the socket takes it.
     fn flush(&mut self) -> std::io::Result<()> {
         loop {
             self.write_out()?;
@@ -1630,7 +1629,6 @@ impl Outbox {
         Ok(())
     }
 
-    /// What the connection's source has to poll the socket for.
     fn interest(&self) -> Interest {
         if self.reply_pending {
             Interest::WRITE
