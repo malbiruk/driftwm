@@ -228,7 +228,7 @@ fn a_window_rule_for_a_panel_is_named_as_it_is_written() {
 
 #[test]
 fn a_window_rule_for_everything_is_not_taken_for_a_panels() {
-    for app_id in ["*", "**", "/.*/", r"/\w+/", "/^[a-z]/"] {
+    for app_id in ["*", "**", "/.*/", r"/\w+/", "/^[a-z]/", "/^[a-z]+$/"] {
         assert_eq!(said_of(app_id, "shadow = true"), None, "{app_id}");
     }
     let by_title = load("[[window_rules]]\ntitle = \"*\"\nshadow = true\n");
@@ -291,4 +291,18 @@ fn a_layer_rule_with_nothing_but_the_name_says_that_the_window_rule_is_for_a_win
         "#,
     );
     assert_eq!(config.misplaced_panel_rule("mixer"), None);
+}
+
+#[test]
+fn a_layer_rule_for_everything_leaves_the_message_about_a_window_rule() {
+    for namespace in ["*", "/.*/", "/^[a-z]+$/"] {
+        let config = load(&format!(
+            "[[window_rules]]\napp_id = \"waybar\"\nopacity = 0.5\n\n\
+             [[layer_rules]]\nnamespace = '{namespace}'\nshadow = true\n"
+        ));
+        assert!(
+            config.misplaced_panel_rule("waybar").is_some(),
+            "{namespace}"
+        );
+    }
 }

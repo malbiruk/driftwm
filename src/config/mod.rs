@@ -1643,12 +1643,17 @@ impl Config {
 
     /// What to say about a window rule that is written for the layer surface
     /// `namespace`, where only layer rules count. A layer rule for the name, even
-    /// one that sets nothing, says that the window rule is meant for a window.
+    /// one that sets nothing, says that the window rule is meant for a window; one
+    /// for everything says nothing about it.
     pub fn misplaced_panel_rule(&self, namespace: &str) -> Option<String> {
         /// No program's name: a pattern that matches it is written for everything.
-        const NOBODY: &str = "zq0-xw";
+        const NOBODY: &str = "zqxw";
 
-        if self.layer_rules.iter().any(|r| r.matches(namespace)) {
+        if self
+            .layer_rules
+            .iter()
+            .any(|r| r.matches(namespace) && !r.matches(NOBODY))
+        {
             return None;
         }
         self.window_rules

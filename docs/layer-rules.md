@@ -142,8 +142,9 @@ the surface opens.
 ## When a rule doesn't work
 
 A [window rule](window-rules.md) doesn't count for a panel, even if its `app_id` is the namespace.
-The rule has to be in `[[layer_rules]]`. When a panel opens and a window rule sets a look or a
-`position` for its name, a message at the bottom of the screen says so.
+The rule has to be in `[[layer_rules]]`, where `namespace` takes the same pattern as the `app_id`.
+When a panel opens and a window rule sets a look or a `position` for its name, a message at the
+bottom of the screen says so.
 
 Sometimes a window and a panel have the same name, and the rule is for the window. A layer rule
 with only the `namespace` takes the message away:
