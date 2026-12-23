@@ -5,6 +5,7 @@ pub mod udev;
 pub mod winit;
 
 use std::os::fd::OwnedFd;
+use std::sync::Once;
 
 use smithay::backend::drm::DrmNode;
 use smithay::backend::egl::fence::EGLFence;
@@ -86,17 +87,30 @@ impl Backend {
 }
 
 fn queued_work_fence(renderer: &mut GlesRenderer) -> Option<OwnedFd> {
+    static WARNED: Once = Once::new();
+    export_fence(renderer)
+        .inspect_err(|err| {
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "no fence to tell when the GPU has read an app's buffer, which can \
+                     flicker as it goes back too early: {err}"
+                );
+            });
+        })
+        .ok()
+}
+
+fn export_fence(renderer: &mut GlesRenderer) -> Result<OwnedFd, Box<dyn std::error::Error>> {
     if !renderer.capabilities().contains(&Capability::ExportFence) {
-        return None;
+        return Err("no GL_OES_EGL_sync".into());
     }
     let display = renderer.egl_context().display().clone();
-    renderer
-        .with_context(|gl| {
-            let fence = EGLFence::create(&display).ok()?;
-            // SAFETY: `with_context` made the context current. A fence has no fd
-            // before the commands ahead of it are flushed.
-            unsafe { gl.Flush() };
-            fence.export().ok()
-        })
-        .ok()?
+    let exported = renderer.with_context(|gl| {
+        let fence = EGLFence::create(&display)?;
+        // SAFETY: `with_context` made the context current. A fence has no fd
+        // before the commands ahead of it are flushed.
+        unsafe { gl.Flush() };
+        fence.export()
+    })?;
+    Ok(exported?)
 }
