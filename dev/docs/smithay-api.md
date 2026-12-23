@@ -776,7 +776,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
 - **Connector subpixel is `connector::SubPixel`** (not `SubpixelOrder`). From `smithay::reexports::drm::control::connector`.
 - **`DrmDevice::create_surface()` needs `&mut self`**.
 - **`RegistrationToken` has no `Default`** — calloop tokens can only be created by `insert_source()`.
-- **`smithay-drm-extras` comes from git at the smithay rev, with `default-features = false`** — its default `display-info` feature pins its own `libdisplay-info` crate version, which caps the system library the build accepts. `drm_scanner` works without the feature; `connector_display_info` in `src/backend/udev.rs` reads the EDID instead.
+- **`smithay-drm-extras` comes from git at the smithay rev, with `default-features = false`** — its default `display-info` feature pins its own `libdisplay-info` crate version, which caps the system library the build accepts. `drm_scanner` works without the feature; `connector_display_info` in `src/backend/udev/connectors.rs` reads the EDID instead.
 - **`DrmCompositor::frame_submitted()` must be called on VBlank** — otherwise buffers aren't recycled and rendering stalls.
 - **LibSeatSession needs `mut`** — `session.open()` requires mutable reference.
 - **Libinput `suspend()`/`resume()` take `&self`** (not `&mut self`) — clone is fine.

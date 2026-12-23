@@ -23,11 +23,9 @@ use crate::backend::gamma::GammaProps;
 use crate::state::DriftWm;
 use driftwm::config::OutputMode as ConfigOutputMode;
 
+use super::connectors::{connector_display_info, convert_subpixel};
 use super::modes::{ModeSource, pick_mode_for_config, pick_preferred_mode};
-use super::{
-    GbmDrmCompositor, SurfaceData, SurfaceDmabufFeedback, apply_gamma, connector_display_info,
-    convert_subpixel,
-};
+use super::{GbmDrmCompositor, SurfaceData, SurfaceDmabufFeedback, apply_gamma};
 
 const SUPPORTED_COLOR_FORMATS: &[Fourcc] = &[
     Fourcc::Xrgb8888,
