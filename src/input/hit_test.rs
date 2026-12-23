@@ -807,7 +807,6 @@ impl DriftWm {
         .then_some(DecorationHit::ResizeBorder(edge))
     }
 
-    /// `resize_on_border` for `element`: its window rule, or else `[mouse]`.
     fn resize_on_border_for(&self, element: &StageWindow) -> bool {
         element
             .resize_on_border_rule()

@@ -336,8 +336,6 @@ impl DriftWm {
         primary: &StageWindow,
         movable_only: bool,
     ) -> Vec<(StageWindow, driftwm::layout::snap::SnapRect)> {
-        // `snap = false` takes a window out of both directions: it has no neighbours,
-        // and is nobody else's.
         if !primary.takes_part_in_snapping() {
             return Vec::new();
         }
@@ -644,8 +642,8 @@ impl DriftWm {
         use driftwm::layout::cluster::{Side, adjacent_side, cluster_of};
         use driftwm::layout::snap::SnapRect;
 
-        // Every push comes through here, so a `snap = false` element is dropped
-        // here, before the cluster is found: it neither moves nor links two others.
+        // Dropped before the cluster is found, so a `snap = false` element neither
+        // moves nor links two others.
         let rects: Vec<(StageWindow, SnapRect)> = rects
             .iter()
             .filter(|(w, _)| w.takes_part_in_snapping())

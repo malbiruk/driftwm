@@ -1968,7 +1968,6 @@ fn a_rule_decides_for_a_pin_whether_its_edge_resizes() {
     assert_eq!((pans(true, false), pans(false, true)), (true, false));
 }
 
-/// Its app gone, `target` is a stand-in that keeps the rule.
 #[test]
 fn a_rule_decides_for_a_stand_in_whether_its_edge_resizes() {
     for rule in [true, false] {

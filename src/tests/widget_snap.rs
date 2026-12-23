@@ -170,7 +170,7 @@ fn a_widget_cluster_carries_movable_widgets_only() {
 
 /// `snap = false` takes a window out of snapping in both directions: it docks to
 /// nothing as it is dragged, and nothing docks to it. Its neighbours still snap to each
-/// other. (A sticker laid out by hand should stay where the hand put it.)
+/// other.
 #[test]
 #[allow(clippy::mutable_key_type)]
 fn a_widget_with_snap_false_neither_snaps_nor_is_snapped_to() {
@@ -242,7 +242,6 @@ snap = false
     );
 
     // And nothing docks to it: a panel dragged against the loose widget's edge stays put.
-    // (The loose widget sits at x = 2000, like the dock at 0, so this is the dock case mirrored.)
     let panel_w = panel.geometry().size.w as f64;
     let natural = Point::from((2000.0 - gap - panel_w + 3.0, dock_rect.y_low));
     let past =

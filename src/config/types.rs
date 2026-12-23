@@ -1291,7 +1291,6 @@ impl AppliedWindowRule {
         self.widget == Some(WidgetKind::Fixed)
     }
 
-    /// False for a window whose rule says `snap = false`.
     pub fn takes_part_in_snapping(&self) -> bool {
         self.snap != Some(false)
     }

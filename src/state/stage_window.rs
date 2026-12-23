@@ -161,7 +161,6 @@ impl SuspendedWindow {
         }
     }
 
-    /// Keep the two keys of `rule` that count for a stand-in as well.
     pub fn with_rule(mut self, rule: Option<AppliedWindowRule>) -> Self {
         self.snap = rule.as_ref().and_then(|r| r.snap);
         self.resize_on_border = rule.and_then(|r| r.resize_on_border);

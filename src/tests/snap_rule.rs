@@ -1,9 +1,7 @@
 //! The window rule `snap = false`: the window "free" is dragged past the others
 //! without a snap, no group takes it along or passes a push on through it, and
-//! an app that grows its window doesn't move it. The keyboard still stops
-//! beside it (`snap_actions.rs`), and its stand-in is as free as the window.
-//! Widgets are in `widget_snap.rs`, the neighbour of a toggled decoration in
-//! `toggle_decoration.rs`.
+//! an app that grows its window doesn't move it. Its stand-in is as free as
+//! the window.
 
 use std::collections::BTreeMap;
 

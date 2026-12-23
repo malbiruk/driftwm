@@ -358,8 +358,7 @@ fn a_held_resize_drags_the_edge_it_was_pressed_on_after_the_camera_moves() {
     );
 }
 
-/// The point four pixels outside `window`'s right edge, mid-height: inside the invisible
-/// resize margin, where the pointer would show a resize cursor.
+/// Four pixels outside `window`'s right edge, mid-height: inside the invisible resize margin.
 fn right_margin(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
     let at = window_pos(f, window);
     let size = window.geometry().size;
@@ -369,14 +368,12 @@ fn right_margin(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
     ))
 }
 
-/// `resize_on_border = false` in a window's rule takes away its invisible resize margin
-/// (so no edge cursors, which is the point for a picture used as a sticker), but a mouse
-/// binding still resizes it: the margin is one way to start a resize, not the only way.
+/// `resize_on_border = false` takes away the invisible resize margin, not the resize: a
+/// mouse binding still starts one.
 #[test]
 fn a_window_without_a_resize_margin_still_resizes_by_binding() {
     const BIND: &str = "[mouse.on-window]\n\"middle\" = \"resize-window\"\n";
 
-    // The same window with no rule has the margin.
     let (mut f, _id, window) = browser(BIND, 1.0);
     let margin = right_margin(&mut f, &window);
     assert!(
