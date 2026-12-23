@@ -92,6 +92,37 @@ fn move_to_snap_docks_at_the_gap_and_nudges_when_nothing_is_further() {
     assert!(f.state().camera_target().is_none());
 }
 
+/// `snap = false` is about the hand: the keyboard stops beside such a window,
+/// and such a window beside the others.
+#[test]
+fn a_window_out_of_snapping_still_has_stops_and_is_one() {
+    for free in ["a", "b"] {
+        let rule = format!("[[window_rules]]\napp_id = \"{free}\"\nsnap = false\n");
+        let mut f = Fixture::with_config(config(&rule));
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let (a, surface) = window_at(&mut f, id, "a", (100, 100), (400, 300));
+        window_at(&mut f, id, "b", (1000, 100), (400, 300));
+        focus(&mut f, &a);
+        park_view(&mut f, Point::from((0.0, 0.0)));
+
+        act(&mut f, Action::ResizeToSnap(Direction::Right));
+        assert_eq!(
+            last_configured(&mut f, id, &surface),
+            (888, 300),
+            "{free} is free: grown to snap.gap short of the neighbour"
+        );
+
+        ack_but_keep_size(&mut f, id, &surface);
+        act(&mut f, Action::MoveToSnap(Direction::Right));
+        assert_eq!(
+            window_position(&mut f, &a),
+            Point::from((588, 100)),
+            "{free} is free: docked snap.gap short of the neighbour"
+        );
+    }
+}
+
 #[test]
 fn move_to_snap_nudges_a_lone_window_by_nudge_step() {
     let mut f = Fixture::with_config(config("[navigation]\nnudge_step = 35\n"));

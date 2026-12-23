@@ -7,6 +7,7 @@ use crate::handlers::LockRoleMarker;
 use crate::handlers::layer_shell::LayerDestroyedMarker;
 use crate::state::{ClientState, DriftWm, NavZoom, PendingRecenter, StageWindow};
 use driftwm::protocols::image_copy_capture::PendingCaptureKind;
+use driftwm::window_ext::WindowExt;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::desktop::layer_map_for_output;
 use smithay::utils::{Rectangle, SERIAL_COUNTER};
@@ -1031,6 +1032,10 @@ impl DriftWm {
         if !grew {
             return;
         }
+        // Snapped to nothing, so no gap to save.
+        if !window.takes_part_in_snapping() {
+            return;
+        }
 
         // Clients may ack a configure before their resized frame lands, so ack
         // state can't gate this: a surface mid-settle after a fullscreen/fit/fill
@@ -1051,15 +1056,16 @@ impl DriftWm {
         let gap = self.config.snap_gap;
         // Every snap-rect citizen — live windows and suspended stand-ins alike —
         // counts as a neighbor; `snap_rect_for` drops widgets / pinned /
-        // fullscreen. A front window over its place is nobody's neighbor: the two
-        // overlap on purpose. Where `window` is one of the pair, its `stable`
+        // fullscreen. A `snap = false` window is nobody's neighbor, not even one it
+        // covers. Nor is a front window over its place: the two overlap on
+        // purpose. Where `window` is one of the pair, its `stable`
         // rect decides, so growing over one that was moved off is a collision.
         let own_place = self.place_behind(window);
         let others: Vec<(StageWindow, driftwm::layout::snap::SnapRect)> = self
             .stage
             .windows()
             .filter_map(|w| {
-                if w == window {
+                if w == window || !w.takes_part_in_snapping() {
                     return None;
                 }
                 let rect = self.snap_rect_for(w)?;

@@ -146,6 +146,7 @@ mod session_restore;
 mod shader_docs;
 mod sharp_zoom;
 mod snap_actions;
+mod snap_rule;
 mod soak;
 mod spawn;
 mod splash_handoff;

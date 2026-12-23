@@ -1546,6 +1546,30 @@ fn a_toggled_window_left_out_of_the_session_leaves_its_neighbour_as_it_sits() {
     assert_eq!(beside_p, saved_n(&mut s.f));
 }
 
+/// `"n"` follows neither the toggle nor what undoes it, the session file and
+/// the stand-in, if either of the two has `snap = false`.
+#[test]
+fn a_toggle_and_its_undo_move_no_neighbour_out_of_snapping() {
+    for free in ["n", "p"] {
+        let rule = format!("[[window_rules]]\napp_id = \"{free}\"\nsnap = false\n");
+        let extra = format!("{RESTORE_WINDOWS}suspend_on_close = true\n{rule}");
+        let cache = TempDir::new();
+        let mut s = n_docked_above_p(&extra, false);
+        inject_cache(&mut s.f, &cache, &["p", "n"]);
+        let before = s.f.state().stage.position_of_i32(&s.n);
+        let saved_before = session_file(&mut s.f);
+
+        toggle(&mut s.f, &DecorationMode::Minimal);
+        tick_until_settled(&mut s.f);
+
+        assert_eq!(s.f.state().stage.position_of_i32(&s.n), before, "{free}");
+        assert_eq!(session_file(&mut s.f), saved_before, "{free}");
+
+        let left = converted(s, |s| client_close(&mut s.f, s.id, &s.p_surface));
+        assert_eq!(left.neighbour, before, "{free}");
+    }
+}
+
 /// Where `"d"` sits against `"c"`, with `"x"` docked above.
 enum Trio {
     /// `"d"` to `"c"`'s right, and `"x"` spanning both.

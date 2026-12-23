@@ -341,12 +341,22 @@ impl DriftWm {
         if !primary.takes_part_in_snapping() {
             return Vec::new();
         }
+        self.rects_in_layer(primary)
+            .into_iter()
+            .filter(|(w, _)| w.takes_part_in_snapping())
+            .filter(|(w, _)| !movable_only || !w.widget_is_immovable())
+            .collect()
+    }
+
+    /// The rects of `primary`'s class, itself and `snap = false` elements included.
+    pub(crate) fn rects_in_layer(
+        &self,
+        primary: &StageWindow,
+    ) -> Vec<(StageWindow, driftwm::layout::snap::SnapRect)> {
         let widgets = primary.is_widget();
         self.stage
             .windows()
             .filter(|w| w.is_widget() == widgets)
-            .filter(|w| w.takes_part_in_snapping())
-            .filter(|w| !movable_only || !w.widget_is_immovable())
             .filter_map(|w| {
                 self.snap_rect_for_with(w, widgets)
                     .map(|rect| (w.clone(), rect))
@@ -634,11 +644,18 @@ impl DriftWm {
         use driftwm::layout::cluster::{Side, adjacent_side, cluster_of};
         use driftwm::layout::snap::SnapRect;
 
+        // Every push comes through here, so a `snap = false` element is dropped
+        // here, before the cluster is found: it neither moves nor links two others.
+        let rects: Vec<(StageWindow, SnapRect)> = rects
+            .iter()
+            .filter(|(w, _)| w.takes_part_in_snapping())
+            .cloned()
+            .collect();
         let gap = self.config.snap_gap;
-        let full = cluster_of(window, rects, gap);
+        let full = cluster_of(window, &rects, gap);
 
         // Primary's SnapRect for downstream filter; bail empty if absent
-        // (widget, unmapped).
+        // (widget, unmapped, `snap = false`).
         let Some(primary_rect) = rects.iter().find(|(w, _)| w == window).map(|(_, r)| *r) else {
             return ClusterResizeSnapshot::empty();
         };
@@ -652,7 +669,7 @@ impl DriftWm {
             let mut set: HashSet<StageWindow> = HashSet::new();
             let mut queue: std::collections::VecDeque<StageWindow> =
                 std::collections::VecDeque::new();
-            for (w, r) in rects {
+            for (w, r) in &rects {
                 if w == window {
                     continue;
                 }
@@ -676,7 +693,7 @@ impl DriftWm {
                 let Some(cur_rect) = rect_of.get(&current).copied() else {
                     continue;
                 };
-                for (w, r) in rects {
+                for (w, r) in &rects {
                     if w == window || set.contains(w) || !full.contains(w) {
                         continue;
                     }

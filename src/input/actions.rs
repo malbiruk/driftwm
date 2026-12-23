@@ -561,7 +561,8 @@ impl DriftWm {
                 } else if let Some(focused) =
                     self.focused_element().filter(|e| self.is_canvas_window(e))
                 {
-                    let rects = self.all_windows_with_snap_rects();
+                    let mut rects = self.all_windows_with_snap_rects();
+                    rects.retain(|(w, _)| w.takes_part_in_snapping());
                     // StageWindow's Hash/Eq are pointer identity — stable despite
                     // interior mutability. Same allow as cluster_snapshot.rs.
                     #[allow(clippy::mutable_key_type)]

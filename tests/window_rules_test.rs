@@ -1199,11 +1199,13 @@ fn resolved(lines: &[&str], nested: bool) -> AppliedWindowRule {
 #[test]
 fn a_later_false_turns_a_key_off_and_a_later_true_turns_it_on() {
     type Read = fn(&AppliedWindowRule) -> bool;
-    let keys: [(&str, Read); 6] = [
+    let keys: [(&str, Read); 8] = [
         ("pinned_to_screen", |r| r.pinned_to_screen),
         ("preserve_aspect_ratio", |r| r.preserve_aspect_ratio),
         ("blur", |r| r.blur == Some(true)),
         ("widget", |r| r.is_widget()),
+        ("snap", |r| r.takes_part_in_snapping()),
+        ("resize_on_border", |r| r.resize_on_border == Some(true)),
         ("pass_keys", |r| r.pass_keys == PassKeys::All),
         ("pass_mouse", |r| r.pass_mouse == PassMouse::All),
     ];

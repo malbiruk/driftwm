@@ -3,8 +3,6 @@
 //! side docks a gap off an adjacent neighbour's sides, a resize to half a gap
 //! before its middle.
 
-use std::collections::HashSet;
-
 use smithay::utils::Point;
 
 use super::{DriftWm, MinimalPan, NavZoom, StageWindow};
@@ -29,9 +27,7 @@ impl DriftWm {
             return;
         };
 
-        #[allow(clippy::mutable_key_type)]
-        let excludes = HashSet::new();
-        let (others, bar, bw) = self.snap_targets(&element, &excludes);
+        let (others, bar, bw) = self.keyboard_targets(&element);
         // The size the placement assumes, not committed geometry: the action
         // prelude may have just exited fullscreen, and the client goes on
         // reporting the output's size until it acks the restore.
@@ -153,9 +149,7 @@ impl DriftWm {
         let Some((element, start)) = self.step_target() else {
             return;
         };
-        #[allow(clippy::mutable_key_type)]
-        let excludes = HashSet::new();
-        let (others, bar, bw) = self.snap_targets(&element, &excludes);
+        let (others, bar, bw) = self.keyboard_targets(&element);
         let frame = super::fit::snap_rect_at(start.loc, start.size, bar, bw);
         let Some(output) = self.output_for_window(&element) else {
             return;
@@ -201,6 +195,23 @@ impl DriftWm {
             Direction::Down
         };
         self.step_resize(&element, start, &axis, (target - edge).round() as i32);
+    }
+
+    /// The rects `element` can stop at, and its own bar and border. Unlike a
+    /// drag's `snap_targets`, `snap = false` elements count: a key asks for the
+    /// next place, and a place on top of another window is none.
+    fn keyboard_targets(&self, element: &StageWindow) -> (Vec<SnapRect>, i32, i32) {
+        let others = self
+            .rects_in_layer(element)
+            .into_iter()
+            .filter(|(w, _)| w != element)
+            .map(|(_, rect)| rect)
+            .collect();
+        (
+            others,
+            self.window_ssd_bar(element),
+            self.element_border_width(element),
+        )
     }
 
     /// The query for `frame`'s stops along one axis, with the alignment band a

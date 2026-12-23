@@ -5,6 +5,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, Chrome};
+use driftwm::window_ext::WindowExt;
 
 use super::fence::frame_of;
 use super::{AUTO_PLACE_CLUSTER_THRESHOLD, DriftWm, StageWindow};
@@ -200,9 +201,14 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
-        self.place_adjacent(anchor, placing, new_size, chrome, &[], |pos| {
-            self.slot_fits(pos, new_size, chrome)
-        })
+        self.place_adjacent(
+            anchor,
+            placing,
+            new_size,
+            chrome,
+            |_| true,
+            |pos| self.slot_fits(pos, new_size, chrome),
+        )
     }
 
     /// [`Self::place_adjacent_to`] on an anchor `placing` was redirected to:
@@ -216,14 +222,20 @@ impl DriftWm {
         chrome: Chrome,
         young: &[Window],
     ) -> Option<CanvasLoc> {
-        self.place_adjacent(anchor, placing, new_size, chrome, young, |pos| {
-            self.slot_fits(pos, new_size, chrome)
-        })
+        self.place_adjacent(
+            anchor,
+            placing,
+            new_size,
+            chrome,
+            |w| !young.iter().any(|y| w == y),
+            |pos| self.slot_fits(pos, new_size, chrome),
+        )
     }
 
     /// [`Self::place_adjacent_to`] for `window`, which already has a place on
     /// the canvas: outside the canvas it takes any slot, as with no fence, or
-    /// beside a cluster out there it would find none.
+    /// beside a cluster out there it would find none. It stays snapped, so
+    /// `snap = false` elements are obstacles and never anchors.
     pub(crate) fn reflow_adjacent_to(
         &self,
         anchor: &StageWindow,
@@ -234,20 +246,26 @@ impl DriftWm {
         let inside = self.stage.position_of(window).is_some_and(|loc| {
             self.frame_fits(loc, frame_of(chrome, super::configured_window_size(window)))
         });
-        self.place_adjacent(anchor, window, new_size, chrome, &[], |pos| {
-            !inside || self.slot_fits(pos, new_size, chrome)
-        })
+        self.place_adjacent(
+            anchor,
+            window,
+            new_size,
+            chrome,
+            StageWindow::takes_part_in_snapping,
+            |pos| !inside || self.slot_fits(pos, new_size, chrome),
+        )
     }
 
-    /// `not_anchors` block like any window but are never anchors; `anchor`
-    /// itself always is one, or the search would have nowhere to start.
+    /// Elements that `can_anchor` refuses block like any other but are never
+    /// anchors; `anchor` itself always is one, or the search would have nowhere
+    /// to start.
     fn place_adjacent(
         &self,
         anchor: &StageWindow,
         placing: &Window,
         new_size: Size<i32, Logical>,
         chrome: Chrome,
-        not_anchors: &[Window],
+        can_anchor: impl Fn(&StageWindow) -> bool,
         fits: impl Fn((f64, f64)) -> bool,
     ) -> Option<CanvasLoc> {
         placing.wl_surface()?;
@@ -289,7 +307,7 @@ impl DriftWm {
             if w == anchor {
                 anchor_idx = Some(idx);
                 eligible.insert(idx);
-            } else if !not_anchors.iter().any(|n| w == n) {
+            } else if can_anchor(w) {
                 eligible.insert(idx);
             }
         }

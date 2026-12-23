@@ -90,7 +90,7 @@ pub trait WindowExt {
         self.is_widget()
     }
     /// False for a window whose rule says `snap = false`: it neither snaps to
-    /// its neighbours nor is snapped to.
+    /// its neighbours nor is snapped to, and no cluster has it.
     fn takes_part_in_snapping(&self) -> bool {
         true
     }
