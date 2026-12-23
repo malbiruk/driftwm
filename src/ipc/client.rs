@@ -85,9 +85,11 @@ pub enum Msg {
     /// if driftwm draws them. It stays inside the limits the app sets for its
     /// content. The reply is the size driftwm asked for, and the app may still
     /// pick another one. On a canvas with a fixed size each edge stops at the
-    /// border. Pinned, fullscreen and `widget = true` windows can't be resized
-    /// (`widget = "movable"` ones can). A window can't be resized either while
-    /// it is moved or resized by hand.
+    /// border. A window pinned to an edge or a corner of the monitor keeps its
+    /// gap to it, and any other pinned window its top left corner. Fullscreen
+    /// and `widget = true` windows can't be resized (`widget = "movable"` ones
+    /// can). A window can't be resized either while it is moved or resized by
+    /// hand.
     ///
     /// `--json` reply: `{"Ok":{"Size":{"width":800,"height":600}}}`.
     Resize {

@@ -76,6 +76,8 @@ neither.
   take another one: read it with `resize` without a size, after the window has changed.
 - The middle of the window stays where it is. An app that only takes whole letters, such as a
   terminal, can be off by half a letter. That doesn't grow when the command runs again.
+- A window [pinned to an edge or a corner](rules-placement.md#pinning-to-the-screen) keeps its gap to
+  it instead, and any other pinned window its top left corner.
 - If the app makes the window larger than asked, and it would cover a neighbor it is snapped to,
   the window moves beside its group. If it has the focus and goes partly off the screen, the view
   follows.
@@ -88,7 +90,7 @@ neither.
 
 | Window | What happens |
 | --- | --- |
-| Pinned | `move` and `resize` only read. `pin off` puts it back on the canvas where it is on the screen |
+| Pinned | `move` only reads. `pin off` puts it back on the canvas where it is on the screen |
 | Fullscreen | `move`, `resize` and `pin` only read, and the pin is `false`. The action `toggle-pin-to-screen` ends fullscreen first |
 | Widget with `true` | `move` works, also past the border of the canvas. `resize` and `suspend` fail |
 | Widget with `"movable"` | `move` and `resize` work. `suspend` fails |

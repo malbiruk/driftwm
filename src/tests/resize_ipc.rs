@@ -400,14 +400,9 @@ fn non_positive_dimensions_are_rejected() {
 }
 
 #[test]
-fn pinned_and_widget_windows_are_refused() {
+fn a_widget_window_is_refused() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "pin"
-pinned_to_screen = true
-size = [320, 240]
-
 [[window_rules]]
 app_id = "bar"
 widget = true
@@ -415,24 +410,62 @@ widget = true
     ));
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
-    map_window(&mut f, id, "pin", (320, 240));
     map_window(&mut f, id, "bar", (200, 100));
 
-    for app_id in ["pin", "bar"] {
-        let window = window_by_app_id(&mut f, app_id).unwrap();
-        let window_id = f.state().stage.id_of(&window).unwrap().0;
-        let reply = resize(
-            &mut f,
-            Some(WindowSelector::Id(window_id)),
-            Some((640, 480)),
-        );
-        assert!(
-            reply
-                .as_ref()
-                .is_err_and(|e| e.contains("no canvas size to set")),
-            "{app_id} holds no canvas rect a resize could write, got {reply:?}"
-        );
-    }
+    let window = window_by_app_id(&mut f, "bar").unwrap();
+    let window_id = f.state().stage.id_of(&window).unwrap().0;
+    let reply = resize(
+        &mut f,
+        Some(WindowSelector::Id(window_id)),
+        Some((640, 480)),
+    );
+    assert!(
+        reply
+            .as_ref()
+            .is_err_and(|e| e.contains("no canvas size to set")),
+        "a widget holds no canvas rect a resize could write, got {reply:?}"
+    );
+}
+
+#[test]
+fn a_pinned_window_resizes_from_its_pinned_corner() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "pin"
+pinned_to_screen = true
+size = [320, 240]
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "pin", (320, 240));
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    let site = f.state().stage.pin_of(&window).cloned().unwrap();
+    let window_id = f.state().stage.id_of(&window).unwrap().0;
+
+    let reply = resize(
+        &mut f,
+        Some(WindowSelector::Id(window_id)),
+        Some((320, 400)),
+    );
+
+    assert!(
+        matches!(
+            reply,
+            Ok(Response::Size {
+                width: 320,
+                height: 400
+            })
+        ),
+        "got {reply:?}"
+    );
+    assert_eq!(last_configured(&mut f, id, &surface), (320, 400));
+    assert_eq!(
+        f.state().stage.pin_of(&window).cloned().unwrap().screen_pos,
+        site.screen_pos,
+        "the pin's top-left corner stays where it was"
+    );
 }
 
 #[test]
