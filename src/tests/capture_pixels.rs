@@ -1644,6 +1644,57 @@ fn a_held_back_wlr_copy_asks_for_no_pass_of_an_output_unplugged_meanwhile() {
     teardown(f, &output);
 }
 
+/// Any output's pass delivers a window capture, so the ones left do it for the
+/// unplugged one that held it back.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_capture_held_back_on_an_output_unplugged_meanwhile_is_delivered() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) =
+        setup_with("held-back window capture, unplugged", &capped_config())
+    else {
+        return;
+    };
+    settle_fonts();
+    let dot = map_dot(&mut f, client);
+    let unplugged = f.add_output(2, OUTPUT);
+    f.state().active_outputs.insert(output.clone());
+    crate::render::refresh_foreign_toplevels(f.state());
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    let (session, record) = f
+        .client(client)
+        .ext_toplevel_capture_session(&globals, "dot");
+    let buffer = session_buffer(&mut f, client, &record);
+
+    // The first frame starts no interval; the first one judged does.
+    let [first, second, held_back] = [60, 120, 180].map(|green| {
+        let frame = ext_frame(&mut f, client, &session, &buffer);
+        repaint_dot(&mut f, client, &dot, [20, green, 40, 255]);
+        render_captures(&mut f, &unplugged);
+        f.roundtrip(client);
+        frame
+    });
+    assert!(delivered(&first) && delivered(&second));
+    assert!(!delivered(&held_back), "the cap holds the third back");
+
+    f.remove_output(&unplugged);
+    f.state().redraws_needed.clear();
+    assert!(
+        passes_until_delivered(
+            &mut f,
+            client,
+            &output,
+            &held_back,
+            std::time::Duration::from_secs(3)
+        ),
+        "the held-back frame gets a pass of the output that is left"
+    );
+
+    f.state().render.remove_output(&unplugged.name());
+    teardown(f, &output);
+}
+
 /// After a pass that changed nothing on screen the udev backend draws no other
 /// for a refresh period, unless the pass filled a wlr copy with damage. A copy
 /// still queued must not count: it would have the backend draw in a loop.

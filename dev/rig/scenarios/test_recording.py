@@ -66,7 +66,11 @@ def test_the_last_picture_of_a_recording_shows_the_window_maximized(rig):
         rig.wait_for(lambda: rig.window(window["id"])["mode"] == "Fit", "the window maximized",
                      error=WaitTimeout)
 
-    assert_shows_the_window_at_the_edges(*last_picture(rig, maximize))
+    pictures = last_picture(rig, maximize)
+    count = recorder_says(rig, "pictures")
+    assert count == "pictures 2", (f"{count}: with 1 the last change never came, with more than 2 "
+                                   "the screen kept changing and the test proved nothing")
+    assert_shows_the_window_at_the_edges(*pictures)
 
 
 @pytest.mark.vm_only("the nested script is the guest's copy of dev/scripts")
