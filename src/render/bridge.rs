@@ -1,14 +1,15 @@
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
-use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer};
+use smithay::backend::renderer::gles::{
+    GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
+};
 use smithay::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions};
-use smithay::backend::renderer::{Color32F, Frame};
+use smithay::backend::renderer::{Color32F, ContextId, Frame};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Transform};
 
 use std::cell::Cell;
 
 use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer, MultiGpuRendererError};
-use crate::render::renderer::AsGlesFrame;
 
 thread_local! {
     /// Whether the frame being drawn renders on one GPU and scans out on
@@ -20,13 +21,13 @@ thread_local! {
 /// Record damage on a cross-GPU MultiFrame for pixels drawn behind its back.
 ///
 /// The MultiFrame's cross-GPU `finish()` only PRIME-copies regions drawn
-/// through its own methods; anything painted via `as_gles_frame()` bypasses
+/// through its own methods; anything painted on its `GlesFrame` bypasses
 /// that tracking, so on a secondary-GPU output those pixels would never reach
 /// the scanout buffer (stale trails wherever only bridged elements repaint).
 /// A fully transparent `draw_solid` records the damage without visual effect
 /// (blending stays enabled for non-opaque colors). A frame that renders and
 /// scans out on one GPU copies nothing, so it gets no such draw.
-pub fn record_bridged_damage<'render>(
+fn record_bridged_damage<'render>(
     frame: &mut MultiGpuFrame<'render, '_, '_>,
     dst: Rectangle<i32, Physical>,
     damage: &[Rectangle<i32, Physical>],
@@ -35,6 +36,40 @@ pub fn record_bridged_damage<'render>(
         return Ok(());
     }
     frame.draw_solid(dst, damage, Color32F::TRANSPARENT)
+}
+
+/// Draw on the render GPU's own frame, with `dst` and `damage` recorded for the
+/// copy to another GPU.
+pub(super) fn draw_bridged<'render>(
+    frame: &mut MultiGpuFrame<'render, '_, '_>,
+    dst: Rectangle<i32, Physical>,
+    damage: &[Rectangle<i32, Physical>],
+    draw: impl FnOnce(&mut GlesFrame<'_, '_>) -> Result<(), GlesError>,
+) -> Result<(), MultiGpuRendererError<'render>> {
+    record_bridged_damage(frame, dst, damage)?;
+    draw(frame.as_mut())?;
+    Ok(())
+}
+
+/// Run `draw` with `program` in place of the default texture program. It draws
+/// through the `MultiFrame`, which records its own damage.
+pub(super) fn with_tex_program<'render, 'frame, 'buffer, T>(
+    frame: &mut MultiGpuFrame<'render, 'frame, 'buffer>,
+    program: GlesTexProgram,
+    uniforms: Vec<Uniform<'static>>,
+    draw: impl FnOnce(&mut MultiGpuFrame<'render, 'frame, 'buffer>) -> T,
+) -> T {
+    frame
+        .as_mut()
+        .override_default_tex_program(program, uniforms);
+    let result = draw(frame);
+    frame.as_mut().clear_tex_program_override();
+    result
+}
+
+/// The context whose textures the render GPU samples in this frame.
+pub(super) fn render_context_id(frame: &MultiGpuFrame<'_, '_, '_>) -> ContextId<GlesTexture> {
+    frame.as_ref().context_id()
 }
 
 // Adapts a Gles-only element (custom shaders, blur texture) to the multi-GPU
@@ -126,18 +161,9 @@ where
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), MultiGpuRendererError<'render>> {
-        record_bridged_damage(frame, dst, damage)?;
-        let frame = frame.as_gles_frame();
-        RenderElement::<GlesRenderer>::draw(
-            &self.0,
-            frame,
-            src,
-            dst,
-            damage,
-            opaque_regions,
-            cache,
-        )?;
-        Ok(())
+        draw_bridged(frame, dst, damage, |frame| {
+            self.0.draw(frame, src, dst, damage, opaque_regions, cache)
+        })
     }
 
     fn underlying_storage(

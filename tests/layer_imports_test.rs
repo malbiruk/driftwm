@@ -1,6 +1,7 @@
 //! Which of the compositor's directories may use which. The check reads the
 //! source text, so it sees the paths a file names, not what a `DriftWm` method
-//! it calls uses in turn.
+//! it calls uses in turn. The same goes for the one file that may draw under a
+//! multi-GPU frame.
 
 use std::path::{Path, PathBuf};
 
@@ -116,6 +117,41 @@ fn no_directory_uses_one_it_may_not() {
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+}
+
+/// `MultiFrame` hands out the `GlesFrame` under it through `AsMut`, and no lint
+/// can ban that for one type.
+#[test]
+fn only_the_bridge_draws_under_a_multi_gpu_frame() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bypass = Regex::new(r"\bframe\s*\.\s*as_mut\(\)").unwrap();
+    let mut found = Vec::new();
+    for file in rust_files(&root.join("src")) {
+        let code = code(&std::fs::read_to_string(&file).unwrap());
+        let shown = file.strip_prefix(root).unwrap();
+        for m in bypass.find_iter(&code) {
+            let line = code[..m.start()].matches('\n').count() + 1;
+            found.push((shown.to_path_buf(), line));
+        }
+    }
+    let (bridge, elsewhere): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .partition(|(file, _)| file == Path::new("src/render/bridge.rs"));
+    assert!(
+        !bridge.is_empty(),
+        "the bridge no longer calls frame.as_mut()"
+    );
+    let elsewhere: Vec<String> = elsewhere
+        .iter()
+        .map(|(file, line)| {
+            format!(
+                "{}:{line} calls frame.as_mut(): what is drawn there never reaches an output on \
+                 another GPU. Draw through render::bridge::draw_bridged.",
+                file.display()
+            )
+        })
+        .collect();
+    assert!(elsewhere.is_empty(), "\n{}", elsewhere.join("\n"));
 }
 
 #[test]

@@ -215,7 +215,7 @@ Snapping splits the same way, one notch narrower. `DriftWm::snap_rects_for_layer
 
 ## Bridged draws must record damage on the MultiFrame
 
-The multi-GPU `MultiFrame` only PRIME-copies to a secondary GPU the regions drawn through *its own* methods; anything painted via `as_gles_frame()` is invisible to that copy and leaves stale trails on secondary-GPU outputs. Any `RenderElement<MultiGpuRenderer>::draw` impl that reaches the underlying `GlesFrame` must first call `render::bridge::record_bridged_damage(frame, dst, damage)`. See `dev/docs/multi-gpu.md`.
+The multi-GPU `MultiFrame` copies to a secondary GPU only what was drawn through *its own* methods, so a draw on the `GlesFrame` under it leaves stale trails there. Such a draw goes through `render::bridge::draw_bridged`, which records it; `tests/layer_imports_test.rs` refuses `frame.as_mut()` anywhere else. See `dev/docs/multi-gpu.md`.
 
 ## Per-CRTC state is keyed by `CrtcKey`, not the bare CRTC handle
 

@@ -19,12 +19,11 @@ use smithay::{
 };
 
 use smithay::backend::drm::DrmDeviceFd;
-use smithay::backend::renderer::Frame;
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 
 use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer, MultiGpuRendererError};
-use crate::render::bridge::GlesBridge;
-use crate::render::renderer::{AsGlesFrame, DriftRenderer};
+use crate::render::bridge::{GlesBridge, draw_bridged, render_context_id, with_tex_program};
+use crate::render::renderer::DriftRenderer;
 
 /// Render element that tiles a texture across an area using a custom GLSL shader.
 /// Behaves like `PixelShaderElement` for element tracking (stable ID, area-based
@@ -211,20 +210,9 @@ impl<'render> RenderElement<MultiGpuRenderer<'render>> for TileShaderElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         _user_data: Option<&smithay::utils::user_data::UserDataMap>,
     ) -> Result<(), MultiGpuRendererError<'render>> {
-        crate::render::bridge::record_bridged_damage(frame, dst, damage)?;
-        let frame = frame.as_gles_frame();
-        frame.render_texture_from_to(
-            &self.texture,
-            src,
-            dst,
-            damage,
-            opaque_regions,
-            Transform::Normal,
-            self.alpha,
-            Some(&self.shader),
-            &self.additional_uniforms,
-        )?;
-        Ok(())
+        draw_bridged(frame, dst, damage, |frame| {
+            RenderElement::<GlesRenderer>::draw(self, frame, src, dst, damage, opaque_regions, None)
+        })
     }
 
     #[inline]
@@ -1462,9 +1450,7 @@ impl RenderElement<GlesRenderer> for RoundedCornerElement<GlesRenderer> {
 
 // Multi-GPU path: the corner-clip shader override lives on the underlying
 // GlesFrame; the surface itself draws through the MultiFrame (which renders on
-// the primary GPU and PRIME-copies to scanout). Set the override on the bridged
-// GlesFrame, then draw the inner element on the MultiFrame so the override
-// applies, and clear it afterwards.
+// the primary GPU and PRIME-copies to scanout).
 impl<'render> RenderElement<MultiGpuRenderer<'render>>
     for RoundedCornerElement<MultiGpuRenderer<'render>>
 {
@@ -1485,20 +1471,19 @@ impl<'render> RenderElement<MultiGpuRenderer<'render>>
         // The render GPU's texture of the buffer, the one this frame samples.
         let y_inverted = match self.inner.texture() {
             WaylandSurfaceTexture::Texture(texture) => texture
-                .get::<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>(
-                    &frame.as_gles_frame().context_id(),
-                )
+                .get::<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>(&render_context_id(frame))
                 .is_some_and(|texture| texture.is_y_inverted()),
             WaylandSurfaceTexture::SolidColor(_) => false,
         };
-        frame
-            .as_gles_frame()
-            .override_default_tex_program(self.shader.clone(), self.compute_uniforms(y_inverted));
-        let result = self
-            .inner
-            .draw(frame, src, dst, damage, opaque_regions, user_data);
-        frame.as_gles_frame().clear_tex_program_override();
-        result
+        with_tex_program(
+            frame,
+            self.shader.clone(),
+            self.compute_uniforms(y_inverted),
+            |frame| {
+                self.inner
+                    .draw(frame, src, dst, damage, opaque_regions, user_data)
+            },
+        )
     }
 
     fn underlying_storage(

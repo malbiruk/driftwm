@@ -1,10 +1,10 @@
 use smithay::backend::allocator::dmabuf::Dmabuf;
-use smithay::backend::renderer::gles::{GlesFrame, GlesRenderer, GlesTexture};
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{
     Bind, ExportMem, ImportAll, ImportMem, Offscreen, Renderer, RendererSuper, Texture,
 };
 
-use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer};
+use crate::backend::udev::MultiGpuRenderer;
 
 // Shared renderer bounds so render code can stay generic over both the concrete
 // GlesRenderer (winit, single-GPU) and the multi-GPU MultiRenderer path. The
@@ -50,26 +50,6 @@ impl AsGlesRenderer for GlesRenderer {
 
 impl AsGlesRenderer for MultiGpuRenderer<'_> {
     fn as_gles_renderer(&mut self) -> &mut GlesRenderer {
-        self.as_mut()
-    }
-}
-
-// Same idea at frame granularity, for draw calls that need a raw GlesFrame.
-pub trait AsGlesFrame<'frame, 'buffer>
-where
-    Self: 'frame,
-{
-    fn as_gles_frame(&mut self) -> &mut GlesFrame<'frame, 'buffer>;
-}
-
-impl<'frame, 'buffer> AsGlesFrame<'frame, 'buffer> for GlesFrame<'frame, 'buffer> {
-    fn as_gles_frame(&mut self) -> &mut GlesFrame<'frame, 'buffer> {
-        self
-    }
-}
-
-impl<'frame, 'buffer> AsGlesFrame<'frame, 'buffer> for MultiGpuFrame<'_, 'frame, 'buffer> {
-    fn as_gles_frame(&mut self) -> &mut GlesFrame<'frame, 'buffer> {
         self.as_mut()
     }
 }

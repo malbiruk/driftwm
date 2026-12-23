@@ -93,9 +93,9 @@ The whole compose and capture pipeline is generic over
 `R: DriftRenderer` (`render/renderer.rs`), instantiated at
 `R = MultiGpuRenderer` by the udev backend and `R = GlesRenderer` by winit.
 The trait bounds cover what the pipeline needs (`ImportAll + ImportMem +
-ExportMem + Bind<Dmabuf> + Offscreen<GlesTexture> + …`) plus two escape
-hatches, `AsGlesRenderer` / `AsGlesFrame`, that expose the underlying
-GLES renderer/frame of the *render* GPU.
+ExportMem + Bind<Dmabuf> + Offscreen<GlesTexture> + …`) plus an escape
+hatch, `AsGlesRenderer`, that exposes the underlying GLES renderer of the
+*render* GPU.
 
 Elements split into two families:
 
@@ -106,7 +106,7 @@ Elements split into two families:
 - **Gles-only effects** (shader backgrounds, shadows, borders, blur textures,
   tile chunks) only implement `RenderElement<GlesRenderer>`. They are adapted
   with `GlesBridge<E>` (`render/bridge.rs`) or a hand-written
-  `RenderElement<MultiGpuRenderer>` impl that draws via `as_gles_frame()`.
+  `RenderElement<MultiGpuRenderer>` impl that draws through `draw_bridged`.
   These are never scanned out, only composited.
 
 `drift_render_elements!` generates the `OutputRenderElements<R>` enum with
@@ -116,18 +116,17 @@ Elements split into two families:
 
 smithay's `MultiFrame` tracks which regions were drawn through *its own*
 methods (`clear`, `draw_solid`, `render_texture_from_to`) and its cross-GPU
-`finish()` only copies those regions to the target GPU. Drawing through
-`as_gles_frame()` bypasses that tracking — the pixels land on the render GPU
+`finish()` only copies those regions to the target GPU. Drawing on the
+`GlesFrame` under it bypasses that tracking — the pixels land on the render GPU
 but are never copied, leaving stale trails on the secondary output wherever
 only bridged elements repainted (driftwm's background is an opaque
 full-screen bridged element, so the damage tracker never `clear()`s under it;
 niri dodges this by accident because its damaged pixels are always covered by
 a recorded `clear` or a stock smithay element).
 
-Every `RenderElement<MultiGpuRenderer>::draw` impl that goes through
-`as_gles_frame()` must therefore first call
-`render::bridge::record_bridged_damage(frame, dst, damage)` — on a cross-GPU
-frame, a fully transparent `draw_solid` on the `MultiFrame`: a visual no-op
+`render::bridge::draw_bridged` is therefore the one way to draw on that
+`GlesFrame`: it records the damage first — on a cross-GPU frame, with a fully
+transparent `draw_solid` on the `MultiFrame`: a visual no-op
 (blending stays enabled for non-opaque colors) that records the damage for the
 PRIME copy. On a same-GPU frame there is no copy and the call draws nothing.
 The frame cannot tell which it is, so the udev render loop sets the

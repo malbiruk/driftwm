@@ -3,7 +3,7 @@
 // another compositor's render-elements macro. Needed because some variants are generic
 // over R while others are Gles-only (wrapped in GlesBridge), so a single
 // generic impl block can't express both; we generate one impl per concrete
-// renderer and bridge through AsGlesFrame in the element draws.
+// renderer and bridge through `draw_bridged` in the element draws.
 macro_rules! drift_render_elements {
     ($name:ident<R> => { $($variant:ident = $type:ty),+ $(,)? }) => {
         // No #[derive(Debug)]: some variants (e.g. RoundedCornerElement<R>) hold a
