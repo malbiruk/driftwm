@@ -1723,7 +1723,7 @@ fn rules(o: Origin) -> String {
         "[[window_rules]]\napp_id = \"placed\"\nposition = [{px}, {py}]\n\n\
          [[window_rules]]\napp_id = \"pinned\"\npinned_to_screen = true\n\
          position = [200, -150]\nsize = [320, 240]\n\n\
-         [[window_rules]]\napp_id = \"widget\"\nposition = [{wx}, {wy}]\n"
+         [[layer_rules]]\nnamespace = \"widget\"\nposition = [{wx}, {wy}]\n"
     )
 }
 

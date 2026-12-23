@@ -38,6 +38,7 @@ Right after the file is saved. These wait:
 | [`autostart`](autostart.md), [`[xwayland]`](x11.md), [`render_gpu` and `gpus`](monitors.md#two-graphics-cards) | at the next start of driftwm |
 | [`restore_camera`, `restore_bookmarks`](session.md), [`num_lock`, `caps_lock`](input.md#keyboard) | at the next start of driftwm |
 | [Window rules](window-rules.md#when-a-rule-counts), except a few, and the title bar of [`default_mode`](appearance.md#default_mode) | for windows that open after it |
+| `position` of a [layer rule](layer-rules.md#when-a-rule-counts) | for panels that open after it |
 | [`[env]`](autostart.md#environment-variables), [`theme` and `size` of the pointer](input.md#pointer) in apps | for apps that start after it |
 
 To reload without a change, for example after editing a shader, bind the action

@@ -308,7 +308,7 @@ pub struct StateInfo {
     #[serde(default)]
     pub pinned: Vec<OutputPinned>,
     /// Namespaces of screen-space layer-shell surfaces (bars, OSKs,
-    /// overlays) — the `app_id` a window rule matches them by.
+    /// overlays) — the `namespace` a layer rule matches them by.
     #[serde(default)]
     pub layers: Vec<String>,
     #[serde(default)]

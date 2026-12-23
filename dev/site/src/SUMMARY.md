@@ -35,6 +35,7 @@
 - [Look](rules-look.md)
 - [Keys and mouse](rules-input.md)
 - [Examples](rules-examples.md)
+- [Panels](layer-rules.md)
 
 # Desktop
 

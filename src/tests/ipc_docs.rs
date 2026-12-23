@@ -1541,7 +1541,7 @@ fn is_identifier(text: &str) -> bool {
     IDENTIFIER.is_match(text)
 }
 
-const WIDGET_ON_CANVAS: &str = "[[window_rules]]\napp_id = \"widget\"\nposition = [0, 0]\n";
+const WIDGET_ON_CANVAS: &str = "[[layer_rules]]\nnamespace = \"widget\"\nposition = [0, 0]\n";
 
 /// A line for each branch of the state-file writer that a state can lack.
 const STATE_FILE_BRANCHES: &[&str] = &[

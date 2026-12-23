@@ -67,7 +67,7 @@
     "transparency": "rules-look.html#transparency-and-blur",
     "screen-pinned-windows": "rules-placement.html#pinning-to-the-screen",
     "output-selection": "rules-placement.html#choosing-the-monitor",
-    "layer-shell-surfaces": "window-rules.html#panels-and-other-layer-surfaces",
+    "layer-shell-surfaces": "layer-rules.html",
     "pass_keys": "rules-input.html#pass_keys",
     "pass_mouse": "rules-input.html#pass_mouse",
     "examples": "rules-examples.html",
@@ -85,7 +85,7 @@
     "overlay-that-opens-without-taking-focus": "rules-examples.html#overlay-that-doesnt-take-the-focus",
     "drop-down-terminal-on-one-key": "rules-examples.html#drop-down-terminal-on-one-key",
     "suppress-a-stray-window-titled-winit-window": "rules-examples.html#empty-window-titled-winit-window",
-    "on-screen-keyboard-above-other-overlays": "rules-examples.html#on-screen-keyboard-above-the-panels",
+    "on-screen-keyboard-above-other-overlays": "layer-rules.html#order-of-panels",
     "when-rules-take-effect": "window-rules.html#when-a-rule-counts",
     "debugging": "window-rules.html#when-a-rule-doesnt-work"
   }

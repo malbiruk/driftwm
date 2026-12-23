@@ -70,7 +70,8 @@ It has no `.desktop` file that fits, see
 
 ### A window rule does nothing
 
-See [When a rule doesn't work](window-rules.md#when-a-rule-doesnt-work).
+See [When a rule doesn't work](window-rules.md#when-a-rule-doesnt-work). A panel or a launcher
+needs a [layer rule](layer-rules.md).
 
 ## Keys and input
 

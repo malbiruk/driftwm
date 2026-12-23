@@ -898,8 +898,8 @@
 # # `pass_keys` and `pass_mouse` are added together.
 # # docs/window-rules.md has the details, and docs/rules-examples.md has more examples.
 # #
-# # `driftwm msg state` lists the `app_id` and the title of every open window. Layer surfaces, such as panels and
-# # notifications, match by their namespace, written as `app_id`.
+# # `driftwm msg state` lists the `app_id` and the title of every open window. Panels and other layer surfaces have
+# # `[[layer_rules]]`.
 # #
 # # Supported fields:
 # #   app_id                — app id of the window. For X11 apps the `WM_CLASS` instance, usually in lower case
@@ -917,8 +917,6 @@
 # #                             "movable" — can be moved and resized, and snaps to other widgets
 # #                             false — an ordinary window, the default
 # #   preserve_aspect_ratio — `true` keeps the proportions when it is resized by hand
-# #   layer_order           — order of layer surfaces on the same layer. A higher number is above. Windows
-# #                           ignore it
 # #   decoration            — who draws the title bar (default: `default_mode` of `[decorations]`)
 # #                             "client" — the app
 # #                             "server" — driftwm
@@ -978,3 +976,34 @@
 # # [[window_rules]]
 # # app_id  = "Alacritty"
 # # opacity = 0.9
+
+# ## Layer rules
+# # Settings for layer surfaces: panels, docks, launchers, notifications and on-screen keyboards. A rule needs
+# # `namespace`. Every rule that matches counts, in the order of the file: a later value wins, and `false` undoes an
+# # earlier `true`.
+# # docs/layer-rules.md has the details.
+# #
+# # `driftwm msg state` lists the namespaces of the open ones.
+# #
+# # Supported fields:
+# #   namespace     — name that the program gives its surface, such as "waybar", or a pattern
+# #   position      — [x, y], puts the surface on the canvas: its middle, in canvas pixels, with y up
+# #   layer_order   — order on the same layer. A higher number is above (default: 0)
+# #   opacity       — from 0.0 to 1.0 (default: 1.0)
+# #   blur          — `true` blurs what is behind the surface (default: false). Only on the screen, on the layers
+# #                   Top and Overlay. A program that asks for blur itself still gets it
+# #   border_width  — in pixels (default: 0)
+# #   border_color  — "#rrggbb" or "#rrggbbaa" (default: `border_color` of `[decorations]`)
+# #   corner_radius — in pixels (default: 0)
+# #   shadow        — `true` or `false` (default: false)
+# #
+# # Example: a panel with round corners
+# # [[layer_rules]]
+# # namespace     = "waybar"
+# # corner_radius = 10
+# # shadow        = true
+# #
+# # Example: an on-screen keyboard above the panels
+# # [[layer_rules]]
+# # namespace   = "wvkbd"
+# # layer_order = 10

@@ -72,7 +72,7 @@ Mouse bindings are in three tables, by what is under the pointer:
 - `[mouse.anywhere]`: everywhere, if the other two have no binding for it.
 
 Over a panel, an on-screen keyboard or another
-[layer surface](window-rules.md#panels-and-other-layer-surfaces) on the screen only
+[layer surface](layer-rules.md) on the screen only
 `[mouse.anywhere]` counts. The four actions that move or resize a window with a drag don't run
 there, and the click goes to the panel. The
 [wallpaper of another program](background.md#another-programs-wallpaper) counts as empty canvas.

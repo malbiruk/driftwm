@@ -1612,12 +1612,12 @@ fn a_window_out_of_view_is_told_plain_when_the_zoomed_output_is_unplugged() {
 /// Places the 400 x 300 `widget` centred on the canvas origin and `gadget`
 /// centred 700 px right of it.
 const WIDGETS: &str = r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 
-[[window_rules]]
-app_id = "gadget"
+[[layer_rules]]
+namespace = "gadget"
 position = [700, 0]
 "#;
 

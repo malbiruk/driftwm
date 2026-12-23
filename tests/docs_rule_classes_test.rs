@@ -1,28 +1,35 @@
-//! The classes `docs/window-rules.md` sorts the window-rule fields into, probed
-//! against the rule merging: two rules that match one window, and what
-//! `resolve_window_rules` makes of them.
+//! The classes `docs/window-rules.md` and `docs/layer-rules.md` sort the rule
+//! fields into, probed against the rule merging: two rules that match one window or
+//! layer surface, and what the resolver makes of them.
 //!
-//! The two classes are found by their lead words (`LEADS`), the only frozen
-//! wording. Their field names are the code spans of the sentence that holds the
-//! lead words, so a re-wrap or a reordering passes. Together the classes hold
-//! every field of the reference's `Supported fields:` list under `Window rules`
-//! except the match keys, which the reference names in its sentence "A rule needs
-//! `app_id` or `title`".
-//!
-//! Not checked: the table of fields that count on a layer surface; its logic is
-//! in the bin's render code.
+//! A class is found by its lead words, the only frozen wording. Its field names are
+//! the code spans of the sentence that holds the lead words, so a re-wrap or a
+//! reordering passes. Together the classes hold every field of the reference's
+//! `Supported fields:` list for the table except the match keys, which the reference
+//! names in its sentence "A rule needs `app_id` or `title`", and `position` of a
+//! layer rule, which is not merged: each surface takes its own.
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 
-use driftwm::config::{AppliedWindowRule, Config, PassList};
+use driftwm::config::{AppliedLayerRule, AppliedWindowRule, Config, PassList};
 use regex::Regex;
 
 mod docs_common;
 use docs_common::{collapsed, documented_fields, read, reference_section, repo};
 
-const PAGE: &str = "docs/window-rules.md";
-const RULES_HEADING: &str = "# ## Window rules";
+/// One array of rules: where it is documented and how two of its entries merge.
+struct Table<R> {
+    page: &'static str,
+    heading: &'static str,
+    /// An entry that matches what `resolve` asks for, with its match key alone.
+    entry: &'static str,
+    leads: &'static [(Class, &'static str)],
+    /// Documented fields that are not merged.
+    apart: &'static [&'static str],
+    rows: Vec<Row<R>>,
+    resolve: fn(&Config) -> R,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Class {
@@ -32,19 +39,17 @@ enum Class {
     Added,
 }
 
-const LEADS: [(Class, &str); 2] = [
-    (Class::LaterWins, "A later rule wins for"),
-    (Class::Added, "added together"),
-];
+const LATER_WINS: (Class, &str) = (Class::LaterWins, "A later rule wins for");
+const ADDED: (Class, &str) = (Class::Added, "added together");
 
 /// One row per documented rule field, except the match keys: two TOML values
 /// and a reader of the resolved field. The values are a later-wins pair or two
 /// lists with nothing in common, by class.
-struct Row {
+struct Row<R> {
     field: &'static str,
     first: &'static str,
     second: &'static str,
-    read: fn(&AppliedWindowRule) -> Vec<String>,
+    read: fn(&R) -> Vec<String>,
 }
 
 fn one<T: Debug>(value: &T) -> Vec<String> {
@@ -70,8 +75,8 @@ macro_rules! row {
     };
 }
 
-fn rows() -> Vec<Row> {
-    vec![
+fn window_rules() -> Table<AppliedWindowRule> {
+    let rows: Vec<Row<AppliedWindowRule>> = vec![
         row!(position, "[1, 2]", "[3, 4]"),
         row!(size, "[100, 200]", "[300, 400]"),
         row!(fullscreen, "true", "false"),
@@ -80,7 +85,6 @@ fn rows() -> Vec<Row> {
         row!(pinned_to_screen, "true", "false"),
         row!(widget, "\"movable\"", "true"),
         row!(preserve_aspect_ratio, "true", "false"),
-        row!(layer_order, "1", "2"),
         row!(decoration, "\"server\"", "\"minimal\""),
         row!(opacity, "0.5", "0.9"),
         row!(blur, "true", "false"),
@@ -103,7 +107,41 @@ fn rows() -> Vec<Row> {
             second: "[\"alt+right\"]",
             read: |rule| items(&rule.pass_mouse),
         },
-    ]
+    ];
+    Table {
+        page: "docs/window-rules.md",
+        heading: "# ## Window rules",
+        entry: "[[window_rules]]\napp_id = \"x\"\n",
+        leads: &[LATER_WINS, ADDED],
+        apart: &[],
+        rows,
+        resolve: |config| {
+            config
+                .resolve_window_rules("x", "t")
+                .expect("the rules match the window")
+        },
+    }
+}
+
+fn layer_rules() -> Table<AppliedLayerRule> {
+    let rows: Vec<Row<AppliedLayerRule>> = vec![
+        row!(layer_order, "1", "2"),
+        row!(opacity, "0.5", "0.9"),
+        row!(blur, "true", "false"),
+        row!(border_width, "1", "2"),
+        row!(border_color, "\"#112233\"", "\"#445566\""),
+        row!(corner_radius, "4", "8"),
+        row!(shadow, "true", "false"),
+    ];
+    Table {
+        page: "docs/layer-rules.md",
+        heading: "# ## Layer rules",
+        entry: "[[layer_rules]]\nnamespace = \"x\"\n",
+        leads: &[LATER_WINS],
+        apart: &["position"],
+        rows,
+        resolve: |config| config.resolve_layer_rules("x"),
+    }
 }
 
 /// The code spans of `text` that look like a field name, without `true` and `false`.
@@ -138,6 +176,7 @@ fn class_fields(
 /// words but no field in their sentence is ordinary prose and does not count.
 fn page_classes(
     page: &str,
+    leads: &[(Class, &str)],
     fields: &BTreeSet<String>,
     keys: &BTreeSet<String>,
 ) -> Vec<(Class, BTreeSet<String>)> {
@@ -154,7 +193,7 @@ fn page_classes(
     units.push(open);
     let units: Vec<String> = units.iter().map(|unit| collapsed(unit)).collect();
     let sentence_end = Regex::new(r"\.(?:\s|$)").unwrap();
-    LEADS
+    leads
         .iter()
         .map(|(class, lead)| {
             let holders: Vec<&str> = units
@@ -185,12 +224,16 @@ fn page_classes(
 }
 
 /// The fields the reference's sentence on several rules puts in "added together".
-fn reference_added(fields: &BTreeSet<String>, keys: &BTreeSet<String>) -> BTreeSet<String> {
+fn reference_added(
+    heading: &str,
+    fields: &BTreeSet<String>,
+    keys: &BTreeSet<String>,
+) -> BTreeSet<String> {
     let source = "config.reference.toml";
-    let text = collapsed(&reference_section(RULES_HEADING).replace("# #", ""));
+    let text = collapsed(&reference_section(heading).replace("# #", ""));
     let at = text.find("added together").unwrap_or_else(|| {
         panic!(
-            "{source}, {RULES_HEADING}: the sentence with \"added together\" is gone; the test \
+            "{source}, {heading}: the sentence with \"added together\" is gone; the test \
              reads the class there"
         )
     });
@@ -203,14 +246,14 @@ fn reference_added(fields: &BTreeSet<String>, keys: &BTreeSet<String>) -> BTreeS
 }
 
 /// The fields a rule matches on, as the reference names them.
-fn match_keys() -> BTreeSet<String> {
-    let section = collapsed(&reference_section(RULES_HEADING).replace("# #", ""));
+fn match_keys(heading: &str) -> BTreeSet<String> {
+    let section = collapsed(&reference_section(heading).replace("# #", ""));
     let sentence = Regex::new(r"A rule needs ([^.]*)\.").unwrap();
     let name = Regex::new(r"`([a-z_]+)`").unwrap();
     let found = sentence.captures(&section).unwrap_or_else(|| {
         panic!(
-            "config.reference.toml, {RULES_HEADING}: the sentence \"A rule needs `app_id` or \
-             `title`\" that names the match keys is gone; the test reads them there"
+            "config.reference.toml, {heading}: the sentence \"A rule needs ...\" that names \
+             the match keys is gone; the test reads them there"
         )
     });
     name.captures_iter(&found[1])
@@ -218,25 +261,25 @@ fn match_keys() -> BTreeSet<String> {
         .collect()
 }
 
-fn resolved(rules: &[(&str, &str)]) -> AppliedWindowRule {
-    let toml: String = rules
-        .iter()
-        .map(|(field, value)| match *field {
-            "" => "[[window_rules]]\napp_id = \"x\"\n".to_string(),
-            _ => format!("[[window_rules]]\napp_id = \"x\"\n{field} = {value}\n"),
-        })
-        .collect();
-    let (config, warnings) =
-        Config::from_toml_collect(&toml).unwrap_or_else(|e| panic!("{toml}\nis refused: {e}"));
-    assert!(warnings.is_empty(), "{toml}\nwarns {warnings:?}");
-    config
-        .resolve_window_rules("x", "t")
-        .unwrap_or_else(|| panic!("{toml}\ndoes not match the window"))
+impl<R> Table<R> {
+    fn resolved(&self, rules: &[(&str, &str)]) -> R {
+        let toml: String = rules
+            .iter()
+            .map(|(field, value)| match *field {
+                "" => self.entry.to_string(),
+                _ => format!("{}{field} = {value}\n", self.entry),
+            })
+            .collect();
+        let (config, warnings) =
+            Config::from_toml_collect(&toml).unwrap_or_else(|e| panic!("{toml}\nis refused: {e}"));
+        assert!(warnings.is_empty(), "{toml}\nwarns {warnings:?}");
+        (self.resolve)(&config)
+    }
 }
 
-fn probe(row: &Row, class: Class) -> Result<(), String> {
+fn probe<R>(table: &Table<R>, row: &Row<R>, class: Class) -> Result<(), String> {
     let (f, a, b) = (row.field, row.first, row.second);
-    let get = |rules: &[(&str, &str)]| (row.read)(&resolved(rules));
+    let get = |rules: &[(&str, &str)]| (row.read)(&table.resolved(rules));
     let (only_a, only_b) = (get(&[(f, a)]), get(&[(f, b)]));
     let (a_then_b, b_then_a) = (get(&[(f, a), (f, b)]), get(&[(f, b), (f, a)]));
     if only_a == only_b {
@@ -285,19 +328,24 @@ fn probe(row: &Row, class: Class) -> Result<(), String> {
     }
 }
 
-/// The two classes of the page cover the documented fields minus the match
-/// keys, and every field behaves in the class the page gives it.
-#[test]
-fn window_rule_classes_on_the_page_match_the_rule_merging() {
-    let documented = documented_fields(reference_section(RULES_HEADING));
-    let keys = match_keys();
+/// The classes of the page cover the documented fields minus the match keys and
+/// `apart`, and every field behaves in the class the page gives it. `minimums` is
+/// the least number of fields per class.
+fn check<R>(table: &Table<R>, minimums: &[usize]) {
+    let (page, heading) = (table.page, table.heading);
+    let keys = match_keys(heading);
     assert!(!keys.is_empty());
-    let fields: BTreeSet<String> = documented.difference(&keys).cloned().collect();
-    let classes = page_classes(PAGE, &fields, &keys);
-    for ((class, names), minimum) in classes.iter().zip([13, 2]) {
+    let documented = documented_fields(reference_section(heading));
+    let fields: BTreeSet<String> = documented
+        .difference(&keys)
+        .filter(|field| !table.apart.contains(&field.as_str()))
+        .cloned()
+        .collect();
+    let classes = page_classes(page, table.leads, &fields, &keys);
+    for ((class, names), minimum) in classes.iter().zip(minimums) {
         assert!(
-            names.len() >= minimum,
-            "{PAGE}: only {} fields found for {class:?}, at least {minimum} expected: {names:?}",
+            names.len() >= *minimum,
+            "{page}: only {} fields found for {class:?}, at least {minimum} expected: {names:?}",
             names.len()
         );
     }
@@ -306,53 +354,61 @@ fn window_rule_classes_on_the_page_match_the_rule_merging() {
         for name in names {
             assert!(
                 seen.insert(name),
-                "{PAGE}: `{name}` is in two classes ({class:?} and another): keep it in one"
+                "{page}: `{name}` is in two classes ({class:?} and another): keep it in one"
+            );
+        }
+        if *class == Class::Added {
+            assert_eq!(
+                reference_added(heading, &fields, &keys),
+                *names,
+                "config.reference.toml, {heading}: the fields that are \"added together\" differ \
+                 from the ones in {page}: make them the same"
             );
         }
     }
-    assert_eq!(
-        reference_added(&fields, &keys),
-        classes[1].1,
-        "config.reference.toml, {RULES_HEADING}: the fields that are \"added together\" differ \
-         from the ones in {PAGE}: make them the same"
-    );
-    let page: BTreeSet<&String> = seen.clone();
-    let unsorted: Vec<&String> = fields.iter().filter(|f| !page.contains(f)).collect();
+    let unsorted: Vec<&String> = fields.iter().filter(|f| !seen.contains(f)).collect();
     assert!(
         unsorted.is_empty(),
-        "{PAGE}: the fields {unsorted:?} are in the reference's `Supported fields:` of \
-         {RULES_HEADING:?} but in neither class: add them to the sentence that fits"
+        "{page}: the fields {unsorted:?} are in the reference's `Supported fields:` of \
+         {heading:?} but in no class: add them to the sentence that fits"
     );
 
-    let rows = rows();
-    let row_fields: BTreeSet<&str> = rows.iter().map(|r| r.field).collect();
-    for field in &page {
+    let row_fields: BTreeSet<&str> = table.rows.iter().map(|r| r.field).collect();
+    for field in &seen {
         assert!(
             row_fields.contains(field.as_str()),
-            "tests/docs_rule_classes_test.rs: add two sample values for {field} to `rows()`"
+            "tests/docs_rule_classes_test.rs: add two sample values for {field} to the rows of \
+             {heading:?}"
         );
     }
-    for row in &rows {
+    for row in &table.rows {
         assert!(
-            page.iter().any(|f| f.as_str() == row.field),
+            seen.iter().any(|f| f.as_str() == row.field),
             "tests/docs_rule_classes_test.rs: `{}` is no longer documented as a rule field: \
-             drop its row from `rows()`",
+             drop its row of {heading:?}",
             row.field
         );
     }
 
-    let mut probed = 0;
     for (class, names) in &classes {
-        for row in rows.iter().filter(|r| names.contains(r.field)) {
-            if let Err(why) = probe(row, *class) {
+        for row in table.rows.iter().filter(|r| names.contains(r.field)) {
+            if let Err(why) = probe(table, row, *class) {
                 panic!(
-                    "{PAGE} puts `{}` in the class {class:?}, but {why}: correct the page, or \
+                    "{page} puts `{}` in the class {class:?}, but {why}: correct the page, or \
                      the merging if that is the bug",
                     row.field
                 );
             }
-            probed += 1;
         }
     }
-    assert!(probed >= 18, "only {probed} fields probed");
+}
+
+#[test]
+fn window_rule_classes_on_the_page_match_the_rule_merging() {
+    check(&window_rules(), &[13, 2]);
+}
+
+#[test]
+fn layer_rule_classes_on_the_page_match_the_rule_merging() {
+    check(&layer_rules(), &[7]);
 }

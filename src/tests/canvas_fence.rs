@@ -1029,7 +1029,7 @@ fn a_client_growing_at_the_fence_grows_past_it() {
 
 #[test]
 fn a_canvas_layer_outside_stays_there() {
-    let mut f = fixture("[[window_rules]]\napp_id = \"panel\"\nposition = [-3000, 0]\n");
+    let mut f = fixture("[[layer_rules]]\nnamespace = \"panel\"\nposition = [-3000, 0]\n");
     let id = f.add_client();
 
     map_top_layer(&mut f, id, "panel", (200, 100), None);

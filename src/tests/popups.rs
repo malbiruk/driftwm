@@ -646,7 +646,7 @@ fn window_for_surface_root_resolves_popups_to_their_toplevel() {
     f.double_roundtrip(id);
 }
 
-/// A canvas-positioned layer widget (see the `widget`/`position` window
+/// A canvas-positioned layer widget (see the `widget`/`position` layer
 /// rule) can parent an xdg popup directly (`zwlr_layer_surface_v1.get_popup`).
 /// `canvas_layer_under` must find that popup even where it overhangs past
 /// the widget's own bbox.
@@ -654,8 +654,8 @@ fn window_for_surface_root_resolves_popups_to_their_toplevel() {
 fn overhanging_popup_on_layer_widget_is_hit_testable() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 "#,
     ));
@@ -1407,8 +1407,8 @@ fn popup_on_layer_parent_constrains_against_the_layer_output() {
 fn popup_on_canvas_layer_widget_constrains_against_its_output() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [5600, -5300]
 "#,
     ));
@@ -1499,7 +1499,7 @@ fn popup_in_view(
         ParentKind::Window => Fixture::new(),
         // The rule centres the 200x150 widget, with y pointing up.
         ParentKind::Widget => Fixture::with_config(config(&format!(
-            "[[window_rules]]\napp_id = \"widget\"\nposition = [{}, {}]\n",
+            "[[layer_rules]]\nnamespace = \"widget\"\nposition = [{}, {}]\n",
             PARENT_AT.0 + 100,
             -(PARENT_AT.1 + 75),
         ))),

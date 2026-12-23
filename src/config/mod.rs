@@ -31,8 +31,9 @@ use parse::names_modifier;
 use parse_helpers::{
     Warnings, clamp_warn, collect_warn, corrected_warn, finite_non_negative, non_negative,
     non_negative_or_inf, parse_backend_config, parse_canvas_size, parse_decoration_config,
-    parse_effects_config, parse_focus_placement, parse_output_outline, parse_output_rule,
-    parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min, positive_or_default,
+    parse_effects_config, parse_focus_placement, parse_layer_rule, parse_output_outline,
+    parse_output_rule, parse_pattern, parse_restore_windows, parse_window_rule, parse_zoom_min,
+    positive_or_default,
 };
 use system_keyboard::switch_chord;
 use toml::{ConfigFile, PassListFile, expand_tilde};
@@ -397,6 +398,7 @@ pub struct Config {
     pub backend: BackendConfig,
     pub effects: EffectsConfig,
     pub window_rules: Vec<WindowRule>,
+    pub layer_rules: Vec<LayerRule>,
     pub xwayland_enabled: bool,
     pub xwayland_path: String,
     pub window_placement: WindowPlacement,
@@ -1133,6 +1135,13 @@ impl Config {
             .filter_map(|r| parse_window_rule(r, mod_key, &mut errors))
             .collect();
 
+        let layer_rules: Vec<LayerRule> = raw
+            .layer_rules
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| parse_layer_rule(r, &mut errors))
+            .collect();
+
         let output_configs = {
             let mut configs: Vec<OutputConfig> = Vec::new();
             for rule in raw.outputs.unwrap_or_default() {
@@ -1543,6 +1552,7 @@ impl Config {
             env: raw.env,
             child_env,
             window_rules,
+            layer_rules,
             xwayland_enabled: raw.xwayland.enabled,
             xwayland_path: expand_tilde(&raw.xwayland.path),
             window_placement,
@@ -1566,21 +1576,6 @@ impl Config {
         errors.sort_by_key(|(severity, _)| *severity);
         let errors = errors.into_iter().map(|(_, msg)| msg).collect();
         (config, errors)
-    }
-
-    /// Find the Nth matching window rule (with position) for the given `app_id` and `title`.
-    /// Used by layer shell to assign different rules to successive surfaces with
-    /// the same namespace (e.g. two waybar instances at different positions).
-    pub fn match_window_rule_nth(
-        &self,
-        app_id: &str,
-        title: &str,
-        n: usize,
-    ) -> Option<&WindowRule> {
-        self.window_rules
-            .iter()
-            .filter(|rule| rule.position.is_some() && rule.matches(app_id, title))
-            .nth(n)
     }
 
     /// Merge ALL matching window rules and return the combined `AppliedWindowRule`.
@@ -1608,41 +1603,50 @@ impl Config {
             .fold(self.decorations.border_width, i32::max)
     }
 
-    /// Variant of `resolve_window_rules` for canvas-layer instances. Pairs with
-    /// `match_window_rule_nth`: the Nth positioned rule (matching `app_id`/`title`)
-    /// is treated as *this* instance's positioned rule; other positioned rules
-    /// matching the same app are ignored, so multi-instance layer-shells like
-    /// `waybar` get per-instance chrome. Non-positioned matching rules (e.g. an
-    /// `app_id = "*"` wildcard) are still merged in, so shared chrome still
-    /// applies across instances.
-    pub fn resolve_window_rules_for_layer_instance(
-        &self,
-        app_id: &str,
-        title: &str,
-        instance_idx: usize,
-    ) -> Option<AppliedWindowRule> {
-        let nth_positioned_index: Option<usize> = self
-            .window_rules
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.position.is_some() && r.matches(app_id, title))
-            .map(|(i, _)| i)
-            .nth(instance_idx);
-
-        let mut result: Option<AppliedWindowRule> = None;
-        for (i, rule) in self.window_rules.iter().enumerate() {
-            if !rule.matches(app_id, title) {
-                continue;
-            }
-            if rule.position.is_some() && Some(i) != nth_positioned_index {
-                continue;
-            }
-            match &mut result {
-                None => result = Some(AppliedWindowRule::from(rule)),
-                Some(r) => r.merge_from(rule),
-            }
+    /// Merge all layer rules that match `namespace`, in config order: the look
+    /// and the order of a surface on the screen.
+    pub fn resolve_layer_rules(&self, namespace: &str) -> AppliedLayerRule {
+        let mut applied = AppliedLayerRule::default();
+        for rule in self.layer_rules.iter().filter(|r| r.matches(namespace)) {
+            applied.merge_from(&rule.applied);
         }
-        result
+        applied
+    }
+
+    /// The canvas point for the surface that opens after `n` others of its
+    /// namespace on the canvas: the Nth matching rule with a `position`, so two
+    /// bars of one name can each have a place.
+    pub fn nth_layer_position(&self, namespace: &str, n: usize) -> Option<(i64, i64)> {
+        self.layer_rules
+            .iter()
+            .filter(|r| r.matches(namespace))
+            .filter_map(|r| r.position)
+            .nth(n)
+    }
+
+    /// [`Self::resolve_layer_rules`] for the surface [`Self::nth_layer_position`]
+    /// gave a place: of the rules with a `position` only its own counts.
+    pub fn resolve_layer_rules_for_instance(&self, namespace: &str, n: usize) -> AppliedLayerRule {
+        let mut applied = AppliedLayerRule::default();
+        let mut positioned = 0;
+        for rule in self.layer_rules.iter().filter(|r| r.matches(namespace)) {
+            if rule.position.is_some() {
+                positioned += 1;
+                if positioned != n + 1 {
+                    continue;
+                }
+            }
+            applied.merge_from(&rule.applied);
+        }
+        applied
+    }
+
+    /// Whether any rule ranks layers, so that the rest can skip resolving rules
+    /// for an order.
+    pub fn ranks_layers(&self) -> bool {
+        self.layer_rules
+            .iter()
+            .any(|r| r.applied.layer_order.is_some())
     }
 }
 

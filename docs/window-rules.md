@@ -15,7 +15,7 @@ Every rule is a `[[window_rules]]` section of its own. It names its windows by `
 `title`, or by both, and then both have to match. What a rule can set is on these pages:
 
 - [Placement and widgets](rules-placement.md): position, size, fullscreen, focus, monitor,
-  pinning, widgets, what comes back after a restart, the order of panels.
+  pinning, widgets, what comes back after a restart.
 - [Look](rules-look.md): title bar, transparency, blur, border, corners, shadow.
 - [Keys and mouse](rules-input.md): keys that go to the app instead of driftwm.
 - [Examples](rules-examples.md): ready rules to copy.
@@ -30,8 +30,8 @@ driftwm msg --json state | \
 jq '.Ok.State.windows[] | select(.is_widget == false and .suspended != true) | {app_id, title}'
 ```
 
-Pinned and fullscreen windows are in the lists `pinned` and `fullscreen`, and panels and
-launchers in the list `layers`.
+Pinned and fullscreen windows are in the lists `pinned` and `fullscreen`. The list `layers` has
+[panels and launchers](#panels-and-other-layer-surfaces).
 
 <!-- settings: window_rules.app_id, window_rules.title -->
 
@@ -75,8 +75,7 @@ Every rule that matches counts, not only the first. They are read from top to bo
 - A later rule wins for `decoration`, `opacity`, `blur`, `position`, `size`, `fullscreen`,
   `focus_on_open`, `output`, `pinned_to_screen`, `widget`, `preserve_aspect_ratio`,
   `border_width`, `border_color`, `border_color_focused`, `corner_radius`, `shadow`,
-  `layer_order`, `suspend_on_close` and `restore_windows`. `false` turns off what a rule above
-  turned on.
+  `suspend_on_close` and `restore_windows`. `false` turns off what a rule above turned on.
 - The lists of `pass_keys` and `pass_mouse` are added together, and `true` wins over a list.
   `false` empties what the rules above gave. An empty list changes nothing.
 
@@ -122,7 +121,6 @@ These are read again each time, so a change counts at once:
 - `suspend_on_close`, when the window closes.
 - `restore_windows`, when the session is saved and when it is restored. A saved window has no
   title, so only `app_id` counts then.
-- Rules for [layer surfaces](#panels-and-other-layer-surfaces), except `position`.
 
 Two commands change an open window until it closes, and saving the config doesn't undo them:
 `driftwm msg opacity` and the action `toggle-decoration`.
@@ -133,32 +131,8 @@ rules for its look do.
 
 ## Panels and other layer surfaces
 
-Panels, notifications, launchers and on-screen keyboards aren't windows. They are layer
-surfaces, and each has a namespace instead of an app id. Write the namespace as `app_id`. They
-have no title.
-
-```toml
-[[window_rules]]
-app_id        = "waybar"
-corner_radius = 10
-shadow        = true
-border_width  = 2
-```
-
-These fields count for them, and the others do nothing:
-
-| Field | On a layer surface |
-| --- | --- |
-| `opacity` | 1.0 without a rule. `[decorations]` doesn't count |
-| `blur` | only above the windows, on the layers Top and Overlay |
-| `border_width`, `corner_radius`, `shadow` | none without a rule. `[decorations]` doesn't count |
-| `border_color` | without a rule the one of `[decorations]`. `border_color_focused` doesn't count |
-| `layer_order` | the order on the same layer |
-| `position` | puts it on the canvas, where it moves and zooms like a window. Read once, when it opens |
-
-With `position`, the point is the middle of the surface, in canvas pixels with y up. When
-several surfaces have the same namespace, the first takes the first matching rule with a
-`position`, the second takes the second one, and so on.
+[Layer rules](layer-rules.md) are for panels, notifications, launchers and on-screen keyboards,
+which aren't windows.
 
 ## When a rule doesn't work
 

@@ -1115,8 +1115,8 @@ fn a_bar_hidden_by_a_null_buffer_cannot_grab_for_its_popup() {
 
 /// Places a layer with the `widget` namespace on the canvas.
 const CANVAS_WIDGET: &str = r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 "#;
 

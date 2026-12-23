@@ -885,7 +885,7 @@ $R sh 'driftwm msg action spawn "env >/tmp/cursor.env"'; sleep 1; $R sh 'grep XC
 
 ### On-screen keyboard
 
-A program that types ([Order of panels](../../docs/rules-placement.md#order-of-panels)).
+A program that types ([Order of panels](../../docs/layer-rules.md#order-of-panels)).
 
 - **Checked by:** `virtual_keyboard.rs`. A real keyboard program: nothing, as the guest has none.
 

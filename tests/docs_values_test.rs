@@ -66,8 +66,10 @@ enum Form {
 }
 
 const RULE_ENTRY: &str = "[[window_rules]]\napp_id = \"x\"\n";
+const LAYER_RULE_ENTRY: &str = "[[layer_rules]]\nnamespace = \"x\"\n";
 const OUTPUT_ENTRY: &str = "[[outputs]]\nname = \"X\"\n";
 const RULES: Form = Form::Field("# ## Window rules", RULE_ENTRY);
+const LAYER_RULES: Form = Form::Field("# ## Layer rules", LAYER_RULE_ENTRY);
 const OUTPUTS: Form = Form::Field("# ## Outputs", OUTPUT_ENTRY);
 
 fn flat(lines: &[&str]) -> String {
@@ -863,6 +865,13 @@ fn limits_in_the_text_are_the_limits_the_loader_applies() {
             Some(RANGE_LOWER),
             |c| c.window_rules[0].opacity.unwrap_or(f64::NAN),
         ),
+        clamp(
+            "opacity",
+            LAYER_RULES,
+            Some(RANGE_UPPER),
+            Some(RANGE_LOWER),
+            |c| c.layer_rules[0].applied.opacity.unwrap_or(f64::NAN),
+        ),
     ];
     assert!(rows.len() >= 12);
 
@@ -1544,6 +1553,7 @@ fn tables() -> Vec<String> {
 const ENTRIES: &[(&str, &[(&str, &str)])] = &[
     ("[background]\n", &[("path", "\"x\"")]),
     ("[[window_rules]]\n", &[("app_id", "\"x\"")]),
+    ("[[layer_rules]]\n", &[("namespace", "\"x\"")]),
     ("[[outputs]]\n", &[("name", "\"X\"")]),
     ("[[outputs]]\nname = \"X\"\n[outputs.hot_corners]\n", &[]),
     (

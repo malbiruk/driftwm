@@ -174,7 +174,7 @@ doesn't write it.
 | `caps_lock`, `num_lock` | `on` or `off` |
 | `saved_x`, `saved_y`, `saved_zoom` | the view that `home-toggle` goes back to, if there is one |
 | `windows` | JSON list, as in the state |
-| `layers` | namespaces of layer surfaces, with commas. They are the `app_id` for a window rule |
+| `layers` | namespaces of layer surfaces, with commas. They are the `namespace` for a [layer rule](layer-rules.md) |
 | `canvas_layers` | JSON list of the layer surfaces on the canvas, as in the state |
 | `outputs.<name>.camera_x`, `.camera_y`, `.zoom` | view of that monitor, rounded |
 | `outputs.<name>.fullscreen` | JSON with `id`, `app_id`, `title`, `pid` |

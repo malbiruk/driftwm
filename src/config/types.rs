@@ -844,7 +844,7 @@ impl FocusPlacement {
 
 // ── Window-rule pattern matching ────────────────────────────────────
 
-/// A match pattern for a window rule field.
+/// A match pattern of a window or layer rule.
 /// - `Glob`: simple wildcard matching (`*` matches any sequence of chars).
 /// - `Regex`: full regular expression (wrap in `/…/` in config).
 #[derive(Clone, Debug)]
@@ -1106,11 +1106,6 @@ pub struct WindowRule {
     /// the client-requested output; `None` defers to the client's request, then
     /// the active output.
     pub output: Option<String>,
-    /// Stacking order among layer-shell surfaces sharing the same wlr-layer
-    /// (the protocol has no z-index within a layer, so map order decides by
-    /// default). Higher stacks on top; ties keep map order. Ignored for
-    /// regular windows.
-    pub layer_order: Option<i32>,
 }
 
 impl WindowRule {
@@ -1157,7 +1152,6 @@ pub struct AppliedWindowRule {
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
     pub output: Option<String>,
-    pub layer_order: Option<i32>,
     /// Runtime only: set while `toggle-decoration` has the window away from the
     /// mode it opened with.
     pub opened_decoration: Option<OpenedDecoration>,
@@ -1200,7 +1194,6 @@ impl AppliedWindowRule {
             corner_radius,
             shadow,
             output,
-            layer_order,
         } = rule;
         if let Some(w) = widget {
             self.widget = Some(*w);
@@ -1262,9 +1255,6 @@ impl AppliedWindowRule {
         if output.is_some() {
             self.output = output.clone();
         }
-        if let Some(lo) = layer_order {
-            self.layer_order = Some(*lo);
-        }
     }
 
     pub fn is_widget(&self) -> bool {
@@ -1283,6 +1273,52 @@ impl From<&WindowRule> for AppliedWindowRule {
         let mut applied = Self::default();
         applied.merge_from(rule);
         applied
+    }
+}
+
+/// Parsed layer rule from config.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerRule {
+    pub namespace: Pattern,
+    /// Puts the surface at a canvas point (its middle, Y-up). Apart from
+    /// `applied`, because each surface of a namespace takes its own.
+    pub position: Option<(i64, i64)>,
+    pub applied: AppliedLayerRule,
+}
+
+impl LayerRule {
+    pub fn matches(&self, namespace: &str) -> bool {
+        self.namespace.matches(namespace)
+    }
+}
+
+/// What the layer rules set for one surface; `None` is not set. Nothing here
+/// falls back to `[decorations]` but the color of a border.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppliedLayerRule {
+    /// Stacking order among the surfaces of one wlr-layer, 0 if not set: the
+    /// protocol has no z-index within a layer. Higher stacks on top.
+    pub layer_order: Option<i32>,
+    pub opacity: Option<f64>,
+    pub blur: Option<bool>,
+    pub border_width: Option<i32>,
+    pub border_color: Option<[u8; 4]>,
+    pub corner_radius: Option<i32>,
+    pub shadow: Option<bool>,
+}
+
+impl AppliedLayerRule {
+    /// Overlay a later rule: every key it sets wins.
+    pub fn merge_from(&mut self, later: &AppliedLayerRule) {
+        *self = AppliedLayerRule {
+            layer_order: later.layer_order.or(self.layer_order),
+            opacity: later.opacity.or(self.opacity),
+            blur: later.blur.or(self.blur),
+            border_width: later.border_width.or(self.border_width),
+            border_color: later.border_color.or(self.border_color),
+            corner_radius: later.corner_radius.or(self.corner_radius),
+            shadow: later.shadow.or(self.shadow),
+        };
     }
 }
 

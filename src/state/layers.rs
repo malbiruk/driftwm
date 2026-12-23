@@ -1,5 +1,5 @@
 //! Layer-surface ordering. The wlr-layer protocol defines no z-order within a
-//! layer, so map order decides unless `layer_order` window rules rank surfaces
+//! layer, so map order decides unless `layer_order` layer rules rank surfaces
 //! explicitly. Render, hit-testing, and focus scans all take the order from
 //! here, so visual z, input z, and focus priority cannot disagree.
 //!
@@ -163,7 +163,7 @@ impl DriftWm {
     /// Layer-shell surfaces of `layer` on `output` with their mapped
     /// geometries, topmost first. The protocol has no z-order within a
     /// wlr-layer, so map order decides (newest on top) unless `layer_order`
-    /// window rules rank surfaces explicitly (higher on top; ties keep map
+    /// layer rules rank surfaces explicitly (higher on top; ties keep map
     /// order). Render, hit-testing, and focus scans all use this, so visual
     /// z, input z, and focus priority can't disagree.
     pub fn layers_on_sorted(
@@ -176,19 +176,15 @@ impl DriftWm {
     )> {
         let map = smithay::desktop::layer_map_for_output(output);
         // Rule resolution globs per surface; skip it when no rule ranks layers.
-        let has_orders = self
-            .config
-            .window_rules
-            .iter()
-            .any(|r| r.layer_order.is_some());
+        let has_orders = self.config.ranks_layers();
         let mut surfaces: Vec<_> = map
             .layers_on(layer)
             .enumerate()
             .map(|(map_idx, s)| {
                 let order = if has_orders {
                     self.config
-                        .resolve_window_rules(s.namespace(), "")
-                        .and_then(|r| r.layer_order)
+                        .resolve_layer_rules(s.namespace())
+                        .layer_order
                         .unwrap_or(0)
                 } else {
                     0
@@ -209,22 +205,19 @@ impl DriftWm {
             .collect()
     }
 
-    /// The window rule applying to the canvas layer at `idx`. Rules resolve per
+    /// What the layer rules set for the canvas layer at `idx`. Rules resolve per
     /// *instance* — the count of same-namespace canvas layers ahead of this one
     /// in the Vec, the same `existing_count` `new_layer_surface` computed — so
     /// creation-time, render-time and inventory lookups all land on the same
     /// positioned rule.
-    pub fn canvas_layer_applied_rule(
-        &self,
-        idx: usize,
-    ) -> Option<driftwm::config::AppliedWindowRule> {
-        let cl = self.canvas_layers.get(idx)?;
+    pub fn canvas_layer_applied_rule(&self, idx: usize) -> driftwm::config::AppliedLayerRule {
+        let cl = &self.canvas_layers[idx];
         let instance_idx = self.canvas_layers[..idx]
             .iter()
             .filter(|other| other.namespace == cl.namespace)
             .count();
         self.config
-            .resolve_window_rules_for_layer_instance(&cl.namespace, "", instance_idx)
+            .resolve_layer_rules_for_instance(&cl.namespace, instance_idx)
     }
 
     /// The chrome a canvas layer wears. A layer never gets a title bar and does
@@ -234,7 +227,7 @@ impl DriftWm {
             bar: 0,
             border: self
                 .canvas_layer_applied_rule(idx)
-                .and_then(|r| r.border_width)
+                .border_width
                 .unwrap_or(0),
         }
     }
@@ -249,20 +242,14 @@ impl DriftWm {
         if self.canvas_layers.len() < 2 {
             return (0..self.canvas_layers.len()).collect();
         }
-        let has_orders = self
-            .config
-            .window_rules
-            .iter()
-            .any(|r| r.layer_order.is_some());
+        let has_orders = self.config.ranks_layers();
         let mut indices: Vec<(i32, usize)> = self
             .canvas_layers
             .iter()
             .enumerate()
             .map(|(idx, _)| {
                 let order = if has_orders {
-                    self.canvas_layer_applied_rule(idx)
-                        .and_then(|r| r.layer_order)
-                        .unwrap_or(0)
+                    self.canvas_layer_applied_rule(idx).layer_order.unwrap_or(0)
                 } else {
                     0
                 };

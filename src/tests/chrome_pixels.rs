@@ -1364,8 +1364,8 @@ fn a_layer_gets_its_border_and_shadow_only_once_it_has_a_buffer() {
     let toml = "[background]\n\
         type = \"none\"\n\
         \n\
-        [[window_rules]]\n\
-        app_id = \"bar\"\n\
+        [[layer_rules]]\n\
+        namespace = \"bar\"\n\
         border_width = 3\n\
         border_color = \"#33cc66\"\n\
         shadow = true\n";
@@ -1431,8 +1431,8 @@ fn a_magnified_canvas_layer_meets_its_border_without_seams_off_the_grid() {
         [zoom]\n\
         max = 4\n\
         \n\
-        [[window_rules]]\n\
-        app_id = \"widget\"\n\
+        [[layer_rules]]\n\
+        namespace = \"widget\"\n\
         position = [0, 0]\n\
         border_width = 3\n\
         border_color = \"#33cc66\"\n";

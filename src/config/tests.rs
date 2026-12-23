@@ -10,10 +10,10 @@ use super::*;
 /// matched under its section, so a field documented under the wrong section
 /// is still caught.
 ///
-/// Not covered: the inner fields of `[[window_rules]]`, `[[outputs]]` and
-/// `[[input.touch.devices]]`. They default to no entries, so the defaulted
-/// config has no leaf for them; `tests/config_reference_test.rs` checks the
-/// first two against their `Supported fields:` blocks.
+/// Not covered: the inner fields of `[[window_rules]]`, `[[layer_rules]]`,
+/// `[[outputs]]` and `[[input.touch.devices]]`. They default to no entries, so the
+/// defaulted config has no leaf for them; `tests/config_reference_test.rs` checks
+/// the first three against their `Supported fields:` blocks.
 #[test]
 fn every_config_field_is_documented() {
     use std::collections::BTreeSet;

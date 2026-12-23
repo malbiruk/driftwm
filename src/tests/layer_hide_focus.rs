@@ -36,8 +36,8 @@ pub(super) fn drop_down(layer: Layer, interactivity: KeyboardInteractivity) -> L
 
 /// Places a layer with the `drop-down` namespace on the canvas.
 const DROP_DOWN_ON_CANVAS: &str = r#"
-[[window_rules]]
-app_id = "drop-down"
+[[layer_rules]]
+namespace = "drop-down"
 position = [0, 0]
 "#;
 
@@ -657,8 +657,8 @@ fn a_hidden_on_demand_canvas_layer_needs_a_new_click_once_shown_again() {
     // two overlap.
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "panel"
+[[layer_rules]]
+namespace = "panel"
 position = [600, 0]
 "#,
     ));

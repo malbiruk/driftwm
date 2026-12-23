@@ -34,6 +34,7 @@ pub(super) struct ConfigFile {
     /// `"center"` (default), an edge, or a corner.
     pub focus_placement: Option<String>,
     pub window_rules: Option<Vec<WindowRuleFile>>,
+    pub layer_rules: Option<Vec<LayerRuleFile>>,
     pub outputs: Option<Vec<OutputRuleFile>>,
 }
 
@@ -425,9 +426,27 @@ pub(super) struct WindowRuleFile {
     /// Output name (e.g. `"DP-1"`) this window should fullscreen onto, overriding
     /// the client-requested output.
     pub output: Option<String>,
+    /// Read only to say that it is a key of `[[layer_rules]]`.
+    pub layer_order: Option<i32>,
+}
+
+/// A rule for layer-shell surfaces, such as panels and launchers.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LayerRuleFile {
+    pub namespace: String,
+    /// The canvas point of the surface's middle (Y-up). Without it the surface
+    /// stays on the screen.
+    pub position: Option<[i64; 2]>,
     /// Stacking order among layer-shell surfaces on the same wlr-layer
     /// (higher = on top; ties keep map order).
     pub layer_order: Option<i32>,
+    pub opacity: Option<f64>,
+    pub blur: Option<bool>,
+    pub border_width: Option<i32>,
+    pub border_color: Option<String>,
+    pub corner_radius: Option<i32>,
+    pub shadow: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Default)]

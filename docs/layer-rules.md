@@ -1,0 +1,146 @@
+# Rules for panels
+
+<!-- description: Layer rules for panels, launchers and on-screen keyboards: look, order and a place on the canvas. -->
+
+Panels, docks, launchers, notifications and on-screen keyboards aren't windows. They are layer
+surfaces, and layer rules change how they look, which one is on top and where they are.
+
+```toml
+[[layer_rules]]
+namespace     = "waybar"
+corner_radius = 10
+shadow        = true
+border_width  = 2
+```
+
+Every rule is a `[[layer_rules]]` section of its own.
+
+## Finding the namespace
+
+`driftwm msg state` lists the namespaces of the open ones as `layers`. Surfaces on the canvas are
+in a list of their own.
+
+<!-- settings: layer_rules.namespace -->
+
+In each `[[layer_rules]]` entry:
+
+### `namespace`
+
+Name that the program gives its surface, such as "waybar", or a pattern.
+
+<!-- /settings -->
+
+The [patterns](window-rules.md#patterns) are the ones of window rules.
+
+## Look
+
+<!-- settings: layer_rules.opacity, layer_rules.blur, layer_rules.border_width, layer_rules.border_color, layer_rules.corner_radius, layer_rules.shadow -->
+
+In each `[[layer_rules]]` entry:
+
+### `opacity`
+
+From 0.0 to 1.0 (default: 1.0).
+
+### `blur`
+
+`true` blurs what is behind the surface (default: false). Only on the screen, on the layers Top and Overlay. A program that asks for blur itself still gets it.
+
+### `border_width`
+
+In pixels (default: 0).
+
+### `border_color`
+
+"#rrggbb" or "#rrggbbaa" (default: `border_color` of `[decorations]`).
+
+### `corner_radius`
+
+In pixels (default: 0).
+
+### `shadow`
+
+`true` or `false` (default: false).
+
+<!-- /settings -->
+
+Apart from the color of the border, nothing in `[decorations]` counts for a layer surface.
+
+## A place on the canvas
+
+With `position` a surface moves and zooms with the canvas, like a window. It is below the windows
+and above the [widgets](rules-placement.md#widgets).
+
+<!-- settings: layer_rules.position -->
+
+In each `[[layer_rules]]` entry:
+
+### `position`
+
+[x, y], puts the surface on the canvas: its middle, in canvas pixels, with y up.
+
+<!-- /settings -->
+
+Several surfaces can have the same namespace, such as two bars. The first one to open takes the
+first rule with a `position`, the second one takes the second, and so on. The rest of such a rule
+counts only for the surface that took it, and rules without a `position` count for all:
+
+```toml
+[[layer_rules]]
+namespace    = "waybar"
+border_width = 2            # both bars
+
+[[layer_rules]]
+namespace = "waybar"
+position  = [0, 400]        # the first bar
+
+[[layer_rules]]
+namespace = "waybar"
+position  = [0, -400]       # the second bar
+```
+
+A third bar opens on the screen, and every rule for `waybar` counts for its look.
+
+## Order of panels
+
+Every program chooses a layer for its surface. From the bottom up they are Background, Bottom, Top
+and Overlay, and the windows are between Bottom and Top. On the same layer, the surface that
+opened last is on top. `layer_order` changes that, for example for an on-screen keyboard:
+
+```toml
+[[layer_rules]]
+namespace   = "wvkbd"
+layer_order = 10
+```
+
+<!-- settings: layer_rules.layer_order -->
+
+In each `[[layer_rules]]` entry:
+
+### `layer_order`
+
+Order on the same layer. A higher number is above (default: 0).
+
+<!-- /settings -->
+
+On the canvas there is only one layer, and the surface that opened first is on top. A higher
+`layer_order` is above there too.
+
+## Several rules for one panel
+
+Every rule that matches counts, from top to bottom. A later rule wins for `opacity`, `blur`,
+`border_width`, `border_color`, `corner_radius`, `shadow` and `layer_order`. `false` undoes an
+earlier `true`.
+
+## When a rule counts
+
+A change in the config counts at once, also for open panels. Only `position` is read once, when
+the surface opens.
+
+## When a rule doesn't work
+
+A [window rule](window-rules.md) doesn't count for a panel, even if its `app_id` is the namespace.
+The rule has to be in `[[layer_rules]]`.
+
+`driftwm --check-config` prints mistakes. One misspelled field stops the whole file from loading,
+see [Mistakes](config-file.md#mistakes).

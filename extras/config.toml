@@ -71,8 +71,8 @@ size = [720, 520]
 # are in their own files: background in ~/.config/fuzzel/fuzzel.ini, and
 # islandBackgroundOpacity in ~/.config/flotsam/userconfig.json.
 
-[[window_rules]]
-app_id = "launcher"   # fuzzel
+[[layer_rules]]
+namespace = "launcher"   # fuzzel
 blur = true
 
 [[window_rules]]

@@ -67,7 +67,8 @@ Questions go to [Discussions](https://github.com/malbiruk/driftwm/discussions), 
 [Placement and widgets](rules-placement.md) ·
 [Look](rules-look.md) ·
 [Keys and mouse](rules-input.md) ·
-[Examples](rules-examples.md)
+[Examples](rules-examples.md) ·
+[Panels](layer-rules.md)
 
 **Desktop:**
 [Bars and shells](desktop.md) ·

@@ -11,14 +11,14 @@ use smithay::utils::Transform;
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
     BackendFileConfig, CanvasSizeFile, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
-    OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile, WidgetFile,
-    WindowRuleFile, ZoomMinFile,
+    LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile, RestoreWindowsFile,
+    WidgetFile, WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
-    BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig, FocusPlacement,
-    FontWeight, GpuScope, HotCorners, ModKey, OutputConfig, OutputMode, OutputOutlineSettings,
-    OutputPosition, PassList, Pattern, RenderGpu, RestoreWindows, TitleAlign, WidgetKind,
-    WindowRule, ZoomMin,
+    AppliedLayerRule, BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig,
+    FocusPlacement, FontWeight, GpuScope, HotCorners, LayerRule, ModKey, OutputConfig, OutputMode,
+    OutputOutlineSettings, OutputPosition, PassList, Pattern, RenderGpu, RestoreWindows,
+    TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
 use crate::canvas::{CanvasBounds, POSITION_LIMIT};
 
@@ -529,6 +529,12 @@ pub(super) fn parse_window_rule(
         );
         return None;
     }
+    if layer_order.is_some() {
+        collect_warn(
+            errors,
+            "config: window rule layer_order moved to [[layer_rules]]".to_string(),
+        );
+    }
     // None = "field not set" → window inherits [decorations] default_mode.
     // Some(_) = explicit user choice that overrides the default.
     let decoration = match decoration.as_deref() {
@@ -627,8 +633,37 @@ pub(super) fn parse_window_rule(
         corner_radius,
         shadow,
         output,
-        layer_order,
     })
+}
+
+pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> LayerRule {
+    let LayerRuleFile {
+        namespace,
+        position,
+        layer_order,
+        opacity,
+        blur,
+        border_width,
+        border_color,
+        corner_radius,
+        shadow,
+    } = rule;
+    LayerRule {
+        namespace: parse_pattern(namespace, errors),
+        position: position.and_then(|p| parse_rule_position(p, "layer rule position", errors)),
+        applied: AppliedLayerRule {
+            layer_order,
+            opacity: opacity.map(|v| clamp_warn(v, 0.0, 1.0, "layer rule opacity", errors)),
+            blur,
+            border_width: border_width
+                .map(|bw| clamp_warn(bw, 0, i32::MAX, "layer rule border_width", errors)),
+            border_color: border_color
+                .and_then(|s| parse_rule_color(&s, "layer rule border_color", errors)),
+            corner_radius: corner_radius
+                .map(|cr| clamp_warn(cr, 0, i32::MAX, "layer rule corner_radius", errors)),
+            shadow,
+        },
+    }
 }
 
 /// The floor a `zoom.min` value names, or the unknown name back for the caller

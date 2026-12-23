@@ -190,24 +190,3 @@ In each `[[window_rules]]` entry:
 - `false`: they are not saved.
 
 <!-- /settings -->
-
-## Order of panels
-
-Panels and other layer surfaces on the same layer are in the order in which they started. A
-higher `layer_order` puts one above the others, for example an on-screen keyboard:
-
-```toml
-[[window_rules]]
-app_id      = "wvkbd"
-layer_order = 10
-```
-
-<!-- settings: window_rules.layer_order -->
-
-In each `[[window_rules]]` entry:
-
-### `layer_order`
-
-Order of layer surfaces on the same layer. A higher number is above. Windows ignore it.
-
-<!-- /settings -->

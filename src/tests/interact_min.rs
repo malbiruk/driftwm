@@ -505,8 +505,8 @@ fn focus_reaches_canvas_content_in_pick_mode() {
         r#"
             [zoom]
             interact_min = 0.5
-            [[window_rules]]
-            app_id = "widget"
+            [[layer_rules]]
+            namespace = "widget"
             position = [100, 100]
         "#,
     ));
@@ -1352,8 +1352,8 @@ fn scroll_fallback_gate_hits_windows_not_widgets() {
         r#"
             [zoom]
             interact_min = 0.5
-            [[window_rules]]
-            app_id = "widget"
+            [[layer_rules]]
+            namespace = "widget"
             position = [100, 100]
         "#,
     ));

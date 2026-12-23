@@ -1,4 +1,4 @@
-//! A canvas layer, a widget a window rule places on the canvas, belongs to the
+//! A canvas layer, a widget a layer rule places on the canvas, belongs to the
 //! outputs whose views show it, as a canvas window does: entered on each, left
 //! by the others, the output it was created for included, and told the scale of
 //! the one that shows most of it. Until its first sized commit places it, it
@@ -17,12 +17,12 @@ use super::{Fixture, config};
 /// Places the 400 x 300 `widget`, and a second one called `gadget`, at canvas
 /// (-200, -150)..(200, 150).
 const WIDGET_AT_ORIGIN: &str = r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 
-[[window_rules]]
-app_id = "gadget"
+[[layer_rules]]
+namespace = "gadget"
 position = [0, 0]
 "#;
 

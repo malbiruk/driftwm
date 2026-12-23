@@ -52,6 +52,7 @@ const SECTIONS: &[&str] = &[
     "[backend]",
     "[background]",
     "[[window_rules]]",
+    "[[layer_rules]]",
     "[[outputs]]",
 ];
 
@@ -60,6 +61,8 @@ const SECTIONS: &[&str] = &[
 const FIELDS: &[&str] = &[
     "app_id",
     "title",
+    "namespace",
+    "layer_order",
     "position",
     "size",
     "widget",
@@ -211,6 +214,16 @@ fn window_rule_block() -> impl Strategy<Value = String> {
         )
 }
 
+fn layer_rule_block() -> impl Strategy<Value = String> {
+    (pattern_value(), prop::option::of(hostile_text())).prop_map(|(namespace, border_color)| {
+        let mut s = format!("[[layer_rules]]\nnamespace = {}\n", quote(&namespace));
+        if let Some(c) = border_color {
+            s.push_str(&format!("border_color = {}\n", quote(&c)));
+        }
+        s
+    })
+}
+
 fn output_block() -> impl Strategy<Value = String> {
     (
         prop::option::of(position_value()),
@@ -241,8 +254,9 @@ proptest! {
     fn hostile_values_in_valid_slots_never_panic(
         kb in keybindings_block(),
         wr in window_rule_block(),
+        lr in layer_rule_block(),
         out in output_block(),
     ) {
-        let _ = Config::from_toml_collect(&format!("{kb}{wr}{out}"));
+        let _ = Config::from_toml_collect(&format!("{kb}{wr}{lr}{out}"));
     }
 }

@@ -121,8 +121,8 @@ fn an_on_demand_layer_under_the_windows_takes_no_keyboard_as_it_maps() {
 fn an_on_demand_canvas_layer_takes_no_keyboard_as_it_maps() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "panel"
+[[layer_rules]]
+namespace = "panel"
 position = [600, 0]
 "#,
     ));
@@ -633,8 +633,8 @@ fn an_overlay_layer_mapping_takes_the_keyboard_from_a_top_layer_holding_it() {
 fn a_top_layer_mapping_takes_the_keyboard_from_a_canvas_layer_that_asked_for_overlay() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [600, 0]
 "#,
     ));

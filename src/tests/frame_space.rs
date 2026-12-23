@@ -285,8 +285,8 @@ decoration = "server"
 fn canvas_layer_inventory_reports_the_border_inflated_frame() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 border_width = 6
 "#,
@@ -331,8 +331,8 @@ border_width = 6
 fn canvas_layer_configure_echoes_a_requested_size() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 "#,
     ));
@@ -367,8 +367,8 @@ position = [0, 0]
 fn canvas_layer_configure_fills_an_anchored_axis_and_reconfigures_on_change() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 "#,
     ));

@@ -57,7 +57,7 @@ A window with `opacity` from a rule or from `driftwm msg opacity` shows the canv
 fullscreen too, and not black. One that is transparent only through `[decorations]` gets solid in
 fullscreen. What shows is the
 [`[background]`](background.md) of driftwm and
-[layer surfaces placed on the canvas](window-rules.md#panels-and-other-layer-surfaces).
+[layer surfaces placed on the canvas](layer-rules.md#a-place-on-the-canvas).
 Other windows, stand-ins and panels don't show through, and neither does a wallpaper program
 such as `swaybg`: with `type = "none"` the window is on black. To see a wallpaper there, set it
 in `[background]`. Only layer surfaces on the layer Overlay come on top of a fullscreen window.

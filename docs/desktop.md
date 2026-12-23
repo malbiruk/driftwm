@@ -57,5 +57,5 @@ A panel with a window list shows every window on the canvas. A click on one goes
 with workspaces, over the protocol `ext-workspace-v1`, shows the
 [bookmarks](bookmarks.md) in their place.
 
-A [window rule](window-rules.md#panels-and-other-layer-surfaces) gives a panel round corners, a
-shadow or blur. Panel modules of one's own can read the canvas from [driftwm's IPC](ipc.md).
+A [layer rule](layer-rules.md) gives a panel round corners, a shadow or blur. Panel modules of
+one's own can read the canvas from [driftwm's IPC](ipc.md).

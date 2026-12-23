@@ -164,12 +164,17 @@ fn expected_fields(err: &str) -> Vec<String> {
 /// accepts are the same set, both ways — the only check keeping the two in
 /// lockstep. A field added in code but missing an entry fails the forward
 /// direction; an entry for a field that no longer exists fails the reverse.
-fn assert_fields_match(bogus_toml: &str, heading: &str) {
+/// `moved` are keys the code reads only to say where they went, so an entry for one
+/// fails too.
+fn assert_fields_match(bogus_toml: &str, heading: &str, moved: &[&str]) {
     let err = Config::from_toml_collect(bogus_toml)
         .expect_err("an unknown field must be rejected by deny_unknown_fields")
         .to_string();
-    let code: BTreeSet<String> = expected_fields(&err).into_iter().collect();
+    let mut code: BTreeSet<String> = expected_fields(&err).into_iter().collect();
     assert!(!code.is_empty(), "no field names parsed from:\n{err}");
+    for key in moved {
+        assert!(code.remove(*key), "the code doesn't read `{key}`");
+    }
     let documented = documented_fields(reference_section(heading));
 
     let missing: Vec<&str> = code.difference(&documented).map(String::as_str).collect();
@@ -191,6 +196,16 @@ fn window_rule_fields_are_all_documented() {
     assert_fields_match(
         "[[window_rules]]\napp_id = \"x\"\nbogus_field_zz = 1\n",
         "# ## Window rules",
+        &["layer_order"],
+    );
+}
+
+#[test]
+fn layer_rule_fields_are_all_documented() {
+    assert_fields_match(
+        "[[layer_rules]]\nnamespace = \"x\"\nbogus_field_zz = 1\n",
+        "# ## Layer rules",
+        &[],
     );
 }
 
@@ -199,6 +214,7 @@ fn output_fields_are_all_documented() {
     assert_fields_match(
         "[[outputs]]\nname = \"eDP-1\"\nbogus_field_zz = 1\n",
         "# ## Outputs",
+        &[],
     );
 }
 
@@ -207,6 +223,7 @@ fn hot_corner_fields_are_all_documented() {
     assert_fields_match(
         "[[outputs]]\nname = \"eDP-1\"\n[outputs.hot_corners]\nbogus_field_zz = 1\n",
         "# ## Hot corners",
+        &[],
     );
 }
 

@@ -185,11 +185,3 @@ title. As a widget it is out of the way:
 title  = "winit window"
 widget = true
 ```
-
-## On-screen keyboard above the panels
-
-```toml
-[[window_rules]]
-app_id      = "wvkbd"
-layer_order = 10
-```

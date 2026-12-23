@@ -17,8 +17,8 @@ const CONFIG: &str = r#"
 [decorations]
 border_width = 4
 
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [300, -200]
 "#;
 

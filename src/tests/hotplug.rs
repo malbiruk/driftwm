@@ -530,8 +530,8 @@ fn layer_asking_for_the_scale_last_still_gets_its_own_output() {
 fn canvas_layer_is_told_its_own_output_scale() {
     let mut f = Fixture::with_config(config(
         r#"
-[[window_rules]]
-app_id = "widget"
+[[layer_rules]]
+namespace = "widget"
 position = [0, 0]
 "#,
     ));

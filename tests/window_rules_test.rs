@@ -28,7 +28,6 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         corner_radius: None,
         shadow: None,
         output: None,
-        layer_order: None,
     }
 }
 
@@ -359,51 +358,6 @@ fn resolve_window_rules_no_matching_rule_returns_none() {
     "#;
     let config = Config::from_toml(toml).unwrap();
     assert!(config.resolve_window_rules("firefox", "title").is_none());
-}
-
-#[test]
-fn resolve_window_rules_layer_order_parses_and_merges_last_wins() {
-    let toml = r#"
-        [[window_rules]]
-        app_id = "*"
-        layer_order = 5
-
-        [[window_rules]]
-        app_id = "wvkbd"
-        layer_order = 10
-    "#;
-    let config = Config::from_toml(toml).unwrap();
-    assert_eq!(
-        config
-            .resolve_window_rules("wvkbd", "")
-            .unwrap()
-            .layer_order,
-        Some(10)
-    );
-    assert_eq!(
-        config
-            .resolve_window_rules("touchview", "")
-            .unwrap()
-            .layer_order,
-        Some(5)
-    );
-}
-
-#[test]
-fn resolve_window_rules_layer_order_defaults_to_none() {
-    let toml = r#"
-        [[window_rules]]
-        app_id = "wvkbd"
-        blur = true
-    "#;
-    let config = Config::from_toml(toml).unwrap();
-    assert_eq!(
-        config
-            .resolve_window_rules("wvkbd", "")
-            .unwrap()
-            .layer_order,
-        None
-    );
 }
 
 #[test]
@@ -1042,6 +996,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
         border_color = "red"
         border_color_focused = "#12"
         shadow = false
+        layer_order = 5
 
         [[window_rules]]
         opacity = 0.5
@@ -1050,6 +1005,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
     assert_eq!(
         warnings,
         [
+            "config: window rule layer_order moved to [[layer_rules]]",
             "config: unknown decoration mode 'fancy', falling through to default_mode",
             "config: unknown widget 'moveable', ignoring it",
             "config: unknown restore_windows 'launch' in a window rule, ignoring it",

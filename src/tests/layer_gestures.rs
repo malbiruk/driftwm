@@ -447,15 +447,15 @@ fn an_on_window_gesture_over_an_overlay_above_a_fullscreen_window_goes_to_the_ov
     assert_eq!(f.client(overlay).state.gesture_events, SWIPE_5);
 }
 
-/// The canvas counts a widget layer placed by a window rule, and a widget
+/// The canvas counts a widget layer placed by a layer rule, and a widget
 /// window, as windows: an on-window gesture fires over them, as a mouse binding
 /// does.
 const CANVAS_WIDGETS: &str = r#"
 [gestures.on-window]
 "5-finger-swipe" = "pan-viewport"
 
-[[window_rules]]
-app_id = "layer-widget"
+[[layer_rules]]
+namespace = "layer-widget"
 position = [0, 0]
 
 [[window_rules]]

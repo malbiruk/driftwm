@@ -76,6 +76,10 @@ fn config_toml(shader_path: &str, radius: u32, strength: f64) -> String {
          corner_radius = 0\n\
          shadow = false\n\
          \n\
+         [[layer_rules]]\n\
+         namespace = \"frosted\"\n\
+         blur = true\n\
+         \n\
          [[window_rules]]\n\
          app_id = \"frosted\"\n\
          blur = true\n"
@@ -466,6 +470,39 @@ fn a_layer_surface_is_frosted_on_the_frame_it_maps() {
     assert!(
         frosted(&img, (x0 + x1) / 2, (y0 + y1) / 2),
         "the layer surface's first frame is frosted"
+    );
+
+    uninstall_with_blur(&mut f, &output);
+}
+
+/// The look of a window rule doesn't reach a panel that has the window's name.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_window_rule_leaves_a_panel_of_that_name_bare() {
+    let _gl = gl::lock();
+    let Some((mut f, output, _temp)) = stripe_scene_under(
+        "panel under a window rule",
+        "\n[[window_rules]]\napp_id = \"panel\"\nblur = true\n\
+         border_width = 4\nborder_color = \"#ff0000\"\n",
+    ) else {
+        return;
+    };
+
+    let client = f.add_client();
+    map_layer(
+        &mut f,
+        client,
+        "panel",
+        zwlr_layer_shell_v1::Layer::Top,
+        (300, 200),
+        None,
+    );
+
+    let (img, frost) = live_frame_and_frost(&mut f, &output);
+    assert_eq!(frost, vec![], "no frost");
+    assert!(
+        !img.pixels().any(|p| p[0] > 200 && p[1] < 50),
+        "no red border"
     );
 
     uninstall_with_blur(&mut f, &output);

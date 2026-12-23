@@ -122,21 +122,14 @@ impl WlrLayerShellHandler for DriftWm {
             return;
         };
 
-        // Check if a window rule with position matches this namespace.
-        // Count existing canvas layers with the same namespace so the Nth
-        // surface matches the Nth rule (supports duplicate app_id rules).
+        // The Nth canvas layer of a namespace takes the Nth position the layer
+        // rules have for it.
         let existing_count = self
             .canvas_layers
             .iter()
             .filter(|cl| cl.namespace == namespace)
             .count();
-        let rule = self
-            .config
-            .match_window_rule_nth(&namespace, "", existing_count)
-            .cloned();
-        if let Some(ref rule) = rule
-            && let Some((rx, ry)) = rule.position
-        {
+        if let Some(rule_position) = self.config.nth_layer_position(&namespace, existing_count) {
             // No configure here: the size request arrives with the first
             // commit, and the commit handler answers it.
             let desktop_surface = desktop::LayerSurface::new(surface, namespace.clone());
@@ -149,7 +142,7 @@ impl WlrLayerShellHandler for DriftWm {
 
             self.canvas_layers.push(CanvasLayer {
                 surface: desktop_surface,
-                rule_position: (rx, ry),
+                rule_position,
                 position: None,
                 namespace,
                 output: resolved_output,
@@ -208,7 +201,7 @@ impl WlrLayerShellHandler for DriftWm {
 
         // Drop any chrome cache entries this layer accumulated. No-op for
         // screen-anchored layers — they never enter these caches — and for
-        // canvas layers without chrome opted in via window rule.
+        // canvas layers whose rules give them no chrome.
         let surface_id = crate::decorations::DecorationKey::Surface(surface.wl_surface().id());
         self.render.border_cache.remove(&surface_id);
         self.render.shadow_cache.remove(&surface_id);

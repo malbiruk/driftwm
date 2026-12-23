@@ -36,7 +36,7 @@ use super::renderer::DriftRenderer;
 fn push_layer_chrome<R: DriftRenderer>(
     target: &mut Vec<OutputRenderElements<R>>,
     state: &mut crate::state::DriftWm,
-    applied: Option<&driftwm::config::AppliedWindowRule>,
+    applied: &driftwm::config::AppliedLayerRule,
     surface_id: ObjectId,
     surface_elements: Vec<WaylandSurfaceRenderElement<R>>,
     popup_elements: Vec<WaylandSurfaceRenderElement<R>>,
@@ -48,16 +48,15 @@ fn push_layer_chrome<R: DriftRenderer>(
     mut push_plain: impl FnMut(&mut Vec<OutputRenderElements<R>>, Vec<WaylandSurfaceRenderElement<R>>),
 ) -> (usize, usize) {
     // Layer-shell surfaces don't have a decoration mode (no titlebar, no
-    // SSD/CSD distinction). The `decoration` field is ignored on layer rules;
-    // chrome is opt-in field-by-field. `[decorations]` values are NOT
-    // inherited for layers — set border_width / corner_radius / shadow
-    // explicitly per rule. border_color falls back to the global setting
+    // SSD/CSD distinction); chrome is opt-in field-by-field. `[decorations]`
+    // values are NOT inherited for layers — set border_width / corner_radius /
+    // shadow explicitly per rule. border_color falls back to the global setting
     // only as a color default when a border width has been set.
-    let border_width = applied.and_then(|r| r.border_width).unwrap_or(0);
-    let corner_radius = applied.and_then(|r| r.corner_radius).unwrap_or(0);
-    let shadow_enabled = applied.and_then(|r| r.shadow).unwrap_or(false);
+    let border_width = applied.border_width.unwrap_or(0);
+    let corner_radius = applied.corner_radius.unwrap_or(0);
+    let shadow_enabled = applied.shadow.unwrap_or(false);
     let border_color = applied
-        .and_then(|r| r.border_color)
+        .border_color
         .unwrap_or(state.config.decorations.border_color);
 
     // A layer with no buffer draws nothing, so a frame would outline empty space.
@@ -147,7 +146,7 @@ fn collect_layer_popup_elements<R: DriftRenderer>(
 }
 
 /// Build render elements for canvas-positioned layer surfaces (zoomed like windows).
-/// Resolves chrome per-instance via `resolve_window_rules_for_layer_instance` so
+/// Resolves chrome per-instance via `resolve_layer_rules_for_instance` so
 /// multi-instance layer-shells (e.g. two waybar bars at different positions) pick
 /// up only their own rule's chrome.
 pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
@@ -200,7 +199,7 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
         };
 
         let applied = state.canvas_layer_applied_rule(idx);
-        let opacity = applied.as_ref().and_then(|r| r.opacity).unwrap_or(1.0);
+        let opacity = applied.opacity.unwrap_or(1.0);
 
         let wl_surface = state.canvas_layers[idx].surface.wl_surface().clone();
         let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
@@ -223,7 +222,7 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
         let _ = push_layer_chrome(
             &mut elements,
             state,
-            applied.as_ref(),
+            &applied,
             surface_id,
             surface_elements,
             popup_elements,
@@ -241,13 +240,12 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
 }
 
 /// Build render elements for all layer surfaces on the given layer.
-/// Layer surfaces are screen-fixed (not zoomed). Window rules can opt into
-/// compositor chrome (corner clip, border, shadow) via `decoration` /
-/// `border_width` / `corner_radius` / `shadow` — same set of fields as
-/// windows and canvas layers.
+/// Layer surfaces are screen-fixed (not zoomed). Layer rules can opt into
+/// compositor chrome (corner clip, border, shadow) via `border_width` /
+/// `corner_radius` / `shadow`, as for canvas layers.
 ///
 /// When `blur_layer_tag` is `Some`, layer surfaces whose `namespace()` matches
-/// a window rule with `blur = true` (or that have a client-provided blur
+/// a layer rule with `blur = true` (or that have a client-provided blur
 /// region) will produce `BlurRequestData` entries alongside their render
 /// elements. Blur is captured behind the surface elements only; chrome
 /// elements (border / shadow) are pushed *after* the blur request snapshot so
@@ -276,8 +274,8 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
     for (surface, geo) in layer_surfaces {
         let loc = geo.loc.to_physical_precise_round(output_scale);
 
-        let applied = state.config.resolve_window_rules(surface.namespace(), "");
-        let opacity = applied.as_ref().and_then(|r| r.opacity).unwrap_or(1.0);
+        let applied = state.config.resolve_layer_rules(surface.namespace());
+        let opacity = applied.opacity.unwrap_or(1.0);
 
         // Split surface tree from popups so corner-clip and border only wrap
         // the bar itself — popups (tray menus, dropdowns, tooltips) can sit
@@ -305,7 +303,7 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
         let (chrome_count, trailing_chrome) = push_layer_chrome(
             &mut elements,
             state,
-            applied.as_ref(),
+            &applied,
             surface_id,
             surface_elements,
             popup_elements,
@@ -321,7 +319,7 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
             && let Some(layer_tag) = blur_layer_tag
             && surface_has_buffer
         {
-            let rule_blur = applied.as_ref().and_then(|r| r.blur) == Some(true);
+            let rule_blur = applied.blur == Some(true);
             let client_blur_rects = with_states(surface.wl_surface(), |s| {
                 crate::handlers::background_effect::get_cached_blur_region(s)
             });
