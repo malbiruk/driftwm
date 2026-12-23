@@ -12,7 +12,7 @@ use crate::render::AsGlesRenderer;
 
 /// Backend abstraction — winit (nested) or udev (real hardware).
 /// Only the renderer lives here; udev-specific state (DRM, session, etc.)
-/// is captured by calloop closures in udev.rs.
+/// is captured by calloop closures in udev/.
 pub enum Backend {
     Winit(Box<WinitGraphicsBackend<GlesRenderer>>),
     Udev(Box<UdevRenderer>),
