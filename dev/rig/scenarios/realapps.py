@@ -87,14 +87,18 @@ def assert_escape_closes(rig, app, name, show):
     wait_layer(rig, name, shown=False)
 
 
-def assert_mod_drag_pans(rig, x, y):
-    """Super and a drag from (x, y) on the screen move the canvas with the
+def with_key(key, ops):
+    """`ops` with `key` held, or as they are for None."""
+    return f"key-down {key} , {ops} , key-up {key}" if key else ops
+
+
+def assert_drag_pans(rig, x, y, key=None):
+    """A left drag from (x, y) on the screen moves the canvas with the
     pointer."""
     rig.inp(f"goto {x} {y}")
     before, start, zoom = rig.settle(rig.camera), rig.cursor(), rig.zoom()
     # A rest before the release, so the canvas does not coast.
-    rig.inp("key-down leftmeta , down left , move 120 80 --steps 10 --ms 200 , sleep 0.2 , "
-            "up left , key-up leftmeta")
+    rig.inp(with_key(key, "down left , move 120 80 --steps 10 --ms 200 , sleep 0.2 , up left"))
     after, end = rig.settle(rig.camera), rig.cursor()
     right, down = (end["x"] - start["x"]) / zoom, (end["y"] - start["y"]) / zoom
     if right < 50 or down < 50:
@@ -102,12 +106,20 @@ def assert_mod_drag_pans(rig, x, y):
     assert after == pytest.approx((before[0] - right, before[1] + down), abs=1)
 
 
-def assert_mod_scroll_zooms(rig, x, y):
+def assert_scroll_zooms(rig, x, y, key=None):
     rig.inp(f"goto {x} {y}")
     before = rig.settle(rig.zoom)
-    rig.inp("key-down leftmeta , scroll 2 , key-up leftmeta")
+    rig.inp(with_key(key, "scroll 2"))
     after = rig.settle(rig.zoom)
     assert after != before, f"the zoom stayed at {before}"
+
+
+def assert_mod_drag_pans(rig, x, y):
+    assert_drag_pans(rig, x, y, key="leftmeta")
+
+
+def assert_mod_scroll_zooms(rig, x, y):
+    assert_scroll_zooms(rig, x, y, key="leftmeta")
 
 
 def type_into(app, wid):
