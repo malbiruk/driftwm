@@ -390,6 +390,9 @@ pub(super) struct WindowRuleFile {
     /// `false` — don't focus or navigate the camera to this window when it
     /// first maps. Omit to keep the default focus-on-map behavior.
     pub focus_on_open: Option<bool>,
+    /// `false` — take no part in snapping: the window does not snap to its
+    /// neighbours while dragged or resized, and they do not snap to it.
+    pub snap: Option<bool>,
     pub widget: Option<WidgetFile>,
     /// Pin the window to one output's screen space: it ignores pan/zoom and
     /// renders above normal windows. `position` is then output-relative

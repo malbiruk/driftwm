@@ -910,6 +910,8 @@
 # #   fullscreen            — `true` opens the window fullscreen
 # #   focus_on_open         — `false` opens it without the focus, and the view stays. A dialog takes the focus
 # #                           only when its parent window has it (default: true)
+# #   snap                  — `false` keeps it out of snapping: it snaps to nothing while it is dragged or
+# #                           resized, and nothing snaps to it (default: true)
 # #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name
 # #   pinned_to_screen      — `true` pins the window to the screen. `toggle-pin-to-screen` unpins it
 # #   widget                — a window below all others that `Alt+Tab` and the navigation leave out

@@ -171,6 +171,18 @@ A window below all others that `Alt+Tab` and the navigation leave out.
 
 <!-- /settings -->
 
+## Snapping and edges
+
+<!-- settings: window_rules.snap -->
+
+In each `[[window_rules]]` entry:
+
+### `snap`
+
+`false` keeps it out of snapping: it snaps to nothing while it is dragged or resized, and nothing snaps to it (default: true).
+
+<!-- /settings -->
+
 ## Suspend and restore
 
 <!-- settings: window_rules.suspend_on_close, window_rules.restore_windows -->

@@ -167,3 +167,89 @@ fn a_widget_cluster_carries_movable_widgets_only() {
         "a window's cluster holds no widgets"
     );
 }
+
+/// `snap = false` takes a window out of snapping in both directions: it docks to
+/// nothing as it is dragged, and nothing docks to it. Its neighbours still snap to each
+/// other. (A sticker laid out by hand should stay where the hand put it.)
+#[test]
+#[allow(clippy::mutable_key_type)]
+fn a_widget_with_snap_false_neither_snaps_nor_is_snapped_to() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "dock"
+widget = "movable"
+
+[[window_rules]]
+app_id = "panel"
+widget = "movable"
+
+[[window_rules]]
+app_id = "loose"
+widget = "movable"
+snap = false
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    origin_view(&mut f);
+    let id = f.add_client();
+    for app in ["dock", "panel", "loose"] {
+        map_window(&mut f, id, app, (200, 100));
+    }
+    let dock = StageWindow::Client(window_by_app_id(&mut f, "dock").unwrap());
+    let panel = StageWindow::Client(window_by_app_id(&mut f, "panel").unwrap());
+    let loose = StageWindow::Client(window_by_app_id(&mut f, "loose").unwrap());
+    f.state().map_window(dock.clone(), (0, 0), false);
+    f.state().map_window(loose.clone(), (2000, 0), false);
+
+    let gap = f.state().config.snap_gap;
+    let excludes = HashSet::new();
+
+    let layer = f.state().snap_rects_for_layer(&panel, false);
+    assert!(
+        layer.iter().any(|(w, _)| w == &dock),
+        "a normal widget still snaps to its neighbour"
+    );
+    assert!(
+        layer.iter().all(|(w, _)| w != &loose),
+        "but the snap = false widget is nobody's neighbour"
+    );
+    assert!(
+        f.state().snap_rects_for_layer(&loose, false).is_empty(),
+        "and it has no neighbours of its own"
+    );
+
+    // Dragged a hair past the dock's right edge, the panel docks and the loose widget does not.
+    let dock_rect = layer
+        .iter()
+        .find(|(w, _)| w == &dock)
+        .map(|(_, r)| *r)
+        .unwrap();
+    let natural = Point::from((dock_rect.x_high + gap - 3.0, dock_rect.y_low));
+    let docked =
+        f.state()
+            .snap_move_location(&panel, 1.0, natural, &mut SnapState::default(), &excludes);
+    assert!(
+        (docked.x - (dock_rect.x_high + gap)).abs() < 1.0,
+        "the panel docked ({docked:?})"
+    );
+    let free =
+        f.state()
+            .snap_move_location(&loose, 1.0, natural, &mut SnapState::default(), &excludes);
+    assert!(
+        (free.x - natural.x).abs() < 0.5,
+        "the same hair leaves the snap = false widget where the pointer put it ({free:?} vs {natural:?})"
+    );
+
+    // And nothing docks to it: a panel dragged against the loose widget's edge stays put.
+    // (The loose widget sits at x = 2000, like the dock at 0, so this is the dock case mirrored.)
+    let panel_w = panel.geometry().size.w as f64;
+    let natural = Point::from((2000.0 - gap - panel_w + 3.0, dock_rect.y_low));
+    let past =
+        f.state()
+            .snap_move_location(&panel, 1.0, natural, &mut SnapState::default(), &excludes);
+    assert!(
+        (past.x - natural.x).abs() < 0.5,
+        "nothing docks to a snap = false widget ({past:?} vs {natural:?})"
+    );
+}

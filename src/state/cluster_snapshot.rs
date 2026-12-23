@@ -336,10 +336,16 @@ impl DriftWm {
         primary: &StageWindow,
         movable_only: bool,
     ) -> Vec<(StageWindow, driftwm::layout::snap::SnapRect)> {
+        // `snap = false` takes a window out of both directions: it has no neighbours,
+        // and is nobody else's.
+        if !primary.takes_part_in_snapping() {
+            return Vec::new();
+        }
         let widgets = primary.is_widget();
         self.stage
             .windows()
             .filter(|w| w.is_widget() == widgets)
+            .filter(|w| w.takes_part_in_snapping())
             .filter(|w| !movable_only || !w.widget_is_immovable())
             .filter_map(|w| {
                 self.snap_rect_for_with(w, widgets)

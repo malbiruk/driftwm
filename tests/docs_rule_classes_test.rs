@@ -81,6 +81,7 @@ fn window_rules() -> Table<AppliedWindowRule> {
         row!(size, "[100, 200]", "[300, 400]"),
         row!(fullscreen, "true", "false"),
         row!(focus_on_open, "true", "false"),
+        row!(snap, "true", "false"),
         row!(output, "\"DP-1\"", "\"DP-2\""),
         row!(pinned_to_screen, "true", "false"),
         row!(widget, "\"movable\"", "true"),

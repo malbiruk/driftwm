@@ -65,6 +65,7 @@ const FIELDS: &[&str] = &[
     "layer_order",
     "position",
     "size",
+    "snap",
     "widget",
     "decoration",
     "blur",

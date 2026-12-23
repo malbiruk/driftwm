@@ -73,7 +73,7 @@ pattern with `*`, so in practice it matches no window.
 Every rule that matches counts, not only the first. They are read from top to bottom:
 
 - A later rule wins for `decoration`, `opacity`, `blur`, `position`, `size`, `fullscreen`,
-  `focus_on_open`, `output`, `pinned_to_screen`, `widget`, `preserve_aspect_ratio`,
+  `focus_on_open`, `snap`, `output`, `pinned_to_screen`, `widget`, `preserve_aspect_ratio`,
   `border_width`, `border_color`, `border_color_focused`, `corner_radius`, `shadow`,
   `suspend_on_close` and `restore_windows`. `false` turns off what a rule above turned on.
 - The lists of `pass_keys` and `pass_mouse` are added together, and `true` wins over a list.
