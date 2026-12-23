@@ -89,6 +89,7 @@ A ready setup to start from, with a config, scripts and wallpapers, is in [`extr
 - [DriftGlide](https://github.com/wwmaxik/driftglide): a gesture bar, and Circle to Search with Gemini
 - [driftwm-noctalia](https://github.com/youssefvdel/driftwm-noctalia): the Noctalia shell, adapted for driftwm
 - [Just Enough Shell](https://github.com/ORFLEM/just_enough_shell): a small Quickshell desktop shell made for driftwm
+- [mzb](https://github.com/MRAOFeb/menyazaebalibari): a side panel with a live minimap and keyboard navigation by direction or letter
 - [Gallery](https://github.com/malbiruk/driftwm/discussions/143): shaders and setups from the community. Share yours
 
 ## Contributing
