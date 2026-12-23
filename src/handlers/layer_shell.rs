@@ -201,9 +201,8 @@ impl WlrLayerShellHandler for DriftWm {
             self.redraws_needed.insert(output);
         }
 
-        // Drop any chrome cache entries this layer accumulated. No-op for
-        // screen-anchored layers — they never enter these caches — and for
-        // canvas layers whose rules give them no chrome.
+        // Drop the border and shadow that rules gave this layer. One without them
+        // has no entry.
         let surface_id = crate::decorations::DecorationKey::Surface(surface.wl_surface().id());
         self.render.border_cache.remove(&surface_id);
         self.render.shadow_cache.remove(&surface_id);

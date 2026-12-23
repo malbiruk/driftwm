@@ -990,8 +990,9 @@
 # #   position      — [x, y], puts the surface on the canvas: its middle, in canvas pixels, with y up
 # #   layer_order   — order on the same layer. A higher number is above (default: 0)
 # #   opacity       — from 0.0 to 1.0 (default: 1.0)
-# #   blur          — `true` blurs what is behind the surface (default: false). Only on the screen, on the layers
-# #                   Top and Overlay. A program that asks for blur itself still gets it
+# #   blur          — `true` blurs what is behind the surface (default: false). This works only on the screen, on
+# #                   the layers Top and Overlay. There, a program that asks for blur itself gets it also with
+# #                   `false`
 # #   border_width  — in pixels (default: 0)
 # #   border_color  — "#rrggbb" or "#rrggbbaa" (default: `border_color` of `[decorations]`)
 # #   corner_radius — in pixels (default: 0)

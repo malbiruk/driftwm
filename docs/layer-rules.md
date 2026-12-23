@@ -44,7 +44,7 @@ From 0.0 to 1.0 (default: 1.0).
 
 ### `blur`
 
-`true` blurs what is behind the surface (default: false). Only on the screen, on the layers Top and Overlay. A program that asks for blur itself still gets it.
+`true` blurs what is behind the surface (default: false). This works only on the screen, on the layers Top and Overlay. There, a program that asks for blur itself gets it also with `false`.
 
 ### `border_width`
 
@@ -99,7 +99,9 @@ namespace = "waybar"
 position  = [0, -400]       # the second bar
 ```
 
-A third bar opens on the screen, and every rule for `waybar` counts for its look.
+A third bar opens on the screen, and every rule for `waybar` counts for its look. Only open
+surfaces count: when the first bar closes, the second one keeps its place but takes the look of the
+first rule, and the first one opens again at the place of the second.
 
 ## Order of panels
 

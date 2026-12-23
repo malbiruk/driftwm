@@ -192,6 +192,15 @@ fn each_surface_of_a_name_takes_the_next_position_and_the_look_beside_it() {
             "surface {n}"
         );
     }
+    // The third one stays on the screen, where every rule for the name counts.
+    assert_eq!(
+        config.resolve_layer_rules("bar"),
+        AppliedLayerRule {
+            opacity: Some(0.5),
+            border_width: Some(20),
+            ..Default::default()
+        }
+    );
 }
 
 /// What is said of a window rule with `keys` for `app_id` when a panel called

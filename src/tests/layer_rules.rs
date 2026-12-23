@@ -5,11 +5,14 @@
 
 use driftwm::config::BTN_LEFT;
 use smithay::utils::Point;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::KeyboardInteractivity;
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, pointer_to_screen, press, release};
-use super::{Fixture, config, map_top_layer, park_view, warnings_during};
+use super::layer_popup_focus::set_interactivity;
+use super::{Fixture, config, keyboard_focus, map_top_layer, park_view, warnings_during};
 use crate::ipc::state_info;
 use crate::state::ErrorSource;
 
@@ -85,20 +88,26 @@ fn reload(f: &mut Fixture, rules: &str) {
 struct Pair {
     f: Fixture,
     clients: [(&'static str, ClientId); 2],
+    surfaces: Vec<WlSurface>,
 }
 
 impl Pair {
     fn new(rules: &str) -> Self {
         let mut f = Fixture::with_config(config(rules));
         f.add_output(1, (1920, 1080));
+        let mut surfaces = Vec::new();
         let clients = ["older", "newer"].map(|name| {
             let id = f.add_client();
-            map_top_layer(&mut f, id, name, (400, 300), None);
+            surfaces.push(map_top_layer(&mut f, id, name, (400, 300), None));
             (name, id)
         });
         park_view(&mut f, Point::from((-960.0, -540.0)), 1.0);
         pointer_to_screen(&mut f, &FakeDevice::mouse(), Point::from((960.0, 540.0)));
-        Self { f, clients }
+        Self {
+            f,
+            clients,
+            surfaces,
+        }
     }
 
     /// Click where both are. The name of the one that gets it.
@@ -147,6 +156,35 @@ fn a_layer_order_lifts_the_newer_surface_on_the_canvas() {
         .clicked(),
         "newer"
     );
+}
+
+#[test]
+fn a_negative_layer_order_puts_a_surface_below_the_ones_without() {
+    let newer_below = "[[layer_rules]]\nnamespace = \"newer\"\nlayer_order = -1\n";
+    assert_eq!(Pair::new(newer_below).clicked(), "older");
+}
+
+#[test]
+fn surfaces_with_one_layer_order_stay_as_they_opened() {
+    let same = "[[layer_rules]]\nnamespace = \"*\"\nlayer_order = 5\n";
+    assert_eq!(Pair::new(same).clicked(), "newer");
+}
+
+/// Of two that want the keyboard for themselves, the one on top has it.
+#[test]
+fn the_keyboard_goes_to_the_surface_the_layer_order_puts_on_top() {
+    let typed_into = |rules: &str| {
+        let mut pair = Pair::new(rules);
+        for i in 0..2 {
+            let (id, surface) = (pair.clients[i].1, pair.surfaces[i].clone());
+            set_interactivity(&mut pair.f, id, &surface, KeyboardInteractivity::Exclusive);
+        }
+        let holder = keyboard_focus(&mut pair.f).expect("one of them has it");
+        let layer = pair.f.state().find_layer(&holder).unwrap();
+        layer.namespace().to_string()
+    };
+    assert_eq!(typed_into(""), "newer");
+    assert_eq!(typed_into(OLDER_ABOVE), "older");
 }
 
 #[test]

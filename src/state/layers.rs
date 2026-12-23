@@ -206,10 +206,9 @@ impl DriftWm {
     }
 
     /// What the layer rules set for the canvas layer at `idx`. Rules resolve per
-    /// *instance* — the count of same-namespace canvas layers ahead of this one
-    /// in the Vec, the same `existing_count` `new_layer_surface` computed — so
-    /// creation-time, render-time and inventory lookups all land on the same
-    /// positioned rule.
+    /// *instance*, the count of open canvas layers of its namespace ahead of this
+    /// one in the Vec. Once an earlier one closes or a reload changes the rules,
+    /// that can be another positioned rule than the one its place came from.
     pub fn canvas_layer_applied_rule(&self, idx: usize) -> driftwm::config::AppliedLayerRule {
         let cl = &self.canvas_layers[idx];
         let instance_idx = self.canvas_layers[..idx]
