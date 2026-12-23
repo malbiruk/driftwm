@@ -1044,7 +1044,7 @@ printf '[background]\ntype = "none"\n' | fresh; px 300 900
 ```
 
 - **Proof:** 0 0 0.
-- **Checked by:** `test_app_wallpapers.py`. swww, mpvpaper and `transparent_shader` over them: nothing.
+- **Checked by:** `test_app_wallpapers.py`, `wallpaper_canvas.rs` for clicks, taps and gestures on a wallpaper that takes input. swww, mpvpaper and `transparent_shader` over them: nothing.
 
 ## Desktop
 
@@ -1058,7 +1058,7 @@ win a; keys leftmeta m; wins
 ```
 
 - **Proof:** `waybar` in the list, and the maximized window is 1050 high, not 1080.
-- **Checked by:** `layer_map_focus.rs`, `layer_popup_focus.rs`, `layer_hide_focus.rs`, `layer_resize.rs`, `test_layer_shell.py`, `test_launcher_typeahead.py`, `test_app_noctalia.py`, `test_app_wallpapers.py`. mako, swaync, fuzzel and wofi: nothing.
+- **Checked by:** `layer_map_focus.rs`, `layer_popup_focus.rs`, `layer_hide_focus.rs`, `layer_resize.rs`, `layer_bindings.rs` and `layer_gestures.rs` for the bindings over them, `test_layer_shell.py`, `test_launcher_typeahead.py`, `test_app_noctalia.py`, `test_app_wallpapers.py`. mako, swaync, fuzzel and wofi: nothing.
 
 ### Window list and bookmarks in a panel
 
@@ -1146,7 +1146,7 @@ s.sendall(sys.stdin.buffer.read()); print(s.recv(12))"'
 ```
 
 - **Proof:** 0.5, and an answer that starts with `{"Ok":`.
-- **Checked by:** `canvas_state.rs`, `ipc_docs.rs`, `ipc_bindings.rs`, `ipc_cursor.rs`, `ipc_socket.rs`, `lock_state.rs`, `test_state_file.py`, `real_clients.rs`.
+- **Checked by:** `canvas_state.rs`, `state_events.rs`, `state_file_text.rs`, `ipc_docs.rs`, `ipc_bindings.rs`, `ipc_cursor.rs`, `ipc_socket.rs`, `lock_state.rs`, `test_state_file.py`, `real_clients.rs`.
 
 ### Control windows from a script
 
