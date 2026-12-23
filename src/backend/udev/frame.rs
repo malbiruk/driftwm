@@ -945,8 +945,8 @@ fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, key: CrtcKe
     }
 }
 
-/// Wake the loop at ~one refresh period, for the same animations, with the
-/// render gate left open meanwhile.
+/// Wake the loop in ~one refresh period so animations keep ticking. Unlike
+/// [`queue_estimated_vblank_timer`], leaves the render gate open meanwhile.
 fn wake_after_refresh(data: &mut DriftWm, output: &Output) {
     let timer = Timer::from_duration(crate::state::output_refresh_interval(output));
     if let Err(e) = data

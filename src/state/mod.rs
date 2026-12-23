@@ -1391,8 +1391,9 @@ pub struct DriftWm {
     /// lands. Bounds the retry, which would otherwise spin at refresh rate on a
     /// failure a full repaint can't cure.
     pub rejected_flip_retried: HashSet<CrtcKey>,
-    /// One-shot timers armed when queue_frame returned EmptyFrame so the loop
-    /// still wakes at ~refresh rate to advance animations (e.g. xcursor frames).
+    /// One-shot timers that wake the loop at ~refresh rate where no VBlank will,
+    /// to advance animations (e.g. xcursor frames). An armed one holds off the
+    /// output's render; see `gate_left_open` for the empty frame that arms none.
     pub estimated_vblank_timers: HashMap<CrtcKey, RegistrationToken>,
     /// Consecutive render-fence timeouts per CRTC (see [`CrtcKey`]), driving the udev backend's
     /// escalating wait budget. Per-CRTC because one wedged output among several

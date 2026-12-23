@@ -4,9 +4,6 @@
 //! A real fence may fire before a scenario can look, so most of them put in
 //! sockets instead: a [`Fence`] fires when it is told to. `released` is the
 //! highest release point the client's own timeline has reached.
-//!
-//! The renderer scenarios are `#[ignore]`d like the other GL scenarios; each
-//! takes [`gl::lock`] first, here through [`Scene::new`].
 
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
@@ -85,7 +82,7 @@ impl Scene {
         })
     }
 
-    /// What the compositor waits for from here on. None: no fence can be made.
+    /// What the compositor waits for from here on. Empty: no fence can be made.
     fn fences(&mut self, fences: Vec<OwnedFd>) {
         self.f.state().held_buffers.test_fences = Some(fences);
     }
@@ -457,7 +454,6 @@ fn a_fence_that_never_fires_stops_nothing_else() {
     drop(stuck);
 }
 
-/// With the renderer's own fence.
 #[test]
 #[ignore = "needs a DRM render node that can wait on a syncobj, and Mesa surfaceless EGL"]
 fn the_gpus_own_fence_gives_a_buffer_back() {
