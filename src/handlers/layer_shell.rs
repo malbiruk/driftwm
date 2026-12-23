@@ -141,13 +141,10 @@ impl WlrLayerShellHandler for DriftWm {
             // commit, and the commit handler answers it.
             let desktop_surface = desktop::LayerSurface::new(surface, namespace.clone());
 
-            // Output::enter (vs raw wl_surface.enter) tells the client the
-            // output's scale/transform and records the surface in enter
-            // tracking, so leave_all on output teardown covers canvas layers.
             // Skip a placeholder output: its wl_output global is dead, so
             // entering it would reference a NULL proxy.
             if !self.disconnected_outputs.contains(&resolved_output.name()) {
-                resolved_output.enter(desktop_surface.wl_surface());
+                crate::state::enter_canvas_layer(&desktop_surface, &resolved_output);
             }
 
             self.canvas_layers.push(CanvasLayer {

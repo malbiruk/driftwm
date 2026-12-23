@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use smithay::desktop::space::SpaceElement;
-use smithay::desktop::utils::{bbox_from_surface_tree, output_update, with_surfaces_surface_tree};
+use smithay::desktop::utils::{bbox_from_surface_tree, with_surfaces_surface_tree};
 use smithay::desktop::{LayerSurface, PopupKind, PopupManager, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
@@ -187,7 +187,7 @@ impl DriftWm {
             entered.retain(|output| {
                 let keep = desired.iter().any(|(c, ..)| c.output == *output);
                 if !keep {
-                    SpaceElement::output_leave(window, output);
+                    output_leave(window, output);
                 }
                 keep
             });
@@ -591,6 +591,16 @@ fn tell_scale(states: &SurfaceData, scale: f64) {
     });
 }
 
+#[allow(clippy::disallowed_methods)] // this file is the one place that may
+fn output_update(output: &Output, overlap: Option<Rectangle<i32, Logical>>, root: &WlSurface) {
+    smithay::desktop::utils::output_update(output, overlap, root);
+}
+
+#[allow(clippy::disallowed_methods)] // this file is the one place that may
+fn output_leave(window: &Window, output: &Output) {
+    SpaceElement::output_leave(window, output);
+}
+
 /// `output_update` for the surface tree of `root` and for each of its popups,
 /// with `overlap` measured from `root`'s origin; `None` leaves them all.
 /// `geometry_loc` is where the popups are placed from, in `root`'s frame: a
@@ -608,6 +618,16 @@ fn tree_output_update(
         let overlap = overlap.map(|o| Rectangle::new(o.loc - origin, o.size));
         output_update(output, overlap, popup.wl_surface());
     }
+}
+
+/// Enter `output` for a canvas layer that has no position yet.
+///
+/// `Output::enter` (vs raw `wl_surface.enter`) tells the client the output's
+/// scale/transform and records the surface in enter tracking, so `leave_all` on
+/// output teardown covers canvas layers.
+#[allow(clippy::disallowed_methods)] // this file is the one place that may
+pub(crate) fn enter_canvas_layer(layer: &LayerSurface, output: &Output) {
+    output.enter(layer.wl_surface());
 }
 
 /// Leave every output for a canvas layer's surface tree and popups, for a role
@@ -654,7 +674,7 @@ pub(crate) fn send_output_leaves(window: &Window) {
     };
     let outputs: Vec<Output> = tracker.0.borrow_mut().drain().collect();
     for output in outputs {
-        SpaceElement::output_leave(window, &output);
+        output_leave(window, &output);
     }
 }
 
