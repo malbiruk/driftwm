@@ -1,4 +1,4 @@
-//! What the set-up pages say about the repo, against the repo.
+//! What the set-up pages and the feature map say about the repo, against the repo.
 //!
 //! Not checked: the TIFF claims of the pages, the packages of the Fedora and Arch
 //! lines, and the names of the fall-back terminals and launchers, which live in the
@@ -504,6 +504,43 @@ fn files_below(path: &str) -> Vec<String> {
             ))
         })
         .collect()
+}
+
+/// A name such as `udev/frame.rs` gives the end of a path in `src/` or `tests/`.
+#[test]
+fn the_tests_the_feature_map_names_exist() {
+    let map = read(&repo().join("dev/docs/feature-map.md"));
+    let test = Regex::new(r"`([^`\s]+\.(?:rs|py))`").unwrap();
+    let rust = [files_below("src"), files_below("tests")].concat();
+    let mut entry = "";
+    let mut found = 0;
+    let mut missing = Vec::new();
+    for line in map.lines() {
+        entry = line.strip_prefix("### ").unwrap_or(entry);
+        if !line.starts_with("- **Checked by:**") {
+            continue;
+        }
+        for caught in test.captures_iter(line) {
+            found += 1;
+            let name = &caught[1];
+            let exists = if name.ends_with(".py") {
+                repo().join("dev/rig/scenarios").join(name).is_file()
+            } else {
+                rust.iter().any(|file| Path::new(file).ends_with(name))
+            };
+            if !exists {
+                missing.push(format!(
+                    "\"{entry}\" in dev/docs/feature-map.md is checked by `{name}`, \
+                     which is gone: name the test that checks it now"
+                ));
+            }
+        }
+    }
+    assert!(
+        found >= 200,
+        "found {found} test files, expected 200 or more"
+    );
+    assert!(missing.is_empty(), "\n{}", missing.join("\n"));
 }
 
 /// What an install line of the `Makefile` puts at its destination.

@@ -167,7 +167,8 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   `spawn` and `exec` keys against the table of `install.md`, and the image formats
   against the `image` crate. A name that is none of these needs an entry with its
   reason in the list at the top of its test. The Fedora and Arch lines and the TIFF
-  claims are not checked.
+  claims are not checked. The same file requires every test file that a
+  **Checked by** line of [feature-map.md](feature-map.md) names to exist.
 - **Paths and fall-back order** — `src/tests/docs_paths.rs` gives the pure variants
   (`config_path_in`, `default_session_path_in`, `socket_path_in`,
   `state_file_dir_for`) the strings the pages write (`~`, `$XDG_RUNTIME_DIR`, ...)
