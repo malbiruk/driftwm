@@ -20,6 +20,7 @@ mod headless;
 mod input_backend;
 mod real;
 mod server;
+mod syncobj;
 
 mod adaptive_pan;
 mod auto_navigate_click;
