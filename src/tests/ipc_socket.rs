@@ -5,9 +5,13 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 
 use super::Fixture;
 use super::real::TempDir;
@@ -207,11 +211,25 @@ impl Client {
         }
     }
 
+    fn lines(&self) -> usize {
+        self.got.iter().filter(|&&b| b == b'\n').count()
+    }
+
+    fn wait_for_lines(&mut self, f: &mut Fixture, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.lines() < count {
+            let come = self.lines();
+            assert!(Instant::now() < deadline, "only {come} of {count} lines");
+            assert!(self.read(65536), "closed after {come} of {count} lines");
+            f.pump(1);
+        }
+    }
+
     fn read_all_in_order(&mut self, f: &mut Fixture) {
         let expected = 2 * PAIRS as usize;
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut open = true;
-        while self.got.iter().filter(|&&b| b == b'\n').count() < expected {
+        while self.lines() < expected {
             let bytes = self.got.len();
             assert!(open, "closed after {bytes} bytes of the replies");
             assert!(Instant::now() < deadline, "stuck after {bytes} bytes");
@@ -244,6 +262,62 @@ fn slot_is_free(f: &mut Fixture, ipc: &Path) -> bool {
         }
     }
     false
+}
+
+/// Fails if the connection holding the only slot is never closed.
+fn wait_for_free_slot(f: &mut Fixture, ipc: &Path) {
+    let start = Instant::now();
+    while !slot_is_free(f, ipc) {
+        assert!(
+            start.elapsed() < WRITE_TIMEOUT * 5,
+            "the slot is still taken"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Turn the loop until a reply that waits already, and doesn't move meanwhile,
+/// has had its time.
+fn pump_past_the_time_limit(f: &mut Fixture) {
+    let start = Instant::now();
+    while start.elapsed() < WRITE_TIMEOUT {
+        f.pump(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    f.pump(1);
+}
+
+/// How much of one long write a socket takes with nobody reading.
+fn socket_capacity() -> usize {
+    let (mut stream, _peer) = UnixStream::pair().unwrap();
+    stream.set_nonblocking(true).unwrap();
+    stream.write(&vec![0; 16 << 20]).unwrap()
+}
+
+/// Whether the compositor's loop would go round at once instead of waiting for
+/// something to happen.
+fn loop_is_busy(f: &Fixture) -> bool {
+    let fd = f
+        .state
+        .server
+        .event_loop
+        .as_fd()
+        .try_clone_to_owned()
+        .unwrap();
+    let mut outer: EventLoop<bool> = EventLoop::try_new().unwrap();
+    outer
+        .handle()
+        .insert_source(
+            Generic::new(fd, Interest::READ, Mode::Level),
+            |_, _, busy| {
+                *busy = true;
+                Ok(PostAction::Continue)
+            },
+        )
+        .unwrap();
+    let mut busy = false;
+    outer.dispatch(Duration::ZERO, &mut busy).unwrap();
+    busy
 }
 
 #[test]
@@ -307,12 +381,7 @@ fn a_client_that_reads_one_reply_slowly_is_kept_past_the_time_limit() {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !client.got.ends_with(b"\n") {
-        assert!(Instant::now() < deadline, "the rest doesn't come");
-        assert!(client.read(65536), "closed before the end of the reply");
-        f.pump(1);
-    }
+    client.wait_for_lines(&mut f, 1);
     let reply: Reply = serde_json::from_slice(&client.got).expect("a whole reply line");
     assert_eq!(reply, Ok(Response::Layout(long)));
 }
@@ -327,16 +396,73 @@ fn a_client_that_reads_nothing_is_closed_after_the_time_limit_and_its_slot_is_fr
 
     let start = Instant::now();
     unread.ask(&mut f);
-    while !slot_is_free(&mut f, &ipc) {
-        assert!(
-            start.elapsed() < WRITE_TIMEOUT * 5,
-            "the slot is still taken"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_free_slot(&mut f, &ipc);
 
     let held = start.elapsed();
     assert!(held >= WRITE_TIMEOUT, "closed after only {held:?}");
+}
+
+#[test]
+fn a_client_that_stops_reading_a_second_time_is_closed_too() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc_with_cap(temp.path(), 1);
+    f.state().active_layout = "x".repeat(1_000_000);
+    let mut client = Client::new(&ipc);
+    client.stream.write_all(&request_line()).unwrap();
+    f.pump(2);
+    client.wait_for_lines(&mut f, 1);
+    pump_past_the_time_limit(&mut f);
+
+    client.stream.write_all(&request_line()).unwrap();
+    f.pump(1);
+    assert!(!slot_is_free(&mut f, &ipc), "precondition: still connected");
+
+    wait_for_free_slot(&mut f, &ipc);
+}
+
+/// The time limit runs out while the client has read enough for the rest of the
+/// reply to fit, but not enough for the socket to be polled as writable.
+#[test]
+fn a_request_behind_a_reply_that_is_finished_at_the_time_limit_is_answered() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    let capacity = socket_capacity();
+    f.state().active_layout = "x".repeat(capacity + 10_000);
+    let mut client = Client::new(&ipc);
+    let both = [request_line(), line(&Request::Layout { short: true })].concat();
+    client.stream.write_all(&both).unwrap();
+    f.pump(2);
+    client.read(capacity / 2);
+    pump_past_the_time_limit(&mut f);
+    client.read(2 * capacity);
+    assert_eq!(client.lines(), 1, "precondition: the first reply is out");
+
+    client.wait_for_lines(&mut f, 2);
+}
+
+#[test]
+fn a_connection_at_rest_lets_the_loop_sleep() {
+    let temp = TempDir::new();
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let ipc = f.start_ipc(temp.path());
+    f.state().active_layout = "x".repeat(1_000_000);
+    let mut client = Client::new(&ipc);
+    f.pump(2);
+    assert!(!loop_is_busy(&f), "a connection that has asked nothing");
+
+    client.stream.write_all(&request_line()).unwrap();
+    assert!(loop_is_busy(&f), "precondition: a request wakes the loop");
+    f.pump(1);
+    assert!(!loop_is_busy(&f), "a reply that waits for its reader");
+
+    client.wait_for_lines(&mut f, 1);
+    f.pump(2);
+    assert!(!loop_is_busy(&f), "a reply that is out");
 }
 
 #[test]

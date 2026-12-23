@@ -26,8 +26,8 @@ use super::{
     Fixture, MAX_TICKS, TICK, adopt_last_configure, map_top_layer, map_window, park_view,
     tick_until_settled, window_by_app_id,
 };
-use crate::ipc::dispatch;
 use crate::ipc::protocol::{Request, Response};
+use crate::ipc::{WRITE_TIMEOUT, dispatch};
 use driftwm::config::Action;
 
 const BAR_ANCHOR: Anchor = Anchor::Top.union(Anchor::Left).union(Anchor::Right);
@@ -605,6 +605,21 @@ fn an_event_queued_behind_a_reply_arrives_with_no_further_frame() {
 
     assert!(lines[0]["Ok"].get("State").is_some());
     assert_eq!(lines[1]["State"]["camera"], moved);
+}
+
+#[test]
+fn a_request_on_a_socket_that_has_been_full_for_long_gets_its_own_time() {
+    let mut rig = Rig::new();
+    let mut subscriber = rig.subscribe_with_huge_state();
+    rig.pass();
+    std::thread::sleep(WRITE_TIMEOUT);
+
+    subscriber.send(&Request::Layout { short: false });
+    rig.f.pump(3);
+
+    let lines = subscriber.wait_for_lines(&mut rig.f, 2);
+    assert!(lines[0].get("State").is_some());
+    assert!(lines[1]["Ok"].get("Layout").is_some());
 }
 
 #[test]

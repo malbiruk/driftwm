@@ -41,7 +41,7 @@ pub(crate) const MAX_COMMAND_SIZE: usize = 1 << 20;
 /// away, which also takes it off the level-triggered listener.
 pub(crate) const MAX_CONNECTIONS: usize = 1024;
 
-/// Close a connection once its client has taken nothing of a waiting reply for
+/// Close a connection once its socket has taken nothing of a waiting reply for
 /// this long. It starts once the reply is ready, so a slow command (a large
 /// screenshot) doesn't eat into it.
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -1626,6 +1626,9 @@ impl Outbox {
                 Err(e) => return Err(e),
             }
         }
+        // As with a long command in `serve_connection`: a long reply leaves its
+        // capacity behind.
+        self.writing.shrink_to(4096);
         Ok(())
     }
 
@@ -1702,7 +1705,28 @@ fn camera_center(state: &DriftWm) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::layout_code;
+    use super::{Outbox, layout_code};
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    use std::rc::Rc;
+
+    #[test]
+    fn an_outbox_gives_back_the_memory_of_a_long_reply_once_it_is_sent() {
+        let (server, mut client) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let mut outbox = Outbox::new(Rc::new(server));
+        let mut buf = vec![0u8; 1_000_000];
+        outbox.send_reply(&buf).unwrap();
+        assert!(!outbox.writing.is_empty(), "precondition: it waits");
+
+        while !outbox.writing.is_empty() {
+            assert!(client.read(&mut buf).unwrap() > 0);
+            outbox.write_out().unwrap();
+        }
+
+        let kept = outbox.writing.capacity();
+        assert!(kept <= 4096, "{kept} bytes kept");
+    }
 
     #[test]
     fn layout_code_indexes_the_list() {
