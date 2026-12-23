@@ -736,6 +736,15 @@ inp goto 500 500 , goto 0 0; view; inp move 1 1; view; inp goto 500 500 , goto 0
 - **Checked by:** `gpu_select.rs` for the choice, `test_app_wallpapers.py` for a named card. A picture copied from one card to a monitor on the other: nothing.
 - **To check:** a laptop whose HDMI port hangs on the second card, and [multi-gpu.md](multi-gpu.md).
 
+### Explicit sync on NVIDIA
+
+With NVIDIA's driver on the primary card, an app tells driftwm when the graphics card
+has finished a picture, over the protocol `linux-drm-syncobj-v1`, and driftwm shows the
+picture only then. Other drivers don't get the protocol.
+
+- **Checked by:** `udev/init.rs` for which driver gets it. `configure_sequences.rs` and `session_lock.rs` for a picture that is thrown away, only on a machine with a graphics card. The wait, and a real app: nothing.
+- **To check:** only NVIDIA hardware can show it. There, `wayland-info` lists `wp_linux_drm_syncobj_manager_v1`. With any other driver it does not, and the line `Explicit sync not offered` in driftwm's log says why.
+
 ### Outline and pointer of the other monitors
 
 Lines where another monitor looks, and its pointer

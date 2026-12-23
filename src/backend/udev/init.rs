@@ -19,7 +19,7 @@ use smithay::{
             Dispatcher, EventLoop,
             channel::{Event as ChannelEvent, channel},
         },
-        drm::control::connector,
+        drm::{Device as _, control::connector},
         input::Libinput,
     },
     wayland::dmabuf::DmabufFeedbackBuilder,
@@ -41,6 +41,28 @@ use super::gpu::{
 };
 use super::input::{LibinputBatches, take_startup_devices, track_libinput_device};
 use super::{DeviceData, SurfaceData, UdevDevice, UdevRenderer, apply_gamma};
+
+const NVIDIA_DRIVER: &str = "nvidia-drm";
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExplicitSync {
+    Offered,
+    OtherDriver,
+    NoEventfd,
+}
+
+/// smithay signals a release point when the buffer is dropped, which can be before
+/// the GPU has read it. Other drivers' implicit fences cover that today, and Mesa's
+/// Vulkan stops using them once the protocol is offered.
+fn explicit_sync(driver: &str, syncobj_eventfd: bool) -> ExplicitSync {
+    if driver != NVIDIA_DRIVER {
+        ExplicitSync::OtherDriver
+    } else if !syncobj_eventfd {
+        ExplicitSync::NoEventfd
+    } else {
+        ExplicitSync::Offered
+    }
+}
 
 pub fn init_udev(
     event_loop: &mut EventLoop<'static, DriftWm>,
@@ -235,11 +257,23 @@ pub fn init_udev(
         .create_global_with_default_feedback::<DriftWm>(&data.display_handle, &default_feedback);
     data.dmabuf_global = Some(dmabuf_global);
     // Explicit sync: see the readiness blocker in `new_surface`.
-    if supports_syncobj_eventfd(&opened[0].drm_fd) {
-        tracing::info!("Explicit sync (linux-drm-syncobj-v1) enabled");
-        let syncobj =
-            DrmSyncobjState::new::<DriftWm>(&data.display_handle, opened[0].drm_fd.clone());
-        data.syncobj_state = Some(syncobj);
+    let driver = opened[0].drm_fd.get_driver().map_or_else(
+        |err| format!("unknown ({err})"),
+        |driver| driver.name().to_string_lossy().into_owned(),
+    );
+    match explicit_sync(&driver, supports_syncobj_eventfd(&opened[0].drm_fd)) {
+        ExplicitSync::Offered => {
+            tracing::info!("Explicit sync (linux-drm-syncobj-v1) offered");
+            let syncobj =
+                DrmSyncobjState::new::<DriftWm>(&data.display_handle, opened[0].drm_fd.clone());
+            data.syncobj_state = Some(syncobj);
+        }
+        ExplicitSync::OtherDriver => tracing::info!(
+            "Explicit sync not offered: the primary GPU's driver is {driver}, not {NVIDIA_DRIVER}"
+        ),
+        ExplicitSync::NoEventfd => tracing::info!(
+            "Explicit sync not offered: the kernel can't wait on a syncobj through an eventfd"
+        ),
     }
 
     // Compile the chrome and blur shaders on the primary renderer before any
@@ -568,4 +602,18 @@ pub fn init_udev(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_sync_needs_nvidias_driver_and_a_kernel_that_can_wait() {
+        assert_eq!(explicit_sync("nvidia-drm", true), ExplicitSync::Offered);
+        assert_eq!(explicit_sync("nvidia-drm", false), ExplicitSync::NoEventfd);
+        for driver in ["amdgpu", "i915", "xe", "nouveau", "virtio_gpu"] {
+            assert_eq!(explicit_sync(driver, true), ExplicitSync::OtherDriver);
+        }
+    }
 }

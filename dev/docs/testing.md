@@ -259,7 +259,9 @@ fixture a real GLES renderer on Mesa's surfaceless EGL platform
 (`src/tests/gl.rs`) and assert on what it draws, self-skipping where there is
 no EGL/GLES; and the explicit-sync scenarios give the fixture the syncobj
 global on a real DRM render node (`src/tests/syncobj.rs`), self-skipping where
-no render node can wait on a syncobj, which includes CI. A fifth ignored test, `pull_cost_bench`, only prints timings. smithay keeps
+no render node can wait on a syncobj, which includes CI. Any driver will do there,
+though a session offers the global only on NVIDIA's. A fifth ignored test,
+`pull_cost_bench`, only prints timings. smithay keeps
 surfaceless displays in a process-global set and terminates one when its last
 handle drops, so those scenarios take `gl::lock()` as their first statement and
 run one at a time whatever the harness's thread count — a new GL scenario must
