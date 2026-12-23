@@ -1541,7 +1541,8 @@ fn is_identifier(text: &str) -> bool {
     IDENTIFIER.is_match(text)
 }
 
-const WIDGET_ON_CANVAS: &str = "[[layer_rules]]\nnamespace = \"widget\"\nposition = [0, 0]\n";
+const WIDGET_AND_PIN: &str = "[[layer_rules]]\nnamespace = \"widget\"\nposition = [0, 0]\n\
+    [[window_rules]]\napp_id = \"pinned\"\npinned_to_screen = \"top\"\n";
 
 /// A line for each branch of the state-file writer that a state can lack.
 const STATE_FILE_BRANCHES: &[&str] = &[
@@ -1558,7 +1559,7 @@ const STATE_FILE_BRANCHES: &[&str] = &[
 /// canvas, and a view `home-toggle` goes back to. An output's name in a key is
 /// `<name>`, as the page writes it.
 fn state_file_with_every_key() -> Vec<(String, String)> {
-    let mut f = Fixture::with_config(config(WIDGET_ON_CANVAS));
+    let mut f = Fixture::with_config(config(WIDGET_AND_PIN));
     let first = f.add_output(1, (1920, 1080));
     let second = f.add_output(2, (1280, 720));
     let id = f.add_client();
@@ -1569,14 +1570,8 @@ fn state_file_with_every_key() -> Vec<(String, String)> {
 
     map_window(&mut f, id, "pinned", (300, 200));
     let pinned = window_by_app_id(&mut f, "pinned").unwrap();
-    let pinned_id = f.state().stage.id_of(&pinned).unwrap().0;
-    let pin = Request::Pin {
-        window: Some(WindowSelector::Id(pinned_id)),
-        value: Some(true),
-    };
-    assert_eq!(
-        dispatch(pin, f.state()),
-        Ok(Response::Pin(true)),
+    assert!(
+        f.state().is_pinned(&pinned),
         "test setup bug: the window pins"
     );
 

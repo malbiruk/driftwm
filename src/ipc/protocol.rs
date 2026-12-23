@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use driftwm::canvas::PinEdge;
 use serde::{Deserialize, Serialize};
 
 /// Selects a window: by stable id (JSON number) or case-insensitive `app_id`
@@ -428,9 +429,9 @@ pub struct OutputFullscreen {
     pub pid: Option<u32>,
 }
 
-/// A screen-pinned window in the IPC `state` reply. `position` is the visible
-/// frame's center in rule coordinates (output-center origin, Y-up) — the numbers
-/// a `pinned_to_screen` rule's `position` takes; `size` is that frame, in
+/// A screen-pinned window in the IPC `state` reply. `position` is what a rule's
+/// `position` takes for the visible frame: from `edge` inwards, or without one
+/// the frame's center (output-center origin, Y-up). `size` is that frame, in
 /// pixels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutputPinned {
@@ -438,6 +439,9 @@ pub struct OutputPinned {
     pub output: String,
     pub app_id: String,
     pub title: String,
+    /// What a rule's `pinned_to_screen` takes. Absent for `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<PinEdge>,
     pub position: [i32; 2],
     pub size: [i32; 2],
     /// As [`WindowInfo::pid`].
@@ -755,6 +759,7 @@ mod tests {
                 output: "HDMI-A-1".into(),
                 app_id: "pavucontrol".into(),
                 title: "Volume".into(),
+                edge: Some(PinEdge::BottomRight),
                 position: [20, 40],
                 size: [320, 240],
                 pid: Some(4444),

@@ -860,9 +860,10 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         } else {
             format!("  \"{}\"", p.title)
         };
+        let edge = p.edge.map(|edge| format!("{edge} ")).unwrap_or_default();
         writeln!(
             out,
-            "  {} #{} {} [{}, {}] {}x{}{}",
+            "  {} #{} {} {edge}[{}, {}] {}x{}{}",
             p.output, p.id, p.app_id, p.position[0], p.position[1], p.size[0], p.size[1], title
         )?;
     }
@@ -892,6 +893,8 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use driftwm::canvas::PinEdge;
+
     use super::super::protocol::{
         BindingInfo, BindingsInfo, CanvasInfo, CanvasLayerInfo, CanvasMode, CanvasPoint,
         OutputFullscreen, OutputInfo, OutputPinned, RelaunchCommandInfo, Request, Response,
@@ -1429,15 +1432,28 @@ mod tests {
                 title: "video".into(),
                 pid: None,
             }],
-            pinned: vec![OutputPinned {
-                id: 3,
-                output: "HDMI-A-1".into(),
-                app_id: "pavucontrol".into(),
-                title: String::new(),
-                position: [20, 40],
-                size: [320, 240],
-                pid: None,
-            }],
+            pinned: vec![
+                OutputPinned {
+                    id: 3,
+                    output: "HDMI-A-1".into(),
+                    app_id: "pavucontrol".into(),
+                    title: String::new(),
+                    edge: None,
+                    position: [20, 40],
+                    size: [320, 240],
+                    pid: None,
+                },
+                OutputPinned {
+                    id: 5,
+                    output: "HDMI-A-1".into(),
+                    app_id: "mpv".into(),
+                    title: "clip".into(),
+                    edge: Some(PinEdge::BottomRight),
+                    position: [20, 40],
+                    size: [570, 320],
+                    pid: None,
+                },
+            ],
             layers: vec!["waybar".into()],
             canvas_layers: vec![CanvasLayerInfo {
                 app_id: "drift-clock".into(),
@@ -1477,8 +1493,9 @@ mod tests {
              #4 mpv [10, -20] 640x480\n\
              fullscreen 1\n  \
              DP-1 #2 mpv  \"video\"\n\
-             pinned 1\n  \
-             HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n\
+             pinned 2\n  \
+             HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n  \
+             HDMI-A-1 #5 mpv bottom-right [20, 40] 570x320  \"clip\"\n\
              layers 1\n    \
              waybar\n\
              canvas-layers 1\n    \

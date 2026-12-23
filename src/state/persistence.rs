@@ -31,6 +31,7 @@ use smithay::wayland::seat::WaylandFocus;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use driftwm::canvas::PinEdge;
 use driftwm::window_ext::WindowExt;
 
 use crate::ipc::protocol::{
@@ -102,14 +103,15 @@ impl<'a> From<&'a OutputFullscreen> for FullscreenInfo<'a> {
 }
 
 /// A screen-pinned window in the state file's per-output section, as
-/// [`FullscreenInfo`] is. `position` is the visual frame's center in rule
-/// coordinates (output-center origin, Y-up) — the numbers a `pinned_to_screen`
-/// rule's `position` takes; `size` is that frame, in pixels.
+/// [`FullscreenInfo`] is. `edge` and `position` are what a rule's
+/// `pinned_to_screen` and `position` take, `size` is the visual frame in pixels.
 #[derive(Serialize)]
 struct PinnedInfo<'a> {
     id: u64,
     app_id: &'a str,
     title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edge: Option<PinEdge>,
     position: [i32; 2],
     size: [i32; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +125,7 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             output: _,
             app_id,
             title,
+            edge,
             position,
             size,
             pid,
@@ -131,6 +134,7 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             id: *id,
             app_id,
             title,
+            edge: *edge,
             position: *position,
             size: *size,
             pid: *pid,
@@ -363,6 +367,7 @@ impl DriftWm {
                 output: p.output.clone(),
                 app_id,
                 title,
+                edge: p.edge.map(|held| held.edge),
                 position: [rx, ry],
                 size: [size.w, size.h],
                 pid: self.client_pid(&surface),
@@ -373,10 +378,10 @@ impl DriftWm {
         (fullscreen, pinned)
     }
 
-    /// A pin's rule coordinates (visual-frame center, output-center origin,
-    /// Y-up) — the numbers a `pinned_to_screen` rule's `position` takes. `None`
-    /// when the pin's output is disconnected: it can't be expressed relative to a
-    /// monitor that's gone (and pins get reassigned off dead outputs anyway).
+    /// A pin's rule coordinates — the numbers a rule's `position` takes for the
+    /// visual frame beside the same `pinned_to_screen`. `None` when the pin's
+    /// output is disconnected: it can't be expressed relative to a monitor
+    /// that's gone (and pins get reassigned off dead outputs anyway).
     fn pinned_rule_coords(
         &self,
         pin: &driftwm::stage::PinnedSite,
@@ -389,7 +394,7 @@ impl DriftWm {
             chrome.frame_loc(pin.screen_pos),
             chrome.frame_size(size),
             out_size,
-            None,
+            pin.edge.map(|held| held.edge),
         ))
     }
 

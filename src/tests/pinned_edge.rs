@@ -3,8 +3,11 @@
 //! the distance. `verify_stage_invariants` checks after every dispatch that the
 //! pin is where its distance says, so an event that is missed also fails there.
 
+use std::time::{Duration, Instant};
+
 use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 use driftwm::protocols::output_management::{OutputManagementHandler, RequestedHeadConfig};
+use serde_json::{Value, json};
 use smithay::desktop::Window;
 use smithay::output::{Mode, Output};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationWireMode;
@@ -17,6 +20,7 @@ use super::input_backend::{
     FakeDevice, KEY_LEFTALT, KEY_LEFTSHIFT, key_press, key_release, pointer_to_screen, press,
     release,
 };
+use super::real::TempDir;
 use super::resize_ipc::client_resizes_itself;
 use super::{
     Fixture, ack_with_size, adopt_last_configure, config, map_window, to_canvas, window_by_app_id,
@@ -612,4 +616,59 @@ fn growth_far_from_its_corner_stops_at_the_monitor_and_is_undone() {
     assert_eq!((grown.left, grown.top), (0, 0));
     p.app_takes((400, 300));
     assert_eq!(p.gaps(), dragged);
+}
+
+fn reported(p: &mut Pinned) -> Value {
+    let reply = serde_json::to_value(dispatch(Request::State, p.f.state())).unwrap();
+    reply["Ok"]["State"]["pinned"][0].clone()
+}
+
+#[test]
+fn what_the_state_says_of_a_pin_opens_a_window_at_the_same_place() {
+    let framed = "decoration = \"server\"\nborder_width = 4";
+    let opened = pinned(&format!("{CORNER}\n{framed}"), (400, 300));
+    // Limited to the monitor, so its place is not the distance it holds.
+    let mut limited = pinned(&format!("{CORNER}\n{framed}"), (400, 300));
+    limited.drag((200.0, 150.0), (-1450.0, -650.0));
+    limited.app_takes((800, 600));
+
+    for (mut p, position) in [(opened, [20, 40]), (limited, [1112, 447])] {
+        let pin = reported(&mut p);
+        assert_eq!(pin["edge"], "bottom-right");
+        assert_eq!(pin["position"], json!(position));
+
+        let keys = format!(
+            "pinned_to_screen = {}\nposition = {}\nsize = {}\n{framed}",
+            pin["edge"], pin["position"], pin["size"]
+        );
+        let size = p.window.geometry().size;
+        let mut pasted = pinned(&keys, (size.w as u16, size.h as u16));
+        assert_eq!(pasted.content_loc(), p.content_loc(), "{keys}");
+        assert_eq!(reported(&mut pasted)["size"], pin["size"]);
+    }
+}
+
+#[test]
+fn the_state_file_has_the_edge_of_a_pin() {
+    let mut p = pinned(CORNER, (400, 300));
+    let dir = TempDir::new();
+    p.f.state().state_file.dir = Some(dir.path().to_path_buf());
+    p.f.state().state_file.last_write = Instant::now() - Duration::from_secs(1);
+    p.f.state().write_state_file_if_dirty();
+    let text = std::fs::read_to_string(dir.path().join("state")).unwrap();
+    assert!(
+        text.contains(r#""edge":"bottom-right","position":[20,40],"size":[400,300]"#),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_state_names_no_edge_for_a_pin_without_one() {
+    let mut p = pinned("pinned_to_screen = true", (400, 300));
+    let pin = reported(&mut p);
+    let keys: Vec<&str> = pin.as_object().unwrap().keys().map(|k| &**k).collect();
+    assert_eq!(
+        keys,
+        ["app_id", "id", "output", "pid", "position", "size", "title"]
+    );
 }

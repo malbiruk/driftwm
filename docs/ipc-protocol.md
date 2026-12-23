@@ -136,7 +136,7 @@ in `windows` has it, and the `Focus` request tells which one does.
 | `canvas` | the [canvas size](canvas.md#size): `mode` is `"Infinite"`, `"Fixed"` or `"Windows"`, and the last two have the middle as `position` and the `size`. If it is missing, `"Infinite"` |
 | `layout`, `layout_short` | keyboard layout, such as "English (US)" and "us" |
 | `caps_lock`, `num_lock` | true when on |
-| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title` and `pid`. A pinned one also has `position`, from the middle of the monitor, and `size`, as a [window rule](rules-placement.md#pinning-to-the-screen) takes them |
+| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title` and `pid`. A pinned one also has `position` and `size`, as a [window rule](rules-placement.md#pinning-to-the-screen) takes them. `position` counts from `edge`, the part of the monitor it is pinned to: `"top-left"`, `"top"`, `"top-right"`, `"left"`, `"right"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. If it is missing, from the middle |
 | `layers` | namespaces of panels and other layer surfaces on the screen |
 | `canvas_layers` | layer surfaces on the canvas, with their namespace as `app_id`, `position` and `size` |
 | `outputs` | for each monitor `name`, `camera`, `zoom`, `size` in pixels after the scale, `active` for the one with the pointer, and `active_bookmark` |
@@ -178,11 +178,11 @@ doesn't write it.
 | `canvas_layers` | JSON list of the layer surfaces on the canvas, as in the state |
 | `outputs.<name>.camera_x`, `.camera_y`, `.zoom` | view of that monitor, rounded |
 | `outputs.<name>.fullscreen` | JSON with `id`, `app_id`, `title`, `pid` |
-| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `position`, `size`, `pid` |
+| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `edge`, `position`, `size`, `pid`, as in the state |
 
-Positions are the middle, with y up. A key without a value is left out, so without windows there is
-no line `windows=`. Always there are `x`, `y`, `zoom`, the layout, the locks and the view of each
-monitor. The canvas size is only in the state, not in the file.
+Positions are the middle, with y up, except beside `edge`. A key without a value is left out, so
+without windows there is no line `windows=`. Always there are `x`, `y`, `zoom`, the layout, the
+locks and the view of each monitor. The canvas size is only in the state, not in the file.
 
 A new title alone doesn't write the file. For titles, use `subscribe`.
 
