@@ -122,6 +122,8 @@ impl WlrLayerShellHandler for DriftWm {
             return;
         };
 
+        self.note_layer_namespace(&namespace);
+
         // The Nth canvas layer of a namespace takes the Nth position the layer
         // rules have for it.
         let existing_count = self

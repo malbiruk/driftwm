@@ -360,6 +360,7 @@ impl DriftWm {
         } else {
             self.clear_error(ErrorSource::Config);
         }
+        self.recheck_panel_rules();
         self.mark_all_dirty();
         tracing::info!("Config reloaded");
     }

@@ -1419,6 +1419,29 @@ fn a_layer_gets_its_border_and_shadow_only_once_it_has_a_buffer() {
     );
 }
 
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_reload_draws_a_new_border_around_an_open_panel() {
+    let _gl = gl::lock();
+    let bare = "[background]\ntype = \"none\"\n";
+    let Some(mut scene) = Scene::new(bare, OUTPUT_LOGICAL, 1.0, |_| {}) else {
+        return;
+    };
+    let id = scene.f.add_client();
+    super::map_top_layer(&mut scene.f, id, "bar", (300, 40), None);
+    let border = |p: &Rgba<u8>| is_solid(p, LAYER_BORDER_RGB);
+    assert_eq!(count(&scene.frame(), border), 0);
+
+    let state = scene.f.state();
+    state.reload_config_from_contents(&format!(
+        "{bare}[[layer_rules]]\nnamespace = \"bar\"\nborder_width = 3\n\
+         border_color = \"#33cc66\"\n"
+    ));
+    // Only a real backend drains these.
+    state.pending_mode_changes.clear();
+    assert!(count(&scene.frame(), border) > 0);
+}
+
 /// A canvas layer is placed like a window: its border takes the device-px
 /// offset its content takes, or one side shows the background between them.
 #[test]

@@ -140,7 +140,17 @@ the surface opens.
 ## When a rule doesn't work
 
 A [window rule](window-rules.md) doesn't count for a panel, even if its `app_id` is the namespace.
-The rule has to be in `[[layer_rules]]`.
+The rule has to be in `[[layer_rules]]`. When a panel opens and a window rule sets a look or a
+`position` for its name, a message at the bottom of the screen says so.
 
-`driftwm --check-config` prints mistakes. One misspelled field stops the whole file from loading,
-see [Mistakes](config-file.md#mistakes).
+Sometimes a window and a panel have the same name, and the rule is for the window. A layer rule
+with only the `namespace` takes the message away:
+
+```toml
+[[layer_rules]]
+namespace = "mixer"
+```
+
+`driftwm --check-config` prints mistakes, but not this message, because only a running driftwm
+knows the names of the panels. One misspelled field stops the whole file from loading, see
+[Mistakes](config-file.md#mistakes).

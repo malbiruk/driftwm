@@ -1641,6 +1641,38 @@ impl Config {
         applied
     }
 
+    /// What to say about a window rule that is written for the layer surface
+    /// `namespace`, where only layer rules count. A layer rule for the name, even
+    /// one that sets nothing, says that the window rule is meant for a window.
+    pub fn misplaced_panel_rule(&self, namespace: &str) -> Option<String> {
+        /// No program's name: a pattern that matches it is written for everything.
+        const NOBODY: &str = "zq0-xw";
+
+        if self.layer_rules.iter().any(|r| r.matches(namespace)) {
+            return None;
+        }
+        self.window_rules
+            .iter()
+            .filter(|rule| rule.matches(namespace, ""))
+            .find_map(|rule| {
+                let app_id = rule.app_id.as_ref().filter(|p| !p.matches(NOBODY))?;
+                let for_a_panel = rule.position.is_some()
+                    || rule.opacity.is_some()
+                    || rule.blur == Some(true)
+                    || rule.border_width.is_some()
+                    || rule.border_color.is_some()
+                    || rule.corner_radius.is_some()
+                    || rule.shadow.is_some();
+                for_a_panel.then(|| {
+                    format!(
+                        "the rule for app_id {:?} doesn't count for panels: write it as \
+                         [[layer_rules]] with namespace = {namespace:?}",
+                        app_id.written()
+                    )
+                })
+            })
+    }
+
     /// Whether any rule ranks layers, so that the rest can skip resolving rules
     /// for an order.
     pub fn ranks_layers(&self) -> bool {

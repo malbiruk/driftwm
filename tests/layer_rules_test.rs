@@ -193,3 +193,94 @@ fn each_surface_of_a_name_takes_the_next_position_and_the_look_beside_it() {
         );
     }
 }
+
+/// What is said of a window rule with `keys` for `app_id` when a panel called
+/// `waybar` opens.
+fn said_of(app_id: &str, keys: &str) -> Option<String> {
+    load(&format!("[[window_rules]]\napp_id = '{app_id}'\n{keys}\n")).misplaced_panel_rule("waybar")
+}
+
+#[test]
+fn a_window_rule_for_a_panel_is_named_as_it_is_written() {
+    for (app_id, written) in [
+        ("waybar", "waybar"),
+        ("way*", "way*"),
+        (r"/^way\w+$/", r"/^way\\w+$/"),
+    ] {
+        assert_eq!(
+            said_of(app_id, "shadow = true"),
+            Some(format!(
+                "the rule for app_id \"{written}\" doesn't count for panels: write it as \
+                 [[layer_rules]] with namespace = \"waybar\""
+            ))
+        );
+    }
+}
+
+/// However it is spelled, a pattern for everything is not meant for a panel.
+#[test]
+fn a_window_rule_for_everything_is_not_taken_for_a_panels() {
+    for app_id in ["*", "**", "/.*/", r"/\w+/", "/^[a-z]/"] {
+        assert_eq!(said_of(app_id, "shadow = true"), None, "{app_id}");
+    }
+    let by_title = load("[[window_rules]]\ntitle = \"*\"\nshadow = true\n");
+    assert_eq!(by_title.misplaced_panel_rule("waybar"), None);
+}
+
+#[test]
+fn only_a_window_rule_with_a_key_that_panels_have_is_taken_for_a_panels() {
+    for keys in [
+        "position = [0, 0]",
+        "opacity = 0.5",
+        "blur = true",
+        "border_width = 0",
+        "border_color = \"#112233\"",
+        "corner_radius = 4",
+        "shadow = false",
+    ] {
+        assert!(said_of("waybar", keys).is_some(), "{keys}");
+    }
+    for keys in [
+        "blur = false",
+        "size = [100, 40]",
+        "decoration = \"none\"",
+        "border_color_focused = \"#112233\"",
+        "widget = true",
+        "title = \"clock\"\nshadow = true",
+    ] {
+        assert_eq!(said_of("waybar", keys), None, "{keys}");
+    }
+}
+
+/// The first rule sets nothing that counts, so the second is the one to move.
+#[test]
+fn the_rule_that_is_named_is_the_one_to_move() {
+    let config = load(
+        r#"
+        [[window_rules]]
+        app_id = "way*"
+        size = [100, 40]
+
+        [[window_rules]]
+        app_id = "waybar"
+        opacity = 0.5
+        "#,
+    );
+    let said = config.misplaced_panel_rule("waybar").unwrap();
+    assert!(said.contains("app_id \"waybar\""), "{said}");
+}
+
+#[test]
+fn a_layer_rule_with_nothing_but_the_name_says_that_the_window_rule_is_for_a_window() {
+    let config = load(
+        r#"
+        [[window_rules]]
+        app_id = "mixer"
+        opacity = 0.5
+
+        [[layer_rules]]
+        namespace = "mixer"
+        "#,
+    );
+    assert_eq!(config.misplaced_panel_rule("mixer"), None);
+}

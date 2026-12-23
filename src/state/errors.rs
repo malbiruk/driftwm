@@ -41,7 +41,12 @@ pub enum ErrorSource {
     Keyboard,
     /// An automatic output scale cut two outputs apart (the layout stays as is).
     Outputs,
+    /// A window rule written for a panel, where only layer rules count.
+    PanelRules,
 }
+
+/// Some programs give every layer surface a new name.
+const MAX_SEEN_NAMESPACES: usize = 256;
 
 impl DriftWm {
     /// Show `message` for `source` in the error bar. No-op (and no redraw) when
@@ -58,6 +63,45 @@ impl DriftWm {
     pub fn clear_error(&mut self, source: ErrorSource) {
         if self.errors.remove(&source).is_some() {
             self.mark_all_dirty();
+        }
+    }
+
+    /// Remember that a layer surface called `namespace` opened, and say so if a
+    /// window rule is written for it.
+    pub fn note_layer_namespace(&mut self, namespace: &str) {
+        if self.seen_layer_namespaces.contains(namespace)
+            || self.seen_layer_namespaces.len() == MAX_SEEN_NAMESPACES
+        {
+            return;
+        }
+        self.seen_layer_namespaces.insert(namespace.to_string());
+        if let Some(message) = self.config.misplaced_panel_rule(namespace) {
+            tracing::warn!("{message}");
+            self.show_misplaced_panel_rules(&self.misplaced_panel_rules());
+        }
+    }
+
+    /// Say again, for a new config, which window rules are written for a layer
+    /// surface seen so far.
+    pub(super) fn recheck_panel_rules(&mut self) {
+        let messages = self.misplaced_panel_rules();
+        for message in &messages {
+            tracing::warn!("{message}");
+        }
+        self.show_misplaced_panel_rules(&messages);
+    }
+
+    fn misplaced_panel_rules(&self) -> Vec<String> {
+        self.seen_layer_namespaces
+            .iter()
+            .filter_map(|namespace| self.config.misplaced_panel_rule(namespace))
+            .collect()
+    }
+
+    fn show_misplaced_panel_rules(&mut self, messages: &[String]) {
+        match summarize_config_errors(messages) {
+            Some(message) => self.set_error(ErrorSource::PanelRules, message),
+            None => self.clear_error(ErrorSource::PanelRules),
         }
     }
 }

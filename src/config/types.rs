@@ -861,6 +861,14 @@ impl Pattern {
             Pattern::Regex(re) => re.is_match(value),
         }
     }
+
+    /// The pattern as the config has it.
+    pub fn written(&self) -> String {
+        match self {
+            Pattern::Glob(pat) => pat.clone(),
+            Pattern::Regex(re) => format!("/{re}/"),
+        }
+    }
 }
 
 // `regex::Regex` isn't `PartialEq`; compare by source so `Pattern` (hence

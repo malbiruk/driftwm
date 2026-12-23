@@ -53,6 +53,9 @@ is fixed. This prints the same messages in a terminal:
 driftwm --check-config
 ```
 
+Only a running driftwm can tell that a window rule is
+[written for a panel](layer-rules.md#when-a-rule-doesnt-work).
+
 - **A value that doesn't work,** such as an opacity of 3 or a binding with an unknown action, is
   left out or changed to the nearest one that works. The rest of the file counts. A wrong `scale`,
   `mode`, `transform`, `position` or hot corner `threshold` leaves out the whole entry of that

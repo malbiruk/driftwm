@@ -123,7 +123,7 @@ use smithay::{
         shm::ShmState,
     },
 };
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -1560,6 +1560,10 @@ pub struct DriftWm {
     /// Compositor-generated errors shown in the on-screen error bar, keyed by
     /// source. Empty = no bar. Use [`Self::set_error`]/[`Self::clear_error`].
     pub errors: BTreeMap<ErrorSource, String>,
+
+    /// Namespaces of the layer surfaces that opened so far, up to
+    /// `MAX_SEEN_NAMESPACES`: a reload checks the window rules against them.
+    pub seen_layer_namespaces: BTreeSet<String>,
 
     /// Cursor edge-pan: when true, the viewport pans while the bare cursor
     /// touches a screen edge. Toggled by
