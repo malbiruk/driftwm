@@ -400,7 +400,7 @@ impl SessionLock {
     /// disagreement about whether a given frame was a lock frame would make the
     /// confirmation meaningless. The two remaining render-path readers of
     /// `is_locked` (`src/render/cursor.rs` and the ghost-cursor alpha in
-    /// `src/backend/udev.rs`) deliberately stay on it: they ask which coordinate
+    /// `src/backend/udev/frame.rs`) deliberately stay on it: they ask which coordinate
     /// space the pointer is in, which is settled when `Pending` is entered, not
     /// what the frame paints.
     pub fn renders_lock_frame(&self) -> bool {

@@ -193,7 +193,7 @@ thread busy.
 ## Where instrumentation lives
 
 - `src/main.rs` — Tracy client startup + optional profiling allocator.
-- `src/backend/udev.rs` / `src/backend/winit.rs` — per-frame span + frame mark.
+- `src/backend/udev/frame.rs` / `src/backend/winit.rs` — per-frame span + frame mark.
   udev `render_frame` splits into `udev::build_cursor_elements`,
   `udev::compositor_render_frame`, `udev::queue_frame`, `udev::captures`,
   `udev::post_render`.

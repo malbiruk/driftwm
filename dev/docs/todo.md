@@ -177,7 +177,7 @@ shipped. What remains is opportunistic — do only if a profile flags it.
   (`src/render/tile_worker.rs`, `tile_chunks.rs`). Cancel unwanted requests,
   drop off-viewport responses, bound the queue.
 - **Held repeatable key and the exec loading cursor mark every output dirty** at
-  refresh rate (`src/backend/udev.rs`). Mark only the active/cursor output.
+  refresh rate (`src/backend/udev/frame.rs`). Mark only the active/cursor output.
   Single-output-marginal; likely not worth it.
 - **Latent frame spikes** (config-dependent): synchronous shader-chunk bakes
   mid-frame (`src/render/shader_chunks.rs` — pre-bake a margin ring, pool the

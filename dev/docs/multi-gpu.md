@@ -157,7 +157,7 @@ consequences:
 A client buffer is imported on the primary GPU when a frame draws it, which
 stamps it with the primary render node unless its client named another GPU
 itself. A frame may instead put it on the primary plane (direct scan-out), and
-only when `primary_plane_flags` in udev.rs says so:
+only when `primary_plane_flags` in udev/frame.rs says so:
 
 - `[backend] disable_direct_scanout` is off;
 - a fullscreen window conceals the output's canvas

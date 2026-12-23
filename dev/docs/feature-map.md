@@ -537,7 +537,7 @@ keys leftmeta f; keys leftmeta minus; state '[.fullscreen, .zoom]'
 The app's picture goes to the monitor without a copy, which matters for games
 ([Flicker and crashes](../../docs/monitors.md#flicker-and-crashes)).
 
-- **Checked by:** `test_scanout.py` with `rig --hw`, `udev.rs` for the decision. `disable_hardware_cursor` and `wait_for_frame_completion`: nothing.
+- **Checked by:** `test_scanout.py` with `rig --hw`, `udev/frame.rs` for the decision. `disable_hardware_cursor` and `wait_for_frame_completion`: nothing.
 - **To check:** a fullscreen game on real hardware, with `direct_scanout_outputs` in `driftwm msg debug-counters` at 1. The rig has no GPU.
 
 ### Pin to the screen
