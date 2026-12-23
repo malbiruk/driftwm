@@ -14,6 +14,10 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   parse/docs-sync gates, canvas transforms, snap, window-rule matching. One,
   `tests/msg_screenshot_stdout_test.rs`, runs the built `driftwm msg` client as
   a subprocess against a fake IPC socket instead.
+- **Layer imports** — `tests/layer_imports_test.rs` reads the sources and refuses
+  an import from a directory that `grabs/`, `render/`, `backend/` or `ipc/` may
+  not use, and a draw under a multi-GPU frame outside `src/render/bridge.rs`. The
+  table at its top is the list.
 - **Stage proptest harness** — `src/stage/tests.rs` (`mod harness`): random
   op-histories (map/close/crash/fullscreen/pin/fit/cluster/hotplug/auto-place)
   drive the real `Stage` alongside a model of `DriftWm` policy, with structural
