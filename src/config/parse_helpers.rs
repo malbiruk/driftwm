@@ -470,12 +470,63 @@ fn parse_pass_list<C>(
     }
 }
 
+/// `field` names the rule and the key in the warning ("window rule position").
+fn parse_rule_position([x, y]: [i64; 2], field: &str, errors: &mut Warnings) -> Option<(i64, i64)> {
+    let range = -POSITION_LIMIT..=POSITION_LIMIT;
+    if range.contains(&x) && range.contains(&y) {
+        Some((x, y))
+    } else {
+        collect_warn(
+            errors,
+            format!("config: {field} must be within ±{POSITION_LIMIT}, got [{x}, {y}]"),
+        );
+        None
+    }
+}
+
+/// `field` names the rule and the key in the warning ("window rule border_color").
+fn parse_rule_color(color: &str, field: &str, errors: &mut Warnings) -> Option<[u8; 4]> {
+    let parsed = parse_color(color);
+    if parsed.is_none() {
+        collect_warn(
+            errors,
+            format!("config: {field} '{color}' invalid, ignoring"),
+        );
+    }
+    parsed
+}
+
 pub(super) fn parse_window_rule(
-    r: WindowRuleFile,
+    rule: WindowRuleFile,
     mod_key: ModKey,
     errors: &mut Warnings,
 ) -> Option<WindowRule> {
-    if r.app_id.is_none() && r.title.is_none() {
+    let WindowRuleFile {
+        app_id,
+        title,
+        position,
+        size,
+        fullscreen,
+        focus_on_open,
+        widget,
+        pinned_to_screen,
+        suspend_on_close,
+        restore_windows,
+        preserve_aspect_ratio,
+        decoration,
+        blur,
+        opacity,
+        pass_keys,
+        pass_mouse,
+        border_width,
+        border_color,
+        border_color_focused,
+        corner_radius,
+        shadow,
+        output,
+        layer_order,
+    } = rule;
+    if app_id.is_none() && title.is_none() {
         collect_warn(
             errors,
             "config: window rule has no match criteria (app_id/title), skipping".to_string(),
@@ -484,7 +535,7 @@ pub(super) fn parse_window_rule(
     }
     // None = "field not set" → window inherits [decorations] default_mode.
     // Some(_) = explicit user choice that overrides the default.
-    let decoration = match r.decoration.as_deref() {
+    let decoration = match decoration.as_deref() {
         None => None,
         Some("none") => Some(DecorationMode::None),
         Some("minimal") => Some(DecorationMode::Minimal),
@@ -500,7 +551,7 @@ pub(super) fn parse_window_rule(
             None
         }
     };
-    let widget = match r.widget {
+    let widget = match widget {
         None | Some(WidgetFile::Bool(false)) => None,
         Some(WidgetFile::Bool(true)) => Some(WidgetKind::Fixed),
         Some(WidgetFile::Name(name)) => match name.as_str() {
@@ -514,45 +565,29 @@ pub(super) fn parse_window_rule(
             }
         },
     };
-    let restore_windows = r
-        .restore_windows
-        .and_then(|raw| match parse_restore_windows(raw) {
-            Ok(mode) => Some(mode),
-            Err(other) => {
-                collect_warn(
-                    errors,
-                    format!(
-                        "config: unknown restore_windows '{other}' in a window rule, ignoring it"
-                    ),
-                );
-                None
-            }
-        });
-    let pass_keys = parse_pass_list(r.pass_keys, "pass_keys", "key", errors, |s| {
+    let restore_windows = restore_windows.and_then(|raw| match parse_restore_windows(raw) {
+        Ok(mode) => Some(mode),
+        Err(other) => {
+            collect_warn(
+                errors,
+                format!("config: unknown restore_windows '{other}' in a window rule, ignoring it"),
+            );
+            None
+        }
+    });
+    let pass_keys = parse_pass_list(pass_keys, "pass_keys", "key", errors, |s| {
         parse_key_combo(s, mod_key).map(|mut c| {
             c.normalize();
             c
         })
     });
-    let pass_mouse = parse_pass_list(r.pass_mouse, "pass_mouse", "mouse", errors, |s| {
+    let pass_mouse = parse_pass_list(pass_mouse, "pass_mouse", "mouse", errors, |s| {
         parse_mouse_binding(s, mod_key)
     });
-    let app_id = r.app_id.map(|s| parse_pattern(s, errors));
-    let title = r.title.map(|s| parse_pattern(s, errors));
-    let position = r.position.and_then(|[x, y]| {
-        let limit = crate::canvas::POSITION_LIMIT;
-        let range = -limit..=limit;
-        if range.contains(&x) && range.contains(&y) {
-            Some((x, y))
-        } else {
-            collect_warn(
-                errors,
-                format!("config: window rule position must be within ±{limit}, got [{x}, {y}]"),
-            );
-            None
-        }
-    });
-    let size = r.size.and_then(|[w, h]| {
+    let app_id = app_id.map(|s| parse_pattern(s, errors));
+    let title = title.map(|s| parse_pattern(s, errors));
+    let position = position.and_then(|p| parse_rule_position(p, "window rule position", errors));
+    let size = size.and_then(|[w, h]| {
         if w > 0 && h > 0 {
             Some((w, h))
         } else {
@@ -563,49 +598,29 @@ pub(super) fn parse_window_rule(
             None
         }
     });
-    let opacity = r
-        .opacity
-        .map(|v| clamp_warn(v, 0.0, 1.0, "window rule opacity", errors));
-    let border_width = r
-        .border_width
-        .map(|bw| clamp_warn(bw, 0, i32::MAX, "window rule border_width", errors));
-    let corner_radius = r
-        .corner_radius
-        .map(|cr| clamp_warn(cr, 0, i32::MAX, "window rule corner_radius", errors));
-    let border_color = r.border_color.and_then(|s| {
-        let parsed = parse_color(&s);
-        if parsed.is_none() {
-            collect_warn(
-                errors,
-                format!("config: window rule border_color '{s}' invalid, ignoring"),
-            );
-        }
-        parsed
-    });
-    let border_color_focused = r.border_color_focused.and_then(|s| {
-        let parsed = parse_color(&s);
-        if parsed.is_none() {
-            collect_warn(
-                errors,
-                format!("config: window rule border_color_focused '{s}' invalid, ignoring"),
-            );
-        }
-        parsed
-    });
+    let opacity = opacity.map(|v| clamp_warn(v, 0.0, 1.0, "window rule opacity", errors));
+    let border_width =
+        border_width.map(|bw| clamp_warn(bw, 0, i32::MAX, "window rule border_width", errors));
+    let corner_radius =
+        corner_radius.map(|cr| clamp_warn(cr, 0, i32::MAX, "window rule corner_radius", errors));
+    let border_color =
+        border_color.and_then(|s| parse_rule_color(&s, "window rule border_color", errors));
+    let border_color_focused = border_color_focused
+        .and_then(|s| parse_rule_color(&s, "window rule border_color_focused", errors));
     Some(WindowRule {
         app_id,
         title,
         position,
         size,
-        fullscreen: r.fullscreen,
-        focus_on_open: r.focus_on_open,
+        fullscreen,
+        focus_on_open,
         widget,
-        pinned_to_screen: r.pinned_to_screen,
-        suspend_on_close: r.suspend_on_close,
+        pinned_to_screen,
+        suspend_on_close,
         restore_windows,
-        preserve_aspect_ratio: r.preserve_aspect_ratio,
+        preserve_aspect_ratio,
         decoration,
-        blur: r.blur.unwrap_or(false),
+        blur: blur.unwrap_or(false),
         opacity,
         pass_keys,
         pass_mouse,
@@ -613,9 +628,9 @@ pub(super) fn parse_window_rule(
         border_color,
         border_color_focused,
         corner_radius,
-        shadow: r.shadow,
-        output: r.output,
-        layer_order: r.layer_order,
+        shadow,
+        output,
+        layer_order,
     })
 }
 

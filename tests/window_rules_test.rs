@@ -1016,6 +1016,68 @@ fn warnings_for(toml: &str) -> Vec<String> {
         .1
 }
 
+#[test]
+fn a_rule_full_of_mistakes_loads_and_names_each_one() {
+    let toml = r##"
+        [[window_rules]]
+        app_id = "app"
+        decoration = "fancy"
+        widget = "moveable"
+        restore_windows = "launch"
+        pass_keys = ["mod+nokey"]
+        pass_mouse = ["alt+nobutton"]
+        title = "/(/"
+        position = [9100000000000000, 0]
+        size = [0, 600]
+        opacity = 1.5
+        border_width = -1
+        corner_radius = -2
+        border_color = "red"
+        border_color_focused = "#12"
+        shadow = false
+
+        [[window_rules]]
+        opacity = 0.5
+    "##;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert_eq!(
+        warnings,
+        [
+            "config: unknown decoration mode 'fancy', falling through to default_mode",
+            "config: unknown widget 'moveable', using false",
+            "config: unknown restore_windows 'launch' in a window rule, ignoring it",
+            "config: pass_keys invalid key combo 'mod+nokey': unknown keysym: nokey",
+            "config: pass_mouse invalid mouse combo 'alt+nobutton': unknown mouse trigger: \
+             nobutton",
+            "config: invalid regex '/(/': regex parse error:\n    (\n    ^\nerror: unclosed \
+             group, treating as literal glob",
+            "config: window rule position must be within ±9007000000000000, got \
+             [9100000000000000, 0]",
+            "config: window rule size must be positive, got [0, 600]",
+            "config: window rule border_color 'red' invalid, ignoring",
+            "config: window rule border_color_focused '#12' invalid, ignoring",
+            "config: window rule has no match criteria (app_id/title), skipping",
+            "config: window rule opacity 1.5 above maximum 1, using 1",
+            "config: window rule border_width -1 below minimum 0, using 0",
+            "config: window rule corner_radius -2 below minimum 0, using 0",
+        ]
+    );
+    let [rule] = &config.window_rules[..] else {
+        panic!("a rule without app_id and title is dropped");
+    };
+    assert_eq!(
+        *rule,
+        WindowRule {
+            title: Some(Pattern::Glob("/(/".to_string())),
+            opacity: Some(1.0),
+            border_width: Some(0),
+            corner_radius: Some(0),
+            shadow: Some(false),
+            ..bare_rule(Some("app"), None)
+        }
+    );
+}
+
 fn pass_mouse_of(toml: &str) -> PassMouse {
     Config::from_toml(toml)
         .unwrap()
