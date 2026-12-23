@@ -533,7 +533,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   holds no token (before `register`, after `unregister`). `process_events`
   ignores readiness and acts on its own token, so that synthetic event
   dispatches the source exactly as an fd wake-up would. `LibinputBatches`
-  (`src/backend/udev.rs`) does not forward the hook: calloop only ever calls the
+  (`src/backend/udev/input.rs`) does not forward the hook: calloop only ever calls the
   wrapper's own `before_sleep`, which resumes a call that used up its passes.
 - Because the iterator pops libinput's queue while the callback runs, events
   libinput queues *during* handling (a send-events change) are delivered in
@@ -564,7 +564,7 @@ LibinputInputBackend`, ~line 707); calloop `src/sources/mod.rs`.
   dispatch that synthetic event first (`loop_logic.rs` ~445-512), after the
   other sources and the `run` closure have had their turn. The token must be
   one the source accepts: for the libinput source, the token poll delivered
-  to `process_events`. `LibinputBatches` (`src/backend/udev.rs`) uses this.
+  to `process_events`. `LibinputBatches` (`src/backend/udev/input.rs`) uses this.
   The synthetic event is dispatched in the same iteration: calloop's early
   return for an interrupted zero-timeout poll cannot fire (polling's
   `Poller::wait` retries `EINTR` itself); if it did, the event would stay
