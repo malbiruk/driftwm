@@ -366,6 +366,7 @@ impl DriftWm {
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
             syncobj_state: None,
+            held_buffers: Default::default(),
             render_device: None,
             render_dmabuf_formats: None,
             cursor_shape_state,

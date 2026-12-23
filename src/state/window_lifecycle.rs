@@ -191,6 +191,7 @@ impl DriftWm {
             .retain(|id, _| stage.window_by_id(*id).is_some());
         self.sweep_deferred_adoptions();
         self.refresh_pointer_focus();
+        self.release_replaced_buffers();
         self.display_handle.flush_clients().ok();
     }
 

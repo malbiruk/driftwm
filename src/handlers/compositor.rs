@@ -75,6 +75,7 @@ impl CompositorHandler for DriftWm {
             );
         }
         self.cleanup_surface_state(surface);
+        self.held_buffers.surface_destroyed(surface);
         // lock_surfaces is keyed by output — sweep values.
         self.lock_surfaces
             .retain(|_, ls| ls.wl_surface() != surface);
@@ -292,12 +293,17 @@ impl CompositorHandler for DriftWm {
         // on the same sync-subsurface bail the handler uses, so the two walk
         // the identical set: a sync subsurface is rebuilt only on its parent's
         // commit, whose walk already reaches it.
+        //
+        // The handler also takes the sync points, so which commits brought one
+        // is read here.
+        let explicit_sync = self.syncobj_state.is_some();
+        let mut held_commits = Vec::new();
         if !is_sync_subsurface(surface) {
             with_surface_tree_upward(
                 surface,
                 (),
                 |_, _, _| TraversalAction::DoChildren(()),
-                |_, states, _| {
+                |surface, states, _| {
                     let mut guard = states.cached_state.get::<SurfaceAttributes>();
                     let attrs = guard.current();
                     if attrs
@@ -307,6 +313,13 @@ impl CompositorHandler for DriftWm {
                     {
                         attrs.opaque_region = None;
                     }
+                    if explicit_sync && attrs.buffer.is_some() {
+                        let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
+                        let explicit = points.current().release_point.is_some();
+                        if explicit || self.held_buffers.shows(surface) {
+                            held_commits.push((surface.clone(), explicit));
+                        }
+                    }
                 },
                 |_, _, _| true,
             );
@@ -314,6 +327,9 @@ impl CompositorHandler for DriftWm {
 
         // Without this, bbox_from_surface_tree returns 0x0.
         smithay::backend::renderer::utils::on_commit_buffer_handler::<DriftWm>(surface);
+        for (surface, explicit) in held_commits {
+            self.held_buffers.committed(&surface, explicit);
+        }
 
         // Accumulate `wl_surface.attach` offset onto the DnD icon so it
         // stays anchored to the client's grab point.

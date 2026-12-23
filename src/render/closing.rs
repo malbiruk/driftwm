@@ -11,7 +11,7 @@ use smithay::backend::renderer::element::{Element as _, Kind, RenderElement};
 use smithay::backend::renderer::gles::{
     GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformValue,
 };
-use smithay::backend::renderer::utils::{RendererSurfaceStateUserData, import_surface};
+use smithay::backend::renderer::utils::{Buffer, RendererSurfaceStateUserData, import_surface};
 use smithay::backend::renderer::{Bind as _, Color32F, Frame as _, Offscreen, Renderer as _};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::user_data::UserDataMap;
@@ -21,7 +21,7 @@ use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
 use driftwm::canvas::{CanvasLoc, round_loc_and_size};
 use driftwm::stage::ElementId;
 
-use crate::state::SuspendedWindow;
+use crate::state::{HeldBuffers, SuspendedWindow};
 
 use super::bridge::GlesBridge;
 use super::renderer::DriftRenderer;
@@ -97,6 +97,8 @@ struct BakedSurface {
     location: Point<f64, Logical>,
     src: Rectangle<f64, Logical>,
     dst: Size<i32, Logical>,
+    /// Keeps the client from drawing into the buffer behind the texture.
+    _client_buffer: Option<Rc<Buffer>>,
 }
 
 /// Content textures captured from a window's surface tree while its buffers are
@@ -137,6 +139,7 @@ pub(crate) fn capture_close_pixels(
     renderer: &mut GlesRenderer,
     surface: &WlSurface,
     geometry: Rectangle<i32, Logical>,
+    held_buffers: &HeldBuffers,
     now: Instant,
 ) -> Option<ClosePixels> {
     let mut surfaces: Vec<BakedSurface> = Vec::new();
@@ -159,7 +162,7 @@ pub(crate) fn capture_close_pixels(
                 None => TraversalAction::SkipChildren,
             }
         },
-        |_, states, location| {
+        |surface, states, location| {
             let mut location = *location;
             let Some(data) = states.data_map.get::<RendererSurfaceStateUserData>() else {
                 return;
@@ -187,6 +190,7 @@ pub(crate) fn capture_close_pixels(
                 location,
                 src: view.src,
                 dst: view.dst,
+                _client_buffer: held_buffers.share(surface),
             });
         },
         |_, _, _| true,

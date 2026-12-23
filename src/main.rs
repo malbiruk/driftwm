@@ -352,6 +352,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // looked at in the turn its frame wakes, and counts as moving until
         // then.
         data.settle_sharp_zoom(std::time::Instant::now());
+        // Ahead of the render, so the fences don't wait for the new frame.
+        data.release_replaced_buffers();
         backend::udev::render_if_needed(data);
         // Expire suspend / real-close marks a refused close left behind, and
         // garbage-collect pending relaunches past their deadline. The fixture
@@ -362,6 +364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let now = std::time::Instant::now();
         data.sweep_marks(now);
         data.sweep_pending_relaunches(now);
+        data.sweep_close_pixels(now);
         data.refresh_and_flush_clients();
         // Last, so a camera animation that ticked during this iteration's
         // render is diffed at the position it actually reached.

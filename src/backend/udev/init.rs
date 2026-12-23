@@ -51,9 +51,9 @@ enum ExplicitSync {
     NoEventfd,
 }
 
-/// smithay signals a release point when the buffer is dropped, which can be before
-/// the GPU has read it. Other drivers' implicit fences cover that today, and Mesa's
-/// Vulkan stops using them once the protocol is offered.
+/// Mesa's Vulkan stops using implicit fences once the protocol is offered. Only
+/// `state::HeldBuffers` then keeps a buffer from going back before the GPU has read
+/// it, and only tests have run that on other drivers.
 fn explicit_sync(driver: &str, syncobj_eventfd: bool) -> ExplicitSync {
     if driver != NVIDIA_DRIVER {
         ExplicitSync::OtherDriver

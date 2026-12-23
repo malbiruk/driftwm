@@ -22,6 +22,7 @@ pub mod fit;
 mod focus;
 mod front_windows;
 mod fullscreen;
+mod held_buffers;
 mod init;
 mod interactive_move;
 mod keyboard_focus;
@@ -62,6 +63,7 @@ use edge_pan::EdgePanDelay;
 pub(crate) use edge_pan::{cursor_edge_pan_velocity, edge_pan_velocity, layer_map_output_size};
 pub use errors::ErrorSource;
 pub use focus::{FocusIntent, FocusTarget, PointerMute};
+pub(crate) use held_buffers::HeldBuffers;
 pub use layers::CanvasLayer;
 pub(crate) use layers::{
     layer_awaits_initial_commit, layer_counts_for_exclusive_focus, layer_is_mapped,
@@ -1068,6 +1070,7 @@ pub struct DriftWm {
     /// when the primary GPU runs NVIDIA's driver and can wait on a syncobj
     /// through an eventfd.
     pub syncobj_state: Option<DrmSyncobjState>,
+    pub(crate) held_buffers: HeldBuffers,
     /// DRM render-node `dev_t` and DMA-BUF formats. `None` on winit (nested
     /// compositor has no direct DRM device). Used by ext-image-copy-capture.
     pub render_device: Option<u64>,
@@ -1643,6 +1646,7 @@ impl DriftWm {
             ("close_pixels", self.close_pixels.len()),
             ("resize_captures", self.resize_captures.len()),
             ("resize_crossfades", self.resize_crossfades.len()),
+            ("held_buffers", self.held_buffers.len()),
             ("unmap_snapshots", self.unmap_snapshots.len()),
             ("pending_relaunches", self.pending_relaunches.len()),
             ("deferred_adoptions", self.deferred_adoptions.len()),

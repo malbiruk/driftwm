@@ -1006,7 +1006,13 @@ impl DriftWm {
         };
         if let Some(pixels) = backend
             .with_renderer(|r| {
-                crate::render::capture_close_pixels(r, surface, geometry, Instant::now())
+                crate::render::capture_close_pixels(
+                    r,
+                    surface,
+                    geometry,
+                    &self.held_buffers,
+                    Instant::now(),
+                )
             })
             .flatten()
         {
@@ -1245,6 +1251,7 @@ impl DriftWm {
                         r,
                         surface,
                         window.geometry(),
+                        &self.held_buffers,
                         Instant::now(),
                     )
                 })
@@ -1525,12 +1532,25 @@ impl DriftWm {
         };
         if let Some(pixels) = backend
             .with_renderer(|r| {
-                crate::render::capture_close_pixels(r, surface, geometry, Instant::now())
+                crate::render::capture_close_pixels(
+                    r,
+                    surface,
+                    geometry,
+                    &self.held_buffers,
+                    Instant::now(),
+                )
             })
             .flatten()
         {
             self.close_pixels.insert(id, pixels);
         }
         self.backend = Some(backend);
+    }
+
+    /// Drop the captures that are too old to animate: a window that stays hidden
+    /// would keep its client from getting the buffers back.
+    pub fn sweep_close_pixels(&mut self, now: Instant) {
+        self.close_pixels
+            .retain(|_, pixels| crate::render::close_pixels_fresh(pixels.captured_at, now));
     }
 }
