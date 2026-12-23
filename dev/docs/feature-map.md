@@ -943,16 +943,21 @@ for id in 0 1; do inp goto-window $id 0.5 0.9 , key-down leftalt , down left , m
 
 ### Rules for panels
 
-Look, `position` on the canvas, and `layer_order`
-([Panels and other layer surfaces](../../docs/window-rules.md#panels-and-other-layer-surfaces)).
+Look, `position` on the canvas, `layer_order`, and the message about a window rule for a panel
+([Rules for panels](../../docs/layer-rules.md)).
 
 ```sh
-printf '[[window_rules]]\napp_id = "waybar"\nposition = [0, 300]\n' | fresh
-$R sh 'setsid -f waybar >/dev/null 2>&1'; sleep 3; state '[.layers, .canvas_layers]'
+$R sh 'cat > /tmp/bar.json' <<< '{"output": "Virtual-1", "modules-center": ["clock"]}'
+bar() { $R sh 'setsid -f waybar -c /tmp/bar.json >/dev/null 2>&1'; sleep 3; state '[.layers, .canvas_layers]'; }
+printf '[[layer_rules]]\nnamespace = "waybar"\nposition = [0, 300]\n' | fresh; bar
+printf '[[layer_rules]]\nnamespace = "waybar"\nposition = [500, 0]\nborder_width = 10\n' | conf; state .canvas_layers
+old='[[window_rules]]\napp_id = "waybar"\nposition = [0, 300]\n'
+printf "$old" | fresh; bar; $R shot misplaced.png; $R logs | grep "count for panels"
+printf "$old"'[[layer_rules]]\nnamespace = "waybar"\n' | conf; $R shot named.png
 ```
 
-- **Proof:** waybar is in `canvas_layers` at 0, 300 and not in `layers`.
-- **Checked by:** `canvas_layer_membership.rs`, `frame_space.rs`, `chrome_pixels.rs`, `blur_pixels.rs`. `layer_order`: nothing. It takes two layer surfaces that overlap, and the guest has only waybar.
+- **Proof:** waybar is in `canvas_layers` at 0, 300 and not in `layers`. The next config leaves it there and makes it 20 wider and higher. With the old rule it is in `layers`, the check finds no mistake, and `misplaced.png` and the log have the message. `named.png` has none.
+- **Checked by:** `layer_rules.rs`, `layer_rules_test.rs`, `canvas_layer_membership.rs`, `frame_space.rs`, `chrome_pixels.rs`, `blur_pixels.rs`. That the message shows: by hand only.
 
 ## Look
 

@@ -109,7 +109,7 @@ The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desk
 - **CSD-first**: the compositor advertises only the `fullscreen` and `maximize` capabilities (no minimize; maximize maps to `maximize-window`). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
 - **Gesture-driven**: configurable gesture and mouse bindings with context-awareness (on-window/on-canvas/anywhere); unbound gestures forward to apps.
 - **Canvas background**: scrolls with the viewport (not fixed to screen); default is a GLSL dot-grid shader, static shaders are cached and only re-render on viewport changes.
-- **Widgets**: layer-shell surfaces or xdg-toplevel windows placed at canvas positions via window rules. Canvas layers bypass the layer map and render at fixed canvas coordinates.
+- **Widgets**: xdg-toplevel windows placed at canvas positions via `[[window_rules]]`, or layer-shell surfaces via `[[layer_rules]]`. Canvas layers bypass the layer map and render at fixed canvas coordinates.
 - **External tools**: launcher, lock screen, and on-screen screenshots are external programs (bemenu-run, swaylock, grim) — not built into the compositor. Exception: the built-in *canvas/DPI* screenshot (`driftwm msg screenshot`) captures off-screen canvas regions at arbitrary resolution, which grim structurally can't do.
 
 ## Reference Codebases

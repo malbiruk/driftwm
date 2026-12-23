@@ -55,7 +55,7 @@ For that to work the file follows a small, strict grammar. This is the contract.
    backgrounds).
 
 5. **Header-less doc blocks.** Arrays-of-tables with no scalar defaults
-   (`[[outputs]]`, `[[window_rules]]`) and the tables inside them
+   (`[[outputs]]`, `[[window_rules]]`, `[[layer_rules]]`) and the tables inside them
    (`[outputs.hot_corners]`) have no `[section]` header — they exist
    only in examples. They are documented as a standalone `# #` prose +
    `# # Example:` block, introduced by a `# ## <title>` doc heading (since there
@@ -77,13 +77,14 @@ For that to work the file follows a small, strict grammar. This is the contract.
    (a `###` heading with its description, and its deeper `value — description`
    lines as bullets); the marker line is not shown. It also works in a section
    with settings: the fields stand among them in the order of the file. In the
-   `# ## Outputs`, `# ## Hot corners` and `# ## Window rules`
+   `# ## Outputs`, `# ## Hot corners`, `# ## Window rules` and `# ## Layer rules`
    sections the config-reference exhaustiveness tests key
    on this marker to cross-check the documented field names against serde's
-   accepted set in both directions. Under a `[section]` header, each entry also
+   accepted set in both directions. A key that the code reads only to say where it
+   went has no entry, and the test names it. Under a `[section]` header, each entry also
    counts as the setting `<section>.<name>` for the test that every config field
    is documented. By convention an array-of-tables section
-   (`[[window_rules]]`, `[[outputs]]`) has one such block listing every field, but
+   (`[[window_rules]]`, `[[layer_rules]]`, `[[outputs]]`) has one such block listing every field, but
    multiple blocks are valid — the tests union the entries across every marker in
    the section.
 

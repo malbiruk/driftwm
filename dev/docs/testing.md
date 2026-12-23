@@ -150,12 +150,14 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   needs a row, or an entry with its reason in a skip list of the test.
 - **Rule field classes** — `tests/docs_rule_classes_test.rs` finds the two
   classes of `docs/window-rules.md` by their lead words ("A later rule wins for",
-  "added together") and reads the field names from that sentence. The two
-  together are the fields of the reference's `Supported fields:` under
-  `Window rules`, minus the match keys it names. Each field has a row of two
-  sample values, and two rules that match one window must resolve the way its
-  class says. A field with no row, or a row for a field no longer listed, fails.
-  The table of fields that count on a layer surface is not checked.
+  "added together") and the one of `docs/layer-rules.md` by the first, and reads
+  the field names from that sentence. The classes of a page together are the
+  fields of the reference's `Supported fields:` under `Window rules` or
+  `Layer rules`, minus the match keys it names and the `position` of a layer rule,
+  which each surface takes from its own rule. Each field has a row of two
+  sample values, and two rules that match one window or layer surface must
+  resolve the way its class says. A field with no row, or a row for a field no
+  longer listed, fails.
 - **Set-up pages** — `tests/docs_setup_test.rs` reads the pages against the repo:
   the Rust version against `Cargo.toml`, the nixpkgs release of `nixos.md` against
   `nix.yml`, the Debian line of `install.md` against `DEPS_APT` of `ci.yml` (two
