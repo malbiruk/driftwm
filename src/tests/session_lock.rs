@@ -932,10 +932,13 @@ fn unlocking_resumes_an_idle_notification_without_any_input() {
     f.client(id).unlock_session();
     f.double_roundtrip(id);
 
+    // The unlock restarts the 1 ms idle time, so a slow run may rightly see
+    // another `Idled` after it.
+    let events = &f.client(id).state.idle_events;
+    let resumed = events.iter().filter(|e| **e == IdleEvent::Resumed).count();
     assert_eq!(
-        f.client(id).state.idle_events,
-        vec![IdleEvent::Idled, IdleEvent::Resumed],
-        "the unlock itself must count as activity"
+        resumed, 1,
+        "the unlock itself must count as activity: {events:?}"
     );
 }
 
