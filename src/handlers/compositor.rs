@@ -14,13 +14,13 @@ use smithay::wayland::session_lock::{LockSurfaceConfigure, LockSurfaceData, Lock
 use smithay::wayland::shell::wlr_layer::{Anchor, LayerSurfaceCachedState};
 use smithay::{
     reexports::{
-        calloop::Interest,
+        calloop::{EventSource, Interest},
         wayland_server::{Client, Resource, protocol::wl_buffer::WlBuffer},
     },
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+            Blocker, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
             RectangleKind, SurfaceAttributes, TraversalAction, add_blocker, add_pre_commit_hook,
             get_parent, is_sync_subsurface, with_states, with_surface_tree_upward,
         },
@@ -169,10 +169,19 @@ impl CompositorHandler for DriftWm {
 
         // DMA-BUF readiness blocker. Must inspect the *pending* buffer here
         // (not in commit()) so the blocker delays the commit it belongs to —
-        // by commit() time pending has already merged into current.
+        // by commit() time pending has already merged into current. A client
+        // with explicit sync is waited on through its acquire point instead: a
+        // driver that attaches no implicit fence (NVIDIA) passes the dmabuf poll
+        // while it is still drawing.
         add_pre_commit_hook::<DriftWm, _>(surface, |state, _dh, surface| {
-            let maybe_dmabuf = with_states(surface, |surface_data| {
-                surface_data
+            let (acquire_point, maybe_dmabuf) = with_states(surface, |surface_data| {
+                let acquire_point = surface_data
+                    .cached_state
+                    .get::<DrmSyncobjCachedState>()
+                    .pending()
+                    .acquire_point
+                    .clone();
+                let dmabuf = surface_data
                     .cached_state
                     .get::<SurfaceAttributes>()
                     .pending()
@@ -181,27 +190,21 @@ impl CompositorHandler for DriftWm {
                     .and_then(|assignment| match assignment {
                         BufferAssignment::NewBuffer(buffer) => get_dmabuf(buffer).cloned().ok(),
                         _ => None,
-                    })
+                    });
+                (acquire_point, dmabuf)
             });
             let Some(dmabuf) = maybe_dmabuf else { return };
-            let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else {
-                return;
-            };
             let Some(client) = surface.client() else {
                 return;
             };
-            let inserted = state
-                .loop_handle
-                .insert_source(source, move |_, _, data: &mut DriftWm| {
-                    if let Some(client_state) = client.get_data::<ClientState>() {
-                        let dh = data.display_handle.clone();
-                        client_state.compositor_state.blocker_cleared(data, &dh);
-                    }
-                    Ok(())
-                })
-                .is_ok();
-            if inserted {
-                add_blocker(surface, blocker);
+            if let Some(acquire_point) = acquire_point
+                && let Ok((blocker, source)) = acquire_point.generate_blocker()
+                && block_commit_on(state, surface, client.clone(), blocker, source)
+            {
+                return;
+            }
+            if let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) {
+                block_commit_on(state, surface, client, blocker, source);
             }
         });
     }
@@ -588,6 +591,34 @@ fn discard_pending_sync_points(states: &smithay::wayland::compositor::SurfaceDat
     {
         tracing::warn!("failed to signal a discarded commit's release point: {err}");
     }
+}
+
+/// Hold `surface`'s commit until `source` fires. False if the source couldn't
+/// be added, so the commit isn't blocked.
+fn block_commit_on<S>(
+    state: &DriftWm,
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    client: Client,
+    blocker: impl Blocker + Send + 'static,
+    source: S,
+) -> bool
+where
+    S: EventSource<Ret = std::io::Result<()>> + 'static,
+{
+    let inserted = state
+        .loop_handle
+        .insert_source(source, move |_, _, data: &mut DriftWm| {
+            if let Some(client_state) = client.get_data::<ClientState>() {
+                let dh = data.display_handle.clone();
+                client_state.compositor_state.blocker_cleared(data, &dh);
+            }
+            Ok(())
+        })
+        .is_ok();
+    if inserted {
+        add_blocker(surface, blocker);
+    }
+    inserted
 }
 
 impl DriftWm {
