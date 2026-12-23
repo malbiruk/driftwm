@@ -101,6 +101,8 @@ The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desk
 - `input/` + `grabs/` — keyboard/pointer/gesture/touch dispatch and compositor-side grabs.
 - `ipc/` — the `driftwm msg` Unix-socket server/client (user docs: `docs/ipc.md`).
 
+`tests/layer_imports_test.rs` lists which of `grabs/`, `render/`, `backend/` and `ipc/` may not use which directory, and fails on such an import.
+
 ## Key Design Decisions
 
 - **CSD-first**: the compositor advertises only the `fullscreen` and `maximize` capabilities (no minimize; maximize maps to `maximize-window`). SSD fallback is a minimal title bar + shadow + invisible resize borders, configurable via `[decorations]`.
