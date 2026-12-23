@@ -44,6 +44,10 @@ Pointer constraints are read through `src/input/constraint.rs` and nowhere else 
 
 Clients can disconnect at any time, send malformed requests, or go unresponsive. Every piece of client-derived data should be validated. Prefer `if let` over `unwrap()` for anything from a client.
 
+## Keep a client's texture only together with its buffer
+
+A texture imported from a client's dmabuf is the client's own memory. Once its buffer goes back, the client draws the next picture into it. A frame needs no care: `HeldBuffers` (`src/state/held_buffers.rs`) gives an explicit-sync buffer back only behind a GPU fence. Whatever keeps the texture past the surface's next commit, as the pictures of a close or a resize do (`BakedSurface`, `src/render/closing.rs`), must also keep what `HeldBuffers::share` returns. It must let go by itself after a bounded time too, since an app with two buffers can't draw without the one that is kept.
+
 ## Double-buffered state
 
 Client state changes (attach buffer, set damage, set input region) are not visible until `wl_surface.commit()`. Never read uncommitted state — it may be half-updated.
