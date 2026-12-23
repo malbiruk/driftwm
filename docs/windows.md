@@ -87,7 +87,7 @@ In `[mouse]`:
 
 Default: `true`
 
-Resize a window by its edge or corner. The place to grab reaches a bit past the edge. With `false`, it is gone, and a click there goes to what is drawn there. A border that driftwm draws belongs to its window either way.
+Resize a window by its edge or corner. The place to grab reaches a bit past the edge. With `false`, it is gone, and a click there goes to what is drawn there. A border that driftwm draws belongs to its window either way. The window rule `resize_on_border` sets this for one app.
 
 <!-- /settings -->
 

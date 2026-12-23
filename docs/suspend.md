@@ -33,9 +33,9 @@ can't be suspended.
 
 ## What a stand-in can do
 
-A stand-in can be moved, resized and focused like a window, and it snaps. `driftwm msg resize`,
-`grow-window`, `shrink-window` and `zoom-to-fit-snapped` work on it too. Three things are
-different:
+A stand-in can be moved, resized and focused like a window, and it snaps, unless a rule has
+`snap = false`. `driftwm msg resize`, `grow-window`, `shrink-window` and `zoom-to-fit-snapped` work
+on it too. Three things are different:
 
 - `Alt+Tab` leaves it out, and so do the window lists of panels.
 - It can't be pinned, maximized, filled or made fullscreen.

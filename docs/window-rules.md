@@ -128,7 +128,7 @@ Two commands change an open window until it closes, and saving the config doesn'
 
 A window that takes the place of a [stand-in](suspend.md), the box of a suspended window,
 keeps that place. `position`, `size`, `pinned_to_screen` and `fullscreen` don't count for it,
-rules for its look do.
+rules for its look, `snap` and `resize_on_border` do.
 
 ## Panels and other layer surfaces
 

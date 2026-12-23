@@ -141,9 +141,10 @@ fullscreen, it is never suspended, and it isn't saved with the session.
 With `widget = true` it can't be moved by hand. `driftwm msg move <X> <Y> --id <ID>` still
 moves it, for example from a script that places icons.
 
-**`widget = "movable"`** can be dragged and resized. It snaps to other widgets, and `Alt+Shift` +
-drag moves the ones that touch it along, as with a [group of windows](snapping.md). A widget and an
-ordinary window never snap together, and a widget that can't be moved never comes along.
+**`widget = "movable"`** can be dragged and resized. It snaps to other widgets, unless
+`snap = false`, and `Alt+Shift` + drag moves the ones that touch it along, as with a
+[group of windows](snapping.md). A widget and an ordinary window never snap together, and a widget
+that can't be moved never comes along.
 
 ```toml
 [[window_rules]]
@@ -173,19 +174,37 @@ A window below all others that `Alt+Tab` and the navigation leave out.
 
 ## Snapping and edges
 
+A picture that can be put anywhere among the other widgets, without an edge that resizes it:
+
+```toml
+[[window_rules]]
+app_id           = "my-picture"
+position         = [600, 0]
+widget           = "movable"
+snap             = false
+resize_on_border = false
+```
+
 <!-- settings: window_rules.snap, window_rules.resize_on_border -->
 
 In each `[[window_rules]]` entry:
 
 ### `snap`
 
-`false` keeps it out of snapping: it snaps to nothing while it is dragged or resized, and nothing snaps to it (default: true).
+`false` keeps it out of snapping: it snaps to nothing while it is dragged or resized, nothing snaps to it, and no group moves it along. `move-to-snap` and `resize-to-snap` work as usual (default: true).
 
 ### `resize_on_border`
 
 `resize_on_border` of `[mouse]` for these windows. A binding such as `resize-window` works either way.
 
 <!-- /settings -->
+
+A group that grows covers a window with `snap = false` instead of pushing it away. A window whose app
+draws its own edges can still be resized by them with `resize_on_border = false`.
+
+The [stand-in](suspend.md) of a suspended window keeps both. After a restart of driftwm only `app_id`
+counts for it, because a saved window has no title. So with a rule that needs a title, the stand-in is
+an ordinary one until the app is back, and a neighbor that is maximized pushes it away.
 
 ## Suspend and restore
 

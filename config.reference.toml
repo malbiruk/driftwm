@@ -597,7 +597,8 @@
 [mouse]
 # # Resize a window by its edge or corner. The place to grab reaches a bit past the edge.
 # # With `false`, it is gone, and a click there goes to what is drawn there. A border that
-# # driftwm draws belongs to its window either way.
+# # driftwm draws belongs to its window either way. The window rule `resize_on_border` sets
+# # this for one app.
 # resize_on_border = true
 
 # # A drag of an edge moves the neighbors in the cluster along with it, as
@@ -911,7 +912,8 @@
 # #   focus_on_open         — `false` opens it without the focus, and the view stays. A dialog takes the focus
 # #                           only when its parent window has it (default: true)
 # #   snap                  — `false` keeps it out of snapping: it snaps to nothing while it is dragged or
-# #                           resized, and nothing snaps to it (default: true)
+# #                           resized, nothing snaps to it, and no group moves it along. `move-to-snap` and
+# #                           `resize-to-snap` work as usual (default: true)
 # #   resize_on_border      — `resize_on_border` of `[mouse]` for these windows. A binding such as `resize-window`
 # #                           works either way
 # #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name

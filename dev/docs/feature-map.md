@@ -916,6 +916,23 @@ for id in 1 2; do inp goto-window $id , key-down leftalt , down left , move 100 
 - **Proof:** the pin is at 540, -350. `w` stays at -600, and `m` moves to -500.
 - **Checked by:** `window_rules.rs`, `widget_stacking.rs`, `widget_snap.rs`, `test_widget.py`, `test_widget_tiled.py`, `test_window_rules.py`.
 
+### Rules for snapping and for the edge drag
+
+`snap` and `resize_on_border` ([Snapping and edges](../../docs/rules-placement.md#snapping-and-edges)).
+
+```sh
+printf '[[window_rules]]\napp_id = "foot"\nsnap = false\n' | fresh
+win a; $R msg move -400 0; win foot; $R msg move 600 0; cam 0 0
+left() { inp goto-window 1 , key-down leftalt , down left , move -280 0 , up left , key-up leftalt; wins; }
+left; keys leftmeta leftshift q; $R msg move 600 0; sleep 1; left
+printf '[[window_rules]]\ntitle = "wev"\nresize_on_border = false\n' | fresh
+$R sh 'setsid -f wev >/dev/null 2>&1'; sleep 1.5; $R msg move 0 0; cam 0 0; wins
+inp goto-window 0 $(state '.windows[0] | 1 + 4 / .size[0]') 0.5 , down left , move 100 0 , up left; wins
+```
+
+- **Proof:** `foot` is at 320, not 312, first as a window and then as a stand-in. `wev` has the same size before and after the drag 4 px beside its edge.
+- **Checked by:** `snap_rule.rs`, `snap_actions.rs`, `widget_snap.rs`, `toggle_decoration.rs`, `border_ring.rs`, `interact_min.rs`, `window_rules_test.rs`.
+
 ### Keys that go to the app
 
 `pass_keys` ([Keys](../../docs/rules-input.md#keys)).

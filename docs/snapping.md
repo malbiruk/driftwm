@@ -18,6 +18,9 @@ snapped on and leaves when it is dragged off.
 With the keyboard, `Mod+Shift` + arrow moves a window to the next place where it snaps,
 and `Mod+Ctrl` + arrow resizes it to the next one.
 
+The window rule [`snap = false`](rules-placement.md#snapping-and-edges) keeps a window out of
+snapping. `move-to-snap` and `resize-to-snap`, the actions of these keys, still stop beside it.
+
 Resizing one window of a group moves its neighbors, so that they stay attached.
 A maximized window pushes them aside, and they come back when it is restored.
 
