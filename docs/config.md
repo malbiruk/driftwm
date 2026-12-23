@@ -307,6 +307,7 @@ See [Keys and gestures](bindings.md), [Default keys](keys.md#anywhere-2).
 | <a id="gpus"></a>[`gpus`](monitors.md#gpus) | `"all"` |
 | <a id="wait_for_frame_completion"></a>[`wait_for_frame_completion`](monitors.md#wait_for_frame_completion) | `false` |
 | <a id="disable_direct_scanout"></a>[`disable_direct_scanout`](monitors.md#disable_direct_scanout) | `false` |
+| <a id="disable_explicit_sync"></a>[`disable_explicit_sync`](monitors.md#disable_explicit_sync) | `false` |
 | <a id="disable_hardware_cursor"></a>[`disable_hardware_cursor`](monitors.md#disable_hardware_cursor) | `false` |
 | <a id="max_capture_fps"></a>[`max_capture_fps`](screenshots.md#max_capture_fps) | `0` |
 

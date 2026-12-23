@@ -47,6 +47,7 @@ const NVIDIA_DRIVER: &str = "nvidia-drm";
 #[derive(Debug, PartialEq, Eq)]
 enum ExplicitSync {
     Offered,
+    Disabled,
     OtherDriver,
     NoEventfd,
 }
@@ -54,8 +55,10 @@ enum ExplicitSync {
 /// Mesa's Vulkan stops using implicit fences once the protocol is offered. Only
 /// `state::HeldBuffers` then keeps a buffer from going back before the GPU has read
 /// it, and only tests have run that on other drivers.
-fn explicit_sync(driver: &str, syncobj_eventfd: bool) -> ExplicitSync {
-    if driver != NVIDIA_DRIVER {
+fn explicit_sync(disabled: bool, driver: &str, syncobj_eventfd: bool) -> ExplicitSync {
+    if disabled {
+        ExplicitSync::Disabled
+    } else if driver != NVIDIA_DRIVER {
         ExplicitSync::OtherDriver
     } else if !syncobj_eventfd {
         ExplicitSync::NoEventfd
@@ -74,9 +77,10 @@ pub fn init_udev(
     let seat_name = session.seat();
     tracing::info!("Session created on seat: {seat_name}");
     tracing::info!(
-        "Backend config: wait_for_frame_completion={}, disable_direct_scanout={}, disable_hardware_cursor={}",
+        "Backend config: wait_for_frame_completion={}, disable_direct_scanout={}, disable_explicit_sync={}, disable_hardware_cursor={}",
         data.config.backend.wait_for_frame_completion,
         data.config.backend.disable_direct_scanout,
+        data.config.backend.disable_explicit_sync,
         data.config.backend.disable_hardware_cursor,
     );
 
@@ -261,12 +265,19 @@ pub fn init_udev(
         |err| format!("unknown ({err})"),
         |driver| driver.name().to_string_lossy().into_owned(),
     );
-    match explicit_sync(&driver, supports_syncobj_eventfd(&opened[0].drm_fd)) {
+    match explicit_sync(
+        data.config.backend.disable_explicit_sync,
+        &driver,
+        supports_syncobj_eventfd(&opened[0].drm_fd),
+    ) {
         ExplicitSync::Offered => {
             tracing::info!("Explicit sync (linux-drm-syncobj-v1) offered");
             let syncobj =
                 DrmSyncobjState::new::<DriftWm>(&data.display_handle, opened[0].drm_fd.clone());
             data.syncobj_state = Some(syncobj);
+        }
+        ExplicitSync::Disabled => {
+            tracing::info!("Explicit sync not offered: [backend] disable_explicit_sync is true")
         }
         ExplicitSync::OtherDriver => tracing::info!(
             "Explicit sync not offered: the primary GPU's driver is {driver}, not {NVIDIA_DRIVER}"
@@ -610,10 +621,26 @@ mod tests {
 
     #[test]
     fn explicit_sync_needs_nvidias_driver_and_a_kernel_that_can_wait() {
-        assert_eq!(explicit_sync("nvidia-drm", true), ExplicitSync::Offered);
-        assert_eq!(explicit_sync("nvidia-drm", false), ExplicitSync::NoEventfd);
+        assert_eq!(
+            explicit_sync(false, "nvidia-drm", true),
+            ExplicitSync::Offered
+        );
+        assert_eq!(
+            explicit_sync(false, "nvidia-drm", false),
+            ExplicitSync::NoEventfd
+        );
         for driver in ["amdgpu", "i915", "xe", "nouveau", "virtio_gpu"] {
-            assert_eq!(explicit_sync(driver, true), ExplicitSync::OtherDriver);
+            assert_eq!(
+                explicit_sync(false, driver, true),
+                ExplicitSync::OtherDriver
+            );
+        }
+        for (driver, eventfd) in [
+            ("nvidia-drm", true),
+            ("nvidia-drm", false),
+            ("amdgpu", true),
+        ] {
+            assert_eq!(explicit_sync(true, driver, eventfd), ExplicitSync::Disabled);
         }
     }
 }

@@ -161,7 +161,7 @@ Which graphics cards have working monitors. "all": every one, so a monitor on th
 
 ## Flicker and crashes
 
-<!-- settings: backend.wait_for_frame_completion, backend.disable_direct_scanout, backend.disable_hardware_cursor -->
+<!-- settings: backend.wait_for_frame_completion, backend.disable_direct_scanout, backend.disable_explicit_sync, backend.disable_hardware_cursor -->
 
 In `[backend]`:
 
@@ -176,6 +176,12 @@ Show a frame only when the GPU has finished it. Try it when the picture flickers
 Default: `false`
 
 Never hand the picture of a fullscreen app straight to the monitor. Try it when fullscreen apps flicker or driftwm crashes.
+
+### `disable_explicit_sync`
+
+Default: `false`
+
+Never offer apps explicit sync, in which apps and driftwm tell each other when the graphics card is done with a picture. Only NVIDIA's driver gets it. Try it when apps flicker or freeze. A change counts at the next start.
 
 ### `disable_hardware_cursor`
 
