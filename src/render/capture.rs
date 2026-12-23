@@ -107,7 +107,11 @@ fn schedule_capture_retry(
         state
             .loop_handle
             .insert_source(timer, move |_, _, data: &mut crate::state::DriftWm| {
-                data.redraws_needed.insert(output.clone());
+                // Nothing draws an unplugged output, so its mark would stay and
+                // keep the render loop off its idle path.
+                if data.output_is_live(&output) {
+                    data.redraws_needed.insert(output.clone());
+                }
                 TimeoutAction::Drop
             });
 }

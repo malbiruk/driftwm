@@ -1595,6 +1595,55 @@ fn a_wlr_copy_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
     teardown(f, &output);
 }
 
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_held_back_wlr_copy_asks_for_no_pass_of_an_output_unplugged_meanwhile() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup_with("held-back copy, unplugged", &capped_config())
+    else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let unplugged = f.add_output(2, OUTPUT);
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    // The unplugged output's copy comes due first.
+    let outputs = [&unplugged, &output];
+    let mut screens = outputs.map(|output| Screen::new(&mut f, output));
+
+    for (change, expected) in [(false, true), (true, false)] {
+        if change {
+            repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+        }
+        let got = screens.each_mut().map(|screen| {
+            let output = screen.output.clone();
+            let (record, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+            screen.draw(&mut f);
+            f.roundtrip(client);
+            delivered(&record)
+        });
+        assert_eq!(got, [expected; 2], "the cap holds back the second copies");
+    }
+
+    f.remove_output(&unplugged);
+    f.state().redraws_needed.clear();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !f.state().redraws_needed.contains(&output) {
+        let left = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .expect("the output still there is asked for its pass");
+        let server = &mut f.state.server;
+        server
+            .event_loop
+            .dispatch(Some(left), &mut server.state)
+            .unwrap();
+    }
+    assert!(!f.state().redraws_needed.contains(&unplugged));
+
+    f.state().render.remove_output(&unplugged.name());
+    teardown(f, &output);
+}
+
 /// After a pass that changed nothing on screen the udev backend draws no other
 /// for a refresh period, unless the pass filled a wlr copy with damage. A copy
 /// still queued must not count: it would have the backend draw in a loop.
