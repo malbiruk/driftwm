@@ -906,7 +906,7 @@
 # #   app_id                — app id of the window. For X11 apps the `WM_CLASS` instance, usually in lower case
 # #   title                 — title of the window when it opens
 # #   position              — [x, y], the middle of the window in canvas pixels, with y up. For a window pinned to
-# #                           the screen, from the middle of the monitor
+# #                           the screen, `pinned_to_screen` says where it counts from
 # #   size                  — [width, height] when it opens, with driftwm's title bar and border
 # #   fullscreen            — `true` opens the window fullscreen
 # #   focus_on_open         — `false` opens it without the focus, and the view stays. A dialog takes the focus
@@ -917,7 +917,18 @@
 # #   resize_on_border      — `resize_on_border` of `[mouse]` for these windows. A binding such as `resize-window`
 # #                           works either way
 # #   output                — monitor for fullscreen, and the first one it is pinned to, by connector name
-# #   pinned_to_screen      — `true` pins the window to the screen. `toggle-pin-to-screen` unpins it
+# #   pinned_to_screen      — pins the window to the screen: to the middle, an edge or a corner of the monitor.
+# #                           `position` counts from there. `toggle-pin-to-screen` unpins it
+# #                             true — the middle, x to the right and y up
+# #                             "top-left" — x to the right and y down
+# #                             "top" — x from the middle to the right, y down
+# #                             "top-right" — x to the left and y down
+# #                             "left" — x to the right, y from the middle up
+# #                             "right" — x to the left, y from the middle up
+# #                             "bottom-left" — x to the right and y up
+# #                             "bottom" — x from the middle to the right, y up
+# #                             "bottom-right" — x to the left and y up
+# #                             false — not pinned, the default
 # #   widget                — a window below all others that `Alt+Tab` and the navigation leave out
 # #                             true — can't be moved or resized by hand. `driftwm msg move` still moves it
 # #                             "movable" — can be moved and resized, and snaps to other widgets
@@ -961,8 +972,8 @@
 # # Example: a video that stays on the screen
 # # [[window_rules]]
 # # title            = "Picture-in-Picture"
-# # pinned_to_screen = true
-# # position         = [0, -300]
+# # pinned_to_screen = "bottom-right"
+# # position         = [20, 20]
 # #
 # # Example: a game that gets mod+f
 # # [[window_rules]]

@@ -190,6 +190,12 @@ A placement that also changes the *size* — fill, fit, fullscreen entry, or any
 
 The grab's own `apply_resize` keeps the absolute formula, correctly: a live drag owns the position.
 
+## A pin that holds an edge is written through `measure_pin` or `seat_pin`
+
+`PinnedSite::edge` keeps the distance that the rule or the hand set, and `screen_pos` is worked out from it. So a new writer of a pin's `screen_pos` ends in one of the two (`src/state/pinned.rs`): `measure_pin` where a hand has placed the window, `seat_pin` where its size, its frame or its monitor has changed. Never measure a place that was limited to the monitor: the distance would shrink for good on a smaller monitor, or in the moment where a new scale counts before its mode.
+
+A resize by hand measures at the commit that answers its last size, so such a pin stays in `WaitingForLastCommit` until then (`owes_last_size`). `verify_stage_invariants` checks every edge pin against its distance. Tests: `src/tests/pinned_edge.rs`.
+
 ## Exit placement is one shared tail — grow a new exit through it
 
 The *map to the restored location → equal-size branch or insert a `PendingRecenter`* tail is `DriftWm::establish_exit_placement` (`src/state/recenter.rs`), called by `unfit_window` (`src/state/fit.rs`), `unfill_window` (`src/state/fill.rs`) and `exit_fullscreen_on` (`src/state/fullscreen.rs`). Hand-maintained copies of it drift, and the equal-size branch's `drop_owed_recenter` is the step that goes missing. Three things are deliberately *not* shared, so a fourth exit doesn't try to fold them in:

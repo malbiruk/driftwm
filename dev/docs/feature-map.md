@@ -550,7 +550,7 @@ keys leftmeta t; cam 900 0; state '.pinned[] | [.app_id, .position]'; keys leftm
 ```
 
 - **Proof:** the pin stays at 0, 0 from the middle of the screen. Unpinned, the window is at x 900.
-- **Checked by:** `pin_ipc.rs`, `pinned_phantom.rs`, `test_window_rules.py`, `test_chrome.py`.
+- **Checked by:** `pin_ipc.rs`, `pinned_edge.rs`, `pinned_phantom.rs`, `test_window_rules.py`, `test_chrome.py`.
 
 ### Close a window, and where the focus goes
 
@@ -908,13 +908,14 @@ win r1; wins; $R sh 'setsid -f foot -T quiet >/dev/null 2>&1'; sleep 1.5; wins; 
 [Pinning to the screen](../../docs/rules-placement.md#pinning-to-the-screen) and [Widgets](../../docs/rules-placement.md#widgets).
 
 ```sh
-printf '[[window_rules]]\napp_id = "p"\npinned_to_screen = true\nposition = [540, -350]\nsize = [570, 320]\n[[window_rules]]\napp_id = "w"\nwidget = true\nposition = [-600, 300]\n[[window_rules]]\napp_id = "m"\nwidget = "movable"\nposition = [-600, -300]\n' | fresh
-win p; win w; win m; state '.pinned[].position, (.windows[] | [.app_id, .position, .is_widget, .is_focused])'; cam 0 0
+printf '[[window_rules]]\napp_id = "p"\npinned_to_screen = "bottom-right"\nposition = [20, 20]\nsize = [570, 320]\n[[window_rules]]\napp_id = "w"\nwidget = true\nposition = [-600, 300]\n[[window_rules]]\napp_id = "m"\nwidget = "movable"\nposition = [-600, -300]\n' | fresh
+win p; win w; win m; state '(.pinned[] | [.edge, .position]), (.windows[] | [.app_id, .position, .is_widget, .is_focused])'; cam 0 0
 for id in 1 2; do inp goto-window $id , key-down leftalt , down left , move 100 0 , up left , key-up leftalt; done; wins
+$R sh 'wlr-randr --output Virtual-1 --scale 1.5'; sleep 1; state '(.pinned[] | [.edge, .position]), .outputs[0].size'
 ```
 
-- **Proof:** the pin is at 540, -350. `w` stays at -600, and `m` moves to -500.
-- **Checked by:** `window_rules.rs`, `widget_stacking.rs`, `widget_snap.rs`, `test_widget.py`, `test_widget_tiled.py`, `test_window_rules.py`.
+- **Proof:** the pin is at `bottom-right`, 20, 20, also on the smaller screen of 1280x720 at the end. `w` stays at -600, and `m` moves to -500.
+- **Checked by:** `window_rules.rs`, `pinned_edge.rs`, `widget_stacking.rs`, `widget_snap.rs`, `test_widget.py`, `test_widget_tiled.py`, `test_window_rules.py`.
 
 ### Rules for snapping and for the edge drag
 
@@ -1214,9 +1215,9 @@ Packages, `make install` and the Nix modules ([Install](../../docs/install.md)).
 
 ```sh
 $R sh 'cat >/tmp/driftwm-summon; chmod +x /tmp/driftwm-summon' <extras/scripts/driftwm-summon
-printf '[keybindings]\n"mod+g" = "spawn /tmp/driftwm-summon dropdown-term foot --app-id dropdown-term"\n[[window_rules]]\napp_id = "dropdown-term"\npinned_to_screen = true\nposition = [0, 150]\nsize = [1000, 400]\n' | fresh
-for i in 1 2 3; do keys leftmeta g; state '[.pinned[].position], [.windows[].position]'; done
+printf '[keybindings]\n"mod+g" = "spawn /tmp/driftwm-summon dropdown-term foot --app-id dropdown-term"\n[[window_rules]]\napp_id = "dropdown-term"\npinned_to_screen = "top"\nposition = [0, 40]\nsize = [1000, 400]\n' | fresh
+for i in 1 2 3; do keys leftmeta g; state '[.pinned[] | .edge, .position], [.windows[].position]'; done
 ```
 
-- **Proof:** pinned at 0, 150, then a window at 0, 0, then pinned at 0, 150 again.
+- **Proof:** pinned at `top`, 0, 40, then a window at 0, 0, then pinned at `top`, 0, 40 again, give or take 1.
 - **Checked by:** by hand only.

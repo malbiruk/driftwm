@@ -11,7 +11,7 @@ at its home on the canvas, the next brings it back to the same spot on screen.
     [[window_rules]]
     app_id = "dropdown-term"   # its own app_id (kitty: --class dropdown-term)
     pinned_to_screen = true    # opens on the screen, not beside your windows
-    position = [0, 150]        # from the screen center, Y-up
+    position = [0, 150]        # from the screen center, Y-up; at an edge, the gap to it
     size = [1000, 400]
 
 Usage: driftwm-summon [--home X Y] APP_ID [COMMAND...]
@@ -32,6 +32,22 @@ def msg(*args):
     if "Err" in reply:
         sys.exit(f"driftwm-summon: {reply['Err']}")
     return reply["Ok"]
+
+
+def from_center(pin, outputs):
+    """Position of a pinned window from the center of its screen, Y-up."""
+    edge, (x, y), (width, height) = pin.get("edge", ""), pin["position"], pin["size"]
+    screen = next(o["size"] for o in outputs if o["name"] == pin["output"])
+    across, down = (screen[0] - width) / 2, (screen[1] - height) / 2
+    if "left" in edge:
+        x -= across
+    elif "right" in edge:
+        x = across - x
+    if "top" in edge:
+        y = down - y
+    elif "bottom" in edge:
+        y -= down
+    return [x, y]
 
 
 parser = argparse.ArgumentParser(usage="driftwm-summon [--home X Y] APP_ID [COMMAND...]")
@@ -61,9 +77,9 @@ if here:
     msg("pin", "off", "--id", wid)
     msg("move", str(args.home[0]), str(args.home[1]), "--id", wid)
     # A pixel of rounding is not a move; only a real one changes the spot.
-    spot = memo.get("spot")
-    if spot is None or max(abs(a - b) for a, b in zip(spot, here["position"])) > 1:
-        memo["spot"] = here["position"]
+    spot, place = memo.get("spot"), from_center(here, state["outputs"])
+    if spot is None or max(abs(a - b) for a, b in zip(spot, place)) > 1:
+        memo["spot"] = place
     # Focusing a window out of view pans to it, so hand focus back only
     # while the view is where the window was brought.
     if memo.get("focus") is not None and memo.get("camera") == camera:

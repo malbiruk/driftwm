@@ -23,11 +23,13 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
+use driftwm::canvas::PinEdge;
 use driftwm::config::{
     ACTION_NAMES, AccelProfile, Action, BackgroundKind, CanvasSize, Config, DecorationMode,
     Direction, FocusPlacement, FontWeight, GpuScope, LayoutSwitch, ModKey, OutputMode,
-    OutputPosition, PassKeys, PassList, PassMouse, RenderGpu, RestoreWindows, TitleAlign,
-    TrackpadState, WidgetKind, WindowPlacement, ZoomMin, parse_action, parse_mouse_action,
+    OutputPosition, PassKeys, PassList, PassMouse, PinnedToScreen, RenderGpu, RestoreWindows,
+    TitleAlign, TrackpadState, WidgetKind, WindowPlacement, ZoomMin, parse_action,
+    parse_mouse_action,
 };
 use regex::Regex;
 use smithay::utils::Transform;
@@ -574,6 +576,26 @@ fn listed_values_are_the_variants_and_load() {
                 WidgetKind::Off => "false",
             }),
             |c| c.window_rules.first().and_then(|r| r.widget),
+        )
+    });
+    check!(Row {
+        literal: raw,
+        ..row(
+            "pinned_to_screen",
+            RULES,
+            names!(PinnedToScreen {
+                PinnedToScreen::Middle => "true",
+                PinnedToScreen::Edge(PinEdge::TopLeft) => "\"top-left\"",
+                PinnedToScreen::Edge(PinEdge::Top) => "\"top\"",
+                PinnedToScreen::Edge(PinEdge::TopRight) => "\"top-right\"",
+                PinnedToScreen::Edge(PinEdge::Left) => "\"left\"",
+                PinnedToScreen::Edge(PinEdge::Right) => "\"right\"",
+                PinnedToScreen::Edge(PinEdge::BottomLeft) => "\"bottom-left\"",
+                PinnedToScreen::Edge(PinEdge::Bottom) => "\"bottom\"",
+                PinnedToScreen::Edge(PinEdge::BottomRight) => "\"bottom-right\"",
+                PinnedToScreen::Off => "false",
+            }),
+            |c| c.window_rules.first().and_then(|r| r.pinned_to_screen),
         )
     });
     check!(row(

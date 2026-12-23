@@ -149,7 +149,9 @@ while the canvas moves below it. `Mod+T` again puts it on the canvas, at the pla
 then.
 A pinned window that was fullscreen is pinned again afterwards.
 
-A [window rule](rules-placement.md#pinning-to-the-screen) pins an app every time it opens.
+A [window rule](rules-placement.md#pinning-to-the-screen) pins an app every time it opens, also to
+an edge or a corner of the monitor. `Mod+T` pins such a window to the same edge or corner again, with
+the gap it has at that moment.
 
 ## Closing
 

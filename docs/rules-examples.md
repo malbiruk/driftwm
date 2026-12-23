@@ -83,8 +83,8 @@ pass_mouse = ["alt+left", "alt+middle", "alt+right"]
 ```toml
 [[window_rules]]
 title                 = "Picture-in-Picture"
-pinned_to_screen      = true
-position              = [540, -350]
+pinned_to_screen      = "bottom-right"
+position              = [20, 20]
 size                  = [570, 320]
 preserve_aspect_ratio = true
 decoration            = "none"

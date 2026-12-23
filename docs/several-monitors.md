@@ -10,7 +10,8 @@ Two monitors can look at different places, or at the same one.
 - The pointer crosses from one monitor to the next, and a window that is dragged across
   comes along.
 - `Mod+Alt` + arrow sends the focused window into the view of the monitor in that direction.
-  A fullscreen or pinned window stays fullscreen or pinned there.
+  A fullscreen or pinned window stays fullscreen or pinned there. One pinned to an edge or a corner
+  has the same gap to it as before.
 - The other keys move the view of the monitor that has the pointer.
 
 A window on the canvas shows on every monitor that looks at its place. Fullscreen and pinned

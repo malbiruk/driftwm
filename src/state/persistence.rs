@@ -16,10 +16,10 @@
 //! `windows=` is canvas-space only. Screen-space windows are reported under
 //! their owning output instead: `outputs.{name}.fullscreen` is a JSON
 //! `{id, app_id, title, pid}` object, and `outputs.{name}.pinned` a JSON array of
-//! `{id, app_id, title, position, size, pid}`. Like `windows=`, a pinned entry's
-//! `position` is the frame **center** in the rule convention (Y-up), but
-//! relative to the **output center** rather than the canvas origin, so the
-//! numbers paste straight into a `pinned_to_screen` rule's `position`.
+//! `{id, app_id, title, edge, position, size, pid}`. `edge` and `position` paste
+//! straight into the `pinned_to_screen` and `position` of a rule: the frame's
+//! distance from that edge inwards, or without an `edge` its **center** relative
+//! to the **output center** (Y-up).
 //!
 //! `outputs.{name}.camera_x`/`camera_y` are that output's viewport **center**
 //! in canvas coordinates (Y-up), like the top-level `x=`/`y=` — not the

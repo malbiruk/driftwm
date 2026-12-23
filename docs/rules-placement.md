@@ -31,7 +31,7 @@ In each `[[window_rules]]` entry:
 
 ### `position`
 
-[x, y], the middle of the window in canvas pixels, with y up. For a window pinned to the screen, from the middle of the monitor.
+[x, y], the middle of the window in canvas pixels, with y up. For a window pinned to the screen, `pinned_to_screen` says where it counts from.
 
 ### `size`
 
@@ -95,8 +95,8 @@ Monitor for fullscreen, and the first one it is pinned to, by connector name.
 ```toml
 [[window_rules]]
 title            = "Picture-in-Picture"
-pinned_to_screen = true
-position         = [540, -350]
+pinned_to_screen = "bottom-right"
+position         = [20, 20]
 size             = [570, 320]
 ```
 
@@ -104,10 +104,17 @@ A pinned window stays at its place on the monitor while the canvas moves and zoo
 It is above the other windows and below the panels. Good for a video, a call or a small
 tool.
 
-- `position` counts from the middle of the monitor, with y up. Without it the window is in
-  the middle. A position that is partly off the monitor is moved inside when the window opens.
-- To find the numbers, pin the window with `Mod+T`, drag it to its place, and read them from
-  the list `pinned` of `driftwm msg state`.
+- At an edge or a corner `position` is the gap between the window and the edge: here 20 pixels on
+  the right and 20 below. The gap stays the same when the window or the monitor changes its size.
+  With `true` the top left corner of the window stays where it is.
+- Without `position` the window is in the middle, or touches its edge or corner. A position that
+  is partly off the monitor is moved inside when the window opens.
+- The edges are those of the whole monitor, with the panels: at `"bottom"` without a gap the window
+  is behind a panel there.
+- A rule that changes the `pinned_to_screen` of an earlier rule needs its own `position` too,
+  because the old numbers then count from another place.
+- To find the numbers, drag the pinned window to its place, and read them from the list `pinned` of
+  `driftwm msg state`. `Mod+T` pins a window without a rule, and its numbers are for `true`.
 - `Alt+Tab`, snapping, maximizing, centering and `Mod` + arrow leave it out. Of the
   [screenshots of the canvas](screenshots.md#screenshots-of-the-canvas) only `window` has it. It
   can still be focused and closed. In a title bar that driftwm draws, a small dot shows that it is
@@ -120,7 +127,18 @@ In each `[[window_rules]]` entry:
 
 ### `pinned_to_screen`
 
-`true` pins the window to the screen. `toggle-pin-to-screen` unpins it.
+Pins the window to the screen: to the middle, an edge or a corner of the monitor. `position` counts from there. `toggle-pin-to-screen` unpins it.
+
+- `true`: the middle, x to the right and y up.
+- `"top-left"`: x to the right and y down.
+- `"top"`: x from the middle to the right, y down.
+- `"top-right"`: x to the left and y down.
+- `"left"`: x to the right, y from the middle up.
+- `"right"`: x to the left, y from the middle up.
+- `"bottom-left"`: x to the right and y up.
+- `"bottom"`: x from the middle to the right, y up.
+- `"bottom-right"`: x to the left and y up.
+- `false`: not pinned, the default.
 
 <!-- /settings -->
 
