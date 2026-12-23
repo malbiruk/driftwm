@@ -5,6 +5,7 @@ mod handlers;
 mod input;
 mod ipc;
 mod listener;
+mod loop_watch;
 mod region;
 mod render;
 mod signals;
@@ -338,7 +339,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     tracing::info!("Starting event loop — launch apps with: WAYLAND_DISPLAY={socket_name} <app>");
+    let mut loop_watch = loop_watch::LoopWatch::new(&event_loop.handle())?;
     let run_result = event_loop.run(None, &mut data, |data| {
+        let callbacks_done = std::time::Instant::now();
         // Before the render: on an idle loop the outputs it marks dirty are
         // drawn by this same pass. Before the settle too, which then sees a
         // flight this arms.
@@ -363,6 +366,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Last, so a camera animation that ticked during this iteration's
         // render is diffed at the position it actually reached.
         data.session_store_watch_cameras();
+        if let Some(warning) = loop_watch.turn_done(callbacks_done) {
+            tracing::warn!("{warning}");
+        }
     });
 
     // Deliberately no durable session write here: by this point the batch that

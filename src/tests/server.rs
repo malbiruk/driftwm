@@ -93,7 +93,9 @@ impl Server {
         // first, the settle at `clock`.
         // `write_state_file_if_dirty` is intentionally not driven — production
         // only calls it from the render loops, and a test must never write
-        // $XDG_RUNTIME_DIR/driftwm/state. Anything else added to that closure
+        // $XDG_RUNTIME_DIR/driftwm/state. The slow-turn warning
+        // (`src/loop_watch.rs`) has nothing to mirror: it times the turn and
+        // touches no state. Anything else added to that closure
         // has to be mirrored here, or a pump stops standing in for a loop
         // iteration and whatever was added goes untested.
         self.state.keep_up_canvas_box();

@@ -28,7 +28,7 @@ While an output's zoom rests above 100%, windows and canvas layers are told a la
 
 ## Never block the event loop
 
-calloop is single-threaded. A 50ms DNS lookup, a slow file read, a stuck subprocess — anything that blocks the main thread freezes the entire compositor. All I/O must be async or offloaded.
+calloop is single-threaded. A 50ms DNS lookup, a slow file read, a stuck subprocess — anything that blocks the main thread freezes the entire compositor. All I/O must be async or offloaded. A turn that takes 250 ms or more logs a warning (`src/loop_watch.rs`, at most one per 10 s); the capture of a large `msg screenshot` still runs on the loop and is the known way to get one.
 
 ## Never lock `output_state` in a scrutinee
 
