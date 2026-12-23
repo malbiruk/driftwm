@@ -13,7 +13,7 @@ use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use smithay::reexports::calloop::EventLoop;
@@ -64,6 +64,9 @@ use wayland_protocols::ext::workspace::v1::client::{
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
     self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 };
 use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
     wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
@@ -177,6 +180,8 @@ pub struct State {
     pub ext_session_lock_manager: Option<ExtSessionLockManagerV1>,
     /// Bound only when the fixture was given a syncobj global (`super::syncobj`).
     pub syncobj_manager: Option<WpLinuxDrmSyncobjManagerV1>,
+    /// Bound only when the fixture was given a dmabuf global (`super::syncobj`).
+    pub linux_dmabuf: Option<ZwpLinuxDmabufV1>,
     pub idle_notifier: Option<ExtIdleNotifierV1>,
     pub virtual_keyboard_manager: Option<ZwpVirtualKeyboardManagerV1>,
     pub tablet_manager: Option<ZwpTabletManagerV2>,
@@ -748,6 +753,7 @@ impl Client {
             xdg_wm_dialog: None,
             ext_session_lock_manager: None,
             syncobj_manager: None,
+            linux_dmabuf: None,
             idle_notifier: None,
             virtual_keyboard_manager: None,
             tablet_manager: None,
@@ -2391,6 +2397,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpLinuxDrmSyncobjManagerV1::interface().name {
                     let version = min(version, WpLinuxDrmSyncobjManagerV1::interface().version);
                     state.syncobj_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZwpLinuxDmabufV1::interface().name {
+                    let version = min(version, ZwpLinuxDmabufV1::interface().version);
+                    state.linux_dmabuf = Some(registry.bind(name, version, qh, ()));
                 } else if interface == ExtIdleNotifierV1::interface().name {
                     let version = min(version, ExtIdleNotifierV1::interface().version);
                     state.idle_notifier = Some(registry.bind(name, version, qh, ()));
@@ -2897,6 +2906,20 @@ impl Dispatch<WlBuffer, ()> for State {
     }
 }
 
+/// Counts the `wl_buffer.release` events of one buffer.
+impl Dispatch<WlBuffer, Arc<AtomicUsize>> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlBuffer,
+        _event: <WlBuffer as wayland_client::Proxy>::Event,
+        releases: &Arc<AtomicUsize>,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        releases.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 impl Dispatch<WlShm, ()> for State {
     fn event(
         _state: &mut Self,
@@ -3345,6 +3368,8 @@ impl Dispatch<ExtIdleNotificationV1, ()> for State {
 wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjManagerV1);
 wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjTimelineV1);
 wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjSurfaceV1);
+wayland_client::delegate_noop!(State: ignore ZwpLinuxDmabufV1);
+wayland_client::delegate_noop!(State: ignore ZwpLinuxBufferParamsV1);
 
 impl Dispatch<ExtSessionLockManagerV1, ()> for State {
     fn event(

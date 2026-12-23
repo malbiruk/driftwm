@@ -81,6 +81,7 @@ mod fullscreen_handoff;
 mod gesture_move;
 mod gesture_resize;
 mod getting_started;
+mod held_buffers;
 mod home;
 mod hot_corners;
 mod hotplug;

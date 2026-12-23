@@ -88,7 +88,7 @@ impl Server {
         self.display.dispatch_clients(&mut self.state).ok();
 
         // The per-iteration duties main.rs's run-closure performs, in its
-        // order, minus rendering and the two sweeps (each scenario drives those
+        // order, minus rendering and the three sweeps (each scenario drives those
         // with its own injected `now`); the canvas box and the zoom settle run
         // first, the settle at `clock`.
         // `write_state_file_if_dirty` is intentionally not driven — production
