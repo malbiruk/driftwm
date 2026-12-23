@@ -14,8 +14,8 @@ use crate::state::StageWindow;
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, key_press, key_release, pointer_to, press, release};
 use super::{
-    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, config, keyboard_focus,
-    map_window, server_surface, window_by_app_id,
+    Fixture, PositionOfI32, adopt_last_configure, assert_widget_below, config, is_activated,
+    keyboard_focus, map_window, server_surface, window_by_app_id,
 };
 
 /// The evdev code `key_press` reports Alt as; `alt+right` is the default
@@ -157,6 +157,11 @@ fn a_window_focused_before_it_became_a_widget_hands_the_keyboard_back() {
         "a widget is not in the focus history"
     );
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&normal)));
+    assert_eq!(
+        (is_activated(&normal), is_activated(&widget)),
+        (true, false),
+        "(normal, widget) drawn active"
+    );
 }
 
 /// The settle re-maps the window once the client commits the new size.

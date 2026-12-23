@@ -5059,10 +5059,10 @@ fn a_widget_adopted_from_a_focused_stand_in_stacks_below_every_window() {
     assert_the_adopted_widget_stacks_below_every_window(FocusAtRelaunch::StandIn);
 }
 
-/// The adopt runs in the pass that makes the window a widget, another rule
-/// having matched it at its first commit.
-#[test]
-fn a_window_that_becomes_a_widget_as_it_is_adopted_keeps_the_stand_ins_keyboard() {
+/// The stand-in of "x", over window "below", is relaunched and adopted in the
+/// pass that makes "x" a widget, another rule having matched it at its first
+/// commit. Returns the app the keyboard ends up on.
+fn keyboard_after_an_adopt_that_makes_a_widget(focus: FocusAtAdopt) -> Option<String> {
     let tmp = TempDir::new();
     let mut f = Fixture::with_config(config(
         r#"
@@ -5079,13 +5079,28 @@ widget = true
     inject_cache(&mut f, &tmp, &["x"]);
     let below_id = f.add_client();
     map_window(&mut f, below_id, "below", (400, 300));
+    let below = window_by_app_id(&mut f, "below").unwrap();
     let sid = insert_suspended(&mut f, 1, "x", (300, 200), (400, 300));
-    f.state().focus_and_raise_suspended(sid);
+    if matches!(focus, FocusAtAdopt::StandIn) {
+        f.state().focus_and_raise_suspended(sid);
+    }
 
     f.state().relaunch_suspended(sid);
     let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
     let cid = f.add_client();
     let surface = begin_window(&mut f, cid, "x");
+    if matches!(focus, FocusAtAdopt::Window) {
+        let window = f
+            .state()
+            .stage
+            .windows()
+            .filter_map(|w| w.client())
+            .find(|w| **w != below)
+            .cloned()
+            .expect("staged");
+        f.state()
+            .raise_and_focus(&window, smithay::utils::SERIAL_COUNTER.next_serial());
+    }
     present_token(&mut f, cid, &surface, token);
     f.client(cid).window(&surface).set_title("panel");
     finish_window(&mut f, cid, &surface, (300, 200));
@@ -5095,12 +5110,35 @@ widget = true
         adopted.is_widget() && !suspended_present(&mut f),
         "setup: the window was adopted as a widget"
     );
-    assert_eq!(keyboard_app(&mut f), Some("x".to_string()));
     assert!(
         !mru_client_order(&mut f).contains(&adopted),
         "a widget is not in the focus history"
     );
     assert_every_widget_stacks_below_every_window(&mut f);
+    keyboard_app(&mut f)
+}
+
+/// What held the keyboard when the window was adopted.
+#[derive(Clone, Copy)]
+enum FocusAtAdopt {
+    StandIn,
+    Window,
+}
+
+#[test]
+fn a_window_that_becomes_a_widget_as_it_is_adopted_keeps_the_stand_ins_keyboard() {
+    assert_eq!(
+        keyboard_after_an_adopt_that_makes_a_widget(FocusAtAdopt::StandIn),
+        Some("x".to_string())
+    );
+}
+
+#[test]
+fn a_focused_window_that_becomes_a_widget_as_it_is_adopted_hands_the_keyboard_back() {
+    assert_eq!(
+        keyboard_after_an_adopt_that_makes_a_widget(FocusAtAdopt::Window),
+        Some("below".to_string())
+    );
 }
 
 /// Without a widget rule the relaunched window is the stand-in come back, and

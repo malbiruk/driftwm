@@ -188,6 +188,11 @@ impl DriftWm {
             None => self.may_focus_on_map(window, applied.as_ref()),
         };
         let mut ended_fullscreen: Option<Output> = None;
+        // Read before an adopt, which gives the window the keyboard its
+        // stand-in held.
+        let held_focus = self
+            .window_focus_surface()
+            .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
 
         let placement = if let Some(sid) = adopted_sid {
             // An adopted window keeps the stand-in's canvas rect;
@@ -304,16 +309,12 @@ impl DriftWm {
             // hand on only if something focused it before this rule matched.
             // Otherwise it stays put: the history's head is the last normal
             // window, not the pinned window, modal dialog or on-demand layer
-            // that may hold the keyboard now. An adopted window keeps the
-            // keyboard its stand-in held.
-            let held_focus = !matches!(placement, Placement::Adopted)
-                && self
-                    .window_focus_surface()
-                    .is_some_and(|t| focus_belongs_to_toplevel(&t.0, root));
+            // that may hold the keyboard now.
             if held_focus && let Some(prev) = self.stage.focus_history().first().cloned() {
                 let serial = SERIAL_COUNTER.next_serial();
                 let focus = prev.wl_surface().map(|s| FocusTarget(s.into_owned()));
                 self.set_window_focus(focus, serial);
+                self.set_activated_exclusive(&prev);
             }
         }
 
