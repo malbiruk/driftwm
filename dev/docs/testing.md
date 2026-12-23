@@ -246,18 +246,20 @@ pinning the bug forever.
 `cargo test` lane stays hermetic and deterministic; anything that steps
 outside it carries `#[ignore = "reason"]` and runs via
 `cargo test -- --include-ignored` (or `-- --ignored` for just those). CI runs
-the full include-ignored lane. Three kinds exist today: the soak/leak scenario
+the full include-ignored lane. Four kinds exist today: the soak/leak scenario
 (`src/tests/soak.rs`) churns hundreds of windows and asserts counters, file
 descriptors, and RSS all plateau — the fd/RSS assertions are process-wide, so
 prefer running it alone (`cargo test --bin driftwm soak -- --ignored`) when
 debugging a failure; the real-client scenario
 (`src/tests/real_clients.rs`) spawns an actual `foot`/`weston-terminal`
 against a private wayland + IPC socket and drives it over the wire,
-self-skipping when neither is on `PATH`; and the GL scenarios
+self-skipping when neither is on `PATH`; the GL scenarios
 (`src/tests/render_pixels.rs`, the other `*_pixels.rs`, and more) give the
 fixture a real GLES renderer on Mesa's surfaceless EGL platform
 (`src/tests/gl.rs`) and assert on what it draws, self-skipping where there is
-no EGL/GLES. A fourth ignored test, `pull_cost_bench`, only prints timings. smithay keeps
+no EGL/GLES; and the explicit-sync scenarios give the fixture the syncobj
+global on a real DRM render node (`src/tests/syncobj.rs`), self-skipping where
+no render node can wait on a syncobj, which includes CI. A fifth ignored test, `pull_cost_bench`, only prints timings. smithay keeps
 surfaceless displays in a process-global set and terminates one when its last
 handle drops, so those scenarios take `gl::lock()` as their first statement and
 run one at a time whatever the harness's thread count — a new GL scenario must

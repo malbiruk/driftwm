@@ -23,6 +23,7 @@ use smithay::{
         input::Libinput,
     },
     wayland::dmabuf::DmabufFeedbackBuilder,
+    wayland::drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
 };
 
 use crate::backend::Backend;
@@ -233,6 +234,13 @@ pub fn init_udev(
         .dmabuf_state
         .create_global_with_default_feedback::<DriftWm>(&data.display_handle, &default_feedback);
     data.dmabuf_global = Some(dmabuf_global);
+    // Explicit sync: see the readiness blocker in `new_surface`.
+    if supports_syncobj_eventfd(&opened[0].drm_fd) {
+        tracing::info!("Explicit sync (linux-drm-syncobj-v1) enabled");
+        let syncobj =
+            DrmSyncobjState::new::<DriftWm>(&data.display_handle, opened[0].drm_fd.clone());
+        data.syncobj_state = Some(syncobj);
+    }
 
     // Compile the chrome and blur shaders on the primary renderer before any
     // frame renders (attach_gpu below queues the first frames); the background

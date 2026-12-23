@@ -134,6 +134,7 @@ use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_se
 use smithay::utils::Physical;
 use smithay::wayland::background_effect::BackgroundEffectState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
@@ -1063,6 +1064,9 @@ pub struct DriftWm {
 
     pub dmabuf_state: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
+    /// Explicit sync (`wp_linux_drm_syncobj_manager_v1`). Udev only, and only
+    /// when the primary GPU can wait on a syncobj through an eventfd.
+    pub syncobj_state: Option<DrmSyncobjState>,
     /// DRM render-node `dev_t` and DMA-BUF formats. `None` on winit (nested
     /// compositor has no direct DRM device). Used by ext-image-copy-capture.
     pub render_device: Option<u64>,

@@ -14,6 +14,7 @@ use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 use super::input_backend::{FakeDevice, axis_at, key_press, key_release, pointer_to};
+use super::syncobj::{Syncobj, syncobj_surface};
 use super::{
     Fixture, PositionOfI32, TICK, adopt_last_configure, canvas_loc, client_sees_maximized, config,
     map_top_panel, park_view, settle, window_by_app_id,
@@ -3966,6 +3967,65 @@ fn an_orphaned_layer_commit_with_a_buffer_does_not_kill_the_client() {
     assert!(
         window_by_app_id(&mut f, "still-alive").is_some(),
         "the client must survive the orphaned buffered commit"
+    );
+}
+
+/// The same orphaned commit from a client using explicit sync. smithay's
+/// syncobj hook runs after the one that strips the buffer, so an acquire point
+/// left behind would post `no_buffer` on the live `wp_linux_drm_syncobj_surface_v1`
+/// and kill the client; the commit's release point must still be signalled,
+/// or a client waiting on it to reuse the buffer stalls.
+#[test]
+#[ignore = "needs a DRM render node that can wait on a syncobj"]
+fn an_orphaned_layer_commit_with_sync_points_does_not_kill_the_client_and_is_released() {
+    let mut f = Fixture::new();
+    let Some(syncobj) = Syncobj::enable(
+        &mut f,
+        "an_orphaned_layer_commit_with_sync_points_does_not_kill_the_client_and_is_released",
+    ) else {
+        return;
+    };
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let layer = f
+        .client(id)
+        .create_layer(None, zwlr_layer_shell_v1::Layer::Overlay, "panel");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(super::client::LayerConfigureProps {
+        size: Some((400, 300)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.double_roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.set_size(400, 300);
+    layer.attach_new_buffer();
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let timeline = syncobj.timeline(f.client(id));
+    let sync = syncobj_surface(f.client(id), &surface);
+    f.client(id).layer(&surface).layer_surface.destroy();
+    f.double_roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_buffer();
+    sync.set_acquire_point(&timeline.proxy, 0, 1);
+    sync.set_release_point(&timeline.proxy, 0, 2);
+    layer.commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        syncobj.signalled(&timeline),
+        2,
+        "the discarded commit's release point must be signalled"
+    );
+    map_settled(&mut f, id, "still-alive", (400, 300));
+    assert!(
+        window_by_app_id(&mut f, "still-alive").is_some(),
+        "the client must survive the orphaned commit with sync points"
     );
 }
 

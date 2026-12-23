@@ -65,6 +65,11 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_man
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
     self, WpFractionalScaleV1,
 };
+use wayland_protocols::wp::linux_drm_syncobj::v1::client::{
+    wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+    wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+    wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+};
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_confined_pointer_v1::{
     self, ZwpConfinedPointerV1,
 };
@@ -170,6 +175,8 @@ pub struct State {
     pub xdg_activation: Option<XdgActivationV1>,
     pub xdg_wm_dialog: Option<XdgWmDialogV1>,
     pub ext_session_lock_manager: Option<ExtSessionLockManagerV1>,
+    /// Bound only when the fixture was given a syncobj global (`super::syncobj`).
+    pub syncobj_manager: Option<WpLinuxDrmSyncobjManagerV1>,
     pub idle_notifier: Option<ExtIdleNotifierV1>,
     pub virtual_keyboard_manager: Option<ZwpVirtualKeyboardManagerV1>,
     pub tablet_manager: Option<ZwpTabletManagerV2>,
@@ -740,6 +747,7 @@ impl Client {
             xdg_activation: None,
             xdg_wm_dialog: None,
             ext_session_lock_manager: None,
+            syncobj_manager: None,
             idle_notifier: None,
             virtual_keyboard_manager: None,
             tablet_manager: None,
@@ -2380,6 +2388,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == ExtSessionLockManagerV1::interface().name {
                     let version = min(version, ExtSessionLockManagerV1::interface().version);
                     state.ext_session_lock_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == WpLinuxDrmSyncobjManagerV1::interface().name {
+                    let version = min(version, WpLinuxDrmSyncobjManagerV1::interface().version);
+                    state.syncobj_manager = Some(registry.bind(name, version, qh, ()));
                 } else if interface == ExtIdleNotifierV1::interface().name {
                     let version = min(version, ExtIdleNotifierV1::interface().version);
                     state.idle_notifier = Some(registry.bind(name, version, qh, ()));
@@ -3330,6 +3341,10 @@ impl Dispatch<ExtIdleNotificationV1, ()> for State {
         }
     }
 }
+
+wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjManagerV1);
+wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjTimelineV1);
+wayland_client::delegate_noop!(State: WpLinuxDrmSyncobjSurfaceV1);
 
 impl Dispatch<ExtSessionLockManagerV1, ()> for State {
     fn event(

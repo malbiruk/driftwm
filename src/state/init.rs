@@ -365,6 +365,7 @@ impl DriftWm {
             resize_crossfades: HashMap::new(),
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
+            syncobj_state: None,
             render_device: None,
             render_dmabuf_formats: None,
             cursor_shape_state,

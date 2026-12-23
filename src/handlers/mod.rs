@@ -27,6 +27,7 @@ use smithay::{
     utils::{Logical, Point},
     wayland::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState},
         fractional_scale::FractionalScaleHandler,
         idle_inhibit::IdleInhibitHandler,
         input_method::{InputMethodHandler, PopupSurface},
@@ -239,6 +240,12 @@ impl TabletSeatHandler for DriftWm {
             return;
         }
         self.cursor.cursor_status = image;
+    }
+}
+
+impl DrmSyncobjHandler for DriftWm {
+    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
+        self.syncobj_state.as_mut()
     }
 }
 

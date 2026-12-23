@@ -34,6 +34,7 @@ use super::input_backend::{
     touch_down, touch_down_screen_from, touch_motion, touch_motion_screen_from, touch_up,
     touch_up_from,
 };
+use super::syncobj::{Syncobj, syncobj_surface};
 use super::touch_output::{left_panel, right_panel, two_panels};
 use super::{
     Fixture, PositionOfI32, give_ssd, keyboard_focus, map_top_layer, map_window, pointer_focus,
@@ -2181,6 +2182,48 @@ fn an_orphaned_lock_commit_with_a_buffer_does_not_kill_the_client() {
         window_by_app_id(&mut f, "still-alive").is_some(),
         "the client must survive the orphaned lock-surface commit that carries a \
          buffer"
+    );
+}
+
+/// The orphaned commit with a buffer, from a client using explicit sync: the
+/// buffer is taken, so the commit's acquire point must go with it (smithay's
+/// syncobj hook would post `no_buffer` on the live
+/// `wp_linux_drm_syncobj_surface_v1`) and its release point must be signalled.
+#[test]
+#[ignore = "needs a DRM render node that can wait on a syncobj"]
+fn an_orphaned_lock_commit_with_sync_points_does_not_kill_the_client_and_is_released() {
+    let mut f = Fixture::new();
+    let Some(syncobj) = Syncobj::enable(
+        &mut f,
+        "an_orphaned_lock_commit_with_sync_points_does_not_kill_the_client_and_is_released",
+    ) else {
+        return;
+    };
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    orphan_the_role(&mut f, id, &output);
+
+    let timeline = syncobj.timeline(f.client(id));
+    let surface = f.client(id).last_lock_surface().surface.clone();
+    let sync = syncobj_surface(f.client(id), &surface);
+    let lock_surface = f.client(id).last_lock_surface();
+    lock_surface.set_size(1920, 1080);
+    lock_surface.attach_new_buffer();
+    sync.set_acquire_point(&timeline.proxy, 0, 1);
+    sync.set_release_point(&timeline.proxy, 0, 2);
+    lock_surface.commit();
+    f.double_roundtrip(id);
+
+    assert_eq!(
+        syncobj.signalled(&timeline),
+        2,
+        "the discarded commit's release point must be signalled"
+    );
+    map_window(&mut f, id, "still-alive", (400, 300));
+    assert!(
+        window_by_app_id(&mut f, "still-alive").is_some(),
+        "the client must survive the orphaned lock-surface commit with sync points"
     );
 }
 
