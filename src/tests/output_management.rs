@@ -33,6 +33,7 @@ fn test_disable_output_unmaps_and_reassigns_pinned() {
         PinnedSite {
             output: o1.name(),
             screen_pos: Point::from((100, 100)),
+            edge: None,
         },
     );
     assert_eq!(

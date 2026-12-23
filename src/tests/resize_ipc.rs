@@ -50,7 +50,12 @@ fn cached_content_size(f: &mut Fixture, window: &Window) -> (f64, f64) {
 
 /// Commit a size the compositor never asked for, as a client does on a font
 /// change or its own `resize()` call. Nothing to ack — no configure is owed.
-fn client_resizes_itself(f: &mut Fixture, id: ClientId, surface: &ClientSurface, size: (u16, u16)) {
+pub(super) fn client_resizes_itself(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &ClientSurface,
+    size: (u16, u16),
+) {
     let window = f.client(id).window(surface);
     window.set_size(size.0, size.1);
     window.attach_new_buffer();

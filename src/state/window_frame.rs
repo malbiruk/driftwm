@@ -469,6 +469,16 @@ pub(crate) fn answered_configured_size(window: &Window) -> bool {
     answered == Some(configured_window_size(window))
 }
 
+/// Whether the client was sent a size that it has not committed since. Unlike
+/// the opposite of [`answered_configured_size`], `false` for one that was never
+/// sent any.
+pub(crate) fn owes_last_size(window: &Window) -> bool {
+    window.toplevel().is_some_and(|toplevel| {
+        toplevel.with_pending_state(|state| state.size)
+            != toplevel.with_committed_state(|state| state.and_then(|s| s.size))
+    })
+}
+
 /// Content top-left that places a frame of `size` (plus its `bar` strip) so its
 /// visual center lands on `center`. Inverse of [`visual_frame_center`]; used by
 /// the fit exit and the pending-recenter completion to re-place a window around

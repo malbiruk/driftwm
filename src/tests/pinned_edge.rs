@@ -1,0 +1,615 @@
+//! A window pinned to an edge or corner of the monitor keeps its distance to it
+//! when its size, its frame or its monitor changes, and only the hand changes
+//! the distance. `verify_stage_invariants` checks after every dispatch that the
+//! pin is where its distance says, so an event that is missed also fails there.
+
+use driftwm::config::{BTN_LEFT, BTN_RIGHT};
+use driftwm::protocols::output_management::{OutputManagementHandler, RequestedHeadConfig};
+use smithay::desktop::Window;
+use smithay::output::{Mode, Output};
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationWireMode;
+use smithay::utils::{Logical, Point};
+use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use super::client::ClientId;
+use super::input_backend::{
+    FakeDevice, KEY_LEFTALT, KEY_LEFTSHIFT, key_press, key_release, pointer_to_screen, press,
+    release,
+};
+use super::resize_ipc::client_resizes_itself;
+use super::{
+    Fixture, ack_with_size, adopt_last_configure, config, map_window, to_canvas, window_by_app_id,
+};
+use crate::ipc::dispatch;
+use crate::ipc::protocol::Request;
+use crate::state::{DriftWm, StageWindow, output_logical_size};
+
+/// A 1920x1080 monitor with one window that the rule `keys` pins.
+struct Pinned {
+    f: Fixture,
+    output: Output,
+    id: ClientId,
+    surface: WlSurface,
+    window: Window,
+}
+
+fn rule(keys: &str) -> String {
+    format!("[[window_rules]]\napp_id = \"pin\"\n{keys}\n")
+}
+
+fn pinned(keys: &str, size: (u16, u16)) -> Pinned {
+    pinned_with("", keys, size)
+}
+
+fn pinned_with(settings: &str, keys: &str, size: (u16, u16)) -> Pinned {
+    let mut f = Fixture::with_config(config(&format!("{settings}\n{}", rule(keys))));
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = map_window(&mut f, id, "pin", size);
+    let window = window_by_app_id(&mut f, "pin").unwrap();
+    assert!(f.state().is_pinned(&window), "precondition: the rule pins");
+    Pinned {
+        f,
+        output,
+        id,
+        surface,
+        window,
+    }
+}
+
+/// How far the frame of the window is from each side of its monitor.
+#[derive(Debug, PartialEq)]
+struct Gaps {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Pinned {
+    fn gaps(&mut self) -> Gaps {
+        let state = self.f.state();
+        let site = state.stage.pin_of(&self.window).expect("pinned").clone();
+        let output = output_logical_size(&state.output_by_name(&site.output).unwrap());
+        let chrome = state.element_chrome(&self.window);
+        let frame = chrome.frame_loc(site.screen_pos);
+        let size = chrome.frame_size(self.window.geometry().size);
+        Gaps {
+            left: frame.x,
+            top: frame.y,
+            right: output.w - frame.x - size.w,
+            bottom: output.h - frame.y - size.h,
+        }
+    }
+
+    /// The gaps to the right and the bottom, for a window pinned there.
+    fn corner(&mut self) -> (i32, i32) {
+        let gaps = self.gaps();
+        (gaps.right, gaps.bottom)
+    }
+
+    fn app_takes(&mut self, size: (u16, u16)) {
+        client_resizes_itself(&mut self.f, self.id, &self.surface, size);
+    }
+
+    /// A commit that changes nothing: a frame with the size of the last one.
+    fn repaint(&mut self) {
+        let window = self.f.client(self.id).window(&self.surface);
+        window.attach_new_buffer();
+        window.commit();
+        self.f.double_roundtrip(self.id);
+    }
+
+    fn content_loc(&mut self) -> Point<f64, Logical> {
+        let site = self.f.state().stage.pin_of(&self.window).unwrap();
+        site.screen_pos.to_f64()
+    }
+
+    /// Hold Alt and drag from `(x, y)` in the window by `by`, and keep the
+    /// button down.
+    fn hold_drag(&mut self, from: (f64, f64), by: (f64, f64)) -> FakeDevice {
+        let mouse = FakeDevice::mouse();
+        let at = self.content_loc() + Point::from(from);
+        key_press(&mut self.f, KEY_LEFTALT);
+        pointer_to_screen(&mut self.f, &mouse, at);
+        press(&mut self.f, &mouse, BTN_LEFT);
+        key_release(&mut self.f, KEY_LEFTALT);
+        pointer_to_screen(&mut self.f, &mouse, at + Point::from(by));
+        self.f.double_roundtrip(self.id);
+        mouse
+    }
+
+    fn drag(&mut self, from: (f64, f64), by: (f64, f64)) {
+        let mouse = self.hold_drag(from, by);
+        release(&mut self.f, &mouse, BTN_LEFT);
+        self.f.double_roundtrip(self.id);
+    }
+
+    /// Resize by hand from the corner of the window at `(x, y)`, in two steps.
+    /// The app is slow: it answers the first one after the button is up, and
+    /// the last one after that.
+    fn resize_by_hand(&mut self, from: (f64, f64), by: (f64, f64)) {
+        let mouse = FakeDevice::mouse();
+        let at = self.content_loc() + Point::from(from);
+        key_press(&mut self.f, KEY_LEFTALT);
+        key_press(&mut self.f, KEY_LEFTSHIFT);
+        pointer_to_screen(&mut self.f, &mouse, at);
+        press(&mut self.f, &mouse, BTN_RIGHT);
+        key_release(&mut self.f, KEY_LEFTSHIFT);
+        key_release(&mut self.f, KEY_LEFTALT);
+        let half = Point::from((by.0 / 2.0, by.1 / 2.0));
+        pointer_to_screen(&mut self.f, &mouse, at + half);
+        self.f.double_roundtrip(self.id);
+
+        let (w, h) = self.asked_size();
+        let window = self.f.client(self.id).window(&self.surface);
+        window.set_size(w as u16, h as u16);
+        window.attach_new_buffer();
+        window.ack_last_and_commit();
+        pointer_to_screen(&mut self.f, &mouse, at + Point::from(by));
+        release(&mut self.f, &mouse, BTN_RIGHT);
+        self.f.double_roundtrip(self.id);
+        assert_eq!(
+            self.window.geometry().size,
+            (w, h).into(),
+            "precondition: the first answer is in"
+        );
+        assert_ne!(
+            self.asked_size(),
+            (w, h),
+            "precondition: another size was asked for since"
+        );
+        adopt_last_configure(&mut self.f, self.id, &self.surface);
+    }
+
+    /// Press the resize button in the top left of the window and let go.
+    fn resize_without_motion(&mut self) {
+        let mouse = FakeDevice::mouse();
+        let at = self.content_loc() + Point::from((10.0, 10.0));
+        key_press(&mut self.f, KEY_LEFTALT);
+        pointer_to_screen(&mut self.f, &mouse, at);
+        press(&mut self.f, &mouse, BTN_RIGHT);
+        release(&mut self.f, &mouse, BTN_RIGHT);
+        key_release(&mut self.f, KEY_LEFTALT);
+    }
+
+    fn asked_size(&mut self) -> (i32, i32) {
+        let window = self.f.client(self.id).window(&self.surface);
+        window.configures_received.last().unwrap().1.size
+    }
+
+    fn set_scale(&mut self, scale: f64) {
+        assert!(
+            self.f
+                .state()
+                .apply_output_config(vec![RequestedHeadConfig {
+                    output_name: self.output.name(),
+                    enabled: true,
+                    mode_index: None,
+                    custom_mode: None,
+                    position: None,
+                    transform: None,
+                    scale: Some(scale),
+                }])
+        );
+    }
+
+    fn set_mode(&mut self, size: (i32, i32)) {
+        let mode = Mode {
+            size: size.into(),
+            refresh: 60_000,
+        };
+        self.f.state().mode_landed(&self.output, mode);
+    }
+
+    fn enter_fullscreen(&mut self) {
+        let output = self.output.clone();
+        self.f.state().enter_fullscreen(&self.window, Some(output));
+        self.f.double_roundtrip(self.id);
+        adopt_last_configure(&mut self.f, self.id, &self.surface);
+        assert_eq!(self.window.geometry().size, (1920, 1080).into());
+    }
+
+    fn exit_fullscreen(&mut self) {
+        let output = self.output.clone();
+        self.f.state().exit_fullscreen_on(&output);
+        self.f.double_roundtrip(self.id);
+    }
+
+    fn reload(&mut self, toml: &str) {
+        self.f.state().reload_config_from_contents(toml);
+        // No backend takes the mode a reload queues.
+        self.f.state().pending_mode_changes.clear();
+    }
+
+    fn pin_verb(&mut self, on: bool) {
+        dispatch(
+            Request::Pin {
+                window: None,
+                value: Some(on),
+            },
+            self.f.state(),
+        )
+        .unwrap();
+    }
+}
+
+const CORNER: &str = "pinned_to_screen = \"bottom-right\"\nposition = [20, 40]";
+
+#[test]
+fn a_window_at_an_edge_touches_it_with_its_title_bar_and_border() {
+    let mut p = pinned(
+        "pinned_to_screen = \"top\"\ndecoration = \"server\"\nborder_width = 4",
+        (400, 300),
+    );
+    let chrome = p.f.state().element_chrome(&p.window);
+    assert_eq!((chrome.bar, chrome.border), (25, 4), "precondition");
+    assert_eq!(
+        p.gaps(),
+        Gaps {
+            left: 756,
+            top: 0,
+            right: 756,
+            bottom: 747
+        }
+    );
+}
+
+#[test]
+fn a_position_past_the_edge_opens_on_the_monitor() {
+    let mut p = pinned(
+        "pinned_to_screen = \"bottom-right\"\nposition = [-50, 5000]",
+        (400, 300),
+    );
+    assert_eq!(
+        p.gaps(),
+        Gaps {
+            left: 1520,
+            top: 0,
+            right: 0,
+            bottom: 780
+        }
+    );
+}
+
+#[test]
+fn a_window_larger_than_the_monitor_sticks_out_opposite_its_edge() {
+    let mut p = pinned(CORNER, (400, 1200));
+    assert_eq!(
+        p.gaps(),
+        Gaps {
+            left: 1500,
+            top: -120,
+            right: 20,
+            bottom: 0
+        }
+    );
+}
+
+#[test]
+fn an_app_that_changes_its_size_keeps_its_corner() {
+    let mut p = pinned(CORNER, (400, 300));
+    for size in [(800, 600), (333, 251), (400, 300)] {
+        p.app_takes(size);
+        assert_eq!(p.corner(), (20, 40), "at {size:?}");
+    }
+}
+
+#[test]
+fn odd_sizes_do_not_walk_a_window_along_its_edge() {
+    let mut p = pinned("pinned_to_screen = \"top\"\nposition = [7, 10]", (400, 300));
+    let opened = p.gaps();
+    for i in 0..20 {
+        p.app_takes((401 + 2 * i, 301 + 2 * i));
+        p.app_takes((400 + 2 * i, 300));
+    }
+    p.app_takes((400, 300));
+    assert_eq!(p.gaps(), opened);
+}
+
+#[test]
+fn a_window_pinned_with_true_keeps_its_top_left() {
+    let mut p = pinned(
+        "pinned_to_screen = true\nposition = [600, -300]",
+        (400, 300),
+    );
+    let opened = p.content_loc();
+    p.app_takes((800, 600));
+    p.set_scale(1.5);
+    p.set_mode((1280, 720));
+    assert_eq!(p.content_loc(), opened);
+}
+
+#[test]
+fn a_dragged_window_grows_from_its_corner_at_the_new_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (-300.0, -200.0));
+    assert_eq!(p.corner(), (320, 240), "precondition: the drag moved it");
+    p.app_takes((500, 360));
+    assert_eq!(p.corner(), (320, 240));
+}
+
+#[test]
+fn a_window_that_grows_under_a_drag_stays_with_the_pointer() {
+    let mut p = pinned(CORNER, (400, 300));
+    let mouse = p.hold_drag((200.0, 150.0), (-300.0, -200.0));
+    let held = p.content_loc();
+
+    p.app_takes((500, 360));
+    assert_eq!(p.content_loc(), held, "the pointer holds it");
+
+    release(&mut p.f, &mouse, BTN_LEFT);
+    p.f.double_roundtrip(p.id);
+    let released = p.corner();
+    p.app_takes((400, 300));
+    assert_eq!(p.corner(), released);
+}
+
+#[test]
+fn a_hand_resize_keeps_the_side_opposite_to_the_dragged_one() {
+    // From the top left the pinned corner stays, from the bottom right the
+    // other one does and the distance is another.
+    for (from, by, gaps) in [
+        ((10.0, 10.0), (-100.0, -60.0), (1400, 680, 20, 40)),
+        ((390.0, 290.0), (-100.0, -60.0), (1500, 740, 120, 100)),
+    ] {
+        let mut p = pinned(CORNER, (400, 300));
+        p.resize_by_hand(from, by);
+        let (left, top, right, bottom) = gaps;
+        let after = Gaps {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        assert_eq!(p.gaps(), after, "from {from:?}");
+
+        p.app_takes((250, 200));
+        assert_eq!(p.corner(), (right, bottom), "from {from:?}, then the app");
+    }
+}
+
+/// A window whose `decoration` is `none` may never have been sent a size.
+#[test]
+fn a_resize_that_asks_for_no_size_ends_with_the_next_commit() {
+    let mut p = pinned(&format!("{CORNER}\ndecoration = \"none\""), (400, 300));
+    let element = StageWindow::Client(p.window.clone());
+    p.resize_without_motion();
+    assert!(p.f.state().element_under_interactive_grab(&element));
+    p.repaint();
+    assert!(!p.f.state().element_under_interactive_grab(&element));
+}
+
+#[test]
+fn a_new_scale_or_mode_keeps_the_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.set_scale(1.5);
+    assert_eq!(p.corner(), (20, 40), "another scale");
+    p.set_mode((1280, 1024));
+    assert_eq!(p.corner(), (20, 40), "another mode");
+}
+
+/// The scale counts at once and the mode only when it lands, so the monitor
+/// has a size in between that is too small for the distance.
+#[test]
+fn a_mode_and_scale_changed_together_leave_the_distance_as_it_was() {
+    let mut p = pinned(
+        "pinned_to_screen = \"bottom-right\"\nposition = [900, 500]",
+        (400, 300),
+    );
+    p.set_scale(2.0);
+    assert_eq!(p.corner(), (560, 240), "limited to 960x540 meanwhile");
+    p.set_mode((3840, 2160));
+    assert_eq!(p.corner(), (900, 500));
+}
+
+#[test]
+fn a_mode_changed_while_it_is_fullscreen_keeps_the_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.enter_fullscreen();
+    p.set_mode((1280, 1024));
+    p.exit_fullscreen();
+    // 1280-20-400 and 1024-40-300, before the app has answered.
+    assert_eq!(p.content_loc(), (860.0, 684.0).into());
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn an_old_frame_after_a_fullscreen_does_not_move_it() {
+    let mut p = pinned(CORNER, (400, 300));
+    let before = p.content_loc();
+    p.enter_fullscreen();
+    p.exit_fullscreen();
+    assert_eq!(p.content_loc(), before, "back at once");
+
+    p.repaint();
+    assert_eq!(p.window.geometry().size, (1920, 1080).into());
+    assert_eq!(p.content_loc(), before, "a frame before the ack");
+
+    // A toolkit acks on receipt and draws the new size on its next frame.
+    p.f.client(p.id).window(&p.surface).ack_last();
+    p.repaint();
+    assert_eq!(p.window.geometry().size, (1920, 1080).into());
+    assert_eq!(p.content_loc(), before, "a frame after the ack");
+
+    p.app_takes((400, 300));
+    assert_eq!(p.content_loc(), before);
+
+    // Another size than the one asked for.
+    p.enter_fullscreen();
+    p.exit_fullscreen();
+    ack_with_size(&mut p.f, p.id, &p.surface, (390, 290));
+    assert_eq!(p.corner(), (20, 40));
+}
+
+/// The canvas place is what decides whether the window is in view at all.
+#[test]
+fn the_canvas_place_follows_the_pin_after_a_fullscreen() {
+    for value in ["true", "\"top-left\""] {
+        let mut p = pinned(&format!("pinned_to_screen = {value}"), (400, 300));
+        p.enter_fullscreen();
+        p.exit_fullscreen();
+        ack_with_size(&mut p.f, p.id, &p.surface, (300, 200));
+        let place = p.content_loc();
+        let canvas = p.f.state().stage.position_of(&p.window).unwrap().to_f64();
+        assert_eq!(canvas, to_canvas(&mut p.f, place), "{value}");
+    }
+}
+
+#[test]
+fn it_keeps_edge_and_distance_on_another_monitor() {
+    // On 500x400 the distance of 900 has no room.
+    for (position, there) in [((20, 40), (20, 40)), ((900, 40), (100, 40))] {
+        let keys = format!(
+            "pinned_to_screen = \"bottom-right\"\nposition = [{}, {}]",
+            position.0, position.1
+        );
+        let mut p = pinned(&keys, (400, 300));
+        let small = p.f.add_output(2, (500, 400));
+
+        p.f.state().send_pinned_to_output(&p.window, &small);
+        assert_eq!(p.corner(), there, "sent to the small one");
+        p.f.state().send_pinned_to_output(&p.window, &p.output);
+        assert_eq!(p.corner(), position, "and back");
+
+        let output = p.output.clone();
+        p.f.remove_output(&output);
+        assert_eq!(p.corner(), there, "its monitor was unplugged");
+    }
+}
+
+#[test]
+fn a_monitor_unplugged_under_its_fullscreen_hands_it_over_at_its_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    let small = p.f.add_output(2, (800, 600));
+    p.enter_fullscreen();
+    let output = p.output.clone();
+    p.f.remove_output(&output);
+    let site = p.f.state().stage.pin_of(&p.window).unwrap().clone();
+    assert_eq!(site.output, small.name());
+    // 800-20-400 and 600-40-300, for the size it was asked to go back to.
+    assert_eq!(site.screen_pos, (380, 260).into());
+
+    p.f.double_roundtrip(p.id);
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn the_last_monitor_back_with_another_size_keeps_the_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    let output = p.output.clone();
+    p.f.remove_output(&output);
+    p.f.add_output(1, (1280, 720));
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn pinned_again_it_has_the_edge_of_its_rule_and_the_new_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.pin_verb(false);
+    p.app_takes((300, 200));
+    p.pin_verb(true);
+    let pinned = p.corner();
+    assert_eq!(pinned, (120, 140), "pinned where it was drawn");
+    p.app_takes((400, 300));
+    assert_eq!(p.corner(), pinned);
+}
+
+#[test]
+fn pinned_again_without_an_edge_in_the_rule_it_keeps_its_top_left() {
+    let mut p = pinned("pinned_to_screen = true", (400, 300));
+    p.pin_verb(false);
+    p.pin_verb(true);
+    let pinned = p.content_loc();
+    p.app_takes((600, 500));
+    assert_eq!(p.content_loc(), pinned);
+}
+
+/// The app still draws the fullscreen size when the pin is measured.
+#[test]
+fn pinned_right_after_a_fullscreen_it_stays_where_that_put_it() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.pin_verb(false);
+    p.enter_fullscreen();
+    p.exit_fullscreen();
+    p.pin_verb(true);
+    let place = p.content_loc();
+    p.repaint();
+    assert_eq!(p.content_loc(), place, "still the fullscreen size");
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.content_loc(), place, "the size from before");
+}
+
+#[test]
+fn a_reload_with_a_wider_border_keeps_the_distance_of_the_frame() {
+    let mut p = pinned(CORNER, (400, 300));
+    let wider = format!("[decorations]\nborder_width = 10\n{}", rule(CORNER));
+    p.reload(&wider);
+    assert_eq!(p.f.state().element_chrome(&p.window).border, 10);
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn a_reload_leaves_a_window_partly_off_the_monitor() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (170.0, 100.0));
+    let dragged = p.corner();
+    assert_eq!(dragged, (-150, -60), "precondition: partly off");
+    p.reload(&rule(CORNER));
+    assert_eq!(p.corner(), dragged);
+}
+
+#[test]
+fn an_app_that_asks_for_a_title_bar_keeps_the_distance_of_the_frame() {
+    let mut p = pinned("pinned_to_screen = \"top\"", (400, 300));
+    let toplevel = p.window.toplevel().unwrap().clone();
+    for (mode, bar) in [
+        (DecorationWireMode::ServerSide, 25),
+        (DecorationWireMode::ClientSide, 0),
+    ] {
+        <DriftWm as XdgDecorationHandler>::request_mode(p.f.state(), toplevel.clone(), mode);
+        assert_eq!(p.f.state().element_chrome(&p.window).bar, bar);
+        assert_eq!(p.gaps().top, 0, "with a bar of {bar}");
+    }
+}
+
+#[test]
+fn a_window_dragged_partly_off_the_monitor_stays_there_until_the_monitor_changes() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (170.0, 100.0));
+    let dragged = p.corner();
+    assert_eq!(dragged, (-150, -60), "precondition: partly off");
+    p.repaint();
+    assert_eq!(p.corner(), dragged, "a repaint");
+    p.app_takes((500, 400));
+    assert_eq!(p.corner(), dragged, "another size");
+    p.set_scale(1.25);
+    assert_eq!(p.corner(), (0, 0), "another monitor size");
+}
+
+#[test]
+fn a_window_partly_off_the_monitor_is_back_on_it_after_a_mode_change_in_fullscreen() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (170.0, 100.0));
+    p.enter_fullscreen();
+    p.set_mode((1280, 1024));
+    p.exit_fullscreen();
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.corner(), (0, 0));
+}
+
+#[test]
+fn growth_far_from_its_corner_stops_at_the_monitor_and_is_undone() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (-1450.0, -700.0));
+    let dragged = p.gaps();
+    assert_eq!((dragged.left, dragged.top), (50, 40), "precondition");
+    p.app_takes((800, 600));
+    let grown = p.gaps();
+    assert_eq!((grown.left, grown.top), (0, 0));
+    p.app_takes((400, 300));
+    assert_eq!(p.gaps(), dragged);
+}

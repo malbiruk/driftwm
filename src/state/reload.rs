@@ -353,6 +353,8 @@ impl DriftWm {
         }
 
         self.apply_output_rules_after_reload();
+        // The height of the title bar or a border width may have changed.
+        self.seat_all_pins();
         self.reset_canvas_boxes();
 
         if let Some(msg) = super::errors::summarize_config_errors(&config_errors) {

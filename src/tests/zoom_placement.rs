@@ -354,6 +354,7 @@ fn a_pinned_window_is_drawn_at_its_pin_after_a_zoom_that_keeps_the_camera() {
         let pin = PinnedSite {
             output: scene.output.name(),
             screen_pos: Point::from((1500, 700)),
+            edge: None,
         };
         scene.f.state().stage.set_pin(&window, pin);
         scene.view((0.0, 0.0), from);

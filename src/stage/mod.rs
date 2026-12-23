@@ -16,7 +16,7 @@ mod tests;
 
 pub use element::StageElement;
 
-use crate::canvas::CanvasLoc;
+use crate::canvas::{CanvasLoc, PinEdge};
 use crate::layout::snap::SnapRect;
 use smithay::utils::{Logical, Point, Size};
 use std::collections::BTreeMap;
@@ -61,6 +61,21 @@ pub struct FullscreenEntry<W> {
 pub struct PinnedSite {
     pub output: String,
     pub screen_pos: Point<i32, Logical>,
+    /// `None` for a pin that only keeps its top-left.
+    pub edge: Option<HeldEdge>,
+}
+
+/// The edge or corner a pinned window keeps its distance to. `screen_pos` is
+/// worked out from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldEdge {
+    pub edge: PinEdge,
+    /// As a rule or the user's hand set it, in the numbers of a rule's
+    /// `position`.
+    pub distance: (i64, i64),
+    /// The hand left the window partly off the monitor, so it is not limited
+    /// to it.
+    pub partly_off: bool,
 }
 
 /// The frame rects a snapped fit pushed its cluster between, `home` being the

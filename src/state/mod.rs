@@ -84,7 +84,8 @@ pub use session_store::{CameraSeed, SessionStore};
 pub use stage_window::{RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 pub use suspend_conversion::{SuspendMark, UnmapSnapshot};
 pub(crate) use window_frame::{
-    answered_configured_size, configured_window_size, frame_loc_for_center, visual_frame_center,
+    answered_configured_size, configured_window_size, frame_loc_for_center, owes_last_size,
+    visual_frame_center,
 };
 
 // Kept out of the group above so tests can name these limits without widening
@@ -1760,6 +1761,7 @@ impl DriftWm {
                 site.output
             );
         }
+        self.verify_pins();
         for output in self.space.outputs() {
             if let Some(site) = output_state(output)
                 .fullscreen_return

@@ -404,14 +404,18 @@ impl MoveGrab {
         }
         // Guarded: the pin may have been toggled off mid-drag, and an
         // unconditional set_pin would silently re-pin.
-        if data.stage.is_pinned(element) {
+        if let Some(site) = data.stage.pin_of(element).cloned() {
             data.stage.set_pin(
                 element,
                 driftwm::stage::PinnedSite {
                     output: output.name(),
                     screen_pos: new_screen_pos,
+                    ..site
                 },
             );
+            if let Some(window) = element.client() {
+                data.measure_pin(window);
+            }
         }
         let canvas = CanvasLoc::rounded(
             screen_to_canvas(ScreenPos(new_screen_pos.to_f64()), camera, zoom).0,

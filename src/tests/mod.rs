@@ -120,6 +120,7 @@ mod output_geometry;
 mod output_management;
 mod pass_mouse;
 mod pin_ipc;
+mod pinned_edge;
 mod pinned_phantom;
 mod pinned_scroll;
 mod pointer_constraints;

@@ -102,6 +102,7 @@ fn move_pin(f: &mut Fixture, pin: &Window, screen_pos: (i32, i32)) {
         PinnedSite {
             output,
             screen_pos: Point::from(screen_pos),
+            edge: None,
         },
     );
 }

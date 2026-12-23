@@ -453,6 +453,9 @@ impl DriftWm {
             // (it wasn't pinned then); re-pinning takes it back out.
             self.stage.drop_from_focus_history(&entry.window);
             self.stage.set_pin(&entry.window, site);
+            if let Some(window) = entry.window.client() {
+                self.seat_pin(window);
+            }
         }
         self.restore_fullscreen_view(output, ret.camera, ret.zoom);
         if was_pinned {

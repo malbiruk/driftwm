@@ -299,6 +299,8 @@ impl DriftWm {
 
         // A no-op when no windows exist, so this is safe at boot too.
         self.reassign_orphaned_pinned(output);
+        // A monitor back under its name can have another size.
+        self.reseat_pins_on(output);
         self.update_scale_gap_error();
         // No client has bound the new wl_output global yet: none may be
         // dispatched between its creation and here. Foreign-toplevel
@@ -897,6 +899,7 @@ impl DriftWm {
         let size = output_logical_size(output);
         self.resize_fullscreen_for_output(output, size);
         self.resize_lock_surface_for_output(output, size);
+        self.reseat_pins_on(output);
         self.render
             .output_geometry_changed(&output.name(), output.current_scale().fractional_scale());
         // Every output: the decoration scale is shared, and the others draw an

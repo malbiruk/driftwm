@@ -1005,6 +1005,15 @@ pub enum PinnedToScreen {
     Edge(PinEdge),
 }
 
+impl PinnedToScreen {
+    pub fn edge(self) -> Option<PinEdge> {
+        match self {
+            Self::Edge(edge) => Some(edge),
+            Self::Off | Self::Middle => None,
+        }
+    }
+}
+
 /// What a `widget` window rule makes of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetKind {

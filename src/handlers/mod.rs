@@ -826,6 +826,9 @@ impl XdgDecorationHandler for DriftWm {
                 .border_cache
                 .remove(&DecorationKey::Surface(wl_surface.id()));
         }
+        if let Some(window) = self.window_for_surface(&wl_surface) {
+            self.seat_pin(&window);
+        }
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {

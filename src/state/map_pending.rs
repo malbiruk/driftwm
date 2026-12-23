@@ -15,8 +15,9 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
-use driftwm::canvas::Chrome;
+use driftwm::canvas::{Chrome, rule_to_screen_top_left};
 use driftwm::config::{AppliedWindowRule, DecorationMode, PinnedToScreen, WindowPlacement};
+use driftwm::stage::{HeldEdge, PinnedSite};
 use driftwm::window_ext::{
     WindowExt, decoration_mode_to_wire, set_tiled_states, unset_tiled_states,
 };
@@ -30,6 +31,7 @@ use crate::state::{
 use crate::surface_tree::focus_belongs_to_toplevel;
 
 use super::fence::frame_of;
+use super::pinned::place_at_edge;
 use super::relaunch::RelaunchMatch;
 
 /// What a toplevel gathers before its placement pass. `pending_fit` /
@@ -228,19 +230,18 @@ impl DriftWm {
                 Placement::Unmoved
             }
         } else if !hidden_for_adopt
-            && applied
+            && let Some(rule) = applied
                 .as_ref()
-                .is_some_and(|a| a.pinned_to_screen != PinnedToScreen::Off)
+                .filter(|a| a.pinned_to_screen != PinnedToScreen::Off)
             && has_size
             && !is_fullscreen
-            && let Some(output) = applied
-                .as_ref()
-                .and_then(|a| a.output.as_deref())
+            && let Some(output) = rule
+                .output
+                .as_deref()
                 .and_then(|name| self.output_by_name(name))
                 .or_else(|| self.active_output())
         {
-            let rule_position = applied.as_ref().and_then(|a| a.position);
-            self.pin_new_window(window, &output, rule_position, geo.size, chrome, may_focus);
+            self.pin_new_window(window, &output, rule, geo.size, chrome, may_focus);
             Placement::Pinned
         } else if has_size && !is_fullscreen && !is_fit {
             // Fullscreen / fit windows already sit at their final
@@ -492,34 +493,37 @@ impl DriftWm {
         (applied, already_widget)
     }
 
-    /// Map `window` pinned to `output`'s screen space, its frame centered on
-    /// `rule_position` (relative to the output's center, Y-up; the center
-    /// itself when `None`).
+    /// Map `window` pinned to `output`'s screen space, its frame at the
+    /// `position` of `rule` (`[0, 0]` when it has none) from the output's
+    /// center or the edge it names.
     fn pin_new_window(
         &mut self,
         window: &Window,
         output: &Output,
-        rule_position: Option<(i64, i64)>,
+        rule: &AppliedWindowRule,
         size: Size<i32, Logical>,
         chrome: Chrome,
         activate: bool,
     ) {
-        let (rx, ry) = rule_position.unwrap_or((0, 0));
+        let (rx, ry) = rule.position.unwrap_or((0, 0));
         let out_size = output_logical_size(output);
+        let edge = rule.pinned_to_screen.edge().map(|edge| HeldEdge {
+            edge,
+            distance: (rx, ry),
+            partly_off: false,
+        });
         // Clamp the top-left into the output so an off-screen rule
         // `position` (e.g. [1000, 1000] on a 1080p monitor) still
         // lands fully visible. The rule's rect is the visual
         // frame, so that is what gets clamped — clamping the
         // content instead pushes an SSD title bar off the top.
-        let frame_top_left = driftwm::canvas::rule_to_screen_top_left(
-            rx,
-            ry,
-            chrome.frame_size(size),
-            out_size,
-            None,
-        );
-        let screen_pos =
-            clamp_pin_frame(chrome.content_loc(frame_top_left), size, out_size, chrome);
+        let screen_pos = if let Some(held) = edge {
+            place_at_edge(held, size, out_size, chrome)
+        } else {
+            let frame_top_left =
+                rule_to_screen_top_left(rx, ry, chrome.frame_size(size), out_size, None);
+            clamp_pin_frame(chrome.content_loc(frame_top_left), size, out_size, chrome)
+        };
         // Seed the Space loc to the canvas point this screen
         // position currently maps to; the per-frame loc-sync
         // keeps it correct as the camera moves.
@@ -541,9 +545,10 @@ impl DriftWm {
         }
         self.stage.set_pin(
             window,
-            driftwm::stage::PinnedSite {
+            PinnedSite {
                 output: output.name(),
                 screen_pos,
+                edge,
             },
         );
     }

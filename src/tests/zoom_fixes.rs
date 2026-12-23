@@ -26,6 +26,7 @@ fn pinned_window_follows_a_zoom_that_keeps_the_camera(toml: &str, from: f64, to:
     let site = PinnedSite {
         output: f.state().active_output().unwrap().name(),
         screen_pos: Point::from((1500, 700)),
+        edge: None,
     };
     f.state().stage.set_pin(&window, site.clone());
     f.state().update_output_from_camera();

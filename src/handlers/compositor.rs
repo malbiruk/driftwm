@@ -431,8 +431,11 @@ impl CompositorHandler for DriftWm {
                         self.refresh_stable_snap_rect(&StageWindow::Client(window.clone()));
                         self.pending_recenter.remove(&root.id());
                         self.session_store_mark_dirty();
+                        self.sync_pinned_locs();
                     }
                 }
+
+                self.pinned_window_committed(&window);
 
                 self.recentre_fullscreen_window(&window);
 
@@ -852,10 +855,13 @@ impl DriftWm {
                 self.stage.set_pin(
                     window,
                     driftwm::stage::PinnedSite {
-                        output: site.output.clone(),
                         screen_pos: new_sp,
+                        ..site.clone()
                     },
                 );
+                if !placement_owns_size {
+                    self.measure_pin(window);
+                }
                 // Output gone: keep the screen_pos update, skip only the
                 // loc re-anchor — the tail below must still run to reset
                 // ResizeState.
@@ -905,7 +911,15 @@ impl DriftWm {
             self.render.blur_geometry_generation += 1;
         }
 
-        if matches!(resize_state, ResizeState::WaitingForLastCommit { .. }) {
+        let waiting = matches!(resize_state, ResizeState::WaitingForLastCommit { .. });
+        // The size of a later commit would move a pin that holds an edge, so
+        // for one the resize ends with the answer to the last size sent.
+        let owes_last_size = self
+            .stage
+            .pin_of(window)
+            .is_some_and(|site| site.edge.is_some())
+            && crate::state::owes_last_size(window);
+        if waiting && !owes_last_size {
             // Anchor the window's own size to what the client drew of the user's
             // final choice. Skipped under a fit, fill or fullscreen (they keep
             // the size they hand back) and for a commit answering an older
@@ -936,15 +950,25 @@ impl DriftWm {
         } else if size_changed {
             // Still resizing: carry the new committed size forward so the next
             // commit compares against it (write-back only on change).
+            let last_committed_size = current_geo.size;
+            let carried = if waiting {
+                ResizeState::WaitingForLastCommit {
+                    edges,
+                    initial_screen_pos,
+                    last_committed_size,
+                }
+            } else {
+                ResizeState::Resizing {
+                    edges,
+                    initial_screen_pos,
+                    last_committed_size,
+                }
+            };
             with_states(surface, |states| {
                 states
                     .data_map
                     .get_or_insert(|| RefCell::new(ResizeState::Idle))
-                    .replace(ResizeState::Resizing {
-                        edges,
-                        initial_screen_pos,
-                        last_committed_size: current_geo.size,
-                    });
+                    .replace(carried);
             });
         }
     }

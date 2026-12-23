@@ -531,6 +531,7 @@ size = [400, 300]
     let upper_site = PinnedSite {
         output: lower_site.output.clone(),
         screen_pos: lower_site.screen_pos + Point::from((200, 0)),
+        edge: None,
     };
     f.state().stage.set_pin(&upper, upper_site.clone());
 
@@ -1776,6 +1777,7 @@ size = [400, 300]
         PinnedSite {
             output,
             screen_pos: Point::from((800, 400)),
+            edge: None,
         },
     );
 
