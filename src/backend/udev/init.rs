@@ -19,14 +19,14 @@ use smithay::{
             Dispatcher, EventLoop,
             channel::{Event as ChannelEvent, channel},
         },
-        drm::{Device as _, control::connector},
+        drm::control::connector,
         input::Libinput,
     },
     wayland::dmabuf::DmabufFeedbackBuilder,
     wayland::drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
 };
 
-use crate::backend::Backend;
+use crate::backend::{Backend, exports_fences};
 use crate::state::DriftWm;
 use driftwm::config::{GpuScope, RenderGpu};
 
@@ -42,24 +42,22 @@ use super::gpu::{
 use super::input::{LibinputBatches, take_startup_devices, track_libinput_device};
 use super::{DeviceData, SurfaceData, UdevDevice, UdevRenderer, apply_gamma};
 
-const NVIDIA_DRIVER: &str = "nvidia-drm";
-
 #[derive(Debug, PartialEq, Eq)]
 enum ExplicitSync {
     Offered,
     Disabled,
-    OtherDriver,
+    NoFences,
     NoEventfd,
 }
 
 /// Mesa's Vulkan stops using implicit fences once the protocol is offered. Only
 /// `state::HeldBuffers` then keeps a buffer from going back before the GPU has read
-/// it, and only tests have run that on other drivers.
-fn explicit_sync(disabled: bool, driver: &str, syncobj_eventfd: bool) -> ExplicitSync {
+/// it, and it needs a fence for that.
+fn explicit_sync(disabled: bool, exports_fences: bool, syncobj_eventfd: bool) -> ExplicitSync {
     if disabled {
         ExplicitSync::Disabled
-    } else if driver != NVIDIA_DRIVER {
-        ExplicitSync::OtherDriver
+    } else if !exports_fences {
+        ExplicitSync::NoFences
     } else if !syncobj_eventfd {
         ExplicitSync::NoEventfd
     } else {
@@ -261,13 +259,14 @@ pub fn init_udev(
         .create_global_with_default_feedback::<DriftWm>(&data.display_handle, &default_feedback);
     data.dmabuf_global = Some(dmabuf_global);
     // Explicit sync: see the readiness blocker in `new_surface`.
-    let driver = opened[0].drm_fd.get_driver().map_or_else(
-        |err| format!("unknown ({err})"),
-        |driver| driver.name().to_string_lossy().into_owned(),
-    );
+    let primary_exports_fences = data
+        .backend
+        .as_mut()
+        .and_then(|backend| backend.with_renderer(|renderer| exports_fences(renderer)))
+        .unwrap_or(false);
     match explicit_sync(
         data.config.backend.disable_explicit_sync,
-        &driver,
+        primary_exports_fences,
         supports_syncobj_eventfd(&opened[0].drm_fd),
     ) {
         ExplicitSync::Offered => {
@@ -279,8 +278,8 @@ pub fn init_udev(
         ExplicitSync::Disabled => {
             tracing::info!("Explicit sync not offered: [backend] disable_explicit_sync is true")
         }
-        ExplicitSync::OtherDriver => tracing::info!(
-            "Explicit sync not offered: the primary GPU's driver is {driver}, not {NVIDIA_DRIVER}"
+        ExplicitSync::NoFences => tracing::info!(
+            "Explicit sync not offered: the primary GPU's driver can't export a fence"
         ),
         ExplicitSync::NoEventfd => tracing::info!(
             "Explicit sync not offered: the kernel can't wait on a syncobj through an eventfd"
@@ -620,27 +619,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_sync_needs_nvidias_driver_and_a_kernel_that_can_wait() {
-        assert_eq!(
-            explicit_sync(false, "nvidia-drm", true),
-            ExplicitSync::Offered
-        );
-        assert_eq!(
-            explicit_sync(false, "nvidia-drm", false),
-            ExplicitSync::NoEventfd
-        );
-        for driver in ["amdgpu", "i915", "xe", "nouveau", "virtio_gpu"] {
-            assert_eq!(
-                explicit_sync(false, driver, true),
-                ExplicitSync::OtherDriver
-            );
-        }
-        for (driver, eventfd) in [
-            ("nvidia-drm", true),
-            ("nvidia-drm", false),
-            ("amdgpu", true),
+    fn explicit_sync_needs_fences_to_export_and_a_kernel_that_can_wait() {
+        for (exports_fences, syncobj_eventfd, expected) in [
+            (true, true, ExplicitSync::Offered),
+            (false, true, ExplicitSync::NoFences),
+            (true, false, ExplicitSync::NoEventfd),
         ] {
-            assert_eq!(explicit_sync(true, driver, eventfd), ExplicitSync::Disabled);
+            assert_eq!(
+                explicit_sync(false, exports_fences, syncobj_eventfd),
+                expected
+            );
+            assert_eq!(
+                explicit_sync(true, exports_fences, syncobj_eventfd),
+                ExplicitSync::Disabled
+            );
         }
     }
 }

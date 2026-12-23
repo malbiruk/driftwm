@@ -1080,8 +1080,8 @@ pub struct DriftWm {
     pub dmabuf_state: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
     /// Explicit sync (`wp_linux_drm_syncobj_manager_v1`). Udev only, and only
-    /// when the primary GPU runs NVIDIA's driver and can wait on a syncobj
-    /// through an eventfd.
+    /// when the primary GPU can export a fence and wait on a syncobj through an
+    /// eventfd.
     pub syncobj_state: Option<DrmSyncobjState>,
     pub(crate) held_buffers: HeldBuffers,
     /// DRM render-node `dev_t` and DMA-BUF formats. `None` on winit (nested

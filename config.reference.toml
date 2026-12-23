@@ -826,8 +826,8 @@
                                      # crashes
 # disable_explicit_sync = false      # never offer apps explicit sync, in which apps and driftwm
                                      # tell each other when the graphics card is done with a
-                                     # picture. Only NVIDIA's driver gets it. Try it when apps
-                                     # flicker or freeze. A change counts at the next start
+                                     # picture. Try it when apps flicker or freeze. A change
+                                     # counts at the next start
 # disable_hardware_cursor = false    # draw the pointer into the frame. Helps when the pointer
                                      # stutters on NVIDIA
 # max_capture_fps = 0                # frames per second for screen sharing and recording. 0 is no

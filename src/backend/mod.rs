@@ -86,6 +86,14 @@ impl Backend {
     }
 }
 
+/// Whether the driver can tell when the GPU has done its work, which
+/// [`Backend::queued_work_fences`] needs.
+pub fn exports_fences(renderer: &GlesRenderer) -> bool {
+    // The extension that imports native fences is the one that exports them.
+    renderer.capabilities().contains(&Capability::ExportFence)
+        && EGLFence::supports_importing(renderer.egl_context().display())
+}
+
 fn queued_work_fence(renderer: &mut GlesRenderer) -> Option<OwnedFd> {
     static WARNED: Once = Once::new();
     export_fence(renderer)
@@ -101,8 +109,8 @@ fn queued_work_fence(renderer: &mut GlesRenderer) -> Option<OwnedFd> {
 }
 
 fn export_fence(renderer: &mut GlesRenderer) -> Result<OwnedFd, Box<dyn std::error::Error>> {
-    if !renderer.capabilities().contains(&Capability::ExportFence) {
-        return Err("no GL_OES_EGL_sync".into());
+    if !exports_fences(renderer) {
+        return Err("the driver exports none".into());
     }
     let display = renderer.egl_context().display().clone();
     let exported = renderer.with_context(|gl| {

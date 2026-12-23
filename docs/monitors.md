@@ -181,7 +181,7 @@ Never hand the picture of a fullscreen app straight to the monitor. Try it when 
 
 Default: `false`
 
-Never offer apps explicit sync, in which apps and driftwm tell each other when the graphics card is done with a picture. Only NVIDIA's driver gets it. Try it when apps flicker or freeze. A change counts at the next start.
+Never offer apps explicit sync, in which apps and driftwm tell each other when the graphics card is done with a picture. Try it when apps flicker or freeze. A change counts at the next start.
 
 ### `disable_hardware_cursor`
 

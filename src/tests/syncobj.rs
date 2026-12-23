@@ -3,10 +3,9 @@
 //!
 //! A sync point is a point on a kernel timeline, so there is nothing to fake:
 //! the fixture gets the syncobj global the udev backend creates, on the first
-//! render node that can wait on a syncobj through an eventfd, whatever its
-//! driver. Machine-gated like [`super::gl`]: [`Syncobj::enable`] answers `None`
-//! (with a printed reason) where there is no such node, and the caller returns
-//! early.
+//! render node that can wait on a syncobj through an eventfd. Machine-gated like
+//! [`super::gl`]: [`Syncobj::enable`] answers `None` (with a printed reason) where
+//! there is no such node, and the caller returns early.
 //!
 //! A commit with sync points needs a dmabuf, which [`Syncobj::offer_dmabufs`]
 //! and [`Syncobj::dmabuf`] make on the same node.

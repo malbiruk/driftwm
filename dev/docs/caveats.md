@@ -274,3 +274,7 @@ The multi-GPU `MultiFrame` copies to a secondary GPU only what was drawn through
 ## Per-CRTC state is keyed by `CrtcKey`, not the bare CRTC handle
 
 CRTC handles are only unique within one DRM device, and driftwm drives several. Frame-in-flight, estimated-VBlank, fence-failure and lock-frame bookkeeping is keyed by `state::CrtcKey` — `(kms DrmNode, crtc::Handle)` — so one GPU's VBlank can never retire another GPU's frame. Never key new per-CRTC state by `crtc::Handle` alone.
+
+## Ask what a driver can do, not who made it
+
+Code that depends on the hardware asks for the ability it needs: an extension, a capability, an ioctl that answers. `explicit_sync` (`src/backend/udev/init.rs`) asks whether the GPU can export a fence and whether the kernel can wait on a syncobj. Check a name only for a known problem that can't be asked about, with the reason beside the check, and give everything unknown the safe behaviour. A driver may claim what doesn't work, so where a wrong answer would hurt there is a config key, such as `[backend] disable_explicit_sync`.

@@ -754,16 +754,17 @@ inp goto 500 500 , goto 0 0; view; inp move 1 1; view; inp goto 500 500 , goto 0
 - **Checked by:** `gpu_select.rs` for the choice, `test_app_wallpapers.py` for a named card. A picture copied from one card to a monitor on the other: nothing.
 - **To check:** a laptop whose HDMI port hangs on the second card, and [multi-gpu.md](multi-gpu.md).
 
-### Explicit sync on NVIDIA
+### Explicit sync
 
-With NVIDIA's driver on the primary card, an app tells driftwm when the graphics card
-has finished a picture, over the protocol `linux-drm-syncobj-v1`, and driftwm shows the
-picture only then. The app gets the memory of a picture back when the graphics card has
-read it for the last time. Other drivers don't get the protocol, and
-`[backend] disable_explicit_sync = true` keeps it from NVIDIA's too, from the next start.
+An app tells driftwm when the graphics card has finished a picture, over the protocol
+`linux-drm-syncobj-v1`, and driftwm shows the picture only then. The app gets the memory
+of a picture back when the graphics card has read it for the last time. driftwm offers
+the protocol where the primary card's driver can export a fence and the kernel can wait
+on a syncobj through an eventfd. `[backend] disable_explicit_sync = true` turns it off
+from the next start.
 
-- **Checked by:** `udev/init.rs` for which driver gets it. `held_buffers.rs` for the wait for the app's picture and for when one goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. A second card, and a real app: nothing.
-- **To check:** only NVIDIA hardware can show it. There, `wayland-info` lists `wp_linux_drm_syncobj_manager_v1`. With any other driver it does not, and the line `Explicit sync not offered` in driftwm's log says why.
+- **Checked by:** `udev/init.rs` for when it is offered. `held_buffers.rs` for the wait for the app's picture and for when one goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. A second card, and a real app: nothing.
+- **To check:** with `rig --hw`, `wayland-info` lists `wp_linux_drm_syncobj_manager_v1`. Where it does not, the line `Explicit sync not offered` in driftwm's log says why. `dev/rig/early_release.py` counts the pictures that go back too early ([rig.md](rig.md#buffers-given-back-too-early)).
 
 ### Outline and pointer of the other monitors
 
