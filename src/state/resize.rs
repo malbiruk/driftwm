@@ -368,7 +368,7 @@ impl DriftWm {
     /// Resize a pinned `window` to `size`, already clamped through
     /// [`resize_constraints`]. Its place on the screen is settled by the commit
     /// that brings the size. A recenter it still owes stays: it tells that the
-    /// window goes on drawing its fullscreen size until then.
+    /// window goes on drawing the size of what it left until then.
     pub(crate) fn resize_pinned(&mut self, window: &Window, size: Size<i32, Logical>) {
         self.stage.clear_fit(window);
         self.stage.clear_fill(window);

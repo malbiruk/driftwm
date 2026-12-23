@@ -628,9 +628,9 @@ fn pin_sides(edge: Option<PinEdge>) -> (PinSide, PinSide) {
 /// origin, Y-down) for a window-rule `position` `(x, y)` on an output of
 /// `output_size`. An axis that `edge` holds counts inwards from that edge, any
 /// other from the middle of the output to that of the window, Y-up. Callers
-/// clamp the result into the output; a far rule position narrows through
-/// [`rel_i32`] first, so their chrome offsets cannot overflow. Inverse of
-/// [`screen_top_left_to_rule`].
+/// decide whether it has to be inside the output; a far rule position narrows
+/// through [`rel_i32`] first, so their chrome offsets cannot overflow. Inverse
+/// of [`screen_top_left_to_rule`].
 #[inline]
 pub fn rule_to_screen_top_left(
     x: i64,

@@ -226,8 +226,8 @@ impl DriftWm {
     }
 
     /// The size the place of a pinned `window` is written for. One that leaves a
-    /// fullscreen can go on committing the old size, even after the ack, so
-    /// there it is the size asked for.
+    /// fullscreen, fit or fill can go on committing the old size, even after the
+    /// ack, so there it is the size asked for.
     fn pin_size(&self, window: &Window) -> Size<i32, Logical> {
         let owes_recenter = window
             .wl_surface()

@@ -367,11 +367,6 @@ pub(super) enum WidgetFile {
 
 /// A window rule's `pinned_to_screen` value: a bool, or the name of an edge or
 /// corner of the monitor.
-///
-/// ```toml
-/// pinned_to_screen = true             # `position` from the middle
-/// pinned_to_screen = "bottom-right"   # `position` inwards from that corner
-/// ```
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum PinnedToScreenFile {
