@@ -999,16 +999,16 @@ fn cmd_resize(
         return Err("size must be positive".to_string());
     }
     check_size(width, height)?;
-    // A pinned window renders from its pin's top-left corner, so it resizes from
-    // there with no canvas rect to write, like a bottom-right drag.
-    let pinned = match &element {
-        StageWindow::Client(window) => state.is_pinned(window) && !not_on_screen_yet(state, window),
-        StageWindow::Suspended(_) => false,
-    };
+    // A pinned window has no canvas rect to write: its pin says where it is.
+    let pinned = element.client().filter(|window| {
+        state.is_pinned(*window)
+            && !window.widget_is_immovable()
+            && !not_on_screen_yet(state, window)
+    });
     // A fullscreen window fills its output, an immovable widget is nailed to the
     // canvas, and one held back for a deferred adopt is about to be replaced —
     // none of them hold a canvas rect a resize could write.
-    if !pinned && !state.is_movable_window(&element) {
+    if pinned.is_none() && !state.is_movable_window(&element) {
         return Err(
             "this window has no canvas size to set: it is fullscreen, an immovable widget, \
              or not on screen yet"
@@ -1036,13 +1036,8 @@ fn cmd_resize(
     let requested = chrome.content_size(Size::from((width, height)));
     let (width, height) =
         crate::state::resize_constraints(&element, chrome).clamp(requested.w, requested.h);
-    if pinned {
-        if let StageWindow::Client(window) = &element
-            && let Some(toplevel) = window.toplevel()
-        {
-            toplevel.with_pending_state(|s| s.size = Some(Size::from((width, height))));
-            toplevel.send_pending_configure();
-        }
+    if let Some(window) = pinned {
+        state.resize_pinned(window, Size::from((width, height)));
         let echo = chrome.frame_size(Size::from((width, height)));
         return Ok(Response::Size {
             width: echo.w,

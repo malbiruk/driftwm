@@ -365,6 +365,29 @@ impl DriftWm {
         size
     }
 
+    /// Resize a pinned `window` to `size`, already clamped through
+    /// [`resize_constraints`]. Its place on the screen is settled by the commit
+    /// that brings the size. A recenter it still owes stays: it tells that the
+    /// window goes on drawing its fullscreen size until then.
+    pub(crate) fn resize_pinned(&mut self, window: &Window, size: Size<i32, Logical>) {
+        self.stage.clear_fit(window);
+        self.stage.clear_fill(window);
+        self.send_size_configure(window, size);
+        self.stage.set_restore_size(window, size);
+        if let Some(surface) = window.wl_surface() {
+            self.pending_resizes.insert(
+                surface.id(),
+                PendingResize {
+                    requested: size,
+                    at_request: window.geometry().size,
+                    step: None,
+                },
+            );
+        }
+        // Under an owed recenter the place is already that of the size asked for.
+        self.seat_pin(window);
+    }
+
     /// Walk the `dir` edge of the focused element outward by `step` screen px
     /// — inward for a negative `step` — holding the opposite edge where it is.
     /// A diagonal moves both of its named edges; an axis the direction does not

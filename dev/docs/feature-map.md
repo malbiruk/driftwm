@@ -911,10 +911,10 @@ win r1; wins; $R sh 'setsid -f foot -T quiet >/dev/null 2>&1'; sleep 1.5; wins; 
 printf '[[window_rules]]\napp_id = "p"\npinned_to_screen = "bottom-right"\nposition = [20, 20]\nsize = [570, 320]\n[[window_rules]]\napp_id = "w"\nwidget = true\nposition = [-600, 300]\n[[window_rules]]\napp_id = "m"\nwidget = "movable"\nposition = [-600, -300]\n' | fresh
 win p; win w; win m; state '(.pinned[] | [.edge, .position]), (.windows[] | [.app_id, .position, .is_widget, .is_focused])'; cam 0 0
 for id in 1 2; do inp goto-window $id , key-down leftalt , down left , move 100 0 , up left , key-up leftalt; done; wins
-$R sh 'wlr-randr --output Virtual-1 --scale 1.5'; sleep 1; state '(.pinned[] | [.edge, .position]), .outputs[0].size'
+$R msg resize --id 0 400 300; $R sh 'wlr-randr --output Virtual-1 --scale 1.5'; sleep 1; state '(.pinned[] | [.edge, .position, .size]), (.outputs[] | [.name, .size])'
 ```
 
-- **Proof:** the pin is at `bottom-right`, 20, 20, also on the smaller screen of 1280x720 at the end. `w` stays at -600, and `m` moves to -500.
+- **Proof:** the pin is at `bottom-right`, 20, 20, also at the end, with 400x300 on `Virtual-1` of 1280x720. `w` stays at -600, and `m` moves to -500.
 - **Checked by:** `window_rules.rs`, `pinned_edge.rs`, `widget_stacking.rs`, `widget_snap.rs`, `test_widget.py`, `test_widget_tiled.py`, `test_window_rules.py`.
 
 ### Rules for snapping and for the edge drag
@@ -1185,12 +1185,12 @@ s.sendall(sys.stdin.buffer.read()); print(s.recv(12))"'
 `move`, `resize`, `opacity`, `pin`, `focus`, `close`, `camera`, `zoom` and `action` ([CLI](../../docs/cli.md)).
 
 ```sh
-fresh </dev/null; win a; $R msg move --id 0 300 200; $R msg resize --id 0 800 600; sleep 1; wins
-$R msg pin on --id 0; $R msg pin off --id 0; $R msg close a; $R msg close nope; echo "exit $?"
+fresh </dev/null; win a; cam 0 0; $R msg move --id 0 300 200; $R msg resize --id 0 800 600; sleep 1; wins
+$R msg pin on --id 0; $R msg resize --id 0 600 400; sleep 1; state '.pinned[] | [.position, .size]'; $R msg pin off --id 0; $R msg close a; $R msg close nope; echo "exit $?"
 ```
 
-- **Proof:** at 300, 200 give or take 1, 800x600. `true`, `false`, and the last command fails with exit 1 and `no window matching`.
-- **Checked by:** `resize_ipc.rs`, `pin_ipc.rs`, `ipc_focus.rs`, `ipc_bounds.rs`, `camera_zoom_ipc.rs`, `ipc_placed_only.rs`, `ipc/client.rs`.
+- **Proof:** at 300, 200 give or take 1, 800x600. `true`, `600 400`, pinned at 200, 300 with 600x400 because the top left corner stays, `false`, and the last command fails with exit 1 and `no window matching`.
+- **Checked by:** `resize_ipc.rs`, `pin_ipc.rs`, `pinned_edge.rs`, `ipc_focus.rs`, `ipc_bounds.rs`, `camera_zoom_ipc.rs`, `ipc_placed_only.rs`, `ipc/client.rs`.
 - **Traps:** a terminal takes whole letters, so its middle can be off by half a letter.
 
 ## Installation and extras

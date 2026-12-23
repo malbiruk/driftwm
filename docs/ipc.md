@@ -92,7 +92,7 @@ neither.
 | --- | --- |
 | Pinned | `move` only reads. `pin off` puts it back on the canvas where it is on the screen |
 | Fullscreen | `move`, `resize` and `pin` only read, and the pin is `false`. The action `toggle-pin-to-screen` ends fullscreen first |
-| Widget with `true` | `move` works, also past the border of the canvas. `resize` and `suspend` fail |
+| Widget with `true` | `move` works, also past the border of the canvas. `resize` and `suspend` fail, `resize` also when it is pinned |
 | Widget with `"movable"` | `move` and `resize` work. `suspend` fails |
 | Dialog, or a window with a dialog that blocks it | `suspend` fails |
 

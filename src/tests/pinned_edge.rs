@@ -23,10 +23,11 @@ use super::input_backend::{
 use super::real::TempDir;
 use super::resize_ipc::client_resizes_itself;
 use super::{
-    Fixture, ack_with_size, adopt_last_configure, config, map_window, to_canvas, window_by_app_id,
+    Fixture, ack_with_size, adopt_last_configure, client_sees_maximized, config, fit_and_frame,
+    map_window, to_canvas, window_by_app_id,
 };
 use crate::ipc::dispatch;
-use crate::ipc::protocol::Request;
+use crate::ipc::protocol::{Request, Response, WindowSelector};
 use crate::state::{DriftWm, StageWindow, output_logical_size};
 
 /// A 1920x1080 monitor with one window that the rule `keys` pins.
@@ -236,6 +237,21 @@ impl Pinned {
             self.f.state(),
         )
         .unwrap();
+    }
+
+    /// The size `msg resize` replies with.
+    fn resize_verb(&mut self, (width, height): (i32, i32)) -> Result<(i32, i32), String> {
+        let id = self.f.state().stage.id_of(&self.window).unwrap().0;
+        let request = Request::Resize {
+            window: Some(WindowSelector::Id(id)),
+            to: Some((width, height)),
+        };
+        let reply = dispatch(request, self.f.state())?;
+        self.f.double_roundtrip(self.id);
+        match reply {
+            Response::Size { width, height } => Ok((width, height)),
+            other => panic!("not a size: {other:?}"),
+        }
     }
 }
 
@@ -671,4 +687,100 @@ fn the_state_names_no_edge_for_a_pin_without_one() {
         keys,
         ["app_id", "id", "output", "pid", "position", "size", "title"]
     );
+}
+
+#[test]
+fn msg_resize_holds_the_edge_or_the_top_left_corner() {
+    for (keys, moves) in [(CORNER, true), ("pinned_to_screen = true", false)] {
+        let mut p = pinned(keys, (400, 300));
+        let before = p.content_loc();
+        assert_eq!(p.resize_verb((600, 500)), Ok((600, 500)));
+        p.repaint();
+        assert_eq!(p.content_loc(), before, "{keys}: the size is not in yet");
+
+        adopt_last_configure(&mut p.f, p.id, &p.surface);
+        assert_eq!(p.window.geometry().size, (600, 500).into());
+        let grown = Point::from((200.0, 200.0));
+        let after = if moves { before - grown } else { before };
+        assert_eq!(p.content_loc(), after, "{keys}");
+    }
+}
+
+#[test]
+fn msg_resize_with_another_answer_from_the_app_keeps_the_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.resize_verb((600, 500)).unwrap();
+    ack_with_size(&mut p.f, p.id, &p.surface, (595, 490));
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn msg_resize_of_a_pinned_widget_needs_a_movable_one() {
+    let mut fixed = pinned(&format!("{CORNER}\nwidget = true"), (400, 300));
+    let refused = fixed.resize_verb((600, 500)).unwrap_err();
+    assert!(refused.contains("immovable widget"), "{refused}");
+    assert_ne!(fixed.asked_size(), (600, 500));
+
+    let mut movable = pinned(&format!("{CORNER}\nwidget = \"movable\""), (400, 300));
+    assert_eq!(movable.resize_verb((600, 500)), Ok((600, 500)));
+}
+
+#[test]
+fn msg_resize_of_a_pinned_window_is_refused_while_it_is_dragged() {
+    let mut p = pinned(CORNER, (400, 300));
+    let mouse = p.hold_drag((200.0, 150.0), (-300.0, -200.0));
+    assert!(p.resize_verb((600, 500)).is_err());
+    release(&mut p.f, &mouse, BTN_LEFT);
+}
+
+#[test]
+fn the_size_of_msg_resize_comes_back_after_a_fullscreen() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.resize_verb((600, 500)).unwrap();
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    p.enter_fullscreen();
+    p.exit_fullscreen();
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.window.geometry().size, (600, 500).into());
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn msg_resize_right_after_a_fullscreen_places_the_window_for_the_new_size() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.enter_fullscreen();
+    p.exit_fullscreen();
+    p.resize_verb((600, 500)).unwrap();
+    // 1920-20-600 and 1080-40-500.
+    let place = Point::from((1300.0, 540.0));
+    assert_eq!(p.content_loc(), place);
+    p.repaint();
+    assert_eq!(p.window.geometry().size, (1920, 1080).into());
+    assert_eq!(p.content_loc(), place, "still the fullscreen size");
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.corner(), (20, 40));
+}
+
+#[test]
+fn msg_resize_ends_the_maximized_state_of_a_pinned_window() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.pin_verb(false);
+    fit_and_frame(&mut p.f, &p.window, p.id);
+    p.pin_verb(true);
+    p.resize_verb((600, 500)).unwrap();
+    assert!(!client_sees_maximized(&mut p.f, p.id, &p.surface));
+    assert!(!p.f.state().stage.is_fit(&p.window));
+}
+
+#[test]
+fn the_commit_that_answers_msg_resize_queues_a_write_of_the_session() {
+    let dir = TempDir::new();
+    let mut p = pinned("pinned_to_screen = true", (400, 300));
+    p.f.state().session_store.path = Some(dir.path().join("session.json"));
+    p.resize_verb((600, 500)).unwrap();
+    p.f.state().session_store_write_now();
+    assert!(!p.f.state().session_store_dirty(), "precondition");
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert!(p.f.state().session_store_dirty());
+    p.f.state().session_store_write_now();
 }
