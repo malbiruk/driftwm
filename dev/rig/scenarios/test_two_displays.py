@@ -1,14 +1,9 @@
 import pytest
 
 
-def journal_panics(rig, since):
-    lines = rig.run("logs", "--since", since).stdout.splitlines()
-    return [line for line in lines if "panicked" in line]
-
-
 @pytest.mark.heads(2)
 def test_a_window_on_an_unplugged_display_stays_reachable_and_a_replug_is_clean(rig):
-    started = rig.sh("date '+%F %T'").strip()
+    mark = rig.log_mark()
     outputs = rig.state()["outputs"]
     assert sorted(o["name"] for o in outputs) == ["Virtual-1", "Virtual-2"]
     assert all(o["size"] == [1920, 1080] for o in outputs)
@@ -42,4 +37,4 @@ def test_a_window_on_an_unplugged_display_stays_reachable_and_a_replug_is_clean(
     assert sorted(o["name"] for o in rig.wait_outputs(2)) == ["Virtual-1", "Virtual-2"]
     kept = rig.window(window["id"])
     assert (kept["position"], kept["size"]) == (window["position"], window["size"])
-    assert journal_panics(rig, started) == []
+    assert [line for line in rig.log_since(mark) if "panicked" in line] == []
