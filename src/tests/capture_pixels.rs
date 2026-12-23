@@ -3,12 +3,14 @@
 //! protocols write a client's shm buffer where the buffer says, at its offset
 //! and stride, failing the frame when the buffer doesn't fit, and stamp it on
 //! the monotonic clock. An ext-image-copy-capture session's frames after the
-//! first wait for what that session captures to change.
+//! first wait for what that session captures to change, and so do a client's
+//! wlr copies with damage.
 //!
 //! `#[ignore]`d out of the default lane like the other pixel scenarios (needs
 //! Mesa's surfaceless EGL, self-skipping when that is missing); each scenario
 //! takes [`gl::lock`] first.
 
+use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_shm::Format;
@@ -85,6 +87,12 @@ fn teardown(mut f: Fixture, output: &Output) {
 /// Render one frame of `output` and fulfil the captures queued on it, as both
 /// backends do right after drawing.
 fn render_captures(f: &mut Fixture, output: &Output) {
+    render_pass(f, output, None);
+}
+
+/// [`render_captures`], judging on `screen`, when there is one, whether the
+/// frame shows anything new, as a backend's own damage tracking does.
+fn render_pass(f: &mut Fixture, output: &Output, screen: Option<&mut OutputDamageTracker>) {
     let mut backend = f
         .state()
         .backend
@@ -92,6 +100,11 @@ fn render_captures(f: &mut Fixture, output: &Output) {
         .expect("the fixture has a renderer");
     let renderer = backend.renderer();
     let elements = crate::render::compose_frame(f.state(), renderer, output, Vec::new());
+    if let Some(screen) = screen
+        && !matches!(screen.damage_output(1, &elements), Ok((None, _)))
+    {
+        f.state().screencopy_state.output_changed(output);
+    }
     crate::render::render_screencopy(f.state(), renderer, output, &elements);
     crate::render::promote_output_captures(f.state(), output, &elements);
     crate::render::render_capture_frames(f.state(), renderer, output, &elements);
@@ -1407,5 +1420,323 @@ fn after_a_scale_change_a_change_is_judged_where_it_shows() {
         "the repaint of the window's visible part is delivered"
     );
 
+    teardown(f, &output);
+}
+
+/// An output drawn the way a backend draws it: only when something asked for a
+/// pass, and knowing whether the pass put anything new on the screen.
+struct Screen {
+    output: Output,
+    shown: OutputDamageTracker,
+}
+
+impl Screen {
+    /// `output`, with its settled scene on the screen and no pass asked for.
+    fn new(f: &mut Fixture, output: &Output) -> Self {
+        // A late font-ready ping would ask for a pass of its own.
+        settle_fonts();
+        super::tick_until_settled(f);
+        let mut screen = Screen {
+            output: output.clone(),
+            shown: OutputDamageTracker::from_output(output),
+        };
+        f.state().redraws_needed.insert(output.clone());
+        screen.draw(f);
+        screen
+    }
+
+    fn pass_asked(&self, f: &mut Fixture) -> bool {
+        f.state().redraws_needed.contains(&self.output)
+    }
+
+    /// Every pass asked for, each of which may ask for the next.
+    fn draw(&mut self, f: &mut Fixture) {
+        for _ in 0..10 {
+            if !f.state().redraws_needed.remove(&self.output) {
+                return;
+            }
+            render_pass(f, &self.output, Some(&mut self.shown));
+        }
+        panic!("the output is drawn over and over");
+    }
+}
+
+/// The client asks for a wlr copy with damage of `region` of the output, or of
+/// all of it.
+fn next_wlr_copy(
+    f: &mut Fixture,
+    client: ClientId,
+    globals: &Globals,
+    output: &Output,
+    region: Option<(i32, i32, i32, i32)>,
+) -> (Record, CaptureBuffer) {
+    let (frame, record) = f
+        .client(client)
+        .wlr_capture(globals, &output.name(), region);
+    f.roundtrip(client);
+    let buffer = wlr_copy_with_damage(f, client, &frame, &record);
+    f.roundtrip(client);
+    (record, buffer)
+}
+
+/// A recorder that asks for changes only gets the last frame of a change, also
+/// when that frame is drawn before the recorder asks for it. Once it has it,
+/// asking again costs no pass and waits.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_change_drawn_between_wlr_copies_reaches_the_next_one() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("wlr change between copies") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+
+    let (first, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    repaint_dot(&mut f, client, &dot, [120, 20, 40, 255]);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&first), "the first copy is delivered");
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    screen.draw(&mut f);
+    let (second, buffer) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(
+        delivered(&second),
+        "the repaint is the second copy's to show"
+    );
+    let (w, h) = (i32::from(OUTPUT.0), i32::from(OUTPUT.1));
+    assert!(
+        rgb_pixels(&buffer.pool_bytes(), 0, w as usize * 4, (w, h))
+            == reference_rgb(&mut f, &output),
+        "the copy is what the screen shows"
+    );
+
+    let (third, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    assert!(
+        !screen.pass_asked(&mut f),
+        "nothing is new, so nothing is drawn"
+    );
+    // Another reason to draw doesn't make the picture new.
+    f.state().redraws_needed.insert(output.clone());
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(!delivered(&third), "the third copy waits for a change");
+
+    repaint_dot(&mut f, client, &dot, [200, 40, 20, 255]);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&third), "the change completes the waiting copy");
+
+    teardown(f, &output);
+}
+
+/// All of the output is new to a client that has no copy of it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_first_wlr_copy_with_damage_of_an_idle_output_is_delivered_at_once() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("first wlr copy with damage") else {
+        return;
+    };
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+
+    let (first, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&first));
+
+    teardown(f, &output);
+}
+
+/// A change `max_capture_fps` holds back from a waiting copy is delivered once
+/// the copy comes due, though nothing changes again.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_wlr_copy_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup_with("rate-capped wlr copy", &capped_config()) else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+
+    let (first, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&first), "the first copy is delivered");
+
+    let (second, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    repaint_dot(&mut f, client, &dot, [200, 40, 20, 255]);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(!delivered(&second), "the cap holds the next change back");
+
+    assert!(
+        passes_until_delivered(
+            &mut f,
+            client,
+            &output,
+            &second,
+            std::time::Duration::from_secs(3)
+        ),
+        "the held-back copy gets a pass of its own once it is due"
+    );
+
+    teardown(f, &output);
+}
+
+/// Each client waits for a change since its own last copy.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn two_wlr_recorders_on_one_output_wait_for_changes_apart() {
+    let _gl = gl::lock();
+    let Some((mut f, output, a)) = setup("two wlr recorders") else {
+        return;
+    };
+    let dot = map_dot(&mut f, a);
+    let b = f.add_client();
+    let a_globals = f.client(a).bind_capture_globals();
+    let b_globals = f.client(b).bind_capture_globals();
+    f.roundtrip(a);
+    f.roundtrip(b);
+    let mut screen = Screen::new(&mut f, &output);
+
+    let (a_first, _) = next_wlr_copy(&mut f, a, &a_globals, &output, None);
+    let (b_first, _) = next_wlr_copy(&mut f, b, &b_globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(a);
+    f.roundtrip(b);
+    assert!(delivered(&a_first) && delivered(&b_first));
+
+    let (a_second, _) = next_wlr_copy(&mut f, a, &a_globals, &output, None);
+    repaint_dot(&mut f, a, &dot, [20, 200, 40, 255]);
+    screen.draw(&mut f);
+    f.roundtrip(a);
+    assert!(delivered(&a_second), "A is delivered the change");
+
+    let (a_third, _) = next_wlr_copy(&mut f, a, &a_globals, &output, None);
+    let (b_second, _) = next_wlr_copy(&mut f, b, &b_globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(a);
+    f.roundtrip(b);
+    assert!(delivered(&b_second), "B is still owed the change");
+    assert!(
+        !delivered(&a_third),
+        "A has it, so serving B completes nothing of A's"
+    );
+
+    teardown(f, &output);
+}
+
+/// A client that records two regions at once is owed a change for each.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_copy_of_one_region_leaves_the_change_owed_to_the_other() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("wlr copies of two regions") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+    let mut copy = |f: &mut Fixture, region| {
+        let (record, _) = next_wlr_copy(f, client, &globals, &output, region);
+        screen.draw(f);
+        f.roundtrip(client);
+        delivered(&record)
+    };
+    let regions = [Some(REGION), None];
+
+    for region in regions {
+        assert!(copy(&mut f, region), "the first copy of {region:?}");
+    }
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    for region in regions {
+        assert!(copy(&mut f, region), "the change in {region:?}");
+    }
+    for region in regions {
+        assert!(!copy(&mut f, region), "nothing new in {region:?}");
+    }
+
+    teardown(f, &output);
+}
+
+/// A copy the client gave up on doesn't count as one it has.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_change_a_cancelled_wlr_copy_waited_for_reaches_the_next_one() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("cancelled wlr copy") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+    let (first, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&first), "the first copy is delivered");
+
+    let (cancelled, record) = f.client(client).wlr_capture(&globals, &output.name(), None);
+    f.roundtrip(client);
+    let _buffer = wlr_copy_with_damage(&mut f, client, &cancelled, &record);
+    cancelled.destroy();
+    f.roundtrip(client);
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    screen.draw(&mut f);
+
+    let (next, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    screen.draw(&mut f);
+    f.roundtrip(client);
+    assert!(delivered(&next), "the client never got the change");
+
+    teardown(f, &output);
+}
+
+/// A change on one output is news only to the recorder of that output.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_change_on_one_output_leaves_a_wlr_copy_of_the_other_waiting() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup("wlr copies of two outputs") else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let other = f.add_output(2, OUTPUT);
+    crate::state::output_state(&other).camera = Point::from((50_000.0, 50_000.0));
+    let globals = f.client(client).bind_capture_globals();
+    f.double_roundtrip(client);
+    let mut screens = [&output, &other].map(|output| Screen::new(&mut f, output));
+
+    for (change, expected) in [(false, [true, true]), (true, [true, false])] {
+        if change {
+            repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+            for screen in &mut screens {
+                screen.draw(&mut f);
+            }
+        }
+        let got = screens.each_mut().map(|screen| {
+            let output = screen.output.clone();
+            let (record, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+            screen.draw(&mut f);
+            f.roundtrip(client);
+            delivered(&record)
+        });
+        assert_eq!(got, expected, "change: {change}");
+    }
+
+    f.state().render.remove_output(&other.name());
     teardown(f, &output);
 }

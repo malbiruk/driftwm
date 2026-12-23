@@ -957,6 +957,7 @@ impl smithay::wayland::foreign_toplevel_list::ForeignToplevelListHandler for Dri
 }
 
 use driftwm::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyManagerState};
+use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1;
 
 impl ScreencopyHandler for DriftWm {
     fn frame(&mut self, screencopy: Screencopy) {
@@ -972,10 +973,16 @@ impl ScreencopyHandler for DriftWm {
         // For copy_with_damage, forcing a render per pull would re-composite a
         // static scene every frame, keeping the GPU busy and defeating direct
         // scanout of a fullscreen client behind it; let real damage drive it.
-        if !screencopy.with_damage() {
+        // Damage already drawn since the client's last copy does need a render,
+        // or it would wait for the next damage.
+        if !self.screencopy_state.waits_for_change(&screencopy) {
             self.redraws_needed.insert(screencopy.output().clone());
         }
         self.pending_screencopies.push(screencopy);
+    }
+
+    fn frame_destroyed(&mut self, frame: &ZwlrScreencopyFrameV1) {
+        self.pending_screencopies.retain(|s| s.frame() != frame);
     }
 
     fn screencopy_state(&mut self) -> &mut ScreencopyManagerState {

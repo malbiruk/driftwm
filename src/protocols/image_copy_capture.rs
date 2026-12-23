@@ -92,7 +92,7 @@ pub struct ImageCopyCaptureGlobalData {
 
 /// How long until a capture capped by `min_interval` is due. `None` when it
 /// may be promoted now (uncapped or never captured).
-fn capture_due_in(
+pub fn capture_due_in(
     last: Option<Duration>,
     now: Duration,
     min_interval: Option<Duration>,

@@ -138,7 +138,8 @@ pub struct CaptureWork {
 }
 
 /// Report the capture work pending for `output`'s pass: an ext capture
-/// promoted or first, a wlr copy, or a window capture first or parked and due.
+/// promoted or first, a wlr copy that doesn't wait for a change, or a window
+/// capture first or parked and due.
 /// When there is none, a window capture the rate cap holds back gets another
 /// pass of `output` scheduled here, since this pass then runs nothing that
 /// would. A pass with work leaves that to [`render_toplevel_captures`], which
@@ -160,7 +161,7 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
             || state
                 .pending_screencopies
                 .iter()
-                .any(|sc| sc.output() == output),
+                .any(|sc| sc.output() == output && !state.screencopy_state.waits_for_change(sc)),
         toplevel: !due.is_empty()
             || captures
                 .iter()
@@ -234,7 +235,8 @@ pub fn promote_output_captures<R: DriftRenderer>(
     }
 }
 
-/// Fulfill pending screencopy requests by rendering to offscreen textures.
+/// Fulfill pending screencopy requests by rendering to offscreen textures. The
+/// ones that wait for a change stay queued.
 pub fn render_screencopy<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,
@@ -243,6 +245,7 @@ pub fn render_screencopy<R: DriftRenderer>(
 ) where
     OutputRenderElements<R>: RenderElement<R>,
 {
+    use driftwm::protocols::image_copy_capture::capture_due_in;
     use driftwm::protocols::screencopy::ScreencopyBuffer;
 
     let timestamp = crate::state::monotonic_now();
@@ -250,28 +253,32 @@ pub fn render_screencopy<R: DriftRenderer>(
     let capture_key = format!("sc:{}", output.name());
 
     // Only copy_with_damage captures are rate-limited by max_capture_fps; a
-    // too-soon frame stays queued and retries on a later render. Plain one-shot
-    // copy (e.g. grim) is never throttled.
-    let throttle_with_damage = min_interval.is_some_and(|iv| {
-        state
-            .render
-            .capture_state
-            .get(&capture_key)
-            .and_then(|cs| cs.last_submit)
-            .is_some_and(|last| timestamp.saturating_sub(last) < iv)
-    });
+    // too-soon frame stays queued. Plain one-shot copy (e.g. grim) is never
+    // throttled.
+    let last_submit = state
+        .render
+        .capture_state
+        .get(&capture_key)
+        .and_then(|cs| cs.last_submit);
+    let throttled = capture_due_in(last_submit, timestamp, min_interval);
 
-    // Extract requests for this output; rate-limited copy_with_damage frames
-    // stay queued.
     let mut pending = Vec::new();
+    let mut held_back = false;
     let mut i = 0;
     while i < state.pending_screencopies.len() {
         let sc = &state.pending_screencopies[i];
-        if sc.output() == output && !(throttle_with_damage && sc.with_damage()) {
-            pending.push(state.pending_screencopies.swap_remove(i));
-        } else {
+        if sc.output() != output || state.screencopy_state.waits_for_change(sc) {
             i += 1;
+        } else if throttled.is_some() && sc.with_damage() {
+            held_back = true;
+            i += 1;
+        } else {
+            pending.push(state.pending_screencopies.swap_remove(i));
         }
+    }
+    // Its change is already drawn, so no other pass is sure to come.
+    if held_back && let Some(delay) = throttled {
+        schedule_capture_retry(state, delay, output.clone());
     }
 
     if pending.is_empty() {
@@ -352,6 +359,7 @@ pub fn render_screencopy<R: DriftRenderer>(
                             use_persistent,
                             timestamp,
                         );
+                        state.screencopy_state.copied(&screencopy);
                         complete_after_sync(state, sync, move |_| {
                             screencopy.submit(false, timestamp);
                         });
@@ -401,6 +409,7 @@ pub fn render_screencopy<R: DriftRenderer>(
                                 use_persistent,
                                 timestamp,
                             );
+                            state.screencopy_state.copied(&screencopy);
                             screencopy.submit(false, timestamp);
                         } else {
                             tracing::warn!("screencopy: SHM buffer copy failed");

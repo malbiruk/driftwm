@@ -261,6 +261,7 @@ pub fn init_winit(
                         if let Err(err) = backend.submit(Some(&damage)) {
                             tracing::warn!("Submit error: {err:?}");
                         }
+                        data.screencopy_state.output_changed(&output);
                     }
                     // After the swap, which needs the window's surface current: a capture
                     // leaves its own target current instead.

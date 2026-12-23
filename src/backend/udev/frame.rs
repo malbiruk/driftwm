@@ -648,6 +648,9 @@ fn render_frame_inner(
         wait_for_fence(data, key, &element.sync, output);
     }
 
+    // A frame that fails counts too: smithay already took its damage, so no later
+    // frame tells of it.
+    let mut changed = true;
     match render_result {
         Ok(render_result) => {
             let client_buffer_on_primary = matches!(
@@ -700,6 +703,7 @@ fn render_frame_inner(
                     // `EmptyFrame` — an invariant of the gate, not of
                     // `EmptyFrame`, and it stops holding if triple-buffering
                     // relaxes the gate.
+                    changed = false;
                     surface.direct_scanout = client_buffer_on_primary;
                     if lock_frame && data.lock_frame_on_screen.contains(&key) {
                         data.stop_awaiting_lock_frame(output);
@@ -752,6 +756,10 @@ fn render_frame_inner(
                 on_frame_failure(data, surface);
             }
         }
+    }
+
+    if changed {
+        data.screencopy_state.output_changed(output);
     }
 
     // Fulfill capture requests after main render

@@ -24,6 +24,8 @@ const VERSION: u32 = 3;
 pub struct ScreencopyQueue {
     pending_frames: HashSet<ZwlrScreencopyFrameV1>,
     screencopies: Vec<Screencopy>,
+    /// What the client last copied, as long as the screen still shows it.
+    up_to_date: Vec<ScreencopyFrameInfo>,
 }
 
 impl ScreencopyQueue {
@@ -34,6 +36,7 @@ impl ScreencopyQueue {
     fn remove_output(&mut self, output: &Output) {
         self.screencopies
             .retain(|screencopy| screencopy.output() != output);
+        self.up_to_date.retain(|info| info.output != *output);
     }
 
     fn remove_frame(&mut self, frame: &ZwlrScreencopyFrameV1) {
@@ -77,6 +80,33 @@ impl ScreencopyManagerState {
             queue.remove_output(output);
         }
         self.cleanup_queues();
+    }
+
+    /// `output` shows a new picture, which no client has a copy of.
+    pub fn output_changed(&mut self, output: &Output) {
+        for queue in self.queues.values_mut() {
+            queue.up_to_date.retain(|info| info.output != *output);
+        }
+    }
+
+    /// `screencopy` was filled with what its output shows now.
+    pub fn copied(&mut self, screencopy: &Screencopy) {
+        if let Some(queue) = self.queues.get_mut(&screencopy.manager)
+            && !queue.up_to_date.contains(&screencopy.info)
+        {
+            queue.up_to_date.push(screencopy.info.clone());
+        }
+    }
+
+    /// Whether `screencopy` asks for a change and there is none: its client's
+    /// last copy of the same part of the output is what the output shows. The
+    /// protocol counts changes per manager, from the client's last copy.
+    pub fn waits_for_change(&self, screencopy: &Screencopy) -> bool {
+        screencopy.with_damage
+            && self
+                .queues
+                .get(&screencopy.manager)
+                .is_some_and(|queue| queue.up_to_date.contains(&screencopy.info))
     }
 
     fn cleanup_queues(&mut self) {
@@ -269,6 +299,8 @@ where
 
 pub trait ScreencopyHandler {
     fn frame(&mut self, screencopy: Screencopy);
+    /// The client destroyed `frame`, whose copy may still wait to be made.
+    fn frame_destroyed(&mut self, frame: &ZwlrScreencopyFrameV1);
     fn screencopy_state(&mut self) -> &mut ScreencopyManagerState;
 
     /// Whether this protocol may hand `output`'s frames a DMA-BUF.
@@ -307,7 +339,7 @@ macro_rules! delegate_screencopy {
 
 // --- Frame info + state ---
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ScreencopyFrameInfo {
     output: Output,
     buffer_size: Size<i32, Physical>,
@@ -414,6 +446,7 @@ where
 
         state.frame(Screencopy {
             buffer: sc_buffer,
+            manager: manager.clone(),
             frame: frame.clone(),
             info: info.clone(),
             submitted: false,
@@ -439,6 +472,7 @@ where
             return;
         };
 
+        state.frame_destroyed(frame);
         let state = state.screencopy_state();
         let Some(queue) = state.queues.get_mut(manager) else {
             return;
@@ -463,6 +497,7 @@ pub enum ScreencopyBuffer {
 
 pub struct Screencopy {
     info: ScreencopyFrameInfo,
+    manager: ZwlrScreencopyManagerV1,
     frame: ZwlrScreencopyFrameV1,
     buffer: ScreencopyBuffer,
     submitted: bool,
@@ -478,6 +513,10 @@ impl Drop for Screencopy {
 }
 
 impl Screencopy {
+    pub fn frame(&self) -> &ZwlrScreencopyFrameV1 {
+        &self.frame
+    }
+
     pub fn buffer(&self) -> &ScreencopyBuffer {
         &self.buffer
     }
@@ -501,7 +540,7 @@ impl Screencopy {
     }
 
     /// True for `copy_with_damage`: the client only wants a frame once the
-    /// output actually changes, so wait for real damage instead of forcing one.
+    /// output changed since its last copy.
     pub fn with_damage(&self) -> bool {
         self.with_damage
     }
