@@ -25,6 +25,7 @@ use smithay::{
             get_parent, is_sync_subsurface, with_states, with_surface_tree_upward,
         },
         dmabuf::get_dmabuf,
+        drm_syncobj::DrmSyncobjCachedState,
         seat::WaylandFocus,
         shell::xdg::XdgToplevelSurfaceData,
         shm::{ShmHandler, ShmState},
@@ -143,6 +144,7 @@ impl CompositorHandler for DriftWm {
                             buffer.release();
                         }
                     }
+                    discard_pending_sync_points(states);
                 }
 
                 neutralise_orphaned_lock_commit(states);
@@ -569,6 +571,22 @@ fn neutralise_orphaned_lock_commit(states: &smithay::wayland::compositor::Surfac
         if !held_by_renderer {
             buffer.release();
         }
+    }
+    discard_pending_sync_points(states);
+}
+
+/// Drop a neutralised commit's explicit-sync points along with its buffer:
+/// smithay's syncobj hook runs after ours and would post `no_buffer` on an
+/// acquire point left without one, and nothing would signal the release point.
+/// Same as smithay's own handling of `wp_linux_drm_syncobj_surface_v1.destroy`.
+fn discard_pending_sync_points(states: &smithay::wayland::compositor::SurfaceData) {
+    let mut guard = states.cached_state.get::<DrmSyncobjCachedState>();
+    let pending = guard.pending();
+    pending.acquire_point = None;
+    if let Some(release) = pending.release_point.take()
+        && let Err(err) = release.signal()
+    {
+        tracing::warn!("failed to signal a discarded commit's release point: {err}");
     }
 }
 
