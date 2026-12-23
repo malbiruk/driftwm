@@ -509,8 +509,13 @@ impl DriftWm {
         // lands fully visible. The rule's rect is the visual
         // frame, so that is what gets clamped — clamping the
         // content instead pushes an SSD title bar off the top.
-        let frame_top_left =
-            driftwm::canvas::rule_to_screen_top_left(rx, ry, chrome.frame_size(size), out_size);
+        let frame_top_left = driftwm::canvas::rule_to_screen_top_left(
+            rx,
+            ry,
+            chrome.frame_size(size),
+            out_size,
+            None,
+        );
         let screen_pos =
             clamp_pin_frame(chrome.content_loc(frame_top_left), size, out_size, chrome);
         // Seed the Space loc to the canvas point this screen

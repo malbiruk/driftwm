@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
+use std::fmt;
 use std::ops::{Add, AddAssign, Sub, SubAssign};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::config::Direction;
@@ -551,11 +553,73 @@ fn saturate_i32(v: i64) -> i32 {
     v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
+/// The edge or corner of the monitor that a pinned window keeps its distance to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PinEdge {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl fmt::Display for PinEdge {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.serialize(f)
+    }
+}
+
+/// What a pinned window holds on one axis: the left or top, the middle, or the
+/// right or bottom.
+#[derive(Clone, Copy)]
+enum PinSide {
+    Near,
+    Middle,
+    Far,
+}
+
+impl PinSide {
+    /// The top-left on this axis for a distance inwards from the side, or the
+    /// distance for a top-left: it is the same sum. The middle has its own.
+    fn inwards(self, v: i64, len: i32, output_len: i32, middle: i64) -> i64 {
+        match self {
+            Self::Near => v,
+            Self::Middle => middle,
+            Self::Far => (i64::from(output_len) - i64::from(len)).saturating_sub(v),
+        }
+    }
+}
+
+impl PinEdge {
+    fn sides(self) -> (PinSide, PinSide) {
+        use PinSide::{Far, Middle, Near};
+        match self {
+            Self::TopLeft => (Near, Near),
+            Self::Top => (Middle, Near),
+            Self::TopRight => (Far, Near),
+            Self::Left => (Near, Middle),
+            Self::Right => (Far, Middle),
+            Self::BottomLeft => (Near, Far),
+            Self::Bottom => (Middle, Far),
+            Self::BottomRight => (Far, Far),
+        }
+    }
+}
+
+fn pin_sides(edge: Option<PinEdge>) -> (PinSide, PinSide) {
+    edge.map_or((PinSide::Middle, PinSide::Middle), PinEdge::sides)
+}
+
 /// A screen-pinned window's top-left screen position (output-relative, top-left
-/// origin, Y-down) for a window-rule `position` `(x, y)` — window center,
-/// output-center origin, Y-up — on an output of `output_size`. Callers clamp the
-/// result into the output; a far rule position narrows through [`rel_i32`]
-/// first, so their chrome offsets cannot overflow. Inverse of
+/// origin, Y-down) for a window-rule `position` `(x, y)` on an output of
+/// `output_size`. An axis that `edge` holds counts inwards from that edge, any
+/// other from the middle of the output to that of the window, Y-up. Callers
+/// clamp the result into the output; a far rule position narrows through
+/// [`rel_i32`] first, so their chrome offsets cannot overflow. Inverse of
 /// [`screen_top_left_to_rule`].
 #[inline]
 pub fn rule_to_screen_top_left(
@@ -563,28 +627,37 @@ pub fn rule_to_screen_top_left(
     y: i64,
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
+    edge: Option<PinEdge>,
 ) -> Point<i32, Logical> {
     let (left, top) = rule_to_top_left(x, y, size);
     let left = left.saturating_add(i64::from(output_size.w / 2));
     let top = top.saturating_add(i64::from(output_size.h / 2));
+    let (side_x, side_y) = pin_sides(edge);
+    let left = side_x.inwards(x, size.w, output_size.w, left);
+    let top = side_y.inwards(y, size.h, output_size.h, top);
     Point::from((rel_i32(left as f64), rel_i32(top as f64)))
 }
 
 /// Inverse of [`rule_to_screen_top_left`]: a screen-pinned window's top-left
-/// screen position back to window-rule coords (window center, output-center
-/// origin, Y-up) — the numbers a `pinned_to_screen` rule's `position` takes, so
-/// `driftwm msg state` values paste straight into a rule.
+/// screen position back to the numbers a rule's `position` takes beside the
+/// same `pinned_to_screen`, so `driftwm msg state` values paste straight into a
+/// rule.
 #[inline]
 pub fn screen_top_left_to_rule(
     screen_pos: Point<i32, Logical>,
     size: Size<i32, Logical>,
     output_size: Size<i32, Logical>,
+    edge: Option<PinEdge>,
 ) -> (i32, i32) {
+    let (left, top) = (i64::from(screen_pos.x), i64::from(screen_pos.y));
     let (x, y) = top_left_to_rule(
-        i64::from(screen_pos.x) - i64::from(output_size.w / 2),
-        i64::from(screen_pos.y) - i64::from(output_size.h / 2),
+        left - i64::from(output_size.w / 2),
+        top - i64::from(output_size.h / 2),
         size,
     );
+    let (side_x, side_y) = pin_sides(edge);
+    let x = side_x.inwards(left, size.w, output_size.w, x);
+    let y = side_y.inwards(top, size.h, output_size.h, y);
     (saturate_i32(x), saturate_i32(y))
 }
 
@@ -1671,6 +1744,40 @@ mod tests {
         );
     }
 
+    const PIN_EDGES: [Option<PinEdge>; 9] = [
+        None,
+        Some(PinEdge::TopLeft),
+        Some(PinEdge::Top),
+        Some(PinEdge::TopRight),
+        Some(PinEdge::Left),
+        Some(PinEdge::Right),
+        Some(PinEdge::BottomLeft),
+        Some(PinEdge::Bottom),
+        Some(PinEdge::BottomRight),
+    ];
+
+    #[test]
+    fn a_pinned_position_counts_inwards_from_the_edge_it_is_pinned_to() {
+        let places = [
+            (780, 380),
+            (20, 10),
+            (780, 10),
+            (1500, 10),
+            (20, 380),
+            (1500, 380),
+            (20, 770),
+            (780, 770),
+            (1500, 770),
+        ];
+        for (edge, place) in PIN_EDGES.into_iter().zip(places) {
+            assert_eq!(
+                rule_to_screen_top_left(20, 10, vp(400, 300), vp(1920, 1080), edge),
+                Point::from(place),
+                "{edge:?}"
+            );
+        }
+    }
+
     #[test]
     fn pinned_rule_screen_round_trip() {
         // rule coords -> screen top-left -> rule coords is identity, including
@@ -1684,9 +1791,21 @@ mod tests {
         ] {
             let size = vp(size.0, size.1);
             let out = vp(out.0, out.1);
-            let screen = rule_to_screen_top_left(rule.0.into(), rule.1.into(), size, out);
-            assert_eq!(screen_top_left_to_rule(screen, size, out), rule);
+            for edge in PIN_EDGES {
+                let screen = rule_to_screen_top_left(rule.0.into(), rule.1.into(), size, out, edge);
+                assert_eq!(
+                    screen_top_left_to_rule(screen, size, out, edge),
+                    rule,
+                    "{edge:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_pin_edge_prints_as_it_is_written_in_a_rule() {
+        assert_eq!(PinEdge::Top.to_string(), "top");
+        assert_eq!(PinEdge::BottomRight.to_string(), "bottom-right");
     }
 
     #[test]

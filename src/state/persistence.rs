@@ -389,6 +389,7 @@ impl DriftWm {
             chrome.frame_loc(pin.screen_pos),
             chrome.frame_size(size),
             out_size,
+            None,
         ))
     }
 
