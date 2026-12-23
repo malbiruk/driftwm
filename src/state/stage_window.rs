@@ -16,6 +16,7 @@ use smithay::utils::{IsAlive, Logical, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
+use driftwm::config::AppliedWindowRule;
 use driftwm::desktop_entry::AppIdentity;
 use driftwm::session::Origin;
 use driftwm::stage::StageElement;
@@ -69,6 +70,9 @@ pub struct SuspendedWindow {
     /// the outer footprint still matches the original window), `false` for
     /// SSD-origin. Every stand-in draws the same textless bar regardless.
     pub csd: bool,
+    /// `snap` and `resize_on_border` of the rule its window has.
+    snap: Option<bool>,
+    resize_on_border: Option<bool>,
     /// Relaunch command overriding the `.desktop` entry's `Exec=`.
     pub relaunch_command: RefCell<Option<RelaunchCommand>>,
     pub chrome: RefCell<SuspendedChrome>,
@@ -150,9 +154,18 @@ impl SuspendedWindow {
             identity,
             origin,
             csd,
+            snap: None,
+            resize_on_border: None,
             relaunch_command: RefCell::new(None),
             chrome: RefCell::new(SuspendedChrome::default()),
         }
+    }
+
+    /// Keep the two keys of `rule` that count for a stand-in as well.
+    pub fn with_rule(mut self, rule: Option<AppliedWindowRule>) -> Self {
+        self.snap = rule.as_ref().and_then(|r| r.snap);
+        self.resize_on_border = rule.and_then(|r| r.resize_on_border);
+        self
     }
 }
 
@@ -348,14 +361,14 @@ impl WindowExt for StageWindow {
     fn takes_part_in_snapping(&self) -> bool {
         match self {
             Self::Client(w) => WindowExt::takes_part_in_snapping(w),
-            Self::Suspended(_) => true,
+            Self::Suspended(s) => s.snap != Some(false),
         }
     }
 
     fn resize_on_border_rule(&self) -> Option<bool> {
         match self {
             Self::Client(w) => WindowExt::resize_on_border_rule(w),
-            Self::Suspended(_) => None,
+            Self::Suspended(s) => s.resize_on_border,
         }
     }
 

@@ -5,6 +5,7 @@
 //! border, beside a window lies whatever is drawn there.
 
 use driftwm::config::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BindingContext, Config};
+use driftwm::desktop_entry::DesktopEntryCache;
 use driftwm::stage::PinnedSite;
 use smithay::desktop::Window;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
@@ -15,7 +16,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use crate::decorations::DecorationHit;
-use crate::state::{FocusIntent, FocusTarget, PointerOver, StageWindow};
+use crate::state::{FocusIntent, FocusTarget, PointerOver, RelaunchCommand, StageWindow};
 
 use super::client::{ClientId, LayerConfigureProps};
 use super::input_backend::{
@@ -1965,6 +1966,36 @@ fn a_rule_against_the_edge_drag_leaves_a_border_to_its_window() {
 fn a_rule_decides_for_a_pin_whether_its_edge_resizes() {
     let pans = |on, rule| drag_beside_pin_pans(on, &format!("{PIN}resize_on_border = {rule}\n"));
     assert_eq!((pans(true, false), pans(false, true)), (true, false));
+}
+
+/// Its app gone, `target` is a stand-in that keeps the rule.
+#[test]
+fn a_rule_decides_for_a_stand_in_whether_its_edge_resizes() {
+    for rule in [true, false] {
+        let toml = format!("[session]\nsuspend_on_close = true\n{}", target_rule(rule));
+        let (mut f, id, target, _) = target_beside_other(ring_config(!rule, &toml));
+        f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![]));
+        RelaunchCommand::set(&target, RelaunchCommand::new(vec!["app".into()], None));
+        f.touch_all_windows();
+        f.kill_client(id);
+        f.pump(10);
+        let sid = f
+            .state()
+            .stage
+            .windows()
+            .find_map(|w| w.suspended().map(|s| s.id))
+            .expect("the app left a stand-in");
+
+        assert_eq!(
+            (
+                resize_cursor_at(&mut f, left_of_target(4.0)),
+                left_drag_pans(&mut f, left_of_target(4.0))
+            ),
+            (rule.then_some(CursorIcon::WResize), !rule),
+            "resize_on_border = {rule}"
+        );
+        f.state().dismiss_suspended(sid);
+    }
 }
 
 /// Two windows a snap gap apart, `left` ending at x = 500 and `right` starting

@@ -1,33 +1,55 @@
 //! The window rule `snap = false`: the window "free" is dragged past the others
 //! without a snap, no group takes it along or passes a push on through it, and
 //! an app that grows its window doesn't move it. The keyboard still stops
-//! beside it (`snap_actions.rs`). Widgets are in `widget_snap.rs`, the
+//! beside it (`snap_actions.rs`), and its stand-in is as free as the window.
+//! Widgets are in `widget_snap.rs`, the
 //! neighbour of a toggled decoration in `toggle_decoration.rs`.
 
+use std::collections::BTreeMap;
+
 use driftwm::config::{Action, BTN_MIDDLE};
+use driftwm::desktop_entry::DesktopEntryCache;
+use driftwm::session::{self, Origin, SessionEntry, SessionEnvelope};
+use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
-use crate::state::{StageWindow, configured_window_size};
+use crate::state::{RelaunchCommand, StageWindow, configured_window_size};
 
 use super::client::ClientId;
-use super::input_backend::{FakeDevice, pointer_relative_motion, pointer_to, press, release};
+use super::input_backend::{
+    FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, press, release,
+};
+use super::real::TempDir;
 use super::{
-    Fixture, adopt_last_configure, config, map_window, park_view, settle, tick_until_settled,
-    window_by_app_id, window_position,
+    Fixture, PositionOfI32, adopt_last_configure, config, map_window, park_view, settle,
+    tick_until_settled, window_by_app_id, window_position,
 };
 
 const FREE: &str = "[[window_rules]]\napp_id = \"free*\"\nsnap = false\n";
 
+/// evdev code, the space `key_press` reports in.
+const KEY_LEFTALT: u32 = 56;
+
 type Rect = ((i32, i32), (u16, u16));
 
-fn middle_does(action: &str) -> String {
-    format!("[mouse.on-window]\n\"middle\" = \"{action}\"\n")
+fn alt_middle_does(action: &str) -> String {
+    format!("[mouse.on-window]\n\"alt+middle\" = \"{action}\"\n")
 }
 
 fn window_at(f: &mut Fixture, id: ClientId, app_id: &str, (at, size): Rect) -> ClientSurface {
-    let surface = map_window(f, id, app_id, size);
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_app_id(app_id);
+    window.set_title(app_id);
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(size.0, size.1);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
     let window = StageWindow::Client(window_by_app_id(f, app_id).unwrap());
     f.state().map_window(window.clone(), at, false);
     f.state().refresh_stable_snap_rect(&window);
@@ -60,6 +82,15 @@ fn row(toml: &str, app_ids: &[&str]) -> (Fixture, ClientId, Vec<ClientSurface>) 
     canvas(toml, &placed)
 }
 
+/// The window `app_id` or its stand-in.
+fn element(f: &mut Fixture, app_id: &str) -> StageWindow {
+    let mut elements = f.state().stage.windows();
+    elements
+        .find(|w| w.app_id_or_class().as_deref() == Some(app_id))
+        .cloned()
+        .unwrap()
+}
+
 fn window(f: &mut Fixture, app_id: &str) -> Window {
     window_by_app_id(f, app_id).unwrap()
 }
@@ -75,25 +106,30 @@ fn focus(f: &mut Fixture, app_id: &str) {
         .raise_and_focus(&window, SERIAL_COUNTER.next_serial());
 }
 
-/// Drag with the middle button from a point near the right edge of the first
-/// window of a [`row`].
+/// Drag with `Alt` and the middle button from a point near the right edge of
+/// the first window of a [`row`]. Without a key a stand-in would keep the press.
 fn drag(f: &mut Fixture, by: (f64, f64)) {
     let mouse = FakeDevice::mouse();
     pointer_to(f, &mouse, Point::from((480.0, 450.0)));
+    key_press(f, KEY_LEFTALT);
     press(f, &mouse, BTN_MIDDLE);
-    // Past the distance a click may move first.
-    pointer_relative_motion(f, &mouse, Point::from((by.0 / 2.0, by.1 / 2.0)));
-    pointer_relative_motion(f, &mouse, Point::from((by.0 / 2.0, by.1 / 2.0)));
+    pointer_relative_motion(f, &mouse, Point::from(by));
     release(f, &mouse, BTN_MIDDLE);
+    key_release(f, KEY_LEFTALT);
 }
 
 /// Where a move or a resize by hand leaves the right edge of `first`, with
 /// `second` 512 px to the right of it and the hand 6 px short of docking there.
 fn dragged_beside(f: &mut Fixture, first: &str, second: &str) -> i32 {
-    let there = window(f, second);
+    let there = element(f, second);
     f.state().map_window(there, (1012, 300), false);
     drag(f, (494.0, 0.0));
-    position(f, first).x + configured_window_size(&window(f, first)).w
+    let first = element(f, first);
+    let width = match &first {
+        StageWindow::Client(w) => configured_window_size(w).w,
+        StageWindow::Suspended(s) => s.size.get().w,
+    };
+    f.state().stage.position_of_i32(&first).unwrap().x + width
 }
 
 const DOCKED: i32 = 1000;
@@ -103,7 +139,7 @@ const WHERE_THE_HAND_LEFT_IT: i32 = 994;
 fn a_free_window_snaps_to_nothing_by_hand_and_nothing_snaps_to_it() {
     for action in ["move-window", "resize-window"] {
         let dragged = |first: &str, second: &str| {
-            let (mut f, ..) = row(&middle_does(action), &[first, second]);
+            let (mut f, ..) = row(&alt_middle_does(action), &[first, second]);
             dragged_beside(&mut f, first, second)
         };
         assert_eq!(dragged("a", "b"), DOCKED, "{action}");
@@ -118,7 +154,7 @@ fn snap_true_does_not_switch_snapping_on() {
     let toml = |enabled: bool| {
         format!(
             "{}[snap]\nenabled = {enabled}\n[[window_rules]]\napp_id = \"*\"\nsnap = true\n",
-            middle_does("move-window")
+            alt_middle_does("move-window")
         )
     };
     let dragged = |enabled| {
@@ -132,7 +168,7 @@ fn snap_true_does_not_switch_snapping_on() {
 /// Like most of a rule, it is read when the window opens.
 #[test]
 fn a_reload_to_snap_true_leaves_an_open_free_window_free() {
-    let toml = middle_does("move-window");
+    let toml = alt_middle_does("move-window");
     let (mut f, id, _) = row(&toml, &["free", "b"]);
     f.state()
         .reload_config_from_contents(&format!("{toml}{}", FREE.replace("false", "true")));
@@ -145,6 +181,112 @@ fn a_reload_to_snap_true_leaves_an_open_free_window_free() {
     let opened_after = window(&mut f, "free2");
     f.state().map_window(opened_after, (100, 300), false);
     assert_eq!(dragged_beside(&mut f, "free2", "b"), DOCKED);
+}
+
+fn dismiss_stand_ins(f: &mut Fixture) {
+    let stand_ins: Vec<_> = f
+        .state()
+        .stage
+        .windows()
+        .filter_map(|w| w.suspended().map(|s| s.id))
+        .collect();
+    assert!(!stand_ins.is_empty(), "precondition");
+    for sid in stand_ins {
+        f.state().dismiss_suspended(sid);
+    }
+}
+
+/// `"a"` dragged beside `"b"`, one of them closed into its stand-in, and the
+/// config read once more with `snap = true` in the rule.
+fn dragged_with_a_stand_in(rule: &str, suspended: &str) -> i32 {
+    let toml = format!(
+        "{}[session]\nsuspend_on_close = true\n{rule}",
+        alt_middle_does("move-window")
+    );
+    let (mut f, id, surfaces) = row(&toml, &["a", "b"]);
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![]));
+    let closing = window(&mut f, suspended);
+    RelaunchCommand::set(&closing, RelaunchCommand::new(vec!["app".into()], None));
+    f.touch_all_windows();
+    let surface = &surfaces[usize::from(suspended == "b")];
+    f.client(id).window(surface).destroy();
+    f.roundtrip(id);
+    f.dispatch();
+    f.state()
+        .reload_config_from_contents(&toml.replace("snap = false", "snap = true"));
+    f.state().pending_mode_changes.clear();
+
+    let edge = dragged_beside(&mut f, "a", "b");
+    dismiss_stand_ins(&mut f);
+    edge
+}
+
+/// A stand-in has no title, so the rule is the one its window had.
+#[test]
+fn the_stand_in_of_a_free_window_is_free() {
+    for suspended in ["a", "b"] {
+        assert_eq!(dragged_with_a_stand_in("", suspended), DOCKED);
+        for key in ["app_id", "title"] {
+            let rule = format!("[[window_rules]]\n{key} = \"{suspended}\"\nsnap = false\n");
+            assert_eq!(
+                dragged_with_a_stand_in(&rule, suspended),
+                WHERE_THE_HAND_LEFT_IT,
+                "{suspended} by its {key}"
+            );
+        }
+    }
+}
+
+/// `"a"` dragged beside `"b"`, both of them stand-ins from the session file.
+fn dragged_after_a_restore(rule: &str) -> i32 {
+    let record = |id, app_id: &str, x| SessionEntry {
+        id,
+        app_id: app_id.into(),
+        desktop_id: app_id.into(),
+        display_name: app_id.into(),
+        position: [x, -450],
+        size: [400, 300],
+        origin: Origin::Explicit,
+        csd: false,
+        focused: false,
+        relaunch_command: None,
+        relaunch_label: None,
+    };
+    let saved = SessionEnvelope {
+        version: session::VERSION,
+        bookmarks: BTreeMap::new(),
+        saved_at: 0,
+        entries: vec![record(1, "a", 300), record(2, "b", 712)],
+        outputs: BTreeMap::new(),
+    };
+    let dir = TempDir::new();
+    let path = dir.path().join("session.json");
+    session::write(&path, &saved, false).unwrap();
+
+    let toml = format!("{}{rule}", alt_middle_does("move-window"));
+    let mut f = Fixture::with_config(config(&toml));
+    f.add_output(1, (1920, 1080));
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![]));
+    f.state().session_store.path = Some(path);
+    f.state().load_session();
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+    let edge = dragged_beside(&mut f, "a", "b");
+    dismiss_stand_ins(&mut f);
+    edge
+}
+
+/// The session file has no title either, so there the rule has to match without
+/// one.
+#[test]
+fn a_restored_stand_in_is_free_by_its_app_id() {
+    assert_eq!(dragged_after_a_restore(""), DOCKED);
+    for free in ["a", "b"] {
+        let rule = format!("[[window_rules]]\napp_id = \"{free}\"\nsnap = false\n");
+        assert_eq!(dragged_after_a_restore(&rule), WHERE_THE_HAND_LEFT_IT);
+        let with_a_title = format!("{rule}title = \"{free}\"\n");
+        assert_eq!(dragged_after_a_restore(&with_a_title), DOCKED);
+    }
 }
 
 /// How far maximizing the first of `app_ids` with its group moves the last one,
@@ -184,7 +326,7 @@ fn a_window_maximized_with_its_group_pushes_no_free_one_and_a_free_one_pushes_no
 fn last_of_three_moves(middle: &str) -> [bool; 3] {
     let app_ids = ["a", middle, "c"];
     let moves_with = |action: &str| {
-        let (mut f, id, surfaces) = row(&middle_does(action), &app_ids);
+        let (mut f, id, surfaces) = row(&alt_middle_does(action), &app_ids);
         let home = position(&mut f, "c");
         drag(&mut f, (60.0, 40.0));
         if action == "resize-window-snapped" {

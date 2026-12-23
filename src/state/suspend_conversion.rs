@@ -515,13 +515,16 @@ impl DriftWm {
         let body = self.standin_body_rect(conv.rect, conv.csd);
         // A live suspend (explicit action or suspend_on_close) is an explicit,
         // user-visible artifact, so it always returns on restore.
-        let suspended = Rc::new(SuspendedWindow::new(
-            sid,
-            body.size,
-            conv.identity,
-            driftwm::session::Origin::Explicit,
-            conv.csd,
-        ));
+        let suspended = Rc::new(
+            SuspendedWindow::new(
+                sid,
+                body.size,
+                conv.identity,
+                driftwm::session::Origin::Explicit,
+                conv.csd,
+            )
+            .with_rule(driftwm::config::applied_rule(surface)),
+        );
         *suspended.relaunch_command.borrow_mut() = RelaunchCommand::get(window);
         let new_element = StageWindow::Suspended(suspended);
 

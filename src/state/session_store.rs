@@ -291,13 +291,11 @@ impl DriftWm {
             desktop_id: entry.desktop_id,
             display_name: entry.display_name,
         };
-        let s = Rc::new(SuspendedWindow::new(
-            sid,
-            size,
-            identity,
-            entry.origin,
-            entry.csd,
-        ));
+        // A record has no title, so a rule that asks for one doesn't match.
+        let rule = self.config.resolve_window_rules(&identity.app_id, "");
+        let s = Rc::new(
+            SuspendedWindow::new(sid, size, identity, entry.origin, entry.csd).with_rule(rule),
+        );
         *s.relaunch_command.borrow_mut() = entry
             .relaunch_command
             .and_then(|argv| RelaunchCommand::new(argv, entry.relaunch_label));
