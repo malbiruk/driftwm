@@ -351,6 +351,7 @@ pub(super) fn create_surface(
         last_rebuild_at: None,
         direct_scanout: false,
         scanout_refused: false,
+        gate_left_open: false,
     };
     // A CRTC keeps the ramp of the monitor that used it last, which would tint
     // this one until a gamma client sets its own.

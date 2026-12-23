@@ -236,13 +236,15 @@ pub fn promote_output_captures<R: DriftRenderer>(
 }
 
 /// Fulfill pending screencopy requests by rendering to offscreen textures. The
-/// ones that wait for a change stay queued.
+/// ones that wait for a change stay queued. Returns whether it filled one made
+/// with damage, whose client then waits for the next change.
 pub fn render_screencopy<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,
     output: &Output,
     elements: &[OutputRenderElements<R>],
-) where
+) -> bool
+where
     OutputRenderElements<R>: RenderElement<R>,
 {
     use driftwm::protocols::image_copy_capture::capture_due_in;
@@ -281,8 +283,9 @@ pub fn render_screencopy<R: DriftRenderer>(
     }
 
     if pending.is_empty() {
-        return;
+        return false;
     }
+    let mut filled_change = false;
 
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
@@ -359,6 +362,7 @@ pub fn render_screencopy<R: DriftRenderer>(
                             timestamp,
                         );
                         state.screencopy_state.copied(&screencopy);
+                        filled_change |= screencopy.with_damage();
                         complete_after_sync(state, sync, move |_| {
                             screencopy.submit(false, timestamp);
                         });
@@ -409,6 +413,7 @@ pub fn render_screencopy<R: DriftRenderer>(
                                 timestamp,
                             );
                             state.screencopy_state.copied(&screencopy);
+                            filled_change |= screencopy.with_damage();
                             screencopy.submit(false, timestamp);
                         } else {
                             tracing::warn!("screencopy: SHM buffer copy failed");
@@ -421,6 +426,7 @@ pub fn render_screencopy<R: DriftRenderer>(
             }
         }
     }
+    filled_change
 }
 
 /// Render elements to an offscreen texture and download the pixels.

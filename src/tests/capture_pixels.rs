@@ -91,8 +91,9 @@ fn render_captures(f: &mut Fixture, output: &Output) {
 }
 
 /// [`render_captures`], judging on `screen`, when there is one, whether the
-/// frame shows anything new, as a backend's own damage tracking does.
-fn render_pass(f: &mut Fixture, output: &Output, screen: Option<&mut OutputDamageTracker>) {
+/// frame shows anything new, as a backend's own damage tracking does. Returns
+/// whether the pass filled a wlr copy with damage.
+fn render_pass(f: &mut Fixture, output: &Output, screen: Option<&mut OutputDamageTracker>) -> bool {
     let mut backend = f
         .state()
         .backend
@@ -105,11 +106,12 @@ fn render_pass(f: &mut Fixture, output: &Output, screen: Option<&mut OutputDamag
     {
         f.state().screencopy_state.output_changed(output);
     }
-    crate::render::render_screencopy(f.state(), renderer, output, &elements);
+    let filled_change = crate::render::render_screencopy(f.state(), renderer, output, &elements);
     crate::render::promote_output_captures(f.state(), output, &elements);
     crate::render::render_capture_frames(f.state(), renderer, output, &elements);
     crate::render::render_toplevel_captures(f.state(), renderer, output);
     f.state().backend = Some(backend);
+    filled_change
 }
 
 /// The buffer size and stride a wlr frame asked for.
@@ -1589,6 +1591,48 @@ fn a_wlr_copy_held_back_by_the_rate_cap_is_delivered_when_it_comes_due() {
         ),
         "the held-back copy gets a pass of its own once it is due"
     );
+
+    teardown(f, &output);
+}
+
+/// After a pass that changed nothing on screen the udev backend draws no other
+/// for a refresh period, unless the pass filled a wlr copy with damage. A copy
+/// still queued must not count: it would have the backend draw in a loop.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_pass_reports_a_wlr_copy_with_damage_only_once_it_is_filled() {
+    let _gl = gl::lock();
+    let Some((mut f, output, client)) = setup_with("wlr copy reported", &capped_config()) else {
+        return;
+    };
+    let dot = map_dot(&mut f, client);
+    let globals = f.client(client).bind_capture_globals();
+    f.roundtrip(client);
+    let mut screen = Screen::new(&mut f, &output);
+
+    let (first, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    let filled = render_pass(&mut f, &output, Some(&mut screen.shown));
+    f.roundtrip(client);
+    assert!(delivered(&first) && filled, "a copy due is filled");
+
+    let (second, _) = next_wlr_copy(&mut f, client, &globals, &output, None);
+    let filled = render_pass(&mut f, &output, Some(&mut screen.shown));
+    assert!(!filled, "nothing changed, so the copy stays queued");
+
+    repaint_dot(&mut f, client, &dot, [20, 200, 40, 255]);
+    let filled = render_pass(&mut f, &output, Some(&mut screen.shown));
+    f.roundtrip(client);
+    assert!(!delivered(&second), "the cap holds the change back");
+    assert!(!filled, "a copy held back stays queued");
+
+    let (frame, plain) = f.client(client).wlr_capture(&globals, &output.name(), None);
+    f.roundtrip(client);
+    let _buffer = wlr_copy(&mut f, client, &frame, &plain, 0, 0);
+    f.roundtrip(client);
+    let filled = render_pass(&mut f, &output, Some(&mut screen.shown));
+    f.roundtrip(client);
+    assert!(delivered(&plain), "a plain copy is made at once");
+    assert!(!filled, "its client can ask for the next one right away");
 
     teardown(f, &output);
 }

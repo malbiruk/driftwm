@@ -677,6 +677,7 @@ fn render_frame_inner(
             match queue_result {
                 Ok(()) => {
                     surface.frame_failures = 0;
+                    surface.gate_left_open = false;
                     surface.direct_scanout = client_buffer_on_primary;
                     data.frames_pending.insert(key);
                     data.rejected_flip_retried.remove(&key);
@@ -687,9 +688,8 @@ fn render_frame_inner(
                     }
                 }
                 Err(FrameError::EmptyFrame) => {
-                    // No page flip - no real VBlank to wake us. Always arm the
-                    // estimated timer so the render gate paces re-renders to the refresh
-                    // period; otherwise a dirty-but-unchanged output spins render_frame.
+                    // No page flip - no real VBlank to wake us: a timer set after the
+                    // captures does.
                     //
                     // Nothing was queued, so whatever is scanned out stays — and
                     // if that was already a lock frame, this output owes nothing
@@ -708,7 +708,6 @@ fn render_frame_inner(
                     if lock_frame && data.lock_frame_on_screen.contains(&key) {
                         data.stop_awaiting_lock_frame(output);
                     }
-                    queue_estimated_vblank_timer(data, output, key);
                 }
                 Err(e) => {
                     tracing::warn!("Failed to queue frame: {e:?}");
@@ -769,6 +768,7 @@ fn render_frame_inner(
     // bind/create_buffer target the scanout GPU, which can't bind client
     // buffers allocated on the render GPU, and cached capture textures would
     // hop between GL contexts.
+    let mut filled_change = false;
     if data.render.frame_is_cross_gpu {
         // The elements above are typed to the cross-GPU renderer, whose
         // bind/create_buffer target the scanout GPU — which can't bind client
@@ -797,7 +797,8 @@ fn render_frame_inner(
                         );
                         let elements =
                             crate::render::compose_frame(data, &mut primary, output, cursor);
-                        crate::render::render_screencopy(data, &mut primary, output, &elements);
+                        filled_change =
+                            crate::render::render_screencopy(data, &mut primary, output, &elements);
                         crate::render::render_capture_frames(data, &mut primary, output, &elements);
                     }
                     crate::render::render_toplevel_captures(data, &mut primary, output);
@@ -806,7 +807,7 @@ fn render_frame_inner(
             }
         }
     } else {
-        run_captures(data, &mut renderer, output, &elements);
+        filled_change = run_captures(data, &mut renderer, output, &elements);
         drop(elements);
         drop(renderer);
     }
@@ -816,6 +817,17 @@ fn render_frame_inner(
     // The renderer (borrowing the backend's GPU manager) is gone by now; put
     // the backend back on state.
     data.backend = Some(backend);
+    if !changed {
+        if filled_change && !surface.gate_left_open {
+            // The pass was a recorder's, so a commit that follows needn't wait.
+            surface.gate_left_open = true;
+            wake_after_refresh(data, output);
+        } else {
+            // Closes the render gate for a refresh period; otherwise a
+            // dirty-but-unchanged output spins render_frame.
+            queue_estimated_vblank_timer(data, output, key);
+        }
+    }
     finish_frame(data, output);
 
     #[cfg(feature = "profile-with-tracy")]
@@ -825,18 +837,21 @@ fn render_frame_inner(
     }
 }
 
+/// Returns what `render_screencopy` does.
 fn run_captures<R: crate::render::DriftRenderer>(
     data: &mut DriftWm,
     renderer: &mut R,
     output: &Output,
     elements: &[crate::render::OutputRenderElements<R>],
-) where
+) -> bool
+where
     crate::render::OutputRenderElements<R>: smithay::backend::renderer::element::RenderElement<R>,
 {
-    crate::render::render_screencopy(data, renderer, output, elements);
+    let filled_change = crate::render::render_screencopy(data, renderer, output, elements);
     crate::render::promote_output_captures(data, output, elements);
     crate::render::render_capture_frames(data, renderer, output, elements);
     crate::render::render_toplevel_captures(data, renderer, output);
+    filled_change
 }
 
 /// Bookkeeping after a frame's GPU work is done and the backend is back on
@@ -927,6 +942,18 @@ fn queue_estimated_vblank_timer(data: &mut DriftWm, output: &Output, key: CrtcKe
             data.estimated_vblank_timers.insert(key, tok);
         }
         Err(e) => tracing::warn!("Failed to insert estimated VBlank timer: {e:?}"),
+    }
+}
+
+/// Wake the loop at ~one refresh period, for the same animations, with the
+/// render gate left open meanwhile.
+fn wake_after_refresh(data: &mut DriftWm, output: &Output) {
+    let timer = Timer::from_duration(crate::state::output_refresh_interval(output));
+    if let Err(e) = data
+        .loop_handle
+        .insert_source(timer, |_, _, _| TimeoutAction::Drop)
+    {
+        tracing::warn!("Failed to insert wake-up timer: {e:?}");
     }
 }
 

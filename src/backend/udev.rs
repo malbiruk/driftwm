@@ -182,6 +182,10 @@ struct SurfaceData {
     /// would stay frozen. Holds until a fullscreen window stops concealing the
     /// canvas, or the session resumes.
     scanout_refused: bool,
+    /// An empty frame since the last one queued filled a client's copy and left
+    /// the render gate open. Only one may: a client that keeps asking, each time
+    /// for another region, would otherwise spin `render_frame`.
+    gate_left_open: bool,
 }
 
 /// `render` is the dmabuf global's default feedback; `scanout` adds
