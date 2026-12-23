@@ -74,7 +74,8 @@ sudo apt install driftwm
 ```
 
 This also installs the [programs for the default keys](#programs-for-the-default-keys) and
-`xwayland-satellite` for X11 apps. New releases come with the other system updates.
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-install-recommends`. New releases
+come with the other system updates.
 
 On another processor, or for the latest commit, [build from source](#building-on-debian-and-ubuntu).
 
