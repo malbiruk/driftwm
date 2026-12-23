@@ -96,7 +96,7 @@ fn wait_if_unexportable<R: DriftRenderer>(
 /// Re-dirty `output` once a rate-capped frame comes due. An output capture
 /// needs that output rendered; a toplevel capture drains from any output's
 /// pass, so the output whose pass held it back is enough, or any other once that
-/// one is unplugged.
+/// one is unplugged or dark.
 fn schedule_capture_retry(
     state: &mut crate::state::DriftWm,
     delay: std::time::Duration,
@@ -109,8 +109,8 @@ fn schedule_capture_retry(
             .loop_handle
             .insert_source(timer, move |_, _, data: &mut crate::state::DriftWm| {
                 // Nothing draws an unplugged output, so its mark would stay and
-                // keep the render loop off its idle path.
-                if data.output_is_live(&output) {
+                // keep the render loop off its idle path. A dark one's is dropped.
+                if data.output_is_live(&output) && !data.dpms_off_outputs.contains(&output) {
                     data.redraws_needed.insert(output.clone());
                 } else {
                     data.mark_all_dirty();

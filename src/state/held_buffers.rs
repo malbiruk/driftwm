@@ -32,7 +32,7 @@ struct Held {
 struct ReleasePoints {
     /// The one smithay's `Buffer` took, and signals when its last clone drops:
     /// the DRM compositor may keep one past our fence, up to the flip. None if the
-    /// buffer was first committed without explicit sync.
+    /// buffer was first committed without explicit sync, and then nothing tells.
     first: Option<DrmSyncPoint>,
     /// Those of later commits of the same buffer, which smithay leaves to us: the
     /// highest one of each timeline, since it covers the others.
@@ -52,8 +52,10 @@ impl ReleasePoints {
         }
     }
 
-    /// Whether the last `Buffer` clone is gone. Also when the timeline can't be
-    /// asked: its GPU is gone then, and so is every wait on it.
+    /// Whether `first`'s timeline has reached it, or can't be asked. With a release
+    /// timeline per buffer, as every known client has, the last `Buffer` clone is
+    /// gone then. A timeline shared with acquire points or another buffer may get
+    /// there sooner, and a buffer committed twice go back while it is scanned out.
     fn first_signalled(&self) -> bool {
         self.first.as_ref().is_none_or(|first| {
             first

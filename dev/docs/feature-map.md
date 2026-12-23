@@ -744,7 +744,7 @@ picture only then. The app gets the memory of a picture back when the graphics c
 read it for the last time. Other drivers don't get the protocol, and
 `[backend] disable_explicit_sync = true` keeps it from NVIDIA's too, from the next start.
 
-- **Checked by:** `udev/init.rs` for which driver gets it. `held_buffers.rs` for when a picture goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. The wait for the app's picture, a second card, and a real app: nothing.
+- **Checked by:** `udev/init.rs` for which driver gets it. `held_buffers.rs` for the wait for the app's picture and for when one goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. A second card, and a real app: nothing.
 - **To check:** only NVIDIA hardware can show it. There, `wayland-info` lists `wp_linux_drm_syncobj_manager_v1`. With any other driver it does not, and the line `Explicit sync not offered` in driftwm's log says why.
 
 ### Outline and pointer of the other monitors

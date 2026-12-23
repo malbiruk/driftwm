@@ -1645,19 +1645,26 @@ fn a_held_back_wlr_copy_asks_for_no_pass_of_an_output_unplugged_meanwhile() {
 }
 
 /// Any output's pass delivers a window capture, so the ones left do it for the
-/// unplugged one that held it back.
+/// unplugged or dark one that held it back.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn a_window_capture_held_back_on_an_output_unplugged_meanwhile_is_delivered() {
+fn a_window_capture_held_back_on_an_output_gone_or_dark_meanwhile_is_delivered() {
     let _gl = gl::lock();
+    for dark in [false, true] {
+        held_back_window_capture_is_delivered_elsewhere(dark);
+    }
+}
+
+/// `dark`: the output that holds the capture back goes dark, else unplugged.
+fn held_back_window_capture_is_delivered_elsewhere(dark: bool) {
     let Some((mut f, output, client)) =
-        setup_with("held-back window capture, unplugged", &capped_config())
+        setup_with("held-back window capture, gone or dark", &capped_config())
     else {
         return;
     };
     settle_fonts();
     let dot = map_dot(&mut f, client);
-    let unplugged = f.add_output(2, OUTPUT);
+    let gone = f.add_output(2, OUTPUT);
     f.state().active_outputs.insert(output.clone());
     crate::render::refresh_foreign_toplevels(f.state());
     let globals = f.client(client).bind_capture_globals();
@@ -1671,14 +1678,18 @@ fn a_window_capture_held_back_on_an_output_unplugged_meanwhile_is_delivered() {
     let [first, second, held_back] = [60, 120, 180].map(|green| {
         let frame = ext_frame(&mut f, client, &session, &buffer);
         repaint_dot(&mut f, client, &dot, [20, green, 40, 255]);
-        render_captures(&mut f, &unplugged);
+        render_captures(&mut f, &gone);
         f.roundtrip(client);
         frame
     });
     assert!(delivered(&first) && delivered(&second));
     assert!(!delivered(&held_back), "the cap holds the third back");
 
-    f.remove_output(&unplugged);
+    if dark {
+        f.state().dpms_off_outputs.insert(gone.clone());
+    } else {
+        f.remove_output(&gone);
+    }
     f.state().redraws_needed.clear();
     assert!(
         passes_until_delivered(
@@ -1688,10 +1699,10 @@ fn a_window_capture_held_back_on_an_output_unplugged_meanwhile_is_delivered() {
             &held_back,
             std::time::Duration::from_secs(3)
         ),
-        "the held-back frame gets a pass of the output that is left"
+        "dark: {dark}: the held-back frame gets a pass of the output that is left"
     );
 
-    f.state().render.remove_output(&unplugged.name());
+    f.state().render.remove_output(&gone.name());
     teardown(f, &output);
 }
 
