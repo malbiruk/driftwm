@@ -1175,13 +1175,13 @@ $R msg screenshot -o /tmp/r.png region 0 0 400 300; $R sh 'file /tmp/all.png /tm
 
 ```sh
 printf '[[window_rules]]\napp_id = "a"\ncapture = false\n' | fresh
-win a; $R msg move 0 0; cam 0 0; state '.windows[] | {app_id, capture}'; px 960 540; $R shot hidden.png
+win a; $R msg move 0 0; cam 0 0; $R msg state | grep no-capture; px 960 540; $R shot hidden.png
 $R msg screenshot window -o /tmp/w.png; $R sh 'cat /tmp/w.png' >/tmp/w.png
 $R record start hidden; keys leftmeta m; sleep 3; keys leftmeta m; $R record stop
 ```
 
-- **Proof:** `false`, and `0 0 0` from grim. The terminal shows in `hidden.png`, which is taken from outside the guest. It is a black box in `/tmp/w.png` and in the video, also while it grows.
-- **Checked by:** `capture_rule.rs`, `capture_rule_random.rs`. OBS and a browser through the portal, and a recorder that takes dmabufs: nothing.
+- **Proof:** the line of the window, and `0 0 0` from grim. The terminal shows in `hidden.png`, which is taken from outside the guest. It is a black box in `/tmp/w.png` and in the video, also while it grows.
+- **Checked by:** `capture_rule.rs`, `capture_rule_random.rs`. OBS through the portal, an output and a window, and a recorder that takes dmabufs: by hand only. A browser through the portal, and the menu or the pointer image of a real X11 app beside a hidden one: nothing.
 
 ### Screen sharing and recording
 

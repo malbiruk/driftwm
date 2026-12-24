@@ -137,13 +137,13 @@ fn examples_in_the_reference_parse() {
 #[test]
 fn names_in_backticks_exist() {
     /// Names in backticks that are no setting, section or action: an example
-    /// of a section heading, fields of the IPC output, a build tool, an IPC
+    /// of a section heading, names in the IPC output, a build tool, an IPC
     /// counter and verbs, a Nix package set, and dotted names of files, Nix options
     /// and a shader input.
     const OTHER_NAMES: &[&str] = &[
         "[section]",
         "is_widget",
-        "uncaptured_layers",
+        "no-capture",
         "pkg-config",
         "debug-counters",
         "relaunch-command",

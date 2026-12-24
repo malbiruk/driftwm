@@ -23,10 +23,11 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   invariants checked after every op. This layer found the suspended-pin
   output-unplug bug.
 - **Random captures** — `src/tests/capture_rule_random.rs`: what can happen to
-  windows and panels, done at random with `capture = false` and without it side
-  by side, and every way a picture leaves read after each step. The seeds are
-  fixed, a failure prints its seed and the steps, and `PROPTEST_CASES` sets how
-  many run.
+  windows, panels, pointer images and X11 popups, done at random with
+  `capture = false` and without it side by side, and every way a picture leaves
+  read after each step. The two screens have to be equal to the last bit. The
+  seeds are fixed, a failure prints its seed and the steps, and
+  `PROPTEST_CASES` sets how many run.
 - **Config robustness proptests** — `tests/config_robustness_test.rs`:
   arbitrary and hostile TOML through `Config::from_toml_collect` must never
   panic — the mechanical form of the hot-reload "a bad edit never crashes"

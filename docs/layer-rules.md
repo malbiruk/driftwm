@@ -137,7 +137,7 @@ On the canvas there is only one layer, and the surface that opened first is on t
 
 Every rule that matches counts, from top to bottom. A later rule wins for `opacity`, `blur`,
 `border_width`, `border_color`, `corner_radius`, `shadow`, `capture` and `layer_order`. `false`
-undoes an earlier `true`.
+undoes an earlier `true`, and for `capture` the other way round.
 
 ## When a rule counts
 

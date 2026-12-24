@@ -852,6 +852,7 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
     writeln!(out, "caps_lock {}", on_off(info.caps_lock))?;
     writeln!(out, "num_lock {}", on_off(info.num_lock))?;
     let click_through = |on: bool| if on { " click-through" } else { "" };
+    let no_capture = |hidden: bool| if hidden { " no-capture" } else { "" };
     writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
         let mark = if w.is_focused { "*" } else { " " };
@@ -862,7 +863,7 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         };
         writeln!(
             out,
-            "  {mark} #{} {} [{}, {}] {}x{}{}{}",
+            "  {mark} #{} {} [{}, {}] {}x{}{}{}{}",
             w.id,
             w.app_id,
             w.position[0],
@@ -870,6 +871,7 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
             w.size[0],
             w.size[1],
             click_through(w.click_through),
+            no_capture(w.capture == Some(false)),
             title
         )?;
     }
@@ -880,7 +882,8 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         } else {
             format!("  \"{}\"", f.title)
         };
-        writeln!(out, "  {} #{} {}{}", f.output, f.id, f.app_id, title)?;
+        let hidden = no_capture(f.capture == Some(false));
+        writeln!(out, "  {} #{} {}{hidden}{title}", f.output, f.id, f.app_id)?;
     }
     writeln!(out, "pinned {}", info.pinned.len())?;
     for p in &info.pinned {
@@ -892,7 +895,7 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         let edge = p.edge.map(|edge| format!("{edge} ")).unwrap_or_default();
         writeln!(
             out,
-            "  {} #{} {} {edge}[{}, {}] {}x{}{}{}",
+            "  {} #{} {} {edge}[{}, {}] {}x{}{}{}{}",
             p.output,
             p.id,
             p.app_id,
@@ -901,19 +904,26 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
             p.size[0],
             p.size[1],
             click_through(p.click_through),
+            no_capture(p.capture == Some(false)),
             title
         )?;
     }
     writeln!(out, "layers {}", info.layers.len())?;
     for ns in &info.layers {
-        writeln!(out, "    {ns}")?;
+        let hidden = no_capture(info.uncaptured_layers.contains(ns));
+        writeln!(out, "    {ns}{hidden}")?;
     }
     writeln!(out, "canvas-layers {}", info.canvas_layers.len())?;
     for c in &info.canvas_layers {
         writeln!(
             out,
-            "    {} [{}, {}] {}x{}",
-            c.app_id, c.position[0], c.position[1], c.size[0], c.size[1]
+            "    {} [{}, {}] {}x{}{}",
+            c.app_id,
+            c.position[0],
+            c.position[1],
+            c.size[0],
+            c.size[1],
+            no_capture(c.capture == Some(false))
         )?;
     }
     writeln!(out, "outputs {}", info.outputs.len())?;
@@ -1472,6 +1482,7 @@ mod tests {
     fn state_plain_text() {
         let overlay = WindowInfo {
             click_through: true,
+            capture: Some(false),
             ..window(6, "notes", "todo", false)
         };
         let state = StateInfo {
@@ -1492,7 +1503,7 @@ mod tests {
                 output: "DP-1".into(),
                 app_id: "mpv".into(),
                 title: "video".into(),
-                capture: None,
+                capture: Some(false),
                 pid: None,
             }],
             pinned: vec![
@@ -1517,17 +1528,17 @@ mod tests {
                     position: [20, 40],
                     size: [570, 320],
                     click_through: true,
-                    capture: None,
+                    capture: Some(false),
                     pid: None,
                 },
             ],
-            layers: vec!["waybar".into()],
-            uncaptured_layers: vec![],
+            layers: vec!["waybar".into(), "notifications".into()],
+            uncaptured_layers: vec!["notifications".into()],
             canvas_layers: vec![CanvasLayerInfo {
                 app_id: "drift-clock".into(),
                 position: [0, 200],
                 size: [311, 136],
-                capture: None,
+                capture: Some(false),
             }],
             outputs: vec![
                 OutputInfo {
@@ -1560,16 +1571,17 @@ mod tests {
              windows 3\n  \
              * #1 foot [10, -20] 640x480  \"~\"\n    \
              #4 mpv [10, -20] 640x480\n    \
-             #6 notes [10, -20] 640x480 click-through  \"todo\"\n\
+             #6 notes [10, -20] 640x480 click-through no-capture  \"todo\"\n\
              fullscreen 1\n  \
-             DP-1 #2 mpv  \"video\"\n\
+             DP-1 #2 mpv no-capture  \"video\"\n\
              pinned 2\n  \
              HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n  \
-             HDMI-A-1 #5 mpv bottom-right [20, 40] 570x320 click-through  \"clip\"\n\
-             layers 1\n    \
-             waybar\n\
+             HDMI-A-1 #5 mpv bottom-right [20, 40] 570x320 click-through no-capture  \"clip\"\n\
+             layers 2\n    \
+             waybar\n    \
+             notifications no-capture\n\
              canvas-layers 1\n    \
-             drift-clock [0, 200] 311x136\n\
+             drift-clock [0, 200] 311x136 no-capture\n\
              outputs 2\n  \
              * DP-1 camera -960 -600 zoom 1 1920x1200\n    \
              HDMI-A-1 camera 100.5 0 zoom 0.25 1280x720\n"
