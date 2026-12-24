@@ -2,14 +2,14 @@
 //! Nothing is stored. Each motion asks anew, so whatever takes the keyboard off
 //! the window, or the window away from the pointer, has let go of it already.
 
-use smithay::desktop::{PopupKind, PopupManager};
+use smithay::desktop::{PopupKind, PopupManager, Window};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::seat::WaylandFocus;
 
 use super::pointer_focus::PointerGrabKind;
 use crate::grabs::ScreenSpaceClickGrab;
-use crate::state::{DriftWm, from_x_bridge, popup_rect};
+use crate::state::{DriftWm, FocusTarget, from_x_bridge, popup_rect};
 use driftwm::canvas::{CanvasPos, ScreenPos, canvas_to_screen, clamp_to_rect, screen_to_canvas};
 use driftwm::config::{ConfinePointer, applied_rule};
 
@@ -130,6 +130,18 @@ impl DriftWm {
                 pointer.with_grab(|_, grab| grab.is::<ScreenSpaceClickGrab>()) == Some(true)
             }
         }
+    }
+
+    /// The window `focus` belongs to, if its rule holds the pointer outside
+    /// fullscreen too. With `focus_follows_mouse` a motion inside such a window
+    /// doesn't focus it: a key that has just left it for another window would be
+    /// undone, with the pointer held in it again.
+    pub(super) fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
+        let window = self.window_for_surface_root(&focus?.0)?;
+        let rule = window
+            .wl_surface()
+            .and_then(|surface| applied_rule(&surface))?;
+        (rule.confine_pointer == ConfinePointer::Always).then_some(window)
     }
 
     /// The open menus of the window `root` belongs to, measured from its

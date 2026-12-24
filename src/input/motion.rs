@@ -542,9 +542,16 @@ impl DriftWm {
         );
         pointer.frame(self);
         self.update_decoration_cursor(canvas_pos);
+        let confining = self.always_confining(old_focus.as_ref());
+        let stayed = confining.is_some()
+            && confining == self.always_confining(pointer.current_focus().as_ref());
         self.update_pointer_constraint(old_focus);
         self.check_hot_corners(&target_output, screen_pos);
-        self.maybe_hover_focus(canvas_pos);
+        if stayed {
+            self.hover_viewport = Some((self.camera(), self.zoom()));
+        } else {
+            self.maybe_hover_focus(canvas_pos);
+        }
         self.refresh_cursor_edge_pan();
     }
 

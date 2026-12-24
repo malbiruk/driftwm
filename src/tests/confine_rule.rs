@@ -206,11 +206,13 @@ impl Scene {
         self.f
             .state()
             .raise_and_focus(window, SERIAL_COUNTER.next_serial());
-        assert_eq!(
-            keyboard_focus(&mut self.f),
-            Some(server_surface(window)),
-            "setup: the window has the keyboard"
-        );
+        self.assert_focus(window, "setup: the window has the keyboard");
+    }
+
+    #[track_caller]
+    fn assert_focus(&mut self, window: &Window, why: &str) {
+        let surface = server_surface(window);
+        assert_eq!(keyboard_focus(&mut self.f), Some(surface), "{why}");
     }
 
     #[track_caller]
@@ -362,11 +364,8 @@ fn a_window_shown_on_the_other_monitor_does_not_hold() {
     let camera = output_state(&s.output(LEFT)).camera;
     s.look(RIGHT, (camera.x, camera.y), 1.0);
     s.point_at(RIGHT, (100.0, 100.0));
-    assert_eq!(
-        keyboard_focus(&mut s.f),
-        Some(server_surface(&s.game)),
-        "setup: the game keeps the keyboard"
-    );
+    let game = s.game.clone();
+    s.assert_focus(&game, "setup: the game keeps the keyboard");
     s.push(-300.0, 0.0);
     s.assert_at(
         LEFT,
@@ -675,11 +674,8 @@ fn a_panels_menu_over_the_window_can_be_reached() {
         s.f.state().popup_grab.is_some(),
         "setup: the menu holds a grab"
     );
-    assert_eq!(
-        keyboard_focus(&mut s.f),
-        Some(server_surface(&s.game)),
-        "setup: the game keeps the keyboard"
-    );
+    let game = s.game.clone();
+    s.assert_focus(&game, "setup: the game keeps the keyboard");
     s.assert_free("a panel's menu is open");
 
     s.point_at(LEFT, START);
@@ -809,4 +805,60 @@ fn a_pen_and_an_absolute_pointer_go_where_they_point() {
     pen_proximity_in(&mut s.f, &pen, START.into());
     pen_to(&mut s.f, &pen, Point::from((100.0, 100.0)));
     s.assert_at(LEFT, (100.0, 100.0), "a pen");
+}
+
+const HOVER: &str = "focus_follows_mouse = true\n";
+
+/// `Alt+Tab` to a window in view leaves the pointer over the one it came from.
+/// The next small motion would bring that one back and hold the pointer again.
+#[test]
+fn with_focus_follows_mouse_a_window_the_pointer_has_not_left_stays_without_the_focus() {
+    let focused_after_a_small_motion = |value: &str| {
+        let mut s = scene_with(value, "", HOVER);
+        let (_, _, other) = s.other("other", (1400, 200));
+        s.f.state()
+            .execute_action(&Action::CycleWindows { backward: false });
+        settle(&mut s.f);
+        s.assert_focus(&other, "setup: the key went to the other window");
+        s.push(5.0, 0.0);
+        s.f.state().refresh_pointer_focus();
+        (s, other)
+    };
+
+    for value in ["false", "\"fullscreen\""] {
+        let (mut s, _) = focused_after_a_small_motion(value);
+        let game = s.game.clone();
+        s.assert_focus(&game, "a window that doesn't hold the pointer is back");
+    }
+
+    let (mut s, other) = focused_after_a_small_motion("true");
+    s.assert_focus(&other, "a motion within the window");
+    s.push(-605.0, 0.0);
+    s.assert_at(LEFT, (300.0, 500.0), "the pointer is free");
+    s.assert_focus(&other, "over the empty canvas");
+    s.push(600.0, 0.0);
+    let game = s.game.clone();
+    s.assert_focus(&game, "the pointer has come back");
+    s.assert_held("with the focus");
+
+    let (mut s, _) = focused_after_a_small_motion("true");
+    let mouse = FakeDevice::mouse();
+    press(&mut s.f, &mouse, BTN_LEFT);
+    release(&mut s.f, &mouse, BTN_LEFT);
+    let game = s.game.clone();
+    s.assert_focus(&game, "a click");
+}
+
+/// The view moves and the pointer with it, before the next frame looks at what
+/// the pointer is over.
+#[test]
+fn with_focus_follows_mouse_a_motion_within_the_window_answers_for_a_view_that_moved() {
+    let mut s = scene_with("true", "", HOVER);
+    let (_, _, other) = s.other("other", (1400, 200));
+    s.focus(&other);
+    s.look(LEFT, (5.0, 0.0), 1.0);
+    s.f.state().user_moved_camera();
+    s.push(5.0, 0.0);
+    s.f.state().refresh_pointer_focus();
+    s.assert_focus(&other, "a motion within the window");
 }
