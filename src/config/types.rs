@@ -98,6 +98,7 @@ pub enum Action {
     SendCursorToOutput(Direction),
     FocusCenter,
     TogglePinToScreen,
+    ToggleClickThrough,
     ToggleDecoration(DecorationMode),
     SwitchLayout(LayoutSwitch),
     ReloadConfig,
@@ -155,6 +156,7 @@ impl Action {
             | Action::SendCursorToOutput(_)
             | Action::FocusCenter
             | Action::TogglePinToScreen
+            | Action::ToggleClickThrough
             | Action::ToggleDecoration(_)
             | Action::SwitchLayout(_)
             | Action::ReloadConfig
@@ -179,6 +181,7 @@ impl Action {
             // A `confine_pointer` rule can leave it as the only way to another
             // monitor.
             | Action::SendCursorToOutput(_)
+            | Action::ToggleClickThrough
             | Action::ToggleDecoration(_)
             // Its session write saves the windowed rect from the fullscreen
             // record, which an exit would drop before the client resizes.

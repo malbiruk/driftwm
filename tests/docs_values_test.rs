@@ -1448,6 +1448,7 @@ fn the_names_of_the_actions_are_the_actions() {
         Action::SendCursorToOutput(_) => "send-cursor-to-output",
         Action::FocusCenter => "focus-center",
         Action::TogglePinToScreen => "toggle-pin-to-screen",
+        Action::ToggleClickThrough => "toggle-click-through",
         Action::ToggleDecoration(_) => "toggle-decoration",
         Action::SwitchLayout(_) => "switch-layout",
         Action::ReloadConfig => "reload-config",
@@ -1484,6 +1485,7 @@ fn ends_fullscreen_per_test(action: &Action) -> bool {
         | Action::SetTrackpad(_)
         | Action::SendToOutput(_)
         | Action::SendCursorToOutput(_)
+        | Action::ToggleClickThrough
         | Action::ToggleDecoration(_)
         | Action::Quit => false,
         // It runs in place, and it is what ends the fullscreen.

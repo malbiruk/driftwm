@@ -230,6 +230,7 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             Ok(Action::SwitchLayout(target))
         }
         "toggle-pin-to-screen" => Ok(Action::TogglePinToScreen),
+        "toggle-click-through" => Ok(Action::ToggleClickThrough),
         "toggle-decoration" => {
             let mode = match arg {
                 None => {
@@ -307,6 +308,7 @@ pub const ACTION_NAMES: &[(&str, &str)] = &[
     ("spawn-locked", "spawn-locked foo"),
     ("suspend-window", "suspend-window"),
     ("switch-layout", "switch-layout next"),
+    ("toggle-click-through", "toggle-click-through"),
     ("toggle-cursor-pan", "toggle-cursor-pan"),
     ("toggle-decoration", "toggle-decoration minimal"),
     ("toggle-fullscreen", "toggle-fullscreen"),
@@ -770,6 +772,7 @@ mod tests {
             Action::SendCursorToOutput(_) => "send-cursor-to-output",
             Action::FocusCenter => "focus-center",
             Action::TogglePinToScreen => "toggle-pin-to-screen",
+            Action::ToggleClickThrough => "toggle-click-through",
             Action::ToggleDecoration(_) => "toggle-decoration",
             Action::SwitchLayout(_) => "switch-layout",
             Action::ReloadConfig => "reload-config",

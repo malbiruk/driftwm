@@ -70,6 +70,9 @@ impl DriftWm {
             return None;
         }
         let window = self.focus_root_window()?;
+        if self.passes_clicks(&window) {
+            return None;
+        }
         let surface = window.wl_surface()?;
         let rule = applied_rule(&surface)?.confine_pointer;
         let fullscreen_on = self.stage.fullscreen_output_of(&window);

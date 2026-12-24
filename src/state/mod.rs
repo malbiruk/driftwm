@@ -12,6 +12,7 @@
 mod activation;
 mod adoption;
 mod canvas_box;
+mod click_through;
 mod cluster_snapshot;
 mod cursor;
 mod edge_pan;

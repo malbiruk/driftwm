@@ -15,6 +15,7 @@ use std::rc::Rc;
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
 use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, screen_space_focus_loc};
+use driftwm::stage::{PinnedSite, StageEntry};
 use driftwm::window_ext::WindowExt;
 
 /// What a decoration hit-test landed on: a live client window, or a suspended
@@ -69,6 +70,31 @@ impl DriftWm {
             )
     }
 
+    /// The elements a canvas-space walk can hit, topmost first. Left out: a
+    /// pinned window, which hit-tests in screen space, one awaiting a deferred
+    /// adopt, which is not drawn, and a click-through one.
+    fn canvas_targets(&self) -> impl Iterator<Item = StageEntry<'_, StageWindow>> {
+        self.stage.entries().rev().filter(|entry| {
+            !entry.pinned
+                && !self.hidden_by_deferred_adopt(entry.window)
+                && !entry.window.client().is_some_and(|w| self.passes_clicks(w))
+        })
+    }
+
+    /// The pinned windows on the output `output_name` that a screen-space walk
+    /// can hit, topmost first. A click-through one is left out.
+    fn pin_targets(
+        &self,
+        output_name: &str,
+    ) -> impl Iterator<Item = (&StageWindow, &Window, &PinnedSite)> {
+        self.stage.windows().rev().filter_map(move |element| {
+            let window = element.client()?;
+            let site = self.stage.pin_of(window)?;
+            (site.output == output_name && !self.passes_clicks(window))
+                .then_some((element, window, site))
+        })
+    }
+
     /// True when `surface`'s window is fullscreen on an output *other* than the
     /// active one. Cameras overlap on the canvas, so the active output's
     /// canvas-space hit-tests must ignore such a window — it is visible only on
@@ -101,7 +127,7 @@ impl DriftWm {
         mut skip: impl FnMut(&Window) -> bool,
     ) -> Option<(&Window, Point<f64, Logical>)> {
         let zoom = self.zoom();
-        for entry in self.stage.entries().rev() {
+        for entry in self.canvas_targets() {
             match entry.window {
                 StageWindow::Suspended(_) => {
                     if self
@@ -113,9 +139,6 @@ impl DriftWm {
                 }
                 StageWindow::Client(w) => {
                     if skip(w) {
-                        continue;
-                    }
-                    if entry.pinned || self.hidden_by_deferred_adopt(w) {
                         continue;
                     }
                     let render_location = entry.position.to_f64() - w.geometry().loc.to_f64();
@@ -174,7 +197,7 @@ impl DriftWm {
         let active = self.active_output();
         let zoom = self.zoom();
 
-        for entry in self.stage.entries().rev() {
+        for entry in self.canvas_targets() {
             let element = entry.window;
             match element {
                 StageWindow::Suspended(_) => {
@@ -197,15 +220,10 @@ impl DriftWm {
                         continue;
                     };
                     let loc = entry.position.to_f64();
-                    // Pinned windows hit-test in screen space, an off-output
-                    // fullscreen window isn't visible here, and one awaiting a
-                    // deferred adopt is not drawn at all. All three are skips,
-                    // not stops: whatever is genuinely rendered under `pos` on
-                    // this output must stay reachable.
-                    if entry.pinned
-                        || self.fullscreen_on_other_output(&wl_surface, &active)
-                        || self.root_hidden_by_deferred_adopt(&wl_surface)
-                    {
+                    // An off-output fullscreen window isn't visible here. A
+                    // skip, not a stop: whatever is genuinely rendered under
+                    // `pos` on this output must stay reachable.
+                    if self.fullscreen_on_other_output(&wl_surface, &active) {
                         continue;
                     }
                     let render_location = loc - w.geometry().loc.to_f64();
@@ -335,16 +353,7 @@ impl DriftWm {
         mut accept: impl FnMut(HitKind) -> bool,
     ) -> Option<Window> {
         let output_name = self.pinned_hit_output()?;
-        for element in self.stage.windows().rev() {
-            let Some(window) = element.client() else {
-                continue;
-            };
-            let Some(p) = self.stage.pin_of(window) else {
-                continue;
-            };
-            if p.output != output_name {
-                continue;
-            }
+        for (element, window, p) in self.pin_targets(&output_name) {
             let surface_origin = p.screen_pos - window.geometry().loc;
             let hit = if window
                 .surface_under(screen_pos - surface_origin.to_f64(), WindowSurfaceType::ALL)
@@ -378,26 +387,16 @@ impl DriftWm {
         let active_output = self.active_output();
         let zoom = self.zoom();
 
-        for entry in self.stage.entries().rev() {
+        for entry in self.canvas_targets() {
             let Some(window) = entry.window.client() else {
                 continue;
             };
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
-            // Pinned windows live in screen space — hit-tested by
-            // `pinned_window_under`, never by the canvas-space path.
-            if entry.pinned {
-                continue;
-            }
             // A window fullscreen on a different output isn't visible here; on
             // its own output the path below still hit-tests it.
             if self.fullscreen_on_other_output(&wl_surface, &active_output) {
-                continue;
-            }
-            // Nothing is drawn for a window awaiting a deferred adopt, so the
-            // pointer over its rect belongs to whatever is drawn beneath it.
-            if self.root_hidden_by_deferred_adopt(&wl_surface) {
                 continue;
             }
             let rule = driftwm::config::applied_rule(&wl_surface);
@@ -472,19 +471,10 @@ impl DriftWm {
         let output_name = self.pinned_hit_output()?;
         let bar_height = self.config.decorations.title_bar_height;
 
-        for element in self.stage.windows().rev() {
-            let Some(window) = element.client() else {
-                continue;
-            };
+        for (element, window, p) in self.pin_targets(&output_name) {
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
-            let Some(p) = self.stage.pin_of(window) else {
-                continue;
-            };
-            if p.output != output_name {
-                continue;
-            }
             // Surface-tree (buffer) origin in output-relative screen coords.
             let surface_origin = p.screen_pos - window.geometry().loc;
 
@@ -551,19 +541,10 @@ impl DriftWm {
         };
         let bar_height = self.config.decorations.title_bar_height;
 
-        for element in self.stage.windows().rev() {
-            let Some(window) = element.client() else {
-                continue;
-            };
+        for (element, window, p) in self.pin_targets(&output_name) {
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
-            let Some(p) = self.stage.pin_of(window) else {
-                continue;
-            };
-            if p.output != output_name {
-                continue;
-            }
             let loc = p.screen_pos.to_f64();
             let surface_origin = loc - window.geometry().loc.to_f64();
             let local = screen_pos - surface_origin;
@@ -624,8 +605,7 @@ impl DriftWm {
         let active = self.active_output();
         let zoom = self.zoom();
 
-        // Iterate in z-order (topmost first, matching stage.entries().rev())
-        for entry in self.stage.entries().rev() {
+        for entry in self.canvas_targets() {
             let window = match entry.window {
                 StageWindow::Suspended(s) => {
                     if let Some(hit) =
@@ -642,21 +622,10 @@ impl DriftWm {
             let Some(wl_surface) = window.wl_surface() else {
                 continue;
             };
-            // Pinned windows are screen-space; canvas-space decoration hit-test
-            // doesn't apply (their SSD is handled via pinned_window_under).
-            if entry.pinned {
-                continue;
-            }
             // An off-output fullscreen window isn't visible here — and skipping
             // it also prevents its surface from short-circuiting the loop below
             // (the occlusion `return None`) over a window beneath it on this output.
             if self.fullscreen_on_other_output(&wl_surface, &active) {
-                continue;
-            }
-            // Same shape for a window awaiting a deferred adopt: its chrome is
-            // not drawn, so it must neither answer for a click nor occlude the
-            // window that really is under one.
-            if self.root_hidden_by_deferred_adopt(&wl_surface) {
                 continue;
             }
             let loc = entry.position.to_f64();
@@ -943,18 +912,15 @@ impl DriftWm {
         let frame = crate::decorations::frame_rect(loc, size, bar);
         let distance = crate::decorations::frame_distance(frame, pos);
         // What is drawn on this canvas besides the owner, each marked whether
-        // it lies above the owner (`entries` runs bottom to top).
-        let mut above_owner = false;
+        // it lies above the owner.
+        let mut above_owner = true;
         let mut others = Vec::new();
-        for entry in self.stage.entries() {
+        for entry in self.canvas_targets() {
             if entry.window == owner {
-                above_owner = true;
+                above_owner = false;
                 continue;
             }
-            if entry.pinned
-                || self.is_window_fullscreen(entry.window)
-                || self.hidden_by_deferred_adopt(entry.window)
-            {
+            if self.is_window_fullscreen(entry.window) {
                 continue;
             }
             let (size, bar) = self.band_frame(entry.window);
@@ -1004,19 +970,13 @@ impl DriftWm {
         let active = self.active_output();
         let zoom = self.zoom();
 
-        self.stage.entries().any(|entry| {
+        self.canvas_targets().any(|entry| {
             if let StageWindow::Client(w) = entry.window {
                 let Some(wl_surface) = w.wl_surface() else {
                     return false;
                 };
-                // The same skips the decoration walk makes: a pinned window
-                // hit-tests in screen space, an off-output fullscreen window is
-                // not visible here, and one awaiting a deferred adopt is not
-                // drawn at all.
-                if entry.pinned
-                    || self.fullscreen_on_other_output(&wl_surface, &active)
-                    || self.root_hidden_by_deferred_adopt(&wl_surface)
-                {
+                // The same skip the decoration walk makes: not visible here.
+                if self.fullscreen_on_other_output(&wl_surface, &active) {
                     return false;
                 }
             }

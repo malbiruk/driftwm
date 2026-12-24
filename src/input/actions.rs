@@ -774,6 +774,7 @@ impl DriftWm {
             Action::TogglePinToScreen => {
                 self.toggle_pin_to_screen();
             }
+            Action::ToggleClickThrough => self.toggle_click_through(),
             Action::ToggleDecoration(mode) => {
                 if let Some(window) = self.decoration_toggle_target() {
                     self.toggle_window_decoration(&window, mode.clone());

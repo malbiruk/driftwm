@@ -698,6 +698,9 @@ impl DriftWm {
         let Some(window) = self.window_for_surface_root(&focus.0) else {
             return false;
         };
+        if self.passes_clicks(&window) {
+            return false;
+        }
         let Some(root) = window.wl_surface() else {
             return false;
         };

@@ -15,7 +15,8 @@ A cluster is a [group of snapped windows](snapping.md). `<dir>` is `up`, `down`,
 
 Every action ends [fullscreen](windows.md#fullscreen) on the monitor that has the pointer, except
 `spawn`, `spawn-locked`, `reload-config`, `switch-layout`, `toggle-cursor-pan`, `set-trackpad`,
-`send-to-output`, `send-cursor-to-output`, `toggle-decoration` and `quit`.
+`send-to-output`, `send-cursor-to-output`, `toggle-click-through`, `toggle-decoration` and
+`quit`.
 
 ## Programs
 
@@ -44,6 +45,7 @@ Every action ends [fullscreen](windows.md#fullscreen) on the monitor that has th
 | `maximize-window-snapped` | The same, and its cluster moves along. |
 | `fill-window` | Grow the focused window into the free space around it, again to restore it. |
 | `toggle-pin-to-screen` | Pin the focused window to the screen, so that it stays while the canvas moves, or unpin it. |
+| `toggle-click-through` | Let the mouse, touch and pen through the focused window to what is behind it, or stop that. With a click-through window under the pointer, turn it off there and focus that window. |
 | `toggle-decoration <mode>` | Switch the focused window to server, minimal or none, the modes of the decoration rule. Again to go back to the mode it opened with. Windows in the mode client, and windows that are maximized, filled, fullscreen, pinned or widgets, stay as they are. |
 | `move-to-snap <dir>` | Move the focused window to the next place where it snaps, or by `nudge_step` if there is none. Never onto another window. |
 | `nudge-window <dir>` | Move the focused window by `nudge_step`. |

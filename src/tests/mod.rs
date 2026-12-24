@@ -12,6 +12,7 @@
 
 mod back_pan;
 mod capture_client;
+mod click_through;
 mod client;
 mod fixture;
 mod foreign_toplevel_client;
