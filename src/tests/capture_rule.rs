@@ -21,6 +21,7 @@ use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
+use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_output;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -47,7 +48,7 @@ const REGION: (i32, i32, i32, i32) = (150, 90, 200, 150);
 /// What the hidden client paints, as a single-pixel buffer and in shm.
 const GREEN: [u32; 4] = [0, u32::MAX, 0, u32::MAX];
 /// Where [`Scene::drag`] takes its icon, on the screen.
-const ICON: (i32, i32, i32, i32) = (340, 40, 40, 30);
+const ICON: (i32, i32, i32, i32) = (210, 40, 40, 30);
 pub(super) const GREEN_BGRA: [u8; 4] = [0, 255, 0, 255];
 /// What a `glass*` window paints: see-through, and no colour of its own.
 const GLASS_BGRA: [u8; 4] = [0, 0, 0, 90];
@@ -226,9 +227,10 @@ impl Scene {
     }
 
     /// Opens a window of frosted glass at canvas `at`, over what is there.
-    pub(super) fn glass(&mut self, app_id: &str, at: (i32, i32), size: (u16, u16)) {
-        self.open_glass(app_id, size);
+    pub(super) fn glass(&mut self, app_id: &str, at: (i32, i32), size: (u16, u16)) -> WlSurface {
+        let surface = self.open_glass(app_id, size);
         self.place(app_id, at);
+        surface
     }
 
     pub(super) fn open_glass(&mut self, app_id: &str, size: (u16, u16)) -> WlSurface {
@@ -260,7 +262,7 @@ impl Scene {
     }
 
     /// The green client is the X bridge from here on.
-    fn x_bridge(&mut self) {
+    pub(super) fn x_bridge(&mut self) {
         self.client = self.f.add_x_bridge_client();
         self.f.client(self.client).state.paint = GREEN;
     }
@@ -349,7 +351,12 @@ impl Scene {
     }
 
     /// A popup whose bottom right corner is `offset` from its parent's top left.
-    fn popup_by(&mut self, parent: &WlSurface, layer: bool, offset: (i32, i32)) -> WlSurface {
+    pub(super) fn popup_by(
+        &mut self,
+        parent: &WlSurface,
+        layer: bool,
+        offset: (i32, i32),
+    ) -> WlSurface {
         let props = PopupProps {
             size: (40, 30),
             anchor_rect: (0, 0, 1, 1),
@@ -1069,19 +1076,83 @@ fn frost_that_took_in_a_hidden_window_is_in_no_picture() {
     }
 }
 
+/// A panel below the windows, in the bottom left corner.
+fn low_panel(s: &mut Scene) -> WlSurface {
+    let left = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left;
+    let bar = super::map_top_layer(&mut s.f, s.client, "secret-low", (200, 60), Some(left));
+    let layer = s.f.client(s.client).layer(&bar);
+    layer.set_configure_props(LayerConfigureProps {
+        layer: Some(zwlr_layer_shell_v1::Layer::Bottom),
+        ..Default::default()
+    });
+    layer.commit();
+    bar
+}
+
+/// The whole texture with the frost of `window`, and whether it was made for
+/// that window alone.
+#[allow(clippy::disallowed_methods)] // read back here, and goes nowhere
+fn frost_texture(s: &mut Scene, window: &str) -> (Vec<[u8; 3]>, bool) {
+    let window = window_by_app_id(&mut s.f, window).expect("it is open");
+    let key = (s.output.name(), super::server_surface(&window).id());
+    let mut backend = s.f.state().backend.take().expect("a renderer");
+    let renderer = backend.renderer();
+    let cache = s.f.state().render.blur_cache.get_mut(&key);
+    let cache = cache.expect("it has frost");
+    let all = Rectangle::from_size((cache.alloc.w, cache.alloc.h).into());
+    let target = renderer.bind(&mut cache.texture).expect("bind the frost");
+    let mapping = renderer
+        .copy_framebuffer(&target, all, Fourcc::Abgr8888)
+        .expect("read the frost");
+    let px = rgba_to_rgb(renderer.map_texture(&mapping).expect("map the frost"));
+    drop(target);
+    let alone = cache.pads.is_some();
+    s.f.state().backend = Some(backend);
+    (px, alone)
+}
+
+/// The texture is bigger than its window, and a filter can read one texel past
+/// the window's part of it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn frost_keeps_nothing_beside_a_window_that_shrank() {
+    let _gl = gl::lock();
+    for alone in [false, true] {
+        let Some(mut s) = Scene::new("capture rule, shrunk frost", &toml(true, ""), 1.0) else {
+            return;
+        };
+        let bar = low_panel(&mut s);
+        if alone {
+            s.glass("under", (100, 60), (60, 60));
+        }
+        let glass = s.glass("glass-left", (10, 20), (300, 360));
+        s.glass("glass-right", (330, 20), (300, 360));
+        s.idle(2);
+        let (before, made_alone) = frost_texture(&mut s, "glass-left");
+        assert_eq!(made_alone, alone, "test setup bug: the other kind of frost");
+        assert!(before.iter().any(|p| is_green(*p)), "test setup bug");
+
+        let window = s.f.client(s.client).window(&glass);
+        window.set_size(300, 350);
+        window.attach_shm_buffer((300, 350), &GLASS_BGRA.repeat(300 * 350));
+        window.commit();
+        let layer = s.f.client(s.client).layer(&bar);
+        layer.attach_null();
+        layer.commit();
+        s.f.double_roundtrip(s.client);
+        s.idle(2);
+        let (after, _) = frost_texture(&mut s, "glass-left");
+        assert_eq!(before.len(), after.len(), "test setup bug: a new texture");
+        assert!(!after.iter().any(|p| is_green(*p)), "alone: {alone}");
+    }
+}
+
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn frost_cut_from_a_backdrop_with_a_hidden_panel_is_in_no_picture() {
     let _gl = gl::lock();
     let Some(mut scenes) = open_and_hidden("capture rule, shared frost", "", 1.0, |s| {
-        let left = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left;
-        let bar = super::map_top_layer(&mut s.f, s.client, "secret-low", (200, 60), Some(left));
-        let layer = s.f.client(s.client).layer(&bar);
-        layer.set_configure_props(LayerConfigureProps {
-            layer: Some(zwlr_layer_shell_v1::Layer::Bottom),
-            ..Default::default()
-        });
-        layer.commit();
+        low_panel(s);
         s.glass("glass-left", (10, 20), (300, 360));
         s.glass("glass-right", (330, 20), (300, 360));
         s.idle(2);
@@ -1307,8 +1378,7 @@ fn the_icon_of_a_drag_out_of_something_hidden_is_in_no_picture() {
             (note, (100.0, -100.0))
         }),
         ("a window without the rule", |s| {
-            s.glass("plain", (200, 120), (160, 100));
-            let window = s.f.client(s.client).state.windows[0].surface.clone();
+            let window = s.glass("plain", (200, 120), (160, 100));
             (window, (250.0, 170.0))
         }),
     ];
@@ -1446,8 +1516,7 @@ fn an_x_popup_on_another_apps_window_is_in_no_picture_beside_a_hidden_one() {
                 s.x_bridge();
             }
             s.window("secret-app", (400, 200), (160, 100));
-            s.glass("plain", (200, 120), (160, 100));
-            let plain = s.f.client(s.client).state.windows[1].surface.clone();
+            let plain = s.glass("plain", (200, 120), (160, 100));
             s.popup_by(&plain, false, (60, 40));
         }) else {
             return;

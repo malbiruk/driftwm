@@ -356,6 +356,7 @@ impl BlurCache {
             // REPEAT is incomplete on GLES 2 and samples black everywhere.
             set_wrap_mode(renderer, &a, wrap);
             set_wrap_mode(renderer, &b, wrap);
+            zero_texture(renderer, &b, pad_live);
             self.pads = Some((a, b));
             self.pad_alloc = pad_live;
             true
@@ -677,14 +678,14 @@ fn backdrop_wrap_mode(renderer: &mut GlesRenderer) -> i32 {
         .unwrap_or(ffi::CLAMP_TO_EDGE) as i32
 }
 
-/// Clear a freshly allocated texture end to end.
+/// Clear a texture end to end.
 ///
 /// Only the live sub-rect of a quantized allocation is ever rendered into, and
-/// the slack past it comes out of `create_buffer` undefined. The on-screen
-/// element's `src` names the live extent, but at a fractional output scale the
-/// destination does not invert back to it exactly, so the filter at the far
-/// edge can still reach the first slack texel — transparent black is a far
-/// better thing for it to find than whatever the driver handed over.
+/// the slack past it comes out of `create_buffer` undefined, or holds the frost
+/// of a time when the window was bigger. The on-screen element's `src` names the
+/// live extent, but at a fractional output scale the destination does not invert
+/// back to it exactly, so the filter at the far edge can still reach the first
+/// slack texel — transparent black is a far better thing for it to find.
 ///
 /// Answers whether it did, logging at debug when not.
 fn zero_texture(
@@ -902,11 +903,12 @@ pub(crate) fn compile_blur_shaders(
 /// Run dual Kawase blur passes (downscale then upscale) between two textures.
 /// After completion, `tex_a` contains the blurred result.
 ///
-/// The mip chain is derived from the textures' own extent, so the passes always
-/// cover every texel of them. Running over a sub-rect of a larger allocation
-/// instead leaves the remainder as `create_buffer` handed it over — undefined —
-/// and the taps at the sub-rect's edge read straight into it, because the
-/// mirror wrap reflects about the allocation edge and not the sub-rect's.
+/// The mip chain is derived from the textures' own extent, so the result covers
+/// every texel of `tex_a`. `tex_b` only ever takes the smaller mips, and the
+/// taps at a mip's edge read past it, because the mirror wrap reflects about the
+/// texture's edge and not the mip's. So `tex_b` has to be zeroed once after
+/// `create_buffer`: a new texture can hold pixels of another one, a hidden
+/// window's as well.
 fn render_blur(
     renderer: &mut GlesRenderer,
     down_shader: &GlesTexProgram,
@@ -1375,9 +1377,6 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                     // GLES 2 and samples black everywhere.
                     set_wrap_mode(renderer.as_gles_renderer(), &a, wrap);
                     set_wrap_mode(renderer.as_gles_renderer(), &b, wrap);
-                    // At the edges of the output the passes read past what they
-                    // drew into `b`, where a new texture can still hold pixels
-                    // of another one, a hidden window's as well.
                     zero_texture(renderer.as_gles_renderer(), &b, output_size);
                     shared.textures = Some((a, b));
                 }
@@ -1564,6 +1563,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             let shared_src = tex_a.clone();
             cache.uncaptured |= shared.uncaptured;
             let gles = renderer.as_gles_renderer();
+            if !zero_texture(gles, &cache.texture, cache.alloc) {
+                continue;
+            }
             let Ok(mut target) = gles.bind(&mut cache.texture) else {
                 tracing::debug!(
                     surface = %req.surface_id,
@@ -1578,7 +1580,6 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 );
                 continue;
             };
-            let _ = frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(win_size)]);
             let src_rect: Rectangle<f64, smithay::utils::Buffer> = Rectangle::new(
                 (req.screen_rect.loc.x as f64, req.screen_rect.loc.y as f64).into(),
                 (win_size.w as f64, win_size.h as f64).into(),
@@ -1830,6 +1831,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
         {
             let blurred = pad_a.clone();
             let gles = renderer.as_gles_renderer();
+            if !zero_texture(gles, &cache.texture, cache.alloc) {
+                continue;
+            }
             let Ok(mut target) = gles.bind(&mut cache.texture) else {
                 tracing::debug!(
                     surface = %req.surface_id,
@@ -1844,7 +1848,6 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 );
                 continue;
             };
-            let _ = frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(win_size)]);
             let src_rect: Rectangle<f64, smithay::utils::Buffer> = Rectangle::new(
                 (pad as f64, pad as f64).into(),
                 (win_size.w as f64, win_size.h as f64).into(),
