@@ -131,6 +131,10 @@ impl KeyboardTarget<DriftWm> for FocusTarget {
 
 impl PointerTarget<DriftWm> for FocusTarget {
     fn enter(&self, seat: &Seat<DriftWm>, data: &mut DriftWm, event: &MotionEvent) {
+        // A pen that takes the pointer along can still be on a window that closed.
+        if data.pointer_pen_tool().is_none() {
+            data.cursor.image_hidden = false;
+        }
         data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::enter(&self.0, seat, data, event);
     }
@@ -335,6 +339,7 @@ impl TabletToolTarget<DriftWm> for FocusTarget {
         tablet: &Tablet,
         serial: Serial,
     ) {
+        data.cursor.image_hidden = false;
         <WlSurface as TabletToolTarget<DriftWm>>::proximity_in(
             &self.0,
             seat,

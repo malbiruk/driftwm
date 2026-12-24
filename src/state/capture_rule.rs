@@ -107,7 +107,6 @@ impl DriftWm {
 
     /// Shows the image that a client has set for the pointer or a pen.
     pub(crate) fn show_client_image(&mut self, image: CursorImageStatus) {
-        self.cursor.image_hidden = false;
         if let CursorImageStatus::Surface(surface) = &image {
             self.cursor.image_hidden = self.pointer_image_hidden(surface).yes();
         }

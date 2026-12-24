@@ -262,6 +262,9 @@ pub struct State {
     /// Serial of the most recent `zwp_tablet_tool_v2.down`, the one a tablet
     /// client cites to start an interactive move, resize or drag.
     pub tablet_down_serial: Option<u32>,
+    /// The tool of the most recent `zwp_tablet_tool_v2.proximity_in` and its
+    /// serial, for its image.
+    pub tablet_tool: Option<(ZwpTabletToolV2, u32)>,
     /// Serial of the most recent `wl_pointer.enter`, the one a client cites to
     /// set its own cursor.
     pub pointer_enter_serial: Option<u32>,
@@ -799,6 +802,7 @@ impl Client {
             tablet_tool_events: Vec::new(),
             tablet_events: Vec::new(),
             tablet_down_serial: None,
+            tablet_tool: None,
             pointer_enter_serial: None,
             pointer_button_serial: None,
             keyboard_enter_serial: None,
@@ -1358,6 +1362,13 @@ impl Client {
             .as_ref()
             .unwrap()
             .set_cursor(serial, image, 0, 0);
+        self.connection.flush().unwrap();
+    }
+
+    /// `zwp_tablet_tool_v2.set_cursor`, as [`Self::set_pointer_image`].
+    pub fn set_pen_image(&mut self, image: &WlSurface) {
+        let (tool, serial) = self.state.tablet_tool.as_ref().unwrap();
+        tool.set_cursor(*serial, Some(image), 0, 0);
         self.connection.flush().unwrap();
     }
 
@@ -3715,7 +3726,7 @@ impl Dispatch<ZwpTabletV2, ()> for State {
 impl Dispatch<ZwpTabletToolV2, ()> for State {
     fn event(
         state: &mut Self,
-        _proxy: &ZwpTabletToolV2,
+        tool: &ZwpTabletToolV2,
         event: <ZwpTabletToolV2 as wayland_client::Proxy>::Event,
         _data: &(),
         _conn: &Connection,
@@ -3732,7 +3743,10 @@ impl Dispatch<ZwpTabletToolV2, ()> for State {
             }
             zwp_tablet_tool_v2::Event::Done => TabletToolEvent::Done,
             zwp_tablet_tool_v2::Event::Removed => TabletToolEvent::Removed,
-            zwp_tablet_tool_v2::Event::ProximityIn { surface, .. } => {
+            zwp_tablet_tool_v2::Event::ProximityIn {
+                serial, surface, ..
+            } => {
+                state.tablet_tool = Some((tool.clone(), serial));
                 TabletToolEvent::ProximityIn { surface }
             }
             zwp_tablet_tool_v2::Event::ProximityOut => TabletToolEvent::ProximityOut,

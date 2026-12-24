@@ -39,7 +39,10 @@ use super::capture_pixels::{
     crop, delivered, ext_frame, rgb_pixels, session_buffer, settle_fonts, wlr_copy, wlr_params,
 };
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
-use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
+use super::input_backend::{
+    FakeDevice, pen_proximity_in, pen_to, pointer_to, pointer_to_screen, press, release,
+    tablet_added,
+};
 use super::real::TempDir;
 use super::{Fixture, gl, window_by_app_id};
 use crate::ipc::protocol::{ScreenshotTarget, WindowSelector};
@@ -285,6 +288,17 @@ impl Scene {
             .paint_surface(&image, (ICON.2 as u16, ICON.3 as u16));
         self.f.double_roundtrip(self.client);
         image
+    }
+
+    /// Whether the pictures show the green image that the screen has at `(x, y)`.
+    fn image_is_shown(&mut self, (x, y): (i32, i32)) -> bool {
+        let (screen, pictures) = self.pictures_of_output();
+        let in_sight = |p: &Picture| p.part((x, y, ICON.2, ICON.3)).into_iter().all(is_green);
+        assert!(in_sight(&screen), "the screen shows it at {x}, {y}");
+        let shown = pictures.iter().any(in_sight);
+        let green = pictures.iter().any(|p| p.green() > 0);
+        assert_eq!(green, shown, "a part of it at {x}, {y}");
+        shown
     }
 
     /// Presses the mouse at canvas `at`, drags a green icon out of `from` and
@@ -1606,23 +1620,14 @@ fn the_pointer_image_of_a_client_that_hides_something_is_in_no_picture() {
 }
 
 /// While a button is held, a client's pointer image outlives the window it was
-/// set for.
+/// set for, and the client can set it again.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_client_sets_another() {
+fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_pointer_enters_another() {
     let _gl = gl::lock();
     for capture in [true, false] {
         let Some(mut s) = Scene::new("capture rule, held button", &toml(capture, ""), 1.0) else {
             return;
-        };
-        let is_shown = |s: &mut Scene, (x, y): (i32, i32)| {
-            let (screen, pictures) = s.pictures_of_output();
-            let in_sight = |p: &Picture| p.part((x, y, ICON.2, ICON.3)).into_iter().all(is_green);
-            assert!(in_sight(&screen), "the screen shows it at {x}, {y}");
-            let shown = pictures.iter().any(in_sight);
-            let green = pictures.iter().any(|p| p.green() > 0);
-            assert_eq!(green, shown, "a part of it at {x}, {y}");
-            shown
         };
         s.glass("plain", (20, 200), (100, 80));
         let secret = s.window("secret-app", (200, 120), (160, 100));
@@ -1630,7 +1635,11 @@ fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_client_sets_ano
         let image = s.pointer_image((250.0, 170.0));
         s.close(&secret);
         s.tick(super::MAX_TICKS);
-        assert_eq!(is_shown(&mut s, (250, 170)), capture, "still held");
+        assert_eq!(s.image_is_shown((250, 170)), capture, "still held");
+        s.f.client(s.client).hide_pointer_cursor();
+        s.f.client(s.client).set_pointer_image(Some(&image));
+        s.f.double_roundtrip(s.client);
+        assert_eq!(s.image_is_shown((250, 170)), capture, "set again");
 
         let mouse = FakeDevice::mouse();
         release(&mut s.f, &mouse, BTN_LEFT);
@@ -1639,10 +1648,46 @@ fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_client_sets_ano
         // The same surface, as a client can use one for all its images.
         s.f.client(s.client).set_pointer_image(Some(&image));
         s.f.double_roundtrip(s.client);
-        assert!(
-            is_shown(&mut s, (30, 210)),
-            "another image, with nothing hidden"
-        );
+        assert!(s.image_is_shown((30, 210)), "over a window that shows");
+    }
+}
+
+/// A resting pen stays with the client of a closed window, while the pointer it
+/// takes along is on the next window already.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_image_of_a_pen_stays_hidden_when_its_window_closes_until_the_pen_enters_another() {
+    let _gl = gl::lock();
+    for capture in [true, false] {
+        let Some(mut s) = Scene::new("capture rule, pen", &toml(capture, ""), 1.0) else {
+            return;
+        };
+        s.f.client(s.client).get_tablet_seat();
+        let pen = FakeDevice::tablet();
+        tablet_added(&mut s.f, &pen);
+        s.glass("plain", (180, 100), (200, 140));
+        let secret = s.window("secret-app", (200, 120), (160, 100));
+        pen_proximity_in(&mut s.f, &pen, Point::from((250.0, 170.0)));
+        pen_to(&mut s.f, &pen, Point::from((250.0, 170.0)));
+        s.f.double_roundtrip(s.client);
+        let client = s.f.client(s.client);
+        let image = client.create_icon_surface();
+        let size = (ICON.2 as u16, ICON.3 as u16);
+        client.state.paint_surface(&image, size);
+        client.set_pen_image(&image);
+        s.f.double_roundtrip(s.client);
+
+        s.close(&secret);
+        s.tick(super::MAX_TICKS);
+        s.f.client(s.client).set_pen_image(&image);
+        s.f.double_roundtrip(s.client);
+        assert_eq!(s.image_is_shown((250, 170)), capture, "the pen rests");
+
+        pen_to(&mut s.f, &pen, Point::from((260.0, 180.0)));
+        s.f.double_roundtrip(s.client);
+        s.f.client(s.client).set_pen_image(&image);
+        s.f.double_roundtrip(s.client);
+        assert!(s.image_is_shown((260, 180)), "over a window that shows");
     }
 }
 

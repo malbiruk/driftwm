@@ -26,8 +26,9 @@ pub struct CursorFrames {
 /// Cursor-related state: current image, grab ownership, animation cache.
 pub struct CursorState {
     pub cursor_status: CursorImageStatus,
-    /// The client had something hidden from captures when it set the image. While a
-    /// button is held, the image can outlive that window. No mark on the surface,
+    /// The client had something hidden from captures when it set an image. While a
+    /// button is held, it can set more after that window closed, so this ends when
+    /// the pointer or a pen enters a surface. No mark on the image's own surface,
     /// as a client can use one for all its images.
     pub image_hidden: bool,
     /// True while a compositor grab (pan/resize) owns the cursor icon.
