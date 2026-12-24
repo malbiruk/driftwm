@@ -2337,7 +2337,7 @@ impl DriftWm {
             }
         }
         let mean =
-            |sum: f64, count: usize| (count >= SCROLL_WINDOW_MIN).then(|| sum / count as f64);
+            |sum: f64, count: usize| (count >= SCROLL_WINDOW_MIN).then_some(sum / count as f64);
         (mean(sum.0, count.0), mean(sum.1, count.1))
     }
 
