@@ -190,6 +190,7 @@ impl DriftWm {
                     }
                 }
             }
+            self.hover_takes_uncovered(None);
         }
         // Arm the debounce rather than writing through: a dismiss is reachable
         // over IPC and from a stand-in's own close, either of which can share a

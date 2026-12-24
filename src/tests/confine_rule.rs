@@ -991,17 +991,43 @@ fn with_focus_follows_mouse_a_window_a_menu_or_launcher_closed_over_stays_withou
 /// The window that closed gave the focus to another one, and no key did.
 #[test]
 fn with_focus_follows_mouse_a_window_another_closed_over_takes_the_focus_at_the_next_motion() {
-    let mut s = scene_with("true", "", HOVER);
-    let (_, _, third) = s.other("third", (1400, 200));
-    let (id, surface, over) = s.other("over", (700, 350));
-    s.focus(&third);
-    s.focus(&over);
-    s.point_at(LEFT, START);
-    let covering = Some(server_surface(&over));
-    assert_eq!(pointer_focus(&mut s.f), covering, "setup: it is on top");
+    const CONFINING_TOO: &str = "[[window_rules]]\napp_id = \"over\"\nconfine_pointer = true";
+    for extra in ["", CONFINING_TOO] {
+        let mut s = scene_with("true", extra, HOVER);
+        let (_, _, third) = s.other("third", (1400, 200));
+        let (id, surface, over) = s.other("over", (700, 350));
+        s.focus(&third);
+        s.focus(&over);
+        s.point_at(LEFT, START);
+        let covering = Some(server_surface(&over));
+        assert_eq!(pointer_focus(&mut s.f), covering, "setup: it is on top");
 
-    s.f.client(id).window(&surface).destroy();
-    s.f.double_roundtrip(id);
+        s.f.client(id).window(&surface).destroy();
+        s.f.double_roundtrip(id);
+        settle(&mut s.f);
+        s.assert_focus(&third, "setup: the one used before has the focus");
+        s.assert_over_game("setup: the pointer is in the window behind");
+
+        s.push(5.0, 0.0);
+        let game = s.game.clone();
+        s.assert_focus(&game, &format!("the next motion, {extra:?}"));
+    }
+}
+
+#[test]
+fn with_focus_follows_mouse_a_window_a_stand_in_closed_over_takes_the_focus_at_the_next_motion() {
+    let mut s = scene_with("true", "", HOVER);
+    // Lies over the stand-in's place too, so the focus goes to it.
+    let (_, _, third) = s.other("third", (950, 550));
+    s.focus(&third);
+    let size = (400, 300).into();
+    let state = s.f.state();
+    let over = state.insert_suspended_for_test(1, (700, 350), size, "over", "Over");
+    state.focus_and_raise_suspended(over);
+    state.refresh_pointer_focus();
+    assert_eq!(pointer_focus(&mut s.f), None, "setup: it is on top");
+
+    s.f.state().dismiss_suspended(over);
     settle(&mut s.f);
     s.assert_focus(&third, "setup: the one used before has the focus");
     s.assert_over_game("setup: the pointer is in the window behind");
@@ -1009,6 +1035,35 @@ fn with_focus_follows_mouse_a_window_another_closed_over_takes_the_focus_at_the_
     s.push(5.0, 0.0);
     let game = s.game.clone();
     s.assert_focus(&game, "the next motion");
+}
+
+/// A key has taken the keyboard from the window, and nothing lay over it.
+#[test]
+fn with_focus_follows_mouse_a_close_elsewhere_leaves_a_window_without_the_focus() {
+    for stand_in in [false, true] {
+        let mut s = scene_with("true", "", HOVER);
+        let (_, _, other) = s.other("other", (1400, 200));
+        let (id, surface, closing) = s.other("closing", (1400, 600));
+        s.focus(&other);
+        if stand_in {
+            let size = (400, 100).into();
+            let state = s.f.state();
+            let sid = state.insert_suspended_for_test(1, (1400, 950), size, "s", "S");
+            state.focus_and_raise_suspended(sid);
+            state.dismiss_suspended(sid);
+        } else {
+            s.focus(&closing);
+            s.f.client(id).window(&surface).destroy();
+            s.f.double_roundtrip(id);
+        }
+        settle(&mut s.f);
+        s.assert_focus(&other, "setup: the one used before has the focus");
+        s.assert_over_game("setup: the pointer has not left the window");
+
+        s.push(5.0, 0.0);
+        s.f.state().refresh_pointer_focus();
+        s.assert_focus(&other, &format!("a stand-in: {stand_in}"));
+    }
 }
 
 /// The view moves and the pointer with it, before the next frame looks at what

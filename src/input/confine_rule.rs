@@ -136,7 +136,7 @@ impl DriftWm {
     }
 
     /// The window `focus` belongs to, if its rule also holds outside fullscreen.
-    pub(crate) fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
+    fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
         let window = self.window_for_surface_root(&focus?.0)?;
         let rule = window
             .wl_surface()
@@ -154,6 +154,17 @@ impl DriftWm {
         let focus = self.seat.get_pointer().and_then(|p| p.current_focus());
         let confining = self.always_confining(old_focus);
         confining.is_some() && confining == self.always_confining(focus.as_ref())
+    }
+
+    /// For a stand-in or the window `closing` that gave the focus on: a window it
+    /// lay over lost the focus to no key, so the next motion in it may give it the
+    /// focus. One that the pointer was in already goes on waiting.
+    pub(crate) fn hover_takes_uncovered(&mut self, closing: Option<&Window>) {
+        let pointer_focus = self.seat.get_pointer().and_then(|p| p.current_focus());
+        let confining = self.always_confining(pointer_focus.as_ref());
+        if confining.is_none() || confining.as_ref() == closing {
+            self.focus_moved_since_hover = false;
+        }
     }
 
     /// The open menus of the window `root` belongs to, measured from its content.
