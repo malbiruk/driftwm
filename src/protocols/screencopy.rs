@@ -23,26 +23,21 @@ const VERSION: u32 = 3;
 #[derive(Default)]
 pub struct ScreencopyQueue {
     pending_frames: HashSet<ZwlrScreencopyFrameV1>,
-    screencopies: Vec<Screencopy>,
     /// What the client last copied, as long as the screen still shows it.
     up_to_date: Vec<ScreencopyFrameInfo>,
 }
 
 impl ScreencopyQueue {
     pub fn is_empty(&self) -> bool {
-        self.pending_frames.is_empty() && self.screencopies.is_empty()
+        self.pending_frames.is_empty()
     }
 
     fn remove_output(&mut self, output: &Output) {
-        self.screencopies
-            .retain(|screencopy| screencopy.output() != output);
         self.up_to_date.retain(|info| info.output != *output);
     }
 
     fn remove_frame(&mut self, frame: &ZwlrScreencopyFrameV1) {
         self.pending_frames.remove(frame);
-        self.screencopies
-            .retain(|screencopy| screencopy.frame != *frame);
     }
 }
 

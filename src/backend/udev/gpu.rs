@@ -422,6 +422,7 @@ pub(super) fn gpu_removed(data: &mut DriftWm, node: DrmNode) {
         let key: CrtcKey = (node, crtc);
         data.frames_pending.remove(&key);
         data.fence_failures.remove(&key);
+        data.rejected_flip_retried.remove(&key);
         data.forget_lock_frame(key);
         if let Some(t) = data.estimated_vblank_timers.remove(&key) {
             data.loop_handle.remove(t);
