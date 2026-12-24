@@ -593,8 +593,12 @@ fn a_panel_sets_the_cursor_straight_after_a_windows_edge_or_title_bar() {
         let window = window_at(&mut f, "w", (500, 100));
         give_ssd(&mut f, &window);
         view(&mut f, (0.0, 0.0), 1.0);
-        let close_is_lit =
-            |f: &mut Fixture| f.state().decorations.values().any(|deco| deco.close_hovered);
+        let close_is_lit = |f: &mut Fixture| {
+            f.state()
+                .decorations
+                .values()
+                .any(|deco| deco.close_hovered)
+        };
 
         pointer_to(&mut f, &FakeDevice::mouse(), from);
         assert_eq!(close_is_lit(&mut f), part == "the close button", "setup");
