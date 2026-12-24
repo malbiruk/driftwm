@@ -422,7 +422,8 @@ pub struct Config {
     /// via its drawn border and the invisible resize band beyond it. When
     /// `false`, a window has no invisible band and its drawn border resizes
     /// nothing — resize only through explicit bindings (e.g. `alt+RMB`) or
-    /// gestures. The drawn border is the window's either way.
+    /// gestures. The drawn border is the window's either way. The key of the
+    /// same name in a window rule overrides it for that window.
     pub resize_on_border: bool,
     /// When `true`, resizing a window by dragging its edge (SSD or CSD
     /// border) propagates to every window connected to it via snap

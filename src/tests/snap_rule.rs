@@ -13,13 +13,14 @@ use smithay::desktop::Window;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
 
-use crate::state::{RelaunchCommand, StageWindow, configured_window_size};
+use crate::state::{RelaunchCommand, StageWindow, SuspendedId, configured_window_size};
 
 use super::client::ClientId;
 use super::input_backend::{
     FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to, press, release,
 };
 use super::real::TempDir;
+use super::relaunch::{begin_window, client_close, finish_window, present_token};
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, config, map_window, park_view, settle,
     tick_until_settled, window_by_app_id, window_position,
@@ -194,6 +195,16 @@ fn dismiss_stand_ins(f: &mut Fixture) {
     }
 }
 
+/// Close the window `app_id` into its stand-in.
+fn suspend(f: &mut Fixture, id: ClientId, app_id: &str, surface: &ClientSurface) -> SuspendedId {
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![]));
+    let closing = window(f, app_id);
+    RelaunchCommand::set(&closing, RelaunchCommand::new(vec!["app".into()], None));
+    f.touch_all_windows();
+    client_close(f, id, surface);
+    element(f, app_id).suspended().unwrap().id
+}
+
 /// `"a"` dragged beside `"b"`, one of them closed into its stand-in, and the
 /// config read once more with `snap = true` in the rule.
 fn dragged_with_a_stand_in(rule: &str, suspended: &str) -> i32 {
@@ -202,14 +213,8 @@ fn dragged_with_a_stand_in(rule: &str, suspended: &str) -> i32 {
         alt_middle_does("move-window")
     );
     let (mut f, id, surfaces) = row(&toml, &["a", "b"]);
-    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(vec![]));
-    let closing = window(&mut f, suspended);
-    RelaunchCommand::set(&closing, RelaunchCommand::new(vec!["app".into()], None));
-    f.touch_all_windows();
     let surface = &surfaces[usize::from(suspended == "b")];
-    f.client(id).window(surface).destroy();
-    f.roundtrip(id);
-    f.dispatch();
+    suspend(&mut f, id, suspended, surface);
     f.state()
         .reload_config_from_contents(&toml.replace("snap = false", "snap = true"));
     f.state().pending_mode_changes.clear();
@@ -232,6 +237,36 @@ fn the_stand_in_of_a_free_window_is_free() {
                 "{suspended} by its {key}"
             );
         }
+    }
+}
+
+/// Its rule is the one of the config it opened under, not the one its stand-in
+/// kept.
+#[test]
+fn a_window_that_takes_the_place_of_a_stand_in_has_a_rule_of_its_own() {
+    for (snap, edge) in [(true, DOCKED), (false, WHERE_THE_HAND_LEFT_IT)] {
+        let toml = |snap| {
+            format!(
+                "{}[session]\nsuspend_on_close = true\n\
+                 [[window_rules]]\napp_id = \"a\"\nsnap = {snap}\n",
+                alt_middle_does("move-window")
+            )
+        };
+        let (mut f, id, surfaces) = row(&toml(!snap), &["a", "b"]);
+        let sid = suspend(&mut f, id, "a", &surfaces[0]);
+        f.state().reload_config_from_contents(&toml(snap));
+        f.state().pending_mode_changes.clear();
+
+        f.state().relaunch_suspended(sid);
+        let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+        let back = begin_window(&mut f, id, "a");
+        present_token(&mut f, id, &back, token);
+        finish_window(&mut f, id, &back, (400, 300));
+        assert!(element(&mut f, "a").client().is_some(), "precondition");
+
+        assert_eq!(dragged_beside(&mut f, "a", "b"), edge, "snap = {snap}");
+        client_close(&mut f, id, &back);
+        dismiss_stand_ins(&mut f);
     }
 }
 

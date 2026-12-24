@@ -597,6 +597,42 @@ fn restored_stand_in_has_clickable_label() {
     f.state().dismiss_suspended(sid);
 }
 
+/// 4 px out, past no border: the rule against `[mouse]`.
+#[test]
+fn a_rule_decides_for_a_restored_stand_in_whether_its_edge_resizes() {
+    for rule in [true, false] {
+        let tmp = TempDir::new();
+        let path = tmp.path().join("session.json");
+        let envelope = SessionEnvelope {
+            version: session::VERSION,
+            bookmarks: BTreeMap::new(),
+            saved_at: 0,
+            entries: vec![entry(1, "myapp", Origin::Explicit)],
+            outputs: BTreeMap::new(),
+        };
+        session::write(&path, &envelope, false).unwrap();
+
+        let mut f = Fixture::with_config(config(&format!(
+            "[mouse]\nresize_on_border = {}\n\
+             [[window_rules]]\napp_id = \"myapp\"\nresize_on_border = {rule}\n",
+            !rule
+        )));
+        f.add_output(1, (1920, 1080));
+        f.state().session_store.path = Some(path);
+        f.state().load_session();
+
+        let (stand_in, pos) = suspended_in_order(&mut f).remove(0);
+        let beside = Point::from((f64::from(pos.x) - 4.0, f64::from(pos.y) + 150.0));
+        let hit = f.state().decoration_under(beside).map(|(_, hit)| hit);
+        assert_eq!(
+            matches!(hit, Some(DecorationHit::ResizeBorder(_))),
+            rule,
+            "resize_on_border = {rule}"
+        );
+        f.state().dismiss_suspended(stand_in.id);
+    }
+}
+
 /// The window focused at quit comes back as focus on its stand-in, so the first
 /// window opened after a restart has an auto-placement anchor instead of landing
 /// in the middle of the viewport.

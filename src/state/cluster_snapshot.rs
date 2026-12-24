@@ -433,9 +433,10 @@ impl DriftWm {
         ))
     }
 
-    /// Every snappable element with its `SnapRect`, keyed by `StageWindow` so
-    /// suspended stand-ins traverse `cluster_of` as ordinary members. Feeds
-    /// `cluster_of` at drag start; BFS needs element identity, not surface.
+    /// Every element with a `SnapRect`, keyed by `StageWindow` so suspended
+    /// stand-ins traverse `cluster_of` as ordinary members. Those with the rule
+    /// `snap = false` too: the callers that move or push windows filter them.
+    /// Feeds `cluster_of` at drag start; BFS needs element identity, not surface.
     #[allow(clippy::mutable_key_type)]
     pub fn all_windows_with_snap_rects(
         &self,
