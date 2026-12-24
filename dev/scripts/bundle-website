@@ -3,6 +3,10 @@
 #
 #     dev/scripts/bundle-website out.html
 #
+# That is the start page alone. Into a folder that exists goes every page, so the links between them work:
+#
+#     dev/scripts/bundle-website out/
+#
 # A second argument is where the links into the docs lead instead:
 #
 #     dev/scripts/bundle-website out.html https://example.org/docs/
@@ -37,10 +41,8 @@ def inline_css(name):
     return re.sub(r'url\("(?!data:)([^"]+)"\)', lambda m: f'url("{data_uri(folder / m[1])}")', css)
 
 
-def main():
-    if len(sys.argv) not in (2, 3):
-        sys.exit("usage: dev/scripts/bundle-website <out.html> [docs address]")
-    page = (SITE / "index.html").read_text()
+def bundle(name):
+    page = (SITE / name).read_text()
     page = re.sub(STYLE, lambda m: f"<style>\n{inline_css(m[1])}</style>", page)
     # Inline scripts cannot be deferred, so they move to the end of the body, in the same order.
     js = "\n".join((SITE / name).read_text() for name in re.findall(SCRIPT, page)).replace("</script", "<\\/script")
@@ -52,8 +54,18 @@ def main():
     page = page.replace("<title>", '<meta name="robots" content="noindex">\n<title>')
     if len(sys.argv) == 3:
         page = page.replace(f'href="{DOCS}', f'href="{sys.argv[2]}')
-    page = page.replace("</body>", f"<script>\n{js}</script>\n</body>")
-    pathlib.Path(sys.argv[1]).write_text(page)
+    return page.replace("</body>", f"<script>\n{js}</script>\n</body>") if js else page
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: dev/scripts/bundle-website <out.html or folder> [docs address]")
+    out = pathlib.Path(sys.argv[1])
+    if out.is_dir():
+        for page in SITE.glob("*.html"):
+            (out / page.name).write_text(bundle(page.name))
+    else:
+        out.write_text(bundle("index.html"))
 
 
 main()
