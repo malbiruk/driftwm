@@ -5932,6 +5932,109 @@ fn the_scene_keeps_its_pre_map_view_through_an_open_into_fullscreen_fade() {
     f.state().exit_fullscreen_on(&output);
 }
 
+/// The view after the fullscreen of a window that opened straight into it,
+/// once the client drew its size after the exit, and whether it shows the
+/// whole window.
+fn leave_opened_fullscreen(
+    f: &mut Fixture,
+    id: ClientId,
+    surface: &ClientSurface,
+    app_id: &str,
+) -> ((Point<f64, Logical>, f64), bool) {
+    super::adopt_last_configure(f, id, surface);
+    tick_until_settled(f);
+    let window = window_by_app_id(f, app_id).unwrap();
+    assert!(f.state().stage.is_fullscreen(&window), "precondition");
+    f.state().exit_fullscreen();
+    let view = (f.state().camera(), f.state().zoom());
+    f.double_roundtrip(id);
+    super::adopt_last_configure(f, id, surface);
+    tick_until_settled(f);
+    assert_eq!((f.state().camera(), f.state().zoom()), view, "at rest");
+    (view, f.state().window_fully_in_viewport(&window))
+}
+
+/// The camera a little way into a flight to (7000, 500) at zoom 0.5, far from
+/// all that `reset_view` shows.
+fn fly_far_away(f: &mut Fixture) {
+    let output = f.state().active_output().unwrap();
+    f.state().set_camera_anchor(
+        &output,
+        Point::from((7000.0, 500.0)),
+        Point::from((960.0, 540.0)),
+        0.5,
+    );
+    f.state().tick_viewports(TICK);
+}
+
+/// A window goes to the place where it opens, whatever flight is under way. One
+/// that opens straight into fullscreen does so when the fullscreen ends.
+#[test]
+fn a_window_that_opens_into_fullscreen_in_a_flight_is_in_the_view_after_it() {
+    let far_rule = "[[window_rules]]\napp_id = \"fs\"\nposition = [-4000, 0]\n";
+    for (toml, first_size) in [("", (800, 600)), ("", (1, 1)), (far_rule, (800, 600))] {
+        let scene = || {
+            let mut f = Fixture::with_config(super::config(toml));
+            f.add_output(1, (1920, 1080));
+            f.skip_baseline_check();
+            let id = f.add_client();
+            reset_view(&mut f);
+            fly_far_away(&mut f);
+            (f, id)
+        };
+        let (mut f, id) = scene();
+        map_window(&mut f, id, "fs", first_size);
+        let without = f.state().landing_view();
+
+        let (mut f, id) = scene();
+        let surface = map_straight_into_fullscreen(&mut f, id, "fs", first_size);
+        let after = leave_opened_fullscreen(&mut f, id, &surface, "fs");
+
+        assert_eq!(after, (without, true), "{first_size:?} {toml}");
+    }
+}
+
+/// The window that is fullscreen before goes back to a view far from it, and
+/// the new one opens beside its place.
+#[test]
+fn a_window_that_opens_into_fullscreen_over_another_is_in_the_view_after_it() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    let first = map_window(&mut f, id, "first", (800, 600));
+    reset_view(&mut f);
+    fly_far_away(&mut f);
+    f.client(id).window(&first).set_fullscreen(None);
+    f.double_roundtrip(id);
+    super::adopt_last_configure(&mut f, id, &first);
+    tick_until_settled(&mut f);
+
+    let surface = map_straight_into_fullscreen(&mut f, id, "second", (800, 600));
+    super::adopt_last_configure(&mut f, id, &first);
+    let (_, in_view) = leave_opened_fullscreen(&mut f, id, &surface, "second");
+
+    assert!(in_view);
+}
+
+/// With the camera at rest the view comes back as it was, although the window
+/// opened partly outside it.
+#[test]
+fn a_window_that_opens_into_fullscreen_at_rest_leaves_the_view_alone() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    map_window(&mut f, id, "terminal", (1200, 800));
+    tick_until_settled(&mut f);
+    let view = (f.state().camera(), f.state().zoom());
+
+    let surface = map_straight_into_fullscreen(&mut f, id, "game", (1200, 800));
+    let after = leave_opened_fullscreen(&mut f, id, &surface, "game");
+
+    assert_eq!(after, (view, false));
+}
+
 /// No compositor chrome is drawn over an open-into-fullscreen fade: there was
 /// never a windowed picture to hand the border/shadow ramp over *from*, so
 /// `chrome_ramp` must stay bare for the whole leg instead of fading a ring in

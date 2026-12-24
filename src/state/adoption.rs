@@ -348,7 +348,7 @@ impl DriftWm {
         let fit = fullscreen.is_none() && self.pending_fit.remove(root);
         if let Some(client_output) = fullscreen {
             let target = self.resolve_fullscreen_output(root, client_output);
-            self.enter_fullscreen(&window, target);
+            self.enter_fullscreen_as(&window, target, true);
         } else if fit {
             // The fit configures its own size, so a stable rect the adopt is
             // still owed — payable only on a commit at the adopted size — would

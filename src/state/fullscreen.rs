@@ -6,7 +6,7 @@ use smithay::{
 };
 
 use super::window_animation::{AnimSpace, ContentPolicy, GeometryRole};
-use super::{DriftWm, FocusTarget, StageWindow};
+use super::{DriftWm, FocusTarget, NavZoom, StageWindow};
 use crate::input::constraint::{deactivate_constraint, find_constraint};
 use crate::surface_tree::focus_belongs_to_toplevel;
 use driftwm::canvas::CanvasLoc;
@@ -85,6 +85,17 @@ impl DriftWm {
         &mut self,
         window: &Window,
         target_output: Option<smithay::output::Output>,
+    ) {
+        self.enter_fullscreen_as(window, target_output, false);
+    }
+
+    /// [`Self::enter_fullscreen`] for a window that `just_opened`, straight
+    /// into fullscreen: no navigation has gone to it.
+    pub(crate) fn enter_fullscreen_as(
+        &mut self,
+        window: &Window,
+        target_output: Option<smithay::output::Output>,
+        just_opened: bool,
     ) {
         // Widgets, movable or not, never fullscreen. Pinned windows
         // do: they temporarily unpin into a normal fullscreen and re-pin on
@@ -182,6 +193,16 @@ impl DriftWm {
             let os = super::output_state(&output);
             (os.camera, os.zoom)
         };
+        // A new window is placed in the view on the screen, which a flight leaves
+        // behind. The navigation it skipped says where to come back to instead.
+        if just_opened
+            && self.active_output().as_ref() == Some(&output)
+            && (self.landing_view_on(&output) != (saved_camera, saved_zoom)
+                || !self.window_intersects_viewport_on(window, &output))
+        {
+            let zoom = NavZoom::from_reset(self.config.zoom_reset_on_new_window);
+            self.navigate_to_window_on(window, &output, zoom);
+        }
         let (landing_camera, landing_zoom) = self.landing_view_on(&output);
 
         // A game that maps straight into fullscreen commits its first buffer at
