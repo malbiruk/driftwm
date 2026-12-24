@@ -223,6 +223,7 @@ pub fn init_winit(
                     Ok((renderer, mut framebuffer)) => {
                         let all_elements =
                             crate::render::compose_frame(data, renderer, &output, cursor_elements);
+                        #[allow(clippy::disallowed_methods)] // draws the screen itself
                         let damage = match damage_tracker.render_output(
                             renderer,
                             &mut framebuffer,

@@ -480,7 +480,7 @@ pub(super) fn ring_inner_rect(
 /// The ring's outer rect as drawn, post-zoom physical: [`ring_inner_rect`]
 /// grown by the stroke's px on every side, or the inner rect itself without a
 /// ring.
-fn ring_outer_rect(
+pub(super) fn ring_outer_rect(
     inner_logical: Rectangle<f64, Logical>,
     border_width_logical: i32,
     output_scale: Scale<f64>,

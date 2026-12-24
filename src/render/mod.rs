@@ -21,6 +21,7 @@ mod suspended;
 mod tile_chunks;
 mod tile_chunks_tiff;
 mod tile_worker;
+mod uncaptured;
 mod window;
 
 pub use background::{
@@ -77,6 +78,7 @@ pub(crate) use suspended::ensure_label;
 use blur::{BlurLayer, BlurRequestData, process_blur_requests};
 use canvas_edge::build_canvas_edge_elements;
 use layers::{build_canvas_layer_elements, build_layer_elements};
+use uncaptured::{ClientElements, client_elements};
 use window::{WindowPlacement, push_window};
 
 /// The per-window affine transform for an in-flight open/close/geometry
@@ -217,7 +219,6 @@ use smithay::backend::renderer::{
     element::{
         Kind,
         memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-        surface::WaylandSurfaceRenderElement,
     },
     gles::{GlesRenderer, GlesTexProgram},
 };
@@ -247,16 +248,16 @@ fn compose_lock_frame<R: DriftRenderer>(
 
     if let Some(lock_surface) = state.lock_surfaces.get(output) {
         let output_scale = output.current_scale().fractional_scale();
-        let lock_elements =
-            smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
-                renderer,
-                lock_surface.wl_surface(),
-                (0, 0),
-                Scale::from(output_scale),
-                1.0,
-                Kind::Unspecified,
-            );
-        elements.extend(lock_elements.into_iter().map(OutputRenderElements::Layer));
+        let lock_elements = client_elements(
+            renderer,
+            lock_surface.wl_surface(),
+            Point::default(),
+            Scale::from(output_scale),
+            1.0,
+            Kind::Unspecified,
+            false,
+        );
+        elements.extend(lock_elements.map(OutputRenderElements::Layer));
     }
 
     elements
@@ -280,7 +281,7 @@ fn compose_lock_frame<R: DriftRenderer>(
 #[allow(clippy::too_many_arguments)]
 fn push_corner_clipped_elements<R: DriftRenderer>(
     target: &mut Vec<OutputRenderElements<R>>,
-    elems: Vec<WaylandSurfaceRenderElement<R>>,
+    elems: ClientElements<R>,
     shader: &GlesTexProgram,
     geometry: Rectangle<f64, Logical>,
     corner_radius: [f32; 4],
@@ -298,34 +299,32 @@ fn push_corner_clipped_elements<R: DriftRenderer>(
         corner_radius[2].clamp(0.0, max_r),
         corner_radius[3].clamp(0.0, max_r),
     ];
-    for elem in elems {
+    target.extend(elems.map(|elem| {
         let elem = PixelSnapRescaleElement::from_element(
             RoundedCornerElement::new(elem, shader.clone(), geometry, clamped, output_scale, zoom),
             Point::<i32, Physical>::from((0, 0)),
             zoom,
         );
         if let Some(animation) = animation {
-            target.push(OutputRenderElements::AnimatedCsdWindow(
-                WindowTransformElement::new(
-                    elem,
-                    animation.origin,
-                    animation.offset,
-                    animation.scale,
-                ),
-            ));
+            OutputRenderElements::AnimatedCsdWindow(WindowTransformElement::new(
+                elem,
+                animation.origin,
+                animation.offset,
+                animation.scale,
+            ))
         } else {
-            target.push(OutputRenderElements::CsdWindow(elem));
+            OutputRenderElements::CsdWindow(elem)
         }
-    }
+    }));
 }
 
 fn push_plain_elements<R: DriftRenderer>(
     target: &mut Vec<OutputRenderElements<R>>,
-    elems: Vec<WaylandSurfaceRenderElement<R>>,
+    elems: ClientElements<R>,
     zoom: f64,
     animation: Option<WindowRenderAnimation>,
 ) {
-    target.extend(elems.into_iter().map(|elem| {
+    target.extend(elems.map(|elem| {
         let elem =
             PixelSnapRescaleElement::from_element(elem, Point::<i32, Physical>::from((0, 0)), zoom);
         if let Some(animation) = animation {

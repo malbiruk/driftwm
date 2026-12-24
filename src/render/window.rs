@@ -4,16 +4,15 @@
 //! drift.
 
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::backend::renderer::element::surface::{
-    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
-};
-use smithay::backend::renderer::element::{AsRenderElements, Kind};
+use smithay::backend::renderer::element::{Id, Kind};
 use smithay::desktop::{PopupManager, Window};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 
 use super::chrome::{WindowChrome, barred_inner, push_border_and_shadow, push_title_bar};
 use super::elements::corner_round_rect;
 use super::renderer::DriftRenderer;
+use super::shaders::ring_outer_rect;
+use super::uncaptured::{ClientElements, client_elements, hide_run};
 use super::{
     OutputRenderElements, WindowRenderAnimation, nudge_run, painted_rect,
     push_corner_clipped_elements, push_plain_elements, zoom_pixel_offset,
@@ -66,13 +65,18 @@ pub(super) fn push_window<R: DriftRenderer>(
 ) -> WindowRun {
     let start = target.len();
     let loc_phys: Point<i32, Physical> = place.render_loc.to_physical_precise_round(place.scale);
+    let hidden = chrome
+        .applied()
+        .is_some_and(|rule| rule.hidden_from_captures());
     let (elems, popups) = surface_elements(
         renderer,
         window,
         loc_phys,
         place.scale,
         place.opacity as f32,
+        hidden,
     );
+    let popup_count = popups.len();
     let geo = window.geometry();
 
     // Popups push first (earlier in vec = on-top in smithay z-order) so they sit
@@ -132,13 +136,14 @@ pub(super) fn push_window<R: DriftRenderer>(
     } else {
         geometry
     };
+    let border_and_shadow = chrome.border_and_shadow(place.focused);
     let trailing = if framed {
         push_border_and_shadow(
             target,
             render,
             chrome.key().clone(),
             inner,
-            &chrome.border_and_shadow(place.focused),
+            &border_and_shadow,
             place.chrome_opacity,
             place.scale,
             place.zoom,
@@ -168,9 +173,33 @@ pub(super) fn push_window<R: DriftRenderer>(
     };
     let mut shown = corner_round_rect(shown, Scale::from(place.zoom));
     shown.loc += nudge;
+    let head = target.len() - start - trailing;
+    if hidden && let Some(toplevel) = window.toplevel() {
+        let mut frame = shown;
+        if framed {
+            frame = ring_outer_rect(
+                inner,
+                border_and_shadow.border_width,
+                place.scale,
+                place.zoom,
+            );
+            frame.loc += nudge;
+        }
+        if let Some(animation) = place.animation {
+            frame = animation.transform_phys_rect(frame);
+        }
+        hide_run(
+            target,
+            start,
+            head,
+            popup_count,
+            &Id::from_wayland_resource(toplevel.wl_surface()),
+            frame,
+        );
+    }
     WindowRun {
         start,
-        head: target.len() - start - trailing,
+        head,
         trailing,
         shown,
     }
@@ -179,47 +208,41 @@ pub(super) fn push_window<R: DriftRenderer>(
 /// A window's surface tree as two runs: the toplevel and its subsurfaces, which
 /// get corner-clipped, and its popups, which don't — they can legitimately
 /// extend outside the parent's geometry (GTK menus, tooltips, autocomplete).
-/// smithay's `Window::render_elements` bundles the popups in, which is why it
-/// only serves a window with no toplevel.
+/// smithay's `Window::render_elements` bundles the popups in.
 fn surface_elements<R: DriftRenderer>(
     renderer: &mut R,
     window: &Window,
     loc_phys: Point<i32, Physical>,
     scale: Scale<f64>,
     alpha: f32,
-) -> (
-    Vec<WaylandSurfaceRenderElement<R>>,
-    Vec<WaylandSurfaceRenderElement<R>>,
-) {
+    hidden: bool,
+) -> (ClientElements<R>, ClientElements<R>) {
+    let mut popups = ClientElements::none();
     let Some(toplevel) = window.toplevel() else {
-        let elems = window
-            .render_elements::<WaylandSurfaceRenderElement<R>>(renderer, loc_phys, scale, alpha);
-        return (elems, Vec::new());
+        return (ClientElements::none(), popups);
     };
     let root = toplevel.wl_surface();
-    let top = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
+    let top = client_elements(
         renderer,
         root,
         loc_phys,
         scale,
         alpha,
         Kind::Unspecified,
+        hidden,
     );
-    let mut popups: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
     for (popup, popup_offset) in PopupManager::popups_for_surface(root) {
         let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
             - popup.geometry().loc)
             .to_physical_precise_round(scale);
-        popups.extend(render_elements_from_surface_tree::<
-            _,
-            WaylandSurfaceRenderElement<R>,
-        >(
+        popups.append(client_elements(
             renderer,
             popup.wl_surface(),
             loc_phys + offset,
             scale,
             alpha,
             Kind::Unspecified,
+            hidden,
         ));
     }
     (top, popups)

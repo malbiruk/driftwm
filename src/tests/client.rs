@@ -162,6 +162,9 @@ pub struct State {
     pub xdg_wm_base: Option<XdgWmBase>,
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub spbm: Option<WpSinglePixelBufferManagerV1>,
+    /// Premultiplied RGBA of the single-pixel buffers that what this client
+    /// creates from here on attaches. Transparent unless a scenario sets it.
+    pub paint: [u32; 4],
     pub shm: Option<WlShm>,
     pub viewporter: Option<WpViewporter>,
     pub fractional_scale_manager: Option<WpFractionalScaleManagerV1>,
@@ -407,6 +410,7 @@ impl OutputManagement {
 pub struct Window {
     pub qh: QueueHandle<State>,
     pub spbm: WpSinglePixelBufferManagerV1,
+    paint: [u32; 4],
     pub shm: WlShm,
     pub seat: WlSeat,
 
@@ -428,6 +432,7 @@ pub struct Window {
 pub struct LayerSurface {
     pub qh: QueueHandle<State>,
     pub spbm: WpSinglePixelBufferManagerV1,
+    paint: [u32; 4],
     pub shm: WlShm,
 
     pub surface: WlSurface,
@@ -446,6 +451,7 @@ pub struct LayerSurface {
 pub struct Popup {
     pub qh: QueueHandle<State>,
     pub spbm: WpSinglePixelBufferManagerV1,
+    paint: [u32; 4],
     pub seat: WlSeat,
 
     pub surface: WlSurface,
@@ -466,6 +472,7 @@ pub struct Popup {
 pub struct Lock {
     pub qh: QueueHandle<State>,
     pub spbm: WpSinglePixelBufferManagerV1,
+    paint: [u32; 4],
     pub lock: ExtSessionLockV1,
     pub events: Vec<LockEvent>,
     pub surfaces: Vec<LockSurface>,
@@ -595,6 +602,7 @@ pub enum TabletToolEvent {
 pub struct LockSurface {
     pub qh: QueueHandle<State>,
     pub spbm: WpSinglePixelBufferManagerV1,
+    paint: [u32; 4],
 
     pub surface: WlSurface,
     pub lock_surface: ExtSessionLockSurfaceV1,
@@ -740,6 +748,7 @@ impl Client {
             xdg_wm_base: None,
             layer_shell: None,
             spbm: None,
+            paint: [0; 4],
             shm: None,
             viewporter: None,
             fractional_scale_manager: None,
@@ -1401,6 +1410,7 @@ impl State {
         let window = Window {
             qh: self.qh.clone(),
             spbm: self.spbm.clone().unwrap(),
+            paint: self.paint,
             shm: self.shm.clone().unwrap(),
             seat: self.seat.clone().unwrap(),
 
@@ -1473,7 +1483,8 @@ impl State {
         subsurface.set_position(position.0, position.1);
         let viewport = viewporter.get_viewport(surface, &self.qh, ());
         viewport.set_destination(i32::from(size.0), i32::from(size.1));
-        let buffer = spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
+        let [r, g, b, a] = self.paint;
+        let buffer = spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         parent.commit();
@@ -1546,6 +1557,7 @@ impl State {
         let layer_surface = LayerSurface {
             qh: self.qh.clone(),
             spbm: self.spbm.clone().unwrap(),
+            paint: self.paint,
             shm: self.shm.clone().unwrap(),
 
             surface,
@@ -1717,6 +1729,7 @@ impl State {
         let popup = Popup {
             qh: self.qh.clone(),
             spbm: self.spbm.clone().unwrap(),
+            paint: self.paint,
             seat: self.seat.clone().unwrap(),
 
             surface,
@@ -1849,6 +1862,7 @@ impl State {
         self.session_locks.push(Lock {
             qh: self.qh.clone(),
             spbm: self.spbm.clone().unwrap(),
+            paint: self.paint,
             lock,
             events: Vec::new(),
             surfaces: Vec::new(),
@@ -1867,6 +1881,7 @@ impl State {
         let lock_surface = LockSurface {
             qh: self.qh.clone(),
             spbm: self.spbm.clone().unwrap(),
+            paint: self.paint,
 
             surface,
             lock_surface,
@@ -1989,7 +2004,8 @@ impl Window {
     }
 
     pub fn attach_new_buffer(&self) {
-        let buffer = self.spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
+        let [r, g, b, a] = self.paint;
+        let buffer = self.spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         self.surface.attach(Some(&buffer), 0, 0);
     }
 
@@ -2156,7 +2172,8 @@ impl LayerSurface {
     }
 
     pub fn attach_new_buffer(&self) {
-        let buffer = self.spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
+        let [r, g, b, a] = self.paint;
+        let buffer = self.spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         self.surface.attach(Some(&buffer), 0, 0);
     }
 
@@ -2239,7 +2256,8 @@ impl Popup {
     }
 
     pub fn attach_new_buffer(&self) {
-        let buffer = self.spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
+        let [r, g, b, a] = self.paint;
+        let buffer = self.spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         self.surface.attach(Some(&buffer), 0, 0);
     }
 
@@ -2289,7 +2307,8 @@ impl LockSurface {
     }
 
     pub fn attach_new_buffer(&self) {
-        let buffer = self.spbm.create_u32_rgba_buffer(0, 0, 0, 0, &self.qh, ());
+        let [r, g, b, a] = self.paint;
+        let buffer = self.spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         self.surface.attach(Some(&buffer), 0, 0);
     }
 

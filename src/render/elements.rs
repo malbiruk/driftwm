@@ -24,6 +24,7 @@ use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use crate::backend::udev::{MultiGpuFrame, MultiGpuRenderer, MultiGpuRendererError};
 use crate::render::bridge::{GlesBridge, draw_bridged, render_context_id, with_tex_program};
 use crate::render::renderer::DriftRenderer;
+use crate::render::uncaptured::Uncaptured;
 
 /// Render element that tiles a texture across an area using a custom GLSL shader.
 /// Behaves like `PixelShaderElement` for element tracking (stable ID, area-based
@@ -1005,8 +1006,11 @@ drift_render_elements! {
         Cursor = MemoryRenderBufferRenderElement<R>,
         CursorSurface = Wrap<WaylandSurfaceRenderElement<R>>,
         Blur = GlesBridge<TextureRenderElement<GlesTexture>>,
-        // The canvas line and the void beyond it.
+        // The canvas line, the void beyond it, and the box of a hidden window in
+        // a capture.
         Solid = SolidColorRenderElement,
+        // Any of the others, of a window or panel that captures leave out.
+        Uncaptured = Uncaptured<R>,
     }
 }
 
@@ -1031,6 +1035,7 @@ impl<R: DriftRenderer> OutputRenderElements<R> {
             Self::AnimatedWindow(e) => e.element_mut().nudge(by),
             Self::AnimatedCsdWindow(e) => e.element_mut().nudge(by),
             Self::AnimatedChrome(e) => e.element_mut().nudge(by),
+            Self::Uncaptured(e) => e.nudge(by),
             Self::Background(_)
             | Self::TileBg(_)
             | Self::WallpaperBg(_)

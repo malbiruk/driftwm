@@ -1121,6 +1121,7 @@ fn mask_region_complement(
 /// Process blur requests: for each blurred window, render behind-content to FBO,
 /// crop the window region, run Kawase blur passes, and insert the result.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::disallowed_methods)] // renders the frost, which stays among the elements
 pub(crate) fn process_blur_requests<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     renderer: &mut R,

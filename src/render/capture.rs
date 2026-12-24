@@ -1,16 +1,16 @@
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::ExportMem;
 use smithay::backend::renderer::element::RenderElement;
-use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::FailureReason;
-use smithay::utils::{Physical, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::OutputRenderElements;
 use super::renderer::DriftRenderer;
+use super::uncaptured::{CaptureElements, ClientElements, black_box, client_elements};
 
 /// Get or create persistent capture state for an output+protocol pair.
 fn get_capture_state<'a>(
@@ -183,24 +183,6 @@ pub fn capture_work_pending(state: &mut crate::state::DriftWm, output: &Output) 
     work
 }
 
-/// The elements an output capture renders: all the composed ones, less the
-/// cursor's when the session does not paint cursors.
-fn capture_elements<R: DriftRenderer>(
-    elements: &[OutputRenderElements<R>],
-    paint_cursors: bool,
-) -> Vec<&OutputRenderElements<R>> {
-    elements
-        .iter()
-        .filter(|e| {
-            paint_cursors
-                || !matches!(
-                    e,
-                    OutputRenderElements::Cursor(_) | OutputRenderElements::CursorSurface(_)
-                )
-        })
-        .collect()
-}
-
 /// Promote the parked frames of `output`'s ext-image-copy-capture sessions
 /// whose content changed since each session's frames last showed it, judged on
 /// `elements`, the output as this pass composed it. A frame left parked costs
@@ -229,10 +211,10 @@ pub fn promote_output_captures<R: DriftRenderer>(
     let scale = Scale::from(output.current_scale().fractional_scale());
     let transform = output.current_transform();
     for frame in due {
-        let use_elements = capture_elements(elements, frame.paint_cursors);
+        let use_elements = CaptureElements::new(elements, frame.paint_cursors, Point::default());
         if let Some(capture) = state.image_copy_capture_state.promote_if_changed(
             frame,
-            &use_elements,
+            use_elements.as_slice(),
             scale,
             transform,
             timestamp,
@@ -309,17 +291,7 @@ where
         // transformed space the elements are composed in, and the damage tracker
         // below maps that space onto the untransformed buffer.
         let offset = screencopy.region_loc().upscale(-1);
-        let use_elements: Vec<_> = elements
-            .iter()
-            .filter(|e| {
-                paint_cursors
-                    || !matches!(
-                        e,
-                        OutputRenderElements::Cursor(_) | OutputRenderElements::CursorSurface(_)
-                    )
-            })
-            .map(|e| RelocateRenderElement::from_element(e, offset, Relocate::Relative))
-            .collect();
+        let use_elements = CaptureElements::new(elements, paint_cursors, offset);
 
         // Use persistent state for full-output captures (screen recording);
         // one-shot for region captures (partial screenshots).
@@ -471,22 +443,27 @@ fn clear_color_for(format: Fourcc, opaque: bool) -> [f32; 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_to_offscreen<R: DriftRenderer, E: RenderElement<R>>(
+#[allow(clippy::disallowed_methods)] // draws and reads back what captures may show
+fn render_to_offscreen<R: DriftRenderer>(
     renderer: &mut R,
     size: smithay::utils::Size<i32, Physical>,
     scale: Scale<f64>,
     transform: Transform,
     format: Fourcc,
     opaque_clear: bool,
-    elements: &[E],
+    elements: &CaptureElements<R>,
     capture_state: Option<&mut crate::state::CaptureOutputState>,
-) -> Result<<R as ExportMem>::TextureMapping, Box<dyn std::error::Error>> {
+) -> Result<<R as ExportMem>::TextureMapping, Box<dyn std::error::Error>>
+where
+    OutputRenderElements<R>: RenderElement<R>,
+{
     use smithay::backend::renderer::Offscreen;
     use smithay::backend::renderer::damage::OutputDamageTracker;
     use smithay::backend::renderer::gles::GlesTexture;
 
     let buffer_size = size.to_logical(1).to_buffer(1, Transform::Normal);
     let clear = clear_color_for(format, opaque_clear);
+    let elements = elements.as_slice();
 
     // Bind, render AND read back all through R: on a cross-GPU MultiRenderer,
     // Offscreen/Bind allocate the texture on the scanout GPU, so a readback via
@@ -546,7 +523,7 @@ where
         Transform::Normal,
         Fourcc::Abgr8888,
         false,
-        elements,
+        &CaptureElements::new(elements.iter().copied(), true, Point::default()),
         None,
     )
     .map_err(|e| format!("offscreen render failed: {e:?}"))?;
@@ -565,15 +542,19 @@ where
 ///
 /// The buffer is the client's and clients rotate several, so its age is
 /// unknown: a fresh damage tracker paints all of it, and never skips a frame.
-fn render_to_dmabuf<R: DriftRenderer, E: RenderElement<R>>(
+#[allow(clippy::disallowed_methods)] // draws what captures may show
+fn render_to_dmabuf<R: DriftRenderer>(
     renderer: &mut R,
     dmabuf: &mut smithay::backend::allocator::dmabuf::Dmabuf,
     size: Size<i32, Physical>,
     scale: Scale<f64>,
     transform: Transform,
     opaque_clear: bool,
-    elements: &[E],
-) -> Result<smithay::backend::renderer::sync::SyncPoint, Box<dyn std::error::Error>> {
+    elements: &CaptureElements<R>,
+) -> Result<smithay::backend::renderer::sync::SyncPoint, Box<dyn std::error::Error>>
+where
+    OutputRenderElements<R>: RenderElement<R>,
+{
     use smithay::backend::allocator::Buffer;
     use smithay::backend::renderer::damage::OutputDamageTracker;
 
@@ -581,7 +562,7 @@ fn render_to_dmabuf<R: DriftRenderer, E: RenderElement<R>>(
     let mut target = renderer.bind(dmabuf)?;
     let mut damage_tracker = OutputDamageTracker::new(size, scale, transform);
     Ok(damage_tracker
-        .render_output(renderer, &mut target, 0, elements, clear)?
+        .render_output(renderer, &mut target, 0, elements.as_slice(), clear)?
         .sync)
 }
 
@@ -627,7 +608,7 @@ pub fn render_capture_frames<R: DriftRenderer>(
 
     for capture in pending {
         let paint_cursors = capture.paint_cursors;
-        let use_elements = capture_elements(elements, paint_cursors);
+        let use_elements = CaptureElements::new(elements, paint_cursors, Point::default());
 
         // Persistent damage-tracker state only applies to full-output captures.
         let use_persistent = capture.buffer_size == output_mode_size;
@@ -713,7 +694,7 @@ pub fn render_capture_frames<R: DriftRenderer>(
         } else {
             state.image_copy_capture_state.frame_rendered(
                 &capture.frame,
-                &use_elements,
+                use_elements.as_slice(),
                 scale,
                 output_transform,
             );
@@ -755,15 +736,24 @@ fn toplevel_capture_elements<R: DriftRenderer>(
     surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     scale: Scale<f64>,
 ) -> Option<Vec<OutputRenderElements<R>>> {
-    use smithay::backend::renderer::element::Kind;
-    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-    use smithay::utils::Point;
+    use smithay::backend::renderer::element::{Id, Kind};
 
     let window = state.window_for_surface(surface)?;
     let geo = window.geometry();
     if geo.size.w <= 0 || geo.size.h <= 0 {
         return None;
+    }
+
+    let applied = driftwm::config::applied_rule(surface);
+    let hidden = applied
+        .as_ref()
+        .is_some_and(|rule| rule.hidden_from_captures());
+    if hidden {
+        // A picture of the right size, not an error: some programs that share a
+        // window ask again and again after one.
+        let size = geo.size.to_physical_precise_round(scale);
+        let id = Id::from_wayland_resource(surface);
+        return Some(vec![black_box(&id, Rectangle::from_size(size))]);
     }
 
     // Shift surface tree so the window's geometry origin lands at (0,0)
@@ -774,23 +764,22 @@ fn toplevel_capture_elements<R: DriftRenderer>(
     let origin = Point::<i32, smithay::utils::Logical>::from((-geo.loc.x, -geo.loc.y))
         .to_physical_precise_round(scale);
 
-    let opacity = driftwm::config::applied_rule(surface)
-        .and_then(|r| r.opacity)
-        .unwrap_or(1.0) as f32;
+    let opacity = applied.and_then(|r| r.opacity).unwrap_or(1.0) as f32;
 
-    let surface_elems = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
+    let surface_elems = client_elements(
         renderer,
         surface,
         origin,
         scale,
         opacity,
         Kind::Unspecified,
+        hidden,
     );
 
     // Walk popups attached to this surface (xdg dropdown menus,
     // tooltips, autocomplete). They aren't part of the toplevel's
     // subsurface tree — without this, captures miss any open menu.
-    let mut popup_elems: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
+    let mut popup_elems = ClientElements::none();
     for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
         // Popup's geometry origin in capture-buffer space is `popup_offset`
         // (popup is positioned relative to the parent's geometry origin,
@@ -802,29 +791,22 @@ fn toplevel_capture_elements<R: DriftRenderer>(
             popup_offset.y - popup_geo.loc.y,
         ))
         .to_physical_precise_round(scale);
-        popup_elems.extend(render_elements_from_surface_tree::<
-            _,
-            WaylandSurfaceRenderElement<R>,
-        >(
+        popup_elems.append(client_elements(
             renderer,
             popup.wl_surface(),
             popup_origin,
             scale,
             opacity,
             Kind::Unspecified,
+            hidden,
         ));
     }
 
     // Wrap in OutputRenderElements (the Layer variant is a plain
     // WaylandSurfaceRenderElement passthrough). Popups go FIRST so
     // they sit above the surface tree in smithay's z-order.
-    Some(
-        popup_elems
-            .into_iter()
-            .chain(surface_elems)
-            .map(OutputRenderElements::Layer)
-            .collect(),
-    )
+    popup_elems.append(surface_elems);
+    Some(popup_elems.map(OutputRenderElements::Layer).collect())
 }
 
 /// Fulfill ext-image-copy-capture frames whose source is a toplevel window.
@@ -893,9 +875,10 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
         let elems = toplevel_capture_elements(state, renderer, surface, scale);
         // With no window, its absence is the change: the frame is promoted
         // and fails below, and the failure resets the session's tracker.
+        let use_elements = CaptureElements::new(elems.iter().flatten(), true, Point::default());
         if let Some(capture) = state.image_copy_capture_state.promote_if_changed(
             frame,
-            elems.as_deref().unwrap_or_default(),
+            use_elements.as_slice(),
             scale,
             Transform::Normal,
             timestamp,
@@ -913,7 +896,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
             state.image_copy_capture_state.frame_failed(&capture.frame);
             continue;
         };
-        let elems_refs: Vec<&OutputRenderElements<R>> = elems.iter().collect();
+        let use_elements = CaptureElements::new(&elems, true, Point::default());
 
         // Try DMA-BUF first, fall back to SHM.
         let mut sync = None;
@@ -928,7 +911,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 // A window-relative buffer: nothing of the output it happens to
                 // sit on, fullscreen or not, is in it to leave holes.
                 false,
-                &elems_refs,
+                &use_elements,
             ) {
                 Ok(s) => match wait_if_unexportable(renderer, &s) {
                     Ok(()) => {
@@ -965,7 +948,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
                 Transform::Normal,
                 Fourcc::Argb8888,
                 false,
-                &elems_refs,
+                &use_elements,
                 cs,
             ) {
                 Ok(mapping) => match renderer.map_texture(&mapping) {
@@ -988,7 +971,7 @@ pub fn render_toplevel_captures<R: DriftRenderer>(
         } else {
             state.image_copy_capture_state.frame_rendered(
                 &capture.frame,
-                &elems_refs,
+                use_elements.as_slice(),
                 scale,
                 Transform::Normal,
             );

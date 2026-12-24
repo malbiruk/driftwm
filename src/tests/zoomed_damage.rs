@@ -312,6 +312,7 @@ fn new_texture(renderer: &mut GlesRenderer) -> GlesTexture {
         .expect("an offscreen texture")
 }
 
+#[allow(clippy::disallowed_methods)] // the picture is compared here, and goes nowhere
 fn draw(
     renderer: &mut GlesRenderer,
     tracker: &mut OutputDamageTracker,

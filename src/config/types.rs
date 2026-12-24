@@ -1357,6 +1357,10 @@ impl AppliedWindowRule {
     pub fn takes_part_in_snapping(&self) -> bool {
         self.snap != Some(false)
     }
+
+    pub fn hidden_from_captures(&self) -> bool {
+        self.capture == Some(false)
+    }
 }
 
 impl From<&WindowRule> for AppliedWindowRule {
@@ -1412,6 +1416,10 @@ impl AppliedLayerRule {
             shadow: later.shadow.or(self.shadow),
             capture: later.capture.or(self.capture),
         };
+    }
+
+    pub fn hidden_from_captures(&self) -> bool {
+        self.capture == Some(false)
     }
 }
 

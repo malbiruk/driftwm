@@ -1,6 +1,4 @@
-use smithay::backend::renderer::element::{
-    Kind, memory::MemoryRenderBufferRenderElement, surface::WaylandSurfaceRenderElement,
-};
+use smithay::backend::renderer::element::{Kind, memory::MemoryRenderBufferRenderElement};
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -12,6 +10,7 @@ use driftwm::canvas::{CanvasPos, REL_I32_BOUND, canvas_to_screen};
 
 use super::elements::OutputRenderElements;
 use super::renderer::DriftRenderer;
+use super::uncaptured::client_elements;
 
 /// Build the cursor render element(s) for the current frame on `output`.
 /// `camera` and `zoom` are from that output; both go unused while the session
@@ -30,7 +29,13 @@ pub fn build_cursor_elements<R: DriftRenderer>(
     if let Some(pos) = state.touch_drag_icon_at(output, scale)
         && let Some(icon) = &state.dnd_icon
     {
-        elements.extend(dnd_icon_elements(renderer, &icon.surface, pos, 1.0));
+        elements.extend(cursor_surface_elements(
+            renderer,
+            &icon.surface,
+            pos,
+            1.0,
+            false,
+        ));
     }
     elements
 }
@@ -123,21 +128,7 @@ fn build_pointer_elements<R: DriftRenderer>(
                 physical_pos.x - hotspot.x as f64 * scale,
                 physical_pos.y - hotspot.y as f64 * scale,
             ))) {
-                Some(pos) => {
-                    let elems: Vec<WaylandSurfaceRenderElement<R>> =
-                        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
-                            renderer,
-                            surface,
-                            pos,
-                            Scale::from(1.0),
-                            alpha,
-                            Kind::Cursor,
-                        );
-                    elems
-                        .into_iter()
-                        .map(|e| OutputRenderElements::CursorSurface(e.into()))
-                        .collect()
-                }
+                Some(pos) => cursor_surface_elements(renderer, surface, pos, alpha, false),
                 None => vec![],
             }
         }
@@ -154,7 +145,13 @@ fn build_pointer_elements<R: DriftRenderer>(
             physical_pos.y + icon.offset.y as f64 * scale,
         )))
     {
-        result.extend(dnd_icon_elements(renderer, &icon.surface, pos, alpha));
+        result.extend(cursor_surface_elements(
+            renderer,
+            &icon.surface,
+            pos,
+            alpha,
+            false,
+        ));
     }
 
     result
@@ -170,25 +167,26 @@ fn element_loc(p: Point<f64, Physical>) -> Option<Point<i32, Physical>> {
     placeable(p).then(|| Point::from((p.x as i32, p.y as i32)))
 }
 
-fn dnd_icon_elements<R: DriftRenderer>(
+/// A cursor image or a drag's icon that a client draws, `hidden` or not from
+/// captures.
+fn cursor_surface_elements<R: DriftRenderer>(
     renderer: &mut R,
     surface: &WlSurface,
     pos: Point<i32, Physical>,
     alpha: f32,
+    hidden: bool,
 ) -> Vec<OutputRenderElements<R>> {
-    let surface_elems: Vec<WaylandSurfaceRenderElement<R>> =
-        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
-            renderer,
-            surface,
-            pos,
-            Scale::from(1.0),
-            alpha,
-            Kind::Cursor,
-        );
-    surface_elems
-        .into_iter()
-        .map(|e| OutputRenderElements::CursorSurface(e.into()))
-        .collect()
+    client_elements(
+        renderer,
+        surface,
+        pos,
+        Scale::from(1.0),
+        alpha,
+        Kind::Cursor,
+        hidden,
+    )
+    .map(|e| OutputRenderElements::CursorSurface(e.into()))
+    .collect()
 }
 
 /// Build xcursor memory buffer elements for a named cursor icon.

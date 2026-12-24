@@ -41,6 +41,7 @@ mod canvas_rect_uniform;
 mod canvas_state;
 mod canvas_windows;
 mod capture_pixels;
+mod capture_rule;
 mod chrome_pixels;
 mod cli_docs;
 mod client_teardown;

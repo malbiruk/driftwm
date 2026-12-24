@@ -1,7 +1,4 @@
-use smithay::backend::renderer::element::{
-    Kind,
-    surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-};
+use smithay::backend::renderer::element::{Id, Kind};
 use smithay::desktop::PopupManager;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
@@ -14,6 +11,8 @@ use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use super::blur::{BlurLayer, BlurRequestData};
 use super::elements::{OutputRenderElements, painted_rect};
 use super::renderer::DriftRenderer;
+use super::shaders::ring_inner_rect;
+use super::uncaptured::{ClientElements, client_elements, hide_run};
 
 /// Push compositor chrome (corner clip on surface, border, shadow) for one
 /// layer surface, plus any popup elements anchored to it. Returns the number
@@ -38,14 +37,14 @@ fn push_layer_chrome<R: DriftRenderer>(
     state: &mut crate::state::DriftWm,
     applied: &driftwm::config::AppliedLayerRule,
     surface_id: ObjectId,
-    surface_elements: Vec<WaylandSurfaceRenderElement<R>>,
-    popup_elements: Vec<WaylandSurfaceRenderElement<R>>,
+    surface_elements: ClientElements<R>,
+    popup_elements: ClientElements<R>,
     inner_logical: Rectangle<f64, Logical>,
     opacity: f64,
     scale: Scale<f64>,
     output_scale: f64,
     zoom: f64,
-    mut push_plain: impl FnMut(&mut Vec<OutputRenderElements<R>>, Vec<WaylandSurfaceRenderElement<R>>),
+    mut push_plain: impl FnMut(&mut Vec<OutputRenderElements<R>>, ClientElements<R>),
 ) -> (usize, usize) {
     // Layers have no decoration mode: chrome is opt-in field by field, and only
     // border_color falls back to `[decorations]`.
@@ -57,7 +56,7 @@ fn push_layer_chrome<R: DriftRenderer>(
         .unwrap_or(state.config.decorations.border_color);
 
     // A layer with no buffer draws nothing, so a frame would outline empty space.
-    let has_content = !surface_elements.is_empty();
+    let has_content = surface_elements.len() > 0;
     let chrome_start = target.len();
     // Z-order: earlier-in-vec = nearer the top. Popups go first so they sit
     // above the (possibly corner-clipped) surface body and any border/shadow.
@@ -119,24 +118,23 @@ fn collect_layer_popup_elements<R: DriftRenderer>(
     parent_loc: Point<i32, Physical>,
     scale: Scale<f64>,
     opacity: f32,
-) -> Vec<WaylandSurfaceRenderElement<R>> {
-    let mut popups = Vec::new();
+    hidden: bool,
+) -> ClientElements<R> {
+    let mut popups = ClientElements::none();
     for (popup, popup_offset) in PopupManager::popups_for_surface(parent) {
         // Same rounding idiom as the window pipeline's popup walker in
         // window.rs so layer-shell popups land on the same pixel as xdg popups
         // at fractional output scales.
         let offset: Point<i32, Physical> =
             (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-        popups.extend(render_elements_from_surface_tree::<
-            _,
-            WaylandSurfaceRenderElement<R>,
-        >(
+        popups.append(client_elements(
             renderer,
             popup.wl_surface(),
             parent_loc + offset,
             scale,
             opacity,
             Kind::Unspecified,
+            hidden,
         ));
     }
     popups
@@ -198,14 +196,17 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
         let applied = state.canvas_layer_applied_rule(idx);
         let opacity = applied.opacity.unwrap_or(1.0);
 
+        let hidden = applied.hidden_from_captures();
+
         let wl_surface = state.canvas_layers[idx].surface.wl_surface().clone();
-        let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
+        let surface_elements = client_elements(
             renderer,
             &wl_surface,
             physical_loc,
             scale,
             opacity as f32,
             Kind::Unspecified,
+            hidden,
         );
         let popup_elements = collect_layer_popup_elements(
             renderer,
@@ -213,10 +214,12 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
             physical_loc,
             scale,
             opacity as f32,
+            hidden,
         );
+        let popup_count = popup_elements.len();
 
         let start = elements.len();
-        let _ = push_layer_chrome(
+        let (chrome_count, _) = push_layer_chrome(
             &mut elements,
             state,
             &applied,
@@ -231,6 +234,18 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
             |target, elems| super::push_plain_elements(target, elems, zoom, None),
         );
         super::nudge_run(&mut elements[start..], nudge);
+        if hidden {
+            let mut frame = ring_inner_rect(inner_logical, scale, zoom);
+            frame.loc += nudge;
+            hide_run(
+                &mut elements,
+                start,
+                chrome_count,
+                popup_count,
+                &Id::from_wayland_resource(&wl_surface),
+                frame,
+            );
+        }
     }
 
     elements
@@ -275,18 +290,21 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
         // Split surface tree from popups so corner-clip and border only wrap
         // the bar itself — popups (tray menus, dropdowns, tooltips) can sit
         // outside the bar's geometry and must not be cropped to it.
+        let hidden = applied.hidden_from_captures();
         let wl_surface = surface.wl_surface();
-        let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
+        let surface_elements = client_elements(
             renderer,
             wl_surface,
             loc,
             scale,
             opacity as f32,
             Kind::Unspecified,
+            hidden,
         );
-        let surface_has_buffer = !surface_elements.is_empty();
+        let surface_has_buffer = surface_elements.len() > 0;
         let popup_elements =
-            collect_layer_popup_elements(renderer, wl_surface, loc, scale, opacity as f32);
+            collect_layer_popup_elements(renderer, wl_surface, loc, scale, opacity as f32, hidden);
+        let popup_count = popup_elements.len();
 
         let surface_id = wl_surface.id();
         let inner_logical: Rectangle<f64, Logical> = Rectangle::new(
@@ -307,8 +325,18 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
             scale,
             output_scale,
             1.0,
-            |target, elems| target.extend(elems.into_iter().map(OutputRenderElements::Layer)),
+            |target, elems| target.extend(elems.map(OutputRenderElements::Layer)),
         );
+        if hidden {
+            hide_run(
+                &mut elements,
+                elem_start,
+                chrome_count,
+                popup_count,
+                &Id::from_wayland_resource(wl_surface),
+                painted_rect(geo.to_f64(), scale),
+            );
+        }
 
         if blur_enabled
             && let Some(layer_tag) = blur_layer_tag

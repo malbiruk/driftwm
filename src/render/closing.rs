@@ -135,6 +135,7 @@ pub(crate) fn close_pixels_fresh(captured_at: Instant, now: Instant) -> bool {
 /// `GlesTexture` clone stays renderable for the renderer's lifetime even after
 /// the surface's buffers are evicted. Returns `None` for a never-drawn tree
 /// (no importable buffers).
+#[allow(clippy::disallowed_methods)] // the last picture of a window, flattened
 pub(crate) fn capture_close_pixels(
     renderer: &mut GlesRenderer,
     surface: &WlSurface,

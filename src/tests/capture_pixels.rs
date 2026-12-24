@@ -115,7 +115,7 @@ fn render_pass(f: &mut Fixture, output: &Output, screen: Option<&mut OutputDamag
 }
 
 /// The buffer size and stride a wlr frame asked for.
-fn wlr_params(record: &Record) -> (i32, i32, i32) {
+pub(super) fn wlr_params(record: &Record) -> (i32, i32, i32) {
     record
         .lock()
         .unwrap()
@@ -125,7 +125,7 @@ fn wlr_params(record: &Record) -> (i32, i32, i32) {
 
 /// Copy a wlr frame into the buffer it asked for, placed `offset` bytes into a
 /// pool with `tail` spare bytes after it.
-fn wlr_copy(
+pub(super) fn wlr_copy(
     f: &mut Fixture,
     client: ClientId,
     frame: &ZwlrScreencopyFrameV1,
@@ -165,7 +165,12 @@ fn wlr_copy_with_damage(
 
 /// RGB of each pixel of a `w`x`h` little-endian xRGB/ARGB image inside `bytes`,
 /// row by row from `offset`, rows `stride` apart.
-fn rgb_pixels(bytes: &[u8], offset: usize, stride: usize, (w, h): (i32, i32)) -> Vec<[u8; 3]> {
+pub(super) fn rgb_pixels(
+    bytes: &[u8],
+    offset: usize,
+    stride: usize,
+    (w, h): (i32, i32),
+) -> Vec<[u8; 3]> {
     let mut px = Vec::with_capacity((w * h) as usize);
     for row in 0..h as usize {
         let start = offset + row * stride;
@@ -177,7 +182,11 @@ fn rgb_pixels(bytes: &[u8], offset: usize, stride: usize, (w, h): (i32, i32)) ->
 }
 
 /// The `(x, y, w, h)` rectangle of a tightly packed `full_w`-wide image.
-fn crop(full: &[[u8; 3]], full_w: i32, (x, y, w, h): (i32, i32, i32, i32)) -> Vec<[u8; 3]> {
+pub(super) fn crop(
+    full: &[[u8; 3]],
+    full_w: i32,
+    (x, y, w, h): (i32, i32, i32, i32),
+) -> Vec<[u8; 3]> {
     let mut px = Vec::with_capacity((w * h) as usize);
     for row in y..y + h {
         let start = (row * full_w + x) as usize;
@@ -714,7 +723,7 @@ fn ext_session(
 }
 
 /// An shm buffer of the size a new ext session asks for.
-fn session_buffer(f: &mut Fixture, client: ClientId, record: &Record) -> CaptureBuffer {
+pub(super) fn session_buffer(f: &mut Fixture, client: ClientId, record: &Record) -> CaptureBuffer {
     f.roundtrip(client);
     let (w, h, _) = record
         .lock()
@@ -732,7 +741,7 @@ fn session_buffer(f: &mut Fixture, client: ClientId, record: &Record) -> Capture
 }
 
 /// The client asks `session` for its next frame.
-fn ext_frame(
+pub(super) fn ext_frame(
     f: &mut Fixture,
     client: ClientId,
     session: &ExtImageCopyCaptureSessionV1,
@@ -752,7 +761,7 @@ fn render_passes(f: &mut Fixture, client: ClientId, output: &Output, passes: usi
 }
 
 /// Whether the frame completed; a failed one fails the test.
-fn delivered(record: &Record) -> bool {
+pub(super) fn delivered(record: &Record) -> bool {
     let record = record.lock().unwrap();
     assert!(
         !record.failed,
@@ -951,7 +960,7 @@ fn capped_config() -> String {
 /// Block until the process-wide font scan has landed, so the fixture's
 /// font-ready ping, which marks every output dirty, fires in the next dispatch
 /// rather than at some later point of the scenario.
-fn settle_fonts() {
+pub(super) fn settle_fonts() {
     let (fonts_loaded, loaded) = std::sync::mpsc::channel();
     driftwm::text::warm_fonts(move || {
         let _ = fonts_loaded.send(());

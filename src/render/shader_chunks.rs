@@ -214,6 +214,7 @@ impl ShaderChunkCache {
     /// `PixelShaderElement` draw path as the live shader, so baked pixels match
     /// live output exactly. On GPU failure the chunk is left uncached, so the
     /// coarse-to-fine resolve falls back to a coarser LOD.
+    #[allow(clippy::disallowed_methods)] // bakes the background, which shows no window
     fn bake_chunk(&mut self, renderer: &mut GlesRenderer, lod: u32, cx: i64, cy: i64, frame: u64) {
         let chunk_size = self.chunk_canvas_size_at(lod);
         let origin = chunk_origin(cx, cy, chunk_size);
