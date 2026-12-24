@@ -597,9 +597,14 @@ fn installed_paths_on_the_pages_are_put_there_by_make_install() {
         for caught in path.captures_iter(&text) {
             let written = caught[1].trim_end_matches('/');
             // Other programs' places (`/etc/xdg/autostart`, `/usr/lib/rust-1.91`) are not ours.
-            if !written.split('/').any(|part| {
-                part == "driftwm" || part.starts_with("driftwm-") || part.starts_with("driftwm.")
-            }) {
+            // The commands on the install page themselves write apt's files.
+            if written.starts_with("/etc/apt/")
+                || !written.split('/').any(|part| {
+                    part == "driftwm"
+                        || part.starts_with("driftwm-")
+                        || part.starts_with("driftwm.")
+                })
+            {
                 continue;
             }
             found += 1;

@@ -81,10 +81,27 @@ On another processor, or for the latest commit, [build from source](#building-on
 
 ## Debian
 
-The Ubuntu packages don't work on Debian. For Debian 13 and testing,
-[driftwm-packaging](https://github.com/malbiruk/driftwm-packaging#build-the-packages-on-debian)
-has the commands that build a package of driftwm and one of `xwayland-satellite`. Installing
-them also installs the [programs for the default keys](#programs-for-the-default-keys).
+For Debian 13, testing and unstable, on a 64-bit Intel, AMD or ARM processor. Add the repository
+once, then install driftwm:
+
+```bash
+sudo wget -O /etc/apt/keyrings/driftwm.asc https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/Debian_13/Release.key
+sudo tee /etc/apt/sources.list.d/driftwm.sources << EOF
+Types: deb
+URIs: https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/Debian_13/
+Suites: ./
+Signed-By: /etc/apt/keyrings/driftwm.asc
+EOF
+sudo apt update
+sudo apt install driftwm
+```
+
+On Debian testing, write `Debian_Testing` in place of `Debian_13`, and on unstable
+`Debian_Unstable`.
+
+This also installs the [programs for the default keys](#programs-for-the-default-keys) and
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-install-recommends`. New releases
+come with the other system updates.
 
 On Debian 13, use the package and not a build from source: a bug in Debian 13's GTK makes GTK 4
 apps crash on start in driftwm, and the package works around it.
