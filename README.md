@@ -103,7 +103,7 @@ Open an issue before you start on anything bigger than a small change. Keep each
 
 To support the project, or if you just want the shirt:
 
-<p align="left"><img src="assets/tshirt.png" width="400"></p>
+<p align="left"><img src="assets/tshirt.webp" width="400"></p>
 
 40 USD
 
