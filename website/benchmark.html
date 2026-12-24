@@ -44,7 +44,7 @@
 <h2 id="power">Power</h2>
 <p>What the whole laptop takes from its battery, in watts, with the screen on. Each number is the middle one of three rounds. The last scene was measured in one round only.</p>
 
-<div class="plot" role="img" aria-label="Bar chart of the power in five scenes. In each scene the five bars are almost equally long. The table below has the numbers." style="--max: 8">
+<div class="plot" style="--max: 8">
   <h3>Nothing open</h3>
   <ul>
     <li class="own"><span>driftwm</span><span class="track"><i style="--v: 4.87"></i><b>4.87</b></span></li>
@@ -85,20 +85,7 @@
     <li><span>Hyprland</span><span class="track"><i style="--v: 7.84"></i><b>7.84</b></span></li>
     <li><span>GNOME</span><span class="track"><i style="--v: 7.82"></i><b>7.82</b></span></li>
   </ul>
-  <p class="axis"><span>0</span><span>2</span><span>4</span><span>6</span><span>8 W</span></p>
-</div>
-
-<div class="scroll" role="region" aria-label="Table of the power" tabindex="0">
-<table>
-  <thead><tr><th scope="col">Watts</th><th scope="col">driftwm</th><th scope="col">sway</th><th scope="col">niri</th><th scope="col">Hyprland</th><th scope="col">GNOME</th></tr></thead>
-  <tbody>
-    <tr><th scope="row">Nothing open</th><td>4.87</td><td>4.85</td><td>4.86</td><td>4.85</td><td>4.87</td></tr>
-    <tr><th scope="row">Three terminals</th><td>4.90</td><td>4.90</td><td>4.89</td><td>4.88</td><td>4.86</td></tr>
-    <tr><th scope="row">Fullscreen video</th><td>6.99</td><td>6.97</td><td>7.01</td><td>7.23</td><td>6.97</td></tr>
-    <tr><th scope="row">Video in a window</th><td>7.68</td><td>7.51</td><td>7.63</td><td>7.74</td><td>7.71</td></tr>
-    <tr><th scope="row">Video beside a terminal <small>one round</small></th><td>7.71</td><td>7.70</td><td>7.71</td><td>7.84</td><td>7.82</td></tr>
-  </tbody>
-</table>
+  <p class="axis" aria-hidden="true"><span>0</span><span>2</span><span>4</span><span>6</span><span>8 W</span></p>
 </div>
 
 <details>
@@ -241,7 +228,7 @@
   </tbody>
 </table>
 </div>
-<p>The watts above already include this work and the work of the graphics card. For the battery, the power table is the one that counts.</p>
+<p>The watts above already include this work and the work of the graphics card. For the battery, only the watts count.</p>
 </section>
 
 <section aria-labelledby="memory">
