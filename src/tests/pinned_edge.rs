@@ -2,6 +2,8 @@
 //! when its size, its frame or its monitor changes, and only the hand changes
 //! the distance. `verify_stage_invariants` checks after every dispatch that the
 //! pin is where its distance says, so an event that is missed also fails there.
+//! One pinned with `true` keeps its place, but for what the monitor has no room
+//! for.
 
 use std::time::{Duration, Instant};
 
@@ -11,7 +13,7 @@ use serde_json::{Value, json};
 use smithay::desktop::Window;
 use smithay::output::{Mode, Output};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationWireMode;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Transform};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -185,6 +187,14 @@ impl Pinned {
     }
 
     fn set_scale(&mut self, scale: f64) {
+        self.apply(Some(scale), None);
+    }
+
+    fn rotate(&mut self) {
+        self.apply(None, Some(Transform::_90));
+    }
+
+    fn apply(&mut self, scale: Option<f64>, transform: Option<Transform>) {
         assert!(
             self.f
                 .state()
@@ -194,8 +204,8 @@ impl Pinned {
                     mode_index: None,
                     custom_mode: None,
                     position: None,
-                    transform: None,
-                    scale: Some(scale),
+                    transform,
+                    scale,
                 }])
         );
     }
@@ -222,10 +232,20 @@ impl Pinned {
         self.f.double_roundtrip(self.id);
     }
 
+    /// The mode a reload queues doesn't land: it is in use already, or refused.
     fn reload(&mut self, toml: &str) {
+        self.reload_and_land(toml, None);
+    }
+
+    /// Reload, and take the queued mode as the udev backend does before it draws.
+    fn reload_and_land(&mut self, toml: &str, mode: Option<(i32, i32)>) {
         self.f.state().reload_config_from_contents(toml);
-        // No backend takes the mode a reload queues.
+        assert!(!self.f.state().pending_mode_changes.is_empty());
         self.f.state().pending_mode_changes.clear();
+        if let Some(size) = mode {
+            self.set_mode(size);
+        }
+        self.f.state().reseat_waiting_pins();
     }
 
     fn pin_verb(&mut self, on: bool) {
@@ -329,16 +349,104 @@ fn odd_sizes_do_not_walk_a_window_along_its_edge() {
 }
 
 #[test]
-fn a_window_pinned_with_true_keeps_its_top_left() {
+fn a_window_pinned_with_true_keeps_its_top_left_where_the_monitor_has_room_for_it() {
     let mut p = pinned(
-        "pinned_to_screen = true\nposition = [600, -300]",
+        "pinned_to_screen = true\nposition = [-600, 300]",
         (400, 300),
     );
     let opened = p.content_loc();
-    p.app_takes((800, 600));
+    p.app_takes((500, 360));
     p.set_scale(1.5);
     p.set_mode((1280, 720));
-    assert_eq!(p.content_loc(), opened);
+    assert_eq!(p.content_loc(), opened, "a smaller monitor");
+    p.set_mode((3840, 2160));
+    assert_eq!(p.content_loc(), opened, "a larger one");
+}
+
+/// In the bottom right corner, but only because the monitor stops it there.
+const TRUE_IN_THE_CORNER: &str = "pinned_to_screen = true\nposition = [5000, -5000]\n\
+                                  decoration = \"server\"\nborder_width = 4";
+
+#[test]
+fn a_window_pinned_with_true_stays_on_a_monitor_that_gets_smaller() {
+    for (what, corner) in [("mode", (0, 0)), ("scale", (0, 0)), ("rotation", (0, 840))] {
+        for fullscreen in [false, true] {
+            let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+            assert_eq!(p.corner(), (0, 0), "precondition");
+            if fullscreen {
+                p.enter_fullscreen();
+            }
+            match what {
+                "mode" => p.set_mode((1280, 720)),
+                "scale" => p.set_scale(2.0),
+                _ => p.rotate(),
+            }
+            if fullscreen {
+                p.exit_fullscreen();
+                adopt_last_configure(&mut p.f, p.id, &p.surface);
+            }
+            assert_eq!(p.corner(), corner, "{what}, fullscreen: {fullscreen}");
+            let place = p.content_loc();
+            let canvas = p.f.state().stage.position_of(&p.window).unwrap().to_f64();
+            assert_eq!(canvas, to_canvas(&mut p.f, place), "{what}");
+        }
+    }
+}
+
+/// Through 960x540 back to the size from before.
+const DENSER: &str = "[[outputs]]\nname = \"HEADLESS-1\"\nmode = \"3840x2160\"\nscale = 2.0\n";
+
+/// Its place is all that is known of it, so one limited to the size in between
+/// would not come back.
+#[test]
+fn a_window_pinned_with_true_is_not_limited_before_a_queued_mode_lands() {
+    for fullscreen in [false, true] {
+        let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+        let before = p.content_loc();
+        if fullscreen {
+            p.enter_fullscreen();
+        }
+        p.reload_and_land(DENSER, Some((3840, 2160)));
+        if fullscreen {
+            p.exit_fullscreen();
+            adopt_last_configure(&mut p.f, p.id, &p.surface);
+        }
+        assert_eq!(p.content_loc(), before, "fullscreen: {fullscreen}");
+    }
+}
+
+#[test]
+fn a_window_pinned_with_true_is_limited_when_the_queued_mode_is_refused() {
+    let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+    p.reload_and_land(DENSER, None);
+    assert_eq!(p.corner(), (0, 0));
+}
+
+#[test]
+fn a_window_pinned_with_true_goes_to_another_monitor_out_of_its_fullscreen() {
+    for unplug in [true, false] {
+        let mut p = pinned(
+            "pinned_to_screen = true\nposition = [-460, 190]",
+            (400, 300),
+        );
+        let before = p.content_loc();
+        let small = p.f.add_output(2, (800, 600));
+        p.enter_fullscreen();
+        if unplug {
+            let output = p.output.clone();
+            p.f.remove_output(&output);
+        } else {
+            p.exit_fullscreen();
+            p.f.state().send_pinned_to_output(&p.window, &small);
+        }
+        let site = p.f.state().stage.pin_of(&p.window).unwrap().clone();
+        assert_eq!(site.output, small.name());
+        assert_eq!(p.content_loc(), before, "unplug: {unplug}");
+
+        p.f.double_roundtrip(p.id);
+        adopt_last_configure(&mut p.f, p.id, &p.surface);
+        assert_eq!(p.content_loc(), before, "unplug: {unplug}, answered");
+    }
 }
 
 #[test]
@@ -572,12 +680,13 @@ fn a_reload_with_a_wider_border_keeps_the_distance_of_the_frame() {
 
 #[test]
 fn a_reload_leaves_a_window_partly_off_the_monitor() {
-    let mut p = pinned(CORNER, (400, 300));
-    p.drag((200.0, 150.0), (170.0, 100.0));
-    let dragged = p.corner();
-    assert_eq!(dragged, (-150, -60), "precondition: partly off");
-    p.reload(&rule(CORNER));
-    assert_eq!(p.corner(), dragged);
+    for (keys, corner) in [(CORNER, (-150, -60)), (TRUE_IN_THE_CORNER, (-170, -100))] {
+        let mut p = pinned(keys, (400, 300));
+        p.drag((200.0, 150.0), (170.0, 100.0));
+        assert_eq!(p.corner(), corner, "precondition: partly off");
+        p.reload(&rule(keys));
+        assert_eq!(p.corner(), corner, "{keys}");
+    }
 }
 
 #[test]
@@ -606,6 +715,15 @@ fn a_window_dragged_partly_off_the_monitor_stays_there_until_the_monitor_changes
     assert_eq!(p.corner(), dragged, "another size");
     p.set_scale(1.25);
     assert_eq!(p.corner(), (0, 0), "another monitor size");
+}
+
+#[test]
+fn a_window_pinned_with_true_and_dragged_partly_off_is_whole_after_the_monitor_changes() {
+    let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+    p.drag((200.0, 150.0), (170.0, 100.0));
+    assert_eq!(p.corner(), (-170, -100), "precondition: partly off");
+    p.set_scale(1.25);
+    assert_eq!(p.corner(), (0, 0));
 }
 
 #[test]

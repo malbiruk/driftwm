@@ -323,30 +323,29 @@ impl DriftWm {
         }
     }
 
-    /// `output` has another size: a pin that holds an edge of it is placed
-    /// again, also one the hand left partly off it.
+    /// `output` has another size: its pins are placed for it, also one the hand
+    /// left partly off it.
     pub(super) fn reseat_pins_on(&mut self, output: &Output) {
         let name = output.name();
-        let limit = |site: &mut PinnedSite| {
-            if site.output == name
-                && let Some(held) = &mut site.edge
-            {
-                held.partly_off = false;
-            }
-        };
-        for (window, mut site) in self.pins() {
-            limit(&mut site);
-            self.stage.set_pin(&window, site);
+        let await_mode = self.pending_mode_changes.contains_key(&name);
+        output_state(output).pins_await_mode = await_mode;
+        if await_mode {
+            // This size doesn't last, and a pin without an edge would not come
+            // back from the place it is limited to.
+            self.seat_all_pins();
+        } else {
+            self.rebind_pins(output, |pinned_to| *pinned_to == name);
         }
-        // Those of fullscreen windows are placed at the exit.
-        for output in self.space.outputs() {
-            if let Some(ret) = &mut output_state(output).fullscreen_return
-                && let Some(site) = &mut ret.pinned
-            {
-                limit(site);
+    }
+
+    /// Place the pins that waited for a queued mode. Call it when the queue has
+    /// been worked off, whether the modes landed or not.
+    pub(crate) fn reseat_waiting_pins(&mut self) {
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            if output_state(&output).pins_await_mode {
+                self.reseat_pins_on(&output);
             }
         }
-        self.seat_all_pins();
     }
 
     /// Asserts that every pin holding an edge is at its distance from it, but
@@ -375,7 +374,7 @@ impl DriftWm {
             return;
         }
         let chrome = self.element_chrome(window);
-        rebind(&mut site, target, window.geometry().size, chrome);
+        rebind(&mut site, target, self.pin_size(window), chrome);
         self.stage.set_pin(window, site);
         self.seat_pin(window);
         // A fit's unfit centres where the window was sent, as for a window on
@@ -395,29 +394,37 @@ impl DriftWm {
     /// for the new monitor).
     pub fn reassign_orphaned_pinned(&mut self, to: &Output) {
         let live: Vec<String> = self.space.outputs().map(|o| o.name()).collect();
-        let mut orphans = self.pins();
-        orphans.retain(|(_, site)| !live.contains(&site.output));
-        let moved = !orphans.is_empty();
-        for (window, mut site) in orphans {
-            let chrome = self.element_chrome(&window);
-            rebind(&mut site, to, window.geometry().size, chrome);
-            self.stage.set_pin(&window, site);
-            if let Some(window) = window.client() {
-                self.seat_pin(window);
-            }
+        self.rebind_pins(to, |pinned_to| !live.contains(pinned_to));
+    }
+
+    /// [`rebind`] to `to` every pin on an output whose name `takes` accepts.
+    fn rebind_pins(&mut self, to: &Output, takes: impl Fn(&String) -> bool) {
+        let mut moved = false;
+        for (window, mut site) in self.pins() {
+            // Stand-ins are never pinned.
+            let Some(window) = window.client().filter(|_| takes(&site.output)) else {
+                continue;
+            };
+            let chrome = self.element_chrome(window);
+            rebind(&mut site, to, self.pin_size(window), chrome);
+            self.stage.set_pin(window, site);
+            self.seat_pin(window);
+            moved = true;
         }
         if moved {
-            // Re-anchor the Space loc to the new output now — `sync_pinned_locs`
+            // Re-anchor the Space loc to the output now — `sync_pinned_locs`
             // only fires on camera changes, which a hotplug doesn't guarantee, so
-            // without this the reassigned window keeps its stale (off the new
-            // output) canvas loc and gets culled until the next pan.
+            // without this the window keeps its stale (off the output) canvas loc
+            // and gets culled until the next pan.
             self.sync_pinned_locs();
+            self.render.blur_geometry_generation += 1;
         }
         // A pin suspended by fullscreen (`fullscreen_return.pinned` on the
         // fullscreen output) is invisible to `stage.pinned_windows()`; rebind
-        // it too, or fullscreen-exit restores the pin onto the dead output and
-        // the window strands there. Clamp against the fullscreen entry's saved
-        // size — the window's current geometry is the fullscreen viewport.
+        // it too, or fullscreen-exit restores the pin onto a dead output or off
+        // a smaller one and the window strands there. Clamp against the
+        // fullscreen entry's saved size — the window's current geometry is the
+        // fullscreen viewport.
         for output in self.space.outputs().cloned().collect::<Vec<_>>() {
             // A `fullscreen_return` without a stage entry is a divergence the
             // stage invariants assert against; don't paper over it here.
@@ -434,7 +441,7 @@ impl DriftWm {
             let mut os = output_state(&output);
             if let Some(ret) = os.fullscreen_return.as_mut()
                 && let Some(site) = ret.pinned.as_mut()
-                && !live.contains(&site.output)
+                && takes(&site.output)
             {
                 rebind(site, to, saved_size, chrome);
             }
@@ -450,8 +457,9 @@ impl DriftWm {
     }
 }
 
-/// Bind a pin to the monitor `to`. One that holds an edge keeps its distance and
-/// is placed by [`DriftWm::seat_pin`]; any other keeps its place, clamped.
+/// Bind a pin to the monitor `to`, which can be its own in another size. One
+/// that holds an edge keeps its distance and is placed by [`DriftWm::seat_pin`];
+/// any other keeps its place, clamped.
 fn rebind(site: &mut PinnedSite, to: &Output, size: Size<i32, Logical>, chrome: Chrome) {
     site.output = to.name();
     match &mut site.edge {

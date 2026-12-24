@@ -222,6 +222,8 @@ The grab's own `apply_resize` keeps the absolute formula, correctly: a live drag
 
 A resize by hand measures at every commit that brings another size until it ends, and a commit after that seats. So such a pin stays in `WaitingForLastCommit` until the app has answered the last size (`owes_last_size`), and a grab that asked for no size leaves it `Idle` at once. `verify_stage_invariants` checks every edge pin against its distance. Tests: `src/tests/pinned_edge.rs`.
 
+A pin without an edge has only `screen_pos`, so limiting it to the monitor forgets the old place. `reseat_pins_on` leaves it alone while a mode is queued for the monitor, since a new scale counts before its mode. The render loop that works off `pending_mode_changes` calls `reseat_waiting_pins` afterwards, also when a mode was refused.
+
 ## Exit placement is one shared tail — grow a new exit through it
 
 The *map to the restored location → equal-size branch or insert a `PendingRecenter`* tail is `DriftWm::establish_exit_placement` (`src/state/recenter.rs`), called by `unfit_window` (`src/state/fit.rs`), `unfill_window` (`src/state/fill.rs`) and `exit_fullscreen_on` (`src/state/fullscreen.rs`). Hand-maintained copies of it drift, and the equal-size branch's `drop_owed_recenter` is the step that goes missing. Three things are deliberately *not* shared, so a fourth exit doesn't try to fold them in:

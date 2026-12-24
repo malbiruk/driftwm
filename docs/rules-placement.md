@@ -107,8 +107,9 @@ tool.
 - At an edge or a corner `position` is the gap between the window and the edge: here 20 pixels on
   the right and 20 below. The gap stays the same when the window or the monitor changes its size.
   With `true` the top left corner of the window stays where it is.
-- Without `position` the window is in the middle, or touches its edge or corner. A position that
-  is partly off the monitor is moved inside when the window opens.
+- Without `position` the window is in the middle, or touches its edge or corner. A window that is
+  wholly or partly off the monitor is moved inside when it opens and when the monitor changes its
+  size.
 - The edges are those of the whole monitor, with the panels: at `"bottom"` without a gap the window
   is behind a panel there.
 - A rule that changes the `pinned_to_screen` of an earlier rule needs its own `position` too,

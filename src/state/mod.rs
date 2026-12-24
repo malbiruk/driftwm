@@ -785,6 +785,9 @@ pub struct OutputState {
     pub layout_position: Point<i32, Logical>,
     pub home_return: Option<HomeReturn>,
     pub fullscreen_return: Option<FullscreenReturn>,
+    /// This output changed its size while a mode was queued for it: its pins are
+    /// limited to the size it has once the mode has landed or failed.
+    pub pins_await_mode: bool,
     /// This output's active bookmark: the visible bookmark nearest its usable
     /// center, with hysteresis. Recomputed per frame by the ext-workspace
     /// refresh; the focused output's value is what the protocol and IPC report.
@@ -844,6 +847,7 @@ pub fn init_output_state(
             layout_position,
             home_return: None,
             fullscreen_return: None,
+            pins_await_mode: false,
             active_bookmark: None,
             backend_owned_mode: false,
             render_only_transform: false,
