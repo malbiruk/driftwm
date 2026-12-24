@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use driftwm::config::{BTN_LEFT, BTN_RIGHT};
 use smithay::desktop::{Window, layer_map_for_output};
+use smithay::input::pointer::{CursorIcon, CursorImageStatus};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface as ServerSurface;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -1038,4 +1039,36 @@ fn a_tap_on_an_on_demand_wallpaper_gives_it_the_keyboard_and_a_drag_does_not() {
     touch_down_screen_at(&mut s.f, ON_PAPER, 0, 3000);
     touch_up_at(&mut s.f, 0, 3050);
     assert_eq!(keyboard_focus(&mut s.f), Some(root));
+}
+
+/// Zoomed out so far that a whole window is a click target, a window above the
+/// wallpaper has the cursor for that. The wallpaper has the program's own.
+#[test]
+fn zoomed_far_out_only_the_windows_over_a_wallpaper_have_the_click_cursor() {
+    let mut s = scene_with("[zoom]\ninteract_min = 0.5\n", KeyboardInteractivity::None);
+    park_view(&mut s.f, Point::from((0.0, 0.0)), 0.4);
+    let cursor_at = |s: &mut Scene, screen| {
+        pointer_to_screen(&mut s.f, &FakeDevice::mouse(), screen);
+        s.f.state().cursor.cursor_status.clone()
+    };
+    // The app window spans screen x 40..200 and y 40..160.
+    let on_app = Point::from((120.0, 100.0));
+    let click = CursorImageStatus::Named(CursorIcon::Pointer);
+
+    assert_eq!(cursor_at(&mut s, on_app), click);
+    assert_eq!(
+        cursor_at(&mut s, ON_PAPER),
+        CursorImageStatus::default_named(),
+        "off the window"
+    );
+
+    s.f.double_roundtrip(s.paper);
+    s.f.client(s.paper).hide_pointer_cursor();
+    s.f.double_roundtrip(s.paper);
+    assert_eq!(
+        cursor_at(&mut s, ON_PAPER),
+        CursorImageStatus::Hidden,
+        "the program's own"
+    );
+    assert_eq!(cursor_at(&mut s, on_app), click, "back on the window");
 }
