@@ -163,6 +163,7 @@ impl DriftWm {
         }
 
         let (applied, already_widget) = self.resolve_and_store_rule(window, root);
+        self.mark_beside_hidden(root);
         let forced_size = applied
             .as_ref()
             .and_then(|a| a.size)

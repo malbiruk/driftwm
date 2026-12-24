@@ -2,6 +2,7 @@
 
 use driftwm::config::{AppliedLayerRule, applied_rule};
 use smithay::desktop::layer_map_for_output;
+use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::wayland::compositor::with_states;
@@ -38,9 +39,10 @@ pub(crate) struct HiddenWindow {
 
 impl HiddenWindow {
     /// The X bridge puts a popup on the window the pointer entered last, which
-    /// can be another app's.
+    /// can be another app's. The popup of an input method isn't the bridge's.
     pub(crate) fn popup(self, popup: &WlSurface) -> Hidden {
-        Hidden(self.window.0 || stays_hidden(popup, self.bridge_hides))
+        let beside = self.bridge_hides && from_x_bridge(Some(popup));
+        Hidden(self.window.0 || stays_hidden(popup, beside))
     }
 }
 
@@ -72,17 +74,41 @@ impl DriftWm {
         let bridge_hides = from_x_bridge(Some(window)) && self.client_hides(window);
         // With no window to put a popup on, the X bridge sends it as a window,
         // often without an app_id that a rule could match.
-        let nameless = window_app_id_title(window).0.is_empty();
+        let nameless = || window_app_id_title(window).0.is_empty();
+        let stray = stays_hidden(window, bridge_hides && nameless());
         HiddenWindow {
-            window: Hidden(rule_hides(window) || stays_hidden(window, bridge_hides && nameless)),
+            window: Hidden(rule_hides(window) || stray && self.name_hides(window)),
             bridge_hides,
         }
     }
 
-    /// Of a pointer image that a client draws. Nothing says which of its
+    /// Of a window that came without an app_id: an X11 app can set it later, and
+    /// then the rules for that name count.
+    fn name_hides(&self, window: &WlSurface) -> bool {
+        let (app_id, title) = window_app_id_title(window);
+        let rule = self.config.resolve_window_rules(&app_id, &title);
+        app_id.is_empty() || rule.is_some_and(|rule| rule.hidden_from_captures())
+    }
+
+    /// Marks what the X bridge opens beside a hidden window. Drawing it is too
+    /// late: out of sight it isn't drawn, and the hidden window can close first.
+    pub(crate) fn mark_beside_hidden(&self, opened: &WlSurface) {
+        self.window_hidden(opened);
+    }
+
+    /// Of the pointer image that a client draws. Nothing says which of its
     /// windows the image is for.
     pub(crate) fn pointer_image_hidden(&self, image: &WlSurface) -> Hidden {
-        Hidden(self.captures_hide && self.client_hides(image))
+        Hidden(self.cursor.image_hidden || self.captures_hide && self.client_hides(image))
+    }
+
+    /// Shows the image that a client has set for the pointer or a pen.
+    pub(crate) fn show_client_image(&mut self, image: CursorImageStatus) {
+        self.cursor.image_hidden = false;
+        if let CursorImageStatus::Surface(surface) = &image {
+            self.cursor.image_hidden = self.pointer_image_hidden(surface).yes();
+        }
+        self.cursor.cursor_status = image;
     }
 
     /// Of a drag's icon. One that comes from no window or panel is hidden.

@@ -89,6 +89,7 @@ impl XdgShellHandler for DriftWm {
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
         tracing::info!("New popup surface");
 
+        self.mark_beside_hidden(surface.wl_surface());
         let popup = PopupKind::Xdg(surface);
         self.unconstrain_popup(&popup);
 

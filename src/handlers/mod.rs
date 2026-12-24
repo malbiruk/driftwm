@@ -85,7 +85,7 @@ impl SeatHandler for DriftWm {
         {
             self.cursor.cursor_status = CursorImageStatus::Named(CursorIcon::Wait);
         } else {
-            self.cursor.cursor_status = image;
+            self.show_client_image(image);
         }
         // A wp_cursor_shape change (set_shape) commits no buffer, so nothing
         // else marks the scene dirty; without this the new cursor isn't
@@ -244,7 +244,7 @@ impl TabletSeatHandler for DriftWm {
         if self.session_lock.is_locked() {
             return;
         }
-        self.cursor.cursor_status = image;
+        self.show_client_image(image);
     }
 }
 

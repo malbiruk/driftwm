@@ -270,7 +270,7 @@ impl Scene {
 
     /// Moves the mouse to canvas `at`, and gives it a green image there, of the
     /// size of [`ICON`].
-    pub(super) fn pointer_image(&mut self, at: (f64, f64)) {
+    pub(super) fn pointer_image(&mut self, at: (f64, f64)) -> WlSurface {
         pointer_to(&mut self.f, &FakeDevice::mouse(), Point::from(at));
         self.f.roundtrip(self.client);
         let client = self.f.client(self.client);
@@ -280,6 +280,7 @@ impl Scene {
             .state
             .paint_surface(&image, (ICON.2 as u16, ICON.3 as u16));
         self.f.double_roundtrip(self.client);
+        image
     }
 
     /// Presses the mouse at canvas `at`, drags a green icon out of `from` and
@@ -1548,6 +1549,44 @@ fn the_pointer_image_of_a_client_that_hides_something_is_in_no_picture() {
     }
 }
 
+/// While a button is held, a client's pointer image outlives the window it was
+/// set for.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_client_sets_another() {
+    let _gl = gl::lock();
+    for capture in [true, false] {
+        let Some(mut s) = Scene::new("capture rule, held button", &toml(capture, ""), 1.0) else {
+            return;
+        };
+        let is_shown = |s: &mut Scene, (x, y): (i32, i32)| {
+            let (screen, pictures) = s.pictures_of_output();
+            let in_sight = |p: &Picture| p.part((x, y, ICON.2, ICON.3)).into_iter().all(is_green);
+            assert!(in_sight(&screen), "the screen shows it at {x}, {y}");
+            pictures.iter().any(in_sight)
+        };
+        s.glass("plain", (20, 200), (100, 80));
+        let secret = s.window("secret-app", (200, 120), (160, 100));
+        s.press((250.0, 170.0));
+        let image = s.pointer_image((250.0, 170.0));
+        s.close(&secret);
+        s.tick(super::MAX_TICKS);
+        assert_eq!(is_shown(&mut s, (250, 170)), capture, "still held");
+
+        let mouse = FakeDevice::mouse();
+        release(&mut s.f, &mouse, BTN_LEFT);
+        pointer_to(&mut s.f, &mouse, Point::from((30.0, 210.0)));
+        s.f.double_roundtrip(s.client);
+        // The same surface, as a client can use one for all its images.
+        s.f.client(s.client).set_pointer_image(Some(&image));
+        s.f.double_roundtrip(s.client);
+        assert!(
+            is_shown(&mut s, (30, 210)),
+            "another image, with nothing hidden"
+        );
+    }
+}
+
 /// The X bridge puts a popup on the window that the pointer entered last,
 /// which can be another app's. A client that speaks Wayland names its own.
 #[test]
@@ -1615,6 +1654,81 @@ fn an_x_window_that_no_rule_can_name_is_hidden_beside_a_hidden_one() {
         assert_eq!(fading, 1, "test setup bug: it closes without a fade");
     }
     assert_hidden_on_output(&mut scenes);
+}
+
+/// What the X bridge opens where nobody looks isn't drawn before the hidden
+/// window closes.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn what_an_x_app_opens_unseen_stays_hidden_when_the_hidden_window_closes() {
+    let _gl = gl::lock();
+    for popup in [true, false] {
+        let Some(mut scenes) = open_and_hidden("capture rule, unseen", "", 1.0, |s| {
+            s.x_bridge();
+            let secret = s.window("secret-app", (400, 200), (160, 100));
+            let plain = s.glass("plain", (200, 120), (160, 100));
+            if popup {
+                s.popup_by(&plain, false, (60, 40));
+            } else {
+                s.window("", (220, 130), (40, 30));
+            }
+            s.close(&secret);
+            s.tick(super::MAX_TICKS);
+        }) else {
+            return;
+        };
+        assert_hidden_everywhere(&mut scenes, &[]);
+    }
+}
+
+/// An X11 app can name its window after the first picture. From then on the
+/// rules for that name count.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_x_window_that_gets_its_name_late_is_hidden_only_if_a_rule_hides_that_name() {
+    let _gl = gl::lock();
+    for (name, hidden) in [("plain", false), ("secret-late", true)] {
+        let Some(mut s) = Scene::new("capture rule, late name", &toml(false, ""), 1.0) else {
+            return;
+        };
+        s.x_bridge();
+        s.window("secret-app", (400, 200), (160, 100));
+        let late = s.window("", (200, 120), (100, 80));
+        let is_shown = |s: &mut Scene| {
+            let (_, pictures) = s.pictures_of_output();
+            pictures.iter().any(|p| p.green() > 0)
+        };
+        assert!(!is_shown(&mut s), "without a name");
+        let window = s.f.client(s.client).window(&late);
+        window.xdg_toplevel.set_app_id(name.to_owned());
+        s.f.double_roundtrip(s.client);
+        assert_eq!(is_shown(&mut s), !hidden, "{name}");
+    }
+}
+
+/// The popup of an input method goes from app to app, so an X11 window beside a
+/// hidden one must not hide it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_popup_of_an_input_method_is_in_the_picture_beside_a_hidden_x_window() {
+    let _gl = gl::lock();
+    let Some(mut s) = Scene::new("capture rule, input method", &toml(false, ""), 1.0) else {
+        return;
+    };
+    s.x_bridge();
+    s.window("secret-app", (400, 200), (160, 100));
+    s.glass("plain", (200, 120), (160, 100));
+    let input_method = s.f.add_client();
+    s.f.client(input_method).state.paint = GREEN;
+    s.f.client(input_method).input_method_popup((40, 30));
+    s.f.double_roundtrip(input_method);
+    let popup = (200, 120, 40, 30);
+    let (screen, pictures) = s.pictures_of_output();
+    assert!(screen.part(popup).into_iter().all(is_green), "it is open");
+    for picture in pictures {
+        let shown = picture.part(popup).into_iter().all(is_green);
+        assert!(shown, "{}", picture.way);
+    }
 }
 
 /// `driftwm msg --json state` says of what the rule holds for that it is

@@ -539,10 +539,6 @@ impl World {
             }
             (_, None) => unreachable!("the first thing that happens is a window"),
         };
-        if !self.hides() {
-            // Captures show the image of a client that hides nothing.
-            self.s.f.state().cursor.cursor_status = CursorImageStatus::default_named();
-        }
         let ticks = self.random.below(4);
         for _ in 0..ticks {
             let state = self.s.f.state();

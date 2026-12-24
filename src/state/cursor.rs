@@ -26,6 +26,10 @@ pub struct CursorFrames {
 /// Cursor-related state: current image, grab ownership, animation cache.
 pub struct CursorState {
     pub cursor_status: CursorImageStatus,
+    /// The client had something hidden from captures when it set the image. While a
+    /// button is held, the image can outlive that window. No mark on the surface,
+    /// as a client can use one for all its images.
+    pub image_hidden: bool,
     /// True while a compositor grab (pan/resize) owns the cursor icon.
     pub grab_cursor: bool,
     /// True while the pointer is over an SSD decoration area.
@@ -45,6 +49,7 @@ impl CursorState {
     pub fn new() -> Self {
         Self {
             cursor_status: CursorImageStatus::default_named(),
+            image_hidden: false,
             grab_cursor: false,
             decoration_cursor: false,
             hidden_by_touch: false,

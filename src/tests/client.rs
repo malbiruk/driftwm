@@ -121,6 +121,9 @@ use wayland_protocols_misc::server_decoration::client::org_kde_kwin_server_decor
 use wayland_protocols_misc::server_decoration::client::org_kde_kwin_server_decoration_manager::{
     self, OrgKdeKwinServerDecorationManager,
 };
+use wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_manager_v2::ZwpInputMethodManagerV2;
+use wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_v2::ZwpInputMethodV2;
+use wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{self, ZwlrLayerShellV1};
@@ -187,6 +190,7 @@ pub struct State {
     pub linux_dmabuf: Option<ZwpLinuxDmabufV1>,
     pub idle_notifier: Option<ExtIdleNotifierV1>,
     pub virtual_keyboard_manager: Option<ZwpVirtualKeyboardManagerV1>,
+    pub input_method_manager: Option<ZwpInputMethodManagerV2>,
     pub tablet_manager: Option<ZwpTabletManagerV2>,
     pub data_device_manager: Option<WlDataDeviceManager>,
     /// Created by [`Client::get_data_device`], not at bind time.
@@ -765,6 +769,7 @@ impl Client {
             linux_dmabuf: None,
             idle_notifier: None,
             virtual_keyboard_manager: None,
+            input_method_manager: None,
             tablet_manager: None,
             data_device_manager: None,
             data_device: None,
@@ -1253,6 +1258,19 @@ impl Client {
         let keyboard = manager.create_virtual_keyboard(seat, &self.qh, ());
         self.connection.flush().unwrap();
         keyboard
+    }
+
+    /// Makes this client the input method, with a popup of `size` at the window
+    /// that has the keyboard.
+    pub fn input_method_popup(&mut self, size: (u16, u16)) -> WlSurface {
+        let surface = self.create_icon_surface();
+        let manager = self.state.input_method_manager.as_ref().unwrap();
+        let seat = self.state.seat.as_ref().unwrap();
+        let input_method = manager.get_input_method(seat, &self.qh, ());
+        input_method.get_input_popup_surface(&surface, &self.qh, ());
+        self.state.paint_surface(&surface, size);
+        self.connection.flush().unwrap();
+        surface
     }
 
     /// `zwp_tablet_manager_v2.get_tablet_seat` on this client's seat, from
@@ -2444,6 +2462,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == ZwpVirtualKeyboardManagerV1::interface().name {
                     let version = min(version, ZwpVirtualKeyboardManagerV1::interface().version);
                     state.virtual_keyboard_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZwpInputMethodManagerV2::interface().name {
+                    let version = min(version, ZwpInputMethodManagerV2::interface().version);
+                    state.input_method_manager = Some(registry.bind(name, version, qh, ()));
                 } else if interface == WlDataDeviceManager::interface().name {
                     let version = min(version, WlDataDeviceManager::interface().version);
                     state.data_device_manager = Some(registry.bind(name, version, qh, ()));
@@ -3535,6 +3556,10 @@ impl Dispatch<XdgActivationTokenV1, ()> for State {
         }
     }
 }
+
+wayland_client::delegate_noop!(State: ZwpInputMethodManagerV2);
+wayland_client::delegate_noop!(State: ignore ZwpInputMethodV2);
+wayland_client::delegate_noop!(State: ignore ZwpInputPopupSurfaceV2);
 
 impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for State {
     fn event(
