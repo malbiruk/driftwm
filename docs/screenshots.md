@@ -90,7 +90,8 @@ In each `[[window_rules]]` entry:
 - `driftwm msg state` shows `no-capture` at every hidden window and panel.
 - Menus and popups of a hidden window are left out, and so is what is dragged out of it.
 - The pointer image that an app draws itself is left out while the app has something hidden open,
-  and then until the pointer goes to another window.
+  and then until the app sets another. While a button is held or a pen is used, it stays left out
+  until the pointer goes to another window.
 - All X11 apps count as one app. Beside a hidden X11 window, the menus, the pointer images and the
   windows without an `app_id` of every X11 app are hidden too. Such menus and windows stay hidden
   when the hidden window closes. While that window isn't open, the tray menu of its app is in the

@@ -1652,6 +1652,28 @@ fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_pointer_enters_
     }
 }
 
+/// With no button held the pointer isn't on the window that closed, so the next
+/// image is for one that shows.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_next_pointer_image_shows_after_the_hidden_window_closed() {
+    let _gl = gl::lock();
+    for capture in [true, false] {
+        let Some(mut s) = Scene::new("capture rule, next image", &toml(capture, ""), 1.0) else {
+            return;
+        };
+        s.glass("plain", (20, 200), (100, 80));
+        let secret = s.window("secret-app", (200, 120), (160, 100));
+        let image = s.pointer_image((30.0, 210.0));
+        s.close(&secret);
+        s.tick(super::MAX_TICKS);
+        assert_eq!(s.image_is_shown((30, 210)), capture, "set before");
+        s.f.client(s.client).set_pointer_image(Some(&image));
+        s.f.double_roundtrip(s.client);
+        assert!(s.image_is_shown((30, 210)), "set after, capture {capture}");
+    }
+}
+
 /// A resting pen stays with the client of a closed window, while the pointer it
 /// takes along is on the next window already.
 #[test]

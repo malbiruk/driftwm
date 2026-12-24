@@ -108,6 +108,9 @@ impl DriftWm {
     /// Shows the image that a client has set for the pointer or a pen.
     pub(crate) fn show_client_image(&mut self, image: CursorImageStatus) {
         if let CursorImageStatus::Surface(surface) = &image {
+            // Only a grab or a pen can still be on a window that closed.
+            self.cursor.image_hidden &=
+                self.pointer_pen_tool().is_some() || self.seat.get_pointer().unwrap().is_grabbed();
             self.cursor.image_hidden = self.pointer_image_hidden(surface).yes();
         }
         self.cursor.cursor_status = image;
