@@ -58,8 +58,12 @@ jobs:
           git clone ssh://aur@aur.archlinux.org/driftwm.git driftwm
           cd driftwm
 
+          curl -fsSL --retry 3 -o /tmp/release.tar.gz "https://github.com/malbiruk/driftwm/archive/refs/tags/v$VERSION.tar.gz"
+          SUM=$(sha256sum /tmp/release.tar.gz | cut -d' ' -f1)
+
           sed -i -E "s|^pkgver=.*|pkgver=$VERSION|" PKGBUILD
           sed -i -E "s|^pkgrel=.*|pkgrel=1|" PKGBUILD
+          sed -i -E "s|^sha256sums=.*|sha256sums=('$SUM')|" PKGBUILD
 
           runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
 
