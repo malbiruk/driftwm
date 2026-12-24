@@ -70,9 +70,9 @@ Actions for the corners of the screen, in a table of its own: `[outputs.hot_corn
 <!-- /settings -->
 
 `wlr-randr` and `wdisplays` can change mode, scale, position and rotation too, until the config is
-saved or driftwm quits. When it is saved, the monitors with `position = "auto"` close up and keep
-their order. The tools can also turn a monitor off. On a monitor with no `scale` in the config, the
-scale follows a new mode unless one of these tools set it.
+saved or driftwm quits. When it is saved, the monitors with `position = "auto"` close up. The tools
+can also turn a monitor off. On a monitor with no `scale` in the config, the scale follows a new
+mode unless one of these tools set it.
 
 ## Hot corners
 

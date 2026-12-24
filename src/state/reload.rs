@@ -376,8 +376,8 @@ impl DriftWm {
         use smithay::utils::Transform;
 
         let mut outputs: Vec<smithay::output::Output> = self.space.outputs().cloned().collect();
-        // The automatic positions go around the fixed ones, in the order they
-        // stand in: one that was away is the last that connected.
+        // Fixed ones first, as the automatic ones go around them. Those from
+        // left to right, as one that was away is the last that connected.
         outputs.sort_by_key(|o| (self.fixed_position(o).is_none(), layout_rect(o).loc.x));
         // A head that is off comes back on as the reload left it. Last, so the
         // others keep their auto positions.
