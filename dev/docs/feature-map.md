@@ -1213,7 +1213,7 @@ keys leftmeta m; $R record stop
 ```
 
 - **Proof:** the video shows the window grow, and it covers the whole width of the screen while it is maximized.
-- **Checked by:** `capture_pixels.rs`, `test_recording.py` for the last frame of a change, `test_app_obs.py`, `test_hw_share.py`. A browser call, and one shared window through the portal: nothing.
+- **Checked by:** `capture_pixels.rs`, `test_recording.py` for the last frame of a change and none after it, `test_app_obs.py`, `test_hw_share.py`. A browser call, and one shared window through the portal: nothing.
 
 ### X11 apps
 

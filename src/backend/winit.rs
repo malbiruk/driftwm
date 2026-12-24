@@ -1,7 +1,7 @@
 use smithay::{
     backend::{
         egl::{EGLDevice, ffi},
-        renderer::{ImportDma, damage::OutputDamageTracker, gles::GlesRenderer},
+        renderer::{Frame, ImportDma, Renderer, damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -199,6 +199,14 @@ pub fn init_winit(
                     output.current_scale().fractional_scale(),
                     1.0,
                 );
+                // A capture leaves its own target current, and the window's age then reads as
+                // 0: every picture of a recording would redraw all and so bring the next.
+                let size = backend.window_size();
+                if let Ok((renderer, mut framebuffer)) = backend.bind()
+                    && let Ok(frame) = renderer.render(&mut framebuffer, size, Transform::Normal)
+                {
+                    let _ = frame.finish();
+                }
                 let mut age = backend.buffer_age().unwrap_or(0);
                 if data.render.cached_bg.values().any(|b| b.is_tile())
                     && (camera_moved || zoom_changed)

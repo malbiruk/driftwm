@@ -41,7 +41,9 @@ def last_picture(rig, maximize, display=""):
     if rig.grab("maximized").data == before:
         pytest.fail("setup: the screen did not change")
     rig.sh(f"touch {GO}")
-    recorder_says(rig, "pictures")
+    count = recorder_says(rig, "pictures")
+    assert count == "pictures 2", (f"{count}: with 1 the last change never came, with more than 2 "
+                                   "there were pictures of a screen that held still")
     return (read_ppm(rig.sh_bytes(f"cat {LAST}")),
             read_ppm(rig.sh_bytes(f"{display} grim -t ppm -")))
 
@@ -66,11 +68,7 @@ def test_the_last_picture_of_a_recording_shows_the_window_maximized(rig):
         rig.wait_for(lambda: rig.window(window["id"])["mode"] == "Fit", "the window maximized",
                      error=WaitTimeout)
 
-    pictures = last_picture(rig, maximize)
-    count = recorder_says(rig, "pictures")
-    assert count == "pictures 2", (f"{count}: with 1 the last change never came, with more than 2 "
-                                   "the screen kept changing and the test proved nothing")
-    assert_shows_the_window_at_the_edges(*pictures)
+    assert_shows_the_window_at_the_edges(*last_picture(rig, maximize))
 
 
 @pytest.mark.vm_only("the nested script is the guest's copy of dev/scripts")
