@@ -34,7 +34,7 @@ The [patterns](window-rules.md#patterns) are the ones of window rules.
 
 ## Look
 
-<!-- settings: layer_rules.opacity, layer_rules.blur, layer_rules.border_width, layer_rules.border_color, layer_rules.corner_radius, layer_rules.shadow -->
+<!-- settings: layer_rules.opacity, layer_rules.blur, layer_rules.border_width, layer_rules.border_color, layer_rules.corner_radius, layer_rules.shadow, layer_rules.capture -->
 
 In each `[[layer_rules]]` entry:
 
@@ -61,6 +61,10 @@ In pixels (default: 0).
 ### `shadow`
 
 `true` or `false` (default: false).
+
+### `capture`
+
+`true` or `false`, without effect.
 
 <!-- /settings -->
 
@@ -131,8 +135,8 @@ On the canvas there is only one layer, and the surface that opened first is on t
 ## Several rules for one panel
 
 Every rule that matches counts, from top to bottom. A later rule wins for `opacity`, `blur`,
-`border_width`, `border_color`, `corner_radius`, `shadow` and `layer_order`. `false` undoes an
-earlier `true`.
+`border_width`, `border_color`, `corner_radius`, `shadow`, `capture` and `layer_order`. `false`
+undoes an earlier `true`.
 
 ## When a rule counts
 

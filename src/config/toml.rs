@@ -448,6 +448,7 @@ pub(super) struct WindowRuleFile {
     pub border_color_focused: Option<String>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
+    pub capture: Option<bool>,
     /// Output name (e.g. `"DP-1"`) this window should fullscreen onto, overriding
     /// the client-requested output.
     pub output: Option<String>,
@@ -472,6 +473,7 @@ pub(super) struct LayerRuleFile {
     pub border_color: Option<String>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
+    pub capture: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Default)]

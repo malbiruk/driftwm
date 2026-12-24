@@ -56,3 +56,15 @@ Default: `0`
 Frames per second for screen sharing and recording. 0 is no limit, and 30 or 60 save work during a game. Screenshots have no limit.
 
 <!-- /settings -->
+
+## The rule for a window
+
+<!-- settings: window_rules.capture -->
+
+In each `[[window_rules]]` entry:
+
+### `capture`
+
+`true` or `false`, without effect.
+
+<!-- /settings -->

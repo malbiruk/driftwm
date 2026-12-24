@@ -954,6 +954,7 @@
 # #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus
 # #   corner_radius         — in pixels. Not with the decoration "none"
 # #   shadow                — `true` or `false`. Not with the decoration "none"
+# #   capture               — `true` or `false`, without effect
 # #   confine_pointer       — keeps the pointer of a mouse or trackpad inside the window while it has the focus,
 # #                           from the moment the pointer is in it
 # #                             true — also when the window is not fullscreen
@@ -1026,6 +1027,7 @@
 # #   border_color  — "#rrggbb" or "#rrggbbaa" (default: `border_color` of `[decorations]`)
 # #   corner_radius — in pixels (default: 0)
 # #   shadow        — `true` or `false` (default: false)
+# #   capture       — `true` or `false`, without effect
 # #
 # # Example: a panel with round corners
 # # [[layer_rules]]

@@ -33,6 +33,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         border_color_focused: None,
         corner_radius: None,
         shadow: None,
+        capture: None,
         output: None,
     }
 }
@@ -751,6 +752,23 @@ fn a_number_for_confine_pointer_stops_the_file_from_loading() {
     assert!(Config::from_toml_collect(toml).is_err());
 }
 
+// ── capture ───────────────────────────────────────────────────────────────────
+
+/// The rule keeps something private, so a value that is neither yes nor no must
+/// not load as a rule that hides nothing.
+#[test]
+fn a_text_or_a_number_for_capture_stops_the_file_from_loading() {
+    for entry in ["[[window_rules]]\napp_id", "[[layer_rules]]\nnamespace"] {
+        for value in ["\"false\"", "0"] {
+            let toml = format!("{entry} = \"app\"\ncapture = {value}\n");
+            assert!(Config::from_toml_collect(&toml).is_err(), "{toml}");
+        }
+        let toml = format!("{entry} = \"app\"\ncapture = false\n");
+        let (_, warnings) = Config::from_toml_collect(&toml).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+}
+
 // ── scroll_factor ─────────────────────────────────────────────────────────────
 
 /// Not multiplied: the last one counts, also after a rule for every app.
@@ -1188,6 +1206,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
         border_color = "red"
         border_color_focused = "#12"
         shadow = false
+        capture = false
         layer_order = 5
 
         [[window_rules]]
@@ -1228,6 +1247,7 @@ fn a_rule_full_of_mistakes_loads_and_names_each_one() {
             border_width: Some(0),
             corner_radius: Some(0),
             shadow: Some(false),
+            capture: Some(false),
             ..bare_rule(Some("app"), None)
         }
     );

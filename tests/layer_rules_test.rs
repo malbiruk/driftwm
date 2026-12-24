@@ -20,6 +20,7 @@ fn a_layer_rule_with_every_key_loads_each_one() {
         border_color = "#11223344"
         corner_radius = 8
         shadow = false
+        capture = false
         "##,
     );
     let [rule] = &config.layer_rules[..] else {
@@ -37,6 +38,7 @@ fn a_layer_rule_with_every_key_loads_each_one() {
             border_color: Some([0x11, 0x22, 0x33, 0x44]),
             corner_radius: Some(8),
             shadow: Some(false),
+            capture: Some(false),
         }
     );
 }

@@ -95,6 +95,7 @@ fn window_rules() -> Table<AppliedWindowRule> {
         row!(border_color_focused, "\"#112233\"", "\"#445566\""),
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
+        row!(capture, "true", "false"),
         row!(confine_pointer, "true", "\"fullscreen\""),
         row!(scroll_factor, "0.5", "2.0"),
         row!(suspend_on_close, "true", "false"),
@@ -136,6 +137,7 @@ fn layer_rules() -> Table<AppliedLayerRule> {
         row!(border_color, "\"#112233\"", "\"#445566\""),
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
+        row!(capture, "true", "false"),
     ];
     Table {
         page: "docs/layer-rules.md",

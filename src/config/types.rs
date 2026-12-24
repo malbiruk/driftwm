@@ -1161,6 +1161,9 @@ pub struct WindowRule {
     /// Per-window shadow toggle. Ignored for `decoration = "none"`. `None`
     /// means inherit `[decorations] shadow`.
     pub shadow: Option<bool>,
+    /// `Some(false)` keeps the window out of every picture the compositor hands
+    /// out.
+    pub capture: Option<bool>,
     /// Output name (e.g. `"DP-1"`) this window should fullscreen onto. Overrides
     /// the client-requested output; `None` defers to the client's request, then
     /// the active output.
@@ -1214,6 +1217,7 @@ pub struct AppliedWindowRule {
     pub border_color_focused: Option<[u8; 4]>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
+    pub capture: Option<bool>,
     pub output: Option<String>,
     /// Runtime only: set while `toggle-decoration` has the window away from the
     /// mode it opened with.
@@ -1260,6 +1264,7 @@ impl AppliedWindowRule {
             border_color_focused,
             corner_radius,
             shadow,
+            capture,
             output,
         } = rule;
         if let Some(w) = widget {
@@ -1331,6 +1336,9 @@ impl AppliedWindowRule {
         if let Some(sh) = shadow {
             self.shadow = Some(*sh);
         }
+        if let Some(c) = capture {
+            self.capture = Some(*c);
+        }
         if output.is_some() {
             self.output = output.clone();
         }
@@ -1388,6 +1396,7 @@ pub struct AppliedLayerRule {
     pub border_color: Option<[u8; 4]>,
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
+    pub capture: Option<bool>,
 }
 
 impl AppliedLayerRule {
@@ -1401,6 +1410,7 @@ impl AppliedLayerRule {
             border_color: later.border_color.or(self.border_color),
             corner_radius: later.corner_radius.or(self.corner_radius),
             shadow: later.shadow.or(self.shadow),
+            capture: later.capture.or(self.capture),
         };
     }
 }

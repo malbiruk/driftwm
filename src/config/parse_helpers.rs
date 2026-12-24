@@ -521,6 +521,7 @@ pub(super) fn parse_window_rule(
         border_color_focused,
         corner_radius,
         shadow,
+        capture,
         output,
         layer_order,
     } = rule;
@@ -670,6 +671,7 @@ pub(super) fn parse_window_rule(
         border_color_focused,
         corner_radius,
         shadow,
+        capture,
         output,
     })
 }
@@ -685,6 +687,7 @@ pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> La
         border_color,
         corner_radius,
         shadow,
+        capture,
     } = rule;
     LayerRule {
         namespace: parse_pattern(namespace, errors),
@@ -700,6 +703,7 @@ pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> La
             corner_radius: corner_radius
                 .map(|cr| clamp_warn(cr, 0, i32::MAX, "layer rule corner_radius", errors)),
             shadow,
+            capture,
         },
     }
 }
