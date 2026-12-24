@@ -63,6 +63,12 @@ which.
 It is somewhere else on the canvas. `Mod+W` shows all windows, and `Alt+Tab` goes through them.
 Windows can't be minimized.
 
+### A window doesn't react to the mouse
+
+It may let clicks through to what is behind it. `driftwm msg --json state` then has
+`"click_through":true` for it, and `driftwm msg click-through off --id 5` with its `id` ends that. See
+[Letting clicks through](windows.md#letting-clicks-through).
+
 ### An app doesn't come back after a restart
 
 It has no `.desktop` file that fits, see

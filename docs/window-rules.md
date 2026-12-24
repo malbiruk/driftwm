@@ -124,8 +124,8 @@ These are read again each time, so a change counts at once:
 - `restore_windows`, when the session is saved and when it is restored. A saved window has no
   title, so only `app_id` counts then.
 
-Two commands change an open window until it closes, and saving the config doesn't undo them:
-`driftwm msg opacity` and the action `toggle-decoration`.
+Three commands change an open window until it closes, and saving the config doesn't undo them:
+`driftwm msg opacity` and the actions `toggle-decoration` and `toggle-click-through`.
 
 A window that takes the place of a [stand-in](suspend.md), the box of a suspended window,
 keeps that place. `position`, `size`, `pinned_to_screen` and `fullscreen` don't count for it,

@@ -552,6 +552,20 @@ keys leftmeta t; cam 900 0; state '.pinned[] | [.app_id, .position]'; keys leftm
 - **Proof:** the pin stays at 0, 0 from the middle of the screen. Unpinned, the window is at x 900.
 - **Checked by:** `pin_ipc.rs`, `pinned_edge.rs`, `pinned_phantom.rs`, `test_window_rules.py`, `test_chrome.py`.
 
+### Let clicks through a window
+
+`toggle-click-through`, without a default key, and `driftwm msg click-through`
+([Letting clicks through](../../docs/windows.md#letting-clicks-through)).
+
+```sh
+printf '[keybindings]\n"mod+c" = "toggle-click-through"\n' | fresh; win a; win b; $R msg move --id 0 0 0; $R msg move --id 1 0 0; cam 0 0
+$R msg pin on --id 1; $R msg click-through on --id 1; inp goto-window 0 , click left; wins
+state '.pinned[] | .click_through'; keys leftmeta c; state '.pinned[] | .click_through'
+```
+
+- **Proof:** `a` has the focus after the click, though `b` is drawn over it. Then `true`, and `false` after the key.
+- **Checked by:** `click_through.rs`, `state_events.rs`.
+
 ### Close a window, and where the focus goes
 
 `Mod+Q`. The view goes to the parent or a neighbor, unless `auto_navigate_on_close` is off
@@ -1210,7 +1224,7 @@ s.sendall(sys.stdin.buffer.read()); print(s.recv(12))"'
 
 ### Control windows from a script
 
-`move`, `resize`, `opacity`, `pin`, `focus`, `close`, `camera`, `zoom` and `action` ([CLI](../../docs/cli.md)).
+`move`, `resize`, `opacity`, `pin`, `click-through`, `focus`, `close`, `camera`, `zoom` and `action` ([CLI](../../docs/cli.md)).
 
 ```sh
 fresh </dev/null; win a; cam 0 0; $R msg move --id 0 300 200; $R msg resize --id 0 800 600; sleep 1; wins
@@ -1218,7 +1232,7 @@ $R msg pin on --id 0; $R msg resize --id 0 600 400; sleep 1; state '.pinned[] | 
 ```
 
 - **Proof:** at 300, 200 give or take 1, 800x600. `true`, `600 400`, pinned at 200, 300 with 600x400 because the top left corner stays, `false`, and the last command fails with exit 1 and `no window matching`.
-- **Checked by:** `resize_ipc.rs`, `pin_ipc.rs`, `pinned_edge.rs`, `ipc_focus.rs`, `ipc_bounds.rs`, `camera_zoom_ipc.rs`, `ipc_placed_only.rs`, `ipc/client.rs`.
+- **Checked by:** `resize_ipc.rs`, `pin_ipc.rs`, `pinned_edge.rs`, `click_through.rs`, `ipc_focus.rs`, `ipc_bounds.rs`, `camera_zoom_ipc.rs`, `ipc_placed_only.rs`, `ipc/client.rs`.
 - **Traps:** a terminal takes whole letters, so its middle can be off by half a letter.
 
 ## Installation and extras

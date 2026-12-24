@@ -30,10 +30,10 @@ no window matches. The message goes to stderr, and with `--json` it is
 `{"Err": "..."}` on stdout. Only errors from before a reply, such as no socket, still go to
 stderr.
 
-A window that isn't on the screen yet can't be used: `focus`, `suspend`, `pin on` and `move`
-fail, and so do `resize` when it reads and `opacity` when it writes. `state` lists a window as
-soon as it is on the screen. So a script that starts an app tries again until the window is in
-the list.
+A window that isn't on the screen yet can't be used: `focus`, `suspend`, `pin on`,
+`click-through on` and `move` fail, and so do `resize` when it reads and `opacity` when it writes.
+`state` lists a window as soon as it is on the screen. So a script that starts an app tries again
+until the window is in the list.
 
 ## Choosing the window
 
@@ -42,14 +42,14 @@ also take a part of the `app_id`, in upper or lower case. That skips widgets and
 window to a [stand-in](suspend.md). With several matches it takes the lowest one in the
 stacking order, so use the `id` to be sure.
 
-- `move`, `resize`, `opacity` and `pin` take only `--id`.
+- `move`, `resize`, `opacity`, `pin` and `click-through` take only `--id`.
 - Without a choice, a command is for the focused window.
 - `relaunch-command` without a choice is for the window it runs in, see
   [Relaunch commands](suspend.md#relaunch-commands).
 
 ## Reading and writing
 
-`camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `bookmark` and
+`camera`, `zoom`, `focus`, `move`, `resize`, `opacity`, `pin`, `click-through`, `bookmark` and
 `relaunch-command` read without a value and write with one. So `driftwm msg move --id 5` prints
 the place of a window, and `driftwm msg move --id 5 100 200` changes it.
 
@@ -91,7 +91,7 @@ neither.
 | Window | What happens |
 | --- | --- |
 | Pinned | `move` only reads. `pin off` puts it back on the canvas where it is on the screen |
-| Fullscreen | `move`, `resize` and `pin` only read, and the pin is `false`. The action `toggle-pin-to-screen` ends fullscreen first |
+| Fullscreen | `move`, `resize` and `pin` only read, and the pin is `false`. The action `toggle-pin-to-screen` ends fullscreen first. `click-through on` fails |
 | Widget with `true` | `move` works, also past the border of the canvas. `resize` and `suspend` fail, `resize` also when it is pinned |
 | Widget with `"movable"` | `move` and `resize` work. `suspend` fails |
 | Dialog, or a window with a dialog that blocks it | `suspend` fails |
@@ -112,7 +112,7 @@ own.
 
 - `focus`, `move`, `resize`, `relaunch-command` and `screenshot window` work as for a window.
 - `close` removes it.
-- `pin`, `opacity` and `suspend` fail.
+- `pin`, `click-through`, `opacity` and `suspend` fail.
 - `relaunch` starts its app again. Its `app_id` finds only stand-ins.
 - `suspend` turns a window into a stand-in. The window doesn't need the focus. One that driftwm
   can't start again is closed.
