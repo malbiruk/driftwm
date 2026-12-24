@@ -22,14 +22,14 @@ use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_output;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use super::blur_pixels::{install_with_blur, uninstall_with_blur};
 use super::capture_client::{CaptureBuffer, Globals};
 use super::capture_pixels::{
-    delivered, ext_frame, rgb_pixels, session_buffer, settle_fonts, wlr_copy, wlr_params,
+    crop, delivered, ext_frame, rgb_pixels, session_buffer, settle_fonts, wlr_copy, wlr_params,
 };
-use super::client::{ClientId, PopupProps};
+use super::client::{ClientId, LayerConfigureProps, PopupProps};
 use super::{Fixture, gl, window_by_app_id};
 use crate::ipc::protocol::{ScreenshotTarget, WindowSelector};
 use crate::render::OutputRenderElements;
@@ -41,8 +41,11 @@ const REGION: (i32, i32, i32, i32) = (150, 90, 200, 150);
 /// What the hidden client paints, as a single-pixel buffer and in shm.
 const GREEN: [u32; 4] = [0, u32::MAX, 0, u32::MAX];
 const GREEN_BGRA: [u8; 4] = [0, 255, 0, 255];
+/// What a `glass*` window paints: see-through, and no colour of its own.
+const GLASS_BGRA: [u8; 4] = [0, 0, 0, 90];
 
 /// `secret*` is hidden unless `capture`, with driftwm's own green chrome.
+/// `glass*` blurs what is behind it.
 fn toml(capture: bool, more: &str) -> String {
     format!(
         "[backend]\n\
@@ -55,6 +58,15 @@ fn toml(capture: bool, more: &str) -> String {
          border_color_focused = \"#00ff00\"\n\
          corner_radius = 0\n\
          shadow = false\n\
+         \n\
+         [effects]\n\
+         blur_radius = 3\n\
+         blur_strength = 1.0\n\
+         animate_blur_fps = 0\n\
+         \n\
+         [[window_rules]]\n\
+         app_id = \"glass*\"\n\
+         blur = true\n\
          \n\
          [[window_rules]]\n\
          app_id = \"secret*\"\n\
@@ -91,6 +103,10 @@ impl Picture {
 
     fn green(&self) -> usize {
         self.px.iter().filter(|p| is_green(**p)).count()
+    }
+
+    fn part(&self, rect: (i32, i32, i32, i32)) -> Vec<[u8; 3]> {
+        crop(&self.px, self.width, rect)
     }
 
     fn bounds(&self, is: impl Fn([u8; 3]) -> bool) -> Option<Bounds> {
@@ -184,6 +200,22 @@ impl Scene {
         let surface = super::map_window_shm(&mut self.f, self.client, app_id, size, texels, &green);
         self.place(app_id, at);
         surface
+    }
+
+    /// Opens a window of frosted glass at canvas `at`, over what is there.
+    fn glass(&mut self, app_id: &str, at: (i32, i32), size: (u16, u16)) {
+        let texels = (i32::from(size.0), i32::from(size.1));
+        let pixels = GLASS_BGRA.repeat((texels.0 * texels.1) as usize);
+        super::map_window_shm(&mut self.f, self.client, app_id, size, texels, &pixels);
+        self.place(app_id, at);
+    }
+
+    /// `frames` on the screen, with nothing captured.
+    fn idle(&mut self, frames: usize) {
+        for _ in 0..frames {
+            let elements = self.compose();
+            self.screen(&elements);
+        }
     }
 
     fn place(&mut self, app_id: &str, at: (i32, i32)) {
@@ -286,6 +318,16 @@ impl Scene {
     /// One frame on the screen, and the same frame through every way out. Of
     /// the windows `apps`, each is captured by itself as well.
     fn pictures(&mut self, apps: &[&str]) -> (Picture, Vec<Picture>) {
+        self.picture_ways(Some(apps))
+    }
+
+    /// [`Self::pictures`] of the whole output alone, for what `msg screenshot`, a
+    /// picture of the canvas, leaves out anyway: panels and frost.
+    fn pictures_of_output(&mut self) -> (Picture, Vec<Picture>) {
+        self.picture_ways(None)
+    }
+
+    fn picture_ways(&mut self, apps: Option<&[&str]>) -> (Picture, Vec<Picture>) {
         crate::render::refresh_foreign_toplevels(self.f.state());
         self.f.double_roundtrip(self.recorder);
         let name = self.output.name();
@@ -304,7 +346,7 @@ impl Scene {
         // With the pointer, so that a drag's icon is in the picture as well.
         let session = recorder.ext_cursor_capture_session(&self.globals, &name);
         ext.push(("an ext capture of the output", session));
-        for app in apps {
+        for app in apps.unwrap_or_default() {
             let recorder = self.f.client(self.recorder);
             let session = recorder.ext_toplevel_capture_session(&self.globals, app);
             ext.push(("an ext capture of the window", session));
@@ -335,6 +377,10 @@ impl Scene {
             session.destroy();
         }
         self.f.roundtrip(self.recorder);
+        let Some(apps) = apps else {
+            out.retain(|picture| picture.width == OUTPUT.0);
+            return (screen, out);
+        };
 
         out.push(self.screenshot("a screenshot", &ScreenshotTarget::Viewport, 1.0, 4096));
         // A fullscreen window is not on the canvas, and may be the only one.
@@ -815,4 +861,170 @@ fn a_waiting_recorder_sleeps_while_a_hidden_window_repaints() {
     repaint(&mut s, &other, [90, 0, 90, 255], (60, 60));
     pass(&mut s);
     assert!(delivered(&output), "another window's repaint wakes it");
+}
+
+/// A hidden window with glass over it, and glass beside it that its blur
+/// reaches.
+fn window_under_and_beside_glass(s: &mut Scene) {
+    s.window("secret-app", (200, 120), (160, 100));
+    s.glass("glass-over", GLASS_OVER.0, GLASS_OVER.1);
+    s.glass("glass-beside", (90, 100), (100, 90));
+}
+
+const GLASS_OVER: ((i32, i32), (u16, u16)) = ((300, 150), (200, 120));
+const GLASS_OVER_RECT: (i32, i32, i32, i32) = (300, 150, 200, 120);
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn frost_that_took_in_a_hidden_window_is_in_no_picture() {
+    let _gl = gl::lock();
+    // The frost made for the picture's own frame, and one kept from before.
+    for kept in [0, 3] {
+        let Some(mut scenes) = open_and_hidden(
+            "capture rule, frost",
+            "",
+            1.0,
+            window_under_and_beside_glass,
+        ) else {
+            return;
+        };
+        for s in &mut scenes {
+            s.idle(kept);
+        }
+        let pictures = assert_hidden_everywhere(&mut scenes, &[]);
+        assert_eq!(pictures[0].black_box(), Some((195, 90, 364, 224)));
+
+        let hidden = &mut scenes[1];
+        let (screen, _) = hidden.pictures(&[]);
+        let (x0, _, x1, _) = screen.bounds(is_green).unwrap();
+        assert!(x0 < 190 && x1 > 370, "test setup bug: no green frost");
+
+        hidden.place("secret-app", (-160, 0));
+        let (screen, pictures) = hidden.pictures(&[]);
+        assert!(
+            pictures[0].part(GLASS_OVER_RECT) == screen.part(GLASS_OVER_RECT),
+            "with the hidden window gone the frost is in the picture again"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn frost_cut_from_a_backdrop_with_a_hidden_panel_is_in_no_picture() {
+    let _gl = gl::lock();
+    let Some(mut scenes) = open_and_hidden("capture rule, shared frost", "", 1.0, |s| {
+        let left = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Left;
+        let bar = super::map_top_layer(&mut s.f, s.client, "secret-low", (200, 60), Some(left));
+        let layer = s.f.client(s.client).layer(&bar);
+        layer.set_configure_props(LayerConfigureProps {
+            layer: Some(zwlr_layer_shell_v1::Layer::Bottom),
+            ..Default::default()
+        });
+        layer.commit();
+        s.glass("glass-left", (10, 20), (300, 360));
+        s.glass("glass-right", (330, 20), (300, 360));
+        s.idle(2);
+        let shared = &s.f.state().render.shared_blur[&s.output.name()];
+        assert!(
+            shared.textures.is_some() && !shared.stale,
+            "test setup bug: every window renders its own backdrop"
+        );
+    }) else {
+        return;
+    };
+    let (left, right) = ((10, 20, 300, 360), (330, 20, 300, 360));
+    let is_shown = |screen: &Picture, rect| screen.part(rect).into_iter().any(is_green);
+    let [open, hidden] = &mut scenes;
+    let (_, shown) = open.pictures_of_output();
+    let (screen, pictures) = hidden.pictures_of_output();
+    assert!(is_shown(&screen, left), "test setup bug: no green frost");
+    for (open, hidden) in shown.iter().zip(&pictures) {
+        assert!(open.green() > 0, "{}", open.way);
+        assert_eq!(hidden.green(), 0, "{}", hidden.way);
+    }
+
+    // The backdrop keeps its picture while the panel is only moved, so a window
+    // that takes its frost anew still gets the panel's old place.
+    let bar = hidden.f.client(hidden.client).state.layers[0]
+        .surface
+        .clone();
+    let layer = hidden.f.client(hidden.client).layer(&bar);
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right),
+        ..Default::default()
+    });
+    layer.commit();
+    hidden.f.double_roundtrip(hidden.client);
+    hidden.place("glass-left", (12, 20));
+    let left = (12, 20, 300, 360);
+    let (screen, pictures) = hidden.pictures_of_output();
+    assert!(is_shown(&screen, left), "test setup bug: a new backdrop");
+    for picture in &pictures {
+        assert_eq!(picture.green(), 0, "moved: {}", picture.way);
+    }
+
+    hidden.f.client(hidden.client).layer(&bar).attach_null();
+    hidden.f.client(hidden.client).layer(&bar).commit();
+    hidden.f.double_roundtrip(hidden.client);
+    let (screen, pictures) = hidden.pictures_of_output();
+    for rect in [left, right] {
+        assert!(!is_shown(&screen, rect), "test setup bug: the panel stays");
+        assert!(
+            pictures[0].part(rect) == screen.part(rect),
+            "with the hidden panel gone the frost is in the picture again"
+        );
+    }
+}
+
+/// A rule for a panel counts at once, for the frost a window above it keeps as
+/// well.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_reload_that_hides_a_panel_takes_the_kept_frost_over_it_out() {
+    let _gl = gl::lock();
+    let Some(mut s) = Scene::new("capture rule, reload", &toml(true, ""), 1.0) else {
+        return;
+    };
+    super::map_top_layer(&mut s.f, s.client, "secret-note", (80, 60), None);
+    s.glass("glass", (80, -120), (120, 90));
+    s.view((0.0, -200.0), 1.0);
+    let glass = (80, 80, 120, 90);
+    s.idle(3);
+    for capture in [false, true, false] {
+        s.f.state().reload_config_from_contents(&toml(capture, ""));
+        s.f.state().pending_mode_changes.clear();
+        let (screen, pictures) = s.pictures_of_output();
+        assert!(
+            screen.part(glass).into_iter().any(is_green),
+            "test setup bug: no green frost"
+        );
+        for picture in &pictures {
+            if capture {
+                assert!(picture.px == screen.px, "{} shows it again", picture.way);
+            } else {
+                assert_eq!(picture.green(), 0, "{}", picture.way);
+            }
+        }
+    }
+}
+
+/// The blur behind a hidden window has the window's shape.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_hidden_windows_own_frost_is_hidden_with_it() {
+    let _gl = gl::lock();
+    let blurred = "\n[[window_rules]]\napp_id = \"secret-app\"\nblur = true\nopacity = 0.5\n";
+    let Some(scenes) = open_and_hidden("capture rule, own frost", blurred, 1.0, |s| {
+        s.window("secret-app", (200, 120), (160, 100));
+    }) else {
+        return;
+    };
+    let bare_frosts = scenes.map(|mut s| {
+        let elements = s.compose();
+        let frosts = elements
+            .iter()
+            .filter(|e| matches!(e, OutputRenderElements::Blur(_)));
+        frosts.count()
+    });
+    assert_eq!(bare_frosts, [1, 0]);
 }

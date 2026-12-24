@@ -15,6 +15,7 @@ use std::sync::Arc;
 use super::OutputRenderElements;
 use super::bridge::GlesBridge;
 use super::renderer::DriftRenderer;
+use super::uncaptured::Uncaptured;
 
 static BLUR_DOWN_SRC: &str = include_str!("../shaders/blur_down.glsl");
 static BLUR_UP_SRC: &str = include_str!("../shaders/blur_up.glsl");
@@ -112,6 +113,11 @@ fn background_signature<R: DriftRenderer>(
         .iter()
         .map(|e| (e.id().clone(), e.current_commit()))
         .collect()
+}
+
+/// Whether captures leave `element` out.
+fn is_uncaptured<R: DriftRenderer>(element: &OutputRenderElements<R>) -> bool {
+    matches!(element, OutputRenderElements::Uncaptured(_))
 }
 
 /// Whether the background changed *structurally* — an element added, removed,
@@ -262,6 +268,9 @@ pub struct BlurCache {
     /// View the blur was last computed at.
     pub last_view: ViewStamp,
     pub last_backdrop_hash: u64,
+    /// `texture` may hold something hidden from captures. A note of the
+    /// texture, not of the frame: given up only after a rebuild that worked.
+    pub uncaptured: bool,
     /// Stable element identity across frames. The damage tracker treats elements
     /// with unknown Ids as fully damaged — a fresh Id per frame defeats caching.
     pub id: Id,
@@ -315,6 +324,7 @@ impl BlurCache {
             last_geometry_generation: 0,
             last_view: ViewStamp::never_captured(),
             last_backdrop_hash: 0,
+            uncaptured: false,
             id: Id::new(),
             damage_bag: DamageBag::new(4),
             force_dirty_frames: 2,
@@ -409,6 +419,8 @@ pub struct SharedBlur {
     pub refreshed_at: Option<std::time::Instant>,
     pub view: ViewStamp,
     pub background: Vec<(Id, CommitCounter)>,
+    /// As [`BlurCache::uncaptured`], for every frost sliced from the textures.
+    pub uncaptured: bool,
     /// Backoff after a failed capture — see [`RenderBackoff`].
     pub backoff: RenderBackoff,
     /// Consecutive frames the backdrop has not been worth rendering. The
@@ -429,6 +441,7 @@ impl SharedBlur {
             refreshed_at: None,
             view: ViewStamp::never_captured(),
             background: Vec::new(),
+            uncaptured: false,
             backoff: RenderBackoff::default(),
             unpaid_frames: 1,
         }
@@ -1245,6 +1258,23 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
         })
         .collect();
 
+    // The frost carries the shape of its window, so a hidden one's own is hidden
+    // whatever it is taken from.
+    let own_hidden: Vec<bool> = surface_ranges
+        .iter()
+        .map(|&(start, end)| all_elements[start..end].iter().any(is_uncaptured))
+        .collect();
+    let reaches_hidden: Vec<bool> = blur_requests
+        .iter()
+        .zip(&backdrop_starts)
+        .map(|(req, &start)| {
+            let reach = padded_rect(req.screen_rect, pad);
+            all_elements[start..]
+                .iter()
+                .any(|e| is_uncaptured(e) && e.geometry(elem_scale).overlaps(reach))
+        })
+        .collect();
+
     // What the windows that would slice the shared backdrop would otherwise
     // render for themselves: the same clipped padded rects the per-window path
     // below captures. Their total against one full-output render is what
@@ -1285,6 +1315,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             .remove(&output_name)
             .unwrap_or_else(SharedBlur::new);
         let background = background_signature(background_slice);
+        let uncaptured = background_slice.iter().any(is_uncaptured);
         let due = shared_refresh_due(&SharedRefreshInputs {
             since_refresh: shared.refreshed_at.map(|at| at.elapsed()),
             view_changed: shared.view != view,
@@ -1292,6 +1323,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             bg_content_changed: shared.background != background,
             animate_blur_fps: state.config.effects.animate_blur_fps,
         });
+        shared.uncaptured = uncaptured || (shared.uncaptured && !due);
         // The beat ticks whether or not the textures are rendered from it: it is
         // what keeps a window that renders its own backdrop — occluded, or on
         // the per-window path because the shared one doesn't pay — animating
@@ -1443,6 +1475,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
         // Reset by the per-window path below on the frames that take it.
         cache.age_pads(PAD_KEEP_FRAMES);
 
+        cache.uncaptured |= reaches_hidden[i];
         let backdrop_hash = fingerprints[i].hash;
         let backdrop_changed = cache.last_backdrop_hash != backdrop_hash;
         let geom_changed = cache.last_geometry_generation != geom_gen;
@@ -1525,6 +1558,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             // Already blurred full-screen, so edges see real neighbours and
             // no padding is needed.
             let shared_src = tex_a.clone();
+            cache.uncaptured |= shared.uncaptured;
             let gles = renderer.as_gles_renderer();
             let Ok(mut target) = gles.bind(&mut cache.texture) else {
                 tracing::debug!(
@@ -1559,7 +1593,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 )
                 .is_ok();
             let sliced = frame.finish().is_ok() && sliced;
-            if !sliced {
+            if sliced {
+                cache.uncaptured = reaches_hidden[i] || shared.uncaptured;
+            } else {
                 tracing::debug!(
                     surface = %req.surface_id,
                     "frost cleared but unrendered: the shared backdrop slice failed"
@@ -1823,7 +1859,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 )
                 .is_ok();
             let cropped = frame.finish().is_ok() && cropped;
-            if !cropped {
+            if cropped {
+                cache.uncaptured = reaches_hidden[i];
+            } else {
                 tracing::debug!(
                     surface = %req.surface_id,
                     "frost cleared but unrendered: the crop back out of the padded pair failed"
@@ -2029,7 +2067,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
 
     // Splice in the blur element for every window, rebuilt or cached.
     let mut index_shift = 0usize;
-    for req in blur_requests.iter() {
+    for (i, req) in blur_requests.iter().enumerate() {
         let win_size = req.screen_rect.size;
         if win_size.w <= 0 || win_size.h <= 0 {
             continue;
@@ -2083,10 +2121,11 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             cache.damage_bag.snapshot(),
             Kind::Unspecified,
         );
-        all_elements.insert(
-            insert_idx,
-            OutputRenderElements::Blur(GlesBridge(blur_elem)),
-        );
+        let mut frost = OutputRenderElements::Blur(GlesBridge(blur_elem));
+        if own_hidden[i] || cache.uncaptured {
+            frost = Uncaptured::wrap(frost);
+        }
+        all_elements.insert(insert_idx, frost);
         index_shift += 1;
     }
 }
