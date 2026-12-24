@@ -217,7 +217,6 @@ impl DriftWm {
     /// pass.
     pub(crate) fn maybe_hover_focus(&mut self, canvas_pos: Point<f64, smithay::utils::Logical>) {
         self.hover_viewport = Some((self.camera(), self.zoom()));
-        self.focus_moved_since_hover = false;
         if !self.config.focus_follows_mouse || self.pointer_over.is_layer() {
             return;
         }
@@ -226,6 +225,7 @@ impl DriftWm {
         if self.seat.get_pointer().unwrap().is_grabbed() {
             return;
         }
+        self.focus_moved_since_hover = false;
         // On a fullscreen output the window owns focus; re-assert it rather than
         // hit-testing for a hover target. This reclaims focus that hover moved to
         // another output's window, which nothing else here would restore.

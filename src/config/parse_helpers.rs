@@ -632,8 +632,8 @@ pub(super) fn parse_window_rule(
         }
     });
     let opacity = opacity.map(|v| clamp_warn(v, 0.0, 1.0, "window rule opacity", errors));
-    // An app is told 1/256 px, so less would lose slow scrolls, and more would
-    // overflow the wheel steps, which are whole numbers.
+    // An app is told 1/256 px, so less would lose slow scrolls, and a huge one
+    // would overflow the wheel steps, which are whole numbers.
     let scroll_factor =
         scroll_factor.map(|v| clamp_warn(v, 0.1, 100.0, "window rule scroll_factor", errors));
     let border_width =

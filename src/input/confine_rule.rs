@@ -136,7 +136,7 @@ impl DriftWm {
     }
 
     /// The window `focus` belongs to, if its rule also holds outside fullscreen.
-    fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
+    pub(crate) fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
         let window = self.window_for_surface_root(&focus?.0)?;
         let rule = window
             .wl_surface()

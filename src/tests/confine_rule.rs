@@ -959,6 +959,58 @@ fn with_focus_follows_mouse_a_window_entered_without_a_motion_takes_the_focus_at
     }
 }
 
+/// What lies over the window for a while takes the motions made in it, and they
+/// say nothing about the window behind.
+#[test]
+fn with_focus_follows_mouse_a_window_a_menu_or_launcher_closed_over_stays_without_the_focus() {
+    for by_menu in [false, true] {
+        let mut s = scene_with("true", "", HOVER);
+        let (id, surface, other) = s.other("other", (1400, 200));
+        s.f.state()
+            .execute_action(&Action::CycleWindows { backward: false });
+        settle(&mut s.f);
+
+        if by_menu {
+            let menu = open_menu(&mut s, id, &surface, (-600, 200));
+            s.push(5.0, 0.0);
+            s.f.client(id).popup(&menu).destroy();
+        } else {
+            let launcher = map_launcher(&mut s.f, id);
+            s.push(5.0, 0.0);
+            s.f.client(id).layer(&launcher).layer_surface.destroy();
+        }
+        s.f.double_roundtrip(id);
+        s.assert_over_game("setup: nothing lies over the window");
+
+        s.push(5.0, 0.0);
+        s.f.state().refresh_pointer_focus();
+        s.assert_focus(&other, &format!("a menu: {by_menu}"));
+    }
+}
+
+/// The window that closed gave the focus to another one, and no key did.
+#[test]
+fn with_focus_follows_mouse_a_window_another_closed_over_takes_the_focus_at_the_next_motion() {
+    let mut s = scene_with("true", "", HOVER);
+    let (_, _, third) = s.other("third", (1400, 200));
+    let (id, surface, over) = s.other("over", (700, 350));
+    s.focus(&third);
+    s.focus(&over);
+    s.point_at(LEFT, START);
+    let covering = Some(server_surface(&over));
+    assert_eq!(pointer_focus(&mut s.f), covering, "setup: it is on top");
+
+    s.f.client(id).window(&surface).destroy();
+    s.f.double_roundtrip(id);
+    settle(&mut s.f);
+    s.assert_focus(&third, "setup: the one used before has the focus");
+    s.assert_over_game("setup: the pointer is in the window behind");
+
+    s.push(5.0, 0.0);
+    let game = s.game.clone();
+    s.assert_focus(&game, "the next motion");
+}
+
 /// The view moves and the pointer with it, before the next frame looks at what
 /// the pointer is over.
 #[test]

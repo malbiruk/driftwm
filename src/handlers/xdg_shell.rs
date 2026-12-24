@@ -485,6 +485,12 @@ impl XdgShellHandler for DriftWm {
                     }
                 }
             }
+            // A window that this one lay over lost the focus to no key, so the next
+            // motion in it may give it the focus.
+            let pointer_focus = self.seat.get_pointer().and_then(|p| p.current_focus());
+            if self.always_confining(pointer_focus.as_ref()).is_none() {
+                self.focus_moved_since_hover = false;
+            }
             self.unmap_window(window);
             // The window left the stage; the durable record must follow, or a
             // stale flush could re-save a window the user closed minutes ago.
