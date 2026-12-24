@@ -476,23 +476,7 @@ impl DriftWm {
                 output.change_current_state(None, new_transform, new_scale, None);
             }
 
-            let want_position = self.wanted_position(&output, &taken);
-            let cur_position = crate::state::output_state(&output).layout_position;
-            let new_position = if cur_position != want_position {
-                let mut os = crate::state::output_state(&output);
-                os.layout_position = want_position;
-                Some(want_position)
-            } else {
-                None
-            };
-
-            if new_position.is_some() {
-                output.change_current_state(None, None, None, new_position);
-            }
-            if resized || new_position.is_some() {
-                self.output_geometry_changed(&output);
-            }
-            taken.push(layout_rect(&output));
+            self.place_output(&output, resized, &mut taken);
         }
         // A `scale` added to the config changes no output, but ends the
         // automatic scale the gap came from.

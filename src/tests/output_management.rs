@@ -11,6 +11,7 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::Zwl
 
 use super::capture_client::{CaptureBuffer, Record};
 use super::client::{ClientId, ConfOutcome, LockEvent};
+use super::input_backend::{FakeDevice, pointer_relative_motion};
 use super::session_lock::confirm_lock;
 use super::*;
 
@@ -832,4 +833,94 @@ fn an_output_too_wide_for_the_gap_goes_to_the_end_until_a_reload_closes_the_gap(
 
     reload(&mut f, "");
     assert_eq!(starts(&mut f), [3840, 0, 1920]);
+}
+
+/// `HEADLESS-1` and `HEADLESS-2` in a row, then `HEADLESS-0`, which `toml`
+/// fixes, as with a laptop whose lid opens after the start.
+#[test]
+fn automatic_outputs_make_room_for_a_fixed_one_that_connects() {
+    let at = |n: u8, x: i32, y: i32| {
+        format!("[[outputs]]\nname = \"HEADLESS-{n}\"\nposition = [{x}, {y}]\n")
+    };
+    let cases = [
+        (at(0, 0, 0), [0, 3840, 1920]),
+        (at(0, 960, 0), [960, 2880, 4800]),
+        (at(0, 3840, 0), [3840, 0, 1920]),
+        (at(0, 0, -1080), [0, 0, 1920]),
+        // A fixed one keeps its place, as in a picture shown twice.
+        (at(0, 0, 0) + &at(1, 0, 0), [0, 0, 1920]),
+    ];
+    let seen = cases.clone().map(|(toml, _)| {
+        let mut f = Fixture::with_config(config(&toml));
+        f.add_output(1, (1920, 1080));
+        f.add_output(2, (1920, 1080));
+        f.hotplug_output(0, (1920, 1080));
+        let connected = starts(&mut f);
+        reload(&mut f, &toml);
+        [connected, starts(&mut f)]
+    });
+
+    assert_eq!(
+        seen,
+        cases.map(|(_, places)| [places.to_vec(), places.to_vec()]),
+        "once connected, after a reload"
+    );
+}
+
+const FIRST_IS_FIXED: &str = "[[outputs]]\nname = \"HEADLESS-0\"\nposition = [0, 0]\n";
+
+#[test]
+fn the_pointer_stays_on_an_output_that_makes_room_and_reaches_the_new_one() {
+    let mut f = Fixture::with_config(config(FIRST_IS_FIXED));
+    f.add_output(1, (1920, 1080));
+    let pointer = |f: &mut Fixture| {
+        let output = f.state().active_output().unwrap().name();
+        (
+            output,
+            f.state().seat.get_pointer().unwrap().current_location(),
+        )
+    };
+    let before = pointer(&mut f);
+    f.state().output_config_dirty = false;
+
+    f.hotplug_output(0, (1920, 1080));
+
+    assert_eq!(pointer(&mut f), before);
+    assert!(f.state().output_config_dirty, "display tools are told");
+    pointer_relative_motion(&mut f, &FakeDevice::mouse(), Point::from((-1920.0, 0.0)));
+    assert_eq!(pointer(&mut f).0, "HEADLESS-0");
+}
+
+/// What a display tool sends to move `name`, turned on if it is off.
+fn put_at(f: &mut Fixture, name: &str, position: (i32, i32)) {
+    let mut request = head_config(name, true);
+    request.position = Some(position);
+    assert!(f.state().apply_output_config(vec![request]));
+}
+
+#[test]
+fn a_place_a_client_gave_is_kept_unless_a_fixed_output_connects_on_it() {
+    for (place, kept) in [((3000, 500), true), ((500, 500), false)] {
+        let mut f = Fixture::with_config(config(FIRST_IS_FIXED));
+        let output = f.add_output(1, (1920, 1080));
+        put_at(&mut f, "HEADLESS-1", place);
+
+        f.hotplug_output(0, (1920, 1080));
+
+        let expected = if kept { place } else { (1920, 0) };
+        assert_eq!(output.current_location(), Point::from(expected));
+    }
+}
+
+#[test]
+fn a_fixed_output_turned_on_at_another_place_moves_no_other() {
+    let mut f = Fixture::with_config(config(FIRST_IS_FIXED));
+    f.add_output(0, (1920, 1080));
+    set_enabled(&mut f, "HEADLESS-0", false);
+    f.add_output(1, (1920, 1080));
+    assert_eq!(starts(&mut f), [0], "precondition");
+
+    put_at(&mut f, "HEADLESS-0", (1920, 0));
+
+    assert_eq!(starts(&mut f), [1920, 0]);
 }

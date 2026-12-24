@@ -104,7 +104,7 @@ pub fn init_winit(
     // [[outputs]] rule for "winit" overrides it), per-output viewport state,
     // focus + pointer bootstrap, and Space mapping. Shared with the real
     // backends.
-    data.output_connected(&output, &std::collections::HashMap::new());
+    data.output_connected(&output, &std::collections::HashMap::new(), None);
     // Mode and scale follow the host window's resizes, and the transform above
     // is the renderer's Y-flip compensation — none of the three is
     // config-derived, so config reload must leave them alone, and

@@ -707,10 +707,13 @@ Its view comes back, and no window is lost ([Several monitors](../../docs/severa
 fresh </dev/null; $R msg action send-cursor-to-output right; cam 5000 0; win a
 $R head 1 off; sleep 2; state '[.outputs[].name], .windows[].position'
 $R head 1 1920x1080; sleep 2; state '.outputs[] | [.name, .camera]'
+$R head 1 off; sleep 2; printf '[[outputs]]\nname = "Virtual-2"\nposition = [0, 0]\n' | conf
+$R head 1 1920x1080; sleep 2; $R sh 'wlr-randr' | grep -E '^Virtual|Position'
 ```
 
-- **Proof:** one output and the window still at x 5000. Then two, with `Virtual-2` at 5000.
-- **Checked by:** `hotplug.rs`, `test_two_displays.py`, `test_output_off.py`. Real cables, and unplugging during sleep: nothing.
+- **Proof:** one output and the window still at x 5000. Then two, with `Virtual-2` at 5000. With a fixed position `Virtual-2` is at 0,0, and `Virtual-1` has made room at 1920,0.
+- **Checked by:** `hotplug.rs`, `output_management.rs`, `test_two_displays.py`, `test_output_off.py`. Real cables, and unplugging during sleep: nothing.
+- **Not run yet:** the lines with the fixed position. Their numbers are worked out from the code.
 
 ### Resolution, scale, position and rotation
 

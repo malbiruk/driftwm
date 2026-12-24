@@ -1386,7 +1386,7 @@ impl OutputManagementHandler for DriftWm {
             }
 
             let output = if was_disabled {
-                self.enable_output(&s.output, s.tested_mode)
+                self.enable_output(&s.output, s.tested_mode, s.new_position)
             } else {
                 s.output
             };

@@ -91,7 +91,7 @@ fn add_output_full(
     let global = output.create_global::<DriftWm>(&state.display_handle);
     state.output_globals.insert(output.name(), global.clone());
 
-    state.output_connected(&output, saved);
+    state.output_connected(&output, saved, None);
 
     (output, global)
 }
