@@ -800,10 +800,11 @@ $R msg bindings | grep -i 'g = '
 printf '[input.keyboard]\nlayout = "us,ru"\n[keybindings]\n"alt+shift" = "switch-layout next"\n' | fresh; win a
 $R msg layout; inp key-down leftalt , key-down leftshift , key-up leftshift , key-up leftalt; $R msg layout
 keys leftmeta minus; view
+printf '[input.keyboard]\nlayout = "fr"\n' | fresh; cam 500 300; keys leftmeta leftshift 1; cam 0 0; keys leftmeta 1; view
 ```
 
-- **Proof:** `English (US)`, `Russian`, and `Mod+-` still zooms to 0.909.
-- **Checked by:** `system_keyboard.rs`, `lock_bindings.rs`, `test_lock_bindings.py`, `config/tests.rs`.
+- **Proof:** `English (US)`, `Russian`, and `Mod+-` still zooms to 0.909. On the French layout `Mod+1` goes back to 500, 300.
+- **Checked by:** `system_keyboard.rs`, `digit_bindings.rs`, `lock_bindings.rs`, `test_lock_bindings.py`, `config/tests.rs`.
 
 ### Key repeat, Num Lock and Caps Lock
 
@@ -959,7 +960,7 @@ keys leftmeta w; view; keys leftmeta minus; view; $R msg focus other; sleep 1; k
 ```
 
 - **Proof:** `Mod+W` changes nothing over `game`, `Mod+-` still zooms, and with the focus on `other` `Mod+W` works.
-- **Checked by:** by hand only. `window_rules_test.rs` and `config_toml_test.rs` read the rule, and no test presses a key under it.
+- **Checked by:** `digit_bindings.rs` for a list, `window_rules_test.rs`, `config_toml_test.rs`. `pass_keys = true`: by hand only.
 
 ### Mouse buttons that go to the app
 

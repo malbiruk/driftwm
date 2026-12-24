@@ -76,7 +76,7 @@ How long to hold a key before it repeats, in ms.
 
 Default: `true`
 
-Bindings such as `mod+w` also work in a layout with other letters, such as Russian, if `layout` has a Latin one too.
+Bindings such as `mod+w` also work in a layout with other letters, such as Russian, if `layout` has a Latin one too, and `mod+1` in one that types digits with Shift, such as French.
 
 ### `num_lock`
 

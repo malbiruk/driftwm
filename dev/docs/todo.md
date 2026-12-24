@@ -66,7 +66,8 @@ doing only if that port is far off.
   idle timer.
 - **`virtual_key_binding` lacks the `layout_independent` fallback** the physical
   filter applies (`src/input/keyboard.rs`); an on-screen keyboard on a
-  non-Latin layout misses Latin-named bindings.
+  non-Latin layout misses Latin-named bindings, and `mod+1` on one that types
+  digits with Shift.
 - **Key state `2` (repeated) reads as a release** at the `Key` arm; treat it as
   neither, or as pressed.
 - **`KeymapFormat::NoKeymap` is rejected**, then the client is fatally errored

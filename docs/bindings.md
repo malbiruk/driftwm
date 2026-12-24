@@ -63,6 +63,10 @@ The rest is the name of the key in XKB, such as `return`, `left`, `equal` or
 With a keyboard layout such as Russian, bindings work by the key's place in the Latin layout,
 see [`layout_independent`](input.md#layout_independent).
 
+On a layout that types its digits with Shift, `mod+1` is the key with the 1. A binding on the
+character that the key types, such as `mod+ampersand`, comes first. So on a French keyboard `mod+6`
+zooms out, because that key types `-`.
+
 ## Mouse buttons
 
 Mouse bindings are in three tables, by what is under the pointer:

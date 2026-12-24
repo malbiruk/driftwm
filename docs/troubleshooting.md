@@ -102,20 +102,6 @@ layout = "de"
 For a second layout and the key that switches between them, see
 [Several layouts](input.md#several-layouts).
 
-### `Mod+1` does nothing on a French keyboard
-
-On an AZERTY layout the number row types `&`, `é`, `"` and `'`, so the default `Mod+1` to
-`Mod+4` don't match. `Mod+Shift+1` to `Mod+Shift+4` do, since Shift types the digits. Bind
-the bookmarks to the characters the keys type:
-
-```toml
-[keybindings]
-"mod+ampersand" = "go-to-bookmark 1"
-"mod+eacute" = "go-to-bookmark 2"
-"mod+quotedbl" = "go-to-bookmark 3"
-"mod+apostrophe" = "go-to-bookmark 4"
-```
-
 ### Print, volume or brightness keys do nothing
 
 The program behind the key is missing, see
