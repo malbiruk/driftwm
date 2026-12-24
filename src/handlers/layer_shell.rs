@@ -216,6 +216,9 @@ impl WlrLayerShellHandler for DriftWm {
             .find(|cl| cl.surface.wl_surface() == surface.wl_surface())
         {
             crate::state::send_layer_output_leaves(&cl.surface, self.space.outputs());
+            // A client that died can have lost the size already, and with it
+            // which outputs showed this.
+            self.mark_all_dirty();
         }
 
         // Remove from canvas layers if it was one

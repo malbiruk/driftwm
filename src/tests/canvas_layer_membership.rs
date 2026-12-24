@@ -10,6 +10,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
+use super::input_backend::{FakeDevice, pointer_to};
 use super::layer_hide_focus::{hide, show};
 use super::zoomed_membership::view;
 use super::{Fixture, config};
@@ -591,4 +592,45 @@ fn destroying_the_role_of_a_canvas_layer_leaves_every_output_for_its_whole_tree(
         ),
         (entered_then_left.clone(), entered_then_left)
     );
+}
+
+/// On a still desktop nothing else draws, so without a frame of its own a closed
+/// widget stays on the screen.
+#[test]
+fn a_canvas_layer_that_closes_owes_a_frame_to_every_output_that_showed_it() {
+    for crashes in [false, true] {
+        let (mut f, coarse, fine, id) = two_outputs();
+        for output in [&coarse, &fine] {
+            f.state().active_outputs.insert(output.clone());
+        }
+        views(
+            &mut f,
+            [(&coarse, (100.0, -540.0)), (&fine, (-1340.0, -450.0))],
+        );
+        let surface = shown_widget(&mut f, id, &coarse);
+        // Leaving the widget would bring a frame by itself.
+        pointer_to(&mut f, &FakeDevice::mouse(), Point::from((1000.0, 300.0)));
+        f.double_roundtrip(id);
+        f.state().redraws_needed.clear();
+
+        if crashes {
+            f.kill_client(id);
+            f.pump(5);
+        } else {
+            f.client(id).layer(&surface).layer_surface.destroy();
+            f.double_roundtrip(id);
+        }
+
+        assert!(
+            f.state().canvas_layers.is_empty(),
+            "test setup bug: it closed"
+        );
+        for output in [&coarse, &fine] {
+            assert!(
+                f.state().redraws_needed.contains(output),
+                "{}, crashes: {crashes}",
+                output.name()
+            );
+        }
+    }
 }
