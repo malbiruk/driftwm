@@ -547,10 +547,13 @@ The app's picture goes to the monitor without a copy, which matters for games
 ```sh
 fresh </dev/null; win a; $R msg move 0 0; cam 0 0
 keys leftmeta t; cam 900 0; state '.pinned[] | [.app_id, .position]'; keys leftmeta t; wins
-$R msg move 1500 -270; keys leftmeta t; $R sh 'wlr-randr --output Virtual-1 --custom-mode 1280x720@60'; sleep 1; state '.pinned[] | [.position, .size]'
+pin()  { sleep 1; state '.pinned[] | [.position, .size]'; }
+mode() { $R sh "wlr-randr --output Virtual-1 --custom-mode $1@60"; pin; }
+$R msg move 1500 -270; keys leftmeta t; mode 1280x720; mode 1920x1080
+printf '[[outputs]]\nname = "Virtual-1"\nscale = 1.5\n' | conf; pin; conf </dev/null; pin
 ```
 
-- **Proof:** the pin stays at 0, 0 from the middle of the screen. Unpinned, the window is at x 900. Pinned again at 600, -270, it is whole on the smaller monitor: at 290, -97 give or take 1, with 700x525.
+- **Proof:** the pin stays at 0, 0 from the middle of the screen. Unpinned, the window is at x 900. Pinned again at 600, -270, it is whole on the smaller monitor, at 290, -97 give or take 1, and back at 600, -270 on the larger one, with 700x525 each time. A `scale` in the config file does the same.
 - **Checked by:** `pin_ipc.rs`, `pinned_edge.rs`, `pinned_phantom.rs`, `test_window_rules.py`, `test_chrome.py`.
 
 ### Let clicks through a window

@@ -77,6 +77,7 @@ fn entries_mirror_windows_with_position_and_pin() {
             output: "DP-1".to_string(),
             screen_pos: Point::from((3, 4)),
             edge: None,
+            limited: None,
         },
     );
 
@@ -232,6 +233,7 @@ fn cycle_from_a_window_outside_the_history_starts_at_its_head() {
             output: "DP-1".to_string(),
             screen_pos: Point::from((0, 0)),
             edge: None,
+            limited: None,
         },
     );
     let target = stage.cycle_step(false, Some(&windows[2])).unwrap();
@@ -1751,6 +1753,7 @@ mod harness {
                                 output: out,
                                 screen_pos: Point::from((10, 10)),
                                 edge: None,
+                                limited: None,
                             },
                         );
                     }

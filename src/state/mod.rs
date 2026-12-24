@@ -785,9 +785,6 @@ pub struct OutputState {
     pub layout_position: Point<i32, Logical>,
     pub home_return: Option<HomeReturn>,
     pub fullscreen_return: Option<FullscreenReturn>,
-    /// This output changed its size while a mode was queued for it: its pins are
-    /// limited to the size it has once the mode has landed or failed.
-    pub pins_await_mode: bool,
     /// This output's active bookmark: the visible bookmark nearest its usable
     /// center, with hysteresis. Recomputed per frame by the ext-workspace
     /// refresh; the focused output's value is what the protocol and IPC report.
@@ -847,7 +844,6 @@ pub fn init_output_state(
             layout_position,
             home_return: None,
             fullscreen_return: None,
-            pins_await_mode: false,
             active_bookmark: None,
             backend_owned_mode: false,
             render_only_transform: false,
@@ -1522,6 +1518,9 @@ pub struct DriftWm {
     /// file keeps it, a viewport centre, so a monitor that returns at another
     /// size is framed as the file would frame it.
     pub unplugged_cameras: HashMap<String, (CameraSeed, f64)>,
+    /// The size of each output that its pins were last placed for. Kept by name,
+    /// for one that comes back at the same size.
+    pub pins_placed_for: HashMap<String, Size<i32, Logical>>,
     /// An output's geometry changed, or a mode change failed: the backend's
     /// loop reports the outputs' state to output-management clients again.
     pub output_config_dirty: bool,

@@ -22,6 +22,7 @@ use super::input_backend::{
     FakeDevice, KEY_LEFTALT, KEY_LEFTSHIFT, key_press, key_release, pointer_to_screen, press,
     release,
 };
+use super::output_management::head_config;
 use super::real::TempDir;
 use super::resize_ipc::client_resizes_itself;
 use super::{
@@ -187,27 +188,21 @@ impl Pinned {
     }
 
     fn set_scale(&mut self, scale: f64) {
-        self.apply(Some(scale), None);
+        self.apply(vec![RequestedHeadConfig {
+            scale: Some(scale),
+            ..head_config(&self.output.name(), true)
+        }]);
     }
 
-    fn rotate(&mut self) {
-        self.apply(None, Some(Transform::_90));
+    fn rotate(&mut self, transform: Transform) {
+        self.apply(vec![RequestedHeadConfig {
+            transform: Some(transform),
+            ..head_config(&self.output.name(), true)
+        }]);
     }
 
-    fn apply(&mut self, scale: Option<f64>, transform: Option<Transform>) {
-        assert!(
-            self.f
-                .state()
-                .apply_output_config(vec![RequestedHeadConfig {
-                    output_name: self.output.name(),
-                    enabled: true,
-                    mode_index: None,
-                    custom_mode: None,
-                    position: None,
-                    transform,
-                    scale,
-                }])
-        );
+    fn apply(&mut self, heads: Vec<RequestedHeadConfig>) {
+        assert!(self.f.state().apply_output_config(heads));
     }
 
     fn set_mode(&mut self, size: (i32, i32)) {
@@ -218,12 +213,19 @@ impl Pinned {
         self.f.state().mode_landed(&self.output, mode);
     }
 
+    /// Unplug the only monitor and bring it back at `size`.
+    fn replug(&mut self, size: (u16, u16)) {
+        self.f.remove_output(&self.output);
+        self.output = self.f.add_output(1, size);
+    }
+
     fn enter_fullscreen(&mut self) {
         let output = self.output.clone();
         self.f.state().enter_fullscreen(&self.window, Some(output));
         self.f.double_roundtrip(self.id);
         adopt_last_configure(&mut self.f, self.id, &self.surface);
-        assert_eq!(self.window.geometry().size, (1920, 1080).into());
+        let size = output_logical_size(&self.output);
+        assert_eq!(self.window.geometry().size, size);
     }
 
     fn exit_fullscreen(&mut self) {
@@ -240,12 +242,15 @@ impl Pinned {
     /// Reload, and take the queued mode as the udev backend does before it draws.
     fn reload_and_land(&mut self, toml: &str, mode: Option<(i32, i32)>) {
         self.f.state().reload_config_from_contents(toml);
+        self.land_queued_mode(mode);
+    }
+
+    fn land_queued_mode(&mut self, mode: Option<(i32, i32)>) {
         assert!(!self.f.state().pending_mode_changes.is_empty());
         self.f.state().pending_mode_changes.clear();
         if let Some(size) = mode {
             self.set_mode(size);
         }
-        self.f.state().reseat_waiting_pins();
     }
 
     fn pin_verb(&mut self, on: bool) {
@@ -379,7 +384,7 @@ fn a_window_pinned_with_true_stays_on_a_monitor_that_gets_smaller() {
             match what {
                 "mode" => p.set_mode((1280, 720)),
                 "scale" => p.set_scale(2.0),
-                _ => p.rotate(),
+                _ => p.rotate(Transform::_90),
             }
             if fullscreen {
                 p.exit_fullscreen();
@@ -393,13 +398,92 @@ fn a_window_pinned_with_true_stays_on_a_monitor_that_gets_smaller() {
     }
 }
 
+#[test]
+fn a_window_pinned_with_true_is_back_at_its_place_when_the_monitor_has_its_old_size() {
+    for what in ["mode", "scale", "rotation"] {
+        for fullscreen in [false, true] {
+            let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+            let before = p.content_loc();
+            if fullscreen {
+                p.enter_fullscreen();
+            }
+            match what {
+                "mode" => {
+                    p.set_mode((1280, 720));
+                    p.set_mode((800, 600));
+                    p.set_mode((1920, 1080));
+                }
+                "scale" => {
+                    p.set_scale(2.0);
+                    p.set_scale(1.0);
+                }
+                _ => {
+                    p.rotate(Transform::_90);
+                    p.rotate(Transform::Normal);
+                }
+            }
+            if fullscreen {
+                p.exit_fullscreen();
+                adopt_last_configure(&mut p.f, p.id, &p.surface);
+            }
+            assert_eq!(p.content_loc(), before, "{what}, fullscreen: {fullscreen}");
+        }
+    }
+}
+
+/// As with a program that sets the mode once the monitor is there.
+#[test]
+fn a_monitor_that_comes_on_smaller_at_first_leaves_a_window_pinned_with_true_at_its_place() {
+    let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+    let before = p.content_loc();
+    p.replug((1280, 720));
+    assert_eq!(p.corner(), (0, 0), "limited meanwhile");
+    p.set_mode((1920, 1080));
+    assert_eq!(p.content_loc(), before);
+}
+
+#[test]
+fn a_window_pinned_with_true_and_moved_on_the_smaller_monitor_stays_there_when_it_grows() {
+    let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+    p.set_mode((1280, 720));
+    p.drag((200.0, 150.0), (-100.0, -80.0));
+    assert_eq!(p.corner(), (100, 80), "precondition: the drag moved it");
+    let dragged = p.content_loc();
+    p.set_mode((1920, 1080));
+    assert_eq!(p.content_loc(), dragged);
+}
+
+#[test]
+fn a_window_pinned_with_true_is_at_its_place_once_the_mode_of_its_new_monitor_lands() {
+    for way in ["sent", "unplugged", "unplugged, fullscreen on the new one"] {
+        let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
+        let before = p.content_loc();
+        let old = p.output.clone();
+        p.output = p.f.add_output(2, (1280, 720));
+        p.f.state().reload_config_from_contents(
+            "[[outputs]]\nname = \"HEADLESS-2\"\nmode = \"1920x1080\"\n",
+        );
+        match way {
+            "sent" => p.f.state().send_pinned_to_output(&p.window, &p.output),
+            "unplugged" => p.f.remove_output(&old),
+            _ => {
+                p.enter_fullscreen();
+                p.f.remove_output(&old);
+                p.exit_fullscreen();
+                adopt_last_configure(&mut p.f, p.id, &p.surface);
+            }
+        }
+        assert_eq!(p.corner(), (0, 0), "{way}: limited to 1280x720 meanwhile");
+        p.land_queued_mode(Some((1920, 1080)));
+        assert_eq!(p.content_loc(), before, "{way}");
+    }
+}
+
 /// Through 960x540 back to the size from before.
 const DENSER: &str = "[[outputs]]\nname = \"HEADLESS-1\"\nmode = \"3840x2160\"\nscale = 2.0\n";
 
-/// Its place is all that is known of it, so one limited to the size in between
-/// would not come back.
 #[test]
-fn a_window_pinned_with_true_is_not_limited_before_a_queued_mode_lands() {
+fn a_window_pinned_with_true_is_at_its_place_after_a_reload_with_a_new_scale_and_mode() {
     for fullscreen in [false, true] {
         let mut p = pinned(TRUE_IN_THE_CORNER, (400, 300));
         let before = p.content_loc();
@@ -678,15 +762,41 @@ fn a_reload_with_a_wider_border_keeps_the_distance_of_the_frame() {
     assert_eq!(p.corner(), (20, 40));
 }
 
-#[test]
-fn a_reload_leaves_a_window_partly_off_the_monitor() {
+/// A window that the hand left partly off the monitor stays where it is through
+/// `change`, with an edge and without.
+fn stays_partly_off(change: impl Fn(&mut Pinned, &str)) {
     for (keys, corner) in [(CORNER, (-150, -60)), (TRUE_IN_THE_CORNER, (-170, -100))] {
         let mut p = pinned(keys, (400, 300));
         p.drag((200.0, 150.0), (170.0, 100.0));
         assert_eq!(p.corner(), corner, "precondition: partly off");
-        p.reload(&rule(keys));
+        change(&mut p, keys);
         assert_eq!(p.corner(), corner, "{keys}");
     }
+}
+
+#[test]
+fn a_reload_leaves_a_window_partly_off_the_monitor() {
+    stays_partly_off(|p, keys| p.reload(&rule(keys)));
+}
+
+/// A program that sets the displays sends all of them, also the unchanged ones.
+#[test]
+fn a_change_of_another_monitor_leaves_a_window_partly_off_its_own() {
+    stays_partly_off(|p, _| {
+        let other = p.f.add_output(2, (1280, 720));
+        p.apply(vec![
+            head_config(&p.output.name(), true),
+            RequestedHeadConfig {
+                scale: Some(2.0),
+                ..head_config(&other.name(), true)
+            },
+        ]);
+    });
+}
+
+#[test]
+fn a_monitor_that_comes_back_at_its_size_leaves_a_window_partly_off() {
+    stays_partly_off(|p, _| p.replug((1920, 1080)));
 }
 
 #[test]

@@ -63,6 +63,9 @@ pub struct PinnedSite {
     pub screen_pos: Point<i32, Logical>,
     /// `None` for a pin that only keeps its top-left.
     pub edge: Option<HeldEdge>,
+    /// From where and to where a monitor limited a pin without an edge. The first
+    /// counts only while the pin still is at the second.
+    pub limited: Option<(Point<i32, Logical>, Point<i32, Logical>)>,
 }
 
 /// The edge or corner a pinned window keeps its distance to. `screen_pos` is

@@ -109,7 +109,7 @@ tool.
   With `true` the top left corner of the window stays where it is.
 - Without `position` the window is in the middle, or touches its edge or corner. A window that is
   wholly or partly off the monitor is moved inside when it opens and when the monitor changes its
-  size.
+  size, and goes back when the monitor gets larger again, as far as there is room.
 - The edges are those of the whole monitor, with the panels: at `"bottom"` without a gap the window
   is behind a panel there.
 - A rule that changes the `pinned_to_screen` of an earlier rule needs its own `position` too,

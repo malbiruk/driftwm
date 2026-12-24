@@ -232,7 +232,7 @@ The grab's own `apply_resize` keeps the absolute formula, correctly: a live drag
 
 A resize by hand measures at every commit that brings another size until it ends, and a commit after that seats. So such a pin stays in `WaitingForLastCommit` until the app has answered the last size (`owes_last_size`), and a grab that asked for no size leaves it `Idle` at once. `verify_stage_invariants` checks every edge pin against its distance. Tests: `src/tests/pinned_edge.rs`.
 
-A pin without an edge has only `screen_pos`, so limiting it to the monitor forgets the old place. `reseat_pins_on` leaves it alone while a mode is queued for the monitor, since a new scale counts before its mode. The render loop that works off `pending_mode_changes` calls `reseat_waiting_pins` afterwards, also when a mode was refused.
+A pin without an edge has only `screen_pos`. When a monitor limits it, `rebind` keeps the place from before in `PinnedSite::limited`, with the one it was limited to, and the next change of the monitor starts from the first if the pin still is at the second. So code that moves such a pin has nothing to clear, and a size that doesn't last does no harm. `reseat_pins_on` places pins only when the size of the monitor differs from the one in `pins_placed_for`, since placing also brings back a window that the hand left partly off.
 
 ## Exit placement is one shared tail — grow a new exit through it
 

@@ -1466,6 +1466,7 @@ border_width = 8
         output: lower_site.output.clone(),
         screen_pos: lower_site.screen_pos - Point::from((0, bar + 300)),
         edge: None,
+        limited: None,
     };
     f.state().stage.set_pin(&upper, upper_site.clone());
 
@@ -1534,6 +1535,7 @@ size = [400, 300]
         output: lower_site.output.clone(),
         screen_pos: lower_site.screen_pos - Point::from((0, bar + 300)),
         edge: None,
+        limited: None,
     };
     f.state().stage.set_pin(&upper, upper_site.clone());
 

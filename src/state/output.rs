@@ -1040,7 +1040,6 @@ mod tests {
             layout_position: Point::from(layout_position),
             home_return: None,
             fullscreen_return: None,
-            pins_await_mode: false,
             active_bookmark: None,
             backend_owned_mode: false,
             render_only_transform: false,

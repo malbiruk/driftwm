@@ -550,6 +550,7 @@ impl DriftWm {
                 output: output.name(),
                 screen_pos,
                 edge,
+                limited: None,
             },
         );
     }

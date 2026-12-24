@@ -297,7 +297,6 @@ pub(crate) fn render_if_needed(data: &mut DriftWm) {
         for (name, _) in pending {
             tracing::warn!("Mode change for '{name}' dropped: output no longer present");
         }
-        data.reseat_waiting_pins();
     }
 
     // 4b. Re-notify output management clients after apply_output_config,

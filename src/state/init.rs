@@ -492,6 +492,7 @@ impl DriftWm {
             disconnected_outputs: HashSet::new(),
             canvas_boxes: Default::default(),
             unplugged_cameras: HashMap::new(),
+            pins_placed_for: HashMap::new(),
             output_config_dirty: false,
             pending_mode_changes: HashMap::new(),
             output_globals: HashMap::new(),

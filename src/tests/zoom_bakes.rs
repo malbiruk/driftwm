@@ -470,6 +470,7 @@ fn a_pinned_window_bakes_at_its_output_scale_at_any_zoom() {
             output: output.name(),
             screen_pos: Point::from((100, 100)),
             edge: None,
+            limited: None,
         };
         f.state().stage.set_pin(&window, site);
         f.state().update_output_from_camera();
@@ -557,6 +558,7 @@ fn a_sharp_window_pinned_bakes_at_its_output_scale() {
         output: output.name(),
         screen_pos: Point::from((100, 100)),
         edge: None,
+        limited: None,
     };
     f.state().stage.set_pin(&window, site);
     let eid = f.state().stage.id_of(&window).unwrap();

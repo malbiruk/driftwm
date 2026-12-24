@@ -95,6 +95,7 @@ impl DriftWm {
                 output: output.name(),
                 screen_pos,
                 edge,
+                limited: None,
             },
         );
         // The entry chases `screen_pos` at the window's real size under zoom
@@ -323,28 +324,13 @@ impl DriftWm {
         }
     }
 
-    /// `output` has another size: its pins are placed for it, also one the hand
+    /// If `output` has another size, place its pins for it, also one the hand
     /// left partly off it.
     pub(super) fn reseat_pins_on(&mut self, output: &Output) {
         let name = output.name();
-        let await_mode = self.pending_mode_changes.contains_key(&name);
-        output_state(output).pins_await_mode = await_mode;
-        if await_mode {
-            // This size doesn't last, and a pin without an edge would not come
-            // back from the place it is limited to.
-            self.seat_all_pins();
-        } else {
+        let size = output_logical_size(output);
+        if self.pins_placed_for.insert(name.clone(), size) != Some(size) {
             self.rebind_pins(output, |pinned_to| *pinned_to == name);
-        }
-    }
-
-    /// Place the pins that waited for a queued mode. Call it when the queue has
-    /// been worked off, whether the modes landed or not.
-    pub(crate) fn reseat_waiting_pins(&mut self) {
-        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
-            if output_state(&output).pins_await_mode {
-                self.reseat_pins_on(&output);
-            }
         }
     }
 
@@ -459,14 +445,19 @@ impl DriftWm {
 
 /// Bind a pin to the monitor `to`, which can be its own in another size. One
 /// that holds an edge keeps its distance and is placed by [`DriftWm::seat_pin`];
-/// any other keeps its place, clamped.
+/// any other keeps its place, clamped, or goes back to the one it had before it
+/// was clamped.
 fn rebind(site: &mut PinnedSite, to: &Output, size: Size<i32, Logical>, chrome: Chrome) {
     site.output = to.name();
     match &mut site.edge {
         Some(held) => held.partly_off = false,
         None => {
-            site.screen_pos =
-                clamp_pin_frame(site.screen_pos, size, output_logical_size(to), chrome);
+            let place = match site.limited {
+                Some((from, limit)) if limit == site.screen_pos => from,
+                _ => site.screen_pos,
+            };
+            site.screen_pos = clamp_pin_frame(place, size, output_logical_size(to), chrome);
+            site.limited = Some((place, site.screen_pos));
         }
     }
 }

@@ -532,6 +532,7 @@ size = [400, 300]
         output: lower_site.output.clone(),
         screen_pos: lower_site.screen_pos + Point::from((200, 0)),
         edge: None,
+        limited: None,
     };
     f.state().stage.set_pin(&upper, upper_site.clone());
 
@@ -1778,6 +1779,7 @@ size = [400, 300]
             output,
             screen_pos: Point::from((800, 400)),
             edge: None,
+            limited: None,
         },
     );
 

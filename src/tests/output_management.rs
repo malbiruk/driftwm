@@ -34,6 +34,7 @@ fn test_disable_output_unmaps_and_reassigns_pinned() {
             output: o1.name(),
             screen_pos: Point::from((100, 100)),
             edge: None,
+            limited: None,
         },
     );
     assert_eq!(
@@ -175,7 +176,7 @@ fn test_disable_drops_active_outputs_bookkeeping() {
     );
 }
 
-fn head_config(output_name: &str, enabled: bool) -> RequestedHeadConfig {
+pub(super) fn head_config(output_name: &str, enabled: bool) -> RequestedHeadConfig {
     RequestedHeadConfig {
         output_name: output_name.to_string(),
         enabled,
