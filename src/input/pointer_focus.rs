@@ -217,6 +217,7 @@ impl DriftWm {
     /// pass.
     pub(crate) fn maybe_hover_focus(&mut self, canvas_pos: Point<f64, smithay::utils::Logical>) {
         self.hover_viewport = Some((self.camera(), self.zoom()));
+        self.focus_moved_since_hover = false;
         if !self.config.focus_follows_mouse || self.pointer_over.is_layer() {
             return;
         }

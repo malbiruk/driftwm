@@ -7,6 +7,7 @@
 //! 800x600 at (500, 200), and the pointer starts at (900, 500) in it.
 
 use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT, Direction};
+use smithay::backend::input::AxisSource;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
@@ -15,8 +16,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 use super::client::{ClientId, LayerConfigureProps, PointerLog, PointerLogEvent, PopupProps};
 use super::input_backend::{
-    FakeDevice, KEY_A, KEY_LEFTALT, key_press, key_release, pen_proximity_in, pen_to,
-    pointer_relative_motion, pointer_to_screen, press, release, tablet_added,
+    FakeDevice, KEY_A, KEY_LEFTALT, KEY_LEFTMETA, axis_at, key_press, key_release,
+    pen_proximity_in, pen_to, pointer_relative_motion, pointer_to_screen, press, release,
+    tablet_added,
 };
 use super::popups::{grow_popup, keyboard_enter_serial};
 use super::session_lock::confirm_lock;
@@ -128,7 +130,7 @@ impl Scene {
         self.f.state().refresh_pointer_focus();
     }
 
-    /// The pointer's monitor and place on it.
+    /// The pointer's monitor and place on it, as exact as an app is told.
     fn pointer(&mut self) -> (String, (f64, f64)) {
         let output = self.f.state().active_output().unwrap();
         let canvas = self.canvas();
@@ -136,7 +138,7 @@ impl Scene {
             let os = output_state(&output);
             (os.camera, os.zoom)
         };
-        let round = |v: f64| (v * 1e6).round() / 1e6;
+        let round = |v: f64| (v * 256.0).round() / 256.0;
         (
             output.name(),
             (
@@ -357,10 +359,15 @@ fn a_window_smaller_than_a_pixel_of_the_screen_holds_the_pointer_too() {
     ack_with_size(&mut s.f, s.id, &s.surface.clone(), (10, 10));
     s.look(LEFT, (0.0, 0.0), 0.05);
     s.point_at(LEFT, (25.25, 10.25));
-    s.push(FAR, FAR);
-    assert_eq!(s.canvas(), Point::from((509.0, 209.0)), "its last pixel");
-    s.push(-FAR, -FAR);
-    assert_eq!(s.canvas(), Point::from((500.0, 200.0)), "its first pixel");
+    for (push, corner) in [(FAR, (509.0, 209.0)), (-FAR, (500.0, 200.0))] {
+        s.push(push, push);
+        let off = s.canvas() - Point::from(corner);
+        assert!(
+            off.x.abs().max(off.y.abs()) < 1.0 / 256.0,
+            "{push}: {off:?}"
+        );
+        s.assert_over_game("pushed over its edge");
+    }
 }
 
 /// Both monitors look at the same place, so the pointer on the second one has
@@ -493,14 +500,20 @@ fn the_pointer_is_free_once_the_window_or_its_monitor_is_gone() {
     s.assert_free("the window is closed");
 
     let mut s = scene("\"fullscreen\"");
+    let third = s.f.add_output(3, (1280, 1024)).name();
     s.fullscreen();
     s.push(FAR, 0.0);
     let left = s.output(LEFT);
     s.f.remove_output(&left);
     s.f.double_roundtrip(s.id);
-    s.point_at(RIGHT, (640.0, 500.0));
-    s.push(-FAR, 0.0);
-    s.assert_at(RIGHT, (0.0, 500.0), "the monitor is unplugged");
+    adopt_last_configure(&mut s.f, s.id, &s.surface.clone());
+    let game = s.game.clone();
+    s.place(&game, GAME_AT);
+    s.look(RIGHT, (0.0, 0.0), 1.0);
+    s.point_at(RIGHT, START);
+    s.assert_over_game("setup: the pointer is in the window");
+    s.push(600.0, 0.0);
+    s.assert_at(&third, (220.0, 500.0), "the monitor is unplugged");
 }
 
 /// Until the app has answered, its content still has the old size, and a
@@ -588,18 +601,18 @@ fn popup_at(at: (i32, i32)) -> PopupProps {
 
 /// A grabbed menu with its top left at `at` in `parent`, and a key pressed in
 /// it, which moves the keyboard from the window onto the menu.
-fn open_menu(s: &mut Scene, parent: &Surface, at: (i32, i32)) -> Surface {
+fn open_menu(s: &mut Scene, id: ClientId, parent: &Surface, at: (i32, i32)) -> Surface {
     let serial = keyboard_enter_serial(&mut s.f);
-    let popup = s.f.client(s.id).create_popup_with(parent, popup_at(at));
+    let popup = s.f.client(id).create_popup_with(parent, popup_at(at));
     let surface = popup.surface.clone();
     popup.commit();
-    s.f.roundtrip(s.id);
-    let popup = s.f.client(s.id).popup(&surface);
+    s.f.roundtrip(id);
+    let popup = s.f.client(id).popup(&surface);
     popup.grab(serial);
     popup.set_size(200, 300);
     popup.attach_new_buffer();
     popup.ack_last_and_commit();
-    s.f.double_roundtrip(s.id);
+    s.f.double_roundtrip(id);
     key_press(&mut s.f, KEY_A);
     key_release(&mut s.f, KEY_A);
     surface
@@ -610,9 +623,9 @@ fn open_menu(s: &mut Scene, parent: &Surface, at: (i32, i32)) -> Surface {
 #[test]
 fn the_last_entry_of_a_menu_that_hangs_out_of_the_window_can_be_reached() {
     let mut s = scene("true");
-    let surface = s.surface.clone();
-    let menu = open_menu(&mut s, &surface, (500, 500));
-    let submenu = open_menu(&mut s, &menu, (200, -100));
+    let (id, surface) = (s.id, s.surface.clone());
+    let menu = open_menu(&mut s, id, &surface, (500, 500));
+    let submenu = open_menu(&mut s, id, &menu, (200, -100));
     assert_ne!(
         keyboard_focus(&mut s.f),
         Some(server_surface(&s.game)),
@@ -778,6 +791,38 @@ fn the_way_back_from_the_edge_starts_at_the_edge() {
     s.assert_at(LEFT, (510.0, 500.0), "300 px too far out, then 10 back");
 }
 
+/// A zoom works the pointer's place in the window out again, and in some views
+/// it comes back lower by a rounding error.
+#[test]
+fn a_wheel_zoom_at_the_edge_is_no_way_out() {
+    let mut s = scene("true");
+    key_press(&mut s.f, KEY_LEFTMETA);
+    for i in 0..50 {
+        let camera = (133.7 + 7.31 * f64::from(i), -41.3 + 3.17 * f64::from(i));
+        s.look(LEFT, camera, 1.0);
+        s.point_at(LEFT, (600.0, 400.0));
+        s.push(-FAR, -FAR);
+        axis_at(
+            &mut s.f,
+            &FakeDevice::mouse(),
+            AxisSource::Wheel,
+            (None, Some(15.0)),
+            Some(120.0),
+            10_000 + 1000 * i,
+        );
+        settle(&mut s.f);
+        assert_ne!(s.f.state().zoom(), 1.0, "setup: the wheel zooms");
+        s.assert_over_game("the zoom leaves the app its pointer");
+        s.push(-FAR, -FAR);
+        let off = s.canvas() - Point::from((500.0, 200.0));
+        assert!(
+            off.x.abs().max(off.y.abs()) < 1.0 / 256.0,
+            "{camera:?}: {off:?}"
+        );
+    }
+    key_release(&mut s.f, KEY_LEFTMETA);
+}
+
 #[test]
 fn a_window_panned_away_from_under_the_pointer_lets_go() {
     let mut s = scene("true");
@@ -855,6 +900,65 @@ fn with_focus_follows_mouse_a_window_the_pointer_has_not_left_stays_without_the_
     s.assert_focus(&game, "a click");
 }
 
+/// The pointer comes in without a motion of its own: with the release of a
+/// button, or as what lay over the window closes. No key has taken the keyboard
+/// from the window, so the next motion gives it the focus, as any other.
+#[test]
+fn with_focus_follows_mouse_a_window_entered_without_a_motion_takes_the_focus_at_the_next_one() {
+    type Enter = fn(&mut Scene, ClientId, &Surface);
+    let selection: Enter = |s, _, _| {
+        press(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+        s.push(-600.0, 0.0);
+        release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+    };
+    let drop: Enter = |s, id, surface| {
+        s.f.client(id).get_data_device();
+        s.f.double_roundtrip(id);
+        press(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+        s.f.roundtrip(id);
+        let serial = s.f.client(id).state.pointer_button_serial.unwrap();
+        s.f.client(id).start_drag(surface, serial);
+        s.f.roundtrip(id);
+        s.push(-600.0, 0.0);
+        release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+    };
+    let menu: Enter = |s, id, surface| {
+        let menu = open_menu(s, id, surface, (-450, 100));
+        s.push(-600.0, 0.0);
+        s.f.client(id).popup(&menu).destroy();
+        s.f.double_roundtrip(id);
+    };
+    let launcher: Enter = |s, id, _| {
+        let launcher = map_launcher(&mut s.f, id);
+        s.push(-600.0, 0.0);
+        s.f.client(id).layer(&launcher).layer_surface.destroy();
+        s.f.double_roundtrip(id);
+    };
+    for (what, enter) in [
+        ("a selection dragged over it", selection),
+        ("a drop", drop),
+        ("a menu closed over it", menu),
+        ("a launcher closed over it", launcher),
+    ] {
+        let mut s = scene_with("true", "", HOVER);
+        let (id, surface, other) = s.other("other", (1400, 400));
+        s.f.state()
+            .execute_action(&Action::CycleWindows { backward: false });
+        settle(&mut s.f);
+        s.push(600.0, 50.0);
+        s.assert_focus(&other, "setup: the pointer and the focus are elsewhere");
+
+        enter(&mut s, id, &surface);
+        s.assert_over_game(what);
+        s.assert_focus(&other, what);
+        s.push(5.0, 0.0);
+        let game = s.game.clone();
+        s.assert_focus(&game, what);
+        s.push(-FAR, 0.0);
+        s.assert_at(LEFT, (500.0, 550.0), what);
+    }
+}
+
 /// The view moves and the pointer with it, before the next frame looks at what
 /// the pointer is over.
 #[test]
@@ -911,15 +1015,15 @@ fn the_pointer_can_be_sent_away_while_the_app_locks_it() {
     s.assert_at(LEFT, (960.0, 540.0), "locked again");
 }
 
-/// The two monitors have the same view, so nothing but the action tells that
-/// the pointer came in, and a navigation keeps its own focus from the hover.
+/// A key has given another window the focus, and the pointer comes in without a
+/// motion.
 #[test]
 fn with_focus_follows_mouse_a_window_the_pointer_is_sent_into_takes_the_focus() {
     let mut s = scene_with("true", "", HOVER);
     let (_, _, other) = s.other("other", (1400, 200));
     s.look(LEFT, (320.0, 0.0), 1.0);
     s.look(RIGHT, (320.0, 0.0), 1.0);
-    s.point_at(RIGHT, (1100.0, 300.0));
+    s.point_at(RIGHT, (100.0, 100.0));
     s.focus(&other);
     s.f.state().refresh_pointer_focus();
     s.assert_focus(&other, "setup: the pointer and the focus are elsewhere");

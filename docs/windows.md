@@ -62,7 +62,7 @@ At the top of the file, before any section:
 
 Default: `false`
 
-The window under the pointer takes the focus without a click, also when the view moves a window under a pointer at rest. An action that goes to a window keeps the focus there. The empty canvas doesn't take the focus away, but a click on it does. A pointer that only moves inside a window with the rule `confine_pointer = true` doesn't focus it.
+The window under the pointer takes the focus without a click, also when the view moves a window under a pointer at rest. An action that goes to a window keeps the focus there. The empty canvas doesn't take the focus away, but a click on it does. A window with `confine_pointer = true` takes the focus only when the pointer comes in from outside, or on a click.
 
 <!-- /settings -->
 

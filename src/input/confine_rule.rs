@@ -25,17 +25,23 @@ impl PointerHold {
     /// `screen`, a point on the pointer's monitor, and the canvas point it
     /// shows, both moved into the area.
     pub(super) fn keep_in(
-        &self,
+        mut self,
         screen: Point<f64, Logical>,
         camera: Point<f64, Logical>,
         zoom: f64,
     ) -> (Point<f64, Logical>, Point<f64, Logical>) {
         let to_canvas = |screen| screen_to_canvas(ScreenPos(screen), camera, zoom).0;
+        if let Self::Canvas(area) | Self::Screen(area) = &mut self {
+            // Worked out again by a zoom, or for a pin from its place on the
+            // canvas, the point can come back a hair lower. The app is told
+            // multiples of 1/256, so it doesn't see this one.
+            area.loc += Point::from((1.0 / 1024.0, 1.0 / 1024.0));
+        }
         match self {
             Self::Monitor => (screen, to_canvas(screen)),
             Self::Canvas(area) => {
                 let canvas = to_canvas(screen);
-                let held = clamp_to_rect(canvas, *area, (1.0 / zoom).min(1.0));
+                let held = clamp_to_rect(canvas, area, (1.0 / zoom).min(1.0));
                 // Only a clamped axis: the other one may carry what the canvas
                 // grid can't show.
                 let mut on_screen = canvas_to_screen(CanvasPos(held), camera, zoom).0;
@@ -48,10 +54,6 @@ impl PointerHold {
                 (on_screen, held)
             }
             Self::Screen(area) => {
-                // Stored on the canvas, the point can come back a hair lower.
-                // The app is told multiples of 1/256, so it doesn't see this one.
-                let mut area = *area;
-                area.loc += Point::from((1.0 / 1024.0, 1.0 / 1024.0));
                 let held = clamp_to_rect(screen, area, 1.0);
                 (held, to_canvas(held))
             }
@@ -131,8 +133,7 @@ impl DriftWm {
     }
 
     /// The window `focus` belongs to, if its rule also holds outside fullscreen.
-    /// Hover from inside one would undo the key that has just left it.
-    pub(super) fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
+    fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
         let window = self.window_for_surface_root(&focus?.0)?;
         let rule = window
             .wl_surface()
@@ -140,8 +141,21 @@ impl DriftWm {
         (rule.confine_pointer == ConfinePointer::Always).then_some(window)
     }
 
+    /// Whether a motion from `old_focus` leaves the hover focus alone: it stays in
+    /// a confining window that the keyboard has been taken from, and hover would
+    /// give it back and hold the pointer again.
+    pub(super) fn hover_waits(&self, old_focus: Option<&FocusTarget>) -> bool {
+        if !self.config.focus_follows_mouse || !self.focus_moved_since_hover {
+            return false;
+        }
+        let focus = self.seat.get_pointer().and_then(|p| p.current_focus());
+        let confining = self.always_confining(old_focus);
+        confining.is_some() && confining == self.always_confining(focus.as_ref())
+    }
+
     /// The open menus of the window `root` belongs to, measured from its content.
-    /// Not a tooltip: it closes by itself, and a pointer in it would be free.
+    /// Not a tooltip: it closes by itself, and a pointer in it would be free. One
+    /// of an X11 app can't be told from a menu.
     fn menu_rects(&self, root: &WlSurface) -> Vec<Rectangle<i32, Logical>> {
         // The X bridge opens menus without a grab, so every popup of it counts.
         let every = from_x_bridge(Some(root));

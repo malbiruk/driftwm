@@ -969,7 +969,7 @@ win game; inp goto 1800 500 , move 300 0; $R msg cursor; inp goto 960 500; keys 
 $R msg action send-cursor-to-output right; $R msg cursor; state .fullscreen
 ```
 
-- **Proof:** the pointer is on `Virtual-2`, then at x 1919 of `Virtual-1`, then on `Virtual-2` with `game` still in the list `fullscreen`.
+- **Proof:** the pointer is on `Virtual-2`, then at x 1919 and a hair (1/1024) of `Virtual-1`, then on `Virtual-2` with `game` still in the list `fullscreen`.
 - **Checked by:** `confine_rule.rs`, `window_rules_test.rs`. A real game on two monitors: nothing.
 - **Traps:** `goto` steers by `msg cursor`, so the push is a `move`. driftwm in a window has an absolute pointer, which the rule doesn't hold.
 

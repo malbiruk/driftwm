@@ -749,16 +749,8 @@ impl DriftWm {
                 // moves so the next action (center-nearest, focus, etc.) targets
                 // the new output even though no real motion event happened.
                 self.focused_output = Some(target_output);
-                // No motion inside such a window gives it the hover focus, so
-                // the next pull has to, whatever navigation or view came before.
-                let under = self.pointer_pick(target_vc, target_canvas).under;
-                if self
-                    .always_confining(under.map(|(focus, _)| focus).as_ref())
-                    .is_some()
-                {
-                    self.user_moved_camera();
-                    self.hover_viewport = None;
-                }
+                // The next motion counts as one that comes from outside.
+                self.focus_moved_since_hover = false;
             }
             Action::SwitchLayout(target) => {
                 // with_xkb_state broadcasts the layout/modifier change to the

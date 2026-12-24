@@ -151,9 +151,9 @@ Four consequences worth knowing before widening the gate:
 `pointer_hold` (`src/input/confine_rule.rs`) answers at each relative motion what the pointer can't leave: from the keyboard focus, the rule, the live grab, the pointer's monitor and its place. There is no flag, so nothing has to let go when the window closes, loses the keyboard or leaves fullscreen. A new way to lose the pointer needs no code here.
 
 - **Only `on_pointer_motion_relative` clamps.** `warp_pointer`, absolute devices and the pen don't: a clamp there would fight a pan, the position hint of an app's lock and `send-cursor-to-output`, which is the way out.
-- **Clamp in the space where the window's edges are whole numbers**: the canvas for a canvas or fullscreen window, the screen for a pin. In the other one an edge can round to just outside, and the app loses the pointer.
+- **Clamp in the space where the window's edges are whole numbers**: the canvas for a canvas or fullscreen window, the screen for a pin. In the other one an edge can round to just outside, and the app loses the pointer. For the same reason the clamp stops 1/1024 px inside: a zoom works the pointer's canvas place out again, and that of a pin is always worked out.
 - **Canvas coordinates inside the window are not enough.** Two monitors can look at the same place, so the window must also be shown on the pointer's monitor. Nor is the pointer focus: a notification over the window would be a way out.
-- **With `focus_follows_mouse`, a motion inside one window with `confine_pointer = true` gives it no hover focus**, or a key that has just left the window would be undone. A path that puts the pointer into such a window without a motion owes it one, as `SendCursorToOutput` does.
+- **With `focus_follows_mouse`, a motion inside one window with `confine_pointer = true` gives it no hover focus once the keyboard has gone elsewhere** (`focus_moved_since_hover`), or a key that has just left the window would be undone. Whatever changes the window focus sets the flag, and every other motion clears it, so a window entered with the release of a button, or as a menu closes over it, takes the focus at the next motion. `SendCursorToOutput` clears it too.
 
 ## A drawn border is its window's; `resize_on_border` adds the edge drag and the invisible band
 

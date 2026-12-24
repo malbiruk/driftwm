@@ -480,6 +480,7 @@ impl DriftWm {
             armed_constraint: None,
             hover_viewport: None,
             hover_follows_camera: true,
+            focus_moved_since_hover: false,
             commits_since_render: 0,
             focused_output: None,
             gesture_output: None,

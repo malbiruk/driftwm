@@ -1468,6 +1468,11 @@ pub struct DriftWm {
     /// the cursor is unaffected. The pull also declines while touch hides the
     /// cursor, regardless of this flag.
     pub hover_follows_camera: bool,
+    /// Whether the window focus has changed since the pointer last moved, but for
+    /// a motion that [`DriftWm::hover_waits`] left unanswered: a key went to
+    /// another window. Set by [`DriftWm::set_focus_intent`], cleared by
+    /// [`DriftWm::maybe_hover_focus`].
+    pub focus_moved_since_hover: bool,
     /// wl_surface commits since the last rendered frame. Tracy diagnostic
     /// counter (plotted as `frame.commits`); sampled and reset on every
     /// render_frame, so it's only meaningful on a single-output profiling

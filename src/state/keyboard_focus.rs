@@ -104,6 +104,7 @@ impl DriftWm {
             return;
         }
         self.window_focus = intent;
+        self.focus_moved_since_hover = true;
         self.session_store_mark_dirty();
     }
 
