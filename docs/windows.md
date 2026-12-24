@@ -25,10 +25,11 @@ windows with a fixed place on the canvas, below the others.
 
 A new window opens next to the focused one, with a small gap, and the view moves to it.
 If less than a third of the focused window is in view, it opens next to the window nearest
-to the middle of the view. It opens in the middle of the view, or where
-[`focus_placement`](navigation.md#focus_placement) says, if no window has that much in view, if
-there is no room, or after a click on the empty canvas. If another window is there, it opens in
-the nearest free place, with the same gap. On a
+to the middle of the view. If there is no room, it opens in the middle of the view, or where
+[`focus_placement`](navigation.md#focus_placement) says, on top of the windows there.
+
+If no window has that much in view, or after a click on the empty canvas, it opens there if the
+place is free, else in the nearest free place, and joins no [group](snapping.md). On a
 [canvas with a border](canvas.md#a-canvas-with-a-border) with no free place left, it opens on
 top of a window.
 
@@ -44,7 +45,7 @@ Default: `"auto"`
 
 Where a new window opens if no window rule gives it a place:
 
-- `"auto"`: beside the focused window, or beside the nearest one in view. If there is no room, or after a click on the empty canvas, at the place of "center". If another window is there, in the nearest free place.
+- `"auto"`: beside the focused window, or beside the nearest one in view. If there is no room, at the place of "center", on top of the windows there. With no window to go beside, as after a click on the empty canvas, at that place if it is free, else in the nearest free one.
 - `"center"`: at the place that `focus_placement` names, also on top of another window. The view follows it.
 - `"cursor"`: at the pointer, inside the part of the screen without panels. The view stays.
 

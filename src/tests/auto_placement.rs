@@ -1,6 +1,7 @@
 //! `placement = "auto"` anchor selection: which element a new window docks
 //! against when the focused window can't serve as the anchor, when it stays
-//! centered instead, and which free place it takes when another window is there.
+//! centered instead, on top of its group or in the free place nearest to the
+//! center.
 //! Every scenario runs at zoom 1 with the camera at the canvas origin, so a
 //! 1920×1080 output puts the viewport center at canvas (960, 540) and canvas
 //! coordinates read straight off the screen.
@@ -15,8 +16,11 @@ use crate::state::{MapPending, StageWindow, SuspendedId};
 
 use super::client::ClientId;
 use super::input_backend::{FakeDevice, click};
-use super::relaunch::{begin_window, finish_window};
-use super::{Fixture, config, map_window, park_view, settle, window_by_app_id, window_position};
+use super::relaunch::{begin_window, client_close, finish_window};
+use super::{
+    Fixture, config, keyboard_focus, map_window, park_view, server_surface, settle,
+    window_by_app_id, window_position,
+};
 
 /// Park the camera at `(x, y)` with zoom 1 — the compositor camera and the
 /// active output's viewport in step, the way a settled navigation leaves them.
@@ -159,7 +163,7 @@ fn a_window_still_awaiting_placement_is_never_an_anchor() {
         .map_window(StageWindow::Client(seeded.clone()), (960, 540), true);
     f.state()
         .map_pending
-        .insert(super::server_surface(&seeded), MapPending::default());
+        .insert(server_surface(&seeded), MapPending::default());
 
     let side = stand_in(&mut f, 1, (300, 200), (200, 200));
     let pos = auto_pos(&mut f, &placing, None)
@@ -515,11 +519,32 @@ fn opened_at(f: &mut Fixture, app_id: &str) -> (i32, i32) {
     window_position(f, &window).into()
 }
 
+/// Open two 400×300 windows that both appeared before either had a size.
+fn opened_together(f: &mut Fixture) -> [(i32, i32); 2] {
+    ["first", "second"]
+        .map(|app_id| {
+            let id = f.add_client();
+            (app_id, id, begin_window(f, id, app_id))
+        })
+        .map(|(app_id, id, surface)| {
+            finish_window(f, id, &surface, (400, 300));
+            let window = window_by_app_id(f, app_id).unwrap();
+            window_position(f, &window).into()
+        })
+}
+
+/// Whether a drag of `app_id`'s window with its group moves that window alone.
+fn in_no_group(f: &mut Fixture, app_id: &str) -> bool {
+    let window = StageWindow::Client(window_by_app_id(f, app_id).unwrap());
+    let at = f.state().stage.position_of(&window).unwrap();
+    f.state().cluster_snapshot_for_drag(&window, at).is_empty()
+}
+
 /// The view goes to where the window went, or stays if the window takes no
 /// focus.
 #[test]
 fn after_a_click_on_the_empty_canvas_a_window_in_the_middle_is_not_covered() {
-    for (rule, camera) in [("", (0.0, 312.0)), ("focus_on_open = false", (0.0, 0.0))] {
+    for (rule, camera) in [("", (0.0, 324.0)), ("focus_on_open = false", (0.0, 0.0))] {
         let mut f = Fixture::with_config(config(&format!(
             "[[window_rules]]\napp_id = \"new\"\n{rule}\n"
         )));
@@ -528,16 +553,57 @@ fn after_a_click_on_the_empty_canvas_a_window_in_the_middle_is_not_covered() {
         click_on_the_empty_canvas(&mut f);
 
         // Above is as near.
-        assert_eq!(opened_at(&mut f, "new"), (760, 702), "{rule}");
+        assert_eq!(opened_at(&mut f, "new"), (760, 714), "{rule}");
 
         settle(&mut f);
         assert_eq!(f.state().camera(), Point::from(camera), "{rule}");
     }
 }
 
+#[test]
+fn a_window_in_a_free_place_is_in_no_group() {
+    for (gap, y) in [(0, 693), (2, 695), (12, 714)] {
+        let mut f = Fixture::with_config(config(&format!("[snap]\ngap = {gap}\n")));
+        f.add_output(1, (1920, 1080));
+        window_at(&mut f, "middle", MIDDLE);
+        click_on_the_empty_canvas(&mut f);
+
+        assert_eq!(opened_at(&mut f, "new"), (760, y), "gap {gap}");
+        assert!(in_no_group(&mut f, "new"), "gap {gap}");
+    }
+}
+
+#[test]
+fn closing_a_window_in_a_free_place_gives_the_focus_to_the_window_used_before() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "middle", MIDDLE);
+    let used = window_at(&mut f, "used", (100, MIDDLE.1));
+    click_on_the_empty_canvas(&mut f);
+    let id = f.add_client();
+    let new = map_window(&mut f, id, "new", (400, 300));
+    settle(&mut f);
+
+    client_close(&mut f, id, &new);
+
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&used)));
+}
+
+/// The first one takes the focus, so the second goes beside the window nearest
+/// to the middle.
+#[test]
+fn two_windows_opened_together_after_a_click_cover_nothing() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "middle", MIDDLE);
+    click_on_the_empty_canvas(&mut f);
+
+    assert_eq!(opened_together(&mut f), [(760, 714), (760, 78)]);
+}
+
 /// A focused window in the middle of the view, with four more 40 px off its
-/// sides: beside it there is no room, and the nearest places are the corners.
-fn cross(f: &mut Fixture) {
+/// sides: beside it there is no room.
+fn cross(f: &mut Fixture) -> Window {
     for (app_id, at) in [
         ("left", (320, 390)),
         ("right", (1200, 390)),
@@ -550,34 +616,41 @@ fn cross(f: &mut Fixture) {
     f.state()
         .raise_and_focus(&anchor, SERIAL_COUNTER.next_serial());
     park_view(f, Point::from((0.0, 0.0)), 1.0);
+    anchor
 }
 
 #[test]
-fn with_no_slot_beside_its_group_the_window_takes_the_nearest_free_place() {
+fn with_no_slot_beside_its_group_the_window_opens_on_top_in_the_middle() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     cross(&mut f);
 
-    assert_eq!(opened_at(&mut f, "new"), (1172, 702));
+    assert_eq!(opened_at(&mut f, "new"), (785, 415));
 }
 
 #[test]
-fn two_windows_opened_together_take_two_places() {
+fn closing_a_window_on_top_of_a_group_goes_back_to_the_group() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let anchor = cross(&mut f);
+    let id = f.add_client();
+    let new = map_window(&mut f, id, "new", (400, 300));
+    park_view(&mut f, Point::from((5000.0, 5000.0)), 1.0);
+
+    client_close(&mut f, id, &new);
+    settle(&mut f);
+
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&anchor)));
+    assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
+}
+
+#[test]
+fn two_windows_opened_together_with_no_slot_do_not_hide_each_other() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     cross(&mut f);
-    let apps = ["first", "second"].map(|app_id| {
-        let id = f.add_client();
-        (app_id, id, begin_window(&mut f, id, app_id))
-    });
 
-    let places: [(i32, i32); 2] = apps.map(|(app_id, id, surface)| {
-        finish_window(&mut f, id, &surface, (400, 300));
-        let window = window_by_app_id(&mut f, app_id).unwrap();
-        window_position(&mut f, &window).into()
-    });
-
-    assert_eq!(places, [(1172, 702), (1172, 78)]);
+    assert_eq!(opened_together(&mut f), [(785, 415), (810, 440)]);
 }
 
 /// Less than a third of the stand-in is in view, so nothing opens beside it.
@@ -593,22 +666,26 @@ fn a_view_on_a_sliver_of_a_large_element_opens_the_new_window_beside_it() {
     );
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
-    assert_eq!(opened_at(&mut f, "new"), (-12, 390));
+    assert_eq!(opened_at(&mut f, "new"), (-24, 390));
 
     f.state().dismiss_suspended(sid);
 }
 
+/// A window at the gap from the middle would take the new one into its group.
 #[test]
-fn a_middle_a_gap_away_from_a_window_is_free() {
-    let mut f = Fixture::new();
-    f.add_output(1, (1920, 1080));
-    window_at(&mut f, "beside", (MIDDLE.0 - 412, MIDDLE.1));
-    click_on_the_empty_canvas(&mut f);
+fn a_middle_twice_the_gap_away_from_a_window_is_free() {
+    for (away, x) in [(24, 760), (12, 772)] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        window_at(&mut f, "beside", (MIDDLE.0 - 400 - away, MIDDLE.1));
+        click_on_the_empty_canvas(&mut f);
 
-    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+        assert_eq!(opened_at(&mut f, "new"), (x, 390), "{away} away");
 
-    settle(&mut f);
-    assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
+        settle(&mut f);
+        let moved = f64::from(x - MIDDLE.0);
+        assert_eq!(f.state().camera(), Point::from((moved, 0.0)), "{away} away");
+    }
 }
 
 #[test]
@@ -662,7 +739,7 @@ fn a_window_waiting_for_its_place_is_not_in_the_way() {
     assert!(
         f.state()
             .map_pending
-            .contains_key(&super::server_surface(&waiting)),
+            .contains_key(&server_surface(&waiting)),
         "precondition: it waits"
     );
 

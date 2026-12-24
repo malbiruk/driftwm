@@ -660,10 +660,29 @@ fn on_a_canvas_with_a_border_the_free_place_is_inside() {
 
     let (a, new) = (window_frame(&mut f, &a), window_frame(&mut f, &new));
     assert_eq!(
-        (new.x_low, new.y_high + f.state().config.snap_gap),
+        (new.x_low, new.y_high + 2.0 * f.state().config.snap_gap),
         (a.x_low, a.y_low),
-        "above it, a gap away: {a:?}, {new:?}"
+        "above it, twice the gap away: {a:?}, {new:?}"
     );
+}
+
+/// `a` has no room above, below and to its left on the canvas, and `b` to its
+/// right. The free place is to the right of `b`.
+#[test]
+fn on_a_canvas_with_a_border_a_window_with_no_slot_opens_on_top_inside() {
+    let mut f = Fixture::with_config(config("[canvas]\nsize = [1400, 500]\n"));
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "b", (400, 300), (-160, -150));
+    let a = window_at(&mut f, "a", (400, 300), (-600, -150));
+    focus(&mut f, &a);
+    park_view(&mut f, pt(-1360.0, -540.0), 1.0);
+    f.state().update_output_from_camera();
+
+    let id = f.add_client();
+    map_window(&mut f, id, "new", (400, 300));
+    let new = window_by_app_id(&mut f, "new").unwrap();
+
+    assert_eq!(position(&mut f, &new), (-575.0, -125.0));
 }
 
 #[test]

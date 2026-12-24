@@ -5,7 +5,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, Chrome};
-use driftwm::layout::free_place::nearest_free_place;
+use driftwm::layout::free_place::{free_distance, nearest_free_place};
 use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::WindowExt;
 
@@ -100,19 +100,10 @@ impl DriftWm {
         }
     }
 
-    /// Spawn pos for `window_placement = "auto"`: snap-place adjacent to a
-    /// cluster already in view. Returns a content top-left — stepped in from the
-    /// frame `place_auto` picks, so it is the visual frame that snaps to the
-    /// neighbor.
-    ///
-    /// `anchor` is the focus snapshotted at `new_toplevel` time, used while it
-    /// is *usable* — an eligible canvas element, visible enough that the user is
-    /// plausibly working on its cluster. When it isn't (panned away, on another
-    /// output, widget/pinned/fullscreen, or gone) the nearest element in view
-    /// stands in for it, so a new window still joins what you are looking at.
-    /// `None` — caller falls back to center — when the user deliberately cleared
-    /// focus by clicking empty canvas, when nothing in view qualifies, or when
-    /// no slot fits.
+    /// Spawn pos for `window_placement = "auto"`: snap-place adjacent to the
+    /// cluster of [`Self::auto_anchor`]. Returns a content top-left — stepped in
+    /// from the frame `place_auto` picks, so it is the visual frame that snaps to
+    /// the neighbor. `None` without an anchor or when no slot fits.
     ///
     /// `new_window` is excluded from anchor search and obstacle list. Without
     /// the skip we'd anchor the new window against itself, since by the time
@@ -125,8 +116,26 @@ impl DriftWm {
         new_size: Size<i32, Logical>,
         chrome: Chrome,
     ) -> Option<CanvasLoc> {
+        let anchor = self.auto_anchor(new_window, anchor)?;
+        self.place_adjacent_to(&anchor, new_window, new_size, chrome)
+    }
+
+    /// The element `new_window` opens beside with `window_placement = "auto"`.
+    ///
+    /// `anchor` is the focus snapshotted at `new_toplevel` time, used while it
+    /// is *usable* — an eligible canvas element, visible enough that the user is
+    /// plausibly working on its cluster. When it isn't (panned away, on another
+    /// output, widget/pinned/fullscreen, or gone) the nearest element in view
+    /// stands in for it, so a new window still joins what you are looking at.
+    /// `None` when the user deliberately cleared focus by clicking empty canvas
+    /// or when nothing in view qualifies.
+    pub(super) fn auto_anchor(
+        &self,
+        new_window: &Window,
+        anchor: Option<&StageWindow>,
+    ) -> Option<StageWindow> {
         if let Some(focused) = anchor.filter(|a| self.usable_auto_anchor(a)) {
-            return self.place_adjacent_to(focused, new_window, new_size, chrome);
+            return Some(focused.clone());
         }
 
         // Clicking empty canvas is a deliberate blank slate: honor it and let
@@ -135,8 +144,7 @@ impl DriftWm {
             return None;
         }
 
-        let anchor = self.nearest_auto_anchor(new_window)?;
-        self.place_adjacent_to(&anchor, new_window, new_size, chrome)
+        self.nearest_auto_anchor(new_window)
     }
 
     /// Whether the focus snapshot `anchor` can anchor an auto placement: an
@@ -348,8 +356,7 @@ impl DriftWm {
 
     /// The content top-left nearest to `seed` where the new window `placing`,
     /// of `frame` as [`frame_of`] gives it, covers no other window or stand-in
-    /// and stands no closer to one than the snap gap. `None` when the fence
-    /// leaves no such place.
+    /// and is in no group. `None` when the fence leaves no such place.
     pub(super) fn free_place_near(
         &self,
         seed: CanvasLoc,
@@ -372,7 +379,7 @@ impl DriftWm {
             &in_the_way,
             frame.size.into(),
             (seed.to_f64() + frame.loc).into(),
-            self.config.snap_gap,
+            free_distance(self.config.snap_gap),
             bounds,
         )?;
         Some(CanvasLoc::rounded(Point::from(place) - frame.loc))

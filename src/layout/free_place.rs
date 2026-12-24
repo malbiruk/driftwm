@@ -8,6 +8,13 @@ use super::snap::SnapRect;
 /// window that a navigation centered differ by its rounding, up to 1 px each.
 const TIE: f64 = 2.0;
 
+/// How far from the others a window in a free place stands: farther than the
+/// snap gap, so that it is in no group. A group forgives 1 px, and rounding
+/// costs up to one more.
+pub fn free_distance(snap_gap: f64) -> f64 {
+    (2.0 * snap_gap).max(snap_gap + 3.0)
+}
+
 /// The frame top-left nearest to `seed` where a frame of `size` keeps `gap` to
 /// every obstacle. Of equally near ones it is the rightmost, then the lowest.
 /// `bounds` are the top-lefts allowed, edges included, `seed` among them; `None`

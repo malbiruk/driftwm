@@ -429,7 +429,7 @@ fresh </dev/null; win a; inp goto 960 1000 , click left; win b; wins; view
 printf 'window_placement = "cursor"\n' | fresh; inp goto 700 600; win a; wins; view
 ```
 
-- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas `b` has the x of `a` and is 537 below it, focused, with the view on it. With `cursor` the middle of `a` is at -260, -60 and the view stays at 0, 0.
+- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas `b` has the x of `a` and is 549 below it, focused, with the view on it. With `cursor` the middle of `a` is at -260, -60 and the view stays at 0, 0.
 - **Checked by:** `auto_placement.rs`, `free_place.rs`, `canvas_fence.rs`, `window_opening.rs`, `test_window_rules.py`.
 - **Not run yet:** the line with the click. Its numbers are worked out from the code.
 

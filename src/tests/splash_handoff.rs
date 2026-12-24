@@ -510,6 +510,60 @@ fn an_anchor_with_no_room_falls_back_to_the_splash() {
     assert!(!overlaps(&mut f, &m, &s), "beside it (M at {at:?})");
 }
 
+/// W in the middle of the view, focused, with a window 40 px off each side and
+/// one farther to the left, and the app's splash on top of W.
+fn launch_with_no_room(f: &mut Fixture) -> ClientId {
+    f.add_output(1, (1920, 1080));
+    let w = place(f, "w", MAIN, (0, 0));
+    for (app_id, at) in [
+        ("left", (-440, 0)),
+        ("right", (440, 0)),
+        ("above", (0, -340)),
+        ("below", (0, 340)),
+        ("far", (-1000, 10)),
+    ] {
+        place(f, app_id, MAIN, at);
+    }
+    focus_at_origin(f, &w);
+    park_view(f, Point::from((-760.0, -390.0)), 1.0);
+    let app = f.add_client();
+    let (s, _) = open(f, app, "app", (200, 150));
+    let at = frame(f, &s);
+    assert_eq!((at.x_low, at.y_low), (100.0, 75.0), "the splash is on W");
+    app
+}
+
+/// Test 8c. With no room beside W or the splash the main window opens on them.
+#[test]
+fn an_anchor_and_a_splash_with_no_room_are_covered() {
+    let mut f = Fixture::new();
+    let app = launch_with_no_room(&mut f);
+
+    let (m, _) = open(&mut f, app, "app", MAIN);
+
+    let at = frame(&mut f, &m);
+    assert_eq!((at.x_low, at.y_low), (25.0, 25.0));
+}
+
+/// Test 8d. While the main window loads, the user pans until W is a third in
+/// view and the splash is not, and clicks on the empty canvas. W is still the
+/// anchor, so the main window opens on what is in the middle of the view.
+#[test]
+fn an_anchor_with_no_room_counts_after_a_click_too() {
+    let mut f = Fixture::new();
+    let app = launch_with_no_room(&mut f);
+    let surface = begin_window(&mut f, app, "app");
+    park_view(&mut f, Point::from((-1770.0, -390.0)), 1.0);
+    let empty = Point::from((-1670.0, 610.0));
+    click(&mut f, &FakeDevice::mouse(), empty, BTN_LEFT);
+
+    finish_window(&mut f, app, &surface, MAIN);
+
+    let m = window_of(&mut f, "app", &surface);
+    let at = frame(&mut f, &m);
+    assert_eq!((at.x_low, at.y_low), (-1010.0, 0.0));
+}
+
 /// Test 9. The splash closes while the main window waits for its first buffer:
 /// the main window keeps the splash's anchor, so it lands against W, not
 /// against whatever lies nearest the view centre.

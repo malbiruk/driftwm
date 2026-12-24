@@ -561,8 +561,9 @@ impl DriftWm {
     /// fullscreen window it would land on, else at the cursor, auto-placed, or
     /// the center seed (per `window_placement`) — only these last three cascaded
     /// off any window already there. Auto placement tries the `redirect` anchor
-    /// first, past the young windows it carries, falls back to `anchor`, and
-    /// then takes the free place nearest to the center seed.
+    /// first, past the young windows it carries, and falls back to `anchor`.
+    /// With no element to go beside, it takes the free place nearest to the
+    /// center seed.
     #[allow(clippy::too_many_arguments)]
     fn canvas_spawn(
         &self,
@@ -656,8 +657,11 @@ impl DriftWm {
                 // Already anchored to the fullscreen window's
                 // saved home; cascade would only fight that.
                 placed
-            } else if auto_pos.is_none()
-                && matches!(self.config.window_placement, WindowPlacement::Auto)
+            } else if matches!(self.config.window_placement, WindowPlacement::Auto)
+                // Beside a group with no slot left it opens on top instead, so
+                // that a close goes back to that group.
+                && redirect.is_none()
+                && self.auto_anchor(window, anchor).is_none()
                 // Widgets are in nobody's way, so only the cascade keeps two
                 // of them apart.
                 && rule.is_none_or(|r| !r.is_widget())
