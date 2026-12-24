@@ -8,6 +8,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasPos, canvas_to_screen};
+use driftwm::window_ext::WindowExt;
 
 use super::{DriftWm, FocusTarget, StageWindow};
 
@@ -73,6 +74,10 @@ impl DriftWm {
     /// The topmost thing drawn at the pointer, if that is a click-through
     /// window: one that is covered there is not switched unseen.
     fn click_through_at_pointer(&self) -> Option<Window> {
+        // A finger leaves the pointer where it was, out of sight.
+        if self.cursor.hidden_by_touch {
+            return None;
+        }
         let output = self.active_output()?;
         let canvas = self.seat.get_pointer()?.current_location();
         let screen = canvas_to_screen(CanvasPos(canvas), self.camera(), self.zoom()).0;
@@ -102,6 +107,8 @@ impl DriftWm {
                         && frame_holds(entry.window, canvas - entry.position.to_f64())
                 })
                 .map(|entry| entry.window)
+                // A panel on the canvas is drawn over widgets.
+                .filter(|w| !w.is_widget() || self.canvas_layer_under(canvas).is_none())
         })?;
         top.client().filter(|w| is_click_through(w)).cloned()
     }

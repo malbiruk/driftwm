@@ -851,6 +851,7 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
     let on_off = |on: bool| if on { "on" } else { "off" };
     writeln!(out, "caps_lock {}", on_off(info.caps_lock))?;
     writeln!(out, "num_lock {}", on_off(info.num_lock))?;
+    let click_through = |on: bool| if on { " click-through" } else { "" };
     writeln!(out, "windows {}", info.windows.len())?;
     for w in &info.windows {
         let mark = if w.is_focused { "*" } else { " " };
@@ -861,8 +862,15 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         };
         writeln!(
             out,
-            "  {mark} #{} {} [{}, {}] {}x{}{}",
-            w.id, w.app_id, w.position[0], w.position[1], w.size[0], w.size[1], title
+            "  {mark} #{} {} [{}, {}] {}x{}{}{}",
+            w.id,
+            w.app_id,
+            w.position[0],
+            w.position[1],
+            w.size[0],
+            w.size[1],
+            click_through(w.click_through),
+            title
         )?;
     }
     writeln!(out, "fullscreen {}", info.fullscreen.len())?;
@@ -884,8 +892,16 @@ fn print_state(out: &mut impl Write, info: &StateInfo) -> std::io::Result<()> {
         let edge = p.edge.map(|edge| format!("{edge} ")).unwrap_or_default();
         writeln!(
             out,
-            "  {} #{} {} {edge}[{}, {}] {}x{}{}",
-            p.output, p.id, p.app_id, p.position[0], p.position[1], p.size[0], p.size[1], title
+            "  {} #{} {} {edge}[{}, {}] {}x{}{}{}",
+            p.output,
+            p.id,
+            p.app_id,
+            p.position[0],
+            p.position[1],
+            p.size[0],
+            p.size[1],
+            click_through(p.click_through),
+            title
         )?;
     }
     writeln!(out, "layers {}", info.layers.len())?;
@@ -1454,6 +1470,10 @@ mod tests {
 
     #[test]
     fn state_plain_text() {
+        let overlay = WindowInfo {
+            click_through: true,
+            ..window(6, "notes", "todo", false)
+        };
         let state = StateInfo {
             camera: (-960.5, 300.0),
             zoom: 0.5,
@@ -1462,7 +1482,11 @@ mod tests {
             layout_short: "us".into(),
             caps_lock: true,
             num_lock: false,
-            windows: vec![window(1, "foot", "~", true), window(4, "mpv", "", false)],
+            windows: vec![
+                window(1, "foot", "~", true),
+                window(4, "mpv", "", false),
+                overlay,
+            ],
             fullscreen: vec![OutputFullscreen {
                 id: 2,
                 output: "DP-1".into(),
@@ -1492,7 +1516,7 @@ mod tests {
                     edge: Some(PinEdge::BottomRight),
                     position: [20, 40],
                     size: [570, 320],
-                    click_through: false,
+                    click_through: true,
                     capture: None,
                     pid: None,
                 },
@@ -1533,14 +1557,15 @@ mod tests {
              layout English (US) (us)\n\
              caps_lock on\n\
              num_lock off\n\
-             windows 2\n  \
+             windows 3\n  \
              * #1 foot [10, -20] 640x480  \"~\"\n    \
-             #4 mpv [10, -20] 640x480\n\
+             #4 mpv [10, -20] 640x480\n    \
+             #6 notes [10, -20] 640x480 click-through  \"todo\"\n\
              fullscreen 1\n  \
              DP-1 #2 mpv  \"video\"\n\
              pinned 2\n  \
              HDMI-A-1 #3 pavucontrol [20, 40] 320x240\n  \
-             HDMI-A-1 #5 mpv bottom-right [20, 40] 570x320  \"clip\"\n\
+             HDMI-A-1 #5 mpv bottom-right [20, 40] 570x320 click-through  \"clip\"\n\
              layers 1\n    \
              waybar\n\
              canvas-layers 1\n    \

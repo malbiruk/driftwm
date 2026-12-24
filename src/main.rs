@@ -58,8 +58,8 @@ enum Sub {
     ///
     /// Most window commands find their window by part of its `app_id` (upper
     /// and lower case are the same) or by `--id <n>`, the number `state`
-    /// prints. `move`, `resize`, `opacity` and `pin` take `--id` only. With
-    /// neither, a command acts on the focused window, except
+    /// prints. `move`, `resize`, `opacity`, `pin` and `click-through` take
+    /// `--id` only. With neither, a command acts on the focused window, except
     /// `relaunch-command`. An `app_id` never finds a widget: use `--id`.
     ///
     /// `--json` prints the JSON reply. A command that fails prints an error and

@@ -164,8 +164,9 @@ default:
 "mod+c" = "toggle-click-through"
 ```
 
-- The window keeps the keyboard until a click goes to another window. That click raises the window
-  behind, so [pin](#pinning-to-the-screen) the window first: pins stay on top.
+- The window keeps the keyboard until a click goes to another window or to the empty canvas. A click
+  on the window behind raises that one, so [pin](#pinning-to-the-screen) the window first: pins stay
+  on top.
 - All of the window lets clicks through, also its title bar and edges.
 - To turn it off, press the same key with the pointer over the window. That also focuses it. From a
   script, `driftwm msg click-through off --id 5` does it, with the `id` from `driftwm msg state`.

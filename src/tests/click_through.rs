@@ -514,6 +514,39 @@ fn a_covered_one_is_not_switched_unseen() {
     s.toggle();
     s.f.kill_client(shell);
     assert_eq!(s.pointer_lands_on(CONTENT), None, "under a panel");
+
+    // A panel on the canvas, which is drawn over widgets.
+    const WIDGETS: &str = "[[window_rules]]\napp_id = \"*\"\nwidget = true\n\
+                           [[layer_rules]]\nnamespace = \"panel\"\nposition = [700, -550]";
+    let mut s = click_through_with(WIDGETS, "", false);
+    s.click_at(BESIDE);
+    let shell = s.f.add_client();
+    map_top_layer(&mut s.f, shell, "panel", (400, 300), None);
+    s.point_at(CONTENT);
+    s.toggle();
+    s.f.kill_client(shell);
+    assert_eq!(
+        s.pointer_lands_on(CONTENT),
+        None,
+        "under a panel on the canvas"
+    );
+}
+
+/// A finger hides the pointer and leaves it where it was.
+#[test]
+fn after_a_touch_the_key_is_for_the_focused_window() {
+    let mut s = click_through(false);
+    s.point_at(CONTENT);
+    touch_down(&mut s.f, pt(BESIDE), 0);
+    touch_up(&mut s.f, 0);
+    s.sync();
+    s.raise_overlay();
+    assert_eq!(s.typing_in(), Some("behind"), "precondition");
+
+    s.toggle();
+
+    assert_eq!(s.pointer_lands_on(BESIDE), None, "the focused one switched");
+    assert_eq!(s.pointer_lands_on(CONTENT), None, "the overlay did not");
 }
 
 #[test]
