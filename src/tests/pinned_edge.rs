@@ -805,6 +805,9 @@ fn a_click_on_the_border_keeps_the_distance_of_a_window_the_monitor_stops() {
             p.f.state().element_under_interactive_grab(&element),
             "precondition: the press is on the border"
         );
+        if repaints {
+            p.repaint();
+        }
         release(&mut p.f, &mouse, BTN_LEFT);
         p.f.double_roundtrip(p.id);
         if repaints {
@@ -826,6 +829,49 @@ fn a_press_without_a_move_keeps_the_distance_of_a_window_the_monitor_stops() {
 
     p.app_takes((400, 300));
     assert_eq!(p.content_loc(), (50.0, 40.0).into());
+}
+
+/// At 600x500 the old distance still puts it at 0, 0.
+#[test]
+fn a_hand_resize_gives_a_window_the_monitor_stops_a_new_distance() {
+    let mut p = stopped_by_the_monitor();
+    p.resize_by_hand((790.0, 590.0), (-200.0, -100.0));
+    assert_eq!(p.window.geometry().size, (600, 500).into(), "precondition");
+    assert_eq!(p.content_loc(), (0.0, 0.0).into(), "precondition");
+
+    p.resize_verb((400, 300)).unwrap();
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.content_loc(), (200.0, 200.0).into());
+}
+
+/// The app has acked the size it had at the start, but draws a larger one.
+#[test]
+fn a_hand_resize_out_and_back_leaves_the_window_where_it_was() {
+    let mut p = pinned(CORNER, (400, 300));
+    let before = p.content_loc();
+    let mouse = FakeDevice::mouse();
+    let at = before + Point::from((390.0, 290.0));
+    key_press(&mut p.f, KEY_LEFTALT);
+    key_press(&mut p.f, KEY_LEFTSHIFT);
+    pointer_to_screen(&mut p.f, &mouse, at);
+    press(&mut p.f, &mouse, BTN_RIGHT);
+    key_release(&mut p.f, KEY_LEFTSHIFT);
+    key_release(&mut p.f, KEY_LEFTALT);
+    pointer_to_screen(&mut p.f, &mouse, at - Point::from((100.0, 60.0)));
+    p.f.double_roundtrip(p.id);
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    pointer_to_screen(&mut p.f, &mouse, at);
+    p.f.double_roundtrip(p.id);
+    assert_eq!(p.asked_size(), (400, 300), "precondition");
+    p.f.client(p.id).window(&p.surface).ack_last();
+    p.repaint();
+    assert_eq!(p.window.geometry().size, (300, 240).into(), "precondition");
+    release(&mut p.f, &mouse, BTN_RIGHT);
+    p.f.double_roundtrip(p.id);
+
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.window.geometry().size, (400, 300).into());
+    assert_eq!(p.content_loc(), before);
 }
 
 #[test]
@@ -867,6 +913,7 @@ fn pinned_with_a_size_of_its_own_it_stays_when_the_focus_is_answered() {
     map_window(&mut p.f, p.id, "other", (300, 200));
     p.f.state().pin_window(&p.window.clone()).unwrap();
     let place = p.content_loc();
+    p.f.client(p.id).window(&p.surface).ack_last();
     p.repaint();
     assert_eq!(p.content_loc(), place);
 }

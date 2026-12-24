@@ -413,8 +413,10 @@ impl ResizeGrab {
         }
 
         // Waiting without a size to wait for, a pin that holds an edge would take
-        // the next size the app gives itself for the hand's.
+        // the next size the app gives itself for the hand's. An app can still draw
+        // a size from the middle of the drag after acking the last one.
         let nothing_asked = self.last_window_size == self.initial_window_size
+            && window.geometry().size == self.initial_window_size
             && data
                 .stage
                 .pin_of(window)

@@ -277,13 +277,10 @@ impl DriftWm {
     }
 
     /// Take the place the hand gave a pinned `window` as its distance from the
-    /// edge it holds. Call it wherever a drag or a resize has written
-    /// `screen_pos`. A click measures too, so this does nothing while the window
-    /// is where its distance puts it, which can be the limit of the monitor.
+    /// edge it holds. Call it wherever a resize by hand has written `screen_pos`.
     pub(crate) fn measure_pin(&mut self, window: &Window) {
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(held) = site.edge
-            && self.seat_of(window, &site) != Some(site.screen_pos)
             && let Some(output) = self.output_by_name(&site.output)
         {
             let edge = Some(measure_edge(
@@ -297,11 +294,22 @@ impl DriftWm {
         }
     }
 
+    /// [`Self::measure_pin`] for a drag. A click is one too, so this does nothing
+    /// while the window is where its distance puts it, which can be the limit of
+    /// the monitor.
+    pub(crate) fn measure_dragged_pin(&mut self, window: &Window) {
+        if let Some(site) = self.stage.pin_of(window)
+            && self.seat_of(window, site) != Some(site.screen_pos)
+        {
+            self.measure_pin(window);
+        }
+    }
+
     /// A pinned `window` has committed: it keeps its edge if its size changed,
     /// but under a drag its place is the pointer's.
     pub(crate) fn pinned_window_committed(&mut self, window: &Window) {
         if self.element_under_interactive_move(&StageWindow::Client(window.clone())) {
-            self.measure_pin(window);
+            self.measure_dragged_pin(window);
         } else {
             self.seat_pin(window);
         }

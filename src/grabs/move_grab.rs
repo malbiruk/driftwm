@@ -414,7 +414,7 @@ impl MoveGrab {
                 },
             );
             if let Some(window) = element.client() {
-                data.measure_pin(window);
+                data.measure_dragged_pin(window);
             }
         }
         let canvas = CanvasLoc::rounded(

@@ -837,6 +837,7 @@ impl DriftWm {
         // size. The map itself stays unconditional — it doubles as the resize's
         // z-raise.
         let placement_owns_size = self.placement_owns_size(window);
+        let size_changed = current_geo.size != last_committed_size;
 
         if initial_screen_pos.is_some() {
             // Pinned: top/left-edge resize moves `screen_pos` so the opposite
@@ -859,7 +860,9 @@ impl DriftWm {
                         ..site.clone()
                     },
                 );
-                if !placement_owns_size {
+                // A click on the border commits too, and must not take the limit of
+                // the monitor for the distance.
+                if size_changed && !placement_owns_size {
                     self.measure_pin(window);
                 }
                 // Output gone: keep the screen_pos update, skip only the
@@ -906,7 +909,6 @@ impl DriftWm {
         // held-still resize border. The top/left reposition above is derived
         // from the size delta, so an unchanged committed size means no
         // reposition either.
-        let size_changed = current_geo.size != last_committed_size;
         if size_changed {
             self.render.blur_geometry_generation += 1;
         }

@@ -201,9 +201,9 @@ The grab's own `apply_resize` keeps the absolute formula, correctly: a live drag
 
 ## A pin that holds an edge is written through `measure_pin` or `seat_pin`
 
-`PinnedSite::edge` keeps the distance that the rule or the hand set, and `screen_pos` is worked out from it. So a new writer of a pin's `screen_pos` ends in one of the two (`src/state/pinned.rs`): `measure_pin` where a hand has placed the window, `seat_pin` where its size, its frame or its monitor has changed. Never measure a place that was limited to the monitor: the distance would shrink for good on a smaller monitor, or in the moment where a new scale counts before its mode.
+`PinnedSite::edge` keeps the distance that the rule or the hand set, and `screen_pos` is worked out from it. So a new writer of a pin's `screen_pos` ends in one of the two (`src/state/pinned.rs`): `measure_pin` where a hand has placed the window (`measure_dragged_pin` in a drag, which leaves a click alone), `seat_pin` where its size, its frame or its monitor has changed. Never measure a place that was limited to the monitor: the distance would shrink for good on a smaller monitor, or in the moment where a new scale counts before its mode.
 
-A resize by hand measures at every commit until it ends, and a commit after that seats. So such a pin stays in `WaitingForLastCommit` until the app has answered the last size (`owes_last_size`), and a grab that asked for no size leaves it `Idle` at once. `verify_stage_invariants` checks every edge pin against its distance. Tests: `src/tests/pinned_edge.rs`.
+A resize by hand measures at every commit that brings another size until it ends, and a commit after that seats. So such a pin stays in `WaitingForLastCommit` until the app has answered the last size (`owes_last_size`), and a grab that asked for no size leaves it `Idle` at once. `verify_stage_invariants` checks every edge pin against its distance. Tests: `src/tests/pinned_edge.rs`.
 
 ## Exit placement is one shared tail — grow a new exit through it
 
