@@ -15,7 +15,7 @@ use smithay::desktop::Window;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Transform};
 
-use crate::input::is_interaction_tail;
+use crate::input::{PointerGrabKind, is_interaction_tail};
 use crate::state::StageWindow;
 
 use super::client::ClientId;
@@ -463,7 +463,9 @@ fn an_app_keeps_its_pointer_image_when_its_drag_goes_nowhere() {
     let serial = f.client(id).state.pointer_button_serial.unwrap();
     f.client(id).start_drag(&origin, serial);
     f.double_roundtrip(id);
-    assert!(f.state().seat.get_pointer().unwrap().is_grabbed());
+    let pointer = f.state().seat.get_pointer().unwrap();
+    let grab = f.state().pointer_grab_kind(&pointer);
+    assert_eq!(grab, PointerGrabKind::Other, "the drag is under way");
 
     release(&mut f, &mouse, BTN_LEFT);
 

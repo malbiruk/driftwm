@@ -221,12 +221,13 @@ impl dnd::DndGrabHandler for DriftWm {
 impl DriftWm {
     fn drag_ended(&mut self, seat: &Seat<Self>) {
         self.dnd_icon = None;
-        // What the source set for the drag stays until a surface is entered. An
-        // image that a pen's client set is for its window, which the pen may
-        // still be on.
-        if self.pointer_pen_tool().is_none()
-            && seat.get_pointer().unwrap().current_focus().is_none()
-        {
+        // What the source set for the drag stays until a surface is entered. The
+        // image of a pen's tool belongs to the window under it.
+        let tool_has_window = self
+            .last_pointer_under
+            .as_ref()
+            .is_some_and(|(under, _)| self.pen_mutes(under));
+        if !tool_has_window && seat.get_pointer().unwrap().current_focus().is_none() {
             self.cursor_image(seat, CursorImageStatus::default_named());
         }
     }

@@ -20,6 +20,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use driftwm::canvas::CanvasLoc;
 use driftwm::config::{Action, BTN_LEFT, BTN_RIGHT, Direction};
 
+use crate::input::PointerGrabKind;
 use crate::state::StageWindow;
 
 use super::client::{
@@ -1378,6 +1379,9 @@ fn a_tablet_client_keeps_its_tool_cursor_after_a_drag_inside_its_window() {
     let (device, serial) = pen_tip_down_on_tablet_client(&mut f, id, at);
     f.client(id).start_drag(&surface, serial);
     f.double_roundtrip(id);
+    let pointer = f.state().seat.get_pointer().unwrap();
+    let grab = f.state().pointer_grab_kind(&pointer);
+    assert_eq!(grab, PointerGrabKind::Other, "the drag is under way");
     pen_to(&mut f, &device, at + Point::from((60.0, 40.0)));
     f.state()
         .tablet_tool_image(&fake_tool(), CursorImageStatus::Hidden);
@@ -1385,6 +1389,45 @@ fn a_tablet_client_keeps_its_tool_cursor_after_a_drag_inside_its_window() {
     pen_tip_up(&mut f, &device);
 
     assert_eq!(f.state().cursor.cursor_status, CursorImageStatus::Hidden);
+}
+
+/// An app that takes the pen for a mouse sets or hides the pointer for its drag.
+/// The pen stays on no surface after a drop on the bare canvas, so nothing else
+/// would take that back.
+#[test]
+fn the_pointer_is_a_plain_one_after_a_pen_drops_on_the_canvas_for_a_pointer_only_client() {
+    for hides in [false, true] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let surface = map_window(&mut f, id, "app", (800, 600));
+        f.client(id).get_data_device();
+        f.double_roundtrip(id);
+        let window = window_by_app_id(&mut f, "app").unwrap();
+        let origin = f.state().stage.position_of_i32(&window).unwrap().to_f64();
+        let at = origin + Point::from((100.0, 100.0));
+        let device = pen_in_proximity(&mut f, at);
+        pen_to(&mut f, &device, at);
+        pen_tip_down(&mut f, &device);
+        f.double_roundtrip(id);
+        let serial = f.client(id).state.pointer_button_serial.unwrap();
+        f.client(id).start_drag(&surface, serial);
+        f.double_roundtrip(id);
+        // The first move of a drag takes the pointer off its surface.
+        pen_to(&mut f, &device, at + Point::from((10.0, 10.0)));
+        let client = f.client(id);
+        let image = client.create_icon_surface();
+        client.set_pointer_image((!hides).then_some(&image));
+        f.double_roundtrip(id);
+        let plain = CursorImageStatus::default_named();
+        assert_ne!(f.state().cursor.cursor_status, plain, "the source's own");
+
+        // Right of the 800-wide window: bare canvas.
+        pen_to(&mut f, &device, origin + Point::from((900.0, 100.0)));
+        pen_tip_up(&mut f, &device);
+
+        assert_eq!(f.state().cursor.cursor_status, plain, "hides: {hides}");
+    }
 }
 
 /// A scroll-pan slides windows under a cursor the pen still owns. The tablet
