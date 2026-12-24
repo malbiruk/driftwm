@@ -359,6 +359,18 @@ impl DriftWm {
             // /focus — skip navigate_to_window then.
             let deferred_fit_or_fs =
                 self.pending_fit.contains(root) || self.pending_fullscreen.contains_key(root);
+            let reset = self.config.zoom_reset_on_new_window;
+            // Cursor mode is "stay put" by default; only
+            // override in the overview-rescue case (user is
+            // zoomed out and asked for reset).
+            let cursor_overview_rescue = at_cursor && reset && self.zoom() < 1.0 - 1e-9;
+            // Pinned windows have no canvas position to navigate the
+            // camera to; one in front of a stand-in leaves it alone, as an
+            // adoption does.
+            let navigates = may_focus
+                && !self.stage.is_pinned(window)
+                && in_front_of.is_none()
+                && (!at_cursor || cursor_overview_rescue);
             // Adopted windows keep the suspended rect and z-slot —
             // never navigate the camera or raise on adopt. A window
             // still waiting on a deferred adopt needs no term of its
@@ -370,18 +382,7 @@ impl DriftWm {
                 && !deferred_fit_or_fs
                 && !matches!(placement, Placement::Adopted)
             {
-                let reset = self.config.zoom_reset_on_new_window;
-                // Cursor mode is "stay put" by default; only
-                // override in the overview-rescue case (user is
-                // zoomed out and asked for reset).
-                let cursor_overview_rescue = at_cursor && reset && self.zoom() < 1.0 - 1e-9;
-                // Pinned windows have no canvas position to navigate the
-                // camera to; one in front of a stand-in leaves it alone, as an
-                // adoption does.
-                if self.stage.is_pinned(window)
-                    || in_front_of.is_some()
-                    || at_cursor && !cursor_overview_rescue
-                {
+                if !navigates {
                     let serial = SERIAL_COUNTER.next_serial();
                     self.raise_and_focus(window, serial);
                 } else if let Some(output) = &ended_fullscreen {
@@ -415,7 +416,7 @@ impl DriftWm {
                 // destination rect instead.
                 self.start_window_open_animation(window);
 
-                self.apply_queued_geometry_request(root);
+                self.apply_queued_geometry_request(root, navigates);
             }
             if matches!(placement, Placement::Canvas(_)) {
                 self.record_young_window(window, root, pending.anchor.take(), false);

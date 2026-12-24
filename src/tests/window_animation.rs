@@ -27,6 +27,7 @@ use driftwm::stage::ElementId;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use wayland_client::protocol::wl_surface::WlSurface as ClientSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use crate::state::window_animation::AnimSpace;
 use crate::state::{StageWindow, SuspendedId};
@@ -5967,12 +5968,21 @@ fn fly_far_away(f: &mut Fixture) {
     f.state().tick_viewports(TICK);
 }
 
-/// A window goes to the place where it opens, whatever flight is under way. One
-/// that opens straight into fullscreen does so when the fullscreen ends.
+/// The view goes to a window that opens in a flight, unless its rule or the
+/// placement at the pointer leaves the view alone. For one that opens straight
+/// into fullscreen the same holds when the fullscreen ends.
 #[test]
-fn a_window_that_opens_into_fullscreen_in_a_flight_is_in_the_view_after_it() {
+fn after_a_window_opened_into_fullscreen_in_a_flight_the_view_is_as_without_it() {
     let far_rule = "[[window_rules]]\napp_id = \"fs\"\nposition = [-4000, 0]\n";
-    for (toml, first_size) in [("", (800, 600)), ("", (1, 1)), (far_rule, (800, 600))] {
+    let unfocused_rule = "[[window_rules]]\napp_id = \"fs\"\nfocus_on_open = false\n";
+    let at_the_pointer = "window_placement = \"cursor\"\n";
+    for (toml, first_size, in_view) in [
+        ("", (800, 600), true),
+        ("", (1, 1), true),
+        (far_rule, (800, 600), true),
+        (unfocused_rule, (800, 600), false),
+        (at_the_pointer, (800, 600), false),
+    ] {
         let scene = || {
             let mut f = Fixture::with_config(super::config(toml));
             f.add_output(1, (1920, 1080));
@@ -5990,7 +6000,7 @@ fn a_window_that_opens_into_fullscreen_in_a_flight_is_in_the_view_after_it() {
         let surface = map_straight_into_fullscreen(&mut f, id, "fs", first_size);
         let after = leave_opened_fullscreen(&mut f, id, &surface, "fs");
 
-        assert_eq!(after, (without, true), "{first_size:?} {toml}");
+        assert_eq!(after, (without, in_view), "{first_size:?} {toml}");
     }
 }
 
@@ -6011,6 +6021,14 @@ fn a_window_that_opens_into_fullscreen_over_another_is_in_the_view_after_it() {
     tick_until_settled(&mut f);
 
     let surface = map_straight_into_fullscreen(&mut f, id, "second", (800, 600));
+    let configures = &f.client(id).window(&surface).configures_received;
+    assert!(
+        configures.iter().all(|(_, configure)| {
+            !configure.states.contains(&State::Activated)
+                || configure.states.contains(&State::Fullscreen)
+        }),
+        "the focus comes with the fullscreen, not ahead of it: {configures:?}"
+    );
     super::adopt_last_configure(&mut f, id, &first);
     let (_, in_view) = leave_opened_fullscreen(&mut f, id, &surface, "second");
 

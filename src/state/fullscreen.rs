@@ -89,13 +89,13 @@ impl DriftWm {
         self.enter_fullscreen_as(window, target_output, false);
     }
 
-    /// [`Self::enter_fullscreen`] for a window that `just_opened`, straight
-    /// into fullscreen: no navigation has gone to it.
+    /// [`Self::enter_fullscreen`]. `navigates` is for a window that opens straight
+    /// into fullscreen, where without the fullscreen the view would go to it.
     pub(crate) fn enter_fullscreen_as(
         &mut self,
         window: &Window,
         target_output: Option<smithay::output::Output>,
-        just_opened: bool,
+        navigates: bool,
     ) {
         // Widgets, movable or not, never fullscreen. Pinned windows
         // do: they temporarily unpin into a normal fullscreen and re-pin on
@@ -193,9 +193,15 @@ impl DriftWm {
             let os = super::output_state(&output);
             (os.camera, os.zoom)
         };
+        // Stage Activated before the fullscreen configure so it rides that send
+        // — map/raise below don't carry activation, so a window that fullscreens
+        // straight from a background placement (deferred fullscreen request)
+        // would otherwise never receive the hint. Any displaced peer is
+        // deactivated on the wire here. The navigation below would send it alone.
+        self.activate_riding_batch(window);
         // A new window is placed in the view on the screen, which a flight leaves
         // behind. The navigation it skipped says where to come back to instead.
-        if just_opened
+        if navigates
             && self.active_output().as_ref() == Some(&output)
             && (self.landing_view_on(&output) != (saved_camera, saved_zoom)
                 || !self.window_intersects_viewport_on(window, &output))
@@ -246,12 +252,6 @@ impl DriftWm {
             pinned: saved_pinned,
         });
 
-        // Stage Activated before the fullscreen configure so it rides that send
-        // — map/raise below don't carry activation, so a window that fullscreens
-        // straight from a background placement (deferred fullscreen request)
-        // would otherwise never receive the hint. Any displaced peer is
-        // deactivated on the wire here.
-        self.activate_riding_batch(window);
         window.enter_fullscreen_configure(viewport_size);
 
         // Lock the target output's viewport: stop all animations and momentum

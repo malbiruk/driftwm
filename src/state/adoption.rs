@@ -332,15 +332,16 @@ impl DriftWm {
         // slot the user dragged the stand-in to. The flush hands it over once
         // the window has the slot.
         if cause != RevealCause::Adopt {
-            self.apply_queued_geometry_request(root);
+            self.apply_queued_geometry_request(root, false);
             self.window_placed_fresh(&window);
         }
     }
 
     /// Hand over a fullscreen / maximize the client asked for while its window
     /// was hidden and [`Self::queues_geometry_request`] queued instead of
-    /// applying. Fullscreen wins when a client asked for both.
-    pub(crate) fn apply_queued_geometry_request(&mut self, root: &WlSurface) {
+    /// applying. Fullscreen wins when a client asked for both. `navigates` as in
+    /// [`Self::enter_fullscreen_as`].
+    pub(crate) fn apply_queued_geometry_request(&mut self, root: &WlSurface, navigates: bool) {
         let Some(window) = self.window_for_surface(root) else {
             return;
         };
@@ -348,7 +349,7 @@ impl DriftWm {
         let fit = fullscreen.is_none() && self.pending_fit.remove(root);
         if let Some(client_output) = fullscreen {
             let target = self.resolve_fullscreen_output(root, client_output);
-            self.enter_fullscreen_as(&window, target, true);
+            self.enter_fullscreen_as(&window, target, navigates);
         } else if fit {
             // The fit configures its own size, so a stable rect the adopt is
             // still owed — payable only on a commit at the adopted size — would
@@ -517,7 +518,7 @@ impl DriftWm {
             // a first-commit entry ever hides its window, so only that origin
             // can have a queued request to hand over.
             if origin == AdoptOrigin::FirstCommit {
-                self.apply_queued_geometry_request(&root);
+                self.apply_queued_geometry_request(&root, false);
             }
         }
     }
