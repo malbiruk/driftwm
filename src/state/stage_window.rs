@@ -176,7 +176,7 @@ impl SuspendedWindow {
     }
 
     pub fn hidden_from_captures(mut self) -> Self {
-        self.capture_box = Some(Id::new());
+        self.capture_box.get_or_insert_with(Id::new);
         self
     }
 

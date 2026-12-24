@@ -74,12 +74,23 @@ Apart from the color of the border, nothing in `[decorations]` counts for a laye
 ## Letting clicks through
 
 waybar is as wide as the screen, also when it draws only a few buttons. This rule gives clicks,
-scrolls and touches in the gaps to the window or the canvas behind:
+scrolls and touches in the gaps to the window or the canvas behind. For that, the background of the
+panel has to be fully see-through:
 
 ```toml
 [[layer_rules]]
 namespace     = "waybar"
 click_through = "transparent"
+```
+
+waybar's own style has a faint background and a line below it. In `~/.config/waybar/style.css`, this
+takes them away:
+
+```css
+window#waybar {
+    background: transparent;
+    border: none;
+}
 ```
 
 <!-- settings: layer_rules.click_through -->
@@ -95,8 +106,7 @@ Lets the mouse, touch and pen through the surface to what is behind it.
 
 <!-- /settings -->
 
-- A shadow or a faint background color counts as drawn, and so does everything within 8 pixels of
-  something drawn.
+- A shadow counts as drawn, and so does everything within 8 pixels of something drawn.
 - The menus of the panel take all their clicks.
 - Some panels close a menu on a click beside it, with a see-through surface over the whole screen.
   With the rule that click goes to what is behind, and the menu stays open.

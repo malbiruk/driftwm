@@ -53,21 +53,6 @@ pub(crate) enum PinnedChrome {
     Miss,
 }
 
-/// The surface of `layer` or of its popups that takes the input at `point`,
-/// measured from the layer's corner. With the rule `click_through`, a point where
-/// the layer draws nothing is not on it. A menu keeps its whole input region.
-fn surface_of_layer_under(
-    layer: &LayerSurface,
-    point: Point<f64, Logical>,
-    rule: impl FnOnce() -> AppliedLayerRule,
-) -> Option<(WlSurface, Point<i32, Logical>)> {
-    let hit = layer.surface_under(point, WindowSurfaceType::ALL)?;
-    let passed = rule().click_through == Some(true)
-        && root_of(&hit.0) == *layer.wl_surface()
-        && is_see_through(layer, point);
-    (!passed).then_some(hit)
-}
-
 impl DriftWm {
     /// Whether any suspended stand-in is on the stage — gates the per-motion
     /// `decoration_under` scans so a canvas with no stand-ins pays nothing.
@@ -1100,6 +1085,24 @@ impl DriftWm {
         self.resize_band_at(element, loc, pos, zoom)
     }
 
+    /// The surface of `layer` or of its popups that takes the input at `point`,
+    /// measured from the layer's corner. With the rule `click_through`, a point
+    /// where the layer draws nothing is not on it. A menu keeps its whole input
+    /// region.
+    fn surface_of_layer_under(
+        &self,
+        layer: &LayerSurface,
+        point: Point<f64, Logical>,
+        rule: impl FnOnce() -> AppliedLayerRule,
+    ) -> Option<(WlSurface, Point<i32, Logical>)> {
+        let hit = layer.surface_under(point, WindowSurfaceType::ALL)?;
+        let passed = self.config.layers_pass_clicks()
+            && rule().click_through == Some(true)
+            && root_of(&hit.0) == *layer.wl_surface()
+            && is_see_through(layer, point);
+        (!passed).then_some(hit)
+    }
+
     /// Find a canvas-positioned layer surface under the given canvas position.
     /// These live in canvas coords (like xdg windows), so no coordinate tricks needed.
     pub(crate) fn canvas_layer_under(
@@ -1113,7 +1116,7 @@ impl DriftWm {
             };
             let surface_local = canvas_pos - pos;
             if let Some((wl_surface, sub_loc)) =
-                surface_of_layer_under(&cl.surface, surface_local, || {
+                self.surface_of_layer_under(&cl.surface, surface_local, || {
                     self.canvas_layer_applied_rule(idx)
                 })
             {
@@ -1145,7 +1148,7 @@ impl DriftWm {
             for (surface, geo) in self.layers_on_sorted(&output, layer) {
                 let surface_local = screen_pos - geo.loc.to_f64();
                 if let Some((wl_surface, sub_loc)) =
-                    surface_of_layer_under(&surface, surface_local, || {
+                    self.surface_of_layer_under(&surface, surface_local, || {
                         self.config.resolve_layer_rules(surface.namespace())
                     })
                 {

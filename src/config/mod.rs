@@ -1694,6 +1694,14 @@ impl Config {
             .iter()
             .any(|r| r.applied.layer_order.is_some())
     }
+
+    /// Whether any rule lets clicks through a layer surface, so that a pick can
+    /// skip resolving rules.
+    pub fn layers_pass_clicks(&self) -> bool {
+        self.layer_rules
+            .iter()
+            .any(|r| r.applied.click_through == Some(true))
+    }
 }
 
 /// Render a modifier set as a binding string (e.g. `alt+shift`) for messages.

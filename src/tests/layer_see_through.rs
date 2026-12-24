@@ -97,13 +97,18 @@ impl Shm {
     }
 
     fn attach(&self, bar: &LayerSurface) -> Memory {
+        self.attach_to(bar, &bar.surface)
+    }
+
+    /// Attaches to `surface`, the bar's own or a child of it.
+    fn attach_to(&self, bar: &LayerSurface, surface: &WlSurface) -> Memory {
         let file = super::client::shm_file(&self.bytes);
         let (w, h) = self.texels;
         let len = self.bytes.len() as i32;
         let pool = bar.shm.create_pool(file.as_fd(), len, &bar.qh, ());
         let buffer = pool.create_buffer(self.offset, w, h, self.stride, self.format, &bar.qh, ());
-        bar.surface.attach(Some(&buffer), 0, 0);
-        bar.surface.damage_buffer(0, 0, w, h);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, w, h);
         Memory { file, pool, buffer }
     }
 }
@@ -209,6 +214,15 @@ impl Scene {
         Shm::of(SIZE, drawn).attach(bar);
         bar.commit();
         self.sync();
+    }
+
+    /// Whether the server has thrown the bar's app out. It clears a lost client
+    /// away with the next request of any.
+    fn bar_is_cut_off(&mut self) -> bool {
+        self.f.client(self.behind).send_sync();
+        self.f.pump(2);
+        let output = self.f.state().active_output().unwrap();
+        layer_map_for_output(&output).len() == 0
     }
 
     fn reload(&mut self, toml: &str) {
@@ -375,6 +389,61 @@ fn a_child_surface_drawn_over_the_see_through_bar_takes_the_pointer() {
     for at in [(281.0, 50.0), (300.0, 69.0), (50.0, 40.0)] {
         assert_eq!(s.lands_on(at), "behind", "{at:?}");
     }
+}
+
+/// The child is drawn below the bar's own surface, and asked after it.
+#[test]
+fn a_see_through_child_below_the_bar_changes_nothing_about_the_bar() {
+    for (format, lines) in [(Format::Argb8888, 0), (Format::Xrgb8888, 1)] {
+        let said = warnings_during(|| {
+            let mut s = scene_with(RULE, |bar| {
+                let mut picture = Shm::of(SIZE, &DRAWN);
+                picture.format = format;
+                picture.attach(bar);
+            });
+            let (id, bar) = (s.bar_app, s.bar.clone());
+            let size = (SIZE.0 as u16, SIZE.1 as u16);
+            let client = s.f.client(id);
+            let (_, place) = client.create_subsurface_with_role(&bar, (0, 0), size);
+            place.place_below(&bar);
+            bar.commit();
+            s.sync();
+            assert_eq!(s.lands_on(ON_BUTTON), "bar", "{format:?}");
+        });
+        let found = said.matches("click_through has no effect").count();
+        assert_eq!(found, lines, "{format:?}: {said}");
+    }
+}
+
+/// Every child is 5 times as dense as the canvas, so one takes 6400 pixels.
+#[test]
+fn a_bar_with_too_many_pixels_around_the_point_is_solid() {
+    for (children, expected) in [(1, "behind"), (2, "bar")] {
+        let mut s = scene_with(RULE, |bar| drop(Shm::of(SIZE, &[]).attach(bar)));
+        let (id, bar) = (s.bar_app, s.bar.clone());
+        for _ in 0..children {
+            let client = s.f.client(id);
+            let child = client.create_subsurface(&bar, (200, 0), (200, 100));
+            Shm::of((1000, 500), &[]).attach_to(client.layer(&bar), &child);
+            child.commit();
+        }
+        bar.commit();
+        s.sync();
+        assert_eq!(s.lands_on((300.0, 50.0)), expected, "{children}");
+    }
+}
+
+/// A read would fault and cut the app off, as the memory is empty.
+#[test]
+fn nothing_is_read_of_a_large_picture_shown_in_one_pixel() {
+    let mut memory = None;
+    let mut s = scene_with(RULE, |bar| {
+        memory = Some(Shm::of((2000, 1000), &[]).attach(bar));
+        bar.viewport.set_destination(1, 1);
+    });
+    memory.unwrap().file.set_len(0).unwrap();
+    assert_eq!(s.lands_on((0.5, 0.5)), "bar");
+    assert!(!s.bar_is_cut_off());
 }
 
 #[test]
@@ -693,12 +762,7 @@ fn an_app_that_takes_its_memory_away_takes_only_itself_down() {
         file.set_len(0).unwrap();
         assert_eq!(s.lands_on(GAP), "bar", "what can't be read is solid");
 
-        // The server clears a lost client away with the next request of any.
-        s.f.client(s.behind).send_sync();
-        s.f.pump(2);
-        let output = s.f.state().active_output().unwrap();
-        let bars = layer_map_for_output(&output).len();
-        assert_eq!(bars == 0, read, "{toml:?}, {gives_back}");
+        assert_eq!(s.bar_is_cut_off(), read, "{toml:?}, {gives_back}");
         s.f.kill_client(s.bar_app);
     }
 }

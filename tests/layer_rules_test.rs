@@ -93,8 +93,10 @@ fn click_through_takes_false_or_transparent_and_nothing_else() {
         format!("[[layer_rules]]\nnamespace = \"bar\"\nshadow = true\nclick_through = {value}\n")
     };
     for (value, expected) in [("false", false), ("\"transparent\"", true)] {
-        let applied = load(&rule(value)).resolve_layer_rules("bar");
+        let config = load(&rule(value));
+        let applied = config.resolve_layer_rules("bar");
         assert_eq!(applied.click_through, Some(expected), "{value}");
+        assert_eq!(config.layers_pass_clicks(), expected, "{value}");
     }
     for value in ["true", "\"yes\"", "\"false\""] {
         let (config, warnings) = Config::from_toml_collect(&rule(value)).unwrap();
