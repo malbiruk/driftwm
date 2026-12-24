@@ -37,8 +37,8 @@
 
 <main class="report">
 <h1>Power and memory</h1>
-<p>On our test laptop, driftwm uses about as much power as sway and niri: with nothing open or a fullscreen video, at most about 0.05&nbsp;W more, which is less than 1&nbsp;%.</p>
-<p>We measured this ourselves, with <a href="https://github.com/malbiruk/driftwm-bench">our own tool</a>.</p>
+<p>On the test laptop, driftwm uses about as much power as sway and niri: with nothing open or a fullscreen video, at most about 0.05&nbsp;W more, which is less than 1&nbsp;%.</p>
+<p>These are our own measurements, made with <a href="https://github.com/malbiruk/driftwm-bench">driftwm-bench</a>.</p>
 
 <section aria-labelledby="power">
 <h2 id="power">Power</h2>
@@ -126,7 +126,7 @@
   <p class="axis"><span style="--v: -0.2">-0.2</span><span style="--v: 0">0</span><span style="--v: 0.2">+0.2</span><span style="--v: 0.4">+0.4</span><span style="--v: 0.6">+0.6 W</span></p>
 </div>
 
-<p>The dot far to the right is a round where sway took 5.56&nbsp;W. We do not know why.</p>
+<p>The dot far to the right is a round where sway took 5.56&nbsp;W. The cause is unknown.</p>
 <p>Two rounds of the same compositor differ a little too, so differences under about 0.05&nbsp;W, or 0.1&nbsp;W with a video, mean nothing. Two are bigger in every round:</p>
 <ul>
   <li>With a video alone in a window, sway takes 0.16&nbsp;W less on average. It hands the video straight to the screen and draws nothing itself. With a terminal beside the video, in one round, the difference was gone.</li>
@@ -278,7 +278,7 @@
 </section>
 
 <section aria-labelledby="how">
-<h2 id="how">How we measured</h2>
+<h2 id="how">How it was measured</h2>
 <ul>
   <li>A laptop with an AMD Ryzen 5 4600H and its built-in graphics, 1920x1080 at 60&nbsp;Hz.</li>
   <li>Fedora 45, Linux 7.3.8, Mesa 26.2.8, in December 2026.</li>
@@ -290,7 +290,7 @@
   <li>The terminals were idle. The video had 30 pictures a second, no sound, and was decoded by the graphics card. In a window it was 1280x720.</li>
   <li>GNOME places windows itself, so its terminal lay on top of the video, not beside it.</li>
 </ul>
-<p>The <a href="https://github.com/malbiruk/driftwm-bench">README of our tool</a> has the rest.</p>
+<p>The <a href="https://github.com/malbiruk/driftwm-bench">README of driftwm-bench</a> has the rest.</p>
 </section>
 
 <section aria-labelledby="not">
