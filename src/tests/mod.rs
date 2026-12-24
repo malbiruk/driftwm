@@ -42,6 +42,7 @@ mod canvas_state;
 mod canvas_windows;
 mod capture_pixels;
 mod capture_rule;
+mod capture_rule_random;
 mod chrome_pixels;
 mod cli_docs;
 mod client_teardown;

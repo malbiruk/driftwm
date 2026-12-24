@@ -614,6 +614,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
     let windows = state.window_inventory();
     let (fullscreen, pinned) = state.screen_space_inventory();
     let (layers, canvas_layers) = state.layer_inventory();
+    let uncaptured_layers = state.uncaptured_layers(&layers);
     let layout = active_layout_name(state);
     let layout_short = active_layout_short(state);
     let (caps_lock, num_lock) = state.lock_state();
@@ -657,6 +658,7 @@ pub(crate) fn state_info(state: &mut DriftWm) -> StateInfo {
         fullscreen,
         pinned,
         layers,
+        uncaptured_layers,
         canvas_layers,
         outputs,
         active_bookmark,

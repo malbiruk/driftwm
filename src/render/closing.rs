@@ -25,6 +25,7 @@ use crate::state::{HeldBuffers, SuspendedWindow};
 
 use super::bridge::GlesBridge;
 use super::renderer::DriftRenderer;
+use super::uncaptured::Uncaptured;
 use super::{
     OutputRenderElements, TrimmedElement, WindowRenderAnimation, WindowTransformElement,
     painted_rect, shaders,
@@ -113,6 +114,8 @@ pub(crate) struct ClosePixels {
     /// the instant a client unmaps, and foot-family terminals unmap before
     /// destroying their toplevel — by teardown there is nothing left to read.
     pub geometry: Rectangle<i32, Logical>,
+    /// A rule hides the window from captures, so its last picture as well.
+    hidden: bool,
     /// When these pixels were cloned, so a stale capture can be discarded.
     pub captured_at: Instant,
 }
@@ -208,6 +211,8 @@ pub(crate) fn capture_close_pixels(
         surfaces,
         bounds,
         geometry,
+        hidden: driftwm::config::applied_rule(surface)
+            .is_some_and(|rule| rule.hidden_from_captures()),
         captured_at: now,
     })
 }
@@ -222,6 +227,7 @@ impl ClosePixels {
             surfaces: Vec::new(),
             bounds: Rectangle::from_size(geometry.size.to_f64()),
             geometry,
+            hidden: false,
             captured_at: Instant::now(),
         }
     }
@@ -452,6 +458,8 @@ pub(crate) struct ClosingSnapshot {
     alpha_only: bool,
     /// Shrink amplitude for a normal close (`effects.animation_scale`).
     scale_amplitude: f64,
+    /// As [`ClosePixels::hidden`].
+    hidden: bool,
     progress: f64,
 }
 
@@ -854,6 +862,7 @@ pub(crate) fn snapshot_canvas(
         pinned: None,
         alpha_only,
         scale_amplitude,
+        hidden: pixels.hidden,
         progress: 0.0,
     })
 }
@@ -886,6 +895,7 @@ pub(crate) fn snapshot_screen(
         pinned: Some((output, screen_rect)),
         alpha_only,
         scale_amplitude,
+        hidden: pixels.hidden,
         progress: 0.0,
     })
 }
@@ -948,14 +958,17 @@ impl ClosingSnapshot {
             Rectangle::new(loc_phys, size_phys),
             Scale::from(1.0),
         );
-        Some(OutputRenderElements::ClosingSnapshot(
-            WindowTransformElement::new(
-                TrimmedElement::from_element(GlesBridge(texture), dst),
-                center,
-                Point::default(),
-                Scale::from(close_scale),
-            ),
-        ))
+        let element = OutputRenderElements::ClosingSnapshot(WindowTransformElement::new(
+            TrimmedElement::from_element(GlesBridge(texture), dst),
+            center,
+            Point::default(),
+            Scale::from(close_scale),
+        ));
+        Some(if self.hidden {
+            Uncaptured::wrap(element)
+        } else {
+            element
+        })
     }
 }
 

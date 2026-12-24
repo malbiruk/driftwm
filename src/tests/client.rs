@@ -1476,19 +1476,24 @@ impl State {
         size: (u16, u16),
     ) -> WlSubsurface {
         let subcompositor = self.subcompositor.as_ref().unwrap();
-        let viewporter = self.viewporter.as_ref().unwrap();
-        let spbm = self.spbm.as_ref().unwrap();
-
         let subsurface = subcompositor.get_subsurface(surface, parent, &self.qh, ());
         subsurface.set_position(position.0, position.1);
+        self.paint_surface(surface, size);
+        parent.commit();
+        subsurface
+    }
+
+    /// Commit a buffer of [`Self::paint`] on a `surface` that is no window,
+    /// popup or layer.
+    pub fn paint_surface(&mut self, surface: &WlSurface, size: (u16, u16)) {
+        let viewporter = self.viewporter.as_ref().unwrap();
+        let spbm = self.spbm.as_ref().unwrap();
         let viewport = viewporter.get_viewport(surface, &self.qh, ());
         viewport.set_destination(i32::from(size.0), i32::from(size.1));
         let [r, g, b, a] = self.paint;
         let buffer = spbm.create_u32_rgba_buffer(r, g, b, a, &self.qh, ());
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
-        parent.commit();
-        subsurface
     }
 
     /// Set `surface`'s pending opaque region to the union of `rects`

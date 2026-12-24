@@ -83,6 +83,8 @@ struct FullscreenInfo<'a> {
     app_id: &'a str,
     title: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    capture: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
 }
 
@@ -93,12 +95,14 @@ impl<'a> From<&'a OutputFullscreen> for FullscreenInfo<'a> {
             output: _,
             app_id,
             title,
+            capture,
             pid,
         } = fullscreen;
         Self {
             id: *id,
             app_id,
             title,
+            capture: *capture,
             pid: *pid,
         }
     }
@@ -118,6 +122,8 @@ struct PinnedInfo<'a> {
     size: [i32; 2],
     click_through: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    capture: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
 }
 
@@ -132,6 +138,7 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             position,
             size,
             click_through,
+            capture,
             pid,
         } = pinned;
         Self {
@@ -142,9 +149,19 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             position: *position,
             size: *size,
             click_through: *click_through,
+            capture: *capture,
             pid: *pid,
         }
     }
+}
+
+/// What a window's `capture` says in the state: only `false`, or nothing.
+fn rule_capture(
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+) -> Option<bool> {
+    driftwm::config::applied_rule(surface)?
+        .hidden_from_captures()
+        .then_some(false)
 }
 
 /// `(app_id, title)` for a toplevel surface; empty strings when unavailable.
@@ -228,6 +245,7 @@ impl DriftWm {
                     suspended: true,
                     mode: self.window_mode(window),
                     click_through: false,
+                    capture: s.capture_box().map(|_| false),
                     pid: None,
                 });
                 continue;
@@ -273,6 +291,7 @@ impl DriftWm {
                 suspended: false,
                 mode: self.window_mode(window),
                 click_through: window.client().is_some_and(is_click_through),
+                capture: rule_capture(&surface),
                 pid: self.client_pid(&surface),
             });
         }
@@ -319,11 +338,21 @@ impl DriftWm {
                     app_id: cl.namespace.clone(),
                     position: [rx, ry],
                     size: [size.w, size.h],
+                    capture: self
+                        .canvas_layer_applied_rule(idx)
+                        .hidden_from_captures()
+                        .then_some(false),
                 })
             })
             .collect();
         canvas_layers.sort_by(|a, b| (&a.app_id, a.position).cmp(&(&b.app_id, b.position)));
         (layers, canvas_layers)
+    }
+
+    /// Those of the namespaces `layers` that a rule hides from captures.
+    pub fn uncaptured_layers(&self, layers: &[String]) -> Vec<String> {
+        let hidden = |ns: &&String| self.config.resolve_layer_rules(ns).hidden_from_captures();
+        layers.iter().filter(hidden).cloned().collect()
     }
 
     /// Screen-space windows (fullscreen + pinned), each tagged with its output:
@@ -345,6 +374,7 @@ impl DriftWm {
                     output: output.clone(),
                     app_id,
                     title,
+                    capture: rule_capture(&surface),
                     pid: self.client_pid(&surface),
                 });
             }
@@ -378,6 +408,7 @@ impl DriftWm {
                 position: [rx, ry],
                 size: [size.w, size.h],
                 click_through: window.client().is_some_and(is_click_through),
+                capture: rule_capture(&surface),
                 pid: self.client_pid(&surface),
             });
         }

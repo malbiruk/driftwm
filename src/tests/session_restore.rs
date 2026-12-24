@@ -3927,3 +3927,71 @@ fn restore_windows_false_rule_carried_record_does_not_grow_across_cycles() {
         }
     }
 }
+
+/// A saved record has no title, so a rule that asks for one may have hidden the
+/// window it came from: its stand-in is hidden too. An exception by title can't
+/// be told to be for it, and opens nothing.
+#[test]
+fn a_restored_stand_in_is_hidden_when_a_rule_for_its_app_hides() {
+    let cache = TempDir::new();
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let apps = ["byapp", "bytitle", "exception", "shown", "plain"];
+
+    let envelope = SessionEnvelope {
+        version: session::VERSION,
+        bookmarks: BTreeMap::new(),
+        saved_at: 0,
+        entries: (1..)
+            .zip(apps)
+            .map(|(id, app)| entry(id, app, Origin::Quit))
+            .collect(),
+        outputs: BTreeMap::new(),
+    };
+    session::write(&path, &envelope, false).unwrap();
+
+    let config = config_restore_with_rule(
+        true,
+        r#"
+        [[window_rules]]
+        app_id = "byapp"
+        capture = false
+        [[window_rules]]
+        app_id = "bytitle"
+        title = "Vault"
+        capture = false
+        [[window_rules]]
+        app_id = "exception"
+        title = "Vault"
+        capture = false
+        [[window_rules]]
+        app_id = "exception"
+        title = "Help"
+        capture = true
+        [[window_rules]]
+        app_id = "shown"
+        capture = false
+        [[window_rules]]
+        app_id = "shown"
+        capture = true
+        "#,
+    );
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &cache, &apps);
+    f.state().session_store.path = Some(path.clone());
+    f.state().load_session();
+
+    let restored = suspended_in_order(&mut f);
+    let hidden: Vec<_> = restored
+        .iter()
+        .filter(|(s, _)| s.capture_box().is_some())
+        .map(|(s, _)| s.identity.app_id.as_str())
+        .collect();
+    assert_eq!(restored.len(), apps.len());
+    assert_eq!(hidden, ["byapp", "bytitle", "exception"]);
+
+    for (s, _) in &restored {
+        f.state().dismiss_suspended(s.id);
+    }
+}

@@ -1447,6 +1447,7 @@ mod tests {
             suspended: false,
             mode: WindowMode::Normal,
             click_through: false,
+            capture: None,
             pid: None,
         }
     }
@@ -1467,6 +1468,7 @@ mod tests {
                 output: "DP-1".into(),
                 app_id: "mpv".into(),
                 title: "video".into(),
+                capture: None,
                 pid: None,
             }],
             pinned: vec![
@@ -1479,6 +1481,7 @@ mod tests {
                     position: [20, 40],
                     size: [320, 240],
                     click_through: false,
+                    capture: None,
                     pid: None,
                 },
                 OutputPinned {
@@ -1490,14 +1493,17 @@ mod tests {
                     position: [20, 40],
                     size: [570, 320],
                     click_through: false,
+                    capture: None,
                     pid: None,
                 },
             ],
             layers: vec!["waybar".into()],
+            uncaptured_layers: vec![],
             canvas_layers: vec![CanvasLayerInfo {
                 app_id: "drift-clock".into(),
                 position: [0, 200],
                 size: [311, 136],
+                capture: None,
             }],
             outputs: vec![
                 OutputInfo {
@@ -1560,6 +1566,7 @@ mod tests {
                 fullscreen: vec![],
                 pinned: vec![],
                 layers: vec![],
+                uncaptured_layers: vec![],
                 canvas_layers: vec![],
                 outputs: vec![],
                 active_bookmark: None,

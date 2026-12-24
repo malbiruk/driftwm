@@ -665,6 +665,9 @@ pub struct PendingRecenter {
 pub struct DndIcon {
     pub surface: WlSurface,
     pub offset: Point<i32, Logical>,
+    /// A rule hides the window or panel the drag started in from captures, so
+    /// the icon as well.
+    pub hidden: bool,
     /// Seat slot of the finger a touch drag's icon follows; `None` for a
     /// pointer drag, whose icon follows the pointer.
     pub touch_slot: Option<smithay::backend::input::TouchSlot>,

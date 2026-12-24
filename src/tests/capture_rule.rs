@@ -11,6 +11,9 @@
 //! takes [`gl::lock`] first.
 
 use driftwm::canvas::CanvasLoc;
+use driftwm::config::BTN_LEFT;
+use driftwm::desktop_entry::DesktopEntryCache;
+use serde_json::Value;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::{Element, Kind, RenderElement, UnderlyingStorage};
@@ -30,9 +33,12 @@ use super::capture_pixels::{
     crop, delivered, ext_frame, rgb_pixels, session_buffer, settle_fonts, wlr_copy, wlr_params,
 };
 use super::client::{ClientId, LayerConfigureProps, PopupProps};
+use super::input_backend::{FakeDevice, pointer_to, pointer_to_screen, press, release};
+use super::real::TempDir;
 use super::{Fixture, gl, window_by_app_id};
 use crate::ipc::protocol::{ScreenshotTarget, WindowSelector};
 use crate::render::OutputRenderElements;
+use crate::state::SuspendedId;
 
 const OUTPUT: (i32, i32) = (640, 400);
 /// The part of the output a region capture takes, over the hidden window.
@@ -40,13 +46,15 @@ const REGION: (i32, i32, i32, i32) = (150, 90, 200, 150);
 
 /// What the hidden client paints, as a single-pixel buffer and in shm.
 const GREEN: [u32; 4] = [0, u32::MAX, 0, u32::MAX];
-const GREEN_BGRA: [u8; 4] = [0, 255, 0, 255];
+/// Where [`Scene::drag`] takes its icon, on the screen.
+const ICON: (i32, i32, i32, i32) = (340, 40, 40, 30);
+pub(super) const GREEN_BGRA: [u8; 4] = [0, 255, 0, 255];
 /// What a `glass*` window paints: see-through, and no colour of its own.
 const GLASS_BGRA: [u8; 4] = [0, 0, 0, 90];
 
 /// `secret*` is hidden unless `capture`, with driftwm's own green chrome.
 /// `glass*` blurs what is behind it.
-fn toml(capture: bool, more: &str) -> String {
+pub(super) fn toml(capture: bool, more: &str) -> String {
     format!(
         "[backend]\n\
          max_capture_fps = 0\n\
@@ -86,10 +94,10 @@ fn toml(capture: bool, more: &str) -> String {
 }
 
 /// One picture, on the screen or on its way out.
-struct Picture {
-    way: &'static str,
+pub(super) struct Picture {
+    pub(super) way: &'static str,
     width: i32,
-    px: Vec<[u8; 3]>,
+    pub(super) px: Vec<[u8; 3]>,
 }
 
 /// Bounds of a set of pixels: x and y of the first and the last.
@@ -101,7 +109,7 @@ impl Picture {
         Self { way, width, px }
     }
 
-    fn green(&self) -> usize {
+    pub(super) fn green(&self) -> usize {
         self.px.iter().filter(|p| is_green(**p)).count()
     }
 
@@ -144,14 +152,17 @@ fn is_black(p: [u8; 3]) -> bool {
     p == [0; 3]
 }
 
-struct Scene {
-    f: Fixture,
-    output: Output,
+pub(super) struct Scene {
+    pub(super) f: Fixture,
+    pub(super) output: Output,
+    pub(super) size: (i32, i32),
+    /// Scale and tile size of the tiled screenshot.
+    tiles: (f64, i32),
     scale: f64,
     /// Paints green, under the names `secret*`.
-    client: ClientId,
-    recorder: ClientId,
-    globals: Globals,
+    pub(super) client: ClientId,
+    pub(super) recorder: ClientId,
+    pub(super) globals: Globals,
     /// The screen's own damage tracking and buffer, one frame old after the
     /// first.
     tracker: OutputDamageTracker,
@@ -162,13 +173,23 @@ struct Scene {
 impl Scene {
     /// `None` when this machine has no EGL.
     fn new(test: &str, toml: &str, scale: f64) -> Option<Self> {
+        Self::sized(test, toml, scale, OUTPUT, (2.0, 97))
+    }
+
+    pub(super) fn sized(
+        test: &str,
+        toml: &str,
+        scale: f64,
+        size: (i32, i32),
+        tiles: (f64, i32),
+    ) -> Option<Self> {
         let mut renderer = gl::surfaceless_renderer(test)?;
         let mut f = Fixture::with_config(super::config(toml));
-        let output = f.add_output_scaled(1, (OUTPUT.0 as u16, OUTPUT.1 as u16), scale);
+        let output = f.add_output_scaled(1, (size.0 as u16, size.1 as u16), scale);
         let texture = Offscreen::<GlesTexture>::create_buffer(
             &mut renderer,
             Fourcc::Abgr8888,
-            Size::from(OUTPUT),
+            Size::from(size),
         )
         .expect("a texture for the screen");
         install_with_blur(&mut f, renderer);
@@ -184,6 +205,8 @@ impl Scene {
             tracker: OutputDamageTracker::from_output(&output),
             f,
             output,
+            size,
+            tiles,
             scale,
             client,
             recorder,
@@ -203,15 +226,78 @@ impl Scene {
     }
 
     /// Opens a window of frosted glass at canvas `at`, over what is there.
-    fn glass(&mut self, app_id: &str, at: (i32, i32), size: (u16, u16)) {
-        let texels = (i32::from(size.0), i32::from(size.1));
-        let pixels = GLASS_BGRA.repeat((texels.0 * texels.1) as usize);
-        super::map_window_shm(&mut self.f, self.client, app_id, size, texels, &pixels);
+    pub(super) fn glass(&mut self, app_id: &str, at: (i32, i32), size: (u16, u16)) {
+        self.open_glass(app_id, size);
         self.place(app_id, at);
     }
 
+    pub(super) fn open_glass(&mut self, app_id: &str, size: (u16, u16)) -> WlSurface {
+        let texels = (i32::from(size.0), i32::from(size.1));
+        let pixels = GLASS_BGRA.repeat((texels.0 * texels.1) as usize);
+        super::map_window_shm(&mut self.f, self.client, app_id, size, texels, &pixels)
+    }
+
+    pub(super) fn close(&mut self, surface: &WlSurface) {
+        self.f.client(self.client).window(surface).destroy();
+        self.f.roundtrip(self.client);
+    }
+
+    fn tick(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.f.state().tick_window_animations(super::TICK);
+        }
+    }
+
+    /// Answers the last configure with a green picture of the size it asks for.
+    pub(super) fn answer(&mut self, surface: &WlSurface) {
+        self.f.double_roundtrip(self.client);
+        let window = self.f.client(self.client).window(surface);
+        let (w, h) = window.configures_received.last().unwrap().1.size;
+        window.set_size(w as u16, h as u16);
+        window.attach_shm_buffer((w, h), &GREEN_BGRA.repeat((w * h) as usize));
+        window.ack_last_and_commit();
+        self.f.double_roundtrip(self.client);
+    }
+
+    /// Presses the mouse at canvas `at`, drags a green icon out of `from` and
+    /// moves it to [`ICON`].
+    pub(super) fn drag(&mut self, from: &WlSurface, at: (f64, f64)) {
+        let mouse = FakeDevice::mouse();
+        self.f.client(self.client).get_data_device();
+        self.f.double_roundtrip(self.client);
+        pointer_to(&mut self.f, &mouse, Point::from(at));
+        press(&mut self.f, &mouse, BTN_LEFT);
+        self.f.roundtrip(self.client);
+        let client = self.f.client(self.client);
+        let serial = client
+            .state
+            .pointer_button_serial
+            .expect("it has the press");
+        let icon = client.create_icon_surface();
+        client.start_drag_with_icon(from, Some(&icon), serial);
+        client
+            .state
+            .paint_surface(&icon, (ICON.2 as u16, ICON.3 as u16));
+        self.f.double_roundtrip(self.client);
+        let to = Point::from((f64::from(ICON.0), f64::from(ICON.1)));
+        pointer_to_screen(&mut self.f, &mouse, to);
+    }
+
+    /// Makes `app_ids` apps that can be started again, so that their windows
+    /// can be suspended.
+    pub(super) fn apps(&mut self, dir: &TempDir, app_ids: &[&str]) {
+        inject_apps(&mut self.f, dir, app_ids);
+    }
+
+    pub(super) fn stand_ins(&mut self) -> Vec<SuspendedId> {
+        let windows = self.f.state().stage.windows();
+        windows
+            .filter_map(|w| w.suspended().map(|s| s.id))
+            .collect()
+    }
+
     /// `frames` on the screen, with nothing captured.
-    fn idle(&mut self, frames: usize) {
+    pub(super) fn idle(&mut self, frames: usize) {
         for _ in 0..frames {
             let elements = self.compose();
             self.screen(&elements);
@@ -225,12 +311,12 @@ impl Scene {
         self.view((0.0, 0.0), 1.0);
     }
 
-    fn view(&mut self, camera: (f64, f64), zoom: f64) {
+    pub(super) fn view(&mut self, camera: (f64, f64), zoom: f64) {
         super::park_view(&mut self.f, Point::from(camera), zoom);
     }
 
     /// A popup beside its parent's top left corner, outside of it.
-    fn popup(&mut self, parent: &WlSurface, layer: bool) {
+    pub(super) fn popup(&mut self, parent: &WlSurface, layer: bool) -> WlSurface {
         let props = PopupProps {
             size: (40, 30),
             anchor_rect: (0, 0, 1, 1),
@@ -244,10 +330,12 @@ impl Scene {
         } else {
             super::map_popup_with(&mut self.f, self.client, parent, props)
         };
-        let popup = self.f.client(self.client).popup(&popup);
+        let surface = popup;
+        let popup = self.f.client(self.client).popup(&surface);
         popup.set_size(40, 30);
         popup.commit();
         self.f.roundtrip(self.client);
+        surface
     }
 
     fn compose(&mut self) -> Vec<OutputRenderElements> {
@@ -291,7 +379,7 @@ impl Scene {
         let mapping = renderer
             .copy_framebuffer(
                 &target,
-                Rectangle::from_size(Size::from(OUTPUT)),
+                Rectangle::from_size(Size::from(self.size)),
                 Fourcc::Abgr8888,
             )
             .expect("read the screen");
@@ -299,7 +387,7 @@ impl Scene {
         let px = rgba_to_rgb(bytes);
         drop(target);
         self.f.state().backend = Some(backend);
-        (Picture::new("the screen", OUTPUT.0, px), damaged)
+        (Picture::new("the screen", self.size.0, px), damaged)
     }
 
     /// Fulfils the captures that wait, from the frame just drawn.
@@ -317,7 +405,7 @@ impl Scene {
 
     /// One frame on the screen, and the same frame through every way out. Of
     /// the windows `apps`, each is captured by itself as well.
-    fn pictures(&mut self, apps: &[&str]) -> (Picture, Vec<Picture>) {
+    pub(super) fn pictures(&mut self, apps: &[&str]) -> (Picture, Vec<Picture>) {
         self.picture_ways(Some(apps))
     }
 
@@ -378,7 +466,7 @@ impl Scene {
         }
         self.f.roundtrip(self.recorder);
         let Some(apps) = apps else {
-            out.retain(|picture| picture.width == OUTPUT.0);
+            out.retain(|picture| picture.width == self.size.0);
             return (screen, out);
         };
 
@@ -391,7 +479,8 @@ impl Scene {
         } else {
             ScreenshotTarget::Viewport
         };
-        out.push(self.screenshot("a tiled screenshot", &target, 2.0, 97));
+        let (scale, tile) = self.tiles;
+        out.push(self.screenshot("a tiled screenshot", &target, scale, tile));
         for app in apps {
             let target = ScreenshotTarget::Window {
                 window: Some(WindowSelector::AppId((*app).to_owned())),
@@ -401,7 +490,7 @@ impl Scene {
         (screen, out)
     }
 
-    fn screenshot(
+    pub(super) fn screenshot(
         &mut self,
         way: &'static str,
         target: &ScreenshotTarget,
@@ -434,7 +523,23 @@ impl Drop for Scene {
             return;
         }
         uninstall_with_blur(&mut self.f, &self.output);
+        // The clients leave after this.
+        self.f.state().config.session.suspend_on_close = false;
+        for id in self.stand_ins() {
+            self.f.state().dismiss_suspended(id);
+        }
+        // What fades holds on to the caches of what it shows.
+        self.tick(super::MAX_TICKS);
     }
+}
+
+fn inject_apps(f: &mut Fixture, dir: &TempDir, app_ids: &[&str]) {
+    for app in app_ids {
+        let entry = format!("[Desktop Entry]\nType=Application\nName={app}\nExec={app}\n");
+        std::fs::write(dir.path().join(format!("{app}.desktop")), entry).unwrap();
+    }
+    let dirs = vec![dir.path().to_path_buf()];
+    f.state().desktop_entry_cache = Some(DesktopEntryCache::new(dirs));
 }
 
 fn rgba_to_rgb(bytes: &[u8]) -> Vec<[u8; 3]> {
@@ -442,7 +547,11 @@ fn rgba_to_rgb(bytes: &[u8]) -> Vec<[u8; 3]> {
     pixels.iter().map(|p| [p[0], p[1], p[2]]).collect()
 }
 
-fn shm_picture(way: &'static str, buffer: &CaptureBuffer, (w, h): (i32, i32)) -> Picture {
+pub(super) fn shm_picture(
+    way: &'static str,
+    buffer: &CaptureBuffer,
+    (w, h): (i32, i32),
+) -> Picture {
     let bytes = buffer.pool_bytes();
     Picture::new(way, w, rgb_pixels(&bytes, 0, w as usize * 4, (w, h)))
 }
@@ -466,8 +575,19 @@ fn open_and_hidden(
 /// the rule, in pictures of the same size, while the screen shows it in both.
 /// Returns the hidden scene's pictures.
 fn assert_hidden_everywhere([open, hidden]: &mut [Scene; 2], apps: &[&str]) -> Vec<Picture> {
-    let (open_screen, open) = open.pictures(apps);
-    let (screen, hidden) = hidden.pictures(apps);
+    assert_hidden(open.pictures(apps), hidden.pictures(apps))
+}
+
+/// [`assert_hidden_everywhere`] for what a picture of the canvas leaves out
+/// anyway.
+fn assert_hidden_on_output([open, hidden]: &mut [Scene; 2]) -> Vec<Picture> {
+    assert_hidden(open.pictures_of_output(), hidden.pictures_of_output())
+}
+
+fn assert_hidden(
+    (open_screen, open): (Picture, Vec<Picture>),
+    (screen, hidden): (Picture, Vec<Picture>),
+) -> Vec<Picture> {
     assert!(screen.green() > 0, "the screen shows it");
     assert!(
         screen.px == open_screen.px,
@@ -767,6 +887,8 @@ fn the_screen_draws_the_same_elements_with_the_rule() {
         let green = &mut s.f.client(s.client).state;
         green.paint = GREEN;
         s.view((10.0, 7.0), 0.9);
+        let window = s.f.client(s.client).state.windows[0].surface.clone();
+        s.drag(&window, (280.0, 170.0));
     }) else {
         return;
     };
@@ -796,13 +918,17 @@ fn the_screen_draws_the_same_elements_with_the_rule() {
             "a new picture is drawn"
         );
         frames.push((marked, look, first.px, repainted.px));
+        release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+        s.f.double_roundtrip(s.client);
     }
     let (hidden, open) = (frames.pop().unwrap(), frames.pop().unwrap());
     assert_eq!(open.0, 0, "without the rule nothing is marked");
     assert!(hidden.0 > 6, "test setup bug: only {} marked", hidden.0);
     let looks = |is: fn(&Look) -> bool| hidden.1.iter().any(is);
     assert!(
-        looks(|l| l.alpha < 1.0) && looks(|l| l.transform != Transform::Normal),
+        looks(|l| l.alpha < 1.0)
+            && looks(|l| l.transform != Transform::Normal)
+            && looks(|l| l.kind == Kind::Cursor),
         "test setup bug: every element has the defaults"
     );
     assert_eq!(open.1, hidden.1);
@@ -943,8 +1069,9 @@ fn frost_cut_from_a_backdrop_with_a_hidden_panel_is_in_no_picture() {
         assert_eq!(hidden.green(), 0, "{}", hidden.way);
     }
 
-    // The backdrop keeps its picture while the panel is only moved, so a window
-    // that takes its frost anew still gets the panel's old place.
+    // The backdrop keeps its picture while the panel is only moved. So does the
+    // frost of a window that stays, and one that moves takes the panel's old
+    // place anew.
     let bar = hidden.f.client(hidden.client).state.layers[0]
         .surface
         .clone();
@@ -955,13 +1082,17 @@ fn frost_cut_from_a_backdrop_with_a_hidden_panel_is_in_no_picture() {
     });
     layer.commit();
     hidden.f.double_roundtrip(hidden.client);
-    hidden.place("glass-left", (12, 20));
-    let left = (12, 20, 300, 360);
-    let (screen, pictures) = hidden.pictures_of_output();
-    assert!(is_shown(&screen, left), "test setup bug: a new backdrop");
-    for picture in &pictures {
-        assert_eq!(picture.green(), 0, "moved: {}", picture.way);
+    for glass in [(10, 20), (12, 20)] {
+        if glass != (left.0, left.1) {
+            hidden.place("glass-left", glass);
+        }
+        let (screen, pictures) = hidden.pictures_of_output();
+        assert!(is_shown(&screen, left), "test setup bug: a new backdrop");
+        for picture in &pictures {
+            assert_eq!(picture.green(), 0, "glass at {glass:?}: {}", picture.way);
+        }
     }
+    let left = (12, 20, 300, 360);
 
     hidden.f.client(hidden.client).layer(&bar).attach_null();
     hidden.f.client(hidden.client).layer(&bar).commit();
@@ -1027,4 +1158,221 @@ fn a_hidden_windows_own_frost_is_hidden_with_it() {
         frosts.count()
     });
     assert_eq!(bare_frosts, [1, 0]);
+}
+
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_hidden_window_that_closes_fades_out_in_no_picture() {
+    let _gl = gl::lock();
+    let Some(mut scenes) = open_and_hidden("capture rule, closing", "", 1.0, |s| {
+        let window = s.window("secret-app", (200, 120), (160, 100));
+        s.idle(1);
+        s.close(&window);
+        s.tick(2);
+        let fading = s.f.state().closing_snapshots.len();
+        assert_eq!(fading, 1, "test setup bug: it closes without a fade");
+    }) else {
+        return;
+    };
+    let pictures = assert_hidden_on_output(&mut scenes);
+    assert_eq!(pictures[0].black_box(), None, "nor a fading box");
+}
+
+/// The old picture of a window lies over the new one while its size changes.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_old_picture_of_a_hidden_window_that_grows_is_in_no_picture() {
+    let _gl = gl::lock();
+    let Some(mut scenes) = open_and_hidden("capture rule, resize", "", 1.0, |s| {
+        let surface = s.window("secret-app", (200, 120), (160, 100));
+        s.idle(1);
+        let window = window_by_app_id(&mut s.f, "secret-app").unwrap().into();
+        let state = s.f.state();
+        let loc = CanvasLoc::from((200, 120));
+        state.resize_element_to(&window, Size::from((240, 150)), loc, false, None);
+        s.answer(&surface);
+        s.tick(2);
+        let fades = s.f.state().resize_crossfades.len();
+        assert_eq!(fades, 1, "test setup bug: it has no old picture");
+    }) else {
+        return;
+    };
+    assert_hidden_on_output(&mut scenes);
+}
+
+/// The stand-in shows the app's name, and the command that starts it again.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_stand_in_of_a_hidden_window_is_a_black_box_too() {
+    let _gl = gl::lock();
+    let desktop = TempDir::new();
+    let session = "\n[session]\nsuspend_on_close = true\n";
+    let Some(mut scenes) = open_and_hidden("capture rule, stand-in", session, 1.5, |s| {
+        s.apps(&desktop, &["secret-app"]);
+        let window = s.window("secret-app", (120, 60), (160, 100));
+        let used = window_by_app_id(&mut s.f, "secret-app").unwrap();
+        s.f.state().touch_young_window(&used);
+        s.close(&window);
+        // The window's own picture fades out over it first.
+        s.tick(super::MAX_TICKS);
+        s.view((3.4, 2.4), 1.3);
+    }) else {
+        return;
+    };
+    let shown = scenes[0].pictures(&[]).0.bounds(is_green);
+    let pictures = assert_hidden_everywhere(&mut scenes, &[]);
+    assert_eq!(pictures[0].black_box(), shown, "with its frame");
+
+    // The app is back, and the stand-in fades out over its window.
+    for s in &mut scenes {
+        let id = s.stand_ins()[0];
+        assert!(s.f.state().relaunch_suspended(id));
+        let texels = (160, 100);
+        let green = GREEN_BGRA.repeat(160 * 100);
+        super::map_window_shm(&mut s.f, s.client, "secret-app", (160, 100), texels, &green);
+        s.tick(2);
+        let fades = s.f.state().standin_fades.len();
+        assert_eq!(fades, 1, "test setup bug: the stand-in is not taken over");
+    }
+    assert_hidden_on_output(&mut scenes);
+}
+
+/// What a drag carries is a picture of what it was taken from.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_icon_of_a_drag_out_of_something_hidden_is_in_no_picture() {
+    let _gl = gl::lock();
+    type Origin = (&'static str, fn(&mut Scene) -> (WlSurface, (f64, f64)));
+    fn tip(s: &mut Scene) -> WlSurface {
+        let corner = zwlr_layer_surface_v1::Anchor::Bottom | zwlr_layer_surface_v1::Anchor::Right;
+        super::map_top_layer(&mut s.f, s.client, "secret-tip", (90, 50), Some(corner))
+    }
+    let origins: [Origin; 7] = [
+        ("a window", |s| {
+            let window = s.window("secret-app", (200, 120), (160, 100));
+            (window, (250.0, 170.0))
+        }),
+        ("a popup", |s| {
+            let window = s.window("secret-app", (200, 120), (160, 100));
+            (s.popup(&window, false), (170.0, 105.0))
+        }),
+        ("a subsurface", |s| {
+            window_with_popup_and_subsurface(s);
+            let window = s.f.client(s.client).state.windows[0].surface.clone();
+            (window, (390.0, 160.0))
+        }),
+        ("a panel", |s| (tip(s), (600.0, 380.0))),
+        ("a panel's popup", |s| {
+            let panel = tip(s);
+            (s.popup(&panel, true), (520.0, 335.0))
+        }),
+        ("a panel on the canvas", |s| {
+            let note = super::map_top_layer(&mut s.f, s.client, "secret-note", (80, 60), None);
+            s.view((0.0, -200.0), 1.0);
+            (note, (100.0, -100.0))
+        }),
+        ("a window without the rule", |s| {
+            s.glass("plain", (200, 120), (160, 100));
+            let window = s.f.client(s.client).state.windows[0].surface.clone();
+            (window, (250.0, 170.0))
+        }),
+    ];
+    for (what, origin) in origins {
+        let Some(scenes) = open_and_hidden("capture rule, drag", "", 1.0, |s| {
+            let (from, at) = origin(s);
+            s.drag(&from, at);
+        }) else {
+            return;
+        };
+        let [open, hidden] = scenes.map(|mut s| {
+            let (screen, pictures) = s.pictures_of_output();
+            let in_sight = |p: &Picture| p.part(ICON).into_iter().all(is_green);
+            assert!(in_sight(&screen), "{what}: the screen shows the icon");
+            release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+            s.f.double_roundtrip(s.client);
+            // A wlr copy never has the pointer or what it carries.
+            pictures.iter().any(in_sight)
+        });
+        assert!(open, "{what}: without the rule");
+        assert_eq!(hidden, what == "a window without the rule", "{what}");
+    }
+}
+
+/// `driftwm msg --json state` says of what the rule holds for that it is
+/// hidden, and nothing of the rest.
+#[test]
+fn the_state_names_what_is_hidden() {
+    let desktop = TempDir::new();
+    let other = "\n[[window_rules]]\napp_id = \"plain*\"\nopacity = 0.9\n";
+    let mut f = Fixture::with_config(super::config(&toml(false, other)));
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    inject_apps(&mut f, &desktop, &["secret-gone", "plain-gone"]);
+    for kind in ["secret", "plain"] {
+        let app = |what: &str| format!("{kind}-{what}");
+        super::map_window(&mut f, id, &app("open"), (100, 80));
+        super::map_window(&mut f, id, &app("pinned"), (100, 80));
+        let pinned = window_by_app_id(&mut f, &app("pinned")).unwrap();
+        f.state().pin_window(&pinned).unwrap();
+        let gone = super::map_window(&mut f, id, &app("gone"), (100, 80));
+        let window = window_by_app_id(&mut f, &app("gone")).unwrap();
+        f.state().suspend_window(&window, None);
+        f.double_roundtrip(id);
+        f.client(id).window(&gone).destroy();
+        f.roundtrip(id);
+        super::map_top_layer(&mut f, id, &app("panel"), (90, 50), None);
+        let full = super::map_window(&mut f, id, &app("full"), (100, 80));
+        if kind == "secret" {
+            super::map_top_layer(&mut f, id, "secret-note", (80, 60), None);
+            f.client(id).window(&full).set_fullscreen(None);
+            f.double_roundtrip(id);
+            super::adopt_last_configure(&mut f, id, &full);
+        }
+    }
+    let state = serde_json::to_value(crate::ipc::state_info(f.state())).unwrap();
+    let mut said = Vec::new();
+    for list in ["windows", "pinned", "fullscreen", "canvas_layers"] {
+        for entry in state[list].as_array().unwrap() {
+            let app = entry["app_id"].as_str().unwrap().to_owned();
+            let hidden = app.starts_with("secret").then_some(false);
+            assert_eq!(
+                entry.get("capture"),
+                hidden.map(Value::from).as_ref(),
+                "{app}"
+            );
+            said.push(app);
+        }
+    }
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "plain-full",
+            "plain-gone",
+            "plain-open",
+            "plain-pinned",
+            "secret-full",
+            "secret-gone",
+            "secret-note",
+            "secret-open",
+            "secret-pinned",
+        ]
+    );
+    assert_eq!(
+        state["uncaptured_layers"],
+        serde_json::json!(["secret-panel"])
+    );
+    f.state().reload_config_from_contents("");
+    let state = serde_json::to_value(crate::ipc::state_info(f.state())).unwrap();
+    assert_eq!(state.get("uncaptured_layers"), None);
+    f.state().pending_mode_changes.clear();
+    let gone: Vec<_> = f
+        .state()
+        .stage
+        .windows()
+        .filter_map(|w| w.suspended().map(|s| s.id))
+        .collect();
+    for id in gone {
+        f.state().dismiss_suspended(id);
+    }
 }

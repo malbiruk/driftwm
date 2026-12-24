@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use smithay::backend::renderer::element::Id;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -73,6 +74,9 @@ pub struct SuspendedWindow {
     /// `snap` and `resize_on_border` of the rule its window has.
     snap: Option<bool>,
     resize_on_border: Option<bool>,
+    /// The id of the black box captures show in its place, when the rule hides
+    /// its window from them.
+    capture_box: Option<Id>,
     /// Relaunch command overriding the `.desktop` entry's `Exec=`.
     pub relaunch_command: RefCell<Option<RelaunchCommand>>,
     pub chrome: RefCell<SuspendedChrome>,
@@ -156,6 +160,7 @@ impl SuspendedWindow {
             csd,
             snap: None,
             resize_on_border: None,
+            capture_box: None,
             relaunch_command: RefCell::new(None),
             chrome: RefCell::new(SuspendedChrome::default()),
         }
@@ -163,8 +168,20 @@ impl SuspendedWindow {
 
     pub fn with_rule(mut self, rule: Option<AppliedWindowRule>) -> Self {
         self.snap = rule.as_ref().and_then(|r| r.snap);
-        self.resize_on_border = rule.and_then(|r| r.resize_on_border);
+        self.resize_on_border = rule.as_ref().and_then(|r| r.resize_on_border);
+        if rule.is_some_and(|r| r.hidden_from_captures()) {
+            self = self.hidden_from_captures();
+        }
         self
+    }
+
+    pub fn hidden_from_captures(mut self) -> Self {
+        self.capture_box = Some(Id::new());
+        self
+    }
+
+    pub fn capture_box(&self) -> Option<&Id> {
+        self.capture_box.as_ref()
     }
 }
 

@@ -322,6 +322,10 @@ pub struct StateInfo {
     /// overlays) — the `namespace` a layer rule matches them by.
     #[serde(default)]
     pub layers: Vec<String>,
+    /// Those of [`Self::layers`] that a rule hides from captures. Absent when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncaptured_layers: Vec<String>,
     #[serde(default)]
     pub canvas_layers: Vec<CanvasLayerInfo>,
     /// Per-output camera state. `camera` is the viewport center, Y-up, like
@@ -423,6 +427,9 @@ pub struct WindowInfo {
     /// Pointer, touch and pen reach what is behind the window.
     #[serde(default)]
     pub click_through: bool,
+    /// `false` when a rule hides the window from captures. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<bool>,
     /// The PID of the process that opened the window's Wayland connection, from
     /// the socket's credentials. Absent with no client: a stand-in, or a window
     /// whose client is already gone.
@@ -437,6 +444,9 @@ pub struct OutputFullscreen {
     pub output: String,
     pub app_id: String,
     pub title: String,
+    /// As [`WindowInfo::capture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<bool>,
     /// As [`WindowInfo::pid`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -460,6 +470,9 @@ pub struct OutputPinned {
     /// As [`WindowInfo::click_through`].
     #[serde(default)]
     pub click_through: bool,
+    /// As [`WindowInfo::capture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<bool>,
     /// As [`WindowInfo::pid`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -477,6 +490,9 @@ pub struct CanvasLayerInfo {
     pub app_id: String,
     pub position: [i64; 2],
     pub size: [i32; 2],
+    /// As [`WindowInfo::capture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<bool>,
 }
 
 /// Path to the IPC socket for a given `WAYLAND_DISPLAY` name:
@@ -774,6 +790,7 @@ mod tests {
                 suspended: false,
                 mode: WindowMode::Normal,
                 click_through: false,
+                capture: Some(false),
                 pid: Some(4242),
             }],
             fullscreen: vec![OutputFullscreen {
@@ -781,6 +798,7 @@ mod tests {
                 output: "DP-1".into(),
                 app_id: "mpv".into(),
                 title: "video".into(),
+                capture: Some(false),
                 pid: Some(4343),
             }],
             pinned: vec![OutputPinned {
@@ -792,13 +810,16 @@ mod tests {
                 position: [20, 40],
                 size: [320, 240],
                 click_through: true,
+                capture: None,
                 pid: Some(4444),
             }],
             layers: vec!["waybar".into()],
+            uncaptured_layers: vec!["waybar".into()],
             canvas_layers: vec![CanvasLayerInfo {
                 app_id: "drift-clock".into(),
                 position: [0, 200],
                 size: [311, 136],
+                capture: Some(false),
             }],
             outputs: vec![OutputInfo {
                 name: "DP-1".into(),

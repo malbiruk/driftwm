@@ -34,7 +34,7 @@ pub fn build_cursor_elements<R: DriftRenderer>(
             &icon.surface,
             pos,
             1.0,
-            false,
+            icon.hidden,
         ));
     }
     elements
@@ -150,7 +150,7 @@ fn build_pointer_elements<R: DriftRenderer>(
             &icon.surface,
             pos,
             alpha,
-            false,
+            icon.hidden,
         ));
     }
 

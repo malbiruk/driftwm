@@ -154,10 +154,12 @@ impl WaylandDndGrabHandler for DriftWm {
         serial: Serial,
         type_: dnd::GrabType,
     ) {
+        let origin;
         let touch_slot = match type_ {
             dnd::GrabType::Pointer => {
                 let pointer = seat.get_pointer().unwrap();
                 let start_data = pointer.grab_start_data().unwrap();
+                origin = start_data.focus.as_ref().map(|(focus, _)| focus.0.clone());
                 let grab = DnDGrab::new_pointer(&self.display_handle, start_data, source, seat);
                 pointer.set_grab(self, grab, serial, Focus::Keep);
                 None
@@ -165,6 +167,7 @@ impl WaylandDndGrabHandler for DriftWm {
             dnd::GrabType::Touch => {
                 let touch = seat.get_touch().unwrap();
                 let start_data = touch.grab_start_data().unwrap();
+                origin = start_data.focus.as_ref().map(|(focus, _)| focus.0.clone());
                 let slot = start_data.slot;
                 // smithay admits a touch drag on the serial alone, but a touch
                 // grab keeps its serial after its finger is gone, its slot
@@ -187,12 +190,14 @@ impl WaylandDndGrabHandler for DriftWm {
                 Some(slot)
             }
         };
+        let hidden = origin.is_none_or(|surface| self.hidden_from_captures(&surface));
         // set_grab tears down any grab already in place, and a DnD grab going
         // down that way reports cancelled() — which clears dnd_icon. Publish
         // the new icon after that, or a restarted drag drops its own icon.
         self.dnd_icon = icon.map(|surface| crate::state::DndIcon {
             surface,
             offset: (0, 0).into(),
+            hidden,
             touch_slot,
         });
     }

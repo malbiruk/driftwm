@@ -293,9 +293,13 @@ impl DriftWm {
         };
         // A record has no title, so a rule that asks for one doesn't match.
         let rule = self.config.resolve_window_rules(&identity.app_id, "");
-        let s = Rc::new(
-            SuspendedWindow::new(sid, size, identity, entry.origin, entry.csd).with_rule(rule),
-        );
+        let hidden = self.record_hidden_from_captures(&identity.app_id);
+        let mut s =
+            SuspendedWindow::new(sid, size, identity, entry.origin, entry.csd).with_rule(rule);
+        if hidden {
+            s = s.hidden_from_captures();
+        }
+        let s = Rc::new(s);
         *s.relaunch_command.borrow_mut() = entry
             .relaunch_command
             .and_then(|argv| RelaunchCommand::new(argv, entry.relaunch_label));
@@ -809,6 +813,21 @@ impl DriftWm {
             .filter(|rule| rule.app_id.as_ref().is_some_and(|p| p.matches(app_id)))
             .find_map(|rule| rule.restore_windows)
             .unwrap_or(self.config.session.restore_windows)
+    }
+
+    /// Whether a window rule hides what a record saved from captures. As
+    /// [`Self::resolve_restore_windows_for_record`], keyed on `app_id` alone. A
+    /// rule with a title may have been for another window, so it can only hide:
+    /// too much is black rather than too little.
+    fn record_hidden_from_captures(&self, app_id: &str) -> bool {
+        self.config
+            .window_rules
+            .iter()
+            .rev()
+            .filter(|rule| rule.app_id.as_ref().is_some_and(|p| p.matches(app_id)))
+            .filter(|rule| rule.title.is_none() || rule.capture == Some(false))
+            .find_map(|rule| rule.capture)
+            == Some(false)
     }
 
     /// A live client window whose `Quit` record the session saves, with the

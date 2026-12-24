@@ -1542,7 +1542,8 @@ fn is_identifier(text: &str) -> bool {
 }
 
 const WIDGET_AND_PIN: &str = "[[layer_rules]]\nnamespace = \"widget\"\nposition = [0, 0]\n\
-    [[window_rules]]\napp_id = \"pinned\"\npinned_to_screen = \"top\"\n";
+    [[window_rules]]\napp_id = \"pinned\"\npinned_to_screen = \"top\"\n\
+    [[window_rules]]\napp_id = \"*\"\ncapture = false\n";
 
 /// A line for each branch of the state-file writer that a state can lack.
 const STATE_FILE_BRANCHES: &[&str] = &[

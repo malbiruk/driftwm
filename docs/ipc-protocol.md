@@ -132,6 +132,7 @@ in `windows` has it, and the `Focus` request tells which one does.
 | `suspended` | true for a [stand-in](suspend.md) |
 | `mode` | `"Normal"`, `"Fit"` for a maximized window, `"Fill"` for a filled one. If it is missing, `"Normal"` |
 | `click_through` | true for a window that [lets clicks through](windows.md#letting-clicks-through) |
+| `capture` | false for a window whose [rule](window-rules.md) has `capture = false`, otherwise missing |
 | `pid` | process that opened the window's connection, to find the windows of a program. See below |
 
 | Beside `windows` | What it is |
@@ -140,9 +141,10 @@ in `windows` has it, and the `Focus` request tells which one does.
 | `canvas` | the [canvas size](canvas.md#size): `mode` is `"Infinite"`, `"Fixed"` or `"Windows"`, and the last two have the middle as `position` and the `size`. If it is missing, `"Infinite"` |
 | `layout`, `layout_short` | keyboard layout, such as "English (US)" and "us" |
 | `caps_lock`, `num_lock` | true when on |
-| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title` and `pid`. A pinned one also has `click_through`, and `position` and `size` as a [window rule](rules-placement.md#pinning-to-the-screen) takes them. `position` counts from `edge`, the part of the monitor it is pinned to: `"top-left"`, `"top"`, `"top-right"`, `"left"`, `"right"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. If it is missing, from the middle |
+| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title`, `capture` and `pid`. A pinned one also has `click_through`, and `position` and `size` as a [window rule](rules-placement.md#pinning-to-the-screen) takes them. `position` counts from `edge`, the part of the monitor it is pinned to: `"top-left"`, `"top"`, `"top-right"`, `"left"`, `"right"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. If it is missing, from the middle |
 | `layers` | namespaces of panels and other layer surfaces on the screen |
-| `canvas_layers` | layer surfaces on the canvas, with their namespace as `app_id`, `position` and `size` |
+| `uncaptured_layers` | those of `layers` with `capture = false` in their [rule](layer-rules.md). If it is missing, none |
+| `canvas_layers` | layer surfaces on the canvas, with their namespace as `app_id`, `position`, `size` and `capture` |
 | `outputs` | for each monitor `name`, `camera`, `zoom`, `size` in pixels after the scale, `active` for the one with the pointer, and `active_bookmark` |
 | `active_bookmark` | of the bookmarks in view, the one nearest to the middle, or `null`. `ext-workspace-v1` marks the same one |
 
@@ -181,8 +183,8 @@ doesn't write it.
 | `layers` | namespaces of layer surfaces, with commas. They are the `namespace` for a [layer rule](layer-rules.md) |
 | `canvas_layers` | JSON list of the layer surfaces on the canvas, as in the state |
 | `outputs.<name>.camera_x`, `.camera_y`, `.zoom` | view of that monitor, rounded |
-| `outputs.<name>.fullscreen` | JSON with `id`, `app_id`, `title`, `pid` |
-| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `edge`, `position`, `size`, `click_through`, `pid`, as in the state |
+| `outputs.<name>.fullscreen` | JSON with `id`, `app_id`, `title`, `capture`, `pid` |
+| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `edge`, `position`, `size`, `click_through`, `capture`, `pid`, as in the state |
 
 Positions are the middle, with y up, except beside `edge`. A key without a value is left out, so
 without windows there is no line `windows=`. Always there are `x`, `y`, `zoom`, the layout, the

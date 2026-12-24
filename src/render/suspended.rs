@@ -26,6 +26,8 @@ use crate::render::chrome::{
 };
 use crate::render::elements::OutputRenderElements;
 use crate::render::renderer::DriftRenderer;
+use crate::render::shaders::ring_outer_rect;
+use crate::render::uncaptured::hide_run;
 use crate::state::{RenderCache, SuspendedWindow};
 
 /// Points → logical pixels (96 dpi), matching the title bar's font sizing.
@@ -352,19 +354,28 @@ pub(super) fn push_suspended_element<R: DriftRenderer>(
         animation,
     );
 
-    push_border_and_shadow(
+    let inner = barred_inner(render_loc, size, stand_in.bar(), scale);
+    let border_and_shadow = stand_in.border_and_shadow(focused);
+    let trailing = push_border_and_shadow(
         target,
         render,
         stand_in.key().clone(),
-        barred_inner(render_loc, size, stand_in.bar(), scale),
-        &stand_in.border_and_shadow(focused),
+        inner,
+        &border_and_shadow,
         alpha as f64,
         scale,
         zoom,
         animation,
     );
-    super::nudge_run(
-        &mut target[start..],
-        super::zoom_pixel_offset(render_loc, scale, zoom),
-    );
+    let nudge = super::zoom_pixel_offset(render_loc, scale, zoom);
+    super::nudge_run(&mut target[start..], nudge);
+    if let Some(id) = s.capture_box() {
+        let mut frame = ring_outer_rect(inner, border_and_shadow.border_width, scale, zoom);
+        frame.loc += nudge;
+        if let Some(animation) = animation {
+            frame = animation.transform_phys_rect(frame);
+        }
+        let head = target.len() - start - trailing;
+        hide_run(target, start, head, 0, id, frame);
+    }
 }
