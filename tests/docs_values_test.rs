@@ -1476,6 +1476,7 @@ fn ends_fullscreen_per_test(action: &Action) -> bool {
         | Action::ToggleCursorPan
         | Action::SetTrackpad(_)
         | Action::SendToOutput(_)
+        | Action::SendCursorToOutput(_)
         | Action::ToggleDecoration(_)
         | Action::Quit => false,
         // It runs in place, and it is what ends the fullscreen.
@@ -1507,7 +1508,6 @@ fn ends_fullscreen_per_test(action: &Action) -> bool {
         | Action::FitWindow
         | Action::FitWindowSnapped
         | Action::FillWindow
-        | Action::SendCursorToOutput(_)
         | Action::FocusCenter
         | Action::TogglePinToScreen => true,
     }

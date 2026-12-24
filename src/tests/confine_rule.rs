@@ -862,3 +862,75 @@ fn with_focus_follows_mouse_a_motion_within_the_window_answers_for_a_view_that_m
     s.f.state().refresh_pointer_focus();
     s.assert_focus(&other, "a motion within the window");
 }
+
+impl Scene {
+    fn send_pointer(&mut self, dir: Direction) {
+        self.f
+            .state()
+            .execute_action(&Action::SendCursorToOutput(dir));
+        self.f.state().refresh_pointer_focus();
+    }
+}
+
+#[test]
+fn the_pointer_can_be_sent_out_of_a_fullscreen_window_and_back() {
+    let mut s = scene("\"fullscreen\"");
+    s.fullscreen();
+    let game = s.game.clone();
+    s.send_pointer(Direction::Right);
+    s.assert_at(RIGHT, (640.0, 512.0), "on the other monitor");
+    s.push(-300.0, 0.0);
+    s.assert_at(RIGHT, (340.0, 512.0), "free there");
+    assert!(
+        s.f.state().is_window_fullscreen(&game),
+        "the game stays fullscreen"
+    );
+    s.assert_focus(&game, "the game keeps the keyboard");
+
+    s.send_pointer(Direction::Left);
+    s.push(1500.0, 0.0);
+    s.assert_at(LEFT, (1919.0, 540.0), "held again");
+    assert!(
+        s.f.state().is_window_fullscreen(&game),
+        "the game stays fullscreen"
+    );
+}
+
+#[test]
+fn the_pointer_can_be_sent_away_while_the_app_locks_it() {
+    let mut s = scene("\"fullscreen\"");
+    s.fullscreen();
+    let surface = s.surface.clone();
+    let _lock = s.f.client(s.id).lock_pointer(&surface);
+    s.f.double_roundtrip(s.id);
+    s.push(50.0, 0.0);
+    s.assert_at(LEFT, START, "setup: the app holds the lock");
+
+    s.send_pointer(Direction::Right);
+    s.push(-300.0, 0.0);
+    s.assert_at(RIGHT, (340.0, 512.0), "free on the other monitor");
+    s.send_pointer(Direction::Left);
+    s.push(50.0, 0.0);
+    s.assert_at(LEFT, (960.0, 540.0), "locked again");
+}
+
+/// The two monitors have the same view, so nothing but the action tells that
+/// the pointer came in, and a navigation keeps its own focus from the hover.
+#[test]
+fn with_focus_follows_mouse_a_window_the_pointer_is_sent_into_takes_the_focus() {
+    let mut s = scene_with("true", "", HOVER);
+    let (_, _, other) = s.other("other", (1400, 200));
+    s.look(LEFT, (320.0, 0.0), 1.0);
+    s.look(RIGHT, (320.0, 0.0), 1.0);
+    s.point_at(RIGHT, (1100.0, 300.0));
+    s.focus(&other);
+    s.f.state().refresh_pointer_focus();
+    s.assert_focus(&other, "setup: the pointer and the focus are elsewhere");
+
+    s.send_pointer(Direction::Left);
+    s.push(5.0, 0.0);
+    let game = s.game.clone();
+    s.assert_focus(&game, "the pointer was sent into the window");
+    s.push(-FAR, 0.0);
+    s.assert_at(LEFT, (180.0, 540.0), "and is held");
+}

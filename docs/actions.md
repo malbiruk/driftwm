@@ -15,7 +15,7 @@ A cluster is a [group of snapped windows](snapping.md). `<dir>` is `up`, `down`,
 
 Every action ends [fullscreen](windows.md#fullscreen) on the monitor that has the pointer, except
 `spawn`, `spawn-locked`, `reload-config`, `switch-layout`, `toggle-cursor-pan`, `set-trackpad`,
-`send-to-output`, `toggle-decoration` and `quit`.
+`send-to-output`, `send-cursor-to-output`, `toggle-decoration` and `quit`.
 
 ## Programs
 

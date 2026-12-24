@@ -176,6 +176,9 @@ impl Action {
             | Action::ToggleCursorPan
             | Action::SetTrackpad(_)
             | Action::SendToOutput(_)
+            // A `confine_pointer` rule can leave it as the only way to another
+            // monitor.
+            | Action::SendCursorToOutput(_)
             | Action::ToggleDecoration(_)
             // Its session write saves the windowed rect from the fullscreen
             // record, which an exit would drop before the client resizes.
@@ -207,7 +210,6 @@ impl Action {
             | Action::FitWindow
             | Action::FitWindowSnapped
             | Action::FillWindow
-            | Action::SendCursorToOutput(_)
             | Action::FocusCenter
             | Action::TogglePinToScreen => false,
         }
@@ -1826,6 +1828,7 @@ mod tests {
         assert!(Action::ToggleCursorPan.runs_during_fullscreen());
         assert!(Action::SetTrackpad(TrackpadState::Toggle).runs_during_fullscreen());
         assert!(Action::SendToOutput(Direction::Right).runs_during_fullscreen());
+        assert!(Action::SendCursorToOutput(Direction::Right).runs_during_fullscreen());
         assert!(Action::ToggleDecoration(DecorationMode::None).runs_during_fullscreen());
         assert!(!Action::CloseWindow.runs_during_fullscreen());
         assert!(!Action::ZoomIn.runs_during_fullscreen());
