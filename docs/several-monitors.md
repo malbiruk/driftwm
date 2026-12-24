@@ -8,7 +8,7 @@ Every monitor is a camera of its own on the same canvas, with its own position a
 Two monitors can look at different places, or at the same one.
 
 - The pointer crosses from one monitor to the next, and a window that is dragged across
-  comes along.
+  comes along. A [window rule](rules-input.md#pointer) can keep the pointer in a game.
 - `Mod+Alt` + arrow sends the focused window into the view of the monitor in that direction.
   A fullscreen or pinned window stays fullscreen or pinned there. One pinned to an edge or a corner
   has the same gap to it as before.

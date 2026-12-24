@@ -17,7 +17,8 @@ Every rule is a `[[window_rules]]` section of its own. It names its windows by `
 - [Placement and widgets](rules-placement.md): position, size, fullscreen, focus, monitor,
   pinning, widgets, what comes back after a restart.
 - [Look](rules-look.md): title bar, transparency, blur, border, corners, shadow.
-- [Keys and mouse](rules-input.md): keys that go to the app instead of driftwm.
+- [Keys and mouse](rules-input.md): keys that go to the app instead of driftwm, a pointer that
+  stays in the window.
 - [Examples](rules-examples.md): ready rules to copy.
 
 ## Finding the app_id and the title
@@ -128,7 +129,7 @@ Two commands change an open window until it closes, and saving the config doesn'
 
 A window that takes the place of a [stand-in](suspend.md), the box of a suspended window,
 keeps that place. `position`, `size`, `pinned_to_screen` and `fullscreen` don't count for it,
-rules for its look, `snap` and `resize_on_border` do.
+rules for its look, `snap`, `resize_on_border` and `confine_pointer` do.
 
 ## Panels and other layer surfaces
 

@@ -61,6 +61,16 @@ app_id    = "factorio"
 pass_keys = ["mod+return", "mod+f"]
 ```
 
+### The pointer stays in the game
+
+```toml
+[[window_rules]]
+app_id          = "steam_app_*"
+confine_pointer = "fullscreen"
+```
+
+There is [a key for the other monitor](rules-input.md#getting-out).
+
 ### Always on one monitor
 
 ```toml

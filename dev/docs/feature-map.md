@@ -959,6 +959,20 @@ for id in 0 1; do inp goto-window $id 0.5 0.9 , key-down leftalt , down left , m
 - **Proof:** `draw` stays at 0, 0 and `b` moves to 820, 0.
 - **Checked by:** `pass_mouse.rs`, `layer_bindings.rs`.
 
+### Rule that keeps the pointer in the window
+
+`confine_pointer` ([Pointer](../../docs/rules-input.md#pointer)), and `send-cursor-to-output` as the way out.
+
+```sh
+printf '[[window_rules]]\napp_id = "game"\nconfine_pointer = "fullscreen"\n' | fresh
+win game; inp goto 1800 500 , move 300 0; $R msg cursor; inp goto 960 500; keys leftmeta f; inp goto 1800 500 , move 300 0; $R msg cursor
+$R msg action send-cursor-to-output right; $R msg cursor; state .fullscreen
+```
+
+- **Proof:** the pointer is on `Virtual-2`, then at x 1919 of `Virtual-1`, then on `Virtual-2` with `game` still in the list `fullscreen`.
+- **Checked by:** `confine_rule.rs`, `window_rules_test.rs`. A real game on two monitors: nothing.
+- **Traps:** `goto` steers by `msg cursor`, so the push is a `move`. driftwm in a window has an absolute pointer, which the rule doesn't hold.
+
 ### Rules for panels
 
 Look, `position` on the canvas, `layer_order`, and the message about a window rule for a panel

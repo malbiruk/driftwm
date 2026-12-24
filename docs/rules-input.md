@@ -1,10 +1,10 @@
 # Keys and mouse in one app
 
-<!-- description: Window rules that give keys and mouse buttons to a game or another app instead of driftwm. -->
+<!-- description: Window rules that give keys and mouse buttons to a game or another app instead of driftwm, or keep the pointer in its window. -->
 
 driftwm takes its own [keys and mouse bindings](keys.md) first, and the app gets the rest.
-These two window rules give some of them to the app, for games, remote desktops and programs
-that use `Alt` + drag themselves.
+Two window rules give some of them to the app, for games, remote desktops and programs
+that use `Alt` + drag themselves. A third one keeps the pointer in the window.
 
 ## Keys
 
@@ -75,6 +75,9 @@ Mouse bindings that go to the app instead of driftwm.
 
 ## Pointer
 
+With several monitors, the pointer can slip out of a game that scrolls at the edge of the screen.
+This rule keeps it in.
+
 ```toml
 [[window_rules]]
 app_id          = "factorio"
@@ -94,3 +97,27 @@ Keeps the pointer of a mouse or trackpad inside the window while it has the focu
 - `false`: never, the default.
 
 <!-- /settings -->
+
+- A borderless window as big as the monitor is not fullscreen. It needs `true`.
+- A title bar that driftwm draws is outside, so the pointer doesn't reach it. `Alt` + drag moves
+  the window.
+- Below [`interact_min`](canvas.md#interact_min) the pointer is free, also over a pinned window.
+- When the app itself locks or confines the pointer, that counts first.
+
+### Getting out
+
+`Alt+Tab` and every other key that goes to another window free the pointer, but they also end
+fullscreen. To reach another monitor with the game still fullscreen, bind
+`send-cursor-to-output`, which has no key by default:
+
+```toml
+[keybindings]
+"mod+period" = "send-cursor-to-output right"
+"mod+comma"  = "send-cursor-to-output left"
+```
+
+With `true` and no other window to go to, move the view away, zoom out below `interact_min`, or
+close the window with `Mod+Q`.
+
+`pass_keys = true` gives all these keys to the app. List the keys that the app needs instead, or
+bind the way out to modifiers alone.

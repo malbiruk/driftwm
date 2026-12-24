@@ -139,6 +139,9 @@ pixels: at scale 1.5 a monitor 2880 wide takes 1920. When an automatic scale ope
 the message at the bottom of the screen names the two monitors. Set `scale` or new positions
 for them.
 
+The window rule [`confine_pointer`](rules-input.md#pointer) also stops the pointer, at the edge of
+its window.
+
 ### Flicker or crashes, mostly on NVIDIA
 
 Try the settings in [Flicker and crashes](monitors.md#flicker-and-crashes).

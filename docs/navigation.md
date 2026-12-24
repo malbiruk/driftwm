@@ -102,7 +102,8 @@ While the view pans, the window doesn't snap.
 A [pinned window](windows.md#pinning-to-the-screen) doesn't move the view.
 
 The pointer alone can move the view like this too, without a window. Turn it on with
-`cursor_pan = true`, or switch it on and off with the action `toggle-cursor-pan`.
+`cursor_pan = true`, or switch it on and off with the action `toggle-cursor-pan`. The view stands
+still while a window rule [holds the pointer](rules-input.md#pointer).
 
 <!-- settings: navigation.edge_pan.zone, navigation.edge_pan.speed_min, navigation.edge_pan.speed_max, navigation.edge_pan.cursor_pan, navigation.edge_pan.cursor_zone, navigation.edge_pan.latency_ms -->
 
