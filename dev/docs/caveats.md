@@ -130,6 +130,16 @@ The two iterators in `src/input/hit_test.rs` leave out what no click can land on
 
 A window can also have the pointer without a walk, and then asks `passes_clicks` itself: the hold of the `confine_pointer` rule (`pointer_hold`), and the focus kept while a client answers the end of its fullscreen (`focus_holds_through_transition`).
 
+## A pick over layer surfaces goes through `surface_of_layer_under`
+
+It asks the layer rule `click_through`, and with `"transparent"` the pixels (`src/input/see_through.rs`), and a walk goes on below a point where the panel draws nothing. Only the edge pan calls `surface_under` itself: panning there would move the window behind the bar while the pointer goes for it.
+
+- **The answer is kept with the surface until the point moves**, measured from the layer's corner. The pick runs at every turn of the loop, and an animated panel would give the focus back and forth under a resting pointer. Half a pixel is no move: the place of a resting pointer is worked out from the canvas, a bit differently at every step of the view.
+- **Only shared memory is read.** For a dmabuf the CPU would wait for the GPU at every motion, so such a panel stays solid and one line in the log says so.
+- **The crop of a viewport and the picture in it turn in opposite ways** in the renderer when a client sets a buffer transform, so the read does the same. The test that compares it with the drawn screen for every transform fails if a smithay update changes one of the two.
+
+Tests: `src/tests/layer_see_through.rs`.
+
 ## Pointer focus is pulled once per iteration, never pushed
 
 No site re-seats pointer focus because it changed the scene. `DriftWm::refresh_pointer_focus` (`src/input/pointer_focus.rs`) runs once per event-loop iteration from `refresh_and_flush_clients` — after `retain_alive`, popup cleanup and the deferred-adoption sweep, before the flush — and once more per rendered frame right after the animation tick in both render loops, so a camera warp's carried motion goes into the frame it was composed for. It re-picks with the same cascade real motion uses and dispatches only when the delivery — target, surface origin and surface-local point — differs from the record `dispatch_pointer_motion` keeps, so a recompute that would tell the client nothing costs no wire traffic. Nothing tracks `geometry().loc` on commit and there is no resync flag: the pull is the only mechanism. A handler about to act on focus may still call it to make focus current at that boundary — `on_pointer_button`, `on_pointer_axis` and the trackpad gesture begins do, since a scene change and the press can share one dispatch, and so does `new_constraint` — which is a consumer, not a push.

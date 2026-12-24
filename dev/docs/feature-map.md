@@ -1021,6 +1021,22 @@ printf "$old"'[[layer_rules]]\nnamespace = "waybar"\n' | conf; $R shot named.png
 - **Proof:** waybar is in `canvas_layers` at 0, 300 and not in `layers`. The next config leaves it there and makes it 20 wider and higher. With the old rule it is in `layers`, the check finds no mistake, and `misplaced.png` and the log have the message. `named.png` has none.
 - **Checked by:** `layer_rules.rs`, `layer_rules_test.rs`, `canvas_layer_membership.rs`, `frame_space.rs`, `chrome_pixels.rs`, `blur_pixels.rs`. That the message shows: by hand only.
 
+### Let clicks through a panel
+
+`click_through` ([Letting clicks through](../../docs/layer-rules.md#letting-clicks-through)).
+
+```sh
+$R sh 'cat > /tmp/bar.json; echo "* { all: unset; } #clock { background: #00ff00; }" >/tmp/bar.css' <<< '{"output": "Virtual-1", "height": 30, "modules-center": ["clock"]}'
+at() { $R msg focus b; sleep 1; cam 0 0; inp goto $1 20 , click left; wins; }
+rule='[[layer_rules]]\nnamespace = "waybar"\n'
+printf "$rule"'click_through = "transparent"\n' | fresh; $R sh 'setsid -f waybar -c /tmp/bar.json -s /tmp/bar.css >/dev/null 2>&1'; sleep 3
+win a; win b; $R msg move --id 0 0 270; $R msg move --id 1 0 -270; at 700; at 960; printf "$rule" | conf; at 700
+```
+
+- **Proof:** `a`, which is behind the bar, has the focus after the first click, beside the clock. After the second, on the clock, and the third, without the rule, `b` has it.
+- **Checked by:** `layer_see_through.rs`, `layer_rules_test.rs`. waybar itself: by hand only.
+- **Traps:** waybar's own style has a faint background, which counts as drawn.
+
 ## Look
 
 ### Title bars
