@@ -18,8 +18,8 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::input_backend::{
-    FakeDevice, key_press, key_release, pointer_relative_motion, pointer_to_screen, press, release,
-    touch_down_screen_at, touch_motion_screen_at, touch_up,
+    FakeDevice, click, key_press, key_release, pointer_relative_motion, pointer_to_screen, press,
+    release, touch_down_screen_at, touch_motion_screen_at, touch_up,
 };
 use super::real::TempDir;
 use super::relaunch::{begin_window, finish_window, inject_cache, present_token};
@@ -628,18 +628,42 @@ fn identical_windows_opened_at_a_corner_spread_out_inside() {
 /// free spots and still opens every window, inside.
 #[test]
 fn identical_windows_on_a_canvas_with_no_free_spot_left_still_open_inside() {
-    let mut f = Fixture::with_config(config(
-        "window_placement = \"center\"\n[canvas]\nsize = [450, 350]\n",
-    ));
-    f.add_output(1, (1920, 1080));
+    for placement in ["center", "auto"] {
+        let mut f = Fixture::with_config(config(&format!(
+            "window_placement = \"{placement}\"\n[canvas]\nsize = [450, 350]\n",
+        )));
+        f.add_output(1, (1920, 1080));
 
-    for w in open(&mut f, 8, (400, 300)) {
-        let r = window_frame(&mut f, &w);
-        assert!(
-            r.x_low >= -225.0 && r.x_high <= 225.0 && r.y_low >= -175.0 && r.y_high <= 175.0,
-            "{r:?}"
-        );
+        for w in open(&mut f, 8, (400, 300)) {
+            let r = window_frame(&mut f, &w);
+            assert!(
+                r.x_low >= -225.0 && r.x_high <= 225.0 && r.y_low >= -175.0 && r.y_high <= 175.0,
+                "{placement}: {r:?}"
+            );
+        }
     }
+}
+
+/// The middle of the view lies on a window near the bottom edge: the nearest
+/// place would be below it, outside.
+#[test]
+fn on_a_canvas_with_a_border_the_free_place_is_inside() {
+    let mut f = fixture(CHROME);
+    let a = window_at(&mut f, "a", (400, 300), (0, 1100));
+    park_view(&mut f, pt(-760.0, 760.0), 1.0);
+    f.state().update_output_from_camera();
+    click(&mut f, &FakeDevice::mouse(), pt(-700.0, 800.0), BTN_LEFT);
+
+    let id = f.add_client();
+    map_window(&mut f, id, "ssd", (400, 300));
+    let new = window_by_app_id(&mut f, "ssd").unwrap();
+
+    let (a, new) = (window_frame(&mut f, &a), window_frame(&mut f, &new));
+    assert_eq!(
+        (new.x_low, new.y_high + f.state().config.snap_gap),
+        (a.x_low, a.y_low),
+        "above it, a gap away: {a:?}, {new:?}"
+    );
 }
 
 #[test]

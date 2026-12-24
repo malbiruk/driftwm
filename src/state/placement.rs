@@ -5,6 +5,8 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, Chrome};
+use driftwm::layout::free_place::nearest_free_place;
+use driftwm::layout::snap::SnapRect;
 use driftwm::window_ext::WindowExt;
 
 use super::fence::frame_of;
@@ -342,6 +344,38 @@ impl DriftWm {
     fn slot_fits(&self, pos: (f64, f64), size: Size<i32, Logical>, chrome: Chrome) -> bool {
         let loc = chrome.content_loc(CanvasLoc::rounded(Point::from(pos)));
         self.frame_fits(loc, frame_of(chrome, size))
+    }
+
+    /// The content top-left nearest to `seed` where the new window `placing`,
+    /// of `frame` as [`frame_of`] gives it, covers no other window or stand-in
+    /// and stands no closer to one than the snap gap. `None` when the fence
+    /// leaves no such place.
+    pub(super) fn free_place_near(
+        &self,
+        seed: CanvasLoc,
+        placing: &Window,
+        frame: Rectangle<f64, Logical>,
+    ) -> Option<CanvasLoc> {
+        let in_the_way: Vec<SnapRect> = self
+            .stage
+            .windows()
+            .filter(|w| *w != placing && !self.awaiting_placement(w))
+            .filter_map(|w| self.snap_rect_for(w))
+            .collect();
+        let bounds = self.fence_bounds().map(|fence| SnapRect {
+            x_low: fence.left,
+            x_high: fence.left.max(fence.right - frame.size.w),
+            y_low: fence.top,
+            y_high: fence.top.max(fence.bottom - frame.size.h),
+        });
+        let place = nearest_free_place(
+            &in_the_way,
+            frame.size.into(),
+            (seed.to_f64() + frame.loc).into(),
+            self.config.snap_gap,
+            bounds,
+        )?;
+        Some(CanvasLoc::rounded(Point::from(place) - frame.loc))
     }
 
     /// Placement for a new window that would otherwise land on top of a

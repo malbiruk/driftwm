@@ -1,10 +1,12 @@
 //! `placement = "auto"` anchor selection: which element a new window docks
-//! against when the focused window can't serve as the anchor, and when it stays
-//! centered instead. Every scenario runs at zoom 1 with the camera at the canvas
-//! origin, so a 1920×1080 output puts the viewport center at canvas (960, 540)
-//! and canvas coordinates read straight off the screen.
+//! against when the focused window can't serve as the anchor, when it stays
+//! centered instead, and which free place it takes when another window is there.
+//! Every scenario runs at zoom 1 with the camera at the canvas origin, so a
+//! 1920×1080 output puts the viewport center at canvas (960, 540) and canvas
+//! coordinates read straight off the screen.
 
 use driftwm::canvas::CanvasLoc;
+use driftwm::config::BTN_LEFT;
 use driftwm::layout::cluster::adjacent_side;
 use smithay::desktop::Window;
 use smithay::utils::{Point, SERIAL_COUNTER, Size};
@@ -12,7 +14,9 @@ use smithay::utils::{Point, SERIAL_COUNTER, Size};
 use crate::state::{MapPending, StageWindow, SuspendedId};
 
 use super::client::ClientId;
-use super::{Fixture, config, map_window, window_by_app_id};
+use super::input_backend::{FakeDevice, click};
+use super::relaunch::{begin_window, finish_window};
+use super::{Fixture, config, map_window, park_view, settle, window_by_app_id, window_position};
 
 /// Park the camera at `(x, y)` with zoom 1 — the compositor camera and the
 /// active output's viewport in step, the way a settled navigation leaves them.
@@ -478,4 +482,201 @@ fn a_visible_focused_anchor_keeps_the_new_window_beside_itself() {
         auto_pos(&mut f, &placing, snapshot),
         Some(CanvasLoc::from((512, 250)))
     );
+}
+
+/// Where a 400×300 window lies that is centered in the view.
+const MIDDLE: (i32, i32) = (760, 390);
+
+/// Map a 400×300 window on a client of its own and put it at `at`.
+fn window_at(f: &mut Fixture, app_id: &str, at: (i32, i32)) -> Window {
+    let id = f.add_client();
+    map_window(f, id, app_id, (400, 300));
+    let window = window_by_app_id(f, app_id).unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window.clone()), at, true);
+    window
+}
+
+fn click_on_the_empty_canvas(f: &mut Fixture) {
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+    click(
+        f,
+        &FakeDevice::mouse(),
+        Point::from((100.0, 1000.0)),
+        BTN_LEFT,
+    );
+}
+
+/// Open a 400×300 window and report where it lands.
+fn opened_at(f: &mut Fixture, app_id: &str) -> (i32, i32) {
+    let id = f.add_client();
+    map_window(f, id, app_id, (400, 300));
+    let window = window_by_app_id(f, app_id).unwrap();
+    window_position(f, &window).into()
+}
+
+/// The view goes to where the window went, or stays if the window takes no
+/// focus.
+#[test]
+fn after_a_click_on_the_empty_canvas_a_window_in_the_middle_is_not_covered() {
+    for (rule, camera) in [("", (0.0, 312.0)), ("focus_on_open = false", (0.0, 0.0))] {
+        let mut f = Fixture::with_config(config(&format!(
+            "[[window_rules]]\napp_id = \"new\"\n{rule}\n"
+        )));
+        f.add_output(1, (1920, 1080));
+        window_at(&mut f, "middle", MIDDLE);
+        click_on_the_empty_canvas(&mut f);
+
+        // Above is as near.
+        assert_eq!(opened_at(&mut f, "new"), (760, 702), "{rule}");
+
+        settle(&mut f);
+        assert_eq!(f.state().camera(), Point::from(camera), "{rule}");
+    }
+}
+
+/// A focused window in the middle of the view, with four more 40 px off its
+/// sides: beside it there is no room, and the nearest places are the corners.
+fn cross(f: &mut Fixture) {
+    for (app_id, at) in [
+        ("left", (320, 390)),
+        ("right", (1200, 390)),
+        ("above", (760, 50)),
+        ("below", (760, 730)),
+    ] {
+        window_at(f, app_id, at);
+    }
+    let anchor = window_at(f, "anchor", MIDDLE);
+    f.state()
+        .raise_and_focus(&anchor, SERIAL_COUNTER.next_serial());
+    park_view(f, Point::from((0.0, 0.0)), 1.0);
+}
+
+#[test]
+fn with_no_slot_beside_its_group_the_window_takes_the_nearest_free_place() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    cross(&mut f);
+
+    assert_eq!(opened_at(&mut f, "new"), (1172, 702));
+}
+
+#[test]
+fn two_windows_opened_together_take_two_places() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    cross(&mut f);
+    let apps = ["first", "second"].map(|app_id| {
+        let id = f.add_client();
+        (app_id, id, begin_window(&mut f, id, app_id))
+    });
+
+    let places: [(i32, i32); 2] = apps.map(|(app_id, id, surface)| {
+        finish_window(&mut f, id, &surface, (400, 300));
+        let window = window_by_app_id(&mut f, app_id).unwrap();
+        window_position(&mut f, &window).into()
+    });
+
+    assert_eq!(places, [(1172, 702), (1172, 78)]);
+}
+
+/// Less than a third of the stand-in is in view, so nothing opens beside it.
+#[test]
+fn a_view_on_a_sliver_of_a_large_element_opens_the_new_window_beside_it() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let sid = stand_in(&mut f, 1, (400, -1000), (4000, 3000));
+    let large = element(&mut f, sid);
+    assert!(
+        !f.state().window_visible_at_least(&large, 0.33),
+        "precondition: a sliver"
+    );
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+    assert_eq!(opened_at(&mut f, "new"), (-12, 390));
+
+    f.state().dismiss_suspended(sid);
+}
+
+#[test]
+fn a_middle_a_gap_away_from_a_window_is_free() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "beside", (MIDDLE.0 - 412, MIDDLE.1));
+    click_on_the_empty_canvas(&mut f);
+
+    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+
+    settle(&mut f);
+    assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
+}
+
+#[test]
+fn widgets_and_pinned_windows_are_not_in_the_way() {
+    let mut f = Fixture::with_config(config(
+        r#"
+[[window_rules]]
+app_id = "widget"
+widget = true
+
+[[window_rules]]
+app_id = "pinned"
+pinned_to_screen = true
+"#,
+    ));
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "widget", MIDDLE);
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    assert_eq!(opened_at(&mut f, "pinned"), MIDDLE, "precondition");
+    click_on_the_empty_canvas(&mut f);
+
+    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+}
+
+/// No widget is in the way of another either, so they step off each other.
+#[test]
+fn two_widgets_opened_without_a_position_do_not_hide_each_other() {
+    let mut f = Fixture::with_config(config("[[window_rules]]\napp_id = \"*\"\nwidget = true\n"));
+    f.add_output(1, (1920, 1080));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+
+    let places = ["clock", "note"].map(|app_id| opened_at(&mut f, app_id));
+
+    assert_eq!(places, [MIDDLE, (785, 415)]);
+}
+
+/// A rule that matches only as the window gets its first picture holds it in
+/// the middle of the view until its app answers with the size of the rule.
+#[test]
+fn a_window_waiting_for_its_place_is_not_in_the_way() {
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"waiting\"\nsize = [500, 500]\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    click_on_the_empty_canvas(&mut f);
+    let id = f.add_client();
+    let surface = begin_window(&mut f, id, "unnamed");
+    f.client(id).window(&surface).set_app_id("waiting");
+    finish_window(&mut f, id, &surface, (400, 300));
+    let waiting = window_by_app_id(&mut f, "waiting").unwrap();
+    assert!(
+        f.state()
+            .map_pending
+            .contains_key(&super::server_surface(&waiting)),
+        "precondition: it waits"
+    );
+
+    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+}
+
+#[test]
+fn a_rule_position_still_opens_on_a_window() {
+    let mut f = Fixture::with_config(config(
+        "[[window_rules]]\napp_id = \"new\"\nposition = [0, 0]\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    let there = (-200, -150);
+    window_at(&mut f, "there", there);
+
+    assert_eq!(opened_at(&mut f, "new"), there);
 }

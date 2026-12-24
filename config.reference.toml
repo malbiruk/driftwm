@@ -39,8 +39,10 @@
 
 # # Where a new window opens if no window rule gives it a place:
 # #   "auto"   — beside the focused window, or beside the nearest one in view. If there is no
-# #              room, or after a click on the empty canvas, the same as "center"
-# #   "center" — at the place that `focus_placement` names. The view follows it
+# #              room, or after a click on the empty canvas, at the place of "center". If
+# #              another window is there, in the nearest free place
+# #   "center" — at the place that `focus_placement` names, also on top of another window.
+# #              The view follows it
 # #   "cursor" — at the pointer, inside the part of the screen without panels. The view
 # #              stays
 # window_placement = "auto"
