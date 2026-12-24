@@ -6,7 +6,7 @@ use smithay::{
         input::{Event, InputBackend, KeyState, KeyboardKeyEvent},
         session::Session,
     },
-    input::keyboard::{FilterResult, KeysymHandle, ModifiersState, keysyms},
+    input::keyboard::{FilterResult, Keysym, KeysymHandle, keysyms},
     utils::SERIAL_COUNTER,
 };
 
@@ -33,24 +33,20 @@ impl DriftWm {
         self.tap.reset();
     }
 
-    /// The binding for this key press: the plain lookup, then the same chord on
-    /// the layout's Latin key when `layout_independent` is on.
-    fn key_binding(
-        &self,
-        modifiers: &ModifiersState,
-        handle: &KeysymHandle<'_>,
-    ) -> Option<&Action> {
-        let sym = handle.modified_sym();
-        self.config.lookup(modifiers, sym).or_else(|| {
-            if !self.config.layout_independent {
-                return None;
-            }
-            let raw_sym = handle.raw_latin_sym_or_raw_current_sym()?;
-            if raw_sym == sym {
-                return None;
-            }
-            self.config.lookup(modifiers, raw_sym)
-        })
+    /// The symbols a binding can name this key by, in the order they are tried:
+    /// the one it types, then, when `layout_independent` is on, that of the
+    /// layout's Latin key and the digit it types with Shift.
+    fn binding_syms(&self, handle: &KeysymHandle<'_>) -> impl Iterator<Item = Keysym> + use<> {
+        let typed = Some(handle.modified_sym());
+        let (latin, digit) = if self.config.layout_independent {
+            (
+                handle.raw_latin_sym_or_raw_current_sym(),
+                shifted_digit(handle),
+            )
+        } else {
+            (None, None)
+        };
+        [typed, latin, digit].into_iter().flatten()
     }
 
     pub(super) fn on_keyboard<I: InputBackend>(&mut self, event: I::KeyboardKeyEvent) {
@@ -109,7 +105,10 @@ impl DriftWm {
                         }
                         return FilterResult::Forward;
                     }
-                    match state.key_binding(modifiers, &handle) {
+                    let binding = state
+                        .binding_syms(&handle)
+                        .find_map(|sym| state.config.lookup(modifiers, sym));
+                    match binding {
                         // The plain spawn path, with no repeat: a release missed
                         // at the lock boundary would otherwise repeat the key
                         // until the unlock.
@@ -221,22 +220,24 @@ impl DriftWm {
                 // Skip pass_keys entirely when a suspended window holds the
                 // gated focus: it has no client, so a matching rule would only
                 // Forward bindings (and Enter) into a `None` seat focus.
-                if suspended_gate.is_none() {
-                    let focused_pass_keys = state
+                let pass_keys = match suspended_gate {
+                    Some(_) => None,
+                    None => state
                         .focused_window()
                         .and_then(|w| state.live_rule_for(&w))
-                        .map(|r| r.pass_keys);
-                    if focused_pass_keys
+                        .map(|r| r.pass_keys),
+                };
+                for sym in state.binding_syms(&handle) {
+                    if pass_keys
                         .as_ref()
                         .is_some_and(|pk| pk.allows_raw(modifiers, sym))
                     {
                         return FilterResult::Forward;
                     }
-                }
-
-                if let Some(action) = state.key_binding(modifiers, &handle).cloned() {
-                    state.suppressed_keys.insert(keycode_u32);
-                    return FilterResult::Intercept(Some(action));
+                    if let Some(action) = state.config.lookup(modifiers, sym).cloned() {
+                        state.suppressed_keys.insert(keycode_u32);
+                        return FilterResult::Intercept(Some(action));
+                    }
                 }
 
                 // Enter over a focused suspended window relaunches it (bindings
@@ -284,6 +285,18 @@ impl DriftWm {
             self.execute_action(&tap_action);
         }
     }
+}
+
+/// The digit the key types with Shift in the active layout. No layout has
+/// another digit on the same key without Shift.
+fn shifted_digit(handle: &KeysymHandle<'_>) -> Option<Keysym> {
+    let xkb = handle.xkb().lock().unwrap();
+    let layout = xkb.active_layout().0;
+    // SAFETY: the symbol is copied out, no reference to the keymap is kept.
+    let syms = unsafe { xkb.keymap() }.key_get_syms_by_level(handle.raw_code(), layout, 1);
+    syms.first()
+        .copied()
+        .filter(|sym| (keysyms::KEY_0..=keysyms::KEY_9).contains(&sym.raw()))
 }
 
 /// Return or keypad-Enter — the relaunch key for a focused suspended window.

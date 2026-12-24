@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use super::client::{ClientId, KeyboardEvent};
-use super::input_backend::{key_press, key_release};
+use super::input_backend::{KEY_1, key_press, key_release};
 use super::lock_modifiers::{LOCK, last_modifiers};
 use super::session_lock::confirm_lock;
 use super::{Fixture, config, map_window};
@@ -278,6 +278,19 @@ fn a_spawn_locked_binding_on_a_latin_key_runs_under_a_non_latin_layout() {
 
     assert_eq!(take_captured_spawns(), ["echo z"]);
     assert_eq!(keys(&mut l.f, l.locker), []);
+}
+
+#[test]
+fn a_spawn_locked_binding_on_a_digit_that_needs_shift_runs() {
+    let mut l = locked(
+        "[input.keyboard]\nlayout = \"fr\"\n[keybindings]\n\"ctrl+1\" = \"spawn-locked echo 1\"\n",
+    );
+
+    key_press(&mut l.f, KEY_LEFTCTRL);
+    tap(&mut l.f, KEY_1);
+
+    assert_eq!(take_captured_spawns(), ["echo 1"]);
+    assert_eq!(keys(&mut l.f, l.locker), [(KEY_LEFTCTRL, PRESSED)]);
 }
 
 const TWO_LAYOUTS: &str = "[input.keyboard]\nlayout = \"us,ru\"\n";

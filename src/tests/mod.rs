@@ -50,6 +50,7 @@ mod confine_rule;
 mod cycle_windows;
 mod dialog_ends_fullscreen;
 mod dialog_focus;
+mod digit_bindings;
 #[path = "../../tests/docs_common/mod.rs"]
 mod docs_common;
 mod docs_numbers;
