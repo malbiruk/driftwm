@@ -447,6 +447,22 @@ printf 'focus_follows_mouse = true\n' | conf; inp goto-window 1; wins
 - **Proof:** `a` has it, then no window, then `b` without a click.
 - **Checked by:** `hover_focus.rs`, `input_dispatch.rs`, `test_middle_button.py`.
 
+### An app asks for the focus
+
+An app can call the focus and the view to one of its windows, but not in the first 10 seconds after
+the window opened or took the place of a stand-in. A request that another program made is followed
+at any age ([Focus](../../docs/windows.md#focus)).
+
+```sh
+fresh </dev/null; $R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3
+win a; cam 5000 0; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
+sleep 10; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
+```
+
+- **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it.
+- **Checked by:** `popups.rs`, `relaunch.rs`.
+- **Not run yet:** the commands. The proof is worked out from the code.
+
 ### Move a window
 
 `Alt` + drag, the title bar, a tap and a swipe with 3 fingers, `Mod+Shift` + arrow

@@ -746,6 +746,7 @@ fn activation_with_serial_moves_focus() {
 
     let target = map_window(&mut f, id, "target", (400, 300));
     let requester = map_window(&mut f, id, "requester", (400, 300));
+    f.age_arrivals();
 
     let requester_win = window_by_app_id(&mut f, "requester").unwrap();
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&requester_win)));
@@ -928,10 +929,11 @@ fn a_sandboxed_app_holding_the_keyboard_activates_with_a_fresh_serial() {
     let id = f.add_restricted_client();
     let target = map_window(&mut f, id, "target", (400, 300));
     let requester = map_window(&mut f, id, "requester", (400, 300));
+    f.age_arrivals();
     let serial = keyboard_enter_serial(&mut f);
 
     f.client(id)
-        .request_activation_token_with_serial(&requester, serial);
+        .request_activation_token_with_serial(Some(&requester), serial);
     f.roundtrip(id);
     f.client(id).activate(&target);
     f.double_roundtrip(id);
@@ -949,6 +951,7 @@ fn a_sandboxed_app_raises_its_window_from_the_background() {
     let target = map_window(&mut f, sandboxed, "target", (400, 300));
     let other = f.add_client();
     map_window(&mut f, other, "other", (400, 300));
+    f.age_arrivals();
     let other_win = window_by_app_id(&mut f, "other").unwrap();
     assert_eq!(
         keyboard_focus(&mut f),
@@ -958,13 +961,33 @@ fn a_sandboxed_app_raises_its_window_from_the_background() {
     let stale = keyboard_enter_serial(&mut f).wrapping_sub(1);
 
     f.client(sandboxed)
-        .request_activation_token_with_serial(&target, stale);
+        .request_activation_token_with_serial(Some(&target), stale);
     f.roundtrip(sandboxed);
     f.client(sandboxed).activate(&target);
     f.double_roundtrip(sandboxed);
 
     let target_win = window_by_app_id(&mut f, "target").unwrap();
     assert_eq!(keyboard_focus(&mut f), Some(server_surface(&target_win)));
+}
+
+/// An app asks for the focus for its window once it has loaded, when the user
+/// may already type in another one.
+#[test]
+fn a_new_window_cannot_call_the_focus_back_from_another_app() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let app = f.add_client();
+    let target = map_window(&mut f, app, "target", (400, 300));
+    let other = f.add_client();
+    map_window(&mut f, other, "other", (400, 300));
+
+    f.client(app).request_activation_token(&target, true);
+    f.roundtrip(app);
+    f.client(app).activate(&target);
+    f.double_roundtrip(app);
+
+    let other_win = window_by_app_id(&mut f, "other").unwrap();
+    assert_eq!(keyboard_focus(&mut f), Some(server_surface(&other_win)));
 }
 
 /// Re-register the client's latest token as minted `age` ago, under a new
@@ -987,6 +1010,7 @@ fn an_activation_token_expires() {
     let id = f.add_client();
     let target = map_window(&mut f, id, "target", (400, 300));
     let requester = map_window(&mut f, id, "requester", (400, 300));
+    f.age_arrivals();
     let requester_win = window_by_app_id(&mut f, "requester").unwrap();
 
     f.client(id).request_activation_token(&requester, true);
@@ -1030,6 +1054,7 @@ fn an_activation_token_is_spent_by_the_activation_it_grants() {
     let id = f.add_client();
     let target = map_window(&mut f, id, "target", (400, 300));
     let requester = map_window(&mut f, id, "requester", (400, 300));
+    f.age_arrivals();
     f.client(id).request_activation_token(&requester, true);
     f.roundtrip(id);
     f.client(id).activate(&target);

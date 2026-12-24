@@ -4,6 +4,7 @@
 //! app's next windows anchor where it anchored, not on it, and a stand-in slot
 //! it adopted goes back to the app's next window when it goes away.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -24,6 +25,36 @@ use crate::surface_tree::focus_belongs_to_toplevel;
 /// How long an untouched window stays young: a splash loading a project can
 /// outlast several seconds, and a long grace costs little.
 pub(crate) const YOUNG_GRACE: Duration = Duration::from_secs(30);
+
+/// How long after its arrival a window's own app can't call the focus to it: it
+/// asks once it has loaded, measured up to 4.3 s after the first frame.
+pub(crate) const ARRIVAL_GRACE: Duration = Duration::from_secs(10);
+
+/// When a window opened or took a stand-in's place. Apart from [`YoungWindow`],
+/// as using the window doesn't end it.
+struct Arrival(Cell<Instant>);
+
+pub(super) fn note_arrival(window: &Window) {
+    let now = Instant::now();
+    window
+        .user_data()
+        .get_or_insert(|| Arrival(Cell::new(now)))
+        .0
+        .set(now);
+}
+
+pub(crate) fn just_arrived(window: &Window) -> bool {
+    window
+        .user_data()
+        .get::<Arrival>()
+        .is_some_and(|arrival| arrival.0.get().elapsed() < ARRIVAL_GRACE)
+}
+
+#[cfg(test)]
+pub(crate) fn age_arrival_for_test(window: &Window, by: Duration) {
+    let arrival = &window.user_data().get::<Arrival>().unwrap().0;
+    arrival.set(arrival.get() - by);
+}
 
 #[derive(Debug)]
 struct YoungWindow {

@@ -16,7 +16,7 @@ use driftwm::config::{Config, KeyboardLayout};
 use super::client::{Client, ClientId};
 use super::headless;
 use super::server::Server;
-use crate::state::{ClientState, DriftWm};
+use crate::state::{ARRIVAL_GRACE, ClientState, DriftWm, age_arrival_for_test};
 
 /// Drives the whole graph: an outer calloop loop that nests the server's loop
 /// and every client's loop by their epoll fds. Reading a nested loop's fd means
@@ -162,6 +162,14 @@ impl Fixture {
             .collect();
         for window in &windows {
             self.state().touch_young_window(window);
+        }
+    }
+
+    /// Let every open window have arrived so long ago that its own app can call
+    /// the focus to it.
+    pub fn age_arrivals(&mut self) {
+        for window in self.state().stage.windows().filter_map(|w| w.client()) {
+            age_arrival_for_test(window, ARRIVAL_GRACE);
         }
     }
 

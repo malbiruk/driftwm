@@ -19,6 +19,8 @@ use crate::decorations::DecorationKey;
 use crate::state::{DriftWm, RelaunchCommand, StageWindow, SuspendedId, SuspendedWindow};
 use crate::surface_tree::focus_belongs_to_toplevel;
 
+use super::young_windows::note_arrival;
+
 /// Which path stashed a deferred adopt, which decides how much of the carve-out
 /// list still applies when it lands. The activation path meets an already-placed
 /// window, so every carve-out is a live question about where that window ended
@@ -574,6 +576,7 @@ impl DriftWm {
         let pos = self.stage.position_of(&suspended).unwrap_or_default();
         // Ahead of the relaunch's cancel below, which takes its place with it.
         self.young_window_adopted(window, &s, pos);
+        note_arrival(window);
 
         let (adopt_pos, adopt_size) = self.adopt_rect(&s);
 

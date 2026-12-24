@@ -17,7 +17,7 @@ use crate::ipc::{
 use crate::render::{MAX_DIM, MAX_TILE, MAX_WHOLE_LOD_DIM, SHADER_COMPILE_ERROR, launching_label};
 use crate::state::persistence::STATE_FILE_WRITE_INTERVAL;
 use crate::state::{
-    AUTO_PLACE_CLUSTER_THRESHOLD, CAMERA_WRITE_DEBOUNCE, FALLBACK_WINDOW, MARK_TTL,
+    ARRIVAL_GRACE, AUTO_PLACE_CLUSTER_THRESHOLD, CAMERA_WRITE_DEBOUNCE, FALLBACK_WINDOW, MARK_TTL,
     MAX_BOOKMARK_NAME, MAX_BOOKMARKS, RELAUNCH_TTL, WRITE_DEBOUNCE, YOUNG_GRACE,
 };
 use driftwm::canvas::{CAMERA_LIMIT, POSITION_LIMIT, VIEW_VELOCITY_WINDOW, ZOOM_OUT_BEYOND_FIT};
@@ -275,6 +275,12 @@ fn rows() -> Vec<Row> {
             "100% is the closest zoom",
             defaults.zoom_max * 100.0,
             100.0,
+        ),
+        pin(
+            "docs/windows.md",
+            "For 10 seconds after a window opened",
+            secs(ARRIVAL_GRACE),
+            10.0,
         ),
         pin(
             "docs/windows.md",

@@ -42,8 +42,9 @@ on it too. Three things are different:
 - Its smallest size is 120 by 120 pixels, with the title bar.
 
 It always has a title bar with a close button. The app comes back at the exact size that the
-stand-in has, with the same windows above and below it. A window that was fullscreen or pinned when it was suspended leaves its
-stand-in on the canvas, at the size it had before.
+stand-in has, with the same windows above and below it. It takes the focus only if the
+stand-in still has it, and the view stays. A window that was fullscreen or pinned when it was
+suspended leaves its stand-in on the canvas, at the size it had before.
 
 ## Suspending on every close
 

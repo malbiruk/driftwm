@@ -469,6 +469,17 @@ impl XdgActivationHandler for DriftWm {
                     self.mark_all_dirty();
                 }
             }
+            // By the client that made the token, not by the surface it names:
+            // some apps name none.
+            let own_request = token_data.client_id.is_some()
+                && token_data.client_id == surface.client().map(|client| client.id());
+            if own_request && crate::state::just_arrived(&window) {
+                tracing::debug!(
+                    "{:?} asked for the focus for its own window, which has just arrived: not followed",
+                    window.app_id_or_class()
+                );
+                return;
+            }
             self.activate_window_output_local(&window);
             self.xdg_activation_state.remove_token(&token);
         }

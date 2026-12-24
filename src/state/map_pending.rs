@@ -33,6 +33,7 @@ use crate::surface_tree::focus_belongs_to_toplevel;
 use super::fence::frame_of;
 use super::pinned::place_at_edge;
 use super::relaunch::RelaunchMatch;
+use super::young_windows::note_arrival;
 
 /// What a toplevel gathers before its placement pass. `pending_fit` /
 /// `pending_fullscreen` stay outside it: they keep queueing while a deferred
@@ -327,6 +328,7 @@ impl DriftWm {
         // that does finish.
         let finished = has_size && !matches!(placement, Placement::SizeForced);
         if finished {
+            note_arrival(window);
             // Create the title bar widget BEFORE navigate_to_window
             // so window_ssd_bar() returns the right height;
             // otherwise camera target drifts by bar/2.

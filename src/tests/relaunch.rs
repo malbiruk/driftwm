@@ -22,7 +22,7 @@ use crate::ipc::protocol::{RelaunchCommandInfo, Reply, Request, Response, Window
 use crate::state::{ClusterResizeSnapshot, NavZoom, RelaunchCommand, StageWindow, SuspendedId};
 
 use super::client::ClientId;
-use super::input_backend::{FakeDevice, click, pointer_to};
+use super::input_backend::{FakeDevice, KEY_A, click, key_press, pointer_to};
 use super::real::TempDir;
 use super::{
     Fixture, PositionOfI32, adopt_last_configure, client_sees_maximized, config, end_grab,
@@ -1500,6 +1500,118 @@ fn adopt_of_unfocused_window_keeps_focus_history() {
     f.touch_all_windows();
     client_close(&mut f, cid, &a);
     client_close(&mut f, bid, &b);
+}
+
+/// `target`'s own app asks for the focus for it, with a token that names
+/// `requester` if there is one.
+fn ask_for_the_focus(
+    f: &mut Fixture,
+    cid: ClientId,
+    target: &ClientSurface,
+    requester: Option<&ClientSurface>,
+    serial: u32,
+) {
+    f.client(cid)
+        .request_activation_token_with_serial(requester, serial);
+    f.roundtrip(cid);
+    f.client(cid).activate(target);
+    f.double_roundtrip(cid);
+}
+
+/// Another app's window with the keyboard, and the view at rest on the origin.
+fn focused_other_window(f: &mut Fixture) -> smithay::desktop::Window {
+    let cid = f.add_client();
+    map_window(f, cid, "other", (300, 200));
+    origin_view(f);
+    f.state().set_camera_target(None);
+    window_by_app_id(f, "other").unwrap()
+}
+
+/// An app asks for the focus once it has loaded, when the user may have gone on
+/// from its stand-in.
+#[test]
+fn an_app_cannot_call_the_focus_to_the_window_that_took_its_stand_ins_place() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let other = focused_other_window(&mut f);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (5000, 5000), (400, 300));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid = f.add_client();
+    let surface = begin_window(&mut f, cid, "myapp");
+    present_token(&mut f, cid, &surface, token);
+    finish_window(&mut f, cid, &surface, (400, 300));
+    assert!(!suspended_present(&mut f), "precondition: the app is back");
+
+    for (requester, serial) in [(Some(&surface), 1), (None, 0)] {
+        ask_for_the_focus(&mut f, cid, &surface, requester, serial);
+        assert_eq!(f.state().focused_window(), Some(other.clone()));
+        assert!(f.state().camera_target().is_none());
+        assert!(
+            f.state().cursor.exec_cursor_deadline.is_none(),
+            "the token leaves no launch cursor"
+        );
+    }
+
+    f.age_arrivals();
+    ask_for_the_focus(&mut f, cid, &surface, None, 0);
+    let adopted = window_by_app_id(&mut f, "myapp");
+    assert_eq!(f.state().focused_window(), adopted);
+    assert!(f.state().camera_target().is_some());
+}
+
+#[test]
+fn a_window_that_had_the_keyboard_cannot_call_it_back_once_the_user_left() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let other = focused_other_window(&mut f);
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (5000, 5000), (400, 300));
+    f.state().focus_and_raise_suspended(sid);
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    let cid = f.add_client();
+    let surface = begin_window(&mut f, cid, "myapp");
+    present_token(&mut f, cid, &surface, token);
+    finish_window(&mut f, cid, &surface, (400, 300));
+    let adopted = window_by_app_id(&mut f, "myapp");
+    assert_eq!(f.state().focused_window(), adopted, "precondition");
+
+    key_press(&mut f, KEY_A);
+    let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+    f.state().raise_and_focus(&other, serial);
+    ask_for_the_focus(&mut f, cid, &surface, Some(&surface), 1);
+
+    assert_eq!(f.state().focused_window(), Some(other));
+    assert!(f.state().camera_target().is_none());
+}
+
+/// However long the window was open, it arrives anew as it takes the slot.
+#[test]
+fn an_open_window_that_answers_a_relaunch_cannot_call_the_focus_from_the_slot() {
+    let tmp = TempDir::new();
+    let mut f = Fixture::with_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    inject_cache(&mut f, &tmp, &["myapp"]);
+    let cid = f.add_client();
+    let surface = map_window(&mut f, cid, "myapp", (300, 200));
+    let other = focused_other_window(&mut f);
+    f.age_arrivals();
+
+    let sid = insert_suspended(&mut f, 1, "myapp", (5000, 5000), (400, 300));
+    f.state().relaunch_suspended(sid);
+    let token = f.state().pending_relaunch_token_for_test(sid).unwrap();
+    present_token(&mut f, cid, &surface, token);
+    assert!(!suspended_present(&mut f), "precondition: it took the slot");
+    ask_for_the_focus(&mut f, cid, &surface, Some(&surface), 1);
+
+    assert_eq!(f.state().focused_window(), Some(other));
+    assert!(f.state().camera_target().is_none());
 }
 
 /// A window under an active interactive move grab must NOT be adopted mid-drag:
@@ -3719,6 +3831,7 @@ fn an_activation_for_a_hidden_adopt_moves_neither_the_camera_nor_the_keyboard() 
     // Far off screen, so a flight to it is unmistakable.
     seat_at(&mut f, &hidden, (9000, 9000));
     f.state().set_camera_target(None);
+    f.age_arrivals();
 
     // The app's own token, carrying a serial, presented on its own window.
     let self_activate = |f: &mut Fixture| {

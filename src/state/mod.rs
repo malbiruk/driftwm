@@ -93,6 +93,7 @@ pub(crate) use window_frame::{
     answered_configured_size, configured_window_size, frame_loc_for_center, owes_last_size,
     visual_frame_center,
 };
+pub(crate) use young_windows::just_arrived;
 
 // Kept out of the group above so tests can name these limits without widening
 // them for production.
@@ -105,7 +106,7 @@ pub(crate) use session_store::{
 #[cfg(test)]
 pub(crate) use suspend_conversion::MARK_TTL;
 #[cfg(test)]
-pub(crate) use young_windows::YOUNG_GRACE;
+pub(crate) use young_windows::{ARRIVAL_GRACE, YOUNG_GRACE, age_arrival_for_test};
 
 use smithay::{
     desktop::{PopupGrab, PopupManager, Space, Window},

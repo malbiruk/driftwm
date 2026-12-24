@@ -37,9 +37,8 @@ while True:
     d.next_event()
 """
 X11 = {"xwayland": {"enabled": True}}
-# xwayland-satellite asks to activate each window it maps, with a token from
-# the serial its last focused window had, and any token with a serial is
-# honoured: an X app never focused has none to give, so only the map decides.
+# xwayland-satellite asks to activate each window it maps. That is not followed
+# for a window that has just opened, so only the map decides.
 X11_MAIN_NEVER_FOCUSED = {**X11,
                           "window_rules": [{"title": "rig-x-main", "focus_on_open": False}]}
 

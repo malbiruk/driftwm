@@ -1031,11 +1031,16 @@ impl Client {
     /// via `done`; roundtrip before calling [`Client::activate`].
     pub fn request_activation_token(&mut self, requester: &WlSurface, with_serial: bool) {
         self.state
-            .request_activation_token(requester, with_serial.then_some(1));
+            .request_activation_token(Some(requester), with_serial.then_some(1));
     }
 
-    /// [`Client::request_activation_token`] citing a specific seat `serial`.
-    pub fn request_activation_token_with_serial(&mut self, requester: &WlSurface, serial: u32) {
+    /// [`Client::request_activation_token`] citing a specific seat `serial`,
+    /// and no surface when `requester` is `None`.
+    pub fn request_activation_token_with_serial(
+        &mut self,
+        requester: Option<&WlSurface>,
+        serial: u32,
+    ) {
         self.state.request_activation_token(requester, Some(serial));
     }
 
@@ -1808,14 +1813,16 @@ impl State {
         popup.viewport.destroy();
     }
 
-    pub fn request_activation_token(&mut self, requester: &WlSurface, serial: Option<u32>) {
+    pub fn request_activation_token(&mut self, requester: Option<&WlSurface>, serial: Option<u32>) {
         let activation = self.xdg_activation.as_ref().unwrap();
         let token = activation.get_activation_token(&self.qh, ());
         if let Some(serial) = serial {
             let seat = self.seat.as_ref().unwrap();
             token.set_serial(serial, seat);
         }
-        token.set_surface(requester);
+        if let Some(requester) = requester {
+            token.set_surface(requester);
+        }
         token.commit();
 
         self.activation_token = None;
