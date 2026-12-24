@@ -973,6 +973,20 @@ $R msg action send-cursor-to-output right; $R msg cursor; state .fullscreen
 - **Checked by:** `confine_rule.rs`, `window_rules_test.rs`. A real game on two monitors: nothing.
 - **Traps:** `goto` steers by `msg cursor`, so the push is a `move`. driftwm in a window has an absolute pointer, which the rule doesn't hold.
 
+### Rule for how far a window scrolls
+
+`scroll_factor` ([Scrolling](../../docs/rules-input.md#scrolling)).
+
+```sh
+printf '[[window_rules]]\ntitle = "wev"\nscroll_factor = 0.5\n' | fresh
+$R sh 'setsid -f sh -c "exec stdbuf -oL wev" >/tmp/wev.log 2>&1'; sleep 2
+inp goto-window 0 , scroll 1; view; $R sh 'grep value120 /tmp/wev.log'
+inp key-down leftmeta , scroll 1 , key-up leftmeta; view; $R sh 'grep -c value120 /tmp/wev.log'
+```
+
+- **Proof:** `wev` gets a `value120` of 60, half a notch. With `Mod` the wheel zooms, and `wev` gets no second one.
+- **Checked by:** `scroll_factor.rs`, `window_rules_test.rs`. How it feels in a real app with a real wheel or trackpad: nothing.
+
 ### Rules for panels
 
 Look, `position` on the canvas, `layer_order`, and the message about a window rule for a panel

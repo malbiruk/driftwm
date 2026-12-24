@@ -1,10 +1,11 @@
 # Keys and mouse in one app
 
-<!-- description: Window rules that give keys and mouse buttons to a game or another app instead of driftwm, or keep the pointer in its window. -->
+<!-- description: Window rules that give keys and mouse buttons to a game or another app instead of driftwm, keep the pointer in its window, or change how far it scrolls. -->
 
 driftwm takes its own [keys and mouse bindings](keys.md) first, and the app gets the rest.
 Two window rules give some of them to the app, for games, remote desktops and programs
-that use `Alt` + drag themselves. A third one keeps the pointer in the window.
+that use `Alt` + drag themselves. A third one keeps the pointer in the window, and a fourth one
+changes how far the window scrolls.
 
 ## Keys
 
@@ -124,6 +125,19 @@ bind the way out to modifiers alone.
 
 ## Scrolling
 
+Some apps scroll too far or not far enough. The first rule here is for all apps, and the second
+one makes an exception:
+
+```toml
+[[window_rules]]
+app_id        = "*"
+scroll_factor = 1.5
+
+[[window_rules]]
+app_id        = "firefox"
+scroll_factor = 0.5     # half, not half of 1.5
+```
+
 <!-- settings: window_rules.scroll_factor -->
 
 In each `[[window_rules]]` entry:
@@ -133,3 +147,7 @@ In each `[[window_rules]]` entry:
 How far the window scrolls with a wheel or trackpad, from 0.1 to 100. 0.5 is half as far, 2.0 twice (default: 1.0).
 
 <!-- /settings -->
+
+- A scroll that moves the view or zooms is not multiplied. How fast a trackpad moves the view is
+  [`trackpad_speed`](navigation.md#trackpad_speed).
+- Some apps count only whole notches of a wheel. At 0.5 they move at every second one.

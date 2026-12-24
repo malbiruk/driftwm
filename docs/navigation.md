@@ -149,7 +149,8 @@ Wait this long at an edge that leads to another monitor, in ms. 0 doesn't wait.
 
 ## Speed
 
-The speed of the zoom is on [Canvas and zoom](canvas.md#zoom).
+The speed of the zoom is on [Canvas and zoom](canvas.md#zoom). How far a window scrolls is a
+[window rule](rules-input.md#scrolling).
 
 <!-- settings: navigation.trackpad_speed, navigation.mouse_speed, navigation.touch_speed, navigation.drift, navigation.camera_speed, navigation.pan_step -->
 
