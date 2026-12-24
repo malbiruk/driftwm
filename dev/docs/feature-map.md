@@ -729,7 +729,6 @@ $R head 1 1920x1080; sleep 2; $R sh 'wlr-randr' | grep -E '^Virtual|Position'
 
 - **Proof:** one output and the window still at x 5000. Then two, with `Virtual-2` at 5000. With a fixed position `Virtual-2` is at 0,0, and `Virtual-1` has made room at 1920,0.
 - **Checked by:** `hotplug.rs`, `output_management.rs`, `test_two_displays.py`, `test_output_off.py`. Real cables, and unplugging during sleep: nothing.
-- **Not run yet:** the lines with the fixed position. Their numbers are worked out from the code.
 
 ### Resolution, scale, position and rotation
 

@@ -28,8 +28,8 @@ If less than a third of the focused window is in view, it opens next to the wind
 to the middle of the view. If there is no room, it opens in the middle of the view, or where
 [`focus_placement`](navigation.md#focus_placement) says, on top of the windows there.
 
-If no window has that much in view, or after a click on the empty canvas, it opens there if the
-place is free, else in the nearest free place, and joins no [group](snapping.md). On a
+If no window has that much in view, or after a click on the empty canvas, it opens in the same
+place if nothing is there, else in the nearest free place, and joins no [group](snapping.md). On a
 [canvas with a border](canvas.md#a-canvas-with-a-border) with no free place left, it opens on
 top of a window.
 
