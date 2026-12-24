@@ -478,10 +478,10 @@ impl DriftWm {
     }
 
     /// Walk a spawn position in title-bar-sized diagonal steps until it
-    /// doesn't sit on top of an existing window. Under a fence a step that
-    /// would carry `frame` out turns back on that axis, and the walk stops
-    /// where it comes round to a spot and heading it already took: no spot
-    /// within reach is free.
+    /// doesn't sit on top of an existing window. A pinned one doesn't count: it
+    /// belongs to the screen. Under a fence a step that would carry `frame` out
+    /// turns back on that axis, and the walk stops where it comes round to a spot
+    /// and heading it already took: no spot within reach is free.
     pub fn cascade_position(
         &self,
         mut pos: CanvasLoc,
@@ -494,6 +494,7 @@ impl DriftWm {
         loop {
             let dominated = self.stage.windows().any(|w| {
                 w != skip
+                    && !self.is_pinned(w)
                     && self.stage.position_of(w).is_some_and(|loc| {
                         (loc.x() - pos.x()).abs() <= 2.0 && (loc.y() - pos.y()).abs() <= 2.0
                     })

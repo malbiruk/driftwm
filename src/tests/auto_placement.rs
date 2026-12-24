@@ -710,6 +710,19 @@ pinned_to_screen = true
     assert_eq!(opened_at(&mut f, "new"), MIDDLE);
 }
 
+#[test]
+fn center_placement_does_not_step_off_a_pinned_window() {
+    let mut f = Fixture::with_config(config(
+        "window_placement = \"center\"\n\
+         [[window_rules]]\napp_id = \"pinned\"\npinned_to_screen = true\n",
+    ));
+    f.add_output(1, (1920, 1080));
+    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
+    assert_eq!(opened_at(&mut f, "pinned"), MIDDLE, "precondition");
+
+    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+}
+
 /// No widget is in the way of another either, so they step off each other.
 #[test]
 fn two_widgets_opened_without_a_position_do_not_hide_each_other() {
