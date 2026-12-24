@@ -7,6 +7,7 @@ use smithay::desktop::Window;
 use smithay::input::pointer::{CursorIcon, CursorImageStatus};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use crate::state::StageWindow;
 
@@ -14,7 +15,10 @@ use super::input_backend::{
     FakeDevice, click, pointer_relative_motion, pointer_to, pointer_to_screen, press, release,
     touch_down, touch_down_screen_from, touch_up, touch_up_from,
 };
-use super::{Fixture, config, give_ssd, is_activated, map_window, resizing_edge, window_by_app_id};
+use super::{
+    Fixture, config, give_ssd, is_activated, map_top_layer, map_window, resizing_edge,
+    window_by_app_id,
+};
 
 fn pt(x: f64, y: f64) -> Point<f64, Logical> {
     Point::from((x, y))
@@ -559,4 +563,68 @@ fn the_cursor_follows_the_band_when_a_zoom_moves_it_under_a_resting_pointer() {
     f.state().refresh_pointer_focus();
 
     assert_eq!(shown_resize_cursor(&mut f), Some(CursorIcon::EResize));
+}
+
+/// The cursor on a new bar at the top of the screen, before and after its client
+/// hides it. The pointer gets there in one step.
+fn cursors_on_a_bar(f: &mut Fixture) -> [CursorImageStatus; 2] {
+    let shell = f.add_client();
+    map_top_layer(f, shell, "bar", (300, 40), Some(Anchor::Top));
+    assert!(f.state().cursor.decoration_cursor, "setup: on the window");
+    pointer_to_screen(f, &FakeDevice::mouse(), pt(960.0, 20.0));
+    let before = f.state().cursor.cursor_status.clone();
+    f.double_roundtrip(shell);
+    f.client(shell).hide_pointer_cursor();
+    f.double_roundtrip(shell);
+    [before, f.state().cursor.cursor_status.clone()]
+}
+
+/// A quick pointer goes from the edge or the title bar of a window onto a panel
+/// in one step, with nothing between them that would take their cursor back.
+#[test]
+fn a_panel_sets_the_cursor_straight_after_a_windows_edge_or_title_bar() {
+    for (part, from) in [
+        ("the edge", pt(904.0, 250.0)),
+        ("the title bar", pt(700.0, 87.0)),
+        ("the close button", pt(880.0, 87.0)),
+    ] {
+        let mut f = Fixture::new();
+        f.add_output(1, (1920, 1080));
+        let window = window_at(&mut f, "w", (500, 100));
+        give_ssd(&mut f, &window);
+        view(&mut f, (0.0, 0.0), 1.0);
+        let close_is_lit =
+            |f: &mut Fixture| f.state().decorations.values().any(|deco| deco.close_hovered);
+
+        pointer_to(&mut f, &FakeDevice::mouse(), from);
+        assert_eq!(close_is_lit(&mut f), part == "the close button", "setup");
+        assert_eq!(
+            cursors_on_a_bar(&mut f),
+            [
+                CursorImageStatus::default_named(),
+                CursorImageStatus::Hidden
+            ],
+            "from {part}"
+        );
+        assert!(!close_is_lit(&mut f), "from {part}");
+    }
+}
+
+/// Far out a whole window is a click target with a cursor for that, but not
+/// where a panel covers it.
+#[test]
+fn zoomed_far_out_a_panel_over_a_window_sets_the_cursor() {
+    let mut f = Fixture::with_config(config("[zoom]\ninteract_min = 0.5\n"));
+    f.add_output(1, (1920, 1080));
+    window_sized_at(&mut f, "w", (800, 600), (2000, -100));
+    view(&mut f, (0.0, 0.0), 0.4);
+
+    pointer_to_screen(&mut f, &FakeDevice::mouse(), pt(960.0, 100.0));
+    assert_eq!(
+        cursors_on_a_bar(&mut f),
+        [
+            CursorImageStatus::default_named(),
+            CursorImageStatus::Hidden
+        ]
+    );
 }

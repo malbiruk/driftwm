@@ -7,7 +7,9 @@
 use driftwm::canvas::CanvasRect;
 use smithay::backend::input::InputTime;
 use smithay::desktop::{PopupPointerGrab, Window};
-use smithay::input::pointer::{ClickGrab, MotionEvent, PointerHandle, RelativeMotionEvent};
+use smithay::input::pointer::{
+    ClickGrab, CursorIcon, CursorImageStatus, MotionEvent, PointerHandle, RelativeMotionEvent,
+};
 use smithay::input::tablet::TabletSeatTrait;
 use smithay::input::tablet::tool::TabletToolHandle;
 use smithay::reexports::wayland_server::Resource;
@@ -931,22 +933,21 @@ impl DriftWm {
         &mut self,
         canvas_pos: Point<f64, smithay::utils::Logical>,
     ) {
-        use smithay::input::pointer::{CursorIcon, CursorImageStatus};
         // An active grab (incl. a promoted pick move showing Grabbing) owns the
         // cursor icon.
         if self.cursor.grab_cursor {
+            return;
+        }
+        if self.pointer_over.is_layer() {
+            self.clear_decoration_cursor();
             return;
         }
         // Pick mode: the body of a canvas window / stand-in is a click target,
         // so advertise it with a Pointer cursor, and its band with the resize
         // cursor, and suppress the chrome hit-test below, which would
         // otherwise show a close cursor over a target that only picks or
-        // moves. Placed before the `pointer_over.is_layer()` return
-        // so the clear arm still runs over empty canvas backed by a Background
-        // layer, killing the affordance latch (the early return would skip the
-        // only code that clears it). Falls through — not returns — with no pick
-        // target, so layer-surface and pinned-window cursors served past the
-        // returns below keep working.
+        // moves. Falls through — not returns — with no pick target, so the
+        // cursors of pinned windows below keep working.
         if self.pick_mode() {
             if let Some((_, edge)) = self.pick_target_under(canvas_pos) {
                 let icon = edge.map_or(CursorIcon::Pointer, crate::input::pointer::resize_cursor);
@@ -955,14 +956,7 @@ impl DriftWm {
                 self.clear_all_close_hovered();
                 return;
             }
-            if self.cursor.decoration_cursor {
-                self.cursor.decoration_cursor = false;
-                self.cursor.cursor_status = CursorImageStatus::default_named();
-                self.clear_all_close_hovered();
-            }
-        }
-        if self.pointer_over.is_layer() {
-            return;
+            self.clear_decoration_cursor();
         }
         // Pinned windows are screen-space; check them first (they're above
         // normal windows), then fall back to the canvas decoration hit-test.
@@ -1019,13 +1013,16 @@ impl DriftWm {
                 self.cursor.cursor_status = CursorImageStatus::default_named();
                 self.set_close_hovered_key(&key, false);
             }
-            None => {
-                if self.cursor.decoration_cursor {
-                    self.cursor.decoration_cursor = false;
-                    self.cursor.cursor_status = CursorImageStatus::default_named();
-                    self.clear_all_close_hovered();
-                }
-            }
+            None => self.clear_decoration_cursor(),
+        }
+    }
+
+    /// Gives the cursor back to the clients, if a decoration has it.
+    fn clear_decoration_cursor(&mut self) {
+        if self.cursor.decoration_cursor {
+            self.cursor.decoration_cursor = false;
+            self.cursor.cursor_status = CursorImageStatus::default_named();
+            self.clear_all_close_hovered();
         }
     }
 
