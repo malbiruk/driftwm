@@ -52,8 +52,10 @@ VM test. Nothing local runs it, so a crate that links a new native library also
 needs that library in `nix/package.nix`. `.github/workflows/arch.yml` builds on a
 fresh Arch once a week, so a new library or compiler there fails that run first.
 
-Bare cargo commands drift from CI in two ways:
+Bare cargo commands drift from CI in three ways:
 
+- **CI takes the newest stable Rust.** An older one lacks its new lints.
+  `ci-local` says when the installed one is older.
 - **CI lints `--all-targets`.** Plain `cargo clippy`, and `cargo clippy --bin
   driftwm`, skip `#[cfg(test)]` code, so a lint inside `src/tests/` passes
   locally and fails CI.
