@@ -30,6 +30,7 @@ Built on [smithay](https://github.com/Smithay/smithay), inspired by
 | Arch Linux     | `yay -S driftwm`                                                                                       |
 | NixOS          | `programs.driftwm.enable = true;` with the [module from the flake](docs/nixos.md)                        |
 | Fedora         | `dnf install driftwm` from the [Terra repository](docs/install.md#fedora)                              |
+| openSUSE       | `zypper install driftwm` from the [driftwm repository](docs/install.md#opensuse)                       |
 | Ubuntu         | `apt install driftwm` from the [PPA](docs/install.md#ubuntu)                                           |
 | Debian         | `apt install driftwm` from the [driftwm repository](docs/install.md#debian)                            |
 | Other distros  | [build from source](docs/install.md#other-distros)                                                     |

@@ -1,6 +1,6 @@
 # Install
 
-<!-- description: Install driftwm on Arch Linux, NixOS, Fedora, Ubuntu or Debian, or build it from source. -->
+<!-- description: Install driftwm on Arch Linux, NixOS, Fedora, openSUSE, Ubuntu or Debian, or build it from source. -->
 
 driftwm draws the windows and takes the input. The terminal, the app launcher, the lock
 screen and the panel are separate programs. So there are two steps: install driftwm, then the
@@ -11,8 +11,9 @@ screen and the panel are separate programs. So there are two steps: install drif
 | Arch Linux       | [one command, from the AUR](#arch-linux)         |
 | NixOS            | [a module, from the flake](nixos.md)               |
 | Fedora           | [from the Terra repository](#fedora)             |
+| openSUSE         | [from the driftwm repository](#opensuse)         |
 | Ubuntu           | [from the PPA](#ubuntu)                          |
-| Debian           | [build a package](#debian)                       |
+| Debian           | [from the driftwm repository](#debian)           |
 | Any other distro | [build from source](#other-distros)              |
 
 ## Arch Linux
@@ -64,9 +65,30 @@ sudo dnf install git make gcc cargo libseat-devel libdisplay-info-devel libinput
 
 Fedora's Rust is new enough.
 
+## openSUSE
+
+For Tumbleweed and Leap 16.1, on a 64-bit Intel, AMD or ARM processor. Add the repository once,
+then install driftwm:
+
+```bash
+sudo zypper addrepo --refresh https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/openSUSE_Tumbleweed/home:malbiruk:driftwm.repo
+sudo zypper install driftwm
+```
+
+On Leap, write `16.1` in place of `openSUSE_Tumbleweed`.
+
+zypper asks whether to trust the key of the repository. The answer `a` trusts it for good.
+
+This also installs the [programs for the default keys](#programs-for-the-default-keys) and
+`xwayland-satellite` for X11 apps. For driftwm alone, add `--no-recommends`. New releases come
+with the other system updates.
+
+On Leap, use the package and not a build from source: a bug in Leap's GTK makes GTK 4 apps crash
+on start in driftwm, and the package works around it.
+
 ## Ubuntu
 
-For Ubuntu 24.04, 26.04 and 26.10 on a 64-bit Intel or AMD processor:
+For Ubuntu 24.04, 26.04 and 26.10 on a 64-bit Intel, AMD or ARM processor:
 
 ```bash
 sudo add-apt-repository ppa:driftwm/driftwm

@@ -166,6 +166,7 @@
         <button type="button" role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">Arch</button>
         <button type="button" role="tab" id="tab-nixos" aria-controls="panel-nixos" aria-selected="false" tabindex="-1">NixOS</button>
         <button type="button" role="tab" id="tab-fedora" aria-controls="panel-fedora" aria-selected="false" tabindex="-1">Fedora</button>
+        <button type="button" role="tab" id="tab-opensuse" aria-controls="panel-opensuse" aria-selected="false" tabindex="-1">openSUSE</button>
         <button type="button" role="tab" id="tab-ubuntu" aria-controls="panel-ubuntu" aria-selected="false" tabindex="-1">Ubuntu, Debian</button>
         <button type="button" role="tab" id="tab-other" aria-controls="panel-other" aria-selected="false" tabindex="-1">Other</button>
       </div>
@@ -202,6 +203,14 @@ modules = [
         <p>Add a terminal and an app launcher, for example:</p>
         <div class="code"><pre><code>sudo dnf install foot fuzzel</code></pre><button class="copy js-only" type="button">Copy</button></div>
         <p class="more"><a href="https://docs.driftwm.dev/install.html#fedora" aria-label="More about installing on Fedora">More about installing</a></p>
+      </div>
+      <div class="panel" id="panel-opensuse" role="tabpanel" aria-labelledby="tab-opensuse">
+        <h3>openSUSE</h3>
+        <p>For Tumbleweed. On Leap 16.1, write <code>16.1</code> in place of <code>openSUSE_Tumbleweed</code>.</p>
+        <div class="code"><pre><code>sudo zypper addrepo <span class="nb">--refresh</span> https://download.opensuse.org/repositories/home:/malbiruk:/driftwm/openSUSE_Tumbleweed/home:malbiruk:driftwm.repo
+sudo zypper install driftwm</code></pre><button class="copy js-only" type="button">Copy</button></div>
+        <p>This also installs an app launcher, and a terminal if there is none.</p>
+        <p class="more"><a href="https://docs.driftwm.dev/install.html#opensuse" aria-label="More about installing on openSUSE">More about installing</a></p>
       </div>
       <div class="panel" id="panel-ubuntu" role="tabpanel" aria-labelledby="tab-ubuntu">
         <h3>Ubuntu, Debian</h3>
