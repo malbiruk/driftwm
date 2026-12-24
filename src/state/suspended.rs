@@ -99,7 +99,11 @@ impl DriftWm {
                 .first_spatially_related_in_history(&element)
                 // An off-screen follow is only worth panning to when the user
                 // asked for that; otherwise focus must stay somewhere visible.
-                .filter(|t| self.config.auto_navigate_on_close || self.window_fully_in_viewport(t));
+                .filter(|t| {
+                    self.config.auto_navigate_on_close
+                        || self.window_fully_in_viewport(t)
+                        || self.whole_on_another_output(t)
+                });
             let home = self
                 .output_for_window(&element)
                 .or_else(|| self.active_output());
@@ -158,7 +162,10 @@ impl DriftWm {
             // where it sat, else nothing. That fallback arm never pans.
             let serial = SERIAL_COUNTER.next_serial();
             match follow {
-                Some(target) if self.window_fully_in_viewport(&target) => {
+                Some(target)
+                    if self.window_fully_in_viewport(&target)
+                        || self.whole_on_another_output(&target) =>
+                {
                     self.raise_and_focus(&target, serial);
                     // As a real close's follow does.
                     self.hover_follows_camera = false;

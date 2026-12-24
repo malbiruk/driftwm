@@ -384,7 +384,9 @@ impl XdgShellHandler for DriftWm {
             // fallback tiers that would have found a real one.
             let follow = follow.filter(|t| {
                 !self.hidden_by_deferred_adopt(t)
-                    && (self.config.auto_navigate_on_close || self.window_fully_in_viewport(t))
+                    && (self.config.auto_navigate_on_close
+                        || self.window_fully_in_viewport(t)
+                        || self.whole_on_another_output(t))
             });
 
             let keyboard = self.seat.get_keyboard().unwrap();
@@ -426,9 +428,11 @@ impl XdgShellHandler for DriftWm {
             {
                 if let Some(target) = follow {
                     // Pan only if the follow target isn't already fully on
-                    // screen — set_focus alone is enough when the user can
+                    // a screen — set_focus alone is enough when the user can
                     // already see where focus is going.
-                    if self.window_fully_in_viewport(&target) {
+                    if self.window_fully_in_viewport(&target)
+                        || self.whole_on_another_output(&target)
+                    {
                         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                         self.raise_and_focus(&target, serial);
                         // As in `navigate_to_window_on`.

@@ -332,7 +332,7 @@ inp key-down leftalt , key tab , key tab , key-up leftalt; wins
 ```
 
 - **Proof:** the focus goes from `c` to `b`, then with two presses past `c` to `a`.
-- **Checked by:** `cycle_windows.rs`, `getting_started.rs`.
+- **Checked by:** `cycle_windows.rs`, `getting_started.rs`, `output_for_window.rs`.
 
 ### Go to the focused window or the one under the pointer
 
@@ -463,10 +463,11 @@ fresh </dev/null; win ide; $R msg move 0 0; $R msg action send-cursor-to-output 
 win chat; $R msg move 6000 0; cam 5000 0; $R msg action send-cursor-to-output left; cam 0 0
 $R msg focus ide; $R msg focus chat; sleep 1; wins; outs
 $R msg focus ide; sleep 1; outs; $R msg zoom 0.4; sleep 1; $R msg focus ide; sleep 1; outs
-$R msg focus chat; $R msg move 20000 0; $R msg focus chat; sleep 1; outs
+keys leftalt tab; wins; outs
+$R msg move 20000 0; cam 0 0; $R msg focus chat; sleep 1; outs
 ```
 
-- **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it. `chat`, half out of view on `Virtual-2`, brings that view to 6000, 0, while `Virtual-1` with the pointer stays at 0, 0. `ide` is whole there, so nothing moves, but from zoom 0.4 the view goes back to 0, 0 and zoom 1. With `chat` at 20000, far from both, `Virtual-1` goes there.
+- **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it. `chat`, half out of view on `Virtual-2`, brings that view to 6000, 0, while `Virtual-1` with the pointer stays at 0, 0. `ide` is whole there, so nothing moves, but from zoom 0.4 the view goes back to 0, 0 and zoom 1. `Alt+Tab` gives `chat` the focus, and both views stay. With `chat` at 20000, far from both, `Virtual-1` goes there.
 - **Checked by:** `output_for_window.rs`, `nearest_view.rs`, `popups.rs`, `relaunch.rs`.
 - **Not run yet:** the commands. The proof is worked out from the code.
 

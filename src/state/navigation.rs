@@ -768,6 +768,20 @@ impl DriftWm {
         Self::frame_fully_in_view_at(frame, self.usable_area_on(output), camera, zoom)
     }
 
+    /// Whether the view of an output other than the active one lands with
+    /// `window` whole in it. The focus that goes there needs no view to move.
+    pub(crate) fn whole_on_another_output(&self, window: &Window) -> bool {
+        let active = self.active_output();
+        self.is_canvas_window(window)
+            && self.frame_inside_border(window).is_some_and(|frame| {
+                self.space.outputs().any(|o| {
+                    Some(o) != active.as_ref()
+                        && !self.is_output_fullscreen(o)
+                        && self.lands_whole_on(&frame, o)
+                })
+            })
+    }
+
     /// `window`'s frame without its border, which hangs past the usable area
     /// when the window is maximized.
     fn frame_inside_border(&self, window: &Window) -> Option<SnapRect> {
@@ -1158,7 +1172,14 @@ impl DriftWm {
         // Mark the focus change this navigate causes as cycle-initiated so
         // `focus_changed` freezes the history instead of committing.
         self.cycle_navigating = true;
-        self.reveal_element(&StageWindow::Client(window), RevealPan::Park(NavZoom::Keep));
+        if self.whole_on_another_output(&window) {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            self.raise_and_focus(&window, serial);
+            // As in `navigate_to_window_on`.
+            self.hover_follows_camera = false;
+        } else {
+            self.reveal_element(&StageWindow::Client(window), RevealPan::Park(NavZoom::Keep));
+        }
         self.cycle_navigating = false;
         true
     }

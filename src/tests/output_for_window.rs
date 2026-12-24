@@ -680,3 +680,72 @@ fn an_app_asking_for_its_focused_window_moves_no_view_that_shows_a_part_of_it() 
         assert!(moved.is_empty(), "{loc:?}: {moved:?}");
     }
 }
+
+/// The displays whose view goes somewhere when the focus passes to the
+/// messenger at `loc`: with Alt+Tab, and with the end of a window and of a
+/// stand-in that reach from the pointer's view to it. `prepare` comes before.
+fn views_moved_by_passing_on(
+    loc: (i32, i32),
+    prepare: impl Fn(&mut Fixture, &Output),
+) -> [Vec<String>; 3] {
+    let start = || {
+        let (mut f, _first, second, messenger) = asked_for_later(loc, (400, 300));
+        prepare(&mut f, &second);
+        (f, messenger)
+    };
+    let (long_loc, long_size) = ((100, 380), (loc.0, 300));
+
+    let (mut f, messenger) = start();
+    let by_alt_tab = views_moved_by(&mut f, &messenger, |f| {
+        f.state()
+            .execute_action(&Action::CycleWindows { backward: false });
+    });
+
+    let (mut f, messenger) = start();
+    let id = f.add_client();
+    let size = (long_size.0 as u16, long_size.1 as u16);
+    let (window, surface) = focused_window_at(&mut f, id, "long", long_loc, size);
+    f.state()
+        .refresh_stable_snap_rect(&StageWindow::Client(window));
+    let by_a_close = views_moved_by(&mut f, &messenger, |f| {
+        f.client(id).window(&surface).destroy();
+        f.double_roundtrip(id);
+    });
+
+    let (mut f, messenger) = start();
+    let long = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc(long_loc.into()),
+        long_size.into(),
+        "long",
+        "long",
+    );
+    f.state().focus_and_raise_suspended(long);
+    let by_a_stand_in = views_moved_by(&mut f, &messenger, |f| f.state().dismiss_suspended(long));
+
+    [by_alt_tab, by_a_close, by_a_stand_in]
+}
+
+#[test]
+fn the_focus_passes_to_a_window_whole_on_the_other_display_and_no_view_moves() {
+    let none: [Vec<String>; 3] = Default::default();
+    let moved = views_moved_by_passing_on((3100, 100), |_, _| ());
+    assert_eq!(moved, none);
+    let moved = views_moved_by_passing_on((3100, 100), |f, _| {
+        f.state().config.auto_navigate_on_close = false;
+    });
+    assert_eq!(moved, none, "without auto_navigate_on_close");
+}
+
+#[test]
+fn the_focus_passes_to_a_window_not_whole_on_the_other_display_and_the_pointers_view_goes() {
+    let clipped = views_moved_by_passing_on((4000, 100), |_, _| ());
+    assert_eq!(clipped, [[FIRST]; 3]);
+    let covered = views_moved_by_passing_on((3100, 100), |f, second| {
+        fullscreen_on(f, second, "video");
+        let editor = window_by_app_id(f, "editor").unwrap();
+        f.state()
+            .raise_and_focus(&editor, SERIAL_COUNTER.next_serial());
+    });
+    assert_eq!(covered, [[FIRST]; 3], "under a video");
+}
