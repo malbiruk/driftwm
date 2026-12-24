@@ -158,14 +158,16 @@ in `windows` has it, and the `Focus` request tells which one does.
 
 ## Events
 
-After `"Subscribe"` and its `{"Ok":"Ok"}`, the connection gets one line for every change:
+After `"Subscribe"` and its `{"Ok":"Ok"}`, the connection gets a line with the current state, then
+one when it changes, at most one per drawn frame:
 
 ```json
 {"State":{"camera":[-960.0,-600.0],"zoom":1.0,"canvas":{"mode":"Infinite"},"layout":"English (US)","layout_short":"us","caps_lock":false,"num_lock":true,"windows":[...],"outputs":[...]}}   // abridged
 ```
 
-It is the same as the reply to `"State"`. More requests can go over the same connection. Their
-replies come between the events and start with `Ok` or `Err`, the events with `State`.
+It is the same as the reply to `"State"`. A client that reads too slowly misses some states and then
+gets the newest one. More requests can go over the same connection. Their replies come between the
+events and start with `Ok` or `Err`, the events with `State`.
 
 ## State file
 

@@ -128,9 +128,9 @@ the list beside it, so count windows by `id` and not by `app_id`.
 
 ## Subscribing to changes
 
-`driftwm msg --json subscribe` prints one line for every change, or one per frame while something
-moves, and nothing in between. Each line is the whole state, not "this window opened". Compare two
-lines to see what changed. The [JSON of a line](ipc-protocol.md#events) is the same as that of `state`.
+`driftwm msg --json subscribe` prints a line with the current state, then one when it changes, at most
+one per drawn frame. Each line is the whole state, not "this window opened". Compare two lines to see
+what changed. The [JSON of a line](ipc-protocol.md#events) is the same as that of `state`.
 
 ## Debug counters
 
