@@ -83,15 +83,20 @@ namespace     = "waybar"
 click_through = "transparent"
 ```
 
-waybar's own style has a faint background and a line below it. In `~/.config/waybar/style.css`, this
-takes them away:
+waybar's own style has a faint background and a line below it. This `~/.config/waybar/style.css`
+takes them away. The first line, with the path on Fedora, keeps the rest of that style:
 
 ```css
+@import "/etc/xdg/waybar/style.css";
+
 window#waybar {
     background: transparent;
     border: none;
 }
 ```
+
+By default waybar is below the windows, with only the canvas behind it. `"layer": "top"` in its
+config puts it above them.
 
 <!-- settings: layer_rules.click_through -->
 

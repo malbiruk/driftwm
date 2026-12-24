@@ -1029,7 +1029,7 @@ printf "$old"'[[layer_rules]]\nnamespace = "waybar"\n' | conf; $R shot named.png
 `click_through` ([Letting clicks through](../../docs/layer-rules.md#letting-clicks-through)).
 
 ```sh
-$R sh 'cat > /tmp/bar.json; echo "* { all: unset; } #clock { background: #00ff00; }" >/tmp/bar.css' <<< '{"output": "Virtual-1", "height": 30, "modules-center": ["clock"]}'
+$R sh 'cat > /tmp/bar.json; echo "* { all: unset; } #clock { background: #00ff00; }" >/tmp/bar.css' <<< '{"output": "Virtual-1", "layer": "top", "height": 30, "modules-center": ["clock"]}'
 at() { $R msg focus b; sleep 1; cam 0 0; inp goto $1 20 , click left; wins; }
 rule='[[layer_rules]]\nnamespace = "waybar"\n'
 printf "$rule"'click_through = "transparent"\n' | fresh; $R sh 'setsid -f waybar -c /tmp/bar.json -s /tmp/bar.css >/dev/null 2>&1'; sleep 3
@@ -1038,7 +1038,7 @@ win a; win b; $R msg move --id 0 0 270; $R msg move --id 1 0 -270; at 700; at 96
 
 - **Proof:** `a`, which is behind the bar, has the focus after the first click, beside the clock. After the second, on the clock, and the third, without the rule, `b` has it.
 - **Checked by:** `layer_see_through.rs`, `layer_rules_test.rs`. waybar itself: by hand only.
-- **Traps:** waybar's own style has a faint background, which counts as drawn.
+- **Traps:** waybar's own style has a faint background, which counts as drawn. Without `"layer": "top"` it is below the windows.
 
 ## Look
 
