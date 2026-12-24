@@ -18,7 +18,8 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::{Element, Kind, RenderElement, UnderlyingStorage};
 use smithay::backend::renderer::gles::GlesTexture;
-use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
+use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
@@ -376,6 +377,31 @@ impl Scene {
         popup.commit();
         self.f.roundtrip(self.client);
         surface
+    }
+
+    /// Fills memory with green and gives it back, for the textures made after.
+    /// They hold what is in there until something is drawn.
+    pub(super) fn leave_green_in_memory(&mut self) {
+        let mut backend = self.f.state().backend.take().expect("a renderer");
+        let renderer = backend.renderer();
+        let size = Size::from(self.size);
+        let mut old: Vec<GlesTexture> = (0..4)
+            .map(|_| Offscreen::create_buffer(renderer, Fourcc::Abgr8888, size).expect("a texture"))
+            .collect();
+        for texture in &mut old {
+            let mut target = renderer.bind(texture).expect("bind the texture");
+            let mut frame = renderer
+                .render(&mut target, Size::from(self.size), Transform::Normal)
+                .expect("draw into the texture");
+            let all = [Rectangle::from_size(Size::from(self.size))];
+            frame
+                .clear(Color32F::new(0.0, 1.0, 0.0, 1.0), &all)
+                .expect("fill it");
+            let _ = frame.finish().expect("finish it");
+        }
+        drop(old);
+        renderer.cleanup_texture_cache().expect("free them");
+        self.f.state().backend = Some(backend);
     }
 
     fn compose(&mut self) -> Vec<OutputRenderElements> {
@@ -877,13 +903,20 @@ struct Look {
     storage: Option<&'static str>,
 }
 
-fn looks(s: &mut Scene, elements: &[OutputRenderElements]) -> Vec<Look> {
+/// The damage is what is new since `seen`, each element's commit in an earlier
+/// frame, or all of it.
+fn looks(
+    s: &mut Scene,
+    elements: &[OutputRenderElements],
+    seen: Option<&[CommitCounter]>,
+) -> Vec<Look> {
     let mut backend = s.f.state().backend.take().expect("a renderer");
     let renderer = backend.renderer();
     let scale = Scale::from(s.scale);
     let looks = elements
         .iter()
-        .map(|e| Look {
+        .enumerate()
+        .map(|(i, e)| Look {
             same_id_as: elements.iter().position(|o| o.id() == e.id()).unwrap(),
             commit: e
                 .current_commit()
@@ -896,7 +929,7 @@ fn looks(s: &mut Scene, elements: &[OutputRenderElements]) -> Vec<Look> {
             alpha: e.alpha(),
             kind: e.kind(),
             opaque: e.opaque_regions(scale).iter().copied().collect(),
-            damage: e.damage_since(scale, None).to_vec(),
+            damage: e.damage_since(scale, seen.map(|seen| seen[i])).to_vec(),
             framebuffer_effect: e.is_framebuffer_effect(),
             storage: e.underlying_storage(renderer).map(|storage| match storage {
                 UnderlyingStorage::Wayland(_) => "a client's buffer",
@@ -941,11 +974,22 @@ fn the_screen_draws_the_same_elements_with_the_rule() {
             .iter()
             .filter(|e| matches!(e, OutputRenderElements::Uncaptured(_)))
             .count();
-        let look = looks(s, &elements);
+        let look = looks(s, &elements, None);
         let (first, damaged) = s.screen(&elements);
         assert!(damaged, "the first frame is drawn");
         let elements = s.compose();
         let (_, idle) = s.screen(&elements);
+
+        let seen: Vec<_> = elements.iter().map(|e| e.current_commit()).collect();
+        let client = s.f.client(s.client);
+        client.state.windows[0].repaint_part((10, 20, 30, 40));
+        s.f.roundtrip(s.client);
+        let elements = s.compose();
+        let part = looks(s, &elements, Some(&seen));
+        let damaged = |l: &&Look| !l.damage.is_empty();
+        let damaged: Vec<_> = part.iter().filter(damaged).collect();
+        assert_eq!(damaged.len(), 1, "test setup bug");
+        assert!(damaged[0].damage[0].size.w < damaged[0].geometry.size.w / 2);
 
         let bar = s.f.client(s.client).state.layers[0].surface.clone();
         let layer = s.f.client(s.client).layer(&bar);
@@ -959,14 +1003,14 @@ fn the_screen_draws_the_same_elements_with_the_rule() {
             changed && repainted.px != first.px,
             "a new picture is drawn"
         );
-        frames.push((marked, look, first.px, repainted.px));
+        frames.push((marked, [look, part], first.px, repainted.px));
         release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
         s.f.double_roundtrip(s.client);
     }
     let (hidden, open) = (frames.pop().unwrap(), frames.pop().unwrap());
     assert_eq!(open.0, 0, "without the rule nothing is marked");
     assert!(hidden.0 > 6, "test setup bug: only {} marked", hidden.0);
-    let looks = |is: fn(&Look) -> bool| hidden.1.iter().any(is);
+    let looks = |is: fn(&Look) -> bool| hidden.1[0].iter().any(is);
     assert!(
         looks(|l| l.alpha < 1.0)
             && looks(|l| l.transform != Transform::Normal)

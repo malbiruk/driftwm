@@ -14,6 +14,7 @@ use driftwm::canvas::CanvasLoc;
 use driftwm::config::BTN_LEFT;
 use driftwm::window_ext::WindowExt;
 use smithay::desktop::Window;
+use smithay::input::pointer::CursorImageStatus;
 use smithay::utils::{Logical, Point, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1;
@@ -30,7 +31,7 @@ use super::{PositionOfI32, gl, pointer_focus, server_surface, window_by_app_id};
 use crate::ipc::protocol::{ScreenshotTarget, WindowSelector};
 use crate::state::StageWindow;
 
-const CASES: u64 = 5;
+const CASES: u64 = 10;
 const STEPS: usize = 30;
 const OUTPUT: (i32, i32) = (400, 260);
 
@@ -65,9 +66,17 @@ struct World {
     /// Two panes of glass lie below everything, side by side, so their frost is
     /// cut from one backdrop.
     panes: bool,
+    /// Everything is of the X bridge.
+    x: bool,
+    /// The blur reaches as far as it can.
+    far: bool,
+    scale: f64,
     random: Random,
     opened: usize,
     windows: Vec<(String, WlSurface)>,
+    glass: Vec<(String, WlSurface)>,
+    /// A window without an app_id, which only the X bridge has.
+    menu: Option<WlSurface>,
     popups: Vec<(WlSurface, WlSurface)>,
     panels: Vec<WlSurface>,
     /// Started again from their stand-in: a recorder may still hold the handle
@@ -80,12 +89,25 @@ struct World {
     start: Instant,
 }
 
-const SESSION: &str = "\n[session]\nsuspend_on_close = true\n";
+fn config(capture: bool, far: bool) -> String {
+    let toml = toml(capture, "\n[session]\nsuspend_on_close = true\n");
+    if !far {
+        return toml;
+    }
+    toml.replace("blur_radius = 3", "blur_radius = 5")
+        .replace("blur_strength = 1.0", "blur_strength = 5.0")
+}
 
 impl World {
     fn new(seed: u64, capture: bool, apps: &TempDir) -> Option<Self> {
-        let toml = toml(capture, SESSION);
-        let mut s = Scene::sized("capture rule, random", &toml, 1.0, OUTPUT, (1.0, 200))?;
+        let far = seed % 3 == 1;
+        let scale = if seed % 4 < 2 { 1.0 } else { 1.5 };
+        let config = config(capture, far);
+        let mut s = Scene::sized("capture rule, random", &config, scale, OUTPUT, (1.0, 200))?;
+        let x = seed % 3 == 0;
+        if x {
+            s.x_bridge();
+        }
         let names: Vec<_> = (0..STEPS).map(|i| format!("secret-{i}")).collect();
         s.apps(apps, &names.iter().map(String::as_str).collect::<Vec<_>>());
         let client = s.f.client(s.recorder);
@@ -93,15 +115,23 @@ impl World {
         let buffer = session_buffer(&mut s.f, s.recorder, &record);
         let frame = ext_frame(&mut s.f, s.recorder, &session, &buffer);
         let panes = seed % 2 == 1;
+        let mut glass = Vec::new();
         if panes {
-            // Neither reaches the other with its blur.
-            for (app, x) in [("glass-0", 0), ("glass-1", 212)] {
-                s.glass(app, (x, 0), (188, OUTPUT.1 as u16));
+            let (w, h) = (f64::from(OUTPUT.0) / scale, f64::from(OUTPUT.1) / scale);
+            // Neither is behind the other.
+            for (app, at) in [("glass-0", 0.0), ("glass-1", w * 0.53)] {
+                let size = ((w * 0.47) as u16, h as u16);
+                glass.push((app.to_owned(), s.glass(app, (at as i32, 0), size)));
             }
         }
         Some(Self {
             s,
             panes,
+            x,
+            far,
+            scale,
+            glass,
+            menu: None,
             capture,
             random: Random(seed),
             opened: 0,
@@ -228,33 +258,91 @@ impl World {
 
     fn reload(&mut self, capture: bool) {
         let state = self.s.f.state();
-        state.reload_config_from_contents(&toml(capture, SESSION));
+        state.reload_config_from_contents(&config(capture, self.far));
         state.pending_mode_changes.clear();
     }
 
-    fn drag(&mut self, window: &Window, surface: &WlSurface) -> bool {
+    /// Whether the client has something hidden, so that its pointer image and
+    /// the X bridge's stray popups are hidden as well.
+    fn hides(&self) -> bool {
+        !(self.windows.is_empty() && self.panels.is_empty())
+    }
+
+    /// Moves the mouse to the middle of `window`, if that is in sight.
+    fn hover(&mut self, window: &Window) -> Option<(f64, f64)> {
         let state = self.s.f.state();
         let half = window.geometry().size.to_f64().downscale(2.0).to_point();
         let middle: Point<f64, Logical> = state.stage.position_of(window).unwrap().to_f64() + half;
         let (camera, zoom) = (state.camera(), state.zoom());
         let on_screen = (middle - camera).upscale(zoom);
-        let screen = (f64::from(OUTPUT.0) - 1.0, f64::from(OUTPUT.1) - 1.0);
-        if !(0.0..screen.0).contains(&on_screen.x) || !(0.0..screen.1).contains(&on_screen.y) {
-            return false;
+        let (w, h) = (
+            f64::from(OUTPUT.0) / self.scale - 1.0,
+            f64::from(OUTPUT.1) / self.scale - 1.0,
+        );
+        if !(0.0..w).contains(&on_screen.x) || !(0.0..h).contains(&on_screen.y) {
+            return None;
         }
         pointer_to(&mut self.s.f, &FakeDevice::mouse(), middle);
-        if pointer_focus(&mut self.s.f) != Some(server_surface(window)) {
+        (pointer_focus(&mut self.s.f) == Some(server_surface(window)))
+            .then_some((middle.x, middle.y))
+    }
+
+    fn drag(&mut self, window: &Window, surface: &WlSurface) -> bool {
+        let Some(at) = self.hover(window) else {
             return false;
-        }
-        self.s.drag(surface, (middle.x, middle.y));
+        };
+        self.s.drag(surface, at);
         self.dragging = true;
         true
+    }
+
+    /// The client's own image for the pointer, over a hidden window or glass.
+    fn pointer_image(&mut self, app: &str) -> bool {
+        let window = self.live(app);
+        let Some(at) = self.hover(&window) else {
+            return false;
+        };
+        self.s.pointer_image(at);
+        true
+    }
+
+    /// The X bridge puts the popup of a hidden window on glass, or sends it as
+    /// a window.
+    fn stray_popup(&mut self) -> String {
+        if self.random.below(2) == 0
+            && let Some((app, glass)) = self.random.pick(&self.glass.clone())
+        {
+            if self.close_popup(&glass) {
+                return format!("the popup on {app} goes");
+            }
+            let popup = self.s.popup_by(&glass, false, (60, 40));
+            self.popups.push((glass, popup));
+            return format!("a popup on {app}");
+        }
+        if let Some(menu) = self.menu.take() {
+            self.s.close(&menu);
+            return "a menu closes".into();
+        }
+        let at = self.at();
+        let green = GREEN_BGRA.repeat(60 * 40);
+        let (f, client) = (&mut self.s.f, self.s.client);
+        self.menu = Some(super::map_window_shm(
+            f,
+            client,
+            "",
+            (60, 40),
+            (60, 40),
+            &green,
+        ));
+        let window = self.live("");
+        self.s.f.state().map_window(window, at, false);
+        format!("a menu opens at {at:?}")
     }
 
     /// Does one thing that can happen, and says what.
     fn step(&mut self) -> String {
         let mut window = self.random.pick(&self.windows.clone());
-        let mut kind = self.random.below(24);
+        let mut kind = self.random.below(if self.x { 30 } else { 26 });
         if self.panes && self.random.below(2) == 0 {
             kind = 15 + self.random.below(6);
         }
@@ -374,7 +462,8 @@ impl World {
                 let app = format!("glass-{}", self.random.below(2));
                 let (w, h) = self.size();
                 if window_by_app_id(&mut self.s.f, &app).is_none() {
-                    self.s.open_glass(&app, (2 * w, 2 * h));
+                    let surface = self.s.open_glass(&app, (2 * w, 2 * h));
+                    self.glass.push((app.clone(), surface));
                 }
                 let glass = self.live(&app);
                 let mut to = self.at();
@@ -425,6 +514,21 @@ impl World {
                 self.reload(self.capture);
                 "the rules go and come back".into()
             }
+            (24..=25, Some((app, _))) if !self.dragging => {
+                let status = &self.s.f.state().cursor.cursor_status;
+                if matches!(status, CursorImageStatus::Surface(_)) {
+                    self.s.f.client(self.s.client).hide_pointer_cursor();
+                    self.s.f.double_roundtrip(self.s.client);
+                    return "the pointer hides".into();
+                }
+                let over = match self.random.pick(&self.glass.clone()) {
+                    Some((glass, _)) if self.random.below(2) == 0 => glass,
+                    _ => app,
+                };
+                let shown = self.pointer_image(&over);
+                format!("a pointer image over {over}, shown: {shown}")
+            }
+            (26.., _) if self.hides() => self.stray_popup(),
             (_, Some((app, surface))) => {
                 let shade = [0, 160 + self.random.below(96) as u8, 0, 255];
                 let window = self.s.f.client(self.s.client).window(&surface);
@@ -435,6 +539,10 @@ impl World {
             }
             (_, None) => unreachable!("the first thing that happens is a window"),
         };
+        if !self.hides() {
+            // Captures show the image of a client that hides nothing.
+            self.s.f.state().cursor.cursor_status = CursorImageStatus::default_named();
+        }
         let ticks = self.random.below(4);
         for _ in 0..ticks {
             let state = self.s.f.state();
@@ -455,12 +563,17 @@ impl World {
                 stage.raise(window);
             }
         }
-        let alone: Vec<_> = self.windows.iter().map(|(app, _)| app.clone()).collect();
+        let mut alone = self.windows.clone();
+        if self.x {
+            alone.extend(self.glass.clone());
+        }
+        let alone: Vec<_> = alone.into_iter().map(|(app, _)| app).collect();
         let alone: Vec<_> = alone
             .iter()
             .filter(|app| !self.again.contains(app))
             .map(String::as_str)
             .collect();
+        self.s.leave_green_in_memory();
         let (screen, mut pictures) = self.s.pictures(&alone);
         let Recording {
             session,
@@ -499,12 +612,6 @@ impl Drop for Run {
     }
 }
 
-/// The blur rounds by one now and then, also between two runs without the rule.
-fn alike(a: &Picture, b: &Picture) -> bool {
-    let (a, b) = (a.px.as_flattened(), b.px.as_flattened());
-    a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2)
-}
-
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn whatever_hidden_windows_and_panels_do_no_picture_shows_them() {
@@ -527,7 +634,7 @@ fn whatever_hidden_windows_and_panels_do_no_picture_shows_them() {
             assert_eq!(run.done.last(), Some(&hidden.step()), "both do the same");
             let (open_screen, open) = open.look();
             let (screen, hidden) = hidden.look();
-            assert!(alike(&screen, &open_screen), "the screens differ");
+            assert!(screen.px == open_screen.px, "the screens differ");
             for picture in &hidden {
                 assert_eq!(picture.green(), 0, "{} shows it", picture.way);
             }

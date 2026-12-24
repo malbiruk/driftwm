@@ -2045,6 +2045,15 @@ impl Window {
         self.shm_buffer = Some((file, pool, buffer));
     }
 
+    /// Commit the last shm buffer again, changed in the texels `(x, y, w, h)`
+    /// alone.
+    pub fn repaint_part(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+        let (_, _, buffer) = self.shm_buffer.as_ref().expect("it has an shm buffer");
+        self.surface.attach(Some(buffer), 0, 0);
+        self.surface.damage_buffer(x, y, w, h);
+        self.commit();
+    }
+
     pub fn attach_null(&self) {
         self.surface.attach(None, 0, 0);
     }
