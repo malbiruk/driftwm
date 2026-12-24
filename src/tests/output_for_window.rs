@@ -1,20 +1,28 @@
 //! With several displays showing the same canvas area, the display a window
 //! "is on" is the pointer's, not whichever registered first: actions that work
-//! from that display (resize-to-snap, send-to-output, activation) follow the
-//! pointer. A pinned window keeps its pin's display and a fullscreen one the
-//! display it is fullscreen on.
+//! from that display (resize-to-snap, send-to-output) follow the pointer. A
+//! pinned window keeps its pin's display and a fullscreen one the display it is
+//! fullscreen on.
+//!
+//! A window that is asked for comes up on the display with the shortest way to
+//! show it whole. The pointer's is only the one that goes when the others are
+//! too far off, and between equals.
 
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Point, SERIAL_COUNTER};
 
-use driftwm::config::{Action, Direction};
+use driftwm::config::{Action, BTN_LEFT, Direction};
+use driftwm::protocols::foreign_toplevel::ForeignToplevelHandler;
 
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Request, WindowSelector};
 use crate::state::{StageWindow, output_state};
 
+use super::input_backend::{FakeDevice, pointer_to_screen, press};
 use super::{
-    Fixture, TICK, adopt_last_configure, config, last_configured, map_window, settle,
-    window_by_app_id, window_position,
+    Fixture, adopt_last_configure, canvas_loc, config, last_configured, map_window, server_surface,
+    settle, tick_until_settled, window_by_app_id, window_position,
 };
 
 /// `HEADLESS-1` 1920x1080 and `HEADLESS-2` 1280x720 to its right, both parked
@@ -37,14 +45,18 @@ fn two_overlapping_outputs() -> (Fixture, Output, Output) {
 }
 
 fn park_both(first: &Output, second: &Output) {
-    for output in [first, second] {
-        let mut os = output_state(output);
-        os.camera = Point::from((0.0, 0.0));
-        os.camera_target = None;
-        os.zoom = 1.0;
-        os.zoom_target = None;
-        os.zoom_animation_anchor = None;
-    }
+    look_at(first, (0.0, 0.0), 1.0);
+    look_at(second, (0.0, 0.0), 1.0);
+}
+
+/// Put `output`'s view at rest, its top left corner at `camera`.
+fn look_at(output: &Output, camera: (f64, f64), zoom: f64) {
+    let mut os = output_state(output);
+    os.camera = Point::from(camera);
+    os.camera_target = None;
+    os.zoom = zoom;
+    os.zoom_target = None;
+    os.zoom_animation_anchor = None;
 }
 
 fn pointer_on(f: &mut Fixture, output: &Output) {
@@ -128,34 +140,6 @@ fn send_to_output_from_the_first_display_when_the_pointer_is_on_it() {
         sent(false, Direction::Left).is_none(),
         "nothing lies left of the first display"
     );
-}
-
-/// A window the second display shows clipped at its right edge and the first
-/// shows whole; returns whether each display's camera went on a flight to it
-/// after an activation request.
-fn activated_pans(pointer_on_second: bool) -> (bool, bool) {
-    let (mut f, first, second) = two_overlapping_outputs();
-    let id = f.add_client();
-    let (window, _surface) = focused_window_at(&mut f, id, "a", (800, 300), (600, 300));
-    park_both(&first, &second);
-    pointer_on(&mut f, if pointer_on_second { &second } else { &first });
-
-    f.state().activate_window_output_local(&window);
-    settle(&mut f);
-    f.state().tick_viewports(TICK);
-
-    let moved = |o: &Output| output_state(o).camera != Point::from((0.0, 0.0));
-    (moved(&first), moved(&second))
-}
-
-#[test]
-fn activation_pans_the_pointer_displays_camera() {
-    assert_eq!(activated_pans(true), (false, true));
-}
-
-#[test]
-fn activation_leaves_the_second_display_alone_when_the_pointer_is_on_the_first() {
-    assert_eq!(activated_pans(false), (false, false));
 }
 
 #[test]
@@ -343,4 +327,356 @@ fn pinning_a_window_both_displays_show_pins_it_to_the_pointer_display() {
             .map(|site| site.output.clone()),
         Some("HEADLESS-2".to_string())
     );
+}
+
+const FIRST: &str = "HEADLESS-1";
+const SECOND: &str = "HEADLESS-2";
+const THIRD: &str = "HEADLESS-3";
+
+/// A window of `size` at `loc` that has lost the focus to another one, with the
+/// pointer on `HEADLESS-1`, which looks at the canvas origin, and `HEADLESS-2`
+/// looking at x 3000.
+fn asked_for_later(loc: (i32, i32), size: (u16, u16)) -> (Fixture, Output, Output, Window) {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let id = f.add_client();
+    let (window, _surface) = focused_window_at(&mut f, id, "messenger", loc, size);
+    let id = f.add_client();
+    focused_window_at(&mut f, id, "editor", (0, 0), (400, 300));
+    look_at(&first, (0.0, 0.0), 1.0);
+    look_at(&second, (3000.0, 0.0), 1.0);
+    pointer_on(&mut f, &first);
+    (f, first, second, window)
+}
+
+/// The displays whose view goes somewhere when `ask` asks for the focus for
+/// `window`. The window gets it, and the pointer's display stays the same one.
+fn views_moved_by(f: &mut Fixture, window: &Window, ask: impl FnOnce(&mut Fixture)) -> Vec<String> {
+    let outputs: Vec<Output> = f.state().space.outputs().cloned().collect();
+    let landings = |f: &mut Fixture| -> Vec<_> {
+        let state = f.state();
+        outputs.iter().map(|o| state.landing_view_on(o)).collect()
+    };
+    let (before, active) = (landings(f), f.state().active_output());
+
+    ask(f);
+
+    assert_eq!(f.state().focused_window().as_ref(), Some(window));
+    assert_eq!(f.state().active_output(), active);
+    outputs
+        .iter()
+        .zip(before.into_iter().zip(landings(f)))
+        .filter(|(_, (before, after))| before != after)
+        .map(|(output, _)| output.name())
+        .collect()
+}
+
+fn views_moved(f: &mut Fixture, window: &Window) -> Vec<String> {
+    views_moved_by(f, window, |f| {
+        f.state().activate_window_output_local(window)
+    })
+}
+
+fn msg_focus(f: &mut Fixture, element: &StageWindow) {
+    let id = f.state().stage.id_of(element).unwrap().0;
+    dispatch(Request::Focus(Some(WindowSelector::Id(id))), f.state()).unwrap();
+}
+
+/// A messenger on the second display, more than half of it out of view there.
+const CLIPPED_ON_SECOND: ((i32, i32), (u16, u16)) = ((4000, 100), (600, 500));
+
+#[test]
+fn a_click_on_a_notification_moves_the_view_the_window_is_in_and_not_the_pointers() {
+    let (loc, size) = CLIPPED_ON_SECOND;
+    let (mut f, first, second) = two_overlapping_outputs();
+    let app = f.add_client();
+    let (messenger, surface) = focused_window_at(&mut f, app, "messenger", loc, size);
+    let id = f.add_client();
+    focused_window_at(&mut f, id, "editor", (0, 0), (400, 300));
+    look_at(&first, (0.0, 0.0), 1.0);
+    look_at(&second, (3000.0, 0.0), 1.0);
+    pointer_on(&mut f, &first);
+
+    let daemon = f.add_client();
+    f.client(daemon)
+        .request_activation_token_with_serial(None, 1);
+    f.roundtrip(daemon);
+    let token = f.client(daemon).state.activation_token.clone();
+    f.client(app).state.activation_token = token;
+    let moved = views_moved_by(&mut f, &messenger, |f| {
+        f.client(app).activate(&surface);
+        f.double_roundtrip(app);
+    });
+
+    assert_eq!(moved, [SECOND]);
+}
+
+#[test]
+fn a_window_list_and_msg_focus_move_the_view_the_window_is_in() {
+    let (loc, size) = CLIPPED_ON_SECOND;
+    let (mut f, _first, _second, window) = asked_for_later(loc, size);
+    let moved = views_moved_by(&mut f, &window, |f| {
+        ForeignToplevelHandler::activate(f.state(), server_surface(&window));
+    });
+    assert_eq!(moved, [SECOND], "a window list");
+
+    let (mut f, _first, _second, window) = asked_for_later(loc, size);
+    let moved = views_moved_by(&mut f, &window, |f| {
+        msg_focus(f, &StageWindow::Client(window.clone()));
+    });
+    assert_eq!(moved, [SECOND], "msg focus");
+}
+
+/// The second display is the only one within reach of a stand-in and of the
+/// next window to the right, and still the pointer's view goes.
+#[test]
+fn a_stand_in_and_a_step_to_the_next_window_move_the_pointers_view() {
+    let (loc, size) = CLIPPED_ON_SECOND;
+    let (mut f, first, _second, window) = asked_for_later(loc, size);
+    let moved = views_moved_by(&mut f, &window, |f| {
+        f.state()
+            .execute_action(&Action::FocusNearest(Direction::Right));
+    });
+    assert_eq!(moved, [FIRST], "focus-nearest");
+
+    look_at(&first, (0.0, 0.0), 1.0);
+    let sid = f.state().insert_suspended_for_test(
+        1,
+        canvas_loc((4000, 700).into()),
+        (600, 500).into(),
+        "suspended",
+        "suspended",
+    );
+    let stand_in = StageWindow::Suspended(f.state().find_suspended(sid).unwrap());
+    msg_focus(&mut f, &stand_in);
+    let landing = f.state().landing_view_on(&first);
+    assert_ne!(
+        landing.0,
+        Point::from((0.0, 0.0)),
+        "msg focus of a stand-in"
+    );
+}
+
+#[test]
+fn a_window_far_from_every_view_moves_the_pointers() {
+    for on_second in [false, true] {
+        let (mut f, first, second, window) = asked_for_later((20_000, 0), (600, 500));
+        pointer_on(&mut f, if on_second { &second } else { &first });
+        let expected = if on_second { SECOND } else { FIRST };
+        assert_eq!(views_moved(&mut f, &window), [expected]);
+    }
+}
+
+/// The nearer view stays if it would have to leave all that it shows.
+#[test]
+fn a_view_without_the_pointer_goes_less_than_one_screen() {
+    // Centered at 4920 and 4919 it is one screen of 1280 from the middle of
+    // the second view, at 3640, and 1 less.
+    for (x, moves) in [(4620, FIRST), (4619, SECOND)] {
+        let (mut f, _first, _second, window) = asked_for_later((x, 210), (600, 300));
+        assert_eq!(views_moved(&mut f, &window), [moves], "x {x}");
+    }
+}
+
+#[test]
+fn between_two_views_equally_near_the_pointers_goes() {
+    for on_second in [false, true] {
+        let mut f = Fixture::new();
+        let first = f.add_output(1, (1920, 1080));
+        let second = f.add_output(2, (1920, 1080));
+        f.skip_baseline_check();
+        let id = f.add_client();
+        let (window, _surface) = focused_window_at(&mut f, id, "between", (2120, 300), (600, 300));
+        look_at(&first, (0.0, 0.0), 1.0);
+        look_at(&second, (2920.0, 0.0), 1.0);
+        pointer_on(&mut f, if on_second { &second } else { &first });
+        let expected = if on_second { SECOND } else { FIRST };
+        assert_eq!(views_moved(&mut f, &window), [expected]);
+    }
+}
+
+#[test]
+fn a_window_whole_on_one_display_and_clipped_on_the_other_moves_no_view() {
+    for on_second in [false, true] {
+        let (mut f, first, second, window) = asked_for_later((800, 300), (600, 300));
+        park_both(&first, &second);
+        pointer_on(&mut f, if on_second { &second } else { &first });
+        assert!(views_moved(&mut f, &window).is_empty());
+    }
+}
+
+/// 880 px of 1920 are less of a way than 720 px of 1080.
+#[test]
+fn the_way_counts_in_screens_and_not_in_pixels() {
+    let mut f = Fixture::new();
+    let landscape = f.add_output(1, (1920, 1080));
+    let portrait = f.add_output(2, (1080, 1920));
+    f.skip_baseline_check();
+    let id = f.add_client();
+    let (window, _surface) = focused_window_at(&mut f, id, "between", (2200, 300), (600, 300));
+    look_at(&landscape, (0.0, 0.0), 1.0);
+    look_at(&portrait, (2920.0, 0.0), 1.0);
+    pointer_on(&mut f, &portrait);
+
+    assert_eq!(views_moved(&mut f, &window), [FIRST]);
+}
+
+#[test]
+fn of_three_displays_the_nearest_view_goes() {
+    let (mut f, _first, _second, window) = asked_for_later((5500, 300), (400, 300));
+    let third = f.add_output(3, (1280, 720));
+    look_at(&third, (6000.0, 0.0), 1.0);
+
+    assert_eq!(views_moved(&mut f, &window), [THIRD]);
+}
+
+#[test]
+fn a_view_counts_where_it_is_going() {
+    let (mut f, _first, second, window) = asked_for_later((3300, 200), (600, 300));
+    look_at(&second, (9000.0, 0.0), 1.0);
+    output_state(&second).camera_target = Some(Point::from((3000.0, 0.0)));
+    assert!(views_moved(&mut f, &window).is_empty(), "about to show it");
+
+    let (mut f, _first, second, window) = asked_for_later((3300, 200), (600, 300));
+    output_state(&second).camera_target = Some(Point::from((9000.0, 0.0)));
+    assert_eq!(views_moved(&mut f, &window), [FIRST], "about to leave it");
+}
+
+#[test]
+fn a_video_on_the_other_display_stays_over_the_window_that_is_asked_for() {
+    let (mut f, first, second, _window) = asked_for_later((0, 0), (400, 300));
+    let (video, _surface) = fullscreen_on(&mut f, &second, "video");
+    let id = f.add_client();
+    let (behind, _surface) = focused_window_at(&mut f, id, "behind", (3300, 200), (400, 300));
+    look_at(&first, (0.0, 0.0), 1.0);
+
+    assert_eq!(views_moved(&mut f, &behind), [FIRST]);
+    assert_eq!(f.state().fullscreen_window_on(&second), Some(video));
+}
+
+/// A game has the pointer.
+#[test]
+fn a_game_ends_only_for_a_window_out_of_reach_of_the_other_view() {
+    for (x, stays) in [(4400, true), (20_000, false)] {
+        let (mut f, first, _second, _window) = asked_for_later((0, 0), (400, 300));
+        let (game, _surface) = fullscreen_on(&mut f, &first, "game");
+        let id = f.add_client();
+        let (window, _surface) = focused_window_at(&mut f, id, "w", (x, 200), (400, 300));
+
+        let moved = views_moved(&mut f, &window);
+
+        assert_eq!(moved, [if stays { SECOND } else { FIRST }]);
+        assert_eq!(
+            f.state().fullscreen_window_on(&first) == Some(game),
+            stays,
+            "x {x}"
+        );
+    }
+}
+
+#[test]
+fn a_pinned_window_moves_no_view() {
+    let (mut f, first, second, window) = asked_for_later((1700, 200), (600, 300));
+    f.state()
+        .raise_and_focus(&window, SERIAL_COUNTER.next_serial());
+    f.state().execute_action(&Action::TogglePinToScreen);
+    assert!(f.state().stage.is_pinned(&window), "precondition");
+    look_at(&first, (0.0, 0.0), 1.0);
+    pointer_on(&mut f, &second);
+
+    assert!(views_moved(&mut f, &window).is_empty());
+}
+
+/// Fitted to the first display: its border hangs past the screen there, and
+/// the second display is too small for it but has its middle in view.
+#[test]
+fn a_maximized_window_comes_up_on_the_display_it_fits() {
+    let (mut f, first, second) = two_overlapping_outputs();
+    let id = f.add_client();
+    let (window, surface) = focused_window_at(&mut f, id, "a", (100, 100), (400, 300));
+    look_at(&first, (0.0, 0.0), 1.0);
+    f.state().fit_window(&window);
+    f.double_roundtrip(id);
+    adopt_last_configure(&mut f, id, &surface);
+    tick_until_settled(&mut f);
+    settle(&mut f);
+    let camera = output_state(&first).camera;
+    look_at(&second, (camera.x + 320.0, camera.y + 180.0), 1.0);
+    pointer_on(&mut f, &second);
+    assert!(views_moved(&mut f, &window).is_empty(), "in view");
+
+    look_at(&first, (camera.x + 200.0, camera.y), 1.0);
+    assert_eq!(views_moved(&mut f, &window), [FIRST], "panned");
+    assert_eq!(f.state().landing_view_on(&first), (camera, 1.0));
+}
+
+/// The second display shows the window whole but tiny.
+#[test]
+fn a_view_zoomed_far_out_goes_to_the_window_if_no_other_shows_a_part_of_it() {
+    for (first_at, moves) in [(-5000.0, SECOND), (1000.0, FIRST)] {
+        let (mut f, first, second, window) = asked_for_later((2800, 200), (600, 300));
+        look_at(&first, (first_at, 0.0), 1.0);
+        look_at(&second, (0.0, -1000.0), 0.25);
+        assert_eq!(views_moved(&mut f, &window), [moves]);
+        if moves == SECOND {
+            assert_eq!(f.state().landing_view_on(&second).1, 1.0);
+        }
+    }
+}
+
+/// One display that shows the window whole at `zoom`: whether the view goes to
+/// it.
+fn goes_from_zoom(zoom_config: &str, zoom: f64, dragging: bool) -> bool {
+    let mut f = Fixture::with_config(config(&format!("[zoom]\n{zoom_config}\n")));
+    let output = f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let (window, _surface) = focused_window_at(&mut f, id, "a", (300, 200), (400, 300));
+    look_at(&output, (-500.0, -500.0), zoom);
+    if dragging {
+        let mouse = FakeDevice::mouse();
+        pointer_to_screen(&mut f, &mouse, Point::from((1800.0, 1000.0)));
+        press(&mut f, &mouse, BTN_LEFT);
+    }
+    let moved = views_moved(&mut f, &window);
+    if !moved.is_empty() {
+        assert_eq!(f.state().landing_view_on(&output).1, 1.0);
+    }
+    !moved.is_empty()
+}
+
+#[test]
+fn a_view_below_interact_min_does_not_count_as_showing_the_window() {
+    assert!(goes_from_zoom("", 0.49, false));
+    assert!(!goes_from_zoom("", 0.5, false), "clicks reach the app");
+    assert!(!goes_from_zoom("interact_min = 0.0", 0.1, false));
+    assert!(!goes_from_zoom("reset_on_activation = false", 0.1, false));
+    assert!(
+        !goes_from_zoom("", 0.49, true),
+        "a drag would be carried along"
+    );
+}
+
+/// An app that asks for the focus for the window that has it, as some do when
+/// the pointer only passes over it.
+#[test]
+fn an_app_asking_for_its_focused_window_moves_no_view_that_shows_a_part_of_it() {
+    let clipped = ((4000, 100), (600, 500), 1.0);
+    let too_big = ((2900, -100), (2000, 1000), 1.0);
+    let tiny = ((3300, 200), (600, 300), 0.25);
+    for (loc, size, zoom) in [clipped, too_big, tiny] {
+        let (mut f, first, second) = two_overlapping_outputs();
+        let id = f.add_client();
+        let (window, surface) = focused_window_at(&mut f, id, "browser", loc, size);
+        f.age_arrivals();
+        look_at(&first, (0.0, 5000.0), 1.0);
+        look_at(&second, (3000.0, 0.0), zoom);
+        pointer_on(&mut f, &first);
+
+        let moved = views_moved_by(&mut f, &window, |f| {
+            f.client(id).request_activation_token(&surface, true);
+            f.roundtrip(id);
+            f.client(id).activate(&surface);
+            f.double_roundtrip(id);
+        });
+        assert!(moved.is_empty(), "{loc:?}: {moved:?}");
+    }
 }

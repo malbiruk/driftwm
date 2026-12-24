@@ -91,7 +91,7 @@ A change is done when `dev/scripts/ci-local` passes and, if it changes behaviour
 
 The compositor uses a **camera/viewport** model: the screen is a viewport onto an infinite 2D plane. Each window has absolute `(x, y)` canvas coordinates. The viewport has a camera `(cx, cy)` and zoom `z`. Screen position = `(wx - cx) * z`. Multiple monitors = multiple independent viewports on the same canvas.
 
-The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desktop_entry`, `layout`, `output_scale`, `protocols`, `session`, `sharp_zoom`, `stage`, `text`, `window_ext`) and a **bin** (everything holding compositor state: `state/`, `backend/`, `render/`, `handlers/`, `input/`, `grabs/`, `ipc/`, `decorations`, `xwayland`, a few small helpers, plus the in-process test fixture under `src/tests/`). Orientation points, stable ones only — explore the tree for current detail:
+The crate splits into a **lib** (pure, testable logic: `canvas`, `config`, `desktop_entry`, `layout`, `nearest_view`, `output_scale`, `protocols`, `session`, `sharp_zoom`, `stage`, `text`, `window_ext`) and a **bin** (everything holding compositor state: `state/`, `backend/`, `render/`, `handlers/`, `input/`, `grabs/`, `ipc/`, `decorations`, `xwayland`, a few small helpers, plus the in-process test fixture under `src/tests/`). Orientation points, stable ones only — explore the tree for current detail:
 
 - `stage/` — the smithay-free source of truth for windows: list, z-order, positions, focus history, fullscreen/pin/fit membership. Everything window-related routes through it.
 - `state/` — the `DriftWm` struct and compositor policy (navigation, fullscreen, fit, persistence, config hot-reload).

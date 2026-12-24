@@ -63,13 +63,13 @@ A new window sets the zoom to 100%.
 
 Default: `true`
 
-A window that asks for the focus and isn't fully on the screen sets the zoom to 100%.
+A window that asks for the focus and isn't fully on the screen sets the zoom to 100%. Below `interact_min` so does one that is fully on it.
 
 ### `interact_min`
 
 Default: `0.5`
 
-Below this zoom the mouse acts on a window as a whole. A left click goes to it, a left drag moves it, or resizes it at an edge, and a middle click closes it. 0 turns this off. With few windows and min = "fit", the view may never zoom out this far.
+Below this zoom the mouse acts on a window as a whole. A left click goes to it, a left drag moves it, or resizes it at an edge, and a middle click closes it. A window that asks for the focus counts as out of view, see `reset_on_activation`. 0 turns this off. With few windows and min = "fit", the view may never zoom out this far.
 
 <!-- /settings -->
 

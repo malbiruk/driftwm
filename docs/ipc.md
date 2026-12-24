@@ -110,7 +110,8 @@ only moves inward. `camera` goes where it is told, also outside.
 A [stand-in](suspend.md) is in the list `windows` with `suspended: true` and an `id` of its
 own.
 
-- `focus`, `move`, `resize`, `relaunch-command` and `screenshot window` work as for a window.
+- `focus`, `move`, `resize`, `relaunch-command` and `screenshot window` work as for a window. With
+  several monitors, `focus` moves the view of the one with the pointer.
 - `close` removes it.
 - `pin`, `click-through`, `opacity` and `suspend` fail.
 - `relaunch` starts its app again. Its `app_id` finds only stand-ins.

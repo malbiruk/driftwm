@@ -24,6 +24,25 @@ Resolution, scale and position are on [Monitors](monitors.md). A
 [window rule](rules-placement.md#choosing-the-monitor) opens an app fullscreen or pinned on one
 of them.
 
+## When an app asks for the focus
+
+A click on a notification or in the window list of a panel, and `driftwm msg focus`, go to a
+window. The pointer stays where it is, and the view that moves can be that of another monitor:
+
+- **A monitor shows the whole window:** no view moves, the window only gets the focus.
+- **It is partly in view, or not far away:** the view with the shortest way goes to it. A
+  messenger half out of view on the left monitor comes into view there, while the right one,
+  with the pointer, stays as it is.
+- **It is far away:** the view of the monitor with the pointer goes. The other ones never move
+  so far that nothing of what they show is left.
+
+Fullscreen on another monitor goes on. On the monitor with the pointer it ends only if no other
+view is near enough.
+
+A view zoomed out below 50%, the limit [`interact_min`](canvas.md#interact_min), goes to the
+window at 100%, even if all of it is in view. It does so only if no other monitor shows a part of
+the window.
+
 ## Outline of the other monitors
 
 <!-- settings: output.outline -->

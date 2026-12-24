@@ -130,7 +130,7 @@ driftwm msg focus [OPTIONS] [APP_ID]
 
 Print the focused window, or focus one by part of its `app_id` or by `--id`.
 
-The view moves to the window unless all of it is visible already. With `[zoom] reset_on_activation` on (the default) that move also zooms to 1.0. Widgets can't be focused.
+The view moves to the window unless all of it is visible already. With several monitors it is the view with the shortest way, and the one with the pointer only if the window is far from all of them. With `[zoom] reset_on_activation` on (the default) that move also zooms to 1.0, and a view below `interact_min` moves even if all of the window is visible. Widgets can't be focused.
 
 `--json` reply: `{"Ok":{"Focused":{"id":5,"app_id":"alacritty"}}}` (or `{"Ok":{"Focused":null}}`).
 

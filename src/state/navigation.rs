@@ -4,9 +4,10 @@ use std::time::Duration;
 use crate::surface_tree::focus_belongs_to_window;
 use driftwm::canvas::{
     CanvasPos, ScreenPos, canvas_to_screen, closest_point_on_rect, grid_step, leading_edge_camera,
-    minimal_reveal_camera, screen_to_canvas,
+    minimal_reveal_camera, screen_to_canvas, zoom_anchor_camera,
 };
 use driftwm::layout::snap::SnapRect;
+use driftwm::nearest_view::{View, nearest_view};
 use driftwm::window_ext::WindowExt;
 use smithay::{
     desktop::Window,
@@ -16,24 +17,19 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    utils::{IsAlive, Logical, Point},
+    utils::{IsAlive, Logical, Point, Rectangle},
     wayland::seat::WaylandFocus,
 };
 
 use super::{
     DriftWm, PendingClickNavigate, PendingPick, PickTarget, StageWindow, ZoomAnimationAnchor,
-    output_state,
+    output_logical_size, output_state,
 };
 
 /// Max pointer travel (screen px) between press and release for a click to
 /// still count as a click rather than a drag. Beyond it, no auto-navigate — a
 /// text selection or slow drag inside a client never slides the canvas.
 pub(crate) const CLICK_NAVIGATE_SLOP: f64 = 5.0;
-
-/// Skip the activation pan only when the window is already fully inside its
-/// home output's viewport. Any clipping → pan that output to bring it fully
-/// into view; activation is a request to look at the window.
-const ACTIVATION_VISIBLE_THRESHOLD: f64 = 1.0;
 
 /// `visible_fraction` returns exactly 0.0 with no overlap, so an epsilon
 /// separates "clipped to a hair" from "off screen entirely" without a
@@ -381,32 +377,39 @@ impl DriftWm {
             } else {
                 let target_zoom = self.navigation_target_zoom(output, zoom.resets_zoom());
 
-                // An element off the stage has no canvas point to aim at, and the origin
-                // is not a stand-in for one — the adopt's compound remove + replace
-                // leaves a window there for the length of two statements.
-                let Some(window_loc) = self.stage.position_of(window) else {
+                let Some((center, align)) = self.parking_anchor(window, output, target_zoom) else {
                     return;
                 };
-                // Configured, not committed: the align point is size-derived, so a
-                // navigation riding an unacked configure would otherwise land
-                // mis-aligned by half the size delta.
-                let window_size = super::configured_window_size(window);
-                let window_center = self.window_visual_center(window).unwrap_or_else(|| {
-                    Point::from((
-                        window_loc.x() + window_size.w as f64 / 2.0,
-                        window_loc.y() + window_size.h as f64 / 2.0,
-                    ))
-                });
-                let align = self.align_point_on(
-                    output,
-                    self.element_chrome(window),
-                    window_size,
-                    target_zoom,
-                );
-                (target_zoom, window_center, align)
+                (target_zoom, center, align)
             };
 
         self.set_camera_anchor(output, anchor_canvas, anchor_screen, target_zoom);
+    }
+
+    /// The canvas point of `window` that a centering navigation parks, and the
+    /// screen point it parks it on, for a view that lands on `output` at `zoom`.
+    fn parking_anchor(
+        &self,
+        window: &Window,
+        output: &Output,
+        zoom: f64,
+    ) -> Option<(Point<f64, Logical>, Point<f64, Logical>)> {
+        // An element off the stage has no canvas point to aim at, and the origin
+        // is not a stand-in for one — the adopt's compound remove + replace
+        // leaves a window there for the length of two statements.
+        let window_loc = self.stage.position_of(window)?;
+        // Configured, not committed: the align point is size-derived, so a
+        // navigation riding an unacked configure would otherwise land
+        // mis-aligned by half the size delta.
+        let window_size = super::configured_window_size(window);
+        let window_center = self.window_visual_center(window).unwrap_or_else(|| {
+            Point::from((
+                window_loc.x() + window_size.w as f64 / 2.0,
+                window_loc.y() + window_size.h as f64 / 2.0,
+            ))
+        });
+        let align = self.align_point_on(output, self.element_chrome(window), window_size, zoom);
+        Some((window_center, align))
     }
 
     /// The zoom a navigation animates to on `output`: 1.0 when `reset_zoom`
@@ -677,10 +680,9 @@ impl DriftWm {
         self.pending_pick = None;
     }
 
-    /// Reveal and focus `window` on the output it already lives on, without
-    /// dragging a different monitor's camera to it: fully visible on its home
-    /// output → just focus; any clipping → pan that output into view. A window
-    /// off every screen falls back to the active output.
+    /// Reveal and focus `window` because an app, a window list or `msg focus`
+    /// asks for it, on the output whose view has the shortest way to show it
+    /// whole. Where it is whole already, only the focus moves.
     pub fn activate_window_output_local(&mut self, window: &Window) {
         // An activation aimed at a window still hidden for a deferred adopt is a
         // no-op, not an early reveal: the window is mid-relaunch under the
@@ -690,7 +692,10 @@ impl DriftWm {
         if self.hidden_by_deferred_adopt(window) {
             return;
         }
-        let Some(home) = self.output_for_window(window) else {
+        let Some(frame) = self.frame_inside_border(window) else {
+            return;
+        };
+        let Some(output) = self.output_to_activate_on(window, &frame) else {
             return;
         };
         // Exit fullscreen before activating a different window on that output
@@ -698,12 +703,14 @@ impl DriftWm {
         // fullscreen window, and the visibility check below runs against the
         // parked camera instead of the restored one.
         if self
-            .fullscreen_window_on(&home)
+            .fullscreen_window_on(&output)
             .is_some_and(|fs| &fs != window)
         {
-            self.exit_fullscreen_on(&home);
+            self.exit_fullscreen_on(&output);
         }
-        if self.window_visible_at_least_on(window, &home, ACTIVATION_VISIBLE_THRESHOLD) {
+        // A view that moves under a grab carries along what is dragged.
+        let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
+        if self.lands_whole_on(&frame, &output) && (grabbed || !self.zoomed_out_on(&output)) {
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
             self.raise_and_focus(window, serial);
             // As in `navigate_to_window_on`.
@@ -711,10 +718,61 @@ impl DriftWm {
         } else {
             self.navigate_to_window_on(
                 window,
-                &home,
+                &output,
                 NavZoom::from_reset(self.config.zoom_reset_on_activation),
             );
         }
+    }
+
+    /// The output whose view goes to `window`, with the frame `frame`, when it
+    /// is asked for. A view under a fullscreen window stays, unless it is the
+    /// pointer's and no other can go.
+    fn output_to_activate_on(&self, window: &Window, frame: &SnapRect) -> Option<Output> {
+        if self.stage.is_pinned(window) || self.stage.is_fullscreen(window) {
+            return self.output_for_window(window);
+        }
+        let active = self.active_output()?;
+        let others = self.space.outputs().filter(|o| **o != active);
+        let (outputs, views): (Vec<&Output>, Vec<View>) = std::iter::once(&active)
+            .chain(others)
+            .filter(|o| !self.is_output_fullscreen(o))
+            .filter_map(|o| Some((o, self.view_before_activation(window, o)?)))
+            .unzip();
+        let nearest = nearest_view(frame, &views).map(|i| outputs[i].clone());
+        Some(nearest.unwrap_or(active))
+    }
+
+    fn view_before_activation(&self, window: &Window, output: &Output) -> Option<View> {
+        let (camera, zoom) = self.landing_view_on(output);
+        let parked_zoom = self.navigation_target_zoom(output, self.config.zoom_reset_on_activation);
+        let (center, align) = self.parking_anchor(window, output, parked_zoom)?;
+        Some(View {
+            camera,
+            zoom,
+            screen: output_logical_size(output),
+            usable: self.usable_area_on(output),
+            parked: (zoom_anchor_camera(center, align, parked_zoom), parked_zoom),
+            zoomed_out: self.zoomed_out_on(output),
+        })
+    }
+
+    /// Whether `output`'s view lands so far out that a window in it doesn't
+    /// count as shown to an activation, which goes to it at 100 % instead.
+    fn zoomed_out_on(&self, output: &Output) -> bool {
+        self.config.zoom_reset_on_activation && self.pick_mode_at(self.landing_view_on(output).1)
+    }
+
+    /// Whether `output`'s view lands with `frame` whole in its usable area.
+    fn lands_whole_on(&self, frame: &SnapRect, output: &Output) -> bool {
+        let (camera, zoom) = self.landing_view_on(output);
+        Self::frame_fully_in_view_at(frame, self.usable_area_on(output), camera, zoom)
+    }
+
+    /// `window`'s frame without its border, which hangs past the usable area
+    /// when the window is maximized.
+    fn frame_inside_border(&self, window: &Window) -> Option<SnapRect> {
+        let frame = self.reveal_frame(&StageWindow::Client(window.clone()))?;
+        Some(frame.inset(f64::from(self.element_chrome(window).border)))
     }
 
     /// True when `window` already holds keyboard focus and is at least partly on
@@ -735,8 +793,10 @@ impl DriftWm {
         if self.stage.is_pinned(window) {
             return true;
         }
-        self.output_for_window(window).is_some_and(|home| {
-            self.window_visible_at_least_on(window, &home, ACTIVATION_ONSCREEN_THRESHOLD)
+        self.space.outputs().any(|output| {
+            self.fullscreen_window_on(output)
+                .is_none_or(|fs| &fs == window)
+                && self.window_visible_at_least_on(window, output, ACTIVATION_ONSCREEN_THRESHOLD)
         })
     }
 
@@ -865,19 +925,17 @@ impl DriftWm {
         let Some(rect) = self.visual_frame_rect(elem) else {
             return false;
         };
-        self.frame_fully_in_view_at(&rect, camera, zoom)
+        Self::frame_fully_in_view_at(&rect, self.get_usable_area(), camera, zoom)
     }
 
-    /// Is the canvas rect `rect` inside the active output's usable area at
+    /// Is the canvas rect `rect` inside the `usable` area of an output at
     /// `camera` and `zoom`?
     pub(crate) fn frame_fully_in_view_at(
-        &self,
         rect: &SnapRect,
+        usable: Rectangle<i32, Logical>,
         camera: Point<f64, Logical>,
         zoom: f64,
     ) -> bool {
-        let usable = self.get_usable_area();
-
         let screen_x_low = (rect.x_low - camera.x) * zoom;
         let screen_y_low = (rect.y_low - camera.y) * zoom;
         let screen_x_high = (rect.x_high - camera.x) * zoom;

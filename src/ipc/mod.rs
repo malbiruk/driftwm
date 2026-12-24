@@ -806,10 +806,8 @@ fn cmd_focus(arg: Option<WindowSelector>, state: &mut DriftWm) -> Reply {
             "window #{id} is not on screen yet and cannot be focused"
         ));
     }
-    let info = focused_window_info(state, &window);
-    let zoom = NavZoom::from_reset(state.config.zoom_reset_on_activation);
-    state.reveal_element(&StageWindow::Client(window), RevealPan::Park(zoom));
-    Ok(Response::Focused(Some(info)))
+    state.activate_window_output_local(&window);
+    Ok(Response::Focused(Some(focused_window_info(state, &window))))
 }
 
 fn focused_window_info(

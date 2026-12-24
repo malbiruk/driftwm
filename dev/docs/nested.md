@@ -61,8 +61,9 @@ DRIFTWM_SOCKET=$XDG_RUNTIME_DIR/driftwm/ipc-$D.sock driftwm msg state
   returns once two reads 0.25 s apart agree on the camera, the zoom and
   every window, and fails when they still differ after 20 s. `msg` is the
   one command that does not settle: follow it with `settle`, not a `sleep`.
-- `focus` pans the camera to a window that is not fully visible, and then also
-  zooms to 1.0 (`[zoom] reset_on_activation`, on by default). Focus first, then `setview`, which
+- `focus` pans the camera to a window that is not fully visible, or at a zoom
+  below `interact_min` to any window, and then also zooms to 1.0
+  (`[zoom] reset_on_activation`, on by default). Focus first, then `setview`, which
   zooms before it sets the camera: a zoom holds an anchor point still and
   drags the camera with it.
 - `fill-window` on a window that already has the geometry a fill would give it

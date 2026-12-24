@@ -451,16 +451,23 @@ printf 'focus_follows_mouse = true\n' | conf; inp goto-window 1; wins
 
 An app can call the focus and the view to one of its windows, but not in the first 10 seconds after
 the window opened or took the place of a stand-in. A request that another program made is followed
-at any age ([Focus](../../docs/windows.md#focus)).
+at any age ([Focus](../../docs/windows.md#focus)). With several monitors the view with the shortest
+way goes ([When an app asks for the focus](../../docs/several-monitors.md#when-an-app-asks-for-the-focus)).
 
 ```sh
 fresh </dev/null; $R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3
 win a; cam 5000 0; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
 sleep 10; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
+outs() { state '.outputs[] | [.name, .camera, .zoom]'; }
+fresh </dev/null; win ide; $R msg move 0 0; $R msg action send-cursor-to-output right; cam 5000 0
+win chat; $R msg move 6000 0; cam 5000 0; $R msg action send-cursor-to-output left; cam 0 0
+$R msg focus ide; $R msg focus chat; sleep 1; wins; outs
+$R msg focus ide; sleep 1; outs; $R msg zoom 0.4; sleep 1; $R msg focus ide; sleep 1; outs
+$R msg focus chat; $R msg move 20000 0; $R msg focus chat; sleep 1; outs
 ```
 
-- **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it.
-- **Checked by:** `popups.rs`, `relaunch.rs`.
+- **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it. `chat`, half out of view on `Virtual-2`, brings that view to 6000, 0, while `Virtual-1` with the pointer stays at 0, 0. `ide` is whole there, so nothing moves, but from zoom 0.4 the view goes back to 0, 0 and zoom 1. With `chat` at 20000, far from both, `Virtual-1` goes there.
+- **Checked by:** `output_for_window.rs`, `nearest_view.rs`, `popups.rs`, `relaunch.rs`.
 - **Not run yet:** the commands. The proof is worked out from the code.
 
 ### Move a window
