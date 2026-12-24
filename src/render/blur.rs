@@ -1375,6 +1375,10 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                     // GLES 2 and samples black everywhere.
                     set_wrap_mode(renderer.as_gles_renderer(), &a, wrap);
                     set_wrap_mode(renderer.as_gles_renderer(), &b, wrap);
+                    // At the edges of the output the passes read past what they
+                    // drew into `b`, where a new texture can still hold pixels
+                    // of another one, a hidden window's as well.
+                    zero_texture(renderer.as_gles_renderer(), &b, output_size);
                     shared.textures = Some((a, b));
                 }
             }
