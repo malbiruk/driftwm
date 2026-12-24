@@ -150,7 +150,7 @@ fn an_output_turned_back_on_in_another_mode_takes_the_automatic_scale_for_it() {
     set_enabled(&mut f, "HEADLESS-1", false);
 
     let off = f.state().disabled_outputs["HEADLESS-1"].clone();
-    let on = f.state().enable_output(&off, Some(lower()), None);
+    let on = f.state().enable_output(&off, Some(lower()));
 
     assert_eq!(on.current_mode(), Some(lower()));
     assert_eq!(scale_of(&on), 1.25);

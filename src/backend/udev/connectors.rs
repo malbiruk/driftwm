@@ -179,7 +179,8 @@ pub(super) fn scan_device_connectors(data: &mut DriftWm, device: &UdevDevice) ->
                     ) {
                         surfaces.insert(crtc, sd);
                         let new_output = surfaces[&crtc].output.clone();
-                        data.output_connected(&new_output, saved, None);
+                        data.output_connected(&new_output, saved);
+                        data.make_room_for(std::slice::from_ref(&new_output), &[]);
                         data.active_outputs.insert(new_output);
                         let own_outputs = surfaces.len();
                         let surface = surfaces.get_mut(&crtc).unwrap();

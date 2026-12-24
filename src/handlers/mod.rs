@@ -1362,6 +1362,7 @@ impl OutputManagementHandler for DriftWm {
 
         // Phase 2: commit. Validation already succeeded for every head.
         let mut failed = false;
+        let (mut turned_on, mut given_a_place) = (Vec::new(), Vec::new());
         for s in staged {
             let was_disabled = self.disabled_outputs.contains_key(&s.output_name);
             let was_enabled = self.space.outputs().any(|o| o.name() == s.output_name);
@@ -1386,7 +1387,7 @@ impl OutputManagementHandler for DriftWm {
             }
 
             let output = if was_disabled {
-                self.enable_output(&s.output, s.tested_mode, s.new_position)
+                self.enable_output(&s.output, s.tested_mode)
             } else {
                 s.output
             };
@@ -1398,6 +1399,7 @@ impl OutputManagementHandler for DriftWm {
             if let Some(pos) = s.new_position {
                 let mut os = crate::state::output_state(&output);
                 os.layout_position = pos;
+                given_a_place.push(output.clone());
             }
 
             let new_transform = s.new_transform.or_else(|| Some(output.current_transform()));
@@ -1409,7 +1411,12 @@ impl OutputManagementHandler for DriftWm {
             );
 
             self.output_geometry_changed(&output);
+            if was_disabled {
+                turned_on.push(output);
+            }
         }
+        // Only here are all sizes and places those of the request.
+        self.make_room_for(&turned_on, &given_a_place);
         // Phase 3: notify. A head only switched off skips output_geometry_changed,
         // and a phase 2 failure can leave earlier heads applied.
         self.mark_all_dirty();

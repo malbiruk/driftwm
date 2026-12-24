@@ -91,7 +91,8 @@ fn add_output_full(
     let global = output.create_global::<DriftWm>(&state.display_handle);
     state.output_globals.insert(output.name(), global.clone());
 
-    state.output_connected(&output, saved, None);
+    state.output_connected(&output, saved);
+    state.make_room_for(std::slice::from_ref(&output), &[]);
 
     (output, global)
 }

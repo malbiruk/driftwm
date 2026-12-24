@@ -175,19 +175,18 @@ impl DriftWm {
     /// [`Space`] mapping, and re-anchoring of orphaned pinned windows.
     ///
     /// `saved` holds any persisted `(viewport seed, zoom)` per output name to
-    /// restore. `asked` is the layout position a client turns the output on at,
-    /// if it gave one: the layout is then the client's, and no other moves.
+    /// restore. The caller owes a [`Self::make_room_for`], once the output has
+    /// the size and position it is to have.
     pub fn output_connected(
         &mut self,
         output: &Output,
         saved: &HashMap<String, (CameraSeed, f64)>,
-        asked: Option<Point<i32, Logical>>,
     ) {
         // Retire first: a placeholder would hold a place in the layout below.
         self.retire_placeholders();
 
         let taken: Vec<_> = self.space.outputs().map(layout_rect).collect();
-        let position = asked.unwrap_or_else(|| self.wanted_position(output, &taken));
+        let position = self.wanted_position(output, &taken);
         tracing::info!(
             "output {}: layout position ({}, {})",
             output.name(),
@@ -289,9 +288,6 @@ impl DriftWm {
         self.reassign_orphaned_pinned(output);
         // A monitor back under its name can have another size.
         self.reseat_pins_on(output);
-        if asked.is_none() {
-            self.make_room_for(output);
-        }
         self.update_scale_gap_error();
         // No client has bound the new wl_output global yet: none may be
         // dispatched between its creation and here. Foreign-toplevel
@@ -543,14 +539,9 @@ impl DriftWm {
     /// Turns `off` back on as a new `Output`, the way a replug comes back: a
     /// client that kept a `wl_output` of the old one, which it cannot release
     /// below version 3, must hear no `wl_surface.enter` on it.
-    /// Returns the new output, in `mode` and at `position` if given, and at the
-    /// scale for that mode if `off`'s scale follows its mode.
-    pub fn enable_output(
-        &mut self,
-        off: &Output,
-        mode: Option<Mode>,
-        position: Option<Point<i32, Logical>>,
-    ) -> Output {
+    /// Returns the new output, in `mode` if given, and at the scale for that
+    /// mode if `off`'s scale follows its mode.
+    pub fn enable_output(&mut self, off: &Output, mode: Option<Mode>) -> Output {
         let name = off.name();
         let mode = mode.or(off.current_mode());
         let scale = mode
@@ -573,7 +564,7 @@ impl DriftWm {
         self.redraws_needed.remove(off);
 
         // The view comes from `unplugged_cameras`, which the off filled.
-        self.output_connected(&fresh, &HashMap::new(), position);
+        self.output_connected(&fresh, &HashMap::new());
         {
             let (backend_owned_mode, render_only_transform) = {
                 let os = output_state(off);
@@ -665,13 +656,15 @@ impl DriftWm {
         taken.push(layout_rect(output));
     }
 
-    /// Moves the automatic outputs that `placed` covers to free places. The
-    /// others stay where they are until a reload.
-    fn make_room_for(&mut self, placed: &Output) {
-        let place = layout_rect(placed);
+    /// Moves the automatic outputs that one of `new` covers, except `kept`, to
+    /// free places. The others stay where they are until a reload.
+    pub fn make_room_for(&mut self, new: &[Output], kept: &[Output]) {
+        let covers = |n: &Output, o: &Output| n != o && layout_rect(n).overlaps(layout_rect(o));
         let (mut covered, others): (Vec<_>, Vec<_>) =
             self.space.outputs().cloned().partition(|o| {
-                o != placed && self.fixed_position(o).is_none() && layout_rect(o).overlaps(place)
+                self.fixed_position(o).is_none()
+                    && !kept.contains(o)
+                    && new.iter().any(|n| covers(n, o))
             });
         covered.sort_by_key(|o| layout_rect(o).loc.x);
         let mut taken = others.iter().map(layout_rect).collect();

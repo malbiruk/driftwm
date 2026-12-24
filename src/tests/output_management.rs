@@ -924,3 +924,67 @@ fn a_fixed_output_turned_on_at_another_place_moves_no_other() {
 
     assert_eq!(starts(&mut f), [1920, 0]);
 }
+
+/// `HEADLESS-0` and on, connected in this order, and `HEADLESS-2`, off, which
+/// the config fixes at the start of their row.
+fn a_row_with_a_fixed_output_off(count: u8, size: (u16, u16)) -> Fixture {
+    let mut f = Fixture::with_config(config(
+        "[[outputs]]\nname = \"HEADLESS-2\"\nposition = [0, 0]\n",
+    ));
+    f.add_output(2, size);
+    set_enabled(&mut f, "HEADLESS-2", false);
+    for n in 0..count {
+        f.add_output(n, (1920, 1080));
+    }
+    f
+}
+
+#[test]
+fn an_output_turned_off_by_the_request_that_turns_a_fixed_one_on_holds_no_place() {
+    let mut f = a_row_with_a_fixed_output_off(2, (2560, 1440));
+
+    assert!(f.state().apply_output_config(vec![
+        head_config("HEADLESS-0", false),
+        head_config("HEADLESS-1", true),
+        head_config("HEADLESS-2", true),
+    ]));
+
+    assert_eq!(starts(&mut f), [2560, 0]);
+    set_enabled(&mut f, "HEADLESS-0", true);
+}
+
+/// The one turned on is 1920 wide at the scale the request gives it.
+#[test]
+fn a_request_is_applied_as_a_whole_before_automatic_outputs_make_room() {
+    let cases = [
+        // The places asked for, then those they get.
+        ([None, None], [1920, 0]),
+        ([Some((1920, 0)), None], [1920, 0]),
+        ([Some((500, 0)), None], [500, 0]),
+        ([None, Some((500, 0))], [2420, 500]),
+    ];
+    let seen = cases.map(|(asked, _)| {
+        let mut f = a_row_with_a_fixed_output_off(1, (3840, 2160));
+        let [mut automatic, mut fixed] =
+            ["HEADLESS-0", "HEADLESS-2"].map(|name| head_config(name, true));
+        [automatic.position, fixed.position] = asked;
+        fixed.scale = Some(2.0);
+        assert!(f.state().apply_output_config(vec![automatic, fixed]));
+        starts(&mut f)
+    });
+
+    assert_eq!(seen, cases.map(|(_, places)| places.to_vec()));
+}
+
+#[test]
+fn an_automatic_output_turned_on_with_a_fixed_one_makes_room_for_it() {
+    let mut f = a_row_with_a_fixed_output_off(1, (2560, 1440));
+    set_enabled(&mut f, "HEADLESS-0", false);
+
+    assert!(f.state().apply_output_config(vec![
+        head_config("HEADLESS-0", true),
+        head_config("HEADLESS-2", true),
+    ]));
+
+    assert_eq!(starts(&mut f), [2560, 0]);
+}
