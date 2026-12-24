@@ -104,7 +104,7 @@ impl World {
         let scale = if seed % 4 < 2 { 1.0 } else { 1.5 };
         let config = config(capture, far);
         let mut s = Scene::sized("capture rule, random", &config, scale, OUTPUT, (1.0, 200))?;
-        let x = seed % 3 == 0;
+        let x = seed.is_multiple_of(3);
         if x {
             s.x_bridge();
         }
