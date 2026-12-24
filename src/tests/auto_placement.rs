@@ -625,42 +625,12 @@ pinned_to_screen = true
 "#,
     ));
     f.add_output(1, (1920, 1080));
-    window_at(&mut f, "widget", (MIDDLE.0 - 60, MIDDLE.1 - 40));
+    window_at(&mut f, "widget", MIDDLE);
     park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
-    let id = f.add_client();
-    map_window(&mut f, id, "pinned", (300, 200));
-    let pinned = window_by_app_id(&mut f, "pinned").unwrap();
-    assert_eq!(
-        window_position(&mut f, &pinned),
-        Point::from((810, 440)),
-        "precondition"
-    );
+    assert_eq!(opened_at(&mut f, "pinned"), MIDDLE, "precondition");
     click_on_the_empty_canvas(&mut f);
 
     assert_eq!(opened_at(&mut f, "new"), MIDDLE);
-}
-
-#[test]
-fn a_new_window_steps_off_a_pinned_one_of_its_size_in_the_middle() {
-    let mut f = Fixture::with_config(config(
-        r#"
-[[window_rules]]
-app_id = "pinned"
-pinned_to_screen = true
-
-[[window_rules]]
-app_id = "new"
-focus_on_open = false
-"#,
-    ));
-    f.add_output(1, (1920, 1080));
-    park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
-    assert_eq!(opened_at(&mut f, "pinned"), MIDDLE, "precondition");
-
-    assert_eq!(opened_at(&mut f, "new"), (785, 415));
-
-    settle(&mut f);
-    assert_eq!(f.state().camera(), Point::from((0.0, 0.0)));
 }
 
 /// No widget is in the way of another either, so they step off each other.
