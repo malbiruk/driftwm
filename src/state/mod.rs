@@ -70,7 +70,9 @@ pub(crate) use layers::{
     layer_just_mapped, layer_owes_initial_configure, reset_layer_map_record,
 };
 pub use map_pending::MapPending;
-pub(crate) use membership::{end_popup_membership, enter_canvas_layer, send_layer_output_leaves};
+pub(crate) use membership::{
+    end_popup_membership, enter_canvas_layer, from_x_bridge, popup_rect, send_layer_output_leaves,
+};
 pub(crate) use navigation::{CLICK_NAVIGATE_SLOP, MinimalPan};
 pub use navigation::{NavZoom, RevealPan};
 pub use persistence::{StateFile, read_all_per_output_state, state_file_dir_for};

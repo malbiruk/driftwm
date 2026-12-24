@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use driftwm::canvas::{
-    CanvasPos, MomentumState, ScreenPos, canvas_to_screen, rule_to_internal, screen_to_canvas,
+    CanvasPos, MomentumState, ScreenPos, canvas_to_screen, clamp_to_rect, rule_to_internal,
+    screen_to_canvas,
 };
-use smithay::utils::{Point, Size};
+use smithay::utils::{Point, Rectangle, Size};
 
 // --- Coordinate transform round-trip tests (zoom=1.0) ---
 
@@ -54,6 +55,31 @@ fn screen_to_canvas_adds_camera_offset() {
     let canvas = screen_to_canvas(screen, camera, 1.0);
     assert_eq!(canvas.0.x, 110.0);
     assert_eq!(canvas.0.y, 220.0);
+}
+
+#[test]
+fn clamp_to_rect_stops_short_of_the_far_sides_only() {
+    let rect = Rectangle::new((10.0, 20.0).into(), (100.0, 50.0).into());
+    for (pos, expected) in [
+        ((0.0, 0.0), (10.0, 20.0)),
+        ((500.0, 500.0), (109.0, 69.0)),
+        ((50.5, 30.0), (50.5, 30.0)),
+    ] {
+        assert_eq!(
+            clamp_to_rect(pos.into(), rect, 1.0),
+            Point::from(expected),
+            "{pos:?}"
+        );
+    }
+}
+
+#[test]
+fn clamp_to_rect_takes_the_near_side_of_a_rect_smaller_than_its_margin() {
+    let rect = Rectangle::new((10.0, 20.0).into(), (0.5, 0.0).into());
+    assert_eq!(
+        clamp_to_rect((50.0, 50.0).into(), rect, 1.0),
+        Point::from((10.0, 20.0))
+    );
 }
 
 #[test]

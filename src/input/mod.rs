@@ -5,6 +5,7 @@
 //! them uses belongs there, not here.
 
 pub(crate) mod actions;
+mod confine_rule;
 pub(crate) mod constraint;
 pub(crate) mod gestures;
 mod hit_test;

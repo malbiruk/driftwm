@@ -209,6 +209,20 @@ pub fn clamp_to_output(pos: ScreenPos, size: Size<i32, Logical>) -> ScreenPos {
     )))
 }
 
+/// Clamp a point into `rect`, on the far sides `short` of the edge. In a rect
+/// smaller than that the near side wins, where `f64::clamp` would panic.
+pub fn clamp_to_rect(
+    pos: Point<f64, Logical>,
+    rect: Rectangle<f64, Logical>,
+    short: f64,
+) -> Point<f64, Logical> {
+    let far = rect.loc + rect.size.to_point();
+    Point::from((
+        pos.x.min(far.x - short).max(rect.loc.x),
+        pos.y.min(far.y - short).max(rect.loc.y),
+    ))
+}
+
 /// Focus location for a screen-space surface (wlr layer, screen-pinned window):
 /// smithay derives surface-local coords as `location - focus_loc` with the
 /// pointer/touch location in canvas coords, so the surface's screen origin is

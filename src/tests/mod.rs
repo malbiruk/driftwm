@@ -45,6 +45,7 @@ mod cli_docs;
 mod client_teardown;
 mod config_reload;
 mod configure_sequences;
+mod confine_rule;
 mod cycle_windows;
 mod dialog_ends_fullscreen;
 mod dialog_focus;

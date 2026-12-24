@@ -392,12 +392,19 @@ impl DriftWm {
         let new_layout: Point<f64, smithay::utils::Logical> =
             (old_layout.x + delta.x, old_layout.y + delta.y).into();
 
+        // The app's own confine goes before the rule's.
+        let hold = match confined {
+            Some(_) => None,
+            None => self.pointer_hold(),
+        };
+
         // Find target output at new layout pos. A confined pointer is pinned to
         // its current output — it must never cross to one whose camera views a
         // different canvas region, after which the confine could never
         // re-establish. The reject below keeps it inside its surface in this
         // output's coordinate space.
-        let (target_output, screen_pos) = if confined.is_none()
+        let (target_output, mut screen_pos) = if confined.is_none()
+            && hold.is_none()
             && let Some(target) = self.output_at_layout_pos(new_layout)
         {
             if target != cur_output {
@@ -419,7 +426,7 @@ impl DriftWm {
                 (cur_output.clone(), screen)
             }
         } else {
-            // No output at new pos, or a confined pointer staying put →
+            // No output at new pos, or a confined or held pointer staying put →
             // clamp to the current output.
             let clamped = clamp_to_output(
                 ScreenPos((old_screen.x + delta.x, old_screen.y + delta.y).into()),
@@ -436,6 +443,9 @@ impl DriftWm {
         };
         let mut canvas_pos =
             driftwm::canvas::screen_to_canvas(ScreenPos(screen_pos), target_camera, target_zoom).0;
+        if let Some(hold) = hold {
+            (screen_pos, canvas_pos) = hold.keep_in(screen_pos, target_camera, target_zoom);
+        }
 
         let prev_focused_output = self.focused_output.clone();
         self.focused_output = Some(target_output.clone());
@@ -608,8 +618,9 @@ impl DriftWm {
             return;
         };
         // A fullscreen window owns the whole viewport — edge-panning the camera
-        // out from under it just breaks the fullscreen surface.
-        if self.is_output_fullscreen(&output) {
+        // out from under it just breaks the fullscreen surface. At the edge of a
+        // window that holds the pointer, a push is the app's.
+        if self.is_output_fullscreen(&output) || self.pointer_hold().is_some() {
             self.clear_edge_pan(&output);
             return;
         }

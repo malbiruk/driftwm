@@ -545,7 +545,10 @@ fn tell_popup_scales<'a>(
 /// `popup`'s rect, from where its root places popups: its surface tree, or,
 /// before its first buffer, the rect its last configure gave it, so that
 /// buffer is already drawn at the right scale. `None` when neither has a size.
-fn popup_rect(popup: &PopupKind, location: Point<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
+pub(crate) fn popup_rect(
+    popup: &PopupKind,
+    location: Point<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
     let origin = location - popup.geometry().loc;
     let tree = bbox_from_surface_tree(popup.wl_surface(), origin);
     if !tree.size.is_empty() {
@@ -577,7 +580,7 @@ fn own_tree_side(root: Option<&WlSurface>) -> i32 {
 /// pixel size and divides its Wayland size by the scale, so the window would
 /// shrink at every rest above 100%. Asked only where a sharp scale would be
 /// told, and of popups: a client lookup.
-fn from_x_bridge(root: Option<&WlSurface>) -> bool {
+pub(crate) fn from_x_bridge(root: Option<&WlSurface>) -> bool {
     root.and_then(|root| root.client()).is_some_and(|client| {
         client
             .get_data::<ClientState>()
