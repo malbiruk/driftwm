@@ -31,6 +31,8 @@ use super::{
     map_popup_with, map_top_layer, map_window, park_view, pointer_focus, resizing_edge,
     server_surface, settle, tick_until_settled, window_by_app_id,
 };
+use crate::ipc::dispatch;
+use crate::ipc::protocol::{Reply, Request, Response, WindowSelector};
 use crate::state::StageWindow;
 
 const BASE: &str = r#"
@@ -750,4 +752,92 @@ fn suspended_and_started_again_it_takes_clicks() {
     let overlay = s.overlay.window.clone();
     let at = s.at(&overlay).to_f64() + pt((200.0, 150.0));
     assert_eq!(s.pointer_lands_on((at.x, at.y)), Some("overlay"));
+}
+
+fn msg(f: &mut Fixture, window: Option<WindowSelector>, value: Option<bool>) -> Reply {
+    dispatch(Request::ClickThrough { window, value }, f.state())
+}
+
+fn id_of(f: &mut Fixture, element: &StageWindow) -> Option<WindowSelector> {
+    let id = f.state().stage.id_of(element).unwrap().0;
+    Some(WindowSelector::Id(id))
+}
+
+#[test]
+fn msg_turns_it_on_and_off_and_reads_it() {
+    const BOTH_WIDGETS: &str = "[[window_rules]]\napp_id = \"*\"\nwidget = true";
+    for (extra, pinned) in [("", false), ("", true), (BOTH_WIDGETS, false)] {
+        let mut s = scene(extra, "", pinned);
+        // The verb is about the window it names, not the focused one.
+        s.raise_overlay();
+        let overlay = id_of(&mut s.f, &StageWindow::Client(s.overlay.window.clone()));
+
+        assert_eq!(s.pointer_lands_on(CONTENT), Some("overlay"), "{extra}");
+        for on in [true, true, false, false] {
+            let reply = msg(&mut s.f, overlay.clone(), Some(on));
+            assert_eq!(reply, Ok(Response::ClickThrough(on)));
+            let read = msg(&mut s.f, overlay.clone(), None);
+            assert_eq!(read, Ok(Response::ClickThrough(on)));
+            let lands_on = if on { "behind" } else { "overlay" };
+            assert_eq!(s.pointer_lands_on(CONTENT), Some(lands_on), "{extra}");
+        }
+        assert_eq!(s.typing_in(), Some("behind"), "the focus stays: {extra}");
+        assert_eq!(
+            msg(&mut s.f, None, None),
+            Ok(Response::ClickThrough(false)),
+            "the focused window"
+        );
+    }
+}
+
+#[test]
+fn msg_turns_a_fullscreen_window_off_but_not_on() {
+    let mut s = scene("", "", false);
+    s.fullscreen(|s| &s.overlay);
+    assert_eq!(
+        msg(&mut s.f, None, Some(true)),
+        Err("fullscreen windows can't be click-through".to_string())
+    );
+    assert_eq!(msg(&mut s.f, None, None), Ok(Response::ClickThrough(false)));
+
+    let mut s = click_through(false);
+    s.fullscreen(|s| &s.overlay);
+    let off = Ok(Response::ClickThrough(false));
+    assert_eq!(msg(&mut s.f, None, Some(false)), off);
+    s.f.state().execute_action(&Action::ToggleFullscreen);
+    s.f.dispatch();
+    s.point_at(CONTENT);
+    assert_eq!(s.pointer_lands_on(CONTENT), Some("overlay"));
+}
+
+#[test]
+fn msg_refuses_a_stand_in_and_a_window_not_on_the_screen_yet() {
+    let mut s = scene("", "", false);
+    let size = Size::from((400, 300));
+    let sid =
+        s.f.state()
+            .insert_suspended_for_test(1, (1400, 300), size, "s", "S");
+    let stand_in = StageWindow::Suspended(s.f.state().find_suspended(sid).unwrap());
+    let stand_in = id_of(&mut s.f, &stand_in);
+    for value in [None, Some(true), Some(false)] {
+        assert_eq!(
+            msg(&mut s.f, stand_in.clone(), value),
+            Err("stand-ins can't be click-through".to_string())
+        );
+    }
+
+    let window = s.f.client(s.behind.id).create_window();
+    window.set_app_id("early");
+    window.commit();
+    s.f.roundtrip(s.behind.id);
+    let early = || Some(WindowSelector::AppId("early".into()));
+    assert_eq!(
+        msg(&mut s.f, early(), Some(true)),
+        Err("this window is not on screen yet".to_string())
+    );
+    assert_eq!(
+        msg(&mut s.f, early(), None),
+        Ok(Response::ClickThrough(false))
+    );
+    s.f.state().dismiss_suspended(sid);
 }

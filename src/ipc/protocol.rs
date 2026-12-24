@@ -89,6 +89,14 @@ pub enum Request {
         #[serde(default)]
         value: Option<bool>,
     },
+    /// Get or set whether a window is click-through. `window` `None` targets the
+    /// focused window; `value` `None` reads instead of setting it.
+    ClickThrough {
+        #[serde(default)]
+        window: Option<WindowSelector>,
+        #[serde(default)]
+        value: Option<bool>,
+    },
     /// Close a window (the focused one when `None`); errors when nothing matches.
     Close(Option<WindowSelector>),
     /// Suspend a window (the focused one when `None`) — routes through the same
@@ -207,6 +215,8 @@ pub enum Response {
     Opacity(f64),
     /// Whether a window is pinned to the screen.
     Pin(bool),
+    /// Whether a window is click-through.
+    ClickThrough(bool),
     /// A written screenshot: absolute `path` and pixel dimensions.
     Screenshot {
         path: String,
@@ -410,6 +420,9 @@ pub struct WindowInfo {
     /// The compositor's own fit/fill record — see [`WindowMode`].
     #[serde(default)]
     pub mode: WindowMode,
+    /// Pointer, touch and pen reach what is behind the window.
+    #[serde(default)]
+    pub click_through: bool,
     /// The PID of the process that opened the window's Wayland connection, from
     /// the socket's credentials. Absent with no client: a stand-in, or a window
     /// whose client is already gone.
@@ -444,6 +457,9 @@ pub struct OutputPinned {
     pub edge: Option<PinEdge>,
     pub position: [i32; 2],
     pub size: [i32; 2],
+    /// As [`WindowInfo::click_through`].
+    #[serde(default)]
+    pub click_through: bool,
     /// As [`WindowInfo::pid`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -572,6 +588,10 @@ mod tests {
             Request::Pin {
                 window: Some(WindowSelector::AppId("foot".into())),
                 value: Some(false),
+            },
+            Request::ClickThrough {
+                window: Some(WindowSelector::Id(3)),
+                value: Some(true),
             },
             Request::Close(None),
             Request::Close(Some(WindowSelector::Id(7))),
@@ -715,6 +735,14 @@ mod tests {
                 value: Some(true)
             }
         );
+        // And the ClickThrough fields.
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"ClickThrough":{}}"#).unwrap(),
+            Request::ClickThrough {
+                window: None,
+                value: None
+            }
+        );
         // Screenshot window target defaults its selector too.
         assert_eq!(
             serde_json::from_str::<ScreenshotTarget>(r#"{"Window":{}}"#).unwrap(),
@@ -745,6 +773,7 @@ mod tests {
                 is_widget: false,
                 suspended: false,
                 mode: WindowMode::Normal,
+                click_through: false,
                 pid: Some(4242),
             }],
             fullscreen: vec![OutputFullscreen {
@@ -762,6 +791,7 @@ mod tests {
                 edge: Some(PinEdge::BottomRight),
                 position: [20, 40],
                 size: [320, 240],
+                click_through: true,
                 pid: Some(4444),
             }],
             layers: vec!["waybar".into()],
@@ -840,6 +870,7 @@ mod tests {
             }),
             Ok(Response::Opacity(0.5)),
             Ok(Response::Pin(true)),
+            Ok(Response::ClickThrough(true)),
             Ok(Response::RelaunchCommand(Some(RelaunchCommandInfo {
                 command: vec!["kitty".into(), "claude".into()],
                 label: Some("notes".into()),

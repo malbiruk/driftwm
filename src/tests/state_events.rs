@@ -21,10 +21,11 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use super::client::ClientId;
+use super::input_backend::{KEY_C, KEY_LEFTMETA, combo};
 use super::ipc_socket::loop_is_busy;
 use super::real::TempDir;
 use super::{
-    Fixture, MAX_TICKS, TICK, adopt_last_configure, map_top_layer, map_window, park_view,
+    Fixture, MAX_TICKS, TICK, adopt_last_configure, config, map_top_layer, map_window, park_view,
     tick_until_settled, window_by_app_id,
 };
 use crate::ipc::protocol::{Request, Response};
@@ -50,9 +51,13 @@ impl Rig {
     /// One 1920x1080 output parked at the origin, an IPC socket, a state file
     /// directory, and one pass so the state is already on record.
     fn new() -> Self {
+        Self::with_config("")
+    }
+
+    fn with_config(text: &str) -> Self {
         let socket_dir = TempDir::new();
         let state_dir = TempDir::new();
-        let mut f = Fixture::new();
+        let mut f = Fixture::with_config(config(text));
         let output = f.add_output(1, (1920, 1080));
         let ipc = f.start_ipc(socket_dir.path());
         let id = f.add_client();
@@ -688,4 +693,46 @@ fn a_failed_state_file_write_is_retried_at_the_next_pass_with_no_further_change(
     rig.pass();
 
     assert!(rig.file().is_some());
+}
+
+#[test]
+fn click_through_reaches_the_subscriber_after_its_key_and_after_msg() {
+    for (kind, array) in [(Kind::Canvas, "windows"), (Kind::Pinned, "pinned")] {
+        let mut rig = Rig::with_config("[keybindings]\n\"mod+c\" = \"toggle-click-through\"");
+        let output = rig.output.clone();
+        rig.f.state().active_outputs.insert(output);
+        rig.map("w");
+        if matches!(kind, Kind::Pinned) {
+            let window = rig.window("w");
+            rig.f.state().pin_window(&window).unwrap();
+        }
+        rig.pass();
+        let mut subscriber = rig.subscribe();
+        let on = |state: &Value| state[array][0]["click_through"].clone();
+        assert_eq!(on(&subscriber.snapshot), false);
+
+        let mut frame_after = |step: &dyn Fn(&mut Fixture), value: bool| {
+            rig.f.state().redraws_needed.clear();
+            step(&mut rig.f);
+            assert!(
+                !rig.f.state().redraws_needed.is_empty(),
+                "no frame, so no event"
+            );
+            rig.pass();
+            let events = subscriber.events();
+            assert_eq!(events.len(), 1);
+            assert_eq!(on(&events[0]), value, "{array}");
+        };
+        frame_after(&|f| combo(f, &[KEY_LEFTMETA, KEY_C]), true);
+        frame_after(
+            &|f| {
+                let request = Request::ClickThrough {
+                    window: None,
+                    value: Some(false),
+                };
+                dispatch(request, f.state()).unwrap();
+            },
+            false,
+        );
+    }
 }

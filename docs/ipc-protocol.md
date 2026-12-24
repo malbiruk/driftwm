@@ -40,6 +40,7 @@ A window is its `id` as a number, or a part of its `app_id` as a string, see
 | get / set resize  | `{"Resize":{}}` / `{"Resize":{"window":5,"to":[800,600]}}` (both optional)          |
 | get / set opacity | `{"Opacity":{}}` / `{"Opacity":{"window":5,"value":0.5}}` (both optional)           |
 | get / set pin     | `{"Pin":{}}` / `{"Pin":{"window":5,"value":true}}` (both optional)                  |
+| get / set click-through | `{"ClickThrough":{}}` / `{"ClickThrough":{"window":5,"value":true}}` (both optional) |
 | close             | `{"Close":null}` / `{"Close":5}` / `{"Close":"alacritty"}`                          |
 | suspend           | `{"Suspend":null}` / `{"Suspend":5}` / `{"Suspend":"alacritty"}`                    |
 | relaunch          | `{"Relaunch":null}` / `{"Relaunch":5}` / `{"Relaunch":"alacritty"}`                 |
@@ -84,6 +85,7 @@ up to 1024 connections.
 {"Ok":{"Size":{"width":800,"height":600}}}
 {"Ok":{"Opacity":0.85}}
 {"Ok":{"Pin":true}}
+{"Ok":{"ClickThrough":true}}
 {"Ok":{"RelaunchCommand":{"command":["kitty","claude"],"label":"notes"}}}   // relaunch-command get; label null when unset, {"RelaunchCommand":null} with no command
 {"Ok":{"Bookmark":{"x":500.0,"y":300.0}}}   // bookmark get / set (Y-up)
 {"Ok":{"Bookmarks":{"mail":[500.0,300.0]}}}     // bookmark list (sorted by name)
@@ -94,7 +96,8 @@ up to 1024 connections.
   "canvas":{"mode":"Fixed","position":[0,0],"size":[4000,3000]},
   "layout":"English (US)","layout_short":"us","caps_lock":false,"num_lock":true,"windows":[
   {"id":3,"app_id":"foot","title":"~","position":[0,0],"size":[800,480],
-   "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal","pid":4242}
+   "is_focused":true,"is_widget":false,"suspended":false,"mode":"Normal",
+   "click_through":false,"pid":4242}
 ]}}}   // abridged
 {"Ok":{"Bindings":{"mod_key":"super",
   "keys":[{"trigger":"super+Return","action":"exec-terminal"}],"taps":[],
@@ -128,6 +131,7 @@ in `windows` has it, and the `Focus` request tells which one does.
 | `is_focused`, `is_widget` | true or false |
 | `suspended` | true for a [stand-in](suspend.md) |
 | `mode` | `"Normal"`, `"Fit"` for a maximized window, `"Fill"` for a filled one. If it is missing, `"Normal"` |
+| `click_through` | true for a window that [lets clicks through](windows.md#letting-clicks-through) |
 | `pid` | process that opened the window's connection, to find the windows of a program. See below |
 
 | Beside `windows` | What it is |
@@ -136,7 +140,7 @@ in `windows` has it, and the `Focus` request tells which one does.
 | `canvas` | the [canvas size](canvas.md#size): `mode` is `"Infinite"`, `"Fixed"` or `"Windows"`, and the last two have the middle as `position` and the `size`. If it is missing, `"Infinite"` |
 | `layout`, `layout_short` | keyboard layout, such as "English (US)" and "us" |
 | `caps_lock`, `num_lock` | true when on |
-| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title` and `pid`. A pinned one also has `position` and `size`, as a [window rule](rules-placement.md#pinning-to-the-screen) takes them. `position` counts from `edge`, the part of the monitor it is pinned to: `"top-left"`, `"top"`, `"top-right"`, `"left"`, `"right"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. If it is missing, from the middle |
+| `fullscreen`, `pinned` | each with `id`, `output`, `app_id`, `title` and `pid`. A pinned one also has `click_through`, and `position` and `size` as a [window rule](rules-placement.md#pinning-to-the-screen) takes them. `position` counts from `edge`, the part of the monitor it is pinned to: `"top-left"`, `"top"`, `"top-right"`, `"left"`, `"right"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. If it is missing, from the middle |
 | `layers` | namespaces of panels and other layer surfaces on the screen |
 | `canvas_layers` | layer surfaces on the canvas, with their namespace as `app_id`, `position` and `size` |
 | `outputs` | for each monitor `name`, `camera`, `zoom`, `size` in pixels after the scale, `active` for the one with the pointer, and `active_bookmark` |
@@ -178,7 +182,7 @@ doesn't write it.
 | `canvas_layers` | JSON list of the layer surfaces on the canvas, as in the state |
 | `outputs.<name>.camera_x`, `.camera_y`, `.zoom` | view of that monitor, rounded |
 | `outputs.<name>.fullscreen` | JSON with `id`, `app_id`, `title`, `pid` |
-| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `edge`, `position`, `size`, `pid`, as in the state |
+| `outputs.<name>.pinned` | JSON list with `id`, `app_id`, `title`, `edge`, `position`, `size`, `click_through`, `pid`, as in the state |
 
 Positions are the middle, with y up, except beside `edge`. A key without a value is left out, so
 without windows there is no line `windows=`. Always there are `x`, `y`, `zoom`, the layout, the

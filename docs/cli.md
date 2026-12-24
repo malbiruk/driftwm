@@ -61,6 +61,7 @@ driftwm msg --json focus --id 5
 | [`close`](#driftwm-msg-close) | Close the focused window, or one by part of its `app_id` or by `--id` |
 | [`opacity`](#driftwm-msg-opacity) | Get a window's opacity, or set it to `<value>`, from `0` (invisible) to `1` (solid) |
 | [`pin`](#driftwm-msg-pin) | Print whether a window is pinned to the screen, or set it with `on` or `off` |
+| [`click-through`](#driftwm-msg-click-through) | Print whether a window is click-through, or set it with `on` or `off` |
 | [`suspend`](#driftwm-msg-suspend) | Suspend the focused window, or one by part of its `app_id` or by `--id` |
 | [`relaunch`](#driftwm-msg-relaunch) | Start the app of a stand-in: the focused one, or one by part of its `app_id` or by `--id` |
 | [`relaunch-command`](#driftwm-msg-relaunch-command) | Get, set or clear the command a window starts with after it was suspended |
@@ -231,6 +232,25 @@ The same pin as `toggle-pin-to-screen`. The window stays where it is on the scre
 ```bash
 driftwm msg pin
 driftwm msg pin on --id 5
+```
+
+#### `driftwm msg click-through`
+
+```
+driftwm msg click-through [OPTIONS] [on|off]
+```
+
+Print whether a window is click-through, or set it with `on` or `off`.
+
+The same as `toggle-click-through`, for one window: the mouse, touch and pen go through it to what is behind it. `on` fails for a fullscreen window, `off` never does. Stand-ins are refused.
+
+`--json` reply: `{"Ok":{"ClickThrough":true}}`.
+
+- `--id <ID>`: The window with this id
+
+```bash
+driftwm msg click-through on
+driftwm msg click-through off --id 5
 ```
 
 #### `driftwm msg suspend`

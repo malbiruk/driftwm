@@ -58,6 +58,7 @@ mod window_frame;
 mod window_lifecycle;
 mod young_windows;
 pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
+pub(crate) use click_through::is_click_through;
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::CursorState;
 use edge_pan::EdgePanDelay;

@@ -142,6 +142,20 @@ pub enum Msg {
         #[arg(long)]
         id: Option<u64>,
     },
+    /// Print whether a window is click-through, or set it with `on` or `off`.
+    ///
+    /// The same as `toggle-click-through`, for one window: the mouse, touch and
+    /// pen go through it to what is behind it. `on` fails for a fullscreen
+    /// window, `off` never does. Stand-ins are refused.
+    ///
+    /// `--json` reply: `{"Ok":{"ClickThrough":true}}`.
+    ClickThrough {
+        #[arg(value_name = "on|off", value_parser = clap::builder::BoolishValueParser::new())]
+        value: Option<bool>,
+        /// The window with this id.
+        #[arg(long)]
+        id: Option<u64>,
+    },
     /// Suspend the focused window, or one by part of its `app_id` or by `--id`.
     ///
     /// The same as the `suspend-window` action: the app closes and a stand-in
@@ -546,6 +560,10 @@ fn to_request(msg: &Msg) -> Result<Request, String> {
             window: id.map(WindowSelector::Id),
             value: *value,
         },
+        Msg::ClickThrough { value, id } => Request::ClickThrough {
+            window: id.map(WindowSelector::Id),
+            value: *value,
+        },
         Msg::Close { app_id, id } => Request::Close(window_selector(app_id, *id)),
         Msg::Suspend { app_id, id } => Request::Suspend(window_selector(app_id, *id)),
         Msg::Relaunch { app_id, id } => Request::Relaunch(window_selector(app_id, *id)),
@@ -767,6 +785,7 @@ fn print_response(out: &mut impl Write, response: Response) -> std::io::Result<(
         Response::Size { width, height } => writeln!(out, "{width} {height}"),
         Response::Opacity(value) => writeln!(out, "{value}"),
         Response::Pin(value) => writeln!(out, "{value}"),
+        Response::ClickThrough(value) => writeln!(out, "{value}"),
         Response::RelaunchCommand(Some(info)) => writeln!(out, "{}", info.command.join(" ")),
         Response::RelaunchCommand(None) => writeln!(out),
         Response::Bookmark { x, y } => writeln!(out, "{x} {y}"),
@@ -1247,6 +1266,21 @@ mod tests {
     }
 
     #[test]
+    fn click_through_maps_value_and_id() {
+        assert_eq!(
+            to_request(&Msg::ClickThrough {
+                value: Some(false),
+                id: Some(5)
+            })
+            .unwrap(),
+            Request::ClickThrough {
+                window: Some(WindowSelector::Id(5)),
+                value: Some(false)
+            }
+        );
+    }
+
+    #[test]
     fn bookmark_maps_list_get_set_delete() {
         assert_eq!(
             to_request(&Msg::Bookmark {
@@ -1412,6 +1446,7 @@ mod tests {
             is_widget: false,
             suspended: false,
             mode: WindowMode::Normal,
+            click_through: false,
             pid: None,
         }
     }
@@ -1443,6 +1478,7 @@ mod tests {
                     edge: None,
                     position: [20, 40],
                     size: [320, 240],
+                    click_through: false,
                     pid: None,
                 },
                 OutputPinned {
@@ -1453,6 +1489,7 @@ mod tests {
                     edge: Some(PinEdge::BottomRight),
                     position: [20, 40],
                     size: [570, 320],
+                    click_through: false,
                     pid: None,
                 },
             ],

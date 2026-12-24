@@ -683,7 +683,16 @@ fn the_state_names_no_edge_for_a_pin_without_one() {
     let keys: Vec<&str> = pin.as_object().unwrap().keys().map(|k| &**k).collect();
     assert_eq!(
         keys,
-        ["app_id", "id", "output", "pid", "position", "size", "title"]
+        [
+            "app_id",
+            "click_through",
+            "id",
+            "output",
+            "pid",
+            "position",
+            "size",
+            "title"
+        ]
     );
 }
 

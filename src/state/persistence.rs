@@ -38,7 +38,9 @@ use crate::ipc::protocol::{
     CanvasLayerInfo, Event, OutputFullscreen, OutputPinned, StateInfo, WindowInfo, WindowMode,
 };
 
-use super::{CameraSeed, DriftWm, StageWindow, output_logical_size, output_state};
+use super::{
+    CameraSeed, DriftWm, StageWindow, is_click_through, output_logical_size, output_state,
+};
 
 /// The file the state is written to, in the state folder.
 pub(crate) const STATE_FILE_NAME: &str = "state";
@@ -114,6 +116,7 @@ struct PinnedInfo<'a> {
     edge: Option<PinEdge>,
     position: [i32; 2],
     size: [i32; 2],
+    click_through: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
 }
@@ -128,6 +131,7 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             edge,
             position,
             size,
+            click_through,
             pid,
         } = pinned;
         Self {
@@ -137,6 +141,7 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
             edge: *edge,
             position: *position,
             size: *size,
+            click_through: *click_through,
             pid: *pid,
         }
     }
@@ -222,6 +227,7 @@ impl DriftWm {
                     is_widget: false,
                     suspended: true,
                     mode: self.window_mode(window),
+                    click_through: false,
                     pid: None,
                 });
                 continue;
@@ -266,6 +272,7 @@ impl DriftWm {
                 is_widget: window.is_widget(),
                 suspended: false,
                 mode: self.window_mode(window),
+                click_through: window.client().is_some_and(is_click_through),
                 pid: self.client_pid(&surface),
             });
         }
@@ -370,6 +377,7 @@ impl DriftWm {
                 edge: p.edge.map(|held| held.edge),
                 position: [rx, ry],
                 size: [size.w, size.h],
+                click_through: window.client().is_some_and(is_click_through),
                 pid: self.client_pid(&surface),
             });
         }

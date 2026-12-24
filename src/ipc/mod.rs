@@ -20,7 +20,9 @@ use smithay::reexports::calloop::{
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use smithay::wayland::seat::WaylandFocus;
 
-use crate::state::{DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId};
+use crate::state::{
+    DriftWm, NavZoom, RelaunchCommand, RevealPan, StageWindow, SuspendedId, is_click_through,
+};
 use driftwm::canvas::{CanvasLoc, CanvasRect, REL_I32_BOUND};
 use driftwm::config::{CanvasSize, Config, ContextBindings, ModKey};
 use driftwm::window_ext::WindowExt;
@@ -352,6 +354,7 @@ pub(crate) fn dispatch(request: Request, state: &mut DriftWm) -> Reply {
         Request::Resize { window, to } => cmd_resize(window, to, state),
         Request::Opacity { window, value } => cmd_opacity(window, value, state),
         Request::Pin { window, value } => cmd_pin(window, value, state),
+        Request::ClickThrough { window, value } => cmd_click_through(window, value, state),
         Request::Close(sel) => cmd_close(sel, state),
         Request::Suspend(sel) => cmd_suspend(sel, state),
         Request::Relaunch(sel) => cmd_relaunch(sel, state),
@@ -381,6 +384,7 @@ fn is_mutating(request: &Request) -> bool {
         Request::Resize { window: _, to } => to.is_some(),
         Request::Opacity { window: _, value } => value.is_some(),
         Request::Pin { window: _, value } => value.is_some(),
+        Request::ClickThrough { window: _, value } => value.is_some(),
         Request::Close(_) | Request::Suspend(_) | Request::Relaunch(_) | Request::Action(_) => true,
         Request::RelaunchCommand {
             window: _,
@@ -1146,6 +1150,24 @@ fn cmd_pin(window: Option<WindowSelector>, value: Option<bool>, state: &mut Drif
         }
     }
     Ok(Response::Pin(value))
+}
+
+/// Click-through as a bool: the scriptable form of `toggle-click-through`.
+fn cmd_click_through(
+    window: Option<WindowSelector>,
+    value: Option<bool>,
+    state: &mut DriftWm,
+) -> Reply {
+    let window = match element_by_selector(state, window.as_ref())? {
+        StageWindow::Client(window) => window,
+        StageWindow::Suspended(_) => return Err("stand-ins can't be click-through".to_string()),
+    };
+    let Some(value) = value else {
+        return Ok(Response::ClickThrough(is_click_through(&window)));
+    };
+    state.touch_young_window(&window);
+    state.set_click_through(&window, value)?;
+    Ok(Response::ClickThrough(value))
 }
 
 fn cmd_close(sel: Option<WindowSelector>, state: &mut DriftWm) -> Reply {

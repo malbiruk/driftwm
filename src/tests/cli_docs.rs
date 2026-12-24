@@ -74,6 +74,13 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         "driftwm msg pin",
         &["driftwm msg pin", "driftwm msg pin on --id 5"],
     ),
+    (
+        "driftwm msg click-through",
+        &[
+            "driftwm msg click-through on",
+            "driftwm msg click-through off --id 5",
+        ],
+    ),
     ("driftwm msg suspend", &["driftwm msg suspend firefox"]),
     ("driftwm msg relaunch", &["driftwm msg relaunch firefox"]),
     (

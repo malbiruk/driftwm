@@ -32,13 +32,13 @@ num_lock=on
 saved_x=788
 saved_y=-417
 saved_zoom=1.234
-windows=[{"id":0,"app_id":"term","title":"say \"hi\"","position":[0,0],"size":[408,308],"is_focused":false,"is_widget":false,"suspended":false,"mode":"Normal","pid":PID},{"id":1,"app_id":"filled","title":"Filled","position":[0,-349],"size":[1904,366],"is_focused":false,"is_widget":false,"suspended":false,"mode":"Fill","pid":PID}]
+windows=[{"id":0,"app_id":"term","title":"say \"hi\"","position":[0,0],"size":[408,308],"is_focused":false,"is_widget":false,"suspended":false,"mode":"Normal","click_through":false,"pid":PID},{"id":1,"app_id":"filled","title":"Filled","position":[0,-349],"size":[1904,366],"is_focused":false,"is_widget":false,"suspended":false,"mode":"Fill","click_through":false,"pid":PID}]
 layers=panel
 canvas_layers=[{"app_id":"widget","position":[300,-200],"size":[200,150]}]
 outputs.HEADLESS-1.camera_x=19.6
 outputs.HEADLESS-1.camera_y=-1494.5
 outputs.HEADLESS-1.zoom=0.765
-outputs.HEADLESS-1.pinned=[{"id":2,"app_id":"pinned","title":"Pinned","position":[-420,0],"size":[408,308],"pid":PID}]
+outputs.HEADLESS-1.pinned=[{"id":2,"app_id":"pinned","title":"Pinned","position":[-420,0],"size":[408,308],"click_through":false,"pid":PID}]
 outputs.HEADLESS-2.camera_x=0.0
 outputs.HEADLESS-2.camera_y=-0.0
 outputs.HEADLESS-2.zoom=1.000
@@ -77,6 +77,7 @@ const STATE_REPLY: &str = r#"{
           "is_widget": false,
           "suspended": false,
           "mode": "Normal",
+          "click_through": false,
           "pid": PID
         },
         {
@@ -95,6 +96,7 @@ const STATE_REPLY: &str = r#"{
           "is_widget": false,
           "suspended": false,
           "mode": "Fill",
+          "click_through": false,
           "pid": PID
         }
       ],
@@ -121,6 +123,7 @@ const STATE_REPLY: &str = r#"{
             408,
             308
           ],
+          "click_through": false,
           "pid": PID
         }
       ],

@@ -153,6 +153,26 @@ A [window rule](rules-placement.md#pinning-to-the-screen) pins an app every time
 an edge or a corner of the monitor. `Mod+T` pins such a window to the same edge or corner again, with
 the gap it has at that moment.
 
+## Letting clicks through
+
+The action [`toggle-click-through`](actions.md#windows) lets the mouse, touch and pen through the
+focused window to what is behind it, for a video or notes on top of other work. It has no key by
+default:
+
+```toml
+[keybindings]
+"mod+c" = "toggle-click-through"
+```
+
+- The window keeps the keyboard until a click goes to another window. That click raises the window
+  behind, so [pin](#pinning-to-the-screen) the window first: pins stay on top.
+- All of the window lets clicks through, also its title bar and edges.
+- To turn it off, press the same key with the pointer over the window. That also focuses it. From a
+  script, `driftwm msg click-through off --id 5` does it, with the `id` from `driftwm msg state`.
+- A fullscreen window takes clicks. A window on the canvas also does while the view is zoomed out so
+  far that the mouse [acts on whole windows](navigation.md#viewing-all-windows).
+- It ends when the window closes or is suspended.
+
 ## Closing
 
 `Mod+Q` closes the focused window. `Mod+Shift+Q` [suspends](suspend.md) it: the app closes,
