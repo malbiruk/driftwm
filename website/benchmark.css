@@ -26,9 +26,15 @@ html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
 summary { width: max-content; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
 summary:hover { color: var(--accent); }
 
-.plot h3 { margin: 20px 0 4px; }
 .report small { font-size: 14px; font-weight: 400; color: var(--muted); }
+.plot { --room: 52px; }
 .memory { --name: 160px; --steps: 3; }
+.track {
+  background: linear-gradient(to right, var(--line) 1px, transparent 1px) 0 0 / calc(100% / var(--steps, 4)) 100%;
+  box-shadow: 1px 0 var(--line);
+}
+/* Over the line it may stand on. */
+.track b { margin-left: 6px; padding: 0 2px; background: var(--win); }
 .axis { display: flex; justify-content: space-between; margin: 6px var(--room) 0 var(--name); font-size: 14px; color: var(--muted); }
 /* No width, so the middle of each number is under its line. */
 .axis span { display: flex; justify-content: center; width: 0; white-space: nowrap; }

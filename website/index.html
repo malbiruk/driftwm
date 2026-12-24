@@ -378,7 +378,7 @@ $ driftwm msg action home-toggle</code></pre></div>
   </section>
 </div>
 
-<div class="cluster stack" style="--cols:1fr 608px">
+<div class="cluster stack" style="--cols:608px 1fr">
   <section class="win" id="why" tabindex="-1" aria-labelledby="why-h">
     <div class="bar" id="leaves-out"><h2 id="why-h">Why driftwm</h2></div>
     <div class="body">
@@ -391,8 +391,26 @@ $ driftwm msg action home-toggle</code></pre></div>
   <section class="win" id="benchmark" tabindex="-1" aria-labelledby="benchmark-h">
     <div class="bar"><h2 id="benchmark-h">Power and memory</h2></div>
     <div class="body">
-      <p>On our test laptop, driftwm uses as much power as sway and niri: 4.9 W with nothing open, 7.0 W with a fullscreen video.</p>
-      <p>It takes 63 MiB of memory, plus 39 MiB for X11 apps. That part can be turned off.</p>
+      <p>On our test laptop, driftwm uses as much power as sway and niri, at rest and with a fullscreen video.</p>
+      <div class="plot">
+        <h3 id="power-bars">Watts with a fullscreen video</h3>
+        <ul aria-labelledby="power-bars" style="--max: 8">
+          <li class="own"><span>driftwm</span><span class="track"><i style="--v: 6.99"></i><b>7.0</b></span></li>
+          <li><span>sway</span><span class="track"><i style="--v: 6.97"></i><b>7.0</b></span></li>
+          <li><span>niri</span><span class="track"><i style="--v: 7.01"></i><b>7.0</b></span></li>
+          <li><span>Hyprland</span><span class="track"><i style="--v: 7.23"></i><b>7.2</b></span></li>
+          <li><span>GNOME</span><span class="track"><i style="--v: 6.97"></i><b>7.0</b></span></li>
+        </ul>
+        <h3 id="memory-bars">MiB of memory with nothing open</h3>
+        <ul aria-labelledby="memory-bars" style="--max: 300">
+          <li class="own"><span>driftwm</span><span class="track"><i style="--v: 62.7"></i><i class="x11" style="--v: 38.9"></i><b>102</b></span></li>
+          <li><span>sway</span><span class="track"><i style="--v: 52.7"></i><b>53</b></span></li>
+          <li><span>niri</span><span class="track"><i style="--v: 73.6"></i><b>74</b></span></li>
+          <li><span>Hyprland</span><span class="track"><i style="--v: 125.7"></i><i class="x11" style="--v: 41.8"></i><b>168</b></span></li>
+          <li><span>GNOME</span><span class="track"><i style="--v: 271.0"></i><b>271</b></span></li>
+        </ul>
+      </div>
+      <p>The second part is for X11 apps. You can turn it off, then driftwm takes 63 MiB.</p>
       <p class="more"><a href="benchmark.html">How we measured</a></p>
     </div>
     <button class="close canvas-only" type="button" aria-label="Close Power and memory and keep its place"></button>

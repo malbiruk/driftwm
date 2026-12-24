@@ -219,8 +219,7 @@ html:not(.canvas) .cluster > * { margin: 0; }
   .cluster { grid-template-columns: var(--cols); }
   /* The second row is the flexible one, so two windows keep their 12 px gap beside a taller one. */
   .stack { grid-template-rows: auto 1fr; }
-  #keys, #rules { grid-area: 1 / 2 / span 2; }
-  #why { grid-area: 1 / 1 / span 2; }
+  #keys, #rules, #benchmark { grid-area: 1 / 2 / span 2; }
 }
 /* About's column is 608 px, which leaves too little beside it below 1120 px. */
 @media (max-width: 1119px) { #why, #benchmark, #about { grid-area: auto / 1 / auto / -1; } }
@@ -354,22 +353,17 @@ html.js .panel:not(.shown), html.js .panel h3 { display: none; }
 
 /* Bar charts. --max is the end of the axis, --v the length of a bar or of one part of it. The number after a bar may
    stand in the room at the right of the axis. */
-.plot { --name: 84px; --room: 52px; margin: 0 0 14px; font-size: 15px; line-height: 1.2; }
+.plot { --name: 84px; --room: 24px; margin: 0 0 14px; font-size: 15px; line-height: 1.2; }
 .plot ul { margin: 0; padding: 0; list-style: none; }
 .plot li { display: grid; grid-template-columns: var(--name) 1fr; align-items: center; min-height: 22px; padding-right: var(--room); }
 .plot .own { font-weight: 700; }
-.track {
-  display: flex;
-  align-items: center;
-  align-self: stretch;
-  background: linear-gradient(to right, var(--line) 1px, transparent 1px) 0 0 / calc(100% / var(--steps, 4)) 100%;
-  box-shadow: 1px 0 var(--line);
-}
+.plot h3 { margin: 18px 0 4px; }
+.plot h3:first-child { margin-top: 0; }
+.track { display: flex; align-items: center; align-self: stretch; }
 .plot i { flex: none; width: calc(var(--v) / var(--max) * 100%); height: 12px; background: var(--other-1) padding-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .track i + i { min-width: 4px; border-left: 2px solid transparent; }
 .track i:nth-last-child(2) { border-radius: 0 4px 4px 0; }
-/* Over the line it may stand on. */
-.track b { margin-left: 6px; padding: 0 2px; font-weight: inherit; background: var(--win); }
+.track b { margin-left: 8px; font-weight: inherit; }
 .plot .x11 { background-color: var(--other-2); }
 .plot .helpers { background-color: var(--other-3); }
 .plot .own i { background-color: var(--own-1); }
