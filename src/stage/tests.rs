@@ -625,6 +625,7 @@ mod harness {
     use crate::canvas::CanvasLoc;
     use crate::layout::auto_placement::{Rect, place_auto};
     use crate::layout::cluster::{self, ResizeClassification, Side};
+    use crate::layout::free_place::nearest_free_place;
     use crate::layout::snap::SnapRect;
     use crate::stage::mock::{SentConfigure, TestWindow};
     use crate::stage::{FillSaved, PinnedSite, Stage, StageElement};
@@ -1155,16 +1156,13 @@ mod harness {
         /// windows included) and snap-adjacent to the anchor's cluster.
         /// Deliberately wider than production's `place_adjacent_to`, which
         /// drops ineligible windows from the obstacle list entirely — kept
-        /// here to exercise that half of the interface. Falls back to
-        /// `(vx, vy)` when there's no eligible anchor or no fit.
+        /// here to exercise that half of the interface. `None` when there's no
+        /// eligible anchor or no fit.
         #[allow(clippy::mutable_key_type)]
-        fn auto_place(&self, new_w: i32, new_h: i32, vx: i32, vy: i32) -> CanvasLoc {
-            let view = self.base + Point::from((vx, vy));
-            let Some(anchor) = self.stage.focus_history().first().cloned() else {
-                return view;
-            };
+        fn beside_the_focused(&self, new_w: i32, new_h: i32, view: CanvasLoc) -> Option<CanvasLoc> {
+            let anchor = self.stage.focus_history().first().cloned()?;
             if !self.stage.contains(&anchor) {
-                return view;
+                return None;
             }
 
             let mut rects: Vec<Rect> = Vec::new();
@@ -1203,21 +1201,15 @@ mod harness {
                     ));
                 }
             }
-            let Some(focused_idx) = focused_idx else {
-                return view;
-            };
-
-            let Some((px, py)) = place_auto(
+            let (px, py) = place_auto(
                 &rects,
-                focused_idx,
+                focused_idx?,
                 &eligible,
                 new_w as f64,
                 new_h as f64,
                 (view.x(), view.y()),
                 GAP,
-            ) else {
-                return view;
-            };
+            )?;
 
             let placed = SnapRect {
                 x_low: px,
@@ -1246,7 +1238,35 @@ mod harness {
                 "auto-placed window not adjacent to the anchor's cluster"
             );
 
-            CanvasLoc::rounded(Point::from((px, py)))
+            Some(CanvasLoc::rounded(Point::from((px, py))))
+        }
+
+        /// The real `nearest_free_place` at `view`, a gap from every window.
+        fn free_place(&self, new_w: i32, new_h: i32, view: CanvasLoc) -> CanvasLoc {
+            let rect = |pos: CanvasLoc, w: i32, h: i32| SnapRect {
+                x_low: pos.x(),
+                x_high: pos.x() + w as f64,
+                y_low: pos.y(),
+                y_high: pos.y() + h as f64,
+            };
+            let rects: Vec<SnapRect> = self
+                .stage
+                .windows()
+                .filter_map(|win| {
+                    let size = StageElement::size(win);
+                    Some(rect(self.stage.position_of(win)?, size.w, size.h))
+                })
+                .collect();
+            let size = (new_w as f64, new_h as f64);
+            let place = nearest_free_place(&rects, size, (view.x(), view.y()), GAP, None)
+                .expect("a canvas without a border always has a free place");
+            let pos = CanvasLoc::rounded(Point::from(place));
+            let with_gap = rect(pos, new_w, new_h).inset(-GAP);
+            assert!(
+                !rects.iter().any(|r| r.overlaps(&with_gap)),
+                "a window in a free place stands closer to another than the gap"
+            );
+            pos
         }
 
         // TestWindow hashes by Rc pointer identity (stable under interior
@@ -1269,11 +1289,15 @@ mod harness {
                 }
                 Op::MapNewAutoPlaced { w, h, vx, vy } => {
                     // new_toplevel with placement = "auto": place adjacent to
-                    // the focused window's cluster via the real place_auto.
+                    // the focused window's cluster via the real place_auto, or
+                    // in the free place nearest to the view.
                     let win = TestWindow::new(self.next_label);
                     self.next_label += 1;
                     win.set_size(Size::from((*w, *h)));
-                    let pos = self.auto_place(*w, *h, *vx, *vy);
+                    let view = self.base + Point::from((*vx, *vy));
+                    let pos = self
+                        .beside_the_focused(*w, *h, view)
+                        .unwrap_or_else(|| self.free_place(*w, *h, view));
                     self.stage.map(win.clone(), pos);
                     self.stage.raise(&win);
                     self.stage.enforce_stacking();
