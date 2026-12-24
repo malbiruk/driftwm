@@ -231,7 +231,10 @@ fn a_click_on_any_part_of_it_reaches_the_window_behind() {
             );
             let overlay = s.overlay.id;
             grow_popup(&mut s.f, overlay, &menu, (200, 100));
-            let case = format!("{part}, pinned: {pinned}, over a widget: {}", extra != "");
+            let case = format!(
+                "{part}, pinned: {pinned}, over a widget: {}",
+                !extra.is_empty()
+            );
             assert_ne!(
                 s.pointer_lands_on(at),
                 Some("behind"),
