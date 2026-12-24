@@ -1195,6 +1195,23 @@ fn a_monitor_first_seen_this_session_is_saved_after_its_unplug() {
     assert_eq!(saved_view(&path, "HEADLESS-2"), Some(VIEW_B));
 }
 
+/// Starts a flight of `output` and returns the view it lands on.
+fn take_off(f: &mut Fixture, output: &smithay::output::Output) -> SessionOutput {
+    // Holding canvas (1000, 2000) at screen (960, 540) at zoom 0.25 puts the
+    // camera at (1000 - 960 / 0.25, 2000 - 540 / 0.25).
+    let landing = SessionOutput {
+        camera: [-2840.0, -160.0],
+        zoom: 0.25,
+    };
+    f.state().set_camera_anchor(
+        output,
+        Point::from((1000.0, 2000.0)),
+        Point::from((960.0, 540.0)),
+        landing.zoom,
+    );
+    landing
+}
+
 #[test]
 fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
     let tmp = TempDir::new();
@@ -1203,18 +1220,7 @@ fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
     f.add_output(1, (1920, 1080));
     let out2 = f.add_output(2, (1920, 1080));
     park(&out2, VIEW_A);
-    // Holding canvas (1000, 2000) at screen (960, 540) at zoom 0.25 puts the
-    // camera at (1000 - 960 / 0.25, 2000 - 540 / 0.25).
-    let landing = SessionOutput {
-        camera: [-2840.0, -160.0],
-        zoom: 0.25,
-    };
-    f.state().set_camera_anchor(
-        &out2,
-        Point::from((1000.0, 2000.0)),
-        Point::from((960.0, 540.0)),
-        landing.zoom,
-    );
+    let landing = take_off(&mut f, &out2);
     f.state().tick_viewports(TICK);
     let now = view_of(&out2);
     assert!(
@@ -1226,6 +1232,52 @@ fn a_monitor_unplugged_mid_flight_is_saved_at_its_landing() {
     f.state().session_store_write_now();
 
     assert_eq!(saved_view(&path, "HEADLESS-2"), Some(landing));
+}
+
+#[test]
+fn quit_in_the_middle_of_a_flight_saves_its_landing() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_A);
+    f.pump(1);
+    f.state().session_store_write_now();
+    let landing = take_off(&mut f, &out);
+    f.state().tick_viewports(TICK);
+    let now = view_of(&out);
+    assert!(
+        now != VIEW_A && now != landing,
+        "precondition: the flight is under way, at {now:?}"
+    );
+
+    f.state().execute_action(&driftwm::config::Action::Quit);
+
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(landing));
+}
+
+#[test]
+fn a_flight_asks_for_a_write_when_it_starts_and_not_again() {
+    let tmp = TempDir::new();
+    let path = tmp.path().join("session.json");
+    let mut f = camera_restoring(&path);
+    let out = f.add_output(1, (1920, 1080));
+    park(&out, VIEW_A);
+    f.pump(1);
+    f.state().session_store_write_now();
+
+    let landing = take_off(&mut f, &out);
+    f.pump(1);
+    assert!(f.state().session_store_dirty(), "at the start");
+    f.state().session_store_write_now();
+    assert_eq!(saved_view(&path, "HEADLESS-1"), Some(landing));
+
+    for _ in 0..super::MAX_TICKS {
+        f.state().tick_viewports(TICK);
+        f.pump(1);
+        assert!(!f.state().session_store_dirty(), "at {:?}", view_of(&out));
+    }
+    assert_eq!(view_of(&out), landing, "it landed");
 }
 
 #[test]
@@ -2410,7 +2462,6 @@ fn a_teardown_that_kills_clients_leaves_the_saved_session_intact() {
     f.state().session_store_write_now();
     let before = session::read(&path);
     assert_eq!(before.entries.len(), 3, "precondition: all three are saved");
-    let camera = crate::state::output_state(&output).camera;
 
     // Two of the three clients die while the compositor keeps running, as a
     // logout's SIGTERM makes them.
@@ -2434,8 +2485,7 @@ fn a_teardown_that_kills_clients_leaves_the_saved_session_intact() {
          cleared this and dropped the two killed windows"
     );
     assert_eq!(
-        after.outputs["HEADLESS-1"].camera,
-        [camera.x, camera.y],
+        after.outputs, before.outputs,
         "the rest of the envelope is untouched too"
     );
     assert_eq!(after.bookmarks["desk"], [12.0, -34.0]);
@@ -3252,7 +3302,6 @@ fn a_pin_is_saved_in_the_same_place_while_another_window_is_fullscreen() {
     let out = f.add_output(1, (1920, 1080));
     inject_cache(&mut f, &cache, &["alpha", "beta"]);
     f.state().session_store.path = Some(path.clone());
-    park(&out, VIEW_B);
     let a = f.add_client();
     map_at(&mut f, a, "alpha", (400, 300), (3000, 1000));
     let b = f.add_client();
@@ -3260,6 +3309,8 @@ fn a_pin_is_saved_in_the_same_place_while_another_window_is_fullscreen() {
     let alpha = window_by_app_id(&mut f, "alpha").unwrap();
     f.state()
         .raise_and_focus(&alpha, SERIAL_COUNTER.next_serial());
+    // After the maps, which start a flight.
+    park(&out, VIEW_B);
     f.state()
         .execute_action(&driftwm::config::Action::TogglePinToScreen);
     f.state().session_store_write_now();

@@ -519,9 +519,9 @@ impl DriftWm {
             .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
-    /// Arm the debounced write when an output's [`saved_view`] has moved since
-    /// the motion that last armed it, on the longer [`CAMERA_WRITE_DEBOUNCE`].
-    /// Driven once per event-loop iteration.
+    /// Arm the debounced write when an output's [`Self::saved_view`] has moved
+    /// since the motion that last armed it, on the longer
+    /// [`CAMERA_WRITE_DEBOUNCE`]. Driven once per event-loop iteration.
     ///
     /// Pan and zoom are the one piece of durable session state nothing else
     /// marks dirty — no `session_store_mark_dirty` site is viewport-driven —
@@ -539,7 +539,7 @@ impl DriftWm {
             .space
             .outputs()
             .map(|output| {
-                let (camera, zoom) = saved_view(output);
+                let (camera, zoom) = self.saved_view(output);
                 (output.name(), camera, zoom)
             })
             .collect();
@@ -906,7 +906,7 @@ impl DriftWm {
     /// The canvas rect a live window restores to. Fullscreen and pinned windows
     /// live in screen space, so use the geometry the stand-in would land at: the
     /// pre-fullscreen saved rect, or where the pin shows at its output's
-    /// [`saved_view`].
+    /// [`Self::saved_view`].
     fn live_window_rect(&self, window: &Window) -> (CanvasLoc, Size<i32, Logical>) {
         if let Some(output) = window
             .wl_surface()
@@ -918,7 +918,7 @@ impl DriftWm {
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(output) = self.output_by_name(&site.output)
         {
-            let (camera, zoom) = saved_view(&output);
+            let (camera, zoom) = self.saved_view(&output);
             let canvas = CanvasLoc::rounded(
                 screen_to_canvas(ScreenPos(site.screen_pos.to_f64()), camera, zoom).0,
             );
@@ -928,7 +928,18 @@ impl DriftWm {
         (loc, window.geometry().size)
     }
 
-    /// The [`saved_view`] of every mapped output, plus the durable entry of
+    /// The view `output` is saved at: where a flight under way lands, and under a
+    /// fullscreen the one from before it, which its exit returns to and around
+    /// which the windows are saved at their windowed rects.
+    fn saved_view(&self, output: &Output) -> (Point<f64, Logical>, f64) {
+        let before_fullscreen = output_state(output)
+            .fullscreen_return
+            .as_ref()
+            .map(|ret| (ret.camera, ret.zoom));
+        before_fullscreen.unwrap_or_else(|| self.landing_view_on(output))
+    }
+
+    /// The [`Self::saved_view`] of every mapped output, plus the durable entry of
     /// every output not mapped now: the view held for its reconnect (see
     /// `DriftWm::unplugged_cameras`), or the one the file held at startup for
     /// an output not seen since. The runtime state file drops an unmapped
@@ -936,7 +947,7 @@ impl DriftWm {
     fn per_output_cameras(&self) -> BTreeMap<String, SessionOutput> {
         let mut outputs = BTreeMap::new();
         for output in self.space.outputs() {
-            let (camera, zoom) = saved_view(output);
+            let (camera, zoom) = self.saved_view(output);
             outputs.insert(
                 output.name(),
                 SessionOutput {
@@ -953,16 +964,6 @@ impl DriftWm {
         }
         outputs
     }
-}
-
-/// The view `output` is saved at: under a fullscreen, the one from before it,
-/// which its exit returns to and around which the windows are saved at their
-/// windowed rects.
-fn saved_view(output: &Output) -> (Point<f64, Logical>, f64) {
-    let os = output_state(output);
-    os.fullscreen_return
-        .as_ref()
-        .map_or((os.camera, os.zoom), |ret| (ret.camera, ret.zoom))
 }
 
 /// A durable entry for a suspended window at canvas position `loc`, recorded as
