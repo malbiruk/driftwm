@@ -1411,7 +1411,8 @@ impl OutputManagementHandler for DriftWm {
             );
 
             self.output_geometry_changed(&output);
-            if was_disabled {
+            // One that the client puts somewhere moves no other.
+            if was_disabled && s.new_position.is_none() {
                 turned_on.push(output);
             }
         }

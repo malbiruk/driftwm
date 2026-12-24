@@ -961,7 +961,8 @@ fn a_request_is_applied_as_a_whole_before_automatic_outputs_make_room() {
         ([None, None], [1920, 0]),
         ([Some((1920, 0)), None], [1920, 0]),
         ([Some((500, 0)), None], [500, 0]),
-        ([None, Some((500, 0))], [2420, 500]),
+        // At a place of its own it can cover another, as one that is on can.
+        ([None, Some((500, 0))], [0, 500]),
     ];
     let seen = cases.map(|(asked, _)| {
         let mut f = a_row_with_a_fixed_output_off(1, (3840, 2160));
