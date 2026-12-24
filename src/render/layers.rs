@@ -13,6 +13,7 @@ use super::elements::{OutputRenderElements, painted_rect};
 use super::renderer::DriftRenderer;
 use super::shaders::ring_inner_rect;
 use super::uncaptured::{ClientElements, client_elements, hide_run};
+use crate::state::Hidden;
 
 /// Push compositor chrome (corner clip on surface, border, shadow) for one
 /// layer surface, plus any popup elements anchored to it. Returns the number
@@ -118,7 +119,7 @@ fn collect_layer_popup_elements<R: DriftRenderer>(
     parent_loc: Point<i32, Physical>,
     scale: Scale<f64>,
     opacity: f32,
-    hidden: bool,
+    hidden: Hidden,
 ) -> ClientElements<R> {
     let mut popups = ClientElements::none();
     for (popup, popup_offset) in PopupManager::popups_for_surface(parent) {
@@ -196,7 +197,7 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
         let applied = state.canvas_layer_applied_rule(idx);
         let opacity = applied.opacity.unwrap_or(1.0);
 
-        let hidden = applied.hidden_from_captures();
+        let hidden = Hidden::layer(&applied);
 
         let wl_surface = state.canvas_layers[idx].surface.wl_surface().clone();
         let surface_elements = client_elements(
@@ -234,7 +235,7 @@ pub(super) fn build_canvas_layer_elements<R: DriftRenderer>(
             |target, elems| super::push_plain_elements(target, elems, zoom, None),
         );
         super::nudge_run(&mut elements[start..], nudge);
-        if hidden {
+        if hidden.yes() {
             let mut frame = ring_inner_rect(inner_logical, scale, zoom);
             frame.loc += nudge;
             hide_run(
@@ -290,7 +291,7 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
         // Split surface tree from popups so corner-clip and border only wrap
         // the bar itself — popups (tray menus, dropdowns, tooltips) can sit
         // outside the bar's geometry and must not be cropped to it.
-        let hidden = applied.hidden_from_captures();
+        let hidden = Hidden::layer(&applied);
         let wl_surface = surface.wl_surface();
         let surface_elements = client_elements(
             renderer,
@@ -327,7 +328,7 @@ pub(super) fn build_layer_elements<R: DriftRenderer>(
             1.0,
             |target, elems| target.extend(elems.map(OutputRenderElements::Layer)),
         );
-        if hidden {
+        if hidden.yes() {
             hide_run(
                 &mut elements,
                 elem_start,

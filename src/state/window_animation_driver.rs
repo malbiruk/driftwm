@@ -1001,6 +1001,7 @@ impl DriftWm {
         // membership this freeze is riding could answer differently.
         let geometry = window.geometry();
         let chrome = self.baked_chrome_policy(surface, self.chrome_fullscreen(&window));
+        let hidden = self.window_hidden(surface).window;
         let Some(mut backend) = self.backend.take() else {
             return;
         };
@@ -1011,6 +1012,7 @@ impl DriftWm {
                     surface,
                     geometry,
                     &self.held_buffers,
+                    hidden,
                     Instant::now(),
                 )
             })
@@ -1239,6 +1241,7 @@ impl DriftWm {
         if self.root_hidden_by_deferred_adopt(surface) {
             return;
         }
+        let hidden = self.window_hidden(surface).window;
         // Backend-gated (the headless fixture never accumulates render transients).
         let Some(mut backend) = self.backend.take() else {
             return;
@@ -1252,6 +1255,7 @@ impl DriftWm {
                         surface,
                         window.geometry(),
                         &self.held_buffers,
+                        hidden,
                         Instant::now(),
                     )
                 })
@@ -1527,6 +1531,7 @@ impl DriftWm {
         let Some(geometry) = self.window_for_surface(surface).map(|w| w.geometry()) else {
             return;
         };
+        let hidden = self.window_hidden(surface).window;
         let Some(mut backend) = self.backend.take() else {
             return;
         };
@@ -1537,6 +1542,7 @@ impl DriftWm {
                     surface,
                     geometry,
                     &self.held_buffers,
+                    hidden,
                     Instant::now(),
                 )
             })

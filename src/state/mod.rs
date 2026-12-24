@@ -12,6 +12,7 @@
 mod activation;
 mod adoption;
 mod canvas_box;
+mod capture_rule;
 mod click_through;
 mod cluster_snapshot;
 mod cursor;
@@ -58,6 +59,7 @@ mod window_frame;
 mod window_lifecycle;
 mod young_windows;
 pub use adoption::{AdoptOrigin, DeferredAdopt, RevealCause};
+pub(crate) use capture_rule::{Hidden, HiddenWindow};
 pub(crate) use click_through::is_click_through;
 pub use cluster_snapshot::{ClusterMember, ClusterResizeSnapshot};
 pub use cursor::CursorState;
@@ -665,9 +667,7 @@ pub struct PendingRecenter {
 pub struct DndIcon {
     pub surface: WlSurface,
     pub offset: Point<i32, Logical>,
-    /// A rule hides the window or panel the drag started in from captures, so
-    /// the icon as well.
-    pub hidden: bool,
+    pub hidden: Hidden,
     /// Seat slot of the finger a touch drag's icon follows; `None` for a
     /// pointer drag, whose icon follows the pointer.
     pub touch_slot: Option<smithay::backend::input::TouchSlot>,
@@ -1173,6 +1173,9 @@ pub struct DriftWm {
     /// rule it was mapped under, so a reload never lowers it. Bounds the
     /// lookup-free first test of the resize-band hit test.
     pub widest_border: i32,
+    /// Some config loaded had a rule with `capture = false`, kept over a reload
+    /// as [`Self::widest_border`] is. Without one, no frame asks what is hidden.
+    pub captures_hide: bool,
 
     /// Toplevels from `new_toplevel` until the commit that places them, with
     /// what each gathers meanwhile.

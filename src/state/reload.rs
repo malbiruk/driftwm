@@ -314,6 +314,7 @@ impl DriftWm {
         let cursor_pan_changed = new_config.edge_pan_cursor != self.config.edge_pan_cursor;
 
         self.widest_border = self.widest_border.max(new_config.widest_border());
+        self.captures_hide |= new_config.captures_hide();
         self.config = new_config;
 
         if cursor_pan_changed {

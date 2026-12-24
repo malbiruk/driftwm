@@ -2,8 +2,8 @@
 //! of every picture that leaves the compositor, with a black box in its place.
 //!
 //! The mark travels with the element, and both ends are closed. A client's
-//! surfaces become elements only through [`client_elements`], which asks
-//! whether the client is hidden, and a picture is rendered only from
+//! surfaces become elements only through [`client_elements`], which takes the
+//! rules' answer as a [`Hidden`], and a picture is rendered only from
 //! [`CaptureElements`], which leaves out what is marked.
 
 use smithay::backend::renderer::Color32F;
@@ -20,6 +20,7 @@ use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Transform};
 
 use super::elements::OutputRenderElements;
 use super::renderer::DriftRenderer;
+use crate::state::Hidden;
 
 /// Sets the box's id apart from the id of what it stands for.
 const BOX_NAMESPACE: usize = usize::MAX;
@@ -122,47 +123,57 @@ where
     }
 }
 
-/// The elements of a client's surfaces. They come out only as
-/// [`OutputRenderElements`], marked when the client is hidden from captures.
-pub(super) struct ClientElements<R: DriftRenderer> {
-    elements: Vec<WaylandSurfaceRenderElement<R>>,
+/// The elements of clients' surfaces. They come out only as
+/// [`OutputRenderElements`], marked where they are hidden from captures.
+pub(super) struct ClientElements<R: DriftRenderer>(Vec<ClientElement<R>>);
+
+struct ClientElement<R: DriftRenderer> {
+    element: WaylandSurfaceRenderElement<R>,
     hidden: bool,
+}
+
+/// What smithay collects the elements through, hidden until
+/// [`client_elements`] says otherwise.
+impl<R: DriftRenderer> From<WaylandSurfaceRenderElement<R>> for ClientElement<R> {
+    fn from(element: WaylandSurfaceRenderElement<R>) -> Self {
+        Self {
+            element,
+            hidden: true,
+        }
+    }
 }
 
 impl<R: DriftRenderer> ClientElements<R> {
     pub(super) fn none() -> Self {
-        Self {
-            elements: Vec::new(),
-            hidden: false,
-        }
+        Self(Vec::new())
     }
 
     pub(super) fn len(&self) -> usize {
-        self.elements.len()
+        self.0.len()
     }
 
     pub(super) fn append(&mut self, more: Self) {
-        self.elements.extend(more.elements);
-        self.hidden |= more.hidden;
+        self.0.extend(more.0);
     }
 
     pub(super) fn map(
         self,
         mut draw: impl FnMut(WaylandSurfaceRenderElement<R>) -> OutputRenderElements<R>,
     ) -> impl Iterator<Item = OutputRenderElements<R>> {
-        self.elements.into_iter().map(move |element| {
-            let element = draw(element);
-            if self.hidden {
-                Uncaptured::wrap(element)
-            } else {
-                element
-            }
-        })
+        self.0
+            .into_iter()
+            .map(move |ClientElement { element, hidden }| {
+                let element = draw(element);
+                if hidden {
+                    Uncaptured::wrap(element)
+                } else {
+                    element
+                }
+            })
     }
 }
 
-/// The elements of `surface` and its subsurfaces. `hidden` says whether a rule
-/// keeps its client out of captures.
+/// The elements of `surface` and its subsurfaces.
 #[allow(clippy::disallowed_methods)] // the one place that may: it marks what is hidden
 pub(super) fn client_elements<R: DriftRenderer>(
     renderer: &mut R,
@@ -171,14 +182,14 @@ pub(super) fn client_elements<R: DriftRenderer>(
     scale: Scale<f64>,
     alpha: f32,
     kind: Kind,
-    hidden: bool,
+    hidden: Hidden,
 ) -> ClientElements<R> {
-    ClientElements {
-        elements: render_elements_from_surface_tree(
-            renderer, surface, location, scale, alpha, kind,
-        ),
-        hidden,
+    let mut elements: Vec<ClientElement<R>> =
+        render_elements_from_surface_tree(renderer, surface, location, scale, alpha, kind);
+    for element in &mut elements {
+        element.hidden = hidden.yes();
     }
+    ClientElements(elements)
 }
 
 /// The black box captures show over `rect`, in place of what `id` names. Its

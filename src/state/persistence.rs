@@ -155,17 +155,8 @@ impl<'a> From<&'a OutputPinned> for PinnedInfo<'a> {
     }
 }
 
-/// What a window's `capture` says in the state: only `false`, or nothing.
-fn rule_capture(
-    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-) -> Option<bool> {
-    driftwm::config::applied_rule(surface)?
-        .hidden_from_captures()
-        .then_some(false)
-}
-
 /// `(app_id, title)` for a toplevel surface; empty strings when unavailable.
-fn window_app_id_title(
+pub(super) fn window_app_id_title(
     surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
 ) -> (String, String) {
     smithay::wayland::compositor::with_states(surface, |states| {
@@ -291,7 +282,7 @@ impl DriftWm {
                 suspended: false,
                 mode: self.window_mode(window),
                 click_through: window.client().is_some_and(is_click_through),
-                capture: rule_capture(&surface),
+                capture: self.window_capture(&surface),
                 pid: self.client_pid(&surface),
             });
         }
@@ -301,6 +292,14 @@ impl DriftWm {
             windows.insert(0, w);
         }
         windows
+    }
+
+    /// What a window's `capture` says in the state: only `false`, or nothing.
+    fn window_capture(
+        &self,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> Option<bool> {
+        self.window_hidden(surface).window.yes().then_some(false)
     }
 
     /// Layer-shell inventory, shared by the IPC `state` reply and the state
@@ -374,7 +373,7 @@ impl DriftWm {
                     output: output.clone(),
                     app_id,
                     title,
-                    capture: rule_capture(&surface),
+                    capture: self.window_capture(&surface),
                     pid: self.client_pid(&surface),
                 });
             }
@@ -408,7 +407,7 @@ impl DriftWm {
                 position: [rx, ry],
                 size: [size.w, size.h],
                 click_through: window.client().is_some_and(is_click_through),
-                capture: rule_capture(&surface),
+                capture: self.window_capture(&surface),
                 pid: self.client_pid(&surface),
             });
         }

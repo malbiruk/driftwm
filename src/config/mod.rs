@@ -1604,6 +1604,15 @@ impl Config {
             .fold(self.decorations.border_width, i32::max)
     }
 
+    /// Whether some rule has `capture = false`.
+    pub fn captures_hide(&self) -> bool {
+        self.window_rules
+            .iter()
+            .map(|rule| rule.capture)
+            .chain(self.layer_rules.iter().map(|rule| rule.applied.capture))
+            .any(|capture| capture == Some(false))
+    }
+
     /// Merge all layer rules that match `namespace`, in config order: the look
     /// and the order of a surface on the screen.
     pub fn resolve_layer_rules(&self, namespace: &str) -> AppliedLayerRule {

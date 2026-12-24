@@ -229,7 +229,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
-use crate::state::StageWindow;
+use crate::state::{Hidden, StageWindow};
 use driftwm::canvas;
 use driftwm::window_ext::WindowExt;
 
@@ -255,7 +255,7 @@ fn compose_lock_frame<R: DriftRenderer>(
             Scale::from(output_scale),
             1.0,
             Kind::Unspecified,
-            false,
+            Hidden::LOCK_SCREEN,
         );
         elements.extend(lock_elements.map(OutputRenderElements::Layer));
     }
@@ -495,6 +495,7 @@ pub(crate) fn compose_capture_elements(
             continue;
         };
         let target = if is_widget { &mut widgets } else { &mut normal };
+        let hidden = state.window_hidden(&wl_surface);
         // Reuse the bar the live frame rasterized (no re-`update`): keeps
         // borrows simple, text is microseconds-stale at worst.
         push_window(
@@ -512,6 +513,7 @@ pub(crate) fn compose_capture_elements(
                 opacity,
                 chrome_opacity: opacity,
                 focused: is_focused,
+                hidden,
             },
             None,
         );
@@ -985,6 +987,7 @@ where
                 );
             }
         }
+        let hidden = state.window_hidden(&wl_surface);
         let run = push_window(
             target,
             renderer,
@@ -1000,6 +1003,7 @@ where
                 opacity,
                 chrome_opacity,
                 focused: is_focused,
+                hidden,
             },
             resize_overlay,
         );

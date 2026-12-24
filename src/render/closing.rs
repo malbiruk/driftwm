@@ -21,7 +21,7 @@ use smithay::wayland::compositor::{TraversalAction, with_surface_tree_downward};
 use driftwm::canvas::{CanvasLoc, round_loc_and_size};
 use driftwm::stage::ElementId;
 
-use crate::state::{HeldBuffers, SuspendedWindow};
+use crate::state::{HeldBuffers, Hidden, SuspendedWindow};
 
 use super::bridge::GlesBridge;
 use super::renderer::DriftRenderer;
@@ -144,6 +144,7 @@ pub(crate) fn capture_close_pixels(
     surface: &WlSurface,
     geometry: Rectangle<i32, Logical>,
     held_buffers: &HeldBuffers,
+    hidden: Hidden,
     now: Instant,
 ) -> Option<ClosePixels> {
     let mut surfaces: Vec<BakedSurface> = Vec::new();
@@ -211,8 +212,7 @@ pub(crate) fn capture_close_pixels(
         surfaces,
         bounds,
         geometry,
-        hidden: driftwm::config::applied_rule(surface)
-            .is_some_and(|rule| rule.hidden_from_captures()),
+        hidden: hidden.yes(),
         captured_at: now,
     })
 }

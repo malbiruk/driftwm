@@ -11,6 +11,7 @@ use driftwm::canvas::{CanvasPos, REL_I32_BOUND, canvas_to_screen};
 use super::elements::OutputRenderElements;
 use super::renderer::DriftRenderer;
 use super::uncaptured::client_elements;
+use crate::state::Hidden;
 
 /// Build the cursor render element(s) for the current frame on `output`.
 /// `camera` and `zoom` are from that output; both go unused while the session
@@ -128,7 +129,10 @@ fn build_pointer_elements<R: DriftRenderer>(
                 physical_pos.x - hotspot.x as f64 * scale,
                 physical_pos.y - hotspot.y as f64 * scale,
             ))) {
-                Some(pos) => cursor_surface_elements(renderer, surface, pos, alpha, false),
+                Some(pos) => {
+                    let hidden = state.pointer_image_hidden(surface);
+                    cursor_surface_elements(renderer, surface, pos, alpha, hidden)
+                }
                 None => vec![],
             }
         }
@@ -167,14 +171,13 @@ fn element_loc(p: Point<f64, Physical>) -> Option<Point<i32, Physical>> {
     placeable(p).then(|| Point::from((p.x as i32, p.y as i32)))
 }
 
-/// A cursor image or a drag's icon that a client draws, `hidden` or not from
-/// captures.
+/// A cursor image or a drag's icon that a client draws.
 fn cursor_surface_elements<R: DriftRenderer>(
     renderer: &mut R,
     surface: &WlSurface,
     pos: Point<i32, Physical>,
     alpha: f32,
-    hidden: bool,
+    hidden: Hidden,
 ) -> Vec<OutputRenderElements<R>> {
     client_elements(
         renderer,

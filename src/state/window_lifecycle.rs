@@ -227,32 +227,7 @@ impl DriftWm {
         self.window_for_surface(&self.surface_root(surface)?)
     }
 
-    /// Whether a rule hides the window or panel that `surface` belongs to from
-    /// captures, popups and subsurfaces included. A surface that belongs to
-    /// neither counts as hidden.
-    pub(crate) fn hidden_from_captures(&self, surface: &WlSurface) -> bool {
-        let Some(root) = self.surface_root(surface) else {
-            return true;
-        };
-        if self.window_for_surface(&root).is_some() {
-            return driftwm::config::applied_rule(&root)
-                .is_some_and(|rule| rule.hidden_from_captures());
-        }
-        let on_canvas = self
-            .canvas_layers
-            .iter()
-            .position(|layer| layer.surface.wl_surface() == &root);
-        let rule = match on_canvas {
-            Some(idx) => self.canvas_layer_applied_rule(idx),
-            None => match self.find_layer(&root) {
-                Some(layer) => self.config.resolve_layer_rules(layer.namespace()),
-                None => return true,
-            },
-        };
-        rule.hidden_from_captures()
-    }
-
-    fn surface_root(&self, surface: &WlSurface) -> Option<WlSurface> {
+    pub(super) fn surface_root(&self, surface: &WlSurface) -> Option<WlSurface> {
         let mut root = surface.clone();
         // Subsurface parents only — this stops at a popup rather than crossing
         // into its parent.

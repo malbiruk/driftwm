@@ -259,15 +259,43 @@ impl Scene {
         self.f.double_roundtrip(self.client);
     }
 
+    /// The green client is the X bridge from here on.
+    fn x_bridge(&mut self) {
+        self.client = self.f.add_x_bridge_client();
+        self.f.client(self.client).state.paint = GREEN;
+    }
+
+    /// Moves the mouse to canvas `at`, and gives it a green image there, of the
+    /// size of [`ICON`].
+    pub(super) fn pointer_image(&mut self, at: (f64, f64)) {
+        pointer_to(&mut self.f, &FakeDevice::mouse(), Point::from(at));
+        self.f.roundtrip(self.client);
+        let client = self.f.client(self.client);
+        let image = client.create_icon_surface();
+        client.set_pointer_image(Some(&image));
+        client
+            .state
+            .paint_surface(&image, (ICON.2 as u16, ICON.3 as u16));
+        self.f.double_roundtrip(self.client);
+    }
+
     /// Presses the mouse at canvas `at`, drags a green icon out of `from` and
     /// moves it to [`ICON`].
     pub(super) fn drag(&mut self, from: &WlSurface, at: (f64, f64)) {
+        self.press(at);
+        self.carry(from);
+    }
+
+    fn press(&mut self, at: (f64, f64)) {
         let mouse = FakeDevice::mouse();
         self.f.client(self.client).get_data_device();
         self.f.double_roundtrip(self.client);
         pointer_to(&mut self.f, &mouse, Point::from(at));
         press(&mut self.f, &mouse, BTN_LEFT);
         self.f.roundtrip(self.client);
+    }
+
+    fn carry(&mut self, from: &WlSurface) {
         let client = self.f.client(self.client);
         let serial = client
             .state
@@ -280,7 +308,7 @@ impl Scene {
             .paint_surface(&icon, (ICON.2 as u16, ICON.3 as u16));
         self.f.double_roundtrip(self.client);
         let to = Point::from((f64::from(ICON.0), f64::from(ICON.1)));
-        pointer_to_screen(&mut self.f, &mouse, to);
+        pointer_to_screen(&mut self.f, &FakeDevice::mouse(), to);
     }
 
     /// Makes `app_ids` apps that can be started again, so that their windows
@@ -317,12 +345,17 @@ impl Scene {
 
     /// A popup beside its parent's top left corner, outside of it.
     pub(super) fn popup(&mut self, parent: &WlSurface, layer: bool) -> WlSurface {
+        self.popup_by(parent, layer, (-10, 0))
+    }
+
+    /// A popup whose bottom right corner is `offset` from its parent's top left.
+    fn popup_by(&mut self, parent: &WlSurface, layer: bool, offset: (i32, i32)) -> WlSurface {
         let props = PopupProps {
             size: (40, 30),
             anchor_rect: (0, 0, 1, 1),
             anchor: Anchor::TopLeft,
             gravity: Gravity::TopLeft,
-            offset: (-10, 0),
+            offset,
             ..Default::default()
         };
         let popup = if layer {
@@ -347,7 +380,9 @@ impl Scene {
         };
         let state = self.f.state();
         // The theme's pointer has black of its own.
-        state.cursor.cursor_status = CursorImageStatus::Hidden;
+        if matches!(state.cursor.cursor_status, CursorImageStatus::Named(_)) {
+            state.cursor.cursor_status = CursorImageStatus::Hidden;
+        }
         let cursor = crate::render::build_cursor_elements(
             state,
             renderer,
@@ -1296,6 +1331,177 @@ fn the_icon_of_a_drag_out_of_something_hidden_is_in_no_picture() {
         assert!(open, "{what}: without the rule");
         assert_eq!(hidden, what == "a window without the rule", "{what}");
     }
+}
+
+/// A rule counts for the windows that open after it, also once it is gone from
+/// the file.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn a_reload_changes_nothing_for_an_open_window() {
+    let _gl = gl::lock();
+    let Some(mut s) = Scene::new("capture rule, reloads", &toml(true, ""), 1.0) else {
+        return;
+    };
+    let reload = |s: &mut Scene, capture| {
+        s.f.state().reload_config_from_contents(&toml(capture, ""));
+        s.f.state().pending_mode_changes.clear();
+    };
+    s.window("secret-old", (40, 60), (100, 80));
+    reload(&mut s, false);
+    s.window("secret-new", (300, 200), (100, 80));
+    for capture in [false, true] {
+        reload(&mut s, capture);
+        let (_, pictures) = s.pictures_of_output();
+        for picture in pictures {
+            let green = |rect| picture.part(rect).into_iter().any(is_green);
+            assert!(green((40, 60, 100, 80)), "{}: the old one", picture.way);
+            assert!(!green((300, 200, 100, 80)), "{}: the new one", picture.way);
+        }
+    }
+}
+
+/// Pressed in a window that is closed by the time the drag starts, so nothing
+/// says whether a rule hid it.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_icon_of_a_drag_out_of_nothing_is_hidden_once_there_is_a_rule() {
+    let _gl = gl::lock();
+    let Some(scenes) = open_and_hidden("capture rule, drag out of nothing", "", 1.0, |s| {
+        let window = s.window("plain", (200, 120), (160, 100));
+        s.press((250.0, 170.0));
+        let closing = s.f.client(s.client).window(&window);
+        closing.xdg_toplevel.destroy();
+        closing.xdg_surface.destroy();
+        s.f.double_roundtrip(s.client);
+        s.carry(&window);
+        assert!(s.f.state().dnd_icon.is_some(), "test setup bug: no drag");
+    }) else {
+        return;
+    };
+    let shown = scenes.map(|mut s| {
+        let (_, pictures) = s.pictures_of_output();
+        release(&mut s.f, &FakeDevice::mouse(), BTN_LEFT);
+        s.f.double_roundtrip(s.client);
+        pictures
+            .iter()
+            .any(|p| p.part(ICON).into_iter().all(is_green))
+    });
+    assert_eq!(shown, [true, false]);
+}
+
+/// A client's own image for the pointer can show what its window shows.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn the_pointer_image_of_a_client_that_hides_something_is_in_no_picture() {
+    let _gl = gl::lock();
+    type Case = (&'static str, bool, fn(&mut Scene));
+    let cases: [Case; 5] = [
+        ("a window", true, |s| {
+            s.window("secret-app", (200, 120), (160, 100));
+        }),
+        ("a panel", true, |s| {
+            super::map_top_layer(&mut s.f, s.client, "secret-tip", (90, 50), None);
+        }),
+        ("a panel on the canvas", true, |s| {
+            super::map_top_layer(&mut s.f, s.client, "secret-note", (80, 60), None);
+        }),
+        ("nothing", false, |_| ()),
+        ("nothing, beside a client that does", false, |s| {
+            let client = s.client;
+            s.client = s.f.add_client();
+            s.window("secret-app", (200, 120), (160, 100));
+            s.client = client;
+        }),
+    ];
+    for (what, hides, open) in cases {
+        let Some(scenes) = open_and_hidden("capture rule, pointer", "", 1.0, |s| {
+            open(s);
+            s.glass("plain", (20, 300), (100, 80));
+            s.pointer_image((30.0, 310.0));
+        }) else {
+            return;
+        };
+        let [open, hidden] = scenes.map(|mut s| {
+            let (screen, pictures) = s.pictures_of_output();
+            let image = (30, 310, ICON.2, ICON.3);
+            let in_sight = |p: &Picture| p.part(image).into_iter().all(is_green);
+            assert!(in_sight(&screen), "{what}: the screen shows it");
+            // A wlr copy never has the pointer.
+            pictures.iter().any(in_sight)
+        });
+        assert!(open, "{what}: without the rule");
+        assert_eq!(hidden, !hides, "{what}");
+    }
+}
+
+/// The X bridge puts a popup on the window that the pointer entered last,
+/// which can be another app's. A client that speaks Wayland names its own.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_x_popup_on_another_apps_window_is_in_no_picture_beside_a_hidden_one() {
+    let _gl = gl::lock();
+    for x in [true, false] {
+        let Some(mut scenes) = open_and_hidden("capture rule, x popup", "", 1.0, |s| {
+            if x {
+                s.x_bridge();
+            }
+            s.window("secret-app", (400, 200), (160, 100));
+            s.glass("plain", (200, 120), (160, 100));
+            let plain = s.f.client(s.client).state.windows[1].surface.clone();
+            s.popup_by(&plain, false, (60, 40));
+        }) else {
+            return;
+        };
+        if x {
+            assert_hidden_everywhere(&mut scenes, &["plain"]);
+            // The menu can outlive the window it was hidden for.
+            let s = &mut scenes[1];
+            let secret = s.f.client(s.client).state.windows[0].surface.clone();
+            s.close(&secret);
+            s.tick(super::MAX_TICKS);
+        }
+        let (screen, pictures) = scenes[1].pictures(&["plain"]);
+        let popup = (220, 130, 40, 30);
+        assert!(screen.part(popup).into_iter().all(is_green), "x: {x}");
+        for picture in pictures {
+            assert_eq!(picture.green() == 0, x, "x: {x}: {}", picture.way);
+        }
+    }
+}
+
+/// With no window to put a popup on, the X bridge sends it as a window without
+/// an app_id.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn an_x_window_that_no_rule_can_name_is_hidden_beside_a_hidden_one() {
+    let _gl = gl::lock();
+    let Some(mut scenes) = open_and_hidden("capture rule, x window", "", 1.0, |s| {
+        s.x_bridge();
+        s.window("secret-app", (200, 120), (160, 100));
+        s.window("", (400, 200), (80, 60));
+    }) else {
+        return;
+    };
+    let pictures = assert_hidden_everywhere(&mut scenes, &["secret-app", ""]);
+    let box_px = pictures[0].part((400, 200, 80, 60));
+    assert!(box_px.into_iter().all(is_black), "it has its box");
+    let state = serde_json::to_value(crate::ipc::state_info(scenes[1].f.state())).unwrap();
+    for window in state["windows"].as_array().unwrap() {
+        assert_eq!(window["capture"], Value::from(false), "{window}");
+    }
+
+    // It can outlive the window it was hidden for, and then close with a fade.
+    for s in &mut scenes {
+        let windows = &s.f.client(s.client).state.windows;
+        let [secret, menu] = [0, 1].map(|i| windows[i].surface.clone());
+        s.close(&secret);
+        s.tick(super::MAX_TICKS);
+        s.close(&menu);
+        s.tick(2);
+        let fading = s.f.state().closing_snapshots.len();
+        assert_eq!(fading, 1, "test setup bug: it closes without a fade");
+    }
+    assert_hidden_on_output(&mut scenes);
 }
 
 /// `driftwm msg --json state` says of what the rule holds for that it is

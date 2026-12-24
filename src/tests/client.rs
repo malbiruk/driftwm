@@ -1326,15 +1326,20 @@ impl Client {
         surface
     }
 
-    /// `wl_pointer.set_cursor` with no surface — the client hides the cursor —
-    /// citing its latest `wl_pointer.enter` serial.
+    /// `wl_pointer.set_cursor` with no surface: the client hides the cursor.
     pub fn hide_pointer_cursor(&mut self) {
+        self.set_pointer_image(None);
+    }
+
+    /// `wl_pointer.set_cursor`, citing the client's latest `wl_pointer.enter`
+    /// serial. `image` hangs off the pointer by its top left corner.
+    pub fn set_pointer_image(&mut self, image: Option<&WlSurface>) {
         let serial = self.state.pointer_enter_serial.unwrap();
         self.state
             .pointer
             .as_ref()
             .unwrap()
-            .set_cursor(serial, None, 0, 0);
+            .set_cursor(serial, image, 0, 0);
         self.connection.flush().unwrap();
     }
 

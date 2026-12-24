@@ -17,7 +17,7 @@ use super::{
     OutputRenderElements, WindowRenderAnimation, nudge_run, painted_rect,
     push_corner_clipped_elements, push_plain_elements, zoom_pixel_offset,
 };
-use crate::state::RenderCache;
+use crate::state::{HiddenWindow, RenderCache};
 
 /// Where and how one window is drawn in this pass.
 pub(super) struct WindowPlacement {
@@ -31,6 +31,7 @@ pub(super) struct WindowPlacement {
     /// Alpha of its bar, border and shadow.
     pub chrome_opacity: f64,
     pub focused: bool,
+    pub hidden: HiddenWindow,
 }
 
 /// Where a window's run landed in its bucket, for the blur splice: `head`
@@ -65,16 +66,13 @@ pub(super) fn push_window<R: DriftRenderer>(
 ) -> WindowRun {
     let start = target.len();
     let loc_phys: Point<i32, Physical> = place.render_loc.to_physical_precise_round(place.scale);
-    let hidden = chrome
-        .applied()
-        .is_some_and(|rule| rule.hidden_from_captures());
     let (elems, popups) = surface_elements(
         renderer,
         window,
         loc_phys,
         place.scale,
         place.opacity as f32,
-        hidden,
+        place.hidden,
     );
     let popup_count = popups.len();
     let geo = window.geometry();
@@ -174,7 +172,9 @@ pub(super) fn push_window<R: DriftRenderer>(
     let mut shown = corner_round_rect(shown, Scale::from(place.zoom));
     shown.loc += nudge;
     let head = target.len() - start - trailing;
-    if hidden && let Some(toplevel) = window.toplevel() {
+    if place.hidden.window.yes()
+        && let Some(toplevel) = window.toplevel()
+    {
         let mut frame = shown;
         if framed {
             frame = ring_outer_rect(
@@ -215,7 +215,7 @@ fn surface_elements<R: DriftRenderer>(
     loc_phys: Point<i32, Physical>,
     scale: Scale<f64>,
     alpha: f32,
-    hidden: bool,
+    hidden: HiddenWindow,
 ) -> (ClientElements<R>, ClientElements<R>) {
     let mut popups = ClientElements::none();
     let Some(toplevel) = window.toplevel() else {
@@ -229,7 +229,7 @@ fn surface_elements<R: DriftRenderer>(
         scale,
         alpha,
         Kind::Unspecified,
-        hidden,
+        hidden.window,
     );
     for (popup, popup_offset) in PopupManager::popups_for_surface(root) {
         let offset: Point<i32, Physical> = (window.geometry().loc + popup_offset
@@ -242,7 +242,7 @@ fn surface_elements<R: DriftRenderer>(
             scale,
             alpha,
             Kind::Unspecified,
-            hidden,
+            hidden.popup(popup.wl_surface()),
         ));
     }
     (top, popups)

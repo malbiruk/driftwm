@@ -331,6 +331,7 @@ impl DriftWm {
         let edge_pan_cursor = config.edge_pan_cursor;
         let bookmarks = config.navigation_bookmarks.clone();
         let widest_border = config.widest_border();
+        let captures_hide = config.captures_hide();
         Self {
             start_time: Instant::now(),
             display_handle: dh,
@@ -418,6 +419,7 @@ impl DriftWm {
             config,
             system_keyboard,
             widest_border,
+            captures_hide,
             map_pending: HashMap::new(),
             pending_fit: HashSet::new(),
             pending_fullscreen: HashMap::new(),

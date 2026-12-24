@@ -745,10 +745,8 @@ fn toplevel_capture_elements<R: DriftRenderer>(
     }
 
     let applied = driftwm::config::applied_rule(surface);
-    let hidden = applied
-        .as_ref()
-        .is_some_and(|rule| rule.hidden_from_captures());
-    if hidden {
+    let hidden = state.window_hidden(surface);
+    if hidden.window.yes() {
         // A picture of the right size, not an error: some programs that share a
         // window ask again and again after one.
         let size = geo.size.to_physical_precise_round(scale);
@@ -773,7 +771,7 @@ fn toplevel_capture_elements<R: DriftRenderer>(
         scale,
         opacity,
         Kind::Unspecified,
-        hidden,
+        hidden.window,
     );
 
     // Walk popups attached to this surface (xdg dropdown menus,
@@ -798,7 +796,7 @@ fn toplevel_capture_elements<R: DriftRenderer>(
             scale,
             opacity,
             Kind::Unspecified,
-            hidden,
+            hidden.popup(popup.wl_surface()),
         ));
     }
 

@@ -190,7 +190,7 @@ impl WaylandDndGrabHandler for DriftWm {
                 Some(slot)
             }
         };
-        let hidden = origin.is_none_or(|surface| self.hidden_from_captures(&surface));
+        let hidden = self.drag_hidden(origin.as_ref());
         // set_grab tears down any grab already in place, and a DnD grab going
         // down that way reports cancelled() — which clears dnd_icon. Publish
         // the new icon after that, or a restarted drag drops its own icon.
