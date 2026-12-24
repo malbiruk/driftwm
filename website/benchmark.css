@@ -1,0 +1,45 @@
+/* The page of the benchmark: one sheet of paper to read and scroll. */
+main.report {
+  max-width: 860px;
+  margin: 40px auto 88px;
+  padding: 40px 48px 48px;
+  background: var(--win);
+  border-radius: var(--radius);
+  box-shadow: var(--win-shadow);
+}
+html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
+.report h2 { margin: 56px 0 14px; font-size: 24px; }
+.report section > ul { padding-left: 20px; }
+.report section > ul > li + li { margin-top: 6px; }
+
+/* The still picture of the wallpaper stays here, so it is drawn at the size of the window. */
+#ground { background-size: cover; }
+
+/* A wide table scrolls here, the page never does. */
+.scroll { margin: 28px 0 24px; overflow-x: auto; }
+.scroll table { margin: 0; }
+.scroll th + th, .scroll td { padding-left: 14px; text-align: right; white-space: nowrap; }
+.scroll th:first-child { min-width: 150px; }
+.scroll [scope="rowgroup"] { padding-top: 20px; }
+.scroll tbody + tbody > tr:first-child > *, .scroll tbody:not(:last-child) > tr:last-child > * { border-bottom: 1px dashed var(--dash); }
+
+summary { width: max-content; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
+summary:hover { color: var(--accent); }
+
+.plot h3 { margin: 20px 0 4px; }
+.report small { font-size: 14px; font-weight: 400; color: var(--muted); }
+.memory { --name: 160px; --steps: 3; }
+.axis { display: flex; justify-content: space-between; margin: 6px var(--room) 0 var(--name); font-size: 14px; color: var(--muted); }
+/* No width, so the middle of each number is under its line. */
+.axis span { display: flex; justify-content: center; width: 0; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 12px; }
+.legend > span { display: flex; align-items: center; }
+.legend i { display: block; width: 12px; }
+.legend b { margin-right: 2px; }
+.legend b + i { margin-right: 8px; }
+
+@media (max-width: 699px) {
+  main.report { margin: 16px auto; padding: 24px 16px 28px; width: calc(100% - 24px); }
+  html:not(.canvas) .report h1 { font-size: 32px; }
+  .memory { --name: 84px; }
+}

@@ -16,7 +16,7 @@ each old heading. The settings and commands on config.html and cli.html are list
 when they moved: a heading that isn't there goes to the page of the same name. The other
 pages of the old site (OLD_ONLY) go to the page of the same name in the docs if there is
 one, else to the start of the docs. The build fails when one of these targets, or a link
-of the landing page into the docs, does not exist.
+of the website into the docs, does not exist.
 """
 
 import argparse
@@ -146,8 +146,8 @@ def main() -> int:
     write_sitemap(WEBSITE_OUT, SITE_URL)
     write_sitemap(DOCS_OUT, DOCS_URL)
     link = re.compile(r"""["']""" + re.escape(DOCS_URL) + r"""([^"'\s]*)["']""")
-    for script in (WEBSITE_OUT / "index.html", *WEBSITE_OUT.glob("*.js")):
-        targets += link.findall(script.read_text())
+    for file in (*WEBSITE_OUT.glob("*.html"), *WEBSITE_OUT.glob("*.js")):
+        targets += link.findall(file.read_text())
     if missing := dead(targets):
         sys.exit("links into the docs that lead nowhere:\n  " + "\n  ".join(missing))
     print(f"Websites at {SITE}")
