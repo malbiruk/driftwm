@@ -25,6 +25,7 @@ html:not(.canvas) .report h1 { margin-bottom: 20px; font-size: 40px; }
 
 summary { width: max-content; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
 summary:hover { color: var(--accent); }
+details h3 { margin: 32px 0 8px; font-size: 18px; }
 
 .report small { font-size: 14px; font-weight: 400; color: var(--muted); }
 .plot { --room: 52px; }
@@ -39,24 +40,14 @@ summary:hover { color: var(--accent); }
 /* No width, so the middle of each number is under its line. */
 .axis span { display: flex; justify-content: center; width: 0; white-space: nowrap; }
 
-/* The differences. --min to --max is the axis and --v a place on it. A line runs from --v to --to. */
-.diff { --min: -0.3; --max: 0.5; --steps: 8; --room: 14px; --span: calc(var(--max) - var(--min)); --zero: calc((0 - var(--min)) / var(--span)); position: relative; isolation: isolate; }
+/* The differences. --min to --max is the axis and --v a place on it. */
+.diff { --min: -0.2; --max: 0.7; --steps: 9; --room: 14px; --span: calc(var(--max) - var(--min)); --zero: calc((0 - var(--min)) / var(--span)); position: relative; isolation: isolate; }
 .diff::before { content: ""; position: absolute; z-index: 1; left: calc(var(--name) + (100% - var(--name) - var(--room)) * var(--zero) - 1px); top: 22px; bottom: 24px; width: 2px; background: var(--accent); }
-.diff .track { position: relative; height: 38px; }
+/* On a phone the line would run through the longer ones. */
+.diff h3 { position: relative; z-index: 2; width: max-content; padding-right: 6px; background: var(--win); }
+.diff .track { position: relative; height: 24px; }
 .diff .track i, .diff .axis span { position: absolute; z-index: 1; left: calc((var(--v) - var(--min)) / var(--span) * 100%); }
-/* Each round has its own height, or equal ones would hide each other. */
-.diff .track i { top: calc(50% + var(--lane)); width: 8px; min-width: 0; height: 8px; margin: -4px 0 0 -4px; border: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--win); }
-.diff .r1 { --lane: -10px; }
-.diff .r2 { --lane: -3px; }
-.diff .r3 { --lane: 4px; }
-.diff .track .range { --lane: 12px; width: calc((var(--to) - var(--v)) / var(--span) * 100%); height: 2px; margin: -1px 0 0; border-radius: 0; box-shadow: none; }
-.range::before, .range::after { content: ""; position: absolute; top: -2px; left: 0; width: 2px; height: 6px; background: inherit; }
-.range::after { left: auto; right: 0; }
-/* Longer than the axis, so it ends in arrows. */
-.diff .track .past { left: 0; width: 100%; }
-.past::before, .past::after { top: -4px; width: 9px; height: 10px; clip-path: polygon(0 50%, 100% 0, 100% 100%); }
-.past::after { clip-path: polygon(100% 50%, 0 0, 0 100%); }
-.diff .track b { position: absolute; right: 2px; top: 6px; font-size: 14px; }
+.diff .track i { top: 50%; width: 8px; min-width: 0; height: 8px; margin: -4px 0 0 -4px; border: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--win); }
 .sides { position: relative; height: 18px; margin: 0 var(--room) 0 var(--name); font-size: 14px; }
 .sides > * { position: absolute; left: calc(var(--zero) * 100%); white-space: nowrap; }
 .sides b { transform: translateX(-50%); }
