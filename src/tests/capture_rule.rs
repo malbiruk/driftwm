@@ -24,6 +24,10 @@ use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing::span::{self, Attributes};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use wayland_client::protocol::wl_output;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
@@ -1154,6 +1158,58 @@ fn frost_texture(s: &mut Scene, window: &str) -> (Vec<[u8; 3]>, bool) {
     let alone = cache.pads.is_some();
     s.f.state().backend = Some(backend);
     (px, alone)
+}
+
+/// How many passes `run` draws on this thread.
+fn passes(run: impl FnOnce()) -> usize {
+    struct Count(Arc<AtomicUsize>);
+    impl<S: tracing::Subscriber> Layer<S> for Count {
+        fn on_new_span(&self, span: &Attributes<'_>, _: &span::Id, _: Context<'_, S>) {
+            if span.metadata().name() == "renderer_gles2_frame" {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let count = Arc::new(AtomicUsize::new(0));
+    let subscriber = tracing_subscriber::registry().with(Count(count.clone()));
+    tracing::subscriber::with_default(subscriber, run);
+    count.load(Ordering::Relaxed)
+}
+
+/// The textures are cleared in passes that draw anyway. One more would be a
+/// flush and a fence on each frame of a pan or a zoom, with or without the rule.
+#[test]
+#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
+fn frost_is_rebuilt_in_no_more_passes_than_it_needs() {
+    let _gl = gl::lock();
+    // One window over another makes its frost for itself, in textures that are
+    // new for each new size.
+    for (alone, pan, zoom, resize) in [(false, 11, 13, 3), (true, 20, 21, 11)] {
+        let Some(mut s) = Scene::new("capture rule, passes", &toml(true, ""), 1.0) else {
+            return;
+        };
+        if alone {
+            s.glass("under", (100, 60), (60, 60));
+        }
+        let glass = s.glass("glass-left", (10, 20), (300, 360));
+        s.glass("glass-right", (330, 20), (300, 360));
+        s.idle(8);
+        let made_alone = frost_texture(&mut s, "glass-left").1;
+        assert_eq!(made_alone, alone, "test setup bug: the other kind of frost");
+        let frame = |s: &mut Scene| passes(|| drop(s.compose()));
+        assert_eq!(frame(&mut s), 0, "nothing changed");
+        s.view((2.0, 0.0), 1.0);
+        assert_eq!(frame(&mut s), pan, "a pan, alone: {alone}");
+        s.view((2.0, 0.0), 0.99);
+        assert_eq!(frame(&mut s), zoom, "a zoom, alone: {alone}");
+
+        let window = s.f.client(s.client).window(&glass);
+        window.set_size(300, 350);
+        window.attach_shm_buffer((300, 350), &GLASS_BGRA.repeat(300 * 350));
+        window.commit();
+        s.f.double_roundtrip(s.client);
+        assert_eq!(frame(&mut s), resize, "a new size, alone: {alone}");
+    }
 }
 
 /// The texture is bigger than its window, and a filter can read one texel past

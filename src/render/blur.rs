@@ -241,6 +241,8 @@ pub struct BlurCache {
     /// Extent of the pad pair. Exactly [`pad_extent`], never quantized — see
     /// there for why.
     pub pad_alloc: Size<i32, Physical>,
+    /// The second of the pads is as `create_buffer` left it, see [`render_blur`].
+    pub pads_new: bool,
     /// Consecutive frames this window has not run the per-window path. The pads
     /// are the largest allocation here, and a window that settles onto the
     /// shared slice would otherwise hold them for as long as it lives.
@@ -316,6 +318,7 @@ impl BlurCache {
             mask: t3,
             pads: None,
             pad_alloc: Size::default(),
+            pads_new: false,
             pads_idle_frames: 0,
             alloc,
             mask_stamp: None,
@@ -356,9 +359,9 @@ impl BlurCache {
             // REPEAT is incomplete on GLES 2 and samples black everywhere.
             set_wrap_mode(renderer, &a, wrap);
             set_wrap_mode(renderer, &b, wrap);
-            zero_texture(renderer, &b, pad_live);
             self.pads = Some((a, b));
             self.pad_alloc = pad_live;
+            self.pads_new = true;
             true
         } else {
             self.pads = None;
@@ -906,15 +909,16 @@ pub(crate) fn compile_blur_shaders(
 /// The mip chain is derived from the textures' own extent, so the result covers
 /// every texel of `tex_a`. `tex_b` only ever takes the smaller mips, and the
 /// taps at a mip's edge read past it, because the mirror wrap reflects about the
-/// texture's edge and not the mip's. So `tex_b` has to be zeroed once after
-/// `create_buffer`: a new texture can hold pixels of another one, a hidden
-/// window's as well.
+/// texture's edge and not the mip's. So the first pass clears all of it if `new_b`:
+/// a new texture can hold pixels of another one, a hidden window's as well.
+#[allow(clippy::too_many_arguments)]
 fn render_blur(
     renderer: &mut GlesRenderer,
     down_shader: &GlesTexProgram,
     up_shader: &GlesTexProgram,
     tex_a: &mut GlesTexture,
     tex_b: &mut GlesTexture,
+    new_b: bool,
     offset: f32,
     passes: usize,
 ) -> Result<(), GlesError> {
@@ -929,6 +933,7 @@ fn render_blur(
             tex_a,
             tex_b,
             alloc,
+            new_b && i == 0,
             offset,
             i,
             passes,
@@ -939,7 +944,7 @@ fn render_blur(
 
     for i in 0..passes {
         blur_pass(
-            renderer, up_shader, tex_a, tex_b, alloc, offset, i, passes, false,
+            renderer, up_shader, tex_a, tex_b, alloc, false, offset, i, passes, false,
         )?;
         std::mem::swap(tex_a, tex_b);
     }
@@ -956,6 +961,7 @@ fn blur_pass(
     tex_a: &GlesTexture,
     tex_b: &mut GlesTexture,
     alloc: Size<i32, smithay::utils::Buffer>,
+    clear_all: bool,
     offset: f32,
     i: usize,
     passes: usize,
@@ -984,14 +990,19 @@ fn blur_pass(
     let pass_offset = offset / (1 << src_shift) as f32;
 
     let dst_phys: Size<i32, Physical> = (dst_w, dst_h).into();
+    let cleared: Size<i32, Physical> = if clear_all {
+        (alloc.w, alloc.h).into()
+    } else {
+        dst_phys
+    };
     let src_buf: Rectangle<f64, smithay::utils::Buffer> =
         Rectangle::from_size((src_w as f64, src_h as f64).into());
 
     let src = tex_a.clone();
     {
         let mut target = renderer.bind(tex_b)?;
-        let mut frame = renderer.render(&mut target, dst_phys, Transform::Normal)?;
-        frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(dst_phys)])?;
+        let mut frame = renderer.render(&mut target, cleared, Transform::Normal)?;
+        frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(cleared)])?;
         frame.render_texture_from_to(
             &src,
             src_buf,
@@ -1404,6 +1415,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                             &up_shader,
                             tex_a,
                             tex_b,
+                            false,
                             blur_offset,
                             blur_passes,
                         )
@@ -1563,9 +1575,6 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             let shared_src = tex_a.clone();
             cache.uncaptured |= shared.uncaptured;
             let gles = renderer.as_gles_renderer();
-            if !zero_texture(gles, &cache.texture, cache.alloc) {
-                continue;
-            }
             let Ok(mut target) = gles.bind(&mut cache.texture) else {
                 tracing::debug!(
                     surface = %req.surface_id,
@@ -1573,7 +1582,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 );
                 continue;
             };
-            let Ok(mut frame) = gles.render(&mut target, win_size, Transform::Normal) else {
+            let Ok(mut frame) = gles.render(&mut target, cache.alloc, Transform::Normal) else {
                 tracing::debug!(
                     surface = %req.surface_id,
                     "frost left unrendered: cannot draw into the frost texture for the shared slice"
@@ -1584,6 +1593,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 (req.screen_rect.loc.x as f64, req.screen_rect.loc.y as f64).into(),
                 (win_size.w as f64, win_size.h as f64).into(),
             );
+            // All of it, see [`zero_texture`].
+            let whole = [Rectangle::from_size(cache.alloc)];
+            let cleared = frame.clear(Color32F::TRANSPARENT, &whole).is_ok();
             let sliced = frame
                 .render_texture_from_to(
                     &shared_src,
@@ -1597,7 +1609,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                     &[],
                 )
                 .is_ok();
-            let sliced = frame.finish().is_ok() && sliced;
+            let sliced = frame.finish().is_ok() && cleared && sliced;
             if sliced {
                 cache.uncaptured = reaches_hidden[i] || shared.uncaptured;
             } else {
@@ -1814,6 +1826,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             &up_shader,
             pad_a,
             pad_b,
+            cache.pads_new,
             blur_offset,
             blur_passes,
         )
@@ -1826,14 +1839,14 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
             continue;
         }
 
+        // A `blur_radius` of 0 has no pass that could have cleared it.
+        cache.pads_new &= blur_passes == 0;
+
         // Keep only the centre: blit the window-sized region back into
         // cache.texture, discarding the padding ring and its edge artifacts.
         {
             let blurred = pad_a.clone();
             let gles = renderer.as_gles_renderer();
-            if !zero_texture(gles, &cache.texture, cache.alloc) {
-                continue;
-            }
             let Ok(mut target) = gles.bind(&mut cache.texture) else {
                 tracing::debug!(
                     surface = %req.surface_id,
@@ -1841,7 +1854,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 );
                 continue;
             };
-            let Ok(mut frame) = gles.render(&mut target, win_size, Transform::Normal) else {
+            let Ok(mut frame) = gles.render(&mut target, cache.alloc, Transform::Normal) else {
                 tracing::debug!(
                     surface = %req.surface_id,
                     "frost left unrendered: cannot draw into the frost texture for the crop"
@@ -1852,6 +1865,9 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                 (pad as f64, pad as f64).into(),
                 (win_size.w as f64, win_size.h as f64).into(),
             );
+            // All of it, see [`zero_texture`].
+            let whole = [Rectangle::from_size(cache.alloc)];
+            let cleared = frame.clear(Color32F::TRANSPARENT, &whole).is_ok();
             let cropped = frame
                 .render_texture_from_to(
                     &blurred,
@@ -1865,7 +1881,7 @@ pub(crate) fn process_blur_requests<R: DriftRenderer>(
                     &[],
                 )
                 .is_ok();
-            let cropped = frame.finish().is_ok() && cropped;
+            let cropped = frame.finish().is_ok() && cleared && cropped;
             if cropped {
                 cache.uncaptured = reaches_hidden[i];
             } else {
