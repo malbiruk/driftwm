@@ -86,6 +86,7 @@ const FIELDS: &[&str] = &[
     "enabled",
     "shadow",
     "capture",
+    "click_through",
     "font_size",
     "home",
     "void",

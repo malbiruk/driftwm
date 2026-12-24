@@ -138,6 +138,7 @@ fn layer_rules() -> Table<AppliedLayerRule> {
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
         row!(capture, "true", "false"),
+        row!(click_through, "\"transparent\"", "false"),
     ];
     Table {
         page: "docs/layer-rules.md",

@@ -110,6 +110,7 @@ mod layer_map_focus;
 mod layer_popup_focus;
 mod layer_resize;
 mod layer_rules;
+mod layer_see_through;
 mod lock_bindings;
 mod lock_modifiers;
 mod lock_resize;

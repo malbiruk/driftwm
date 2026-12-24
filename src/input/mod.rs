@@ -13,6 +13,7 @@ pub(crate) mod keyboard;
 mod motion;
 mod pointer;
 mod pointer_focus;
+mod see_through;
 pub(crate) mod tablet;
 pub(crate) mod touch;
 

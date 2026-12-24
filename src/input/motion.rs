@@ -648,7 +648,9 @@ impl DriftWm {
         // surface_under() on every surface rather than a bare layer_under():
         // a bar often spans the full width while only drawing a few clusters,
         // and a pass-through overlay's bbox may cover a bar beneath it — the
-        // input regions make this exactly "would a click here hit a bar?".
+        // input regions make this "would a click here hit a bar?". A layer rule's
+        // `click_through` is left out: a pan would move the window behind the bar
+        // while the pointer goes for it.
         let over_layer_surface = [WlrLayer::Top, WlrLayer::Overlay].iter().any(|&layer| {
             self.layers_on_sorted(&output, layer)
                 .iter()

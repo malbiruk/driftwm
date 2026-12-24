@@ -3,18 +3,22 @@
 //! stand-ins. Read-only queries — callers build their own decision on top.
 
 use smithay::desktop::space::SpaceElement;
-use smithay::desktop::{Window, WindowSurfaceType};
+use smithay::desktop::{LayerSurface, Window, WindowSurfaceType};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge;
 use smithay::reexports::wayland_server::Resource;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Size};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
 use std::rc::Rc;
 
+use super::see_through::is_see_through;
 use crate::decorations::{DecorationHit, DecorationKey};
 use crate::state::{DriftWm, FocusTarget, PickTarget, StageWindow, SuspendedWindow};
+use crate::surface_tree::root_of;
 use driftwm::canvas::{CanvasLoc, CanvasPos, ScreenPos, screen_space_focus_loc};
+use driftwm::config::AppliedLayerRule;
 use driftwm::stage::{PinnedSite, StageEntry};
 use driftwm::window_ext::WindowExt;
 
@@ -47,6 +51,21 @@ pub(crate) enum PinnedChrome {
     Covered,
     /// No pin reaches here — the canvas walk owns this point.
     Miss,
+}
+
+/// The surface of `layer` or of its popups that takes the input at `point`,
+/// measured from the layer's corner. With the rule `click_through`, a point where
+/// the layer draws nothing is not on it. A menu keeps its whole input region.
+fn surface_of_layer_under(
+    layer: &LayerSurface,
+    point: Point<f64, Logical>,
+    rule: impl FnOnce() -> AppliedLayerRule,
+) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let hit = layer.surface_under(point, WindowSurfaceType::ALL)?;
+    let passed = rule().click_through == Some(true)
+        && root_of(&hit.0) == *layer.wl_surface()
+        && is_see_through(layer, point);
+    (!passed).then_some(hit)
 }
 
 impl DriftWm {
@@ -1093,9 +1112,10 @@ impl DriftWm {
                 continue;
             };
             let surface_local = canvas_pos - pos;
-            if let Some((wl_surface, sub_loc)) = cl
-                .surface
-                .surface_under(surface_local, WindowSurfaceType::ALL)
+            if let Some((wl_surface, sub_loc)) =
+                surface_of_layer_under(&cl.surface, surface_local, || {
+                    self.canvas_layer_applied_rule(idx)
+                })
             {
                 return Some((FocusTarget(wl_surface), sub_loc.to_f64() + pos));
             }
@@ -1125,7 +1145,9 @@ impl DriftWm {
             for (surface, geo) in self.layers_on_sorted(&output, layer) {
                 let surface_local = screen_pos - geo.loc.to_f64();
                 if let Some((wl_surface, sub_loc)) =
-                    surface.surface_under(surface_local, WindowSurfaceType::ALL)
+                    surface_of_layer_under(&surface, surface_local, || {
+                        self.config.resolve_layer_rules(surface.namespace())
+                    })
                 {
                     let screen_loc = (sub_loc + geo.loc).to_f64();
                     let adjusted = screen_space_focus_loc(

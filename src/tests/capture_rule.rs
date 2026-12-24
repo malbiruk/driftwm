@@ -150,7 +150,7 @@ impl Picture {
     }
 }
 
-fn is_green([r, g, b]: [u8; 3]) -> bool {
+pub(super) fn is_green([r, g, b]: [u8; 3]) -> bool {
     g > r.max(b).saturating_add(8)
 }
 

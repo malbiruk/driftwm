@@ -1401,6 +1401,8 @@ pub struct AppliedLayerRule {
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
     pub capture: Option<bool>,
+    /// `Some(true)` is `"transparent"`: input goes through where nothing is drawn.
+    pub click_through: Option<bool>,
 }
 
 impl AppliedLayerRule {
@@ -1415,6 +1417,7 @@ impl AppliedLayerRule {
             corner_radius: later.corner_radius.or(self.corner_radius),
             shadow: later.shadow.or(self.shadow),
             capture: later.capture.or(self.capture),
+            click_through: later.click_through.or(self.click_through),
         };
     }
 

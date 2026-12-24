@@ -21,6 +21,7 @@ fn a_layer_rule_with_every_key_loads_each_one() {
         corner_radius = 8
         shadow = false
         capture = false
+        click_through = "transparent"
         "##,
     );
     let [rule] = &config.layer_rules[..] else {
@@ -39,6 +40,7 @@ fn a_layer_rule_with_every_key_loads_each_one() {
             corner_radius: Some(8),
             shadow: Some(false),
             capture: Some(false),
+            click_through: Some(true),
         }
     );
 }
@@ -83,6 +85,28 @@ fn a_layer_rule_full_of_mistakes_loads_and_names_each_one() {
             },
         }]
     );
+}
+
+#[test]
+fn click_through_takes_false_or_transparent_and_nothing_else() {
+    let rule = |value: &str| {
+        format!("[[layer_rules]]\nnamespace = \"bar\"\nshadow = true\nclick_through = {value}\n")
+    };
+    for (value, expected) in [("false", false), ("\"transparent\"", true)] {
+        let applied = load(&rule(value)).resolve_layer_rules("bar");
+        assert_eq!(applied.click_through, Some(expected), "{value}");
+    }
+    for value in ["true", "\"yes\"", "\"false\""] {
+        let (config, warnings) = Config::from_toml_collect(&rule(value)).unwrap();
+        assert_eq!(
+            warnings,
+            ["config: layer rule click_through takes false or \"transparent\", ignoring it"],
+            "{value}"
+        );
+        let applied = config.resolve_layer_rules("bar");
+        assert_eq!((applied.shadow, applied.click_through), (Some(true), None));
+    }
+    assert!(Config::from_toml_collect(&rule("1")).is_err());
 }
 
 #[test]

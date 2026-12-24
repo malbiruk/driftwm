@@ -1029,6 +1029,9 @@
 # #   corner_radius — in pixels (default: 0)
 # #   shadow        — `true` or `false` (default: false)
 # #   capture       — `false` shows it black in screenshots, recordings and screen sharing (default: true)
+# #   click_through — lets the mouse, touch and pen through the surface to what is behind it
+# #                     "transparent" — where the surface draws nothing
+# #                     false — nowhere, the default
 # #
 # # Example: a panel with round corners
 # # [[layer_rules]]

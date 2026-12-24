@@ -333,6 +333,6 @@ Fields: [`app_id`](window-rules.md#app_id), [`title`](window-rules.md#title), [`
 
 ## Layer rules
 
-Fields: [`namespace`](layer-rules.md#namespace), [`position`](layer-rules.md#position), [`layer_order`](layer-rules.md#layer_order), [`opacity`](layer-rules.md#opacity), [`blur`](layer-rules.md#blur), [`border_width`](layer-rules.md#border_width), [`border_color`](layer-rules.md#border_color), [`corner_radius`](layer-rules.md#corner_radius), [`shadow`](layer-rules.md#shadow), [`capture`](layer-rules.md#capture)
+Fields: [`namespace`](layer-rules.md#namespace), [`position`](layer-rules.md#position), [`layer_order`](layer-rules.md#layer_order), [`opacity`](layer-rules.md#opacity), [`blur`](layer-rules.md#blur), [`border_width`](layer-rules.md#border_width), [`border_color`](layer-rules.md#border_color), [`corner_radius`](layer-rules.md#corner_radius), [`shadow`](layer-rules.md#shadow), [`capture`](layer-rules.md#capture), [`click_through`](layer-rules.md#click_through)
 
 <!-- /settings -->

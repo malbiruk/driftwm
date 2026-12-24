@@ -71,6 +71,38 @@ In pixels (default: 0).
 Apart from the color of the border, nothing in `[decorations]` counts for a layer surface.
 [Hiding a window](screenshots.md#hiding-a-window) says what `capture = false` hides.
 
+## Letting clicks through
+
+waybar is as wide as the screen, also when it draws only a few buttons. This rule gives clicks,
+scrolls and touches in the gaps to the window or the canvas behind:
+
+```toml
+[[layer_rules]]
+namespace     = "waybar"
+click_through = "transparent"
+```
+
+<!-- settings: layer_rules.click_through -->
+
+In each `[[layer_rules]]` entry:
+
+### `click_through`
+
+Lets the mouse, touch and pen through the surface to what is behind it.
+
+- `"transparent"`: where the surface draws nothing.
+- `false`: nowhere, the default.
+
+<!-- /settings -->
+
+- A shadow or a faint background color counts as drawn, and so does everything within 8 pixels of
+  something drawn.
+- The menus of the panel take all their clicks.
+- Some panels close a menu on a click beside it, with a see-through surface over the whole screen.
+  With the rule that click goes to what is behind, and the menu stays open.
+- The rule does nothing for a panel that is drawn by the graphics card. Such a panel has to set its
+  own click area.
+
 ## A place on the canvas
 
 With `position` a surface moves and zooms with the canvas, like a window. It is below the windows
@@ -135,8 +167,9 @@ On the canvas there is only one layer, and the surface that opened first is on t
 ## Several rules for one panel
 
 Every rule that matches counts, from top to bottom. A later rule wins for `opacity`, `blur`,
-`border_width`, `border_color`, `corner_radius`, `shadow`, `capture` and `layer_order`. `false`
-undoes an earlier `true`, and for `capture` the other way round.
+`border_width`, `border_color`, `corner_radius`, `shadow`, `capture`, `click_through` and
+`layer_order`. `false` undoes an earlier `true` or `"transparent"`, and for `capture` the other way
+round.
 
 ## When a rule counts
 

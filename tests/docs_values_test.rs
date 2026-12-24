@@ -611,6 +611,18 @@ fn listed_values_are_the_variants_and_load() {
             |c| c.window_rules.first().and_then(|r| r.confine_pointer),
         )
     });
+    check!(Row {
+        literal: raw,
+        ..row(
+            "click_through",
+            LAYER_RULES,
+            names!(bool {
+                true => "\"transparent\"",
+                false => "false",
+            }),
+            |c| c.layer_rules.first().and_then(|r| r.applied.click_through),
+        )
+    });
     check!(row(
         "decoration",
         RULES,

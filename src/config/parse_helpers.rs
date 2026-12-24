@@ -10,9 +10,9 @@ use smithay::utils::Transform;
 
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
-    BackendFileConfig, CanvasSizeFile, ConfinePointerFile, DecorationFileConfig, EffectsFileConfig,
-    HotCornersFile, LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile,
-    PinnedToScreenFile, RestoreWindowsFile, WidgetFile, WindowRuleFile, ZoomMinFile,
+    BackendFileConfig, CanvasSizeFile, ClickThroughFile, ConfinePointerFile, DecorationFileConfig,
+    EffectsFileConfig, HotCornersFile, LayerRuleFile, OutputOutlineConfig, OutputRuleFile,
+    PassListFile, PinnedToScreenFile, RestoreWindowsFile, WidgetFile, WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
     AppliedLayerRule, BackendConfig, CanvasSize, ConfinePointer, DecorationConfig, DecorationMode,
@@ -688,7 +688,20 @@ pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> La
         corner_radius,
         shadow,
         capture,
+        click_through,
     } = rule;
+    let click_through = click_through.and_then(|value| match value {
+        ClickThroughFile::Bool(false) => Some(false),
+        ClickThroughFile::Name(name) if name == "transparent" => Some(true),
+        _ => {
+            collect_warn(
+                errors,
+                "config: layer rule click_through takes false or \"transparent\", ignoring it"
+                    .to_string(),
+            );
+            None
+        }
+    });
     LayerRule {
         namespace: parse_pattern(namespace, errors),
         position: position.and_then(|p| parse_rule_position(p, "layer rule position", errors)),
@@ -704,6 +717,7 @@ pub(super) fn parse_layer_rule(rule: LayerRuleFile, errors: &mut Warnings) -> La
                 .map(|cr| clamp_warn(cr, 0, i32::MAX, "layer rule corner_radius", errors)),
             shadow,
             capture,
+            click_through,
         },
     }
 }

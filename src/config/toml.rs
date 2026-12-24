@@ -382,6 +382,14 @@ pub(super) enum ConfinePointerFile {
     Name(String),
 }
 
+/// A layer rule's `click_through` value: `false` or `"transparent"`.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum ClickThroughFile {
+    Bool(bool),
+    Name(String),
+}
+
 /// A `restore_windows` value, in `[session]` or a window rule: a bool, or the
 /// name of a restore mode.
 ///
@@ -474,6 +482,7 @@ pub(super) struct LayerRuleFile {
     pub corner_radius: Option<i32>,
     pub shadow: Option<bool>,
     pub capture: Option<bool>,
+    pub click_through: Option<ClickThroughFile>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
