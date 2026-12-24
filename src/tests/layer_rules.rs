@@ -77,6 +77,101 @@ border_width = 20
     );
 }
 
+/// Three places for the surfaces called `name`, each with a border of its own.
+fn three_places(name: &str) -> String {
+    [(-500, 10), (0, 20), (500, 30)]
+        .map(|(x, border)| {
+            format!(
+                "[[layer_rules]]\nnamespace = \"{name}\"\nposition = [{x}, 0]\n\
+                 border_width = {border}\n"
+            )
+        })
+        .concat()
+}
+
+fn open_bar(f: &mut Fixture, id: ClientId, name: &str) -> WlSurface {
+    map_top_layer(f, id, name, (300, 40), None)
+}
+
+fn close_bar(f: &mut Fixture, id: ClientId, surface: &WlSurface) {
+    f.client(id).layer(surface).layer_surface.destroy();
+    f.double_roundtrip(id);
+}
+
+/// The x and the border of the bars called `name` on the canvas, from the left.
+/// The size in the state has the border twice.
+fn places_and_borders(f: &mut Fixture, name: &str) -> Vec<(i64, i32)> {
+    state_info(f.state())
+        .canvas_layers
+        .iter()
+        .filter(|layer| layer.app_id == name)
+        .map(|layer| (layer.position[0], (layer.size[1] - 40) / 2))
+        .collect()
+}
+
+#[test]
+fn the_other_bars_keep_place_and_look_when_one_closes_and_it_comes_back_to_its_own() {
+    let all = [(-500, 10), (0, 20), (500, 30)];
+    for closes in 0..3 {
+        let (mut f, id) = fixture_with_an_output(&three_places("bar"));
+        let bars = [(); 3].map(|()| open_bar(&mut f, id, "bar"));
+        assert_eq!(places_and_borders(&mut f, "bar"), all, "precondition");
+
+        close_bar(&mut f, id, &bars[closes]);
+        let mut left = all.to_vec();
+        left.remove(closes);
+        assert_eq!(places_and_borders(&mut f, "bar"), left, "bar {closes}");
+
+        open_bar(&mut f, id, "bar");
+        assert_eq!(places_and_borders(&mut f, "bar"), all, "bar {closes}");
+        open_bar(&mut f, id, "bar");
+        assert_eq!(state_info(f.state()).layers, ["bar"], "no place is left");
+    }
+}
+
+#[test]
+fn bars_that_restart_one_after_the_other_come_back_to_their_places() {
+    let (mut f, id) = fixture_with_an_output(&three_places("bar"));
+    let mut bars = [(); 2].map(|()| open_bar(&mut f, id, "bar"));
+    for bar in &mut bars {
+        close_bar(&mut f, id, bar);
+        *bar = open_bar(&mut f, id, "bar");
+        assert_eq!(places_and_borders(&mut f, "bar"), [(-500, 10), (0, 20)]);
+    }
+}
+
+#[test]
+fn bars_of_another_name_take_no_place_away() {
+    let rules = three_places("bar") + &three_places("dock");
+    let (mut f, id) = fixture_with_an_output(&rules);
+    let first = open_bar(&mut f, id, "bar");
+    open_bar(&mut f, id, "dock");
+    open_bar(&mut f, id, "bar");
+    close_bar(&mut f, id, &first);
+    open_bar(&mut f, id, "dock");
+    assert_eq!(places_and_borders(&mut f, "bar"), [(0, 20)]);
+    assert_eq!(places_and_borders(&mut f, "dock"), [(-500, 10), (0, 20)]);
+}
+
+/// The rule for everything has no position, so it is what a bar has left when the
+/// reload takes the rule for its place away.
+#[test]
+fn a_reload_with_fewer_places_gives_no_bar_the_rule_of_another() {
+    let (mut f, id) = fixture_with_an_output(&three_places("bar"));
+    let first = open_bar(&mut f, id, "bar");
+    open_bar(&mut f, id, "bar");
+    close_bar(&mut f, id, &first);
+
+    reload(
+        &mut f,
+        "[[layer_rules]]\nnamespace = \"*\"\nborder_width = 1\n\
+         [[layer_rules]]\nnamespace = \"bar\"\nposition = [-500, 0]\nborder_width = 5\n",
+    );
+    assert_eq!(places_and_borders(&mut f, "bar"), [(0, 1)]);
+    open_bar(&mut f, id, "bar");
+    assert_eq!(places_and_borders(&mut f, "bar"), [(-500, 5), (0, 1)]);
+}
+
 /// Reload `rules` as the file. Only a real backend drains the mode changes that a
 /// reload queues, and the fixture's teardown wants none.
 fn reload(f: &mut Fixture, rules: &str) {
@@ -93,8 +188,10 @@ struct Pair {
 
 impl Pair {
     fn new(rules: &str) -> Self {
-        let mut f = Fixture::with_config(config(rules));
-        f.add_output(1, (1920, 1080));
+        Self::open_in(fixture_with_an_output(rules).0)
+    }
+
+    fn open_in(mut f: Fixture) -> Self {
         let mut surfaces = Vec::new();
         let clients = ["older", "newer"].map(|name| {
             let id = f.add_client();
@@ -156,6 +253,21 @@ fn a_layer_order_lifts_the_newer_surface_on_the_canvas() {
         .clicked(),
         "newer"
     );
+}
+
+#[test]
+fn a_surface_on_the_canvas_keeps_its_layer_order_when_the_first_of_its_name_closes() {
+    let (mut f, id) = fixture_with_an_output(
+        "[[layer_rules]]\nnamespace = \"older\"\nposition = [5000, 0]\nlayer_order = 2\n\
+         [[layer_rules]]\nnamespace = \"older\"\nposition = [0, 0]\n\
+         [[layer_rules]]\nnamespace = \"newer\"\nposition = [0, 0]\nlayer_order = 1\n",
+    );
+    let first = open_bar(&mut f, id, "older");
+    let mut pair = Pair::open_in(f);
+    assert_eq!(pair.clicked(), "newer", "precondition");
+
+    close_bar(&mut pair.f, id, &first);
+    assert_eq!(pair.clicked(), "newer");
 }
 
 #[test]

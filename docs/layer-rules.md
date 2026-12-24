@@ -104,9 +104,8 @@ namespace = "waybar"
 position  = [0, -400]       # the second bar
 ```
 
-A third bar opens on the screen, and every rule for `waybar` counts for its look. Only open
-surfaces count: when the first bar closes, the second one keeps its place but takes the look of the
-first rule, and the first one opens again at the place of the second.
+A third bar opens on the screen, and every rule for `waybar` counts for its look. When a bar closes,
+its rule is free again, and the next bar to open takes the first free one.
 
 ## Order of panels
 

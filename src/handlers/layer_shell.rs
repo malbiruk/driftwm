@@ -124,12 +124,16 @@ impl WlrLayerShellHandler for DriftWm {
 
         self.note_layer_namespace(&namespace);
 
-        let existing_count = self
-            .canvas_layers
-            .iter()
-            .filter(|cl| cl.namespace == namespace)
-            .count();
-        if let Some(rule_position) = self.config.nth_layer_position(&namespace, existing_count) {
+        // The first free one, so that a bar that opens again gets its place back.
+        let rule_index = (0..)
+            .find(|&index| {
+                !self
+                    .canvas_layers
+                    .iter()
+                    .any(|cl| cl.namespace == namespace && cl.rule_index == index)
+            })
+            .unwrap();
+        if let Some(rule_position) = self.config.nth_layer_position(&namespace, rule_index) {
             // No configure here: the size request arrives with the first
             // commit, and the commit handler answers it.
             let desktop_surface = desktop::LayerSurface::new(surface, namespace.clone());
@@ -145,6 +149,7 @@ impl WlrLayerShellHandler for DriftWm {
                 rule_position,
                 position: None,
                 namespace,
+                rule_index,
                 output: resolved_output,
                 configured_size: None,
             });

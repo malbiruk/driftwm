@@ -1623,8 +1623,7 @@ impl Config {
         applied
     }
 
-    /// The canvas point for the surface that opens after `n` others of its
-    /// namespace on the canvas: the Nth matching rule with a `position`, so two
+    /// The `position` of the `n`th matching rule that has one, from 0, so two
     /// bars of one name can each have a place.
     pub fn nth_layer_position(&self, namespace: &str, n: usize) -> Option<(i64, i64)> {
         self.layer_rules

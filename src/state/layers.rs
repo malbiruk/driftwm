@@ -151,6 +151,9 @@ pub struct CanvasLayer {
     /// Internal canvas position (Y-down, top-left). None until first commit reveals size.
     pub position: Option<driftwm::canvas::CanvasLoc>,
     pub namespace: String,
+    /// Which of the rules with a `position` it took when it opened, from 0. No
+    /// other open canvas layer of its namespace has the same.
+    pub rule_index: usize,
     /// The output it was created for, entered then unless it is a placeholder
     /// (no monitor attached). Until the layer has a position it is told this
     /// output's scale. Its logical size fills a dimension the client requests as 0.
@@ -205,18 +208,13 @@ impl DriftWm {
             .collect()
     }
 
-    /// What the layer rules set for the canvas layer at `idx`. Rules resolve per
-    /// *instance*, the count of open canvas layers of its namespace ahead of this
-    /// one in the Vec. Once an earlier one closes or a reload changes the rules,
-    /// that can be another positioned rule than the one its place came from.
+    /// What the layer rules set for the canvas layer at `idx`: of the rules with
+    /// a `position` only its own counts. After a reload that can be another one
+    /// than its place came from, or none.
     pub fn canvas_layer_applied_rule(&self, idx: usize) -> driftwm::config::AppliedLayerRule {
         let cl = &self.canvas_layers[idx];
-        let instance_idx = self.canvas_layers[..idx]
-            .iter()
-            .filter(|other| other.namespace == cl.namespace)
-            .count();
         self.config
-            .resolve_layer_rules_for_instance(&cl.namespace, instance_idx)
+            .resolve_layer_rules_for_instance(&cl.namespace, cl.rule_index)
     }
 
     /// The chrome a canvas layer wears. A layer never gets a title bar and does
@@ -234,9 +232,8 @@ impl DriftWm {
     /// Indices into `canvas_layers`, topmost first: higher `layer_order`
     /// rules stack above; ties keep the existing first-mapped-on-top order.
     /// Shared by canvas-layer rendering and hit-testing, like
-    /// [`Self::layers_on_sorted`] for the screen-space layers. Rules resolve
-    /// per instance (same prefix-count as the render path), so two positioned
-    /// rules for the same namespace can order their instances independently.
+    /// [`Self::layers_on_sorted`] for the screen-space layers. Two positioned
+    /// rules for the same namespace can order their surfaces independently.
     pub fn canvas_layer_indices_sorted(&self) -> Vec<usize> {
         if self.canvas_layers.len() < 2 {
             return (0..self.canvas_layers.len()).collect();
