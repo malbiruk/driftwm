@@ -1619,7 +1619,10 @@ fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_client_sets_ano
             let (screen, pictures) = s.pictures_of_output();
             let in_sight = |p: &Picture| p.part((x, y, ICON.2, ICON.3)).into_iter().all(is_green);
             assert!(in_sight(&screen), "the screen shows it at {x}, {y}");
-            pictures.iter().any(in_sight)
+            let shown = pictures.iter().any(in_sight);
+            let green = pictures.iter().any(|p| p.green() > 0);
+            assert_eq!(green, shown, "a part of it at {x}, {y}");
+            shown
         };
         s.glass("plain", (20, 200), (100, 80));
         let secret = s.window("secret-app", (200, 120), (160, 100));
@@ -1738,15 +1741,19 @@ fn what_an_x_app_opens_unseen_stays_hidden_when_the_hidden_window_closes() {
 }
 
 /// An X11 app can name its window after the first picture. From then on the
-/// rules for that name count.
+/// rules for that name count, whatever the title, also for its stand-in.
 #[test]
 #[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
 fn an_x_window_that_gets_its_name_late_is_hidden_only_if_a_rule_hides_that_name() {
     let _gl = gl::lock();
-    for (name, hidden) in [("plain", false), ("secret-late", true)] {
-        let Some(mut s) = Scene::new("capture rule, late name", &toml(false, ""), 1.0) else {
+    let desktop = TempDir::new();
+    let more = "\n[session]\nsuspend_on_close = true\n\n\
+                [[window_rules]]\napp_id = \"titled\"\ntitle = \"Private*\"\ncapture = false\n";
+    for (name, hidden) in [("plain", false), ("secret-late", true), ("titled", true)] {
+        let Some(mut s) = Scene::new("capture rule, late name", &toml(false, more), 1.0) else {
             return;
         };
+        s.apps(&desktop, &[name]);
         s.x_bridge();
         s.window("secret-app", (400, 200), (160, 100));
         let late = s.window("", (200, 120), (100, 80));
@@ -1757,8 +1764,19 @@ fn an_x_window_that_gets_its_name_late_is_hidden_only_if_a_rule_hides_that_name(
         assert!(!is_shown(&mut s), "without a name");
         let window = s.f.client(s.client).window(&late);
         window.xdg_toplevel.set_app_id(name.to_owned());
-        s.f.double_roundtrip(s.client);
-        assert_eq!(is_shown(&mut s), !hidden, "{name}");
+        for title in ["Private notes", "Notes"] {
+            let window = s.f.client(s.client).window(&late);
+            window.xdg_toplevel.set_title(title.to_owned());
+            s.f.double_roundtrip(s.client);
+            assert_eq!(is_shown(&mut s), !hidden, "{name}, {title}");
+        }
+
+        let used = window_by_app_id(&mut s.f, name).unwrap();
+        s.f.state().touch_young_window(&used);
+        s.close(&late);
+        s.tick(super::MAX_TICKS);
+        assert_eq!(s.stand_ins().len(), 1, "test setup bug: no stand-in");
+        assert_eq!(is_shown(&mut s), !hidden, "the stand-in of {name}");
     }
 }
 

@@ -93,11 +93,12 @@ In each `[[window_rules]]` entry:
   and then until it sets another.
 - All X11 apps count as one app. Beside a hidden X11 window, the menus, the pointer images and the
   windows without an `app_id` of every X11 app are hidden too. Such menus and windows stay hidden
-  when the hidden window closes.
+  when the hidden window closes. While that window isn't open, the tray menu of its app is in the
+  picture.
 - The [stand-in](suspend.md) of a hidden window is black too. After a restart, a rule hides it by
   its `app_id` alone, even if the rule also has a `title`.
 - A blurred window or panel has no blur in the picture while something hidden is behind or close
-  to it.
+  to it. One hidden panel on the layer Bottom or Background can take the blur out of every window.
 - The title, place and size are not hidden. Panels and other programs list the title, and a
   program that records can tell when something in the box changes.
 - A program that reads the picture straight from the graphics card still records the window, and

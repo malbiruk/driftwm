@@ -83,11 +83,14 @@ impl DriftWm {
     }
 
     /// Of a window that came without an app_id: an X11 app can set it later, and
-    /// then the rules for that name count.
+    /// then the rules for that name count. One that asks for a title hides the
+    /// window under any, as titles change.
     fn name_hides(&self, window: &WlSurface) -> bool {
         let (app_id, title) = window_app_id_title(window);
         let rule = self.config.resolve_window_rules(&app_id, &title);
-        app_id.is_empty() || rule.is_some_and(|rule| rule.hidden_from_captures())
+        app_id.is_empty()
+            || self.app_hidden_from_captures(&app_id)
+            || rule.is_some_and(|rule| rule.hidden_from_captures())
     }
 
     /// Marks what the X bridge opens beside a hidden window. Drawing it is too

@@ -293,7 +293,7 @@ impl DriftWm {
         };
         // A record has no title, so a rule that asks for one doesn't match.
         let rule = self.config.resolve_window_rules(&identity.app_id, "");
-        let hidden = self.record_hidden_from_captures(&identity.app_id);
+        let hidden = self.app_hidden_from_captures(&identity.app_id);
         let mut s =
             SuspendedWindow::new(sid, size, identity, entry.origin, entry.csd).with_rule(rule);
         if hidden {
@@ -815,11 +815,11 @@ impl DriftWm {
             .unwrap_or(self.config.session.restore_windows)
     }
 
-    /// Whether a window rule hides what a record saved from captures. As
+    /// Whether a window rule hides an app from captures, whatever the title. As
     /// [`Self::resolve_restore_windows_for_record`], keyed on `app_id` alone. A
     /// rule with a title may have been for another window, so it can only hide:
     /// too much is black rather than too little.
-    fn record_hidden_from_captures(&self, app_id: &str) -> bool {
+    pub(super) fn app_hidden_from_captures(&self, app_id: &str) -> bool {
         self.config
             .window_rules
             .iter()
