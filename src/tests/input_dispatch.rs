@@ -12,6 +12,7 @@ use std::time::Duration;
 use driftwm::config::{BTN_LEFT, BTN_MIDDLE, Config};
 use smithay::backend::input::ButtonState;
 use smithay::desktop::Window;
+use smithay::input::pointer::CursorImageStatus;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Transform};
 
 use crate::input::is_interaction_tail;
@@ -21,7 +22,7 @@ use super::client::ClientId;
 use super::client::TouchEvent;
 use super::input_backend::{
     FakeDevice, button_event, click, key_press, key_release, pointer_to, pointer_to_screen, press,
-    touch_cancel, touch_down, touch_motion, touch_up_event,
+    release, touch_cancel, touch_down, touch_motion, touch_up_event,
 };
 use super::{
     Fixture, PositionOfI32, config, keyboard_focus, last_configured, map_window, server_surface,
@@ -387,4 +388,84 @@ fn a_vt_switch_ends_a_repeated_action() {
         (440, 300),
         "the held action must not keep firing on the VT we left"
     );
+}
+
+/// The app that something is dragged out of sets or hides the pointer until the
+/// drag ends. With the pointer on no surface nothing else would take that back.
+#[test]
+fn the_pointer_is_a_plain_one_after_a_drag() {
+    let over_the_other = Point::from((1200.0, 150.0));
+    let on_the_canvas = Point::from((700.0, 700.0));
+    let mouse = FakeDevice::mouse();
+    for hides in [false, true] {
+        for (to, origin_closes) in [
+            (over_the_other, false),
+            (on_the_canvas, false),
+            (on_the_canvas, true),
+        ] {
+            let mut f = Fixture::new();
+            f.add_output(1, (1920, 1080));
+            let id = f.add_client();
+            two_windows(&mut f, id);
+            f.client(id).get_data_device();
+            f.double_roundtrip(id);
+            let origin = f.client(id).state.windows[0].surface.clone();
+            pointer_to(&mut f, &mouse, Point::from((200.0, 150.0)));
+            press(&mut f, &mouse, BTN_LEFT);
+            f.double_roundtrip(id);
+            let serial = f.client(id).state.pointer_button_serial.unwrap();
+            f.client(id).start_drag(&origin, serial);
+            f.double_roundtrip(id);
+            // The first move of a drag takes the pointer off its surface.
+            pointer_to(&mut f, &mouse, Point::from((210.0, 160.0)));
+            let client = f.client(id);
+            let image = client.create_icon_surface();
+            client.set_pointer_image((!hides).then_some(&image));
+            f.double_roundtrip(id);
+            let plain = CursorImageStatus::default_named();
+            assert_ne!(f.state().cursor.cursor_status, plain, "the source's own");
+
+            if origin_closes {
+                f.client(id).window(&origin).destroy();
+                f.roundtrip(id);
+            }
+            pointer_to(&mut f, &mouse, to);
+            if !origin_closes {
+                release(&mut f, &mouse, BTN_LEFT);
+            }
+
+            assert_eq!(
+                f.state().cursor.cursor_status,
+                plain,
+                "hides: {hides}, to {to:?}, origin closes: {origin_closes}"
+            );
+        }
+    }
+}
+
+/// A click that starts a drag and never moves leaves the pointer on the app,
+/// which gets no enter to set its image again.
+#[test]
+fn an_app_keeps_its_pointer_image_when_its_drag_goes_nowhere() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    two_windows(&mut f, id);
+    f.client(id).get_data_device();
+    f.double_roundtrip(id);
+    let origin = f.client(id).state.windows[0].surface.clone();
+    let mouse = FakeDevice::mouse();
+    pointer_to(&mut f, &mouse, Point::from((200.0, 150.0)));
+    f.double_roundtrip(id);
+    f.client(id).hide_pointer_cursor();
+    press(&mut f, &mouse, BTN_LEFT);
+    f.double_roundtrip(id);
+    let serial = f.client(id).state.pointer_button_serial.unwrap();
+    f.client(id).start_drag(&origin, serial);
+    f.double_roundtrip(id);
+    assert!(f.state().seat.get_pointer().unwrap().is_grabbed());
+
+    release(&mut f, &mouse, BTN_LEFT);
+
+    assert_eq!(f.state().cursor.cursor_status, CursorImageStatus::Hidden);
 }

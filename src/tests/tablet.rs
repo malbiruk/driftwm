@@ -1365,6 +1365,28 @@ fn a_pen_can_drag_and_drop_between_tablet_clients() {
     );
 }
 
+/// The tool stays on its window through a drag that ends there, so the client
+/// hears of nothing that would make it set its image again.
+#[test]
+fn a_tablet_client_keeps_its_tool_cursor_after_a_drag_inside_its_window() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let (id, surface, origin) = tablet_client_with_window(&mut f);
+    f.client(id).get_data_device();
+    f.double_roundtrip(id);
+    let at = origin + Point::from((100.0, 100.0));
+    let (device, serial) = pen_tip_down_on_tablet_client(&mut f, id, at);
+    f.client(id).start_drag(&surface, serial);
+    f.double_roundtrip(id);
+    pen_to(&mut f, &device, at + Point::from((60.0, 40.0)));
+    f.state()
+        .tablet_tool_image(&fake_tool(), CursorImageStatus::Hidden);
+
+    pen_tip_up(&mut f, &device);
+
+    assert_eq!(f.state().cursor.cursor_status, CursorImageStatus::Hidden);
+}
+
 /// A scroll-pan slides windows under a cursor the pen still owns. The tablet
 /// client found there may be entered, but every scroll event after it must
 /// stay off `wl_pointer`, or each one reads as a mouse move and scroll.

@@ -1652,45 +1652,6 @@ fn a_pointer_image_stays_hidden_when_its_window_closes_until_the_pointer_enters_
     }
 }
 
-/// The app that something is dragged out of sets the pointer image until the
-/// drop. The window dropped on gets a plain pointer, not that image.
-#[test]
-#[ignore = "needs Mesa surfaceless EGL; run with --include-ignored"]
-fn the_pointer_image_of_a_drag_ends_with_the_drop() {
-    let _gl = gl::lock();
-    for capture in [true, false] {
-        let Some(mut s) = Scene::new("capture rule, drop", &toml(capture, ""), 1.0) else {
-            return;
-        };
-        s.glass("plain", (20, 200), (100, 80));
-        let secret = s.window("secret-app", (200, 120), (160, 100));
-        s.press((250.0, 170.0));
-        let image = s.pointer_image((250.0, 170.0));
-        let client = s.f.client(s.client);
-        let serial = client.state.pointer_button_serial.unwrap();
-        client.start_drag(&secret, serial);
-        s.f.double_roundtrip(s.client);
-        let mouse = FakeDevice::mouse();
-        // The first move of a drag takes the pointer off its surface.
-        pointer_to(&mut s.f, &mouse, Point::from((260.0, 180.0)));
-        s.f.client(s.client).set_pointer_image(Some(&image));
-        s.f.double_roundtrip(s.client);
-        s.close(&secret);
-        s.tick(super::MAX_TICKS);
-        s.f.client(s.client).set_pointer_image(Some(&image));
-        s.f.double_roundtrip(s.client);
-        assert_eq!(s.image_is_shown((260, 180)), capture, "dragged");
-
-        pointer_to(&mut s.f, &mouse, Point::from((30.0, 210.0)));
-        release(&mut s.f, &mouse, BTN_LEFT);
-        s.f.double_roundtrip(s.client);
-        let (screen, pictures) = s.pictures_of_output();
-        for picture in pictures.iter().chain([&screen]) {
-            assert_eq!(picture.green(), 0, "{}: dropped", picture.way);
-        }
-    }
-}
-
 /// With no button held the pointer isn't on the window that closed, so the next
 /// image is for one that shows.
 #[test]

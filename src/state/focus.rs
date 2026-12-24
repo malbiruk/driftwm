@@ -135,11 +135,6 @@ impl PointerTarget<DriftWm> for FocusTarget {
         if data.pointer_pen_tool().is_none() {
             data.cursor.image_hidden = false;
         }
-        // The source of a drag sets an image while the pointer is on no surface,
-        // which the drop would show over this one.
-        if matches!(data.cursor.cursor_status, CursorImageStatus::Surface(_)) {
-            data.cursor_image(seat, CursorImageStatus::default_named());
-        }
         data.pointer_mute.frame_owed = true;
         <WlSurface as PointerTarget<DriftWm>>::enter(&self.0, seat, data, event);
     }
