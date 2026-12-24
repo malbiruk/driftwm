@@ -494,10 +494,7 @@ fn restore_fullscreen_view_leaves_the_client_seated_even_when_its_own_refresh_is
     // origin, entry and exit round-trip the window's stage position and the
     // viewport back to themselves precisely — no rounding noise for the skip
     // to hide behind.
-    f.state().with_output_state(|os| {
-        os.zoom = 1.0;
-        os.camera = Point::from((0.0, 0.0));
-    });
+    super::park_view(&mut f, Point::from((0.0, 0.0)), 1.0);
 
     let center = Point::from((200.0, 150.0));
     pointer_to(&mut f, &device, center);

@@ -646,8 +646,13 @@ pub struct HomeReturn {
 /// only the restore payload.
 #[derive(Clone)]
 pub struct FullscreenReturn {
+    /// The view at the entry, or where a flight that the entry stopped was to
+    /// land.
     pub camera: Point<f64, Logical>,
     pub zoom: f64,
+    /// What the screen showed at the entry, and shows behind the window until
+    /// that covers it.
+    pub entry_view: (Point<f64, Logical>, f64),
     /// If the window was screen-pinned when it entered fullscreen, its pin
     /// site, re-inserted on exit so fullscreen is a transparent round-trip
     /// (pinned → fullscreen → pinned) rather than a permanent unpin.

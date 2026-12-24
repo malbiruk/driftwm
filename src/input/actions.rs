@@ -394,7 +394,11 @@ impl DriftWm {
                             .as_ref()
                             .is_some_and(|w| self.stage.contains(w));
                         if can_fullscreen {
-                            // Set camera/zoom directly — enter_fullscreen locks the viewport
+                            // Set camera/zoom directly — enter_fullscreen locks the viewport.
+                            // A flight still in the air would be what it saves.
+                            if let Some(output) = self.active_output() {
+                                self.cancel_animations_on(&output);
+                            }
                             self.set_camera(ret.camera);
                             self.set_zoom(ret.zoom);
                             let window = ret.fullscreen_window.as_ref().unwrap();

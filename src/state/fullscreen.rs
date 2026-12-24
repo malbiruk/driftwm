@@ -182,6 +182,7 @@ impl DriftWm {
             let os = super::output_state(&output);
             (os.camera, os.zoom)
         };
+        let (landing_camera, landing_zoom) = self.landing_view_on(&output);
 
         // A game that maps straight into fullscreen commits its first buffer at
         // a throwaway default before it learns it's fullscreen, and that size is
@@ -199,8 +200,8 @@ impl DriftWm {
                 (viewport_size.h / 2).max(cons.min.h),
             ));
             let loc = CanvasLoc::truncated(Point::from((
-                saved_camera.x + viewport_size.w as f64 / 2.0 / saved_zoom,
-                saved_camera.y + viewport_size.h as f64 / 2.0 / saved_zoom,
+                landing_camera.x + viewport_size.w as f64 / 2.0 / landing_zoom,
+                landing_camera.y + viewport_size.h as f64 / 2.0 / landing_zoom,
             ))) - Point::from((size.w / 2, size.h / 2));
             self.stage.set_drawn_size(window, None);
             (size, loc)
@@ -218,8 +219,9 @@ impl DriftWm {
                 .set_fullscreen_awaiting_size(&output.name(), Some(window.geometry().size));
         }
         super::output_state(&output).fullscreen_return = Some(super::FullscreenReturn {
-            camera: saved_camera,
-            zoom: saved_zoom,
+            camera: landing_camera,
+            zoom: landing_zoom,
+            entry_view: (saved_camera, saved_zoom),
             pinned: saved_pinned,
         });
 

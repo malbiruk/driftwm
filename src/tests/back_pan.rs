@@ -79,6 +79,7 @@ fn hold_view(f: &mut Fixture, zoom: f64) {
         os.camera_target = None;
         os.zoom = zoom;
         os.zoom_target = None;
+        os.zoom_animation_anchor = None;
     });
 }
 

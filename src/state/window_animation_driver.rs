@@ -660,7 +660,7 @@ impl DriftWm {
             (
                 os.camera,
                 os.zoom,
-                os.fullscreen_return.as_ref().map(|r| (r.camera, r.zoom)),
+                os.fullscreen_return.as_ref().map(|r| r.entry_view),
             )
         };
         match parked {
@@ -1125,7 +1125,7 @@ impl DriftWm {
             .then(|| self.stage.fullscreen_output_of(window))
             .flatten()
             .and_then(|name| self.output_by_name(name))
-            .and_then(|o| output_state(&o).fullscreen_return.as_ref().map(|r| r.zoom))
+            .map(|o| self.world_view(&o).1)
             .filter(|&zoom| zoom > 1.0);
         let stretch_in = entry_zoom.map_or(stretch, |zoom| stretch / zoom);
         (render_scale * stretch).min(capped * stretch_in.max(1.0))

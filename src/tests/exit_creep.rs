@@ -562,4 +562,13 @@ fn a_window_under_the_restore_floor_is_centred_in_the_view_after_fullscreen() {
 
     // View top-left (1200, 1200) plus half the 1920x1080 output, minus half the window.
     assert_eq!(pos(&mut f, &a), (1200 + 960 - 45, 1200 + 540 - 45));
+
+    // The view it comes back to is the one a flight was going to.
+    let output = f.state().active_output().unwrap();
+    f.state()
+        .set_camera_anchor(&output, pt(3000.0, 2000.0), pt(960.0, 540.0), 1.0);
+    f.state().tick_viewports(super::TICK);
+    enter_fullscreen(&mut f, id, &a, &surface);
+    exit_fullscreen(&mut f, id, &a, &surface, tiny);
+    assert_eq!(pos(&mut f, &a), (3000 - 45, 2000 - 45));
 }

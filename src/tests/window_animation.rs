@@ -934,6 +934,68 @@ fn the_scene_keeps_its_view_until_the_fullscreen_entry_lands() {
     f.state().exit_fullscreen_on(&output);
 }
 
+/// A fullscreen stops a flight of the camera on the way. However it ends, the
+/// view comes back where the flight was to land. Until the window covers the
+/// output, the scene behind it stays where the flight was stopped.
+#[test]
+fn a_fullscreen_entered_in_a_flight_comes_back_to_where_the_flight_lands() {
+    for end in ["left", "taken over and left", "closed"] {
+        let mut f = Fixture::new();
+        let output = f.add_output(1, (1920, 1080));
+        let id = f.add_client();
+        let other = map_window(&mut f, id, "other", (800, 600));
+        let surface = map_window(&mut f, id, "fs", (800, 600));
+        let mut window = window_by_app_id(&mut f, "fs").unwrap();
+        f.state().map_window(window.clone(), (1500, 1000), false);
+        reset_view(&mut f);
+        tick_until_settled(&mut f);
+        let view = |f: &mut Fixture| f.state().with_output_state(|os| (os.camera, os.zoom));
+
+        let middle = Point::from((960.0, 540.0));
+        f.state()
+            .set_camera_anchor(&output, Point::from((3000.0, 2000.0)), middle, 0.5);
+        let landing = f.state().landing_view_on(&output);
+        f.state().tick_viewports(TICK);
+        let stopped = view(&mut f).unwrap();
+        assert_ne!(stopped, landing, "precondition: the flight is under way");
+
+        f.client(id).window(&surface).set_fullscreen(None);
+        f.double_roundtrip(id);
+        assert_eq!(f.state().world_view(&output), stopped, "behind the entry");
+        super::adopt_last_configure(&mut f, id, &surface);
+        tick_until_settled(&mut f);
+
+        if end == "taken over and left" {
+            f.client(id).window(&other).set_fullscreen(None);
+            f.double_roundtrip(id);
+            super::adopt_last_configure(&mut f, id, &other);
+            super::adopt_last_configure(&mut f, id, &surface);
+            tick_until_settled(&mut f);
+            window = window_by_app_id(&mut f, "other").unwrap();
+        }
+        assert!(f.state().stage.is_fullscreen(&window), "precondition");
+        if end == "closed" {
+            f.client(id).window(&surface).destroy();
+            f.double_roundtrip(id);
+        } else {
+            f.state().exit_fullscreen_on(&output);
+            let eid = element_id(&mut f, &window);
+            let visual = f.state().window_animations.geometry_visual_rect(eid);
+            let visual = visual.expect("it shrinks from the whole screen");
+            let (camera, zoom) = view(&mut f).unwrap();
+            assert_eq!(
+                (
+                    (visual.loc - camera).upscale(zoom),
+                    visual.size.upscale(zoom)
+                ),
+                (Point::from((0.0, 0.0)), Size::from((1920.0, 1080.0))),
+                "{end}: the window starts from what is on the screen"
+            );
+        }
+        assert_eq!(view(&mut f), Some(landing), "{end}");
+    }
+}
+
 /// A frozen fullscreen picture claims to cover its output, and that claim culls
 /// everything underneath. It is only good while the output still shows the view
 /// the picture froze under: a pan gesture, its momentum or a navigation action
@@ -3454,6 +3516,25 @@ fn home_toggle_returns_to_fullscreen_instantly() {
         f.state().chrome_fullscreen(&window),
         "and with the fullscreen look already on screen"
     );
+}
+
+/// The view the second HomeToggle goes back to is where leaving that fullscreen
+/// leads, not where a flight that it cut short was going.
+#[test]
+fn home_toggle_back_to_fullscreen_drops_a_flight_under_way() {
+    let mut f = Fixture::new();
+    let (_id, _surface, window) = fullscreen_away_from_home(&mut f);
+    let output = f.state().active_output().unwrap();
+    f.state().execute_action(&Action::HomeToggle);
+    let middle = Point::from((960.0, 540.0));
+    f.state()
+        .set_camera_anchor(&output, Point::from((100.0, 0.0)), middle, 1.0);
+
+    f.state().execute_action(&Action::HomeToggle);
+    assert!(f.state().stage.is_fullscreen(&window), "precondition");
+    f.state().exit_fullscreen_on(&output);
+
+    assert_eq!(f.state().camera(), Point::from((5000.0, 5000.0)));
 }
 
 /// A touch tier-crossing exits fullscreen before the action is even dispatched,

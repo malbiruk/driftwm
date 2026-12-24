@@ -1257,6 +1257,35 @@ fn quit_in_the_middle_of_a_flight_saves_its_landing() {
 }
 
 #[test]
+fn a_fullscreen_entered_in_a_flight_is_saved_at_its_landing() {
+    for unplugged in [false, true] {
+        let tmp = TempDir::new();
+        let path = tmp.path().join("session.json");
+        let mut f = camera_restoring(&path);
+        f.add_output(1, (1920, 1080));
+        let out2 = f.add_output(2, (1920, 1080));
+        let id = f.add_client();
+        map_window(&mut f, id, "alpha", (400, 300));
+        let alpha = window_by_app_id(&mut f, "alpha").unwrap();
+        park(&out2, VIEW_A);
+        let landing = take_off(&mut f, &out2);
+        f.state().tick_viewports(TICK);
+        assert_ne!(view_of(&out2), landing, "precondition: on the way");
+
+        f.state().enter_fullscreen(&alpha, Some(out2.clone()));
+        if unplugged {
+            f.remove_output(&out2);
+            f.state().session_store_write_now();
+        } else {
+            f.state().execute_action(&driftwm::config::Action::Quit);
+        }
+
+        let saved = saved_view(&path, "HEADLESS-2");
+        assert_eq!(saved, Some(landing), "unplugged: {unplugged}");
+    }
+}
+
+#[test]
 fn a_flight_asks_for_a_write_when_it_starts_and_not_again() {
     let tmp = TempDir::new();
     let path = tmp.path().join("session.json");
