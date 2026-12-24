@@ -909,7 +909,7 @@
 # # `[[layer_rules]]`.
 # #
 # # Supported fields:
-# #   app_id                — app id of the window. For X11 apps the `WM_CLASS` instance, usually in lower case
+# #   app_id                — app id of the window. For X11 apps the second name in `WM_CLASS`, such as `XTerm`
 # #   title                 — title of the window when it opens
 # #   position              — [x, y], the middle of the window in canvas pixels, with y up. For a window pinned to
 # #                           the screen, `pinned_to_screen` says where it counts from

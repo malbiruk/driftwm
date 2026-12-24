@@ -41,7 +41,7 @@ In each `[[window_rules]]` entry:
 
 ### `app_id`
 
-App id of the window. For X11 apps the `WM_CLASS` instance, usually in lower case.
+App id of the window. For X11 apps the second name in `WM_CLASS`, such as `XTerm`.
 
 ### `title`
 

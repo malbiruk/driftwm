@@ -1098,7 +1098,7 @@ pub enum CanvasSize {
 pub struct WindowRule {
     // ── Match criteria (all that are Some must match) ─────────────────
     /// Wayland `app_id`. X11 apps proxied via xwayland-satellite arrive
-    /// with `app_id` set from `WM_CLASS` instance (typically lowercase).
+    /// with `app_id` set from the class in `WM_CLASS`, its second name.
     pub app_id: Option<Pattern>,
     /// Window title.
     pub title: Option<Pattern>,
