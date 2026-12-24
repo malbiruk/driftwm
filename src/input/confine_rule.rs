@@ -48,9 +48,8 @@ impl PointerHold {
                 (on_screen, held)
             }
             Self::Screen(area) => {
-                // The pointer is stored on the canvas and can come back from
-                // there a hair less than it was. The app is told multiples of
-                // 1/256, so a hair more doesn't reach it.
+                // Stored on the canvas, the point can come back a hair lower.
+                // The app is told multiples of 1/256, so it doesn't see this one.
                 let mut area = *area;
                 area.loc += Point::from((1.0 / 1024.0, 1.0 / 1024.0));
                 let held = clamp_to_rect(screen, area, 1.0);
@@ -64,7 +63,7 @@ impl DriftWm {
     /// What the next relative motion can't leave: the focused window's content,
     /// if its rule asks for it and the pointer is in it.
     pub(super) fn pointer_hold(&self) -> Option<PointerHold> {
-        // Far out the mouse acts on whole windows.
+        // Zoomed out, the mouse acts on whole windows.
         if self.pick_mode() {
             return None;
         }
@@ -113,9 +112,8 @@ impl DriftWm {
         area.contains(canvas).then_some(PointerHold::Canvas(area))
     }
 
-    /// A press in the app and the window's own menu leave the pointer held. A
-    /// move, a resize, a pan or a drag and drop has to reach any place, and
-    /// another surface's menu its own entries.
+    /// A press in the app and the window's own menu do. A move, a pan or a drag
+    /// and drop has to reach any place, another surface's menu its entries.
     fn grab_lets_hold(&self, surface: &WlSurface) -> bool {
         let Some(pointer) = self.seat.get_pointer() else {
             return false;
@@ -132,10 +130,8 @@ impl DriftWm {
         }
     }
 
-    /// The window `focus` belongs to, if its rule holds the pointer outside
-    /// fullscreen too. With `focus_follows_mouse` a motion inside such a window
-    /// doesn't focus it: a key that has just left it for another window would be
-    /// undone, with the pointer held in it again.
+    /// The window `focus` belongs to, if its rule also holds outside fullscreen.
+    /// Hover from inside one would undo the key that has just left it.
     pub(super) fn always_confining(&self, focus: Option<&FocusTarget>) -> Option<Window> {
         let window = self.window_for_surface_root(&focus?.0)?;
         let rule = window
@@ -144,11 +140,10 @@ impl DriftWm {
         (rule.confine_pointer == ConfinePointer::Always).then_some(window)
     }
 
-    /// The open menus of the window `root` belongs to, measured from its
-    /// content. A tooltip or an input method's box is none: it closes by itself,
-    /// and a pointer it had let out would be free.
+    /// The open menus of the window `root` belongs to, measured from its content.
+    /// Not a tooltip: it closes by itself, and a pointer in it would be free.
     fn menu_rects(&self, root: &WlSurface) -> Vec<Rectangle<i32, Logical>> {
-        // The X bridge opens menus without a grab, so there every popup counts.
+        // The X bridge opens menus without a grab, so every popup of it counts.
         let every = from_x_bridge(Some(root));
         let mut menu = self
             .popup_grab

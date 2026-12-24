@@ -35,6 +35,7 @@ const LEFT: &str = "HEADLESS-1";
 const RIGHT: &str = "HEADLESS-2";
 /// Farther than any window or monitor here is wide.
 const FAR: f64 = 3000.0;
+const HOVER: &str = "focus_follows_mouse = true\n";
 
 struct Scene {
     f: Fixture,
@@ -118,6 +119,13 @@ impl Scene {
 
     fn push(&mut self, x: f64, y: f64) {
         pointer_relative_motion(&mut self.f, &FakeDevice::mouse(), (x, y).into());
+    }
+
+    fn send_pointer(&mut self, dir: Direction) {
+        self.f
+            .state()
+            .execute_action(&Action::SendCursorToOutput(dir));
+        self.f.state().refresh_pointer_focus();
     }
 
     /// The pointer's monitor and place on it.
@@ -807,8 +815,6 @@ fn a_pen_and_an_absolute_pointer_go_where_they_point() {
     s.assert_at(LEFT, (100.0, 100.0), "a pen");
 }
 
-const HOVER: &str = "focus_follows_mouse = true\n";
-
 /// `Alt+Tab` to a window in view leaves the pointer over the one it came from.
 /// The next small motion would bring that one back and hold the pointer again.
 #[test]
@@ -861,15 +867,6 @@ fn with_focus_follows_mouse_a_motion_within_the_window_answers_for_a_view_that_m
     s.push(5.0, 0.0);
     s.f.state().refresh_pointer_focus();
     s.assert_focus(&other, "a motion within the window");
-}
-
-impl Scene {
-    fn send_pointer(&mut self, dir: Direction) {
-        self.f
-            .state()
-            .execute_action(&Action::SendCursorToOutput(dir));
-        self.f.state().refresh_pointer_focus();
-    }
 }
 
 #[test]
