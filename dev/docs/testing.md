@@ -22,6 +22,11 @@ under `cargo test` — no display, GPU, or root — and CI adds `--include-ignor
   drive the real `Stage` alongside a model of `DriftWm` policy, with structural
   invariants checked after every op. This layer found the suspended-pin
   output-unplug bug.
+- **Random captures** — `src/tests/capture_rule_random.rs`: what can happen to
+  windows and panels, done at random with `capture = false` and without it side
+  by side, and every way a picture leaves read after each step. The seeds are
+  fixed, a failure prints its seed and the steps, and `PROPTEST_CASES` sets how
+  many run.
 - **Config robustness proptests** — `tests/config_robustness_test.rs`:
   arbitrary and hostile TOML through `Config::from_toml_collect` must never
   panic — the mechanical form of the hot-reload "a bad edit never crashes"

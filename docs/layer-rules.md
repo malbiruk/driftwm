@@ -64,11 +64,12 @@ In pixels (default: 0).
 
 ### `capture`
 
-`true` or `false`, without effect.
+`false` shows it black in screenshots, recordings and screen sharing (default: true).
 
 <!-- /settings -->
 
 Apart from the color of the border, nothing in `[decorations]` counts for a layer surface.
+[Hiding a window](screenshots.md#hiding-a-window) says what `capture = false` hides.
 
 ## A place on the canvas
 

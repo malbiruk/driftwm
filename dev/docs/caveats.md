@@ -101,6 +101,16 @@ driftwm doesn't embed XWayland directly. X11 apps reach the compositor via [`xwa
 
 Smithay glue code (handlers, delegates) is not worth unit testing — it's framework boilerplate. Pure logic (canvas math, config parsing, gesture/binding resolution) gets unit tests; stage policy gets the proptest harness; the protocol↔policy wiring gets the in-process headless fixture (`src/tests/`), where a real `DriftWm` serves real wayland clients with no display. The full map and the testing rules live in [testing.md](testing.md).
 
+## A picture that leaves goes through `CaptureElements`
+
+`capture = false` in a window or layer rule must hold in every picture that leaves the compositor, and a leak shows on nobody's screen. `src/render/uncaptured.rs` closes both ends. A client's surfaces become elements only through `client_elements`, which asks whether the client is hidden, and `hide_run` marks the title bar and border with them and puts the black box in. A picture is rendered only from `CaptureElements`, which leaves out what is marked. The smithay calls that go around either end are banned in `clippy.toml`, and each `allow` says why its place may.
+
+- **What is made from pixels carries the mark on.** Frost (`BlurCache::uncaptured`, `SharedBlur::uncaptured`), the picture of a closing window (`ClosePixels::hidden`), a stand-in (`SuspendedWindow::capture_box`) and the icon of a drag (`DndIcon::hidden`) outlive the elements they came from. A new texture kept across frames needs the same note, taken before the texture is drawn and given up only after a redraw that worked.
+- **To the screen a marked element is the element itself.** `Uncaptured` forwards every method of `Element` and `RenderElement`. They have defaults, so one left out compiles and costs direct scan-out or damage: `the_screen_draws_the_same_elements_with_the_rule` compares them all, and a method smithay adds belongs in both.
+- **No lint sees** a client's buffer drawn by hand in a raw frame or through `with_context`, or a `false` passed to `client_elements` where a rule could hide the client.
+
+Tests: `src/tests/capture_rule.rs`, and `src/tests/capture_rule_random.rs`, which does random things to hidden windows and reads every way out after each. A new way out goes into `Scene::pictures`, a new thing a window can do into `World::step`.
+
 ## Bounding boxes must include popups
 
 Smithay's inherent `Window::bbox()` covers the toplevel and its subsurfaces but **not** popups. `Space` always used the popup-inclusive box (`SpaceElement::bbox` is `bbox_with_popups`), and everything that replaced `Space` must too: hit-testing, render culling, frame-callback throttling, and dirty-marking all go through `window.bbox_with_popups()` (or `DriftWm::window_bbox_with_popups`). A popup-less box clips overhanging popups at output boundaries, throttles their frames to the off-screen heartbeat, and drops focus to the window behind when the popup is hovered. `Window::bbox` is banned via the `disallowed-methods` lint in `clippy.toml`.

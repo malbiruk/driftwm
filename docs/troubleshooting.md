@@ -147,6 +147,10 @@ date picture. Starting it this way draws it on the processor with Mesa, which is
 __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 driftwm
 ```
 
+### A window is black in screenshots
+
+A rule with `capture = false` holds for it, see [Hiding a window](screenshots.md#hiding-a-window).
+
 ### A monitor stays black
 
 A wrong `mode` can do that, or `gpus = "render"` with a monitor on the other graphics card. See

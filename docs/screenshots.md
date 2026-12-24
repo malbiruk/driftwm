@@ -1,6 +1,6 @@
 # Screenshots and screen sharing
 
-<!-- description: Take screenshots of the screen or of the whole canvas, and share or record the screen. -->
+<!-- description: Take screenshots of the screen or of the whole canvas, share or record the screen, and hide a window from all that. -->
 
 ## Screenshots
 
@@ -57,7 +57,21 @@ Frames per second for screen sharing and recording. 0 is no limit, and 30 or 60 
 
 <!-- /settings -->
 
-## The rule for a window
+## Hiding a window
+
+A window or panel with `capture = false` is a black box in every screenshot, recording and
+shared screen. On the screen it looks as always. This hides a password manager and
+notifications:
+
+```toml
+[[window_rules]]
+app_id  = "org.keepassxc.KeePassXC"
+capture = false
+
+[[layer_rules]]
+namespace = "notifications"
+capture   = false
+```
 
 <!-- settings: window_rules.capture -->
 
@@ -65,6 +79,23 @@ In each `[[window_rules]]` entry:
 
 ### `capture`
 
-`true` or `false`, without effect.
+`false` shows it black in screenshots, recordings and screen sharing (default: true).
 
 <!-- /settings -->
+
+- The rule counts for windows that [open after it](window-rules.md#when-a-rule-counts). One that
+  is already open has to be closed and opened again.
+- Match a window by `app_id`. Many apps set the title only after the window has opened, and then
+  a rule with that `title` hides nothing.
+- `driftwm msg --json state` shows what is hidden: such a window has `"capture":false`, and
+  `uncaptured_layers` has the namespaces of the panels.
+- Menus and popups of a hidden window are left out, and so is what is dragged out of it. A
+  recording of only that window is all black.
+- Its [stand-in](suspend.md) is a black box too. After a restart, a rule hides it by its `app_id`
+  alone, even if the rule also has a `title`.
+- A blurred window or panel has no blur in the picture while something hidden is behind it. One
+  hidden panel on the layer Bottom or Background can take the blur out of every window.
+- The title is not hidden: panels and other programs still list it. A recording also shows where
+  the box is and how big it is, and the program that records can tell when something in it
+  changes.
+- A program that reads the picture straight from the graphics card still records the window.
