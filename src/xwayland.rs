@@ -1,18 +1,11 @@
 //! xwayland-satellite integration.
 //!
-//! Spawns `xwayland-satellite` eagerly at compositor startup so X11 apps
-//! can connect immediately.
+//! The satellite starts at login and not with the first X11 app: a first window
+//! that opens right after the satellite's start sometimes never shows.
 //!
-//! Background: the on-demand `-listenfd` pattern (compositor pre-binds the
-//! X11 socket and hands the FD to satellite on first X11 connection) has an
-//! interop bug with Xwayland 24.x and multi-layout XKB configs (e.g.
-//! `layout = "us,ru"` + `options = "grp:win_space_toggle"`): the queued X11
-//! connection on the pre-bound socket triggers Xwayland's keyboard
-//! initialization before the `wl_keyboard.keymap` event arrives, causing
-//! `XKB: Failed to compile keymap` and a satellite panic. Vanilla mode
-//! (satellite binds its own X11 socket on startup) avoids the race entirely.
-//! Trade-off: ~30MB resident even if no X11 client ever runs. Acceptable;
-//! if upstream fixes the listenfd path we can revisit.
+//! It needs SIGCHLD at its default, which `prepare_child` sets. driftwm ignores
+//! the signal, and a child that inherits this can't wait for `xkbcomp`, so its
+//! keymap fails to compile and the satellite panics.
 
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
