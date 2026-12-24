@@ -763,7 +763,7 @@ the protocol where the primary card's driver can export a fence and the kernel c
 on a syncobj through an eventfd. `[backend] disable_explicit_sync = true` turns it off
 from the next start.
 
-- **Checked by:** `udev/init.rs` for when it is offered. `held_buffers.rs` for the wait for the app's picture and for when one goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. A second card, and a real app: nothing.
+- **Checked by:** `udev/init.rs` for when it is offered. `held_buffers.rs` for the wait for the app's picture and for when one goes back, `configure_sequences.rs` and `session_lock.rs` for one that is thrown away, all three only on a machine with a graphics card. A real app: by hand only, on an AMD card. A second card: nothing.
 - **To check:** with `rig --hw`, `wayland-info` lists `wp_linux_drm_syncobj_manager_v1`. Where it does not, the line `Explicit sync not offered` in driftwm's log says why. `dev/rig/early_release.py` counts the pictures that go back too early ([rig.md](rig.md#buffers-given-back-too-early)).
 
 ### Outline and pointer of the other monitors
