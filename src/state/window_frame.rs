@@ -469,9 +469,10 @@ pub(crate) fn answered_configured_size(window: &Window) -> bool {
     answered == Some(configured_window_size(window))
 }
 
-/// Whether the client was sent a size that it has not committed since. Unlike
-/// the opposite of [`answered_configured_size`], `false` for one that was never
-/// sent any.
+/// Whether the client still has to ack the last size it was sent and commit
+/// after that. One that has done so and draws an old frame once more counts as
+/// having answered. Unlike the opposite of [`answered_configured_size`], `false`
+/// for one that was never sent any size.
 pub(crate) fn owes_last_size(window: &Window) -> bool {
     window.toplevel().is_some_and(|toplevel| {
         toplevel.with_pending_state(|state| state.size)

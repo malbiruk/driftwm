@@ -72,10 +72,17 @@ impl DriftWm {
         .0;
         let screen_pos = Point::from((rel_i32(screen.x.round()), rel_i32(screen.y.round())));
         let edge = edge.map(|edge| {
+            // On the canvas a resize has placed the window for the size it asked
+            // for, before the app draws it.
+            let size = if super::owes_last_size(window) {
+                super::configured_window_size(window)
+            } else {
+                self.pin_size(window)
+            };
             measure_edge(
                 edge,
                 screen_pos,
-                self.pin_size(window),
+                size,
                 output_logical_size(&output),
                 self.element_chrome(window),
             )
@@ -271,10 +278,12 @@ impl DriftWm {
 
     /// Take the place the hand gave a pinned `window` as its distance from the
     /// edge it holds. Call it wherever a drag or a resize has written
-    /// `screen_pos`.
+    /// `screen_pos`. A click measures too, so this does nothing while the window
+    /// is where its distance puts it, which can be the limit of the monitor.
     pub(crate) fn measure_pin(&mut self, window: &Window) {
         if let Some(site) = self.stage.pin_of(window).cloned()
             && let Some(held) = site.edge
+            && self.seat_of(window, &site) != Some(site.screen_pos)
             && let Some(output) = self.output_by_name(&site.output)
         {
             let edge = Some(measure_edge(

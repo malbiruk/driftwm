@@ -392,12 +392,10 @@ fn a_hand_resize_keeps_the_side_opposite_to_the_dragged_one() {
 
 /// A window whose `decoration` is `none` may never have been sent a size.
 #[test]
-fn a_resize_that_asks_for_no_size_ends_with_the_next_commit() {
+fn a_resize_that_asks_for_no_size_ends_with_the_button() {
     let mut p = pinned(&format!("{CORNER}\ndecoration = \"none\""), (400, 300));
     let element = StageWindow::Client(p.window.clone());
     p.resize_without_motion();
-    assert!(p.f.state().element_under_interactive_grab(&element));
-    p.repaint();
     assert!(!p.f.state().element_under_interactive_grab(&element));
 }
 
@@ -783,4 +781,119 @@ fn the_commit_that_answers_msg_resize_queues_a_write_of_the_session() {
     adopt_last_configure(&mut p.f, p.id, &p.surface);
     assert!(p.f.state().session_store_dirty());
     p.f.state().session_store_write_now();
+}
+
+/// Dragged to 50, 40, then grown until the monitor stops it at 0, 0.
+fn stopped_by_the_monitor() -> Pinned {
+    let mut p = pinned(CORNER, (400, 300));
+    p.drag((200.0, 150.0), (-1450.0, -700.0));
+    assert_eq!(p.content_loc(), (50.0, 40.0).into(), "precondition");
+    p.app_takes((800, 600));
+    assert_eq!(p.content_loc(), (0.0, 0.0).into(), "precondition");
+    p
+}
+
+#[test]
+fn a_click_on_the_border_keeps_the_distance_of_a_window_the_monitor_stops() {
+    for repaints in [true, false] {
+        let mut p = stopped_by_the_monitor();
+        let mouse = FakeDevice::mouse();
+        pointer_to_screen(&mut p.f, &mouse, Point::from((803.0, 300.0)));
+        press(&mut p.f, &mouse, BTN_LEFT);
+        let element = StageWindow::Client(p.window.clone());
+        assert!(
+            p.f.state().element_under_interactive_grab(&element),
+            "precondition: the press is on the border"
+        );
+        release(&mut p.f, &mouse, BTN_LEFT);
+        p.f.double_roundtrip(p.id);
+        if repaints {
+            p.repaint();
+        }
+
+        p.app_takes((400, 300));
+        assert_eq!(p.content_loc(), (50.0, 40.0).into(), "repaints: {repaints}");
+    }
+}
+
+#[test]
+fn a_press_without_a_move_keeps_the_distance_of_a_window_the_monitor_stops() {
+    let mut p = stopped_by_the_monitor();
+    let mouse = p.hold_drag((200.0, 150.0), (0.0, 0.0));
+    p.repaint();
+    release(&mut p.f, &mouse, BTN_LEFT);
+    p.f.double_roundtrip(p.id);
+
+    p.app_takes((400, 300));
+    assert_eq!(p.content_loc(), (50.0, 40.0).into());
+}
+
+#[test]
+fn pinned_right_after_msg_resize_it_stays_where_that_put_it() {
+    let mut p = pinned(CORNER, (400, 300));
+    let id = Some(WindowSelector::Id(
+        p.f.state().stage.id_of(&p.window).unwrap().0,
+    ));
+    // One after the other, before the app hears of any.
+    for request in [
+        Request::Pin {
+            window: id.clone(),
+            value: Some(false),
+        },
+        Request::Resize {
+            window: id.clone(),
+            to: Some((600, 500)),
+        },
+        Request::Pin {
+            window: id,
+            value: Some(true),
+        },
+    ] {
+        dispatch(request, p.f.state()).unwrap();
+    }
+    p.f.double_roundtrip(p.id);
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.window.geometry().size, (600, 500).into());
+    assert_eq!(p.content_loc(), (1400.0, 640.0).into());
+}
+
+/// The size it was sent last is not the one it draws, but it has answered.
+#[test]
+fn pinned_with_a_size_of_its_own_it_stays_when_the_focus_is_answered() {
+    let mut p = pinned(CORNER, (400, 300));
+    p.pin_verb(false);
+    p.resize_verb((600, 500)).unwrap();
+    ack_with_size(&mut p.f, p.id, &p.surface, (595, 490));
+    map_window(&mut p.f, p.id, "other", (300, 200));
+    p.f.state().pin_window(&p.window.clone()).unwrap();
+    let place = p.content_loc();
+    p.repaint();
+    assert_eq!(p.content_loc(), place);
+}
+
+/// A pin ignores a request to maximize, but one of a maximized window can be
+/// restored by its app.
+#[test]
+fn a_pinned_window_that_is_maximized_and_restored_keeps_its_distance() {
+    let mut p = pinned(CORNER, (400, 300));
+    let place = p.content_loc();
+    p.f.client(p.id).window(&p.surface).set_maximized();
+    p.f.double_roundtrip(p.id);
+    p.f.client(p.id).window(&p.surface).unset_maximized();
+    p.f.double_roundtrip(p.id);
+    p.repaint();
+    assert_eq!(p.content_loc(), place);
+
+    p.pin_verb(false);
+    fit_and_frame(&mut p.f, &p.window, p.id);
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    p.pin_verb(true);
+    let maximized = p.corner();
+    assert_ne!(p.window.geometry().size, (400, 300).into(), "precondition");
+    p.f.client(p.id).window(&p.surface).unset_maximized();
+    p.f.double_roundtrip(p.id);
+    p.repaint();
+    adopt_last_configure(&mut p.f, p.id, &p.surface);
+    assert_eq!(p.window.geometry().size, (400, 300).into());
+    assert_eq!(p.corner(), maximized);
 }

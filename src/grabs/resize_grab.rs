@@ -412,11 +412,23 @@ impl ResizeGrab {
             toplevel.send_pending_configure();
         }
 
+        // Waiting without a size to wait for, a pin that holds an edge would take
+        // the next size the app gives itself for the hand's.
+        let nothing_asked = self.last_window_size == self.initial_window_size
+            && data
+                .stage
+                .pin_of(window)
+                .is_some_and(|site| site.edge.is_some())
+            && !crate::state::owes_last_size(window);
         if let Some(surface) = window.wl_surface().map(|s| s.into_owned()) {
             with_states(&surface, |states| {
                 let cell = states
                     .data_map
                     .get_or_insert(|| RefCell::new(ResizeState::Idle));
+                if nothing_asked {
+                    cell.replace(ResizeState::Idle);
+                    return;
+                }
                 // Carry the size the resize actually last committed at into the
                 // waiting state, so the settle commit still bumps blur even for
                 // a drag that ended back at its exact initial size (re-seeding
@@ -438,6 +450,9 @@ impl ResizeGrab {
                     last_committed_size,
                 });
             });
+        }
+        if nothing_asked {
+            data.schedule_deferred_adoptions();
         }
     }
 
