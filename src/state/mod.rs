@@ -1333,6 +1333,11 @@ pub struct DriftWm {
     /// may reach.
     pub scroll_last_frame: Option<(smithay::input::pointer::AxisFrame, Option<FocusTarget>)>,
 
+    /// The part of a wheel unit that a `scroll_factor` rule has left unsent, per
+    /// axis. Below one unit, 1/120 of a notch, so it outlives the window and the
+    /// direction it comes from.
+    pub scroll_rest: (f64, f64),
+
     pub tap: TapTracker,
     /// Action queued by a completed tap chord, run after the closure forwards
     /// the modifier events so the focused client still sees them. While the

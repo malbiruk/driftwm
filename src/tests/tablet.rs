@@ -1398,7 +1398,9 @@ fn a_scroll_pan_sends_the_tablet_client_under_the_pen_no_motion_or_axis() {
                 e,
                 PointerLogEvent::Motion { .. }
                     | PointerLogEvent::RelativeMotion { .. }
-                    | PointerLogEvent::Axis
+                    | PointerLogEvent::Scroll { .. }
+                    | PointerLogEvent::ScrollUnits { .. }
+                    | PointerLogEvent::ScrollNotches { .. }
             )
         })
         .collect();

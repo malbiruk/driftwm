@@ -447,6 +447,7 @@ impl DriftWm {
             scroll_window: VecDeque::new(),
             scroll_window_time: None,
             scroll_last_frame: None,
+            scroll_rest: (0.0, 0.0),
             tap: TapTracker::default(),
             pending_tap_action: None,
             suppressed_keys: HashSet::new(),

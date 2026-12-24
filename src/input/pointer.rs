@@ -2389,8 +2389,19 @@ impl DriftWm {
         self.send_axis_frame(parting);
     }
 
-    fn send_axis_frame(&mut self, frame: AxisFrame) {
+    /// Send `frame` to the client that has the pointer, scaled by the
+    /// `scroll_factor` of its window.
+    fn send_axis_frame(&mut self, mut frame: AxisFrame) {
         let pointer = self.seat.get_pointer().unwrap();
+        let factor = pointer
+            .current_focus()
+            .and_then(|focus| self.window_for_surface_root(&focus.0))
+            .and_then(|window| {
+                config::applied_rule(window.wl_surface().as_deref()?)?.scroll_factor
+            });
+        if let Some(factor) = factor {
+            scale_axis_frame(&mut frame, factor, &mut self.scroll_rest);
+        }
         pointer.axis(self, frame);
         pointer.frame(self);
     }
@@ -2737,6 +2748,33 @@ fn build_client_axis_frame<I: InputBackend>(
         }
     }
     frame
+}
+
+/// Multiply what `frame` scrolls by `factor`. Wheel units, 120 a notch, go out
+/// whole: `rest` keeps what that leaves for the next event, or a wheel with fine
+/// steps would never move at a small factor.
+fn scale_axis_frame(frame: &mut AxisFrame, factor: f64, rest: &mut (f64, f64)) {
+    let mut units = frame.v120.unwrap_or_default();
+    for (distance, units, rest) in [
+        (&mut frame.axis.0, &mut units.0, &mut rest.0),
+        (&mut frame.axis.1, &mut units.1, &mut rest.1),
+    ] {
+        // A trackpad, or the axis that a wheel doesn't turn.
+        if *units == 0 {
+            *distance *= factor;
+            continue;
+        }
+        let scaled = f64::from(*units) * factor + *rest;
+        let sent = scaled.round();
+        *rest = scaled - sent;
+        // By what goes out, so both tell the app the same.
+        *distance *= sent / f64::from(*units);
+        *units = sent as i32;
+    }
+    frame.v120 = frame.v120.map(|_| units);
+    if frame.axis == (0.0, 0.0) && units == (0, 0) && frame.stop == (false, false) {
+        *frame = AxisFrame::new(frame.time);
+    }
 }
 
 /// Map resize edge to the appropriate directional cursor icon.

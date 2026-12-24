@@ -3806,7 +3806,7 @@ impl Dispatch<WlDataDevice, ()> for State {
 }
 
 /// A pointer event as [`PointerLog`] records it: where the pointer is, how much
-/// it moved, and what it pressed or scrolled.
+/// it moved, what it pressed and how it scrolled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerLogEvent {
     /// Surface-local.
@@ -3831,7 +3831,22 @@ pub enum PointerLogEvent {
         button: u32,
         state: u32,
     },
-    Axis,
+    ScrollSource(WEnum<wl_pointer::AxisSource>),
+    Scroll {
+        axis: WEnum<wl_pointer::Axis>,
+        px: f64,
+    },
+    ScrollStop(WEnum<wl_pointer::Axis>),
+    /// Of a wheel, 120 for a notch.
+    ScrollUnits {
+        axis: WEnum<wl_pointer::Axis>,
+        units: i32,
+    },
+    /// Of a wheel, whole notches: what a pointer below version 8 gets.
+    ScrollNotches {
+        axis: WEnum<wl_pointer::Axis>,
+        notches: i32,
+    },
 }
 
 /// What one `wl_pointer` and the `zwp_relative_pointer_v1` made from it have
@@ -3880,7 +3895,8 @@ impl PointerLog {
     }
 }
 
-/// User data of the registry [`Client::relative_pointer_log`] binds through.
+/// User data of the registry that [`Client::relative_pointer_log`] and
+/// [`Client::pointer_log`] bind through.
 /// A type of its own, so that registry's announcements bind nothing a second
 /// time.
 pub struct LateBindRegistry;
@@ -3908,6 +3924,20 @@ impl Client {
         let seat = self.state.seat.as_ref().unwrap();
         let pointer = seat.get_pointer(&self.qh, log.clone());
         manager.get_relative_pointer(&pointer, &self.qh, log.clone());
+        self.connection.flush().unwrap();
+        log
+    }
+
+    /// A fresh `wl_pointer` of the `version` an app was built for, logged. Clear
+    /// it as [`Self::relative_pointer_log`]'s.
+    pub fn pointer_log(&mut self, version: u32) -> PointerLog {
+        let interface = WlSeat::interface().name;
+        let mut globals = self.state.globals.iter();
+        let global = globals.find(|g| g.interface == interface).unwrap();
+        let registry = self.display.get_registry(&self.qh, LateBindRegistry);
+        let seat: WlSeat = registry.bind(global.name, version, &self.qh, ());
+        let log = PointerLog::default();
+        seat.get_pointer(&self.qh, log.clone());
         self.connection.flush().unwrap();
         log
     }
@@ -3972,9 +4002,21 @@ impl Dispatch<WlPointer, PointerLog> for State {
                 button,
                 state: u32::from(s),
             }),
-            wl_pointer::Event::Axis { .. }
-            | wl_pointer::Event::AxisDiscrete { .. }
-            | wl_pointer::Event::AxisValue120 { .. } => log.push(PointerLogEvent::Axis),
+            wl_pointer::Event::AxisSource { axis_source } => {
+                log.push(PointerLogEvent::ScrollSource(axis_source));
+            }
+            wl_pointer::Event::Axis {
+                axis, value: px, ..
+            } => log.push(PointerLogEvent::Scroll { axis, px }),
+            wl_pointer::Event::AxisStop { axis, .. } => log.push(PointerLogEvent::ScrollStop(axis)),
+            wl_pointer::Event::AxisValue120 {
+                axis,
+                value120: units,
+            } => log.push(PointerLogEvent::ScrollUnits { axis, units }),
+            wl_pointer::Event::AxisDiscrete {
+                axis,
+                discrete: notches,
+            } => log.push(PointerLogEvent::ScrollNotches { axis, notches }),
             wl_pointer::Event::Frame => log.close_frame(),
             _ => (),
         }

@@ -253,9 +253,9 @@ impl PointerMotionEvent<FakeInput> for FakeRelativeEvent {
     }
 }
 
-/// A scroll on the vertical axis. `amount` is the pixel distance libinput
-/// reports; `v120` is the discrete fraction a wheel reports alongside it, and
-/// is `None` for a trackpad, which has no notches.
+/// A scroll. `amount` is the pixel distance libinput reports; `v120` is the
+/// discrete fraction a wheel reports alongside it, and is `None` for a trackpad,
+/// which has no notches.
 pub struct FakeAxisEvent {
     device: FakeDevice,
     source: AxisSource,
@@ -263,7 +263,7 @@ pub struct FakeAxisEvent {
     /// at all, which libinput distinguishes from a delta of zero — and so does
     /// the liftoff cap, which counts each axis's samples separately.
     amount: (Option<f64>, Option<f64>),
-    v120: Option<f64>,
+    v120: (Option<f64>, Option<f64>),
     time: u32,
 }
 
@@ -276,7 +276,10 @@ impl PointerAxisEvent<FakeInput> for FakeAxisEvent {
     }
 
     fn amount_v120(&self, axis: Axis) -> Option<f64> {
-        self.v120.filter(|_| axis == Axis::Vertical)
+        match axis {
+            Axis::Horizontal => self.v120.0,
+            _ => self.v120.1,
+        }
     }
 
     fn source(&self) -> AxisSource {
@@ -926,6 +929,18 @@ pub fn axis_at(
     source: AxisSource,
     amount: (Option<f64>, Option<f64>),
     v120: Option<f64>,
+    time: u32,
+) {
+    axis_both_at(f, device, source, amount, (None, v120), time);
+}
+
+/// [`axis_at`] with the v120 fraction of each axis, horizontal first.
+pub fn axis_both_at(
+    f: &mut Fixture,
+    device: &FakeDevice,
+    source: AxisSource,
+    amount: (Option<f64>, Option<f64>),
+    v120: (Option<f64>, Option<f64>),
     time: u32,
 ) {
     f.state()
