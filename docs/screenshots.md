@@ -83,22 +83,22 @@ In each `[[window_rules]]` entry:
 
 <!-- /settings -->
 
-- The rule counts for windows that [open after it](window-rules.md#when-a-rule-counts). One that
-  is already open has to be closed and opened again.
-- Match a window by `app_id`. Many apps set the title only after the window has opened, and then
-  a rule with that `title` hides nothing. A dialog with another `app_id` needs a rule of its own.
-- `driftwm msg state` shows `no-capture` at every window and panel that is hidden.
-- Menus and popups of a hidden window are left out, and so is what is dragged out of it. A
-  recording of only that window is all black.
-- Some apps draw their own pointer image. While such an app has something hidden open, its pointer
-  image is left out too. All X11 apps count as one here: a hidden X11 window also takes the menus
-  and pointer images of the other X11 apps out of the picture.
-- The [stand-in](suspend.md) of a hidden window is a black box too. After a restart, a rule hides
-  it by its `app_id` alone, even if the rule also has a `title`.
+- The rule counts for windows that [open after it](window-rules.md#when-a-rule-counts). An open
+  window has to be closed and opened again.
+- Match a window by `app_id`, not by `title`, which many apps set too late. A dialog or X11 menu
+  with another `app_id` needs a rule of its own.
+- `driftwm msg state` shows `no-capture` at every hidden window and panel.
+- Menus and popups of a hidden window are left out, and so is what is dragged out of it.
+- The pointer image that an app draws itself is left out while the app has something hidden open,
+  and then until it sets another.
+- All X11 apps count as one app. Beside a hidden X11 window, the menus, the pointer images and the
+  windows without an `app_id` of every X11 app are hidden too. Such menus and windows stay hidden
+  when the hidden window closes.
+- The [stand-in](suspend.md) of a hidden window is black too. After a restart, a rule hides it by
+  its `app_id` alone, even if the rule also has a `title`.
 - A blurred window or panel has no blur in the picture while something hidden is behind or close
-  to it. One hidden panel on the layer Bottom or Background can take the blur out of every window.
-- The title is not hidden: panels and other programs still list it. A recording also shows where
-  the box is and how big it is, and the program that records can tell when something in it
-  changes.
-- A program that reads the picture straight from the graphics card still records the window. An
-  X11 window can also be read by any other X11 program.
+  to it.
+- The title, place and size are not hidden. Panels and other programs list the title, and a
+  program that records can tell when something in the box changes.
+- A program that reads the picture straight from the graphics card still records the window, and
+  any X11 program can read an X11 window.

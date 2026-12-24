@@ -1181,7 +1181,7 @@ $R record start hidden; keys leftmeta m; sleep 3; keys leftmeta m; $R record sto
 ```
 
 - **Proof:** the line of the window, and `0 0 0` from grim. The terminal shows in `hidden.png`, which is taken from outside the guest. It is a black box in `/tmp/w.png` and in the video, also while it grows.
-- **Checked by:** `capture_rule.rs`, `capture_rule_random.rs`. OBS through the portal, an output and a window, and a recorder that takes dmabufs: by hand only. A browser through the portal, and the menu or the pointer image of a real X11 app beside a hidden one: nothing.
+- **Checked by:** `capture_rule.rs`, `capture_rule_random.rs`. OBS through the portal, an output and a window, a recorder that takes dmabufs, and the menus, tooltips and dialogs of a hidden X11 app: by hand only. A browser through the portal, and the menu or the pointer image of a real X11 app beside a hidden one: nothing.
 
 ### Screen sharing and recording
 
