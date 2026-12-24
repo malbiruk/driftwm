@@ -656,16 +656,17 @@ impl DriftWm {
                 // Already anchored to the fullscreen window's
                 // saved home; cascade would only fight that.
                 placed
-            } else if auto_pos.is_none()
-                && matches!(self.config.window_placement, WindowPlacement::Auto)
-                // Widgets are in nobody's way, so only the cascade keeps two
-                // of them apart.
-                && rule.is_none_or(|r| !r.is_widget())
-                && let Some(free) = self.free_place_near(placed, window, frame)
-            {
-                free
             } else {
-                self.cascade_position(placed, window, frame)
+                // Widgets are in nobody's way, so only the cascade keeps two of
+                // them apart.
+                let free = (auto_pos.is_none()
+                    && matches!(self.config.window_placement, WindowPlacement::Auto)
+                    && rule.is_none_or(|r| !r.is_widget()))
+                .then(|| self.free_place_near(placed, window, frame))
+                .flatten();
+                // Also from a free place: a pinned window is not in the way
+                // there, and would hide a window of its size.
+                self.cascade_position(free.unwrap_or(placed), window, frame)
             }
         };
         CanvasSpawn {
