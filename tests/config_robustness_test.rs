@@ -72,6 +72,7 @@ const FIELDS: &[&str] = &[
     "blur",
     "opacity",
     "border_color",
+    "confine_pointer",
     "pass_keys",
     "pass_mouse",
     "name",

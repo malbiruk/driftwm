@@ -1025,6 +1025,19 @@ pub enum WidgetKind {
     Movable,
 }
 
+/// When a `confine_pointer` window rule keeps the pointer inside the window that
+/// has the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConfinePointer {
+    /// `false`: never.
+    #[default]
+    Off,
+    /// `"fullscreen"`: while the window is fullscreen.
+    Fullscreen,
+    /// `true`: also while it is not.
+    Always,
+}
+
 /// What `restore_windows` does with the windows still open at the last save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreWindows {
@@ -1123,6 +1136,7 @@ pub struct WindowRule {
     /// `None` means inherit `[decorations] blur`.
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
+    pub confine_pointer: Option<ConfinePointer>,
     pub pass_keys: Option<PassKeys>,
     /// Which compositor `[mouse.*]` bindings are forwarded to the app instead
     /// of being handled by the compositor. Resolved against the window under
@@ -1180,6 +1194,7 @@ pub struct AppliedWindowRule {
     /// `msg opacity` and `toggle-decoration` store on a window without one.
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
+    pub confine_pointer: ConfinePointer,
     pub pass_keys: PassKeys,
     pub pass_mouse: PassMouse,
     /// Explicit window position requested by the matching rule(s).
@@ -1228,6 +1243,7 @@ impl AppliedWindowRule {
             decoration,
             blur,
             opacity,
+            confine_pointer,
             pass_keys,
             pass_mouse,
             border_width,
@@ -1263,6 +1279,9 @@ impl AppliedWindowRule {
         }
         if let Some(b) = blur {
             self.blur = Some(*b);
+        }
+        if let Some(confine) = confine_pointer {
+            self.confine_pointer = *confine;
         }
         if let Some(pk) = pass_keys {
             self.pass_keys.merge_from(pk);

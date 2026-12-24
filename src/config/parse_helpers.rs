@@ -10,15 +10,15 @@ use smithay::utils::Transform;
 
 use super::parse::{parse_key_combo, parse_mouse_binding};
 use super::toml::{
-    BackendFileConfig, CanvasSizeFile, DecorationFileConfig, EffectsFileConfig, HotCornersFile,
-    LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile, PinnedToScreenFile,
-    RestoreWindowsFile, WidgetFile, WindowRuleFile, ZoomMinFile,
+    BackendFileConfig, CanvasSizeFile, ConfinePointerFile, DecorationFileConfig, EffectsFileConfig,
+    HotCornersFile, LayerRuleFile, OutputOutlineConfig, OutputRuleFile, PassListFile,
+    PinnedToScreenFile, RestoreWindowsFile, WidgetFile, WindowRuleFile, ZoomMinFile,
 };
 use super::types::{
-    AppliedLayerRule, BackendConfig, CanvasSize, DecorationConfig, DecorationMode, EffectsConfig,
-    FocusPlacement, FontWeight, GpuScope, HotCorners, LayerRule, ModKey, OutputConfig, OutputMode,
-    OutputOutlineSettings, OutputPosition, PassList, Pattern, PinnedToScreen, RenderGpu,
-    RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
+    AppliedLayerRule, BackendConfig, CanvasSize, ConfinePointer, DecorationConfig, DecorationMode,
+    EffectsConfig, FocusPlacement, FontWeight, GpuScope, HotCorners, LayerRule, ModKey,
+    OutputConfig, OutputMode, OutputOutlineSettings, OutputPosition, PassList, Pattern,
+    PinnedToScreen, RenderGpu, RestoreWindows, TitleAlign, WidgetKind, WindowRule, ZoomMin,
 };
 use crate::canvas::{CanvasBounds, POSITION_LIMIT};
 
@@ -512,6 +512,7 @@ pub(super) fn parse_window_rule(
         decoration,
         blur,
         opacity,
+        confine_pointer,
         pass_keys,
         pass_mouse,
         border_width,
@@ -581,6 +582,21 @@ pub(super) fn parse_window_rule(
             }
         },
     };
+    let confine_pointer = match confine_pointer {
+        None => None,
+        Some(ConfinePointerFile::Bool(false)) => Some(ConfinePointer::Off),
+        Some(ConfinePointerFile::Bool(true)) => Some(ConfinePointer::Always),
+        Some(ConfinePointerFile::Name(name)) => match name.as_str() {
+            "fullscreen" => Some(ConfinePointer::Fullscreen),
+            other => {
+                collect_warn(
+                    errors,
+                    format!("config: unknown confine_pointer '{other}', ignoring it"),
+                );
+                None
+            }
+        },
+    };
     let restore_windows = restore_windows.and_then(|raw| match parse_restore_windows(raw) {
         Ok(mode) => Some(mode),
         Err(other) => {
@@ -640,6 +656,7 @@ pub(super) fn parse_window_rule(
         decoration,
         blur,
         opacity,
+        confine_pointer,
         pass_keys,
         pass_mouse,
         border_width,

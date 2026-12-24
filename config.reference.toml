@@ -949,6 +949,11 @@
 # #   border_color_focused  — "#rrggbb" or "#rrggbbaa", with the focus
 # #   corner_radius         — in pixels. Not with the decoration "none"
 # #   shadow                — `true` or `false`. Not with the decoration "none"
+# #   confine_pointer       — keeps the pointer of a mouse or trackpad inside the window while it has the focus,
+# #                           from the moment the pointer is in it
+# #                             true — also when the window is not fullscreen
+# #                             "fullscreen" — only while it is fullscreen
+# #                             false — never, the default
 # #   pass_keys             — key bindings that go to the app instead of driftwm
 # #                             true — all of them
 # #                             ["mod+return", "mod+f"] — only these

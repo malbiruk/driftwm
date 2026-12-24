@@ -72,3 +72,25 @@ Mouse bindings that go to the app instead of driftwm.
 - Below [`interact_min`](canvas.md#interact_min), 50% zoom by default, the mouse acts on whole
   windows, so the rule doesn't count there. Over a fullscreen window it always counts, and
   over a pinned one it counts for the buttons.
+
+## Pointer
+
+```toml
+[[window_rules]]
+app_id          = "factorio"
+confine_pointer = "fullscreen"
+```
+
+<!-- settings: window_rules.confine_pointer -->
+
+In each `[[window_rules]]` entry:
+
+### `confine_pointer`
+
+Keeps the pointer of a mouse or trackpad inside the window while it has the focus, from the moment the pointer is in it.
+
+- `true`: also when the window is not fullscreen.
+- `"fullscreen"`: only while it is fullscreen.
+- `false`: never, the default.
+
+<!-- /settings -->

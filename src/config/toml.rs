@@ -374,6 +374,14 @@ pub(super) enum PinnedToScreenFile {
     Name(String),
 }
 
+/// A window rule's `confine_pointer` value: a bool, or `"fullscreen"`.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum ConfinePointerFile {
+    Bool(bool),
+    Name(String),
+}
+
 /// A `restore_windows` value, in `[session]` or a window rule: a bool, or the
 /// name of a restore mode.
 ///
@@ -425,6 +433,7 @@ pub(super) struct WindowRuleFile {
     pub decoration: Option<String>,
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
+    pub confine_pointer: Option<ConfinePointerFile>,
     /// `true` — forward all keys to the app (game-friendly).
     /// `["mod+q", "ctrl+q"]` — forward only those combos; all others stay active.
     /// `false` — compositor handles everything normally (default).

@@ -25,10 +25,10 @@ use std::sync::LazyLock;
 
 use driftwm::canvas::PinEdge;
 use driftwm::config::{
-    ACTION_NAMES, AccelProfile, Action, BackgroundKind, CanvasSize, Config, DecorationMode,
-    Direction, FocusPlacement, FontWeight, GpuScope, LayoutSwitch, ModKey, OutputMode,
-    OutputPosition, PassKeys, PassList, PassMouse, PinnedToScreen, RenderGpu, RestoreWindows,
-    TitleAlign, TrackpadState, WidgetKind, WindowPlacement, ZoomMin, parse_action,
+    ACTION_NAMES, AccelProfile, Action, BackgroundKind, CanvasSize, Config, ConfinePointer,
+    DecorationMode, Direction, FocusPlacement, FontWeight, GpuScope, LayoutSwitch, ModKey,
+    OutputMode, OutputPosition, PassKeys, PassList, PassMouse, PinnedToScreen, RenderGpu,
+    RestoreWindows, TitleAlign, TrackpadState, WidgetKind, WindowPlacement, ZoomMin, parse_action,
     parse_mouse_action,
 };
 use regex::Regex;
@@ -596,6 +596,19 @@ fn listed_values_are_the_variants_and_load() {
                 PinnedToScreen::Off => "false",
             }),
             |c| c.window_rules.first().and_then(|r| r.pinned_to_screen),
+        )
+    });
+    check!(Row {
+        literal: raw,
+        ..row(
+            "confine_pointer",
+            RULES,
+            names!(ConfinePointer {
+                ConfinePointer::Always => "true",
+                ConfinePointer::Fullscreen => "\"fullscreen\"",
+                ConfinePointer::Off => "false",
+            }),
+            |c| c.window_rules.first().and_then(|r| r.confine_pointer),
         )
     });
     check!(row(

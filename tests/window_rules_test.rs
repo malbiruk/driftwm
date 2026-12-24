@@ -1,8 +1,9 @@
 use driftwm::canvas::PinEdge;
 use driftwm::config::{
-    AppliedWindowRule, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, DecorationConfig, DecorationMode,
-    Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern, PinnedToScreen,
-    RestoreWindows, WidgetKind, WindowRule, effective_blur, effective_opacity, glob_matches,
+    AppliedWindowRule, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, Config, ConfinePointer, DecorationConfig,
+    DecorationMode, Modifiers, MouseBinding, MouseTrigger, PassKeys, PassMouse, Pattern,
+    PinnedToScreen, RestoreWindows, WidgetKind, WindowRule, effective_blur, effective_opacity,
+    glob_matches,
 };
 
 fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
@@ -23,6 +24,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         decoration: None,
         blur: None,
         opacity: None,
+        confine_pointer: None,
         pass_keys: None,
         pass_mouse: None,
         border_width: None,
@@ -685,6 +687,67 @@ fn the_last_rule_that_sets_pinned_to_screen_leaves_nothing_of_an_earlier_edge() 
         let applied = resolved(&["pinned_to_screen = \"bottom-right\"", &later], false);
         assert_eq!(applied.pinned_to_screen, expected, "{later}");
     }
+}
+
+// ── confine_pointer ───────────────────────────────────────────────────────────
+
+#[test]
+fn confine_pointer_takes_a_bool_or_fullscreen_and_the_last_rule_wins() {
+    for (values, expected) in [
+        (&["true"][..], ConfinePointer::Always),
+        (&["\"fullscreen\""], ConfinePointer::Fullscreen),
+        (&["false"], ConfinePointer::Off),
+        (&["true", "false"], ConfinePointer::Off),
+        (&["\"fullscreen\"", "true"], ConfinePointer::Always),
+        (&["true", "\"fullscreen\""], ConfinePointer::Fullscreen),
+    ] {
+        let lines: Vec<String> = values
+            .iter()
+            .map(|value| format!("confine_pointer = {value}"))
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert_eq!(
+            resolved(&lines, false).confine_pointer,
+            expected,
+            "{values:?}"
+        );
+    }
+    assert_eq!(
+        AppliedWindowRule::from(&bare_rule(Some("app"), None)).confine_pointer,
+        ConfinePointer::Off,
+        "left out"
+    );
+}
+
+#[test]
+fn an_unknown_confine_pointer_name_warns_and_does_not_set_the_key() {
+    let toml = r#"
+        [[window_rules]]
+        app_id = "app"
+        confine_pointer = "fullscreen"
+
+        [[window_rules]]
+        app_id = "app"
+        confine_pointer = "fulscreen"
+    "#;
+    let (config, warnings) = Config::from_toml_collect(toml).unwrap();
+    assert_eq!(
+        warnings,
+        ["config: unknown confine_pointer 'fulscreen', ignoring it"]
+    );
+    assert_eq!(
+        config
+            .resolve_window_rules("app", "")
+            .unwrap()
+            .confine_pointer,
+        ConfinePointer::Fullscreen
+    );
+}
+
+#[test]
+fn a_number_for_confine_pointer_stops_the_file_from_loading() {
+    let toml = "[[window_rules]]\napp_id = \"app\"\nconfine_pointer = 1\n";
+    assert!(Config::from_toml_collect(toml).is_err());
 }
 
 // ── preserve_aspect_ratio ─────────────────────────────────────────────────────

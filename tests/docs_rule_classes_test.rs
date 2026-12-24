@@ -95,6 +95,7 @@ fn window_rules() -> Table<AppliedWindowRule> {
         row!(border_color_focused, "\"#112233\"", "\"#445566\""),
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
+        row!(confine_pointer, "true", "\"fullscreen\""),
         row!(suspend_on_close, "true", "false"),
         row!(restore_windows, "true", "\"relaunch\""),
         Row {
