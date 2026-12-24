@@ -220,9 +220,10 @@ html:not(.canvas) .cluster > * { margin: 0; }
   /* The second row is the flexible one, so two windows keep their 12 px gap beside a taller one. */
   .stack { grid-template-rows: auto 1fr; }
   #keys, #rules { grid-area: 1 / 2 / span 2; }
+  #why { grid-area: 1 / 1 / span 2; }
 }
 /* About's column is 608 px, which leaves too little beside it below 1120 px. */
-@media (max-width: 1119px) { #why, #about { grid-column: 1 / -1; } }
+@media (max-width: 1119px) { #why, #benchmark, #about { grid-area: auto / 1 / auto / -1; } }
 
 .win {
   position: relative;
