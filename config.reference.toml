@@ -856,8 +856,8 @@
 # #                       "1920x1080" — a resolution that the monitor lists. driftwm starts with "preferred"
 # #                       if it isn't listed
 # #                       "2560x1440@144" — also one that the monitor doesn't list. Some monitors stay black with it
-# #   position        — "auto", from left to right, or [x, y], where the monitor is in the layout of all monitors.
-# #                     Always "auto" in the entry "*" (default: "auto")
+# #   position        — "auto", the first free place from left to right, or [x, y], where the monitor is in the
+# #                     layout of all monitors. Always "auto" in the entry "*" (default: "auto")
 # #   transform       — rotate or mirror the picture: normal, 90, 180, 270, flipped, flipped-90, flipped-180 or
 # #                     flipped-270 (default: "normal")
 # #   focus_placement — `focus_placement` for this monitor

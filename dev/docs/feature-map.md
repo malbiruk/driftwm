@@ -730,9 +730,10 @@ sleep 1; state '.outputs[] | [.name, .size]'; $R sh 'wlr-randr' | grep -E '^Virt
 ```sh
 fresh </dev/null; $R sh 'wlr-randr --output Virtual-2 --off'; sleep 1; state '[.outputs[].name]'
 $R sh 'wlr-randr --output Virtual-2 --on'; sleep 1; state '[.outputs[].name]'
+$R sh 'wlr-randr --output Virtual-1 --off; sleep 1; wlr-randr --output Virtual-1 --on; sleep 1; wlr-randr' | grep -E '^Virtual|Position'
 ```
 
-- **Proof:** one output, then two.
+- **Proof:** one output, then two. `Virtual-1` is back at 0,0, and `Virtual-2` is still at 1920,0.
 - **Checked by:** `output_management.rs`, `test_output_off.py`, `test_hw_output_off.py`.
 
 ### Hot corners

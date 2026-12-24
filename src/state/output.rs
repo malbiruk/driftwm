@@ -5,7 +5,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use smithay::backend::drm::DrmError;
 use smithay::desktop::Window;
 use smithay::output::{Mode, Output, Scale};
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::seat::WaylandFocus;
 
 use driftwm::canvas::{CanvasLoc, ScreenPos, clamp_to_output};
@@ -181,31 +181,17 @@ impl DriftWm {
         output: &Output,
         saved: &HashMap<String, (CameraSeed, f64)>,
     ) {
-        // Retire first: unmapping placeholders shrinks the auto-position sum below.
+        // Retire first: a placeholder would hold a place in the layout below.
         self.retire_placeholders();
 
-        let position: Point<i32, Logical> = match self
-            .config
-            .output_config(&output.name())
-            .map(|c| &c.position)
-        {
-            Some(OutputPosition::Fixed(x, y)) => {
-                tracing::info!(
-                    "output {}: layout position ({x}, {y}) from config",
-                    output.name()
-                );
-                (*x, *y).into()
-            }
-            _ => {
-                // Auto: place left-to-right by connection order.
-                let auto_x: i32 = self.space.outputs().map(|o| output_logical_size(o).w).sum();
-                tracing::info!(
-                    "output {}: auto layout position ({auto_x}, 0)",
-                    output.name()
-                );
-                (auto_x, 0).into()
-            }
-        };
+        let taken: Vec<_> = self.space.outputs().map(layout_rect).collect();
+        let position = self.wanted_position(output, &taken);
+        tracing::info!(
+            "output {}: layout position ({}, {})",
+            output.name(),
+            position.x,
+            position.y
+        );
         output.change_current_state(None, None, None, Some(position));
 
         // Each new output gets its own camera, its viewport centered on home,
@@ -622,6 +608,33 @@ impl DriftWm {
         }
     }
 
+    /// The position `output`'s config entry fixes, if it does.
+    pub(super) fn fixed_position(&self, output: &Output) -> Option<Point<i32, Logical>> {
+        match self.config.output_config(&output.name())?.position {
+            OutputPosition::Fixed(x, y) => Some((x, y).into()),
+            OutputPosition::Auto => None,
+        }
+    }
+
+    /// Where `output` goes in the layout, at the size it has: its fixed
+    /// position, else the leftmost one from 0 on that overlaps none of `taken`.
+    pub(super) fn wanted_position(
+        &self,
+        output: &Output,
+        taken: &[Rectangle<i32, Logical>],
+    ) -> Point<i32, Logical> {
+        self.fixed_position(output).unwrap_or_else(|| {
+            let size = output_logical_size(output);
+            let fits = |x: &i32| {
+                let rect = Rectangle::new((*x, 0).into(), size);
+                *x >= 0 && !taken.iter().any(|other| other.overlaps(rect))
+            };
+            let ends = taken.iter().map(|r| r.loc.x.saturating_add(r.size.w));
+            let x = ends.chain([0]).filter(fits).min().unwrap_or(0);
+            (x, 0).into()
+        })
+    }
+
     /// `output`'s scale is automatic, so a new mode brings the scale for it:
     /// the backend does not own its mode, its config entry gives no scale, and
     /// its scale is the one its current mode calls for. A scale a client set
@@ -980,6 +993,14 @@ impl DriftWm {
             crate::handlers::send_lock_preferred_scale(lock, output);
         }
     }
+}
+
+/// What `output` covers in the layout of all monitors.
+pub(super) fn layout_rect(output: &Output) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        output_state(output).layout_position,
+        output_logical_size(output),
+    )
 }
 
 /// The scale `output`'s physical size calls for in `mode`.

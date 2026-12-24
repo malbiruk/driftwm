@@ -728,3 +728,108 @@ fn a_nested_session_sends_no_frame_callbacks_while_its_output_is_off() {
     assert!(!frame.done.load(std::sync::atomic::Ordering::Relaxed));
     set_enabled(&mut f, "HEADLESS-0", true);
 }
+
+/// The left edges of all outputs, in the order of their names.
+fn starts(f: &mut Fixture) -> Vec<i32> {
+    let mut outputs: Vec<_> = f.state().space.outputs().cloned().collect();
+    outputs.sort_by_key(|o| o.name());
+    let start = |output: Output| {
+        let place = crate::state::output_state(&output).layout_position;
+        assert_eq!(output.current_location(), place, "as clients are told");
+        place.x
+    };
+    outputs.into_iter().map(start).collect()
+}
+
+fn reload(f: &mut Fixture, toml: &str) {
+    f.state().reload_config_from_contents(toml);
+    // The reload queues the backend's mode pick, which the fixture has none for.
+    f.state().pending_mode_changes.clear();
+}
+
+/// `HEADLESS-0` and on, connected in this order.
+fn a_row_of(count: u8, toml: &str) -> Fixture {
+    let mut f = Fixture::with_config(config(toml));
+    for n in 0..count {
+        f.add_output(n, (1920, 1080));
+    }
+    f
+}
+
+#[test]
+fn an_output_that_was_away_comes_back_to_its_place_and_a_reload_leaves_it_there() {
+    let middle_is_fixed = "[[outputs]]\nname = \"HEADLESS-1\"\nposition = [1920, 0]\n";
+    let cases = [
+        (2, 0, ""),
+        (3, 0, ""),
+        (3, 1, ""),
+        (3, 2, ""),
+        (3, 0, middle_is_fixed),
+    ];
+    for unplugged in [false, true] {
+        let seen = cases.map(|(count, away, toml)| {
+            let mut f = a_row_of(count, toml);
+            let at_first = starts(&mut f);
+            let name = format!("HEADLESS-{away}");
+            if unplugged {
+                let output = f.state().output_by_name(&name).unwrap();
+                f.remove_output(&output);
+                f.hotplug_output(away, (1920, 1080));
+            } else {
+                set_enabled(&mut f, &name, false);
+                set_enabled(&mut f, &name, true);
+            }
+            let back = starts(&mut f);
+            reload(&mut f, toml);
+            [at_first, back, starts(&mut f)]
+        });
+
+        let row = |count| (0..count).map(|n| 1920 * n).collect::<Vec<_>>();
+        assert_eq!(
+            seen,
+            cases.map(|(count, ..)| [(); 3].map(|()| row(count.into()))),
+            "at first, back, after a reload; unplugged: {unplugged}"
+        );
+    }
+}
+
+#[test]
+fn a_reload_closes_the_row_in_the_order_it_stands() {
+    let mut f = a_row_of(3, "");
+    // From here on the first one is the last that connected.
+    set_enabled(&mut f, "HEADLESS-0", false);
+    set_enabled(&mut f, "HEADLESS-0", true);
+
+    reload(
+        &mut f,
+        "[[outputs]]\nname = \"HEADLESS-0\"\nscale = 2.0\n\
+         [[outputs]]\nname = \"HEADLESS-1\"\ntransform = \"90\"\n",
+    );
+
+    assert_eq!(starts(&mut f), [0, 960, 960 + 1080]);
+}
+
+#[test]
+fn automatic_places_go_around_a_fixed_one_after_a_reload() {
+    let mut f = a_row_of(3, "");
+
+    reload(
+        &mut f,
+        "[[outputs]]\nname = \"HEADLESS-2\"\nposition = [960, 0]\n",
+    );
+
+    assert_eq!(starts(&mut f), [2880, 4800, 960]);
+}
+
+#[test]
+fn an_output_too_wide_for_the_gap_goes_to_the_end_until_a_reload_closes_the_gap() {
+    let mut f = a_row_of(3, "");
+    let first = f.state().output_by_name("HEADLESS-0").unwrap();
+    f.remove_output(&first);
+
+    f.hotplug_output(0, (2560, 1440));
+    assert_eq!(starts(&mut f), [5760, 1920, 3840]);
+
+    reload(&mut f, "");
+    assert_eq!(starts(&mut f), [3840, 0, 1920]);
+}

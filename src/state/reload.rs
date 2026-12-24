@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use inotify::{Event, EventMask, Inotify, WatchMask, Watches};
 
-use super::output::log_auto_scale;
+use super::output::{layout_rect, log_auto_scale};
 use super::{DriftWm, ErrorSource, output_state};
 
 impl DriftWm {
@@ -370,13 +370,15 @@ impl DriftWm {
 
     /// Re-apply per-output rules (mode/scale/transform/position). Mode
     /// changes go through `pending_mode_changes`; everything else applies
-    /// in-place via `Output::change_current_state`. Same position lookup as
-    /// `output_connected` so reload and startup place outputs identically.
+    /// in-place via `Output::change_current_state`.
     fn apply_output_rules_after_reload(&mut self) {
-        use driftwm::config::{OutputMode as ConfigOutputMode, OutputPosition};
+        use driftwm::config::OutputMode as ConfigOutputMode;
         use smithay::utils::Transform;
 
         let mut outputs: Vec<smithay::output::Output> = self.space.outputs().cloned().collect();
+        // The automatic positions go around the fixed ones, in the order they
+        // stand in: one that was away is the last that connected.
+        outputs.sort_by_key(|o| (self.fixed_position(o).is_none(), layout_rect(o).loc.x));
         // A head that is off comes back on as the reload left it. Last, so the
         // others keep their auto positions.
         let mut off: Vec<_> = self
@@ -387,10 +389,7 @@ impl DriftWm {
             .collect();
         off.sort_by_key(|o| o.name());
         outputs.extend(off);
-        // Cumulative width for auto-positioning, mirroring `output_connected`.
-        // Widths read post-change_current_state so a scale change affects
-        // subsequent outputs' auto positions.
-        let mut auto_x: i32 = 0;
+        let mut taken = Vec::new();
         for output in outputs {
             let name = output.name();
             let cfg = self.config.output_config(&name);
@@ -471,12 +470,13 @@ impl DriftWm {
                 None
             };
 
-            // Missing/`Auto` = auto-place by accumulated width.
-            let want_position: smithay::utils::Point<i32, smithay::utils::Logical> =
-                match cfg.map(|c| &c.position) {
-                    Some(OutputPosition::Fixed(x, y)) => (*x, *y).into(),
-                    _ => (auto_x, 0).into(),
-                };
+            // Ahead of the position, which depends on the size they give.
+            let resized = new_scale.is_some() || new_transform.is_some();
+            if resized {
+                output.change_current_state(None, new_transform, new_scale, None);
+            }
+
+            let want_position = self.wanted_position(&output, &taken);
             let cur_position = crate::state::output_state(&output).layout_position;
             let new_position = if cur_position != want_position {
                 let mut os = crate::state::output_state(&output);
@@ -486,13 +486,13 @@ impl DriftWm {
                 None
             };
 
-            if new_scale.is_some() || new_transform.is_some() || new_position.is_some() {
-                output.change_current_state(None, new_transform, new_scale, new_position);
+            if new_position.is_some() {
+                output.change_current_state(None, None, None, new_position);
+            }
+            if resized || new_position.is_some() {
                 self.output_geometry_changed(&output);
             }
-
-            // Use *post-change* width so a scale change cascades to next.
-            auto_x += crate::state::output_logical_size(&output).w;
+            taken.push(layout_rect(&output));
         }
         // A `scale` added to the config changes no output, but ends the
         // automatic scale the gap came from.
