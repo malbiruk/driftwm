@@ -1139,6 +1139,8 @@ pub struct WindowRule {
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
     pub confine_pointer: Option<ConfinePointer>,
+    /// What the app gets from a wheel or trackpad scroll is multiplied by it.
+    pub scroll_factor: Option<f64>,
     pub pass_keys: Option<PassKeys>,
     /// Which compositor `[mouse.*]` bindings are forwarded to the app instead
     /// of being handled by the compositor. Resolved against the window under
@@ -1197,6 +1199,7 @@ pub struct AppliedWindowRule {
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
     pub confine_pointer: ConfinePointer,
+    pub scroll_factor: Option<f64>,
     pub pass_keys: PassKeys,
     pub pass_mouse: PassMouse,
     /// Explicit window position requested by the matching rule(s).
@@ -1246,6 +1249,7 @@ impl AppliedWindowRule {
             blur,
             opacity,
             confine_pointer,
+            scroll_factor,
             pass_keys,
             pass_mouse,
             border_width,
@@ -1284,6 +1288,9 @@ impl AppliedWindowRule {
         }
         if let Some(confine) = confine_pointer {
             self.confine_pointer = *confine;
+        }
+        if let Some(factor) = scroll_factor {
+            self.scroll_factor = Some(*factor);
         }
         if let Some(pk) = pass_keys {
             self.pass_keys.merge_from(pk);

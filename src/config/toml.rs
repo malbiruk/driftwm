@@ -434,6 +434,7 @@ pub(super) struct WindowRuleFile {
     pub blur: Option<bool>,
     pub opacity: Option<f64>,
     pub confine_pointer: Option<ConfinePointerFile>,
+    pub scroll_factor: Option<f64>,
     /// `true` — forward all keys to the app (game-friendly).
     /// `["mod+q", "ctrl+q"]` — forward only those combos; all others stay active.
     /// `false` — compositor handles everything normally (default).

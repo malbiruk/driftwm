@@ -121,3 +121,15 @@ close the window with `Mod+Q`.
 
 `pass_keys = true` gives all these keys to the app. List the keys that the app needs instead, or
 bind the way out to modifiers alone.
+
+## Scrolling
+
+<!-- settings: window_rules.scroll_factor -->
+
+In each `[[window_rules]]` entry:
+
+### `scroll_factor`
+
+How far the window scrolls with a wheel or trackpad, from 0.1 to 100. 0.5 is half as far, 2.0 twice (default: 1.0).
+
+<!-- /settings -->

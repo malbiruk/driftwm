@@ -956,6 +956,8 @@
 # #                             true — also when the window is not fullscreen
 # #                             "fullscreen" — only while it is fullscreen
 # #                             false — never, the default
+# #   scroll_factor         — how far the window scrolls with a wheel or trackpad, from 0.1 to 100. 0.5 is half
+# #                           as far, 2.0 twice (default: 1.0)
 # #   pass_keys             — key bindings that go to the app instead of driftwm
 # #                             true — all of them
 # #                             ["mod+return", "mod+f"] — only these

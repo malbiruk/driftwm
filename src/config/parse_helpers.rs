@@ -513,6 +513,7 @@ pub(super) fn parse_window_rule(
         blur,
         opacity,
         confine_pointer,
+        scroll_factor,
         pass_keys,
         pass_mouse,
         border_width,
@@ -631,6 +632,10 @@ pub(super) fn parse_window_rule(
         }
     });
     let opacity = opacity.map(|v| clamp_warn(v, 0.0, 1.0, "window rule opacity", errors));
+    // An app is told 1/256 px, so less would lose slow scrolls, and more would
+    // overflow the wheel steps, which are whole numbers.
+    let scroll_factor =
+        scroll_factor.map(|v| clamp_warn(v, 0.1, 100.0, "window rule scroll_factor", errors));
     let border_width =
         border_width.map(|bw| clamp_warn(bw, 0, i32::MAX, "window rule border_width", errors));
     let corner_radius =
@@ -657,6 +662,7 @@ pub(super) fn parse_window_rule(
         blur,
         opacity,
         confine_pointer,
+        scroll_factor,
         pass_keys,
         pass_mouse,
         border_width,

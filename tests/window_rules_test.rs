@@ -25,6 +25,7 @@ fn bare_rule(app_id: Option<&str>, title: Option<&str>) -> WindowRule {
         blur: None,
         opacity: None,
         confine_pointer: None,
+        scroll_factor: None,
         pass_keys: None,
         pass_mouse: None,
         border_width: None,
@@ -748,6 +749,67 @@ fn an_unknown_confine_pointer_name_warns_and_does_not_set_the_key() {
 fn a_number_for_confine_pointer_stops_the_file_from_loading() {
     let toml = "[[window_rules]]\napp_id = \"app\"\nconfine_pointer = 1\n";
     assert!(Config::from_toml_collect(toml).is_err());
+}
+
+// ── scroll_factor ─────────────────────────────────────────────────────────────
+
+/// Not multiplied: the last one counts, also after a rule for every app.
+#[test]
+fn the_last_scroll_factor_wins() {
+    for (values, expected) in [
+        (&[][..], None),
+        (&["2.0"], Some(2.0)),
+        (&["2.0", "0.5"], Some(0.5)),
+        (&["2.0", "1.0"], Some(1.0)),
+        // A whole number is a number too.
+        (&["3"], Some(3.0)),
+    ] {
+        let mut lines = vec!["opacity = 0.5".to_string()];
+        lines.extend(values.iter().map(|v| format!("scroll_factor = {v}")));
+        lines.push("opacity = 0.5".into());
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert_eq!(
+            resolved(&lines, false).scroll_factor,
+            expected,
+            "{values:?}"
+        );
+    }
+    let toml = "[[window_rules]]\napp_id = \"*\"\nscroll_factor = 2.0\n\
+                [[window_rules]]\napp_id = \"app\"\nscroll_factor = 0.5\n";
+    let config = Config::from_toml(toml).unwrap();
+    let factor = |app_id: &str| {
+        config
+            .resolve_window_rules(app_id, "")
+            .unwrap()
+            .scroll_factor
+    };
+    assert_eq!((factor("app"), factor("other")), (Some(0.5), Some(2.0)));
+}
+
+#[test]
+fn a_scroll_factor_out_of_range_is_moved_into_it_with_a_message() {
+    let below = |v| format!("config: window rule scroll_factor {v} below minimum 0.1, using 0.1");
+    let above = |v| format!("config: window rule scroll_factor {v} above maximum 100, using 100");
+    let (huge, inf) = (1e300.to_string(), f64::INFINITY.to_string());
+    for (value, expected, message) in [
+        ("0.1", 0.1, None),
+        ("100.0", 100.0, None),
+        ("0", 0.1, Some(below("0"))),
+        ("0.05", 0.1, Some(below("0.05"))),
+        ("-1.0", 0.1, Some(below("-1"))),
+        ("nan", 0.1, Some(below("NaN"))),
+        ("100.5", 100.0, Some(above("100.5"))),
+        ("1e300", 100.0, Some(above(&huge))),
+        ("inf", 100.0, Some(above(&inf))),
+    ] {
+        let toml = format!("[[window_rules]]\napp_id = \"app\"\nscroll_factor = {value}\n");
+        let (config, warnings) = Config::from_toml_collect(&toml).unwrap();
+        let rule = config.resolve_window_rules("app", "").unwrap();
+        assert_eq!(rule.scroll_factor, Some(expected), "{value}");
+        assert_eq!(warnings, message.into_iter().collect::<Vec<_>>(), "{value}");
+    }
+    let text = "[[window_rules]]\napp_id = \"app\"\nscroll_factor = \"2\"\n";
+    assert!(Config::from_toml_collect(text).is_err());
 }
 
 // ── preserve_aspect_ratio ─────────────────────────────────────────────────────

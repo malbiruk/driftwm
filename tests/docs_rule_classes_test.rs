@@ -96,6 +96,7 @@ fn window_rules() -> Table<AppliedWindowRule> {
         row!(corner_radius, "4", "8"),
         row!(shadow, "true", "false"),
         row!(confine_pointer, "true", "\"fullscreen\""),
+        row!(scroll_factor, "0.5", "2.0"),
         row!(suspend_on_close, "true", "false"),
         row!(restore_windows, "true", "\"relaunch\""),
         Row {

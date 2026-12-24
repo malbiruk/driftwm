@@ -901,6 +901,13 @@ fn limits_in_the_text_are_the_limits_the_loader_applies() {
             |c| c.window_rules[0].opacity.unwrap_or(f64::NAN),
         ),
         clamp(
+            "scroll_factor",
+            RULES,
+            Some(RANGE_UPPER),
+            Some(RANGE_LOWER),
+            |c| c.window_rules[0].scroll_factor.unwrap_or(f64::NAN),
+        ),
+        clamp(
             "opacity",
             LAYER_RULES,
             Some(RANGE_UPPER),
