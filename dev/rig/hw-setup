@@ -292,7 +292,7 @@ N=$1
 MAX=$2
 UNIT=driftwm-rig.service
 LOG=/var/log/driftwm-rig/driftwm.log
-seen=0 armed=0 off=0 stopped=0 stopping=0
+seen=0 armed=0 off=0 stopped=0 began=0 kill_at=0 show_at=0
 
 # Straight to the file, not through systemd's: the start step makes a new
 # log, which may be after this unit started.
@@ -308,8 +308,23 @@ stop_run() {
     say "$1: stopping the run"
 }
 
-while sleep 0.5; do
-    state=$(systemctl show -p ActiveState --value "$UNIT" 2>/dev/null)
+# This loop is the machine's steady cost beside a run that may use 0.03 % of
+# a core: a tick starts no process (bash builtins, and a wait on a pipe that
+# never has data), and systemctl runs only when the state can have changed.
+exec {tick}<> <(:)
+state=
+while :; do
+    read -rt 0.5 -u "$tick" _
+    fg=
+    { read -r fg </sys/class/tty/tty0/active; } 2>/dev/null
+    fg=${fg#tty}
+    now=${EPOCHREALTIME/./}
+    # While the run is up and in front, its state changes only when it ends,
+    # which the next look finds; every other state is watched closely.
+    if [[ $fg != "$N" ]] || ((now >= show_at)); then
+        state=$(systemctl show -p ActiveState --value "$UNIT" 2>/dev/null)
+        show_at=0
+    fi
     case $state in
         inactive | failed)
             # Before the run's start, this unit starts first.
@@ -318,16 +333,23 @@ while sleep 0.5; do
             ;;
         deactivating)
             seen=1
-            if ((++stopping % 16 == 0)); then
+            if ((!began)); then
+                # The stop may have started up to 5 s before this look: the
+                # 8 s count runs from the unit's own state-change time.
+                began=$(systemctl show -p StateChangeTimestamp --value --timestamp=unix "$UNIT" 2>/dev/null)
+                began=${began#@}
+                [[ $began =~ ^[0-9]+$ ]] || began=$EPOCHSECONDS
+                kill_at=$((began + 8))
+            fi
+            if ((EPOCHSECONDS >= kill_at)); then
                 systemctl kill --kill-whom=main --signal=SIGKILL "$UNIT" 2>/dev/null
-                say "the run has not stopped $((stopping / 2)) s after it was asked to: killed the build"
+                say "the run has not stopped $((EPOCHSECONDS - began)) s after it was asked to: killed the build"
+                kill_at=$((EPOCHSECONDS + 8))
             fi
             continue
             ;;
     esac
-    seen=1 stopping=0
-    fg=$(cat /sys/class/tty/tty0/active 2>/dev/null)
-    fg=${fg#tty}
+    seen=1 began=0
     # Only once the start step has switched to the rig's VT.
     if [[ $fg == "$N" ]]; then
         armed=1 off=0
@@ -336,6 +358,11 @@ while sleep 0.5; do
     fi
     if ((SECONDS > MAX + 10)); then
         stop_run "the run is past its time limit of $MAX s"
+    fi
+    if [[ $state != active || $fg != "$N" ]] || ((stopped)); then
+        show_at=0
+    elif ((!show_at)); then
+        show_at=$((now + 5000000))
     fi
 done
 EOF
