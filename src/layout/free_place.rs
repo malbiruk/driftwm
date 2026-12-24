@@ -8,15 +8,16 @@ use super::snap::SnapRect;
 /// window that a navigation centered differ by its rounding, up to 1 px each.
 const TIE: f64 = 2.0;
 
-/// How far from the others a window in a free place stands: farther than the
-/// snap gap, so that it is in no group. A group forgives 1 px, and rounding
-/// costs up to one more.
+/// How far from the others a window stands that had to move to a free place:
+/// farther than the snap gap, so that it is in no group. A group forgives 1 px,
+/// and rounding costs up to one more.
 pub fn free_distance(snap_gap: f64) -> f64 {
     (2.0 * snap_gap).max(snap_gap + 3.0)
 }
 
-/// The frame top-left nearest to `seed` where a frame of `size` keeps `gap` to
-/// every obstacle. Of equally near ones it is the rightmost, then the lowest.
+/// `seed`, if a frame of `size` with its top-left there covers no obstacle, else
+/// the top-left nearest to it where the frame keeps `gap` to every obstacle. Of
+/// equally near ones it is the rightmost, then the lowest.
 /// `bounds` are the top-lefts allowed, edges included, `seed` among them; `None`
 /// means that nothing in them is free.
 pub fn nearest_free_place(
@@ -26,6 +27,15 @@ pub fn nearest_free_place(
     gap: f64,
     bounds: Option<SnapRect>,
 ) -> Option<(f64, f64)> {
+    let at_seed = SnapRect {
+        x_low: seed.0,
+        x_high: seed.0 + size.0,
+        y_low: seed.1,
+        y_high: seed.1 + size.1,
+    };
+    if !obstacles.iter().any(|o| o.overlaps(&at_seed)) {
+        return Some(seed);
+    }
     // The top-lefts each obstacle rules out. The edges themselves are free.
     let taken: Vec<SnapRect> = obstacles
         .iter()
@@ -38,9 +48,6 @@ pub fn nearest_free_place(
         .collect();
     let in_column = |t: &SnapRect, x: f64| t.x_low < x && x < t.x_high;
     let in_row = |t: &SnapRect, y: f64| t.y_low < y && y < t.y_high;
-    if !(taken.iter()).any(|t| in_column(t, seed.0) && in_row(t, seed.1)) {
-        return Some(seed);
-    }
     let bounds = bounds.unwrap_or(SnapRect {
         x_low: f64::NEG_INFINITY,
         x_high: f64::INFINITY,
@@ -213,13 +220,14 @@ mod tests {
         }
 
         fn free(&self, (x, y): (f64, f64)) -> bool {
+            let gap = if (x, y) == self.seed { 0.0 } else { self.gap };
             let with_gap = SnapRect {
                 x_low: x,
                 x_high: x + self.size.0,
                 y_low: y,
                 y_high: y + self.size.1,
             }
-            .inset(-self.gap);
+            .inset(-gap);
             !self.obstacles.iter().any(|o| o.overlaps(&with_gap))
                 && self.bounds.is_none_or(|b| {
                     (b.x_low..=b.x_high).contains(&x) && (b.y_low..=b.y_high).contains(&y)

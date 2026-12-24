@@ -1242,7 +1242,7 @@ mod harness {
             Some(CanvasLoc::rounded(Point::from((px, py))))
         }
 
-        /// The real `nearest_free_place` at `view`, in no group.
+        /// The real `nearest_free_place` at `view`: in no group if it moved off.
         fn free_place(&self, new_w: i32, new_h: i32, view: CanvasLoc) -> CanvasLoc {
             let rect = |pos: CanvasLoc, w: i32, h: i32| SnapRect {
                 x_low: pos.x(),
@@ -1265,9 +1265,14 @@ mod harness {
             let pos = CanvasLoc::rounded(Point::from(place));
             let placed = rect(pos, new_w, new_h);
             assert!(
-                !rects.iter().any(|r| r.overlaps(&placed.inset(-GAP))
-                    || cluster::adjacent_side(&placed, r, GAP).is_some()),
-                "a window in a free place covers another or is in its group"
+                !rects.iter().any(|r| r.overlaps(&placed)),
+                "a window in a free place covers another"
+            );
+            assert!(
+                pos == view
+                    || !rects.iter().any(|r| r.overlaps(&placed.inset(-GAP))
+                        || cluster::adjacent_side(&placed, r, GAP).is_some()),
+                "a window that moved to a free place is in a group"
             );
             pos
         }

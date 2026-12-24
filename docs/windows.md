@@ -29,9 +29,9 @@ to the middle of the view. If there is no room, it opens in the middle of the vi
 [`focus_placement`](navigation.md#focus_placement) says, on top of the windows there.
 
 If no window has that much in view, or after a click on the empty canvas, it opens in the same
-place if nothing is there, else in the nearest free place, and joins no [group](snapping.md). On a
-[canvas with a border](canvas.md#a-canvas-with-a-border) with no free place left, it opens on
-top of a window.
+place if nothing is there. Else it opens in the nearest free place, where it joins no
+[group](snapping.md). On a [canvas with a border](canvas.md#a-canvas-with-a-border) with no free
+place left, it opens on top of a window.
 
 A [window rule](rules-placement.md) gives one app its own place and size.
 

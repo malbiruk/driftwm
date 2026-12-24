@@ -671,10 +671,10 @@ fn a_view_on_a_sliver_of_a_large_element_opens_the_new_window_beside_it() {
     f.state().dismiss_suspended(sid);
 }
 
-/// A window at the gap from the middle would take the new one into its group.
+/// Only a window that has to move off the middle keeps away from groups.
 #[test]
-fn a_middle_twice_the_gap_away_from_a_window_is_free() {
-    for (away, x) in [(24, 760), (12, 772)] {
+fn a_middle_that_covers_nothing_is_kept() {
+    for (away, x) in [(0, 760), (-1, 785)] {
         let mut f = Fixture::new();
         f.add_output(1, (1920, 1080));
         window_at(&mut f, "beside", (MIDDLE.0 - 400 - away, MIDDLE.1));
@@ -686,6 +686,24 @@ fn a_middle_twice_the_gap_away_from_a_window_is_free() {
         let moved = f64::from(x - MIDDLE.0);
         assert_eq!(f.state().camera(), Point::from((moved, 0.0)), "{away} away");
     }
+}
+
+#[test]
+fn a_window_fills_the_hole_that_a_closed_one_left_in_a_row() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    window_at(&mut f, "left", (MIDDLE.0 - 412, MIDDLE.1));
+    window_at(&mut f, "right", (MIDDLE.0 + 412, MIDDLE.1));
+    let id = f.add_client();
+    let closing = map_window(&mut f, id, "closing", (400, 300));
+    let window = window_by_app_id(&mut f, "closing").unwrap();
+    f.state()
+        .map_window(StageWindow::Client(window), MIDDLE, true);
+    client_close(&mut f, id, &closing);
+    click_on_the_empty_canvas(&mut f);
+
+    assert_eq!(opened_at(&mut f, "new"), MIDDLE);
+    assert!(!in_no_group(&mut f, "new"));
 }
 
 #[test]

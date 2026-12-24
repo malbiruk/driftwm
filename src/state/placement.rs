@@ -355,8 +355,9 @@ impl DriftWm {
     }
 
     /// The content top-left nearest to `seed` where the new window `placing`,
-    /// of `frame` as [`frame_of`] gives it, covers no other window or stand-in
-    /// and is in no group. `None` when the fence leaves no such place.
+    /// of `frame` as [`frame_of`] gives it, covers no other window or stand-in,
+    /// and is in no group if it had to move there. `None` when the fence leaves
+    /// no such place.
     pub(super) fn free_place_near(
         &self,
         seed: CanvasLoc,
