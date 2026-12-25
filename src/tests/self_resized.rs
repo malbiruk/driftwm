@@ -25,6 +25,9 @@ const LOC: (i32, i32) = (300, 200);
 /// Left, top, right and bottom on the 1920x1080 screen.
 type Edges = (f64, f64, f64, f64);
 
+/// Something that sends the view to a window.
+type Go = fn(&mut Fixture, &Window);
+
 fn window_at(
     f: &mut Fixture,
     id: ClientId,
@@ -117,7 +120,7 @@ fn msg_focus(f: &mut Fixture, window: &Window) {
 fn every_way_to_a_window_that_resized_itself_puts_all_of_it_in_the_middle() {
     let grown = ((640, 480), (1600, 900), (160.0, 90.0, 1760.0, 990.0));
     let shrunk = ((1600, 900), (640, 480), (640.0, 300.0, 1280.0, 780.0));
-    let ways: [(&str, fn(&mut Fixture, &Window)); 3] = [
+    let ways: [(&str, Go); 3] = [
         ("center-window", center_window),
         ("Alt+Tab", alt_tab),
         ("msg focus", msg_focus),
