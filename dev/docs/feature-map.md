@@ -429,9 +429,8 @@ fresh </dev/null; win a; inp goto 960 1000 , click left; win b; wins; view
 printf 'window_placement = "cursor"\n' | fresh; inp goto 700 600; win a; wins; view
 ```
 
-- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas `b` has the x of `a` and is 549 below it, focused, with the view on it. With `cursor` the middle of `a` is at -260, -60 and the view stays at 0, 0.
+- **Proof:** `b` is 537 from `a`, 12 pixels between them, focused, with the view on it. After a click on the empty canvas `b` has the x of `a` and is 549 below it, focused, with the view on it. With `cursor` the middle of `a` is at -260, -59 and the view stays at 0, 0.
 - **Checked by:** `auto_placement.rs`, `free_place.rs`, `canvas_fence.rs`, `window_opening.rs`, `test_window_rules.py`.
-- **Not run yet:** the line with the click. Its numbers are worked out from the code.
 
 ### Focus by click and by pointer
 
@@ -455,7 +454,7 @@ at any age ([Focus](../../docs/windows.md#focus)). With several monitors the vie
 way goes ([When an app asks for the focus](../../docs/several-monitors.md#when-an-app-asks-for-the-focus)).
 
 ```sh
-fresh </dev/null; $R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3
+fresh </dev/null; $R msg action send-cursor-to-output right; cam 9000 0; $R msg action send-cursor-to-output left; $R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3
 win a; cam 5000 0; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
 sleep 10; $R sh 'kitty @ --to unix:@rig focus-window'; sleep 1; wins; view
 outs() { state '.outputs[] | [.name, .camera, .zoom]'; }
@@ -469,7 +468,6 @@ $R msg move 20000 0; cam 0 0; $R msg focus chat; sleep 1; outs
 
 - **Proof:** `a` keeps the focus and the view stays at 5000, 0. After the 10 seconds the same request gives `kitty` the focus, with the view on it. `chat`, half out of view on `Virtual-2`, brings that view to 6000, 0, while `Virtual-1` with the pointer stays at 0, 0. `ide` is whole there, so nothing moves, but from zoom 0.4 the view goes back to 0, 0 and zoom 1. `Alt+Tab` gives `chat` the focus, and both views stay. With `chat` at 20000, far from both, `Virtual-1` goes there.
 - **Checked by:** `output_for_window.rs`, `nearest_view.rs`, `popups.rs`, `relaunch.rs`.
-- **Not run yet:** the commands. The proof is worked out from the code.
 
 ### Move a window
 
