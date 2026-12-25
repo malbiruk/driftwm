@@ -8,8 +8,8 @@ close, they snap together into a group that can be moved, resized and viewed as 
 
 [A short video of driftwm in use](https://driftwm.dev/video/driftwm.webm)
 
-> [!WARNING]
-> This is experimental software, primarily built with AI.
+> [!NOTE]
+> This software is primarily built with AI.
 
 ## First steps
 

@@ -20,8 +20,8 @@ Built on [smithay](https://github.com/Smithay/smithay), inspired by
 [niri](https://github.com/niri-wm/niri) and
 [cosmic-comp](https://github.com/pop-os/cosmic-comp).
 
-> [!WARNING]
-> This is experimental software, primarily built with AI.
+> [!NOTE]
+> This software is primarily built with AI.
 
 ## Install
 

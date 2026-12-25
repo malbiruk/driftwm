@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest! driftwm is experimental and primarily an AI-assisted learning project, but PRs and issues are welcome.
+Thanks for your interest! driftwm is primarily built with AI. PRs and issues are welcome.
 
 ## Before you start
 
