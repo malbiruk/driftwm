@@ -177,6 +177,9 @@ A widget without a title bar moves with `Alt` + drag, and it is resized at its e
 closes or driftwm quits. `driftwm msg move --id <ID>` prints the place, to copy it into the
 rule.
 
+A panel such as waybar isn't a window. It goes on the canvas with
+[`position` in a layer rule](layer-rules.md#a-place-on-the-canvas).
+
 <!-- settings: window_rules.widget -->
 
 In each `[[window_rules]]` entry:
