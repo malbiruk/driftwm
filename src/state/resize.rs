@@ -32,13 +32,10 @@ use driftwm::config::Direction;
 /// dropped with the surface; nothing else retires it, so a step that turns out to
 /// have nothing to do leaves an absolute request's protection standing.
 pub(crate) struct PendingResize {
-    pub(super) requested: Size<i32, Logical>,
+    requested: Size<i32, Logical>,
     /// Committed geometry when the request went out — the other end of the band
     /// a commit has to land in to still count as an answer to it.
-    pub(crate) at_request: Size<i32, Logical>,
-    /// Whether a commit has had another size than `at_request` since. The app can
-    /// go back to that one by itself later.
-    pub(crate) redrawn: bool,
+    at_request: Size<i32, Logical>,
     /// Set by a `grow-window` / `shrink-window` step, which places optimistically
     /// and has no absolute rect to re-derive from. The IPC verb leaves it `None`.
     step: Option<StepPlacement>,
@@ -320,7 +317,6 @@ impl DriftWm {
                         PendingResize {
                             requested: size,
                             at_request: window.geometry().size,
-                            redrawn: false,
                             step: step_axes.map(|moved_low| StepPlacement {
                                 placed: loc,
                                 moved_low,
@@ -384,7 +380,6 @@ impl DriftWm {
                 PendingResize {
                     requested: size,
                     at_request: window.geometry().size,
-                    redrawn: false,
                     step: None,
                 },
             );

@@ -404,9 +404,6 @@ impl CompositorHandler for DriftWm {
             let window = self.window_for_surface(&root);
             if let Some(window) = window {
                 window.on_commit();
-                if let Some(resize) = self.pending_resizes.get_mut(&root.id()) {
-                    resize.redrawn |= window.geometry().size != resize.at_request;
-                }
                 // A commit that acks the requested size (or picks a different
                 // one) resolves an in-flight geometry chase to the live rect.
                 self.resolve_window_animation_commit(&window);
