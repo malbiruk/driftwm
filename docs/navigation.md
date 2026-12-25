@@ -51,7 +51,7 @@ Default: `"center"`
 
 Where on the screen the view puts a window that it goes to: "center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left" or "bottom-right". Panels are left out of the screen here. At an edge the window keeps the distance `[snap] outer_gap`, and a window that is too wide or too tall is centered that way.
 
-`center-window`, `focus-center` and `center-nearest` always put the window there. The first two return a filled window to the view it was filled in. `Alt+Tab`, an app that asks for the focus, `msg focus` and the focus that moves on after a close do it only when no monitor shows the whole window, or only in a view zoomed out below `[zoom] interact_min`. `focus-nearest` does it when the window isn't fully on the screen, but for a window that belongs to the focused window's cluster, or overlaps it, the view moves just far enough to show it. An `[[outputs]]` entry can set another place for one monitor.
+`center-window`, `focus-center` and `center-nearest` always put the window there. The first two return a filled window to the view it was filled in. `Alt+Tab`, an app that asks for the focus, `msg focus` and the focus that moves on after a close do it only when no monitor shows the whole window. A view zoomed out below `[zoom] interact_min` doesn't always count as showing it. `focus-nearest` does it when the window isn't fully on the screen, but for a window that belongs to the focused window's cluster, or overlaps it, the view moves just far enough to show it. An `[[outputs]]` entry can set another place for one monitor.
 
 <!-- /settings -->
 
