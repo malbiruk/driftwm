@@ -32,19 +32,20 @@ of them.
 A click on a notification or in the window list of a panel, and `driftwm msg focus`, go to a
 window. The pointer stays where it is, and the view that moves can be that of another monitor:
 
-- **A monitor shows the whole window:** no view moves, the window only gets the focus.
-- **It is partly in view, or not far away:** the view with the shortest way goes to it. A
+- **A monitor shows the whole window:** no view moves, the window only gets the focus. A
+  [border](appearance.md#borders) in a color of its own shows which window has it.
+- **It is partly in view, or not far away:** the view that has to move the least goes to it. A
   messenger half out of view on the left monitor comes into view there, while the right one,
   with the pointer, stays as it is.
-- **It is far away:** the view of the monitor with the pointer goes. The other ones never move
-  so far that nothing of what they show is left.
+- **It is more than about a screen away from every view:** the view of the monitor with the
+  pointer goes. The other ones never move so far that nothing of what they show is left.
 
 Fullscreen on another monitor goes on. On the monitor with the pointer it ends only if no other
 view is near enough.
 
-A view zoomed out below 50%, the limit [`interact_min`](canvas.md#interact_min), goes to the
-window at 100%, even if all of it is in view. It does so only if no other monitor shows a part of
-the window.
+With [`reset_on_activation`](canvas.md#reset_on_activation) on, the default, a view zoomed out
+below 50% goes to the window at 100%, even if all of it is in view. It does so only if no monitor
+at 50% or more shows a part of the window.
 
 ## Outline of the other monitors
 

@@ -58,9 +58,9 @@ the empty canvas takes the focus away.
 
 An app can ask for the focus for one of its windows, and the view goes to a window that isn't
 fully on the screen. With several monitors it is the
-[nearest view](several-monitors.md#when-an-app-asks-for-the-focus). For 10 seconds after a window
-opened or took the place of a stand-in, its own app can't do that. A notification, a launcher or
-another app still can.
+[view that has to move the least](several-monitors.md#when-an-app-asks-for-the-focus). For 10
+seconds after a window opened or took the place of a stand-in, its own app can't do that. A
+notification, a launcher or another app still can.
 
 A border can show which window has the focus, see [Look of windows](appearance.md#borders).
 

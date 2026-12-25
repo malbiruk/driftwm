@@ -450,8 +450,8 @@ printf 'focus_follows_mouse = true\n' | conf; inp goto-window 1; wins
 
 An app can call the focus and the view to one of its windows, but not in the first 10 seconds after
 the window opened or took the place of a stand-in. A request that another program made is followed
-at any age ([Focus](../../docs/windows.md#focus)). With several monitors the view with the shortest
-way goes ([When an app asks for the focus](../../docs/several-monitors.md#when-an-app-asks-for-the-focus)).
+at any age ([Focus](../../docs/windows.md#focus)). With several monitors the view that has to
+move the least goes ([When an app asks for the focus](../../docs/several-monitors.md#when-an-app-asks-for-the-focus)).
 
 ```sh
 fresh </dev/null; $R msg action send-cursor-to-output right; cam 9000 0; $R msg action send-cursor-to-output left; $R sh 'setsid -f kitty -o allow_remote_control=yes --listen-on unix:@rig >/dev/null 2>&1'; sleep 3
